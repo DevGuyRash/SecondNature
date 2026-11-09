@@ -1,7 +1,7 @@
 local Rules = {}
 
-local ADAPTER_VERSION = "native-loot-42.21-v1"
-local SUPPORTED_BUILD = "42.21"
+local ADAPTER_VERSION = "native-loot-42.22.2-v1"
+local SUPPORTED_BUILD = "42.22.2"
 local MAX_NATIVE_INTEGER = 2147483647
 local PROPERTIES = {
     {name="threshold", option="MaxItemsForLootRespawn", units="direct_item_list_entries", kind="integer"},
@@ -30,7 +30,7 @@ end
 
 local function property(info, descriptor, supported)
     local result = {source="unverified", verified=false, units=descriptor.units,
-        adapterVersion=ADAPTER_VERSION, applicability=supported and "native_42.21" or "unsupported_build",
+        adapterVersion=ADAPTER_VERSION, applicability=supported and "native_42.22.2" or "unsupported_build",
         nativeOption=descriptor.option}
     if not supported then result.reason="unsupported_build"; return result end
     local public = descriptor.kind == "public_boolean"

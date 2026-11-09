@@ -130,7 +130,7 @@ def generate(root):
     manifest = copy.deepcopy(manifests[0])
     if (manifest["adapter"] != "canonical" or manifest["accessStatus"] != "approved"
             or manifest["cache"]["retentionAllowed"] is not True
-            or manifest["compatibility"] != {"builds": ["42.21"], "maps": [], "verified": False}
+            or manifest["compatibility"] != {"builds": ["42.22.2"], "maps": [], "verified": False}
             or manifest["domains"] != ["distributions", "locations"] or len(manifest["segments"]) != PARTS * 2):
         raise ValueError("Bundled vanilla manifest changed its reviewed normalization contract")
     manifest.update(modId=MOD, sourceId=PROVIDER)

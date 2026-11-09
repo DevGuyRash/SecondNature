@@ -1,4 +1,6 @@
-Project Zomboid base distribution facts
+Project Zomboid 42.22.2 base distribution facts
+
+The provider ID pz_base_42_21 is a stable opaque identifier retained for saved source preferences. The dataset version, compatibility and provenance identify this snapshot's actual build.
 
 Project Zomboid and its base-game data belong to The Indie Stone. KnoxAtlas normalizes declarative item IDs, room types, distribution links, native weights, rolls and literal conditions for noncommercial modding.
 

@@ -1,12 +1,12 @@
 # Native rules and observation limits
 
-`KnoxAtlas/Rules.lua` describes the native loot eligibility implementation in Project Zomboid `42.21`. It reads the current session's relevant settings through supplied, read-only getters. It never invokes loot generation, opens a container, requests inventory synchronization, executes server Lua, or changes a game setting.
+`KnoxAtlas/Rules.lua` describes the native loot eligibility implementation in Project Zomboid `42.22.2`. It reads the current session's relevant settings through supplied, read-only getters. It never invokes loot generation, opens a container, requests inventory synchronization, executes server Lua, or changes a game setting.
 
 ## Supported source
 
-The inspected installed `projectzomboid.jar` has SHA-256 `e1a69eb743ede60b213a0fe7f8b83d4fcab773036d256cc4543a336f3b058a33`. `zombie.core.Core` initializes `gameVersion` as major `42`, minor `21`, and an empty suffix in its static initializer at bytecode offsets `0` through `14`. The adapter accepts the exact runtime version string `42.21`. Other strings remain unavailable until their implementation is verified separately. This version check identifies the verified native implementation family. It does not attest that no mod changes gameplay.
+The inspected separate installation is Project Zomboid `42.22.2`, revision `3d39148846`, Steam public build `26486631`, with bundled Java `25.0.5+8-LTS`. Its `projectzomboid.jar` SHA-256 is `3c4a7c5f149d784758c6fb5f8fa85f3a21d572e38bc081400e89035f8120d287`. Ordinary bound Lua returns `42.22` from `getGameVersion()` and `42.22.2` from `getCore():getGameAndBuildVersion()`. The production Bridge reads the full Core value for `build` and keeps the global value as `nativeBuild`. The adapter accepts the exact runtime version string `42.22.2`. A base-only value and other strings remain unavailable until their implementation is verified separately. This version check identifies the verified native implementation family. It does not attest that no mod changes gameplay.
 
-The following facts come from `javap -c -p` against that installed jar. The repository contains no extracted proprietary source or bytecode.
+The following facts come from fresh `javap -c -p` captures against that JAR in `compat42-22-2/native-audit-isolated`. Its checker passed all 26 captured file hashes and 16 instruction-order contracts. Ordinary bound Lua also verified the relevant option types and public safehouse setting. The repository contains no extracted proprietary source or bytecode.
 
 | Native method and bytecode offsets | Verified behavior |
 |---|---|
@@ -27,13 +27,13 @@ The native count is the number of direct `InventoryItem` objects in `ItemContain
 
 `ServerOptions` builds `publicOptions` from all registered option names in its constructor at offsets `2547` through `2669`, then removes its credential fields and Discord identifiers. `SafehousePreventsLootRespawn` remains public. `ConnectionDetails.writeServerOptions`, offsets `0` through `61`, sends only that public list. `ConnectToServerState.receiveServerOptions`, offsets `0` through `40`, writes the received name-value pairs through `ServerOptions.putOption`.
 
-`ConnectToServerState.Finish` receives public server options at offset `31`, sandbox options at `55`, and the world dictionary at `199`. `receiveWorldDictionary` emits `OnConnected` at offsets `8` through `14`, after those initial option receivers. Bridge can mark the two synchronization flags only after observing that normal native event for the current connection. Merely reading a non-null native default does not prove synchronization. A late external injection that missed the event must leave those flags false.
+`ConnectToServerState.Finish` receives public server options at offset `31`, sandbox options at `55`, and the world dictionary at `199`. `receiveWorldDictionary` emits `OnConnected` at offsets `8` through `11`, after those initial option receivers. Bridge can mark the two synchronization flags only after observing that normal native event for the current connection. Merely reading a non-null native default does not prove synchronization. A late external injection that missed the event must leave those flags false.
 
 The production adapter accepts the following input shape. The getters receive only the names listed above. The public option getter receives only `SafehousePreventsLootRespawn`.
 
 ```lua
 local rules = Rules.snapshot({
-	build = "42.21",
+	build = "42.22.2",
 	multiplayer = true,
 	sessionReady = true,
 	sandboxSynchronized = observedNativeOnConnected,
@@ -68,9 +68,15 @@ The adapter always marks `coverage.fullEligibilityVerified=false` and `locationE
 
 `Rules.countEligibility(rules, directItemListSize)` evaluates only the verified strict count predicate. Its `passes` field is absent when the value or predicate is unverified. A passing result retains `overallEligibility="unknown"` and `currentContents="unverified"`. The supplied count is a conditional input. A remembered count cannot silently become the current pre-respawn count after unseen activity.
 
+## Save and disconnect boundaries
+
+The 42.22.2 `IngameState.updateInternal` emits `OnTickEvenPaused` before checking exit. Its normal exit path calls `GameWindow.save` at offset `187` and emits `OnPostSave` at `207` through `210`. `IngameState.exit` later resets events at `867` and initializes Lua at `986`. `OnPostSave` is a lifecycle barrier before reset. Native save exceptions can precede it, so the event alone does not prove successful disk writes. Atlas must inspect its write results and tolerate repeated shutdown calls.
+
+`GameWindow.exit` retains two guarded `OnPostSave` calls. `ServerDisconnectState.enter` resets event callbacks at `13`, then calls `ISServerDisconnectUI_OnServerDisconnectUI` at `16` through `21`. The narrow fallback covers that ordering in fixtures. Unexpected network loss remains unqualified in the real client.
+
 ## Container identity and inventory observations
 
-These findings concern the same pinned 42.21 JAR. Session rule synchronization through `OnConnected` does not prove that a later container inventory has completed its initial network synchronization. Those are separate native lifecycles.
+The detailed container identity and initial inventory-completion findings below were established on the historical pinned 42.21 JAR. The 42.22.2 native audit rechecked the relevant settings and transaction bindings and retained conservative observation gates. It did not establish a new persistent container generation, inventory-completion marker, or fixture-origin guarantee. Session rule synchronization through `OnConnected` does not prove that a later container inventory has completed its initial network synchronization. Those are separate native lifecycles.
 
 The external `native-observation-evidence8` directory retains `javap -c -p` output in `ItemContainer.txt`, `IsoObject.txt`, `LuaEventManager.txt`, `ContainerID.txt`, `AddInventoryItemToContainerPacket.txt`, and `RequestItemsForContainerPacket.txt`. Its `manifest.json` records the matching JAR hash, class names, successful command exits, and output hashes. This is source-method evidence. It is not a live verification of initial inventory completion.
 
@@ -88,7 +94,7 @@ Iteration 7's ordinary multiplayer observations retained composed identity, stab
 
 The production adapter was completed before its fixture was written. The contract fixture checks the public adapter behavior against nondefault values and the independently inspected native rules. It covers strict threshold equality, zero settings, false booleans, independent synchronization flags, an absent public getter, incomplete lifecycle evidence, unsupported exact builds, malformed values, generation changes, and integration with `Learning.ruleStatus`.
 
-The fixture passes under both Lua `5.1` and the installed unmodified game's Kahlua engine. A later real non-admin client on an isolated dedicated server observed five synchronized nondefault properties. The values were threshold `7`, interval `13` game hours, visit restriction `17` game hours, construction restriction `false`, and safehouse restriction `false`. The native observer recorded each value as a verified session property after the ordinary connection lifecycle. The [qualification record](qualification.md) identifies that evidence and its environment.
+The fixture passes under both Lua `5.1` and the installed unmodified game's Kahlua engine. Both a historical 42.21 real non-admin client and the fresh ordinary 42.22.2 client on isolated dedicated servers observed five synchronized nondefault properties. The values were threshold `7`, interval `13` game hours, visit restriction `17` game hours, construction restriction `false`, and safehouse restriction `false`. The native observer recorded each value as a verified session property after the ordinary connection lifecycle. The [qualification record](qualification.md) identifies that evidence and its environment.
 
 This session observation establishes those properties in the tested connection. It does not establish natural refill frequency, hidden current eligibility, complete inventory synchronization, or every mod combination.
 

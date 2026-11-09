@@ -17,8 +17,8 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "Contents/mods/KnoxAtlas/42/media/knoxatlas"
 PROVIDER = "pz_base_42_21"
-BUILD = "42.21"
-EXPECTED_JAR_SHA256 = "e1a69eb743ede60b213a0fe7f8b83d4fcab773036d256cc4543a336f3b058a33"
+BUILD = "42.22.2"
+EXPECTED_JAR_SHA256 = "3c4a7c5f149d784758c6fb5f8fa85f3a21d572e38bc081400e89035f8120d287"
 TERMS = "https://projectzomboid.com/blog/support/terms-conditions/"
 SOURCE_FILES = (
     "media/lua/server/Items/Distributions.lua",
@@ -580,7 +580,7 @@ def export(game, output, steam_build, effective_date, expected_jar_sha256=EXPECT
     segments = {"vanilla-sources-" + str(index).zfill(3) + ".json": json_bytes(segment)
                 for index, segment in enumerate(split_segments(data), 1)}
     provider = {
-        "schema": 1, "providerId": PROVIDER, "name": "Project Zomboid base distribution facts",
+        "schema": 1, "providerId": PROVIDER, "name": "Project Zomboid " + BUILD + " base distribution facts",
         "lineageId": "theindiestone:projectzomboid:" + BUILD, "datasetVersion": BUILD + "-" + generation,
         "effectiveDate": effective_date, "adapter": "canonical", "domains": ["distributions", "locations"],
         "accessStatus": "approved", "cache": {"retentionAllowed": True}, "sourceClass": "game_snapshot",
@@ -619,7 +619,8 @@ def export(game, output, steam_build, effective_date, expected_jar_sha256=EXPECT
             old.unlink()
     (output / "vanilla-provenance.json").write_bytes(json_bytes(provenance))
     (output / "vanilla-NOTICE.txt").write_text(
-        "Project Zomboid base distribution facts\n\n"
+        "Project Zomboid " + BUILD + " base distribution facts\n\n"
+        "The provider ID pz_base_42_21 is a stable opaque identifier retained for saved source preferences. The dataset version, compatibility and provenance identify this snapshot's actual build.\n\n"
         "Project Zomboid and its base-game data belong to The Indie Stone. KnoxAtlas normalizes declarative item IDs, room types, distribution links, native weights, rolls and literal conditions for noncommercial modding.\n\n"
         "The permission basis is section 2.1 of the Project Zomboid terms, which permits changing and distributing base contents subject to the terms and normal modding restrictions.\n"
         + TERMS + "\n\n"
@@ -638,7 +639,7 @@ def main():
     parser.add_argument("--steam-build", required=True)
     parser.add_argument("--effective-date", required=True)
     parser.add_argument("--expected-jar-sha256", default=EXPECTED_JAR_SHA256,
-                        help="Reviewed build JAR identity; default is the verified 42.21 JAR")
+                        help="Reviewed build JAR identity; default is the verified " + BUILD + " JAR")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args.effective_date):
         parser.error("--effective-date must use YYYY-MM-DD")

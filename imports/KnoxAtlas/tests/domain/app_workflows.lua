@@ -1459,7 +1459,7 @@ local function installShippedBase(bridge)
         local file=assert(io.open(root.."/Contents/mods/KnoxAtlas/42/media/knoxatlas/manifest.json","rb"))
         text=file:read("*a"); file:close()
     end
-    bridge.build="42.21"; bridge.mods={"KnoxAtlas"}
+    bridge.build="42.22.2"; bridge.mods={"KnoxAtlas"}
     bridge.files["KnoxAtlas/media/knoxatlas/manifest.json"]=text
 end
 

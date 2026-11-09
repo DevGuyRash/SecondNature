@@ -9,7 +9,7 @@
       },
       "compatibility": {
         "builds": [
-          "42.21"
+          "42.22.2"
         ],
         "maps": [],
         "verified": false
@@ -19,15 +19,15 @@
         "frame": "pz-world-tiles",
         "mapId": "unknown"
       },
-      "datasetVersion": "42.21-bdd8ee13cab7ab4f",
+      "datasetVersion": "42.22.2-55365a5285f93e12",
       "domains": [
         "distributions",
         "locations"
       ],
       "effectiveDate": "2026-11-09",
       "license": "Project Zomboid terms section 2.1, base-content modification and distribution for noncommercial modding. https://projectzomboid.com/blog/support/terms-conditions/",
-      "lineageId": "theindiestone:projectzomboid:42.21",
-      "name": "Project Zomboid base distribution facts",
+      "lineageId": "theindiestone:projectzomboid:42.22.2",
+      "name": "Project Zomboid 42.22.2 base distribution facts",
       "providerId": "pz_base_42_21",
       "runtimeNetwork": false,
       "schema": 1,

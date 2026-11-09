@@ -6,7 +6,7 @@ local App=require "KnoxAtlas/App"
 local UI=require "KnoxAtlas/UI"
 local TransferObserver=require "KnoxAtlas/TransferObserver"
 
-KnoxAtlas={version="0.1.0",installed=true,apps={},detachers={},pending={},errors={},sessionSynchronized=false}
+KnoxAtlas={version="0.1.1",installed=true,apps={},detachers={},pending={},errors={},sessionSynchronized=false}
 local Atlas=KnoxAtlas
 local observers={}
 

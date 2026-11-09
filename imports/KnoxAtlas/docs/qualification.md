@@ -1,10 +1,26 @@
 # KnoxAtlas qualification status
 
-KnoxAtlas is a standalone client-only development build with a playable native interface. Linux gameplay checks cover Project Zomboid 42.21 through multiplayer iteration 14 and singleplayer iteration 12 on 2026-11-09. The complete product specification remains unqualified for release. The passes below apply to the named workflows and environments.
+KnoxAtlas is a standalone client-only development build with a playable native interface. The current compatibility target is Project Zomboid 42.22.2 Stable. Clean installed-engine checks and a bounded converted-save singleplayer pass use a separate installation. A fresh ordinary multiplayer client also passed its bounded dedicated-server compatibility lane. Historical Linux 42.21 checks reach multiplayer iteration 14 and singleplayer iteration 12 on 2026-11-09. The complete product specification remains unqualified for release. The passes below apply to the named workflows and environments.
 
 The user's [approved scope](approved-scope.md) allows normal multiplayer server activation and local Workshop snapshots. The original [PRD](../PRD.md) remains unchanged. Its absent-server activation experiment failed, and general native HTTPS remained unavailable. The approved replacements do not change those historical outcomes. Executable code lives only in client Lua. The shared directory contains translation data. KnoxAtlas has no LuaBuddy dependency.
 
-## Tested environment and evidence
+## Current 42.22.2 compatibility evidence
+
+The separate test runtime is Project Zomboid `42.22.2`, revision `3d39148846`, Steam public build `26486631`, JAR SHA-256 `3c4a7c5f149d784758c6fb5f8fa85f3a21d572e38bc081400e89035f8120d287`, and bundled Java `25.0.5+8-LTS`. The user's main installation and the backup copied into test storage remained unchanged. The production Bridge reports the full Core build `42.22.2` and preserves native global version `42.22` separately. [42.22.2 compatibility](compatibility-42.22.2.md) describes the data and adapter changes.
+
+External evidence under `compat42-22-2/full-isolated/report.json` records all 33 automated checks passing, with no source-stability differences and passing JAR and JRE stability checks. Its tested archive SHA-256 is `7fa628960efda8ff7ef8bf11571b9406e7f96cf9d402e4255ae27a10149524aa`. It contains 34 Lua modules, 61 runtime files, and 77 archive files. The hash identifies the frozen tested snapshot before this documentation update. The native audit in `compat42-22-2/native-audit-isolated` separately passed 26 bytecode hashes, 16 instruction-order contracts, ordinary Lua bindings, production Bridge construction, and the current native package validator. These reports do not launch gameplay or authenticate to Steam.
+
+The current singleplayer pass used the stopped Solo12 42.21 disposable save clone, converted through native Load. The game warned about invalid metadata IDs during conversion and then entered a playable world. Native Ctrl+F7 opened Atlas 0.1.1 alongside native MapSymbols. The prepared base snapshot was available, and an actual AmbulanceDriverOutfit result retained provenance. Private waypoint creation, asynchronous search, name-only editing with authored fields preserved, visibility changes, deletion with inspector clearing, floor validation, and malformed-query recovery passed. Background work advanced while the simulation stayed paused. This does not establish a fresh singleplayer world, complete catalog publication, or accepted performance.
+
+Real walking with closed inventory panes recorded a new visited cell. Native Quit followed by Load and Play retained the checked private scope, persistent waypoint ID and coordinates, new visit's original first timestamp, Sugar Cubes baseline of one, two preexisting own-action journal entries, and absent execution. No new transfer workflow or route drive was established in this pass. `compat42-22-2/solo/ui-qa-solo4222.json` records nine passing and three unqualified checks. Both memory and waypoint generations passed independent byte-length, checksum, and JSON checks. All 61 runtime files matched the frozen archive after normal exit. The client and isolated display exited normally, and the temporary Xauthority file was removed. Creation and deletion refresh search asynchronously. The first captures retained an empty or stale result before background work advanced. The check does not establish instantaneous search updates.
+
+The fresh ordinary multiplayer lane is recorded in `compat42-22-2/mp/ui-qa-mp4222.json`. A fresh Atlas configuration connected through normal server metadata activation with no server Lua. The ordinary non-host client verified native 42.22.2 and Atlas 0.1.1, displayed the actual AmbulanceDriverOutfit result and provenance during pending indexing, and passed floor validation, waypoint editing and deletion, hidden search, malformed-query recovery, and on-foot visits without inventory inspection. Connected native rules verified threshold seven, interval 13 game hours, visit restriction 17 game hours, and construction and safehouse restrictions false.
+
+Native mailbox inspection and transfers changed the count from one to zero and back to one. Both removal and return produced confirmed journal deltas. Synchronization remained stabilized and identity composed. After normal Quit with private jobs queued, an ordinary same-character reconnect retained the private scope, four visit IDs with exact first timestamps, the persistent waypoint's ID, note, and coordinates, a baseline of one, both journal entries, and absent execution. `compat42-22-2/mp/reconnect-proof.json` records the comparisons. Independently checked persisted generations cover three snapshots. All 61 staged runtime files matched the frozen archive, and final normal Quit returned to the title menu.
+
+This multiplayer lane used one Linux non-Steam dedicated connection. It had no plan, active trip, or vehicle. It therefore does not requalify clearing an active trip, driving, towing, ETA, fuel, or travel learning. Clipboard was not repeated, native acquisition remained partial, and limited minimap visibility and toggling do not establish universal coexistence. The historical driving and two-reconnect passes below remain 42.21 evidence. Required CI and release work remain separate from these bounded gameplay results.
+
+## Historical 42.21 environment and evidence
 
 Gameplay used Linux, Project Zomboid 42.21.0, native revision `4a0e9546ec`, Steam build ID `25485521`, and the game's Java 25.0.1 runtime. The installed game JAR SHA-256 was `e1a69eb743ede60b213a0fe7f8b83d4fcab773036d256cc4543a336f3b058a33`.
 
@@ -23,7 +39,7 @@ The native iteration 14 archive has 34 Lua files, 61 runtime files, and 76 archi
 
 Singleplayer iteration 12 used a clone of the stopped disposable Solo10 world, at 1920 by 1080 with Mesa llvmpipe on an isolated Xvfb display. Its timings are single-run observations. They do not establish a fresh corpus, reference-hardware performance, p95, frame pacing, or minimum FPS.
 
-## Current native workflow results
+## Historical 42.21 native workflow results
 
 | Workflow | Observed result | Evidence and limit |
 | --- | --- | --- |
@@ -48,7 +64,7 @@ Singleplayer iteration 12 used a clone of the stopped disposable Solo10 world, a
 | Walking visits | Real walking produced searchable new 10-tile visited cells without container inspection. A singleplayer crossing used closed inventory panes. Iteration 14 preserved two new multiplayer visit IDs and their original first timestamps across two reconnects. | `solo-12/ui-qa-solo12.json`, `ui-qa-13.json`, and native iteration 14 checksummed readbacks. No inventory observation was fabricated. |
 | Synchronized rules | The multiplayer client observed threshold 7, interval 13 game hours, visit restriction 17 game hours, and construction and safehouse restrictions false. | `qa4-final-observer.json`. These properties do not establish current container eligibility or natural refill. |
 
-## Inferred routing and driving
+## Historical 42.21 inferred routing and driving
 
 Multiplayer iteration 13 requested Start new trip through the native interface. The request promoted pending street work and then graph work to priority 2. Repeated same-input requests advanced the existing graph job rather than restarting it. A two-leg route of 60.447265625 tiles became feasible at the default 1 ms and 1,000-operation settings. These are observed workflow results, rather than an accepted completion-time budget.
 
@@ -60,7 +76,7 @@ The configured 12-tile arrival radius recorded the first stop as arrived, and th
 
 Native fuel units `l` and capacity 59 were readable. Multiplayer fuel synchronization remained unverified, modeled driving time remained unavailable, and strict travel and fuel learning abstained. Actual inferred driving does not establish a valid training sample, calibrated ETA, or fuel accuracy.
 
-## Exit repair and reconnect durability
+## Historical exit repair and reconnect durability
 
 Iteration 13 exposed two real failures. Ten live visits became six after ordinary Quit and reconnect. Independently decoded memory generation 238 held revision 418 and five visits, while the live pre-quit state had revision 450 and ten visits. Reconnect recorded the current cell again. Separately, library Load cleared execution in the running app, but the previous trip returned paused after reconnect. Four confirmed transfer actions and retained container journals, original waypoints, and named plans survived. The failed run did not recover its lost visits.
 
@@ -73,6 +89,8 @@ The first reconnect read memory generation 240 with raw revision 433, all eight 
 The native map later refused to open with its TooDark guard. The pre-quit and reconnect Memory readbacks did not render. The reconnect durability result rests on raw app observations and independently decoded native persisted files retained under `qa14-persisted-after-quit`. It does not claim that all restored Memory rows were visibly queried after reconnect. The repair is prospective and does not reconstruct the visits already lost in iteration 13. Unexpected network-loss behavior remains unqualified in the real UI. Its disconnect callback has fixture coverage only.
 
 ## Source completeness and native limits
+
+The current bundled base-game snapshot was regenerated from 42.22.2. It retains the opaque provider ID `pz_base_42_21` for saved preference compatibility, with actual lineage and dataset identity for 42.22.2. The historical timing and native-publication observations below remain labeled by their original runs.
 
 The bundled base-game snapshot contains 2,452 records and 40,592 possible-source relations across ten JSON files totaling 20,576,699 bytes. Literal parsing, exact regeneration, pack ingestion, and room-class binding have fixture coverage. The [fixed built-in cache contract](architecture.md#fixed-built-in-data-cache) requires exact dataset and manifest identity. External providers remain passive JSON.
 
@@ -105,7 +123,7 @@ Private storage permits 64 MiB, 1,024 segments, and four million data nodes. A n
 
 ## Automated coverage and requirement map
 
-`integrated14/report.json` records 32 passing checks, including the archive contract, launcher safety, portable domain suites, 123,120 independent regex-oracle comparisons, source regeneration, native storage and codec contracts, compiler bounds, the native Workshop package validator, and source stability. Installed-engine suites include 89 application workflow cases, 29 UI dataflow cases, six scheduler cases, and eight catalog-composition cases. Fixtures do not substitute for the separate gameplay observations.
+The historical 42.21 `integrated14/report.json` records 32 passing checks, including the archive contract, launcher safety, portable domain suites, 123,120 independent regex-oracle comparisons, source regeneration, native storage and codec contracts, compiler bounds, the native Workshop package validator, and source stability. Installed-engine suites include 89 application workflow cases, 29 UI dataflow cases, six scheduler cases, and eight catalog-composition cases. Fixtures do not substitute for the separate gameplay observations.
 
 The installed `SteamWorkshopItem` reader and `validateContents` check metadata, preview, version folders, mod IDs, and content types in a disposable local cache. This invokes no Steam API initialization, authentication, upload, publication, or subscription. The Workshop item ID remains blank and visibility private. Owner Steam deployment and a fresh subscription remain required release work.
 
@@ -142,4 +160,4 @@ These mappings identify relevant evidence. They do not assert that every normati
 
 The full PRD remains incomplete. Principal gaps include complete native item and world publication, conditional location queries, all source-policy semantics, a third independent permissioned external source, certified physical route data, complete traversal, towing, calibrated ETA and fuel, and strict native refill training. Windows, other game builds, physical controller input, hosted multiplayer, real network-loss recovery, full native-map and minimap parity, held-out calibration, frame-tail soak, and accepted p95 measurements remain unqualified.
 
-The latest bounded passes establish useful native behavior and prospective normal-exit repair. They do not establish every mod combination, cross-platform support, accepted reference-hardware performance, Steam subscription delivery, Workshop publication, or a complete release verdict.
+The bounded current and historical passes establish the named native workflows and prospective normal-exit repair. They do not establish every mod combination, cross-platform support, accepted reference-hardware performance, Steam subscription delivery, Workshop publication, or a complete release verdict.

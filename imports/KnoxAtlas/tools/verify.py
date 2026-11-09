@@ -117,6 +117,7 @@ def main():
                         help="installed game directory containing projectzomboid.jar and jre64/bin/java")
     parser.add_argument("--evidence", type=Path,
                         help="fresh output directory; default is an ignored .local/evidence/verify-* directory")
+    parser.add_argument("--expected-jar-sha256", help="require one reviewed installed-engine identity")
     args = parser.parse_args()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     evidence = (args.evidence or ROOT / ".local/evidence" / f"verify-{stamp}").expanduser().resolve()
@@ -126,6 +127,8 @@ def main():
     if not lua or not shutil.which("luac5.1"):
         parser.error("lua5.1 and luac5.1 are required; install Lua 5.1 before running verification")
     game = args.game.expanduser().resolve() if args.game else None
+    if args.expected_jar_sha256 and (not game or not re.fullmatch(r"[0-9a-f]{64}", args.expected_jar_sha256)):
+        parser.error("--expected-jar-sha256 requires --game and a lowercase SHA-256 digest")
     if game and (not (game / "projectzomboid.jar").is_file()
                  or not (game / "jre64/bin/java").is_file() or not shutil.which("javac")):
         parser.error("--game requires the installed game JAR, its Java runtime, and javac 25 or later")
@@ -136,6 +139,8 @@ def main():
               "nativeEngine": "requested" if game else "not_run",
               "liveGame": "not_run", "evidence": str(evidence), "inputs": input_hashes(),
               "runtime": runtime_identity(lua, game)}
+    if args.expected_jar_sha256 and report["runtime"]["native"]["jarSha256"] != args.expected_jar_sha256:
+        parser.error("Installed engine identity does not match --expected-jar-sha256")
     report_path = evidence / "report.json"
     archive = evidence / "KnoxAtlas.zip"
     report["checks"].append(run_check("build", [sys.executable, str(ROOT / "tools/build.py"),
@@ -153,7 +158,8 @@ def main():
         checks.extend(("domain-" + path.stem, [lua, str(path)], 120)
                       for path in domain_checks)
         checks.append(("regex-oracle", [sys.executable, str(ROOT / "tests/domain/regex_oracle.py")], 180))
-        checks.append(("vanilla-exporter", [sys.executable, str(ROOT / "tests/domain/vanilla_sources.py")], 120))
+        checks.append(("vanilla-exporter", [sys.executable, str(ROOT / "tests/domain/vanilla_sources.py")]
+                       + (["--game", str(game)] if game else []), 120))
         for name, command, timeout in checks:
             report["checks"].append(run_check(name, command, evidence, timeout))
         if game:
@@ -162,6 +168,7 @@ def main():
             native = [path for path in native if path.name != "catalog_relations.lua"]
             command = [sys.executable, str(ROOT / "tests/native/run.py"), "--game", str(game),
                        "--evidence", str(evidence / "native"), "--timeout", "600", "--heap", "1g", *map(str, native)]
+            command[2:2] = ["--expected-jar-sha256", report["runtime"]["native"]["jarSha256"]]
             report["checks"].append(run_check("native-engine", command, evidence, 3600))
             report["nativeEngine"] = report["checks"][-1]["status"]
             report["checks"].append(run_check("builtin-compiler-bounds", [sys.executable,
@@ -170,6 +177,8 @@ def main():
             report["checks"].append(run_check("native-workshop-package", [sys.executable,
                 str(ROOT / "tests/native/workshop-package.py"), "--game", str(game), "--archive", str(archive),
                 "--evidence", str(evidence / "native-workshop-package")], evidence, 180))
+            stable = runtime_identity(lua, game)["native"] == report["runtime"]["native"]
+            report["checks"].append({"name": "native-runtime-stability", "status": "pass" if stable else "fail"})
     current_inputs = input_hashes()
     changed = sorted(name for name in report["inputs"].keys() | current_inputs.keys()
                      if report["inputs"].get(name) != current_inputs.get(name))

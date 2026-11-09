@@ -50,7 +50,7 @@ end
 getActivatedMods=function() return list({"KnoxAtlas"}) end
 getLotDirectories=function() return list({"Muldraugh, KY"}) end
 getTimestampMs=function() return 1000 end
-getGameVersion=function() return "42.21" end
+getGameVersion=function() return "42.22.2" end
 getScriptManager=function() return {getAllItems=function() return list(definitions) end,
     FindItem=function(_,name)
         for _,value in ipairs(definitions) do

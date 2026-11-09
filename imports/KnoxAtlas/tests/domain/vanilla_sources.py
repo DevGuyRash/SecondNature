@@ -37,10 +37,12 @@ def pack(directory):
     return provider, records, relations
 
 
-def run_export(game, output):
-    result = subprocess.run([sys.executable, str(TOOL), "--game", str(game), "--output", str(output),
-                             "--steam-build", "25485521", "--effective-date", "2026-11-09",
-                             "--expected-jar-sha256", hashlib.sha256((game / "projectzomboid.jar").read_bytes()).hexdigest()],
+def run_export(game, output, fixture_jar_sha256=None):
+    command = [sys.executable, str(TOOL), "--game", str(game), "--output", str(output),
+               "--steam-build", "26486631", "--effective-date", "2026-11-09"]
+    if fixture_jar_sha256 is not None:
+        command.extend(["--expected-jar-sha256", fixture_jar_sha256])
+    result = subprocess.run(command,
                             cwd=ROOT, check=True, capture_output=True, text=True, timeout=90)
     return json.loads(result.stdout)
 
@@ -104,12 +106,13 @@ SuburbsDistributions = distributionTable;
             (output / "manifest.json").write_text(json.dumps({"schema": 1, "providers": [existing]}))
             original_game = contents(game)
             refused = subprocess.run([sys.executable, str(TOOL), "--game", str(game), "--output", str(output),
-                                      "--steam-build", "25485521", "--effective-date", "2026-11-09"],
+                                      "--steam-build", "26486631", "--effective-date", "2026-11-09"],
                                      cwd=ROOT, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("does not match the reviewed build identity", refused.stderr)
             self.assertEqual(list(output.iterdir()), [output / "manifest.json"])
-            summary = run_export(game, output)
+            fixture_hash = hashlib.sha256(b"fixture jar identity").hexdigest()
+            summary = run_export(game, output, fixture_hash)
             provider, records, relations = pack(output)
             self.assertEqual(summary["coverage"]["records"], 5)
             self.assertEqual(summary["coverage"]["relations"], 10)
@@ -120,7 +123,11 @@ SuburbsDistributions = distributionTable;
             self.assertEqual(provider["sourceClass"], "game_snapshot")
             self.assertEqual(provider["coordinateSpec"]["mapId"], "unknown")
             self.assertFalse(provider["compatibility"]["verified"])
-            self.assertEqual(provider["lineageId"], "theindiestone:projectzomboid:42.21")
+            self.assertEqual(provider["providerId"], "pz_base_42_21")
+            self.assertEqual(provider["name"], "Project Zomboid 42.22.2 base distribution facts")
+            self.assertEqual(provider["lineageId"], "theindiestone:projectzomboid:42.22.2")
+            self.assertEqual(provider["compatibility"]["builds"], ["42.22.2"])
+            self.assertTrue(provider["datasetVersion"].startswith("42.22.2-"))
             self.assertEqual(json.loads((output / "manifest.json").read_text())["providers"][1], existing)
             classes = [value for value in records if value["kind"] == "location_class"]
             self.assertEqual(sorted(value["properties"]["roomType"] for value in classes), ["garage", "kitchen"])
@@ -152,7 +159,7 @@ SuburbsDistributions = distributionTable;
             self.assertTrue(provenance["unsupportedRuntimeBlocks"])
             self.assertTrue(any(value["reason"] == "unresolved_table_reference:ClutterTables.DeskJunk"
                                 for value in provenance["unsupportedFacts"]))
-            self.assertEqual(run_export(game, output), summary)
+            self.assertEqual(run_export(game, output, fixture_hash), summary)
             self.assertEqual(contents(output), first_output)
 
     def test_parser_preserves_literal_table_semantics_without_computed_values(self):
@@ -199,12 +206,23 @@ local distributionTable = {
 def check_installed(game):
     shipped = ROOT / "Contents/mods/KnoxAtlas/42/media/knoxatlas"
     before = {path.name: path.read_bytes() for path in shipped.glob("vanilla*.json")}
+    shipped_provider = next(value for value in json.loads((shipped / "manifest.json").read_text())["providers"]
+                            if value["providerId"] == "pz_base_42_21")
+    provenance = json.loads(before["vanilla-provenance.json"])
+    if (provenance["build"] != "42.22.2" or provenance["steamBuild"] != "26486631"
+            or provenance["runtimeClasspaths"] != [{"path": "projectzomboid.jar", "sha256":
+                "3c4a7c5f149d784758c6fb5f8fa85f3a21d572e38bc081400e89035f8120d287"}]):
+        raise AssertionError("Shipped provenance must identify the reviewed 42.22.2 public build")
     with tempfile.TemporaryDirectory(prefix="knoxatlas-vanilla-installed-") as directory:
         output = Path(directory)
         run_export(game, output)
         actual = {path.name: path.read_bytes() for path in output.glob("vanilla*.json")}
         if actual != before:
             raise AssertionError("Installed source export does not reproduce the shipped vanilla files")
+        if json.loads((output / "manifest.json").read_text())["providers"] != [shipped_provider]:
+            raise AssertionError("Installed source export does not reproduce the shipped vanilla manifest")
+        if (output / "vanilla-NOTICE.txt").read_bytes() != (shipped / "vanilla-NOTICE.txt").read_bytes():
+            raise AssertionError("Installed source export does not reproduce the shipped vanilla notice")
     print("PASS installed vanilla export reproduces every shipped segment and provenance hash")
 
 

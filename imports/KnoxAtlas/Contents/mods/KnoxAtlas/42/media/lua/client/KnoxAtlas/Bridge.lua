@@ -83,7 +83,8 @@ function Bridge.new(playerNum)
     self.maps=strings(global("getLotDirectories"))
     self.modSignature=hash(table.concat(self.mods,"|"))
     self.mapSignature=hash(table.concat(self.maps,"|"))
-    self.build=tostring(global("getGameVersion") or "unknown")
+    self.nativeBuild=tostring(global("getGameVersion") or "unknown")
+    self.build=tostring(call(global("getCore"),"getGameAndBuildVersion") or self.nativeBuild)
     return self
 end
 

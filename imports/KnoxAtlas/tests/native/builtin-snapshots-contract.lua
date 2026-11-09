@@ -16,7 +16,7 @@ local function read(_,path,maximum)
     if #value>maximum then return nil,"oversized" end
     return value
 end
-local discovery=finish(Packs.discoverJob({"KnoxAtlas"},read,"42.21"))
+local discovery=finish(Packs.discoverJob({"KnoxAtlas"},read,"42.22.2"))
 local manifest
 for _,value in ipairs(discovery.manifests) do if value.providerId=="pz_base_42_21" then manifest=value end end
 assert(manifest,"The actual bundled manifest must pass native discovery")
@@ -38,7 +38,7 @@ for _,key in ipairs({"modId","providerId","sourceId","datasetVersion","manifestC
 end
 assert(BuiltinSnapshots.lookup(nil)==nil and BuiltinSnapshots.lookup(false)==nil)
 local ordinary=finish(Packs.refreshJob({manifest},{},{enabled=true,reason="manual",nowMs=0,
-    build="42.21",mapId="fixture-active",activeMaps={"FixtureMap"},readModFile=read,
+    build="42.22.2",mapId="fixture-active",activeMaps={"FixtureMap"},readModFile=read,
     config={pz_base_42_21={enabled=true,policy="manual"}}}))
 assert(ordinary.ledger[1].status=="ready",ordinary.ledger[1].reason)
 local reference=assert(ordinary.cache.pz_base_42_21)

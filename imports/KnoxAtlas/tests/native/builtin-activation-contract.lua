@@ -35,14 +35,14 @@ local function same(expected,actual,path)
     end
     for key in pairs(actual) do assert(expected[key]~=nil,path.." added "..tostring(key)) end
 end
-local discovery=finish(Packs.discoverJob({"KnoxAtlas"},read,"42.21"))
+local discovery=finish(Packs.discoverJob({"KnoxAtlas"},read,"42.22.2"))
 local manifest
 for _,value in ipairs(discovery.manifests) do if value.providerId=="pz_base_42_21" then manifest=value end end
 assert(manifest,"The shipped snapshot must pass ordinary manifest discovery")
 local id=manifest.providerId
 local compiled=assert(BuiltinSnapshots.lookup(manifest))
 local function run(previous,config,overrides,source)
-    local policy={enabled=true,reason="manual",nowMs=1000,build="42.21",mapId="fixture-active",activeMaps={"FixtureMap"},
+    local policy={enabled=true,reason="manual",nowMs=1000,build="42.22.2",mapId="fixture-active",activeMaps={"FixtureMap"},
         readModFile=read,builtinSnapshot=BuiltinSnapshots.lookup,config={[id]=config or {enabled=true,policy="manual"}}}
     for key,value in pairs(overrides or {}) do policy[key]=value end
     return finish(Packs.refreshJob({source or manifest},previous or {},policy))
@@ -113,6 +113,9 @@ local quarantined=run(first.cache,nil,{quarantined={[id]="fixture quarantine"}})
 assert(#quarantined.partitions==0 and quarantined.ledger[1].status=="quarantined")
 local incompatible=run(nil,nil,{build="42.wrong"})
 assert(#incompatible.partitions==0 and incompatible.cache[id]==nil and incompatible.ledger[1].status=="quarantined")
+local previousBuild=run(nil,nil,{build="42.21"})
+assert(#previousBuild.partitions==0 and previousBuild.cache[id]==nil and previousBuild.ledger[1].status=="quarantined",
+    "A 42.22.2 dataset must not claim compatibility with the previous 42.21 build")
 local rolledBack=run(first.cache,nil,{nowMs=999})
 assert(rolledBack.ledger[1].status=="clock_wait" and rolledBack.cache[id].checkedAtMs==1000)
 assert(reads==0,"Blocked or deferred checks must not read built-in data")

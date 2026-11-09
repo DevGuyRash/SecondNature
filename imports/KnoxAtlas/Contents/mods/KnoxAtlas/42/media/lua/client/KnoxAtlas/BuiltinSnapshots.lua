@@ -44,7 +44,7 @@ end
 
 local preparedSource,prepared
 local activated=completeAtModuleLoad(Packs.refreshJob({cache.manifest},{[identity.providerId]=cache},
-    {enabled=true,reason="manual",nowMs=0,build="42.21",mapId="unknown",activeMaps={},
+    {enabled=true,reason="manual",nowMs=0,build=cache.manifest.compatibility.builds[1],mapId="unknown",activeMaps={},
         builtinSnapshot=BuiltinSnapshots.lookup,config={[identity.providerId]={enabled=true,policy="manual"}}}))
 if activated and #activated.partitions==1 then
     preparedSource=activated.partitions[1]

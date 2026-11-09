@@ -61,12 +61,12 @@ for pair = 1, pairCount do
     for _, side in ipairs(order) do
         local module = side == "before" and BeforePacks or Packs
         local started = probeNanos()
-        local discovery = finish(module.discoverJob({"KnoxAtlas"}, read, "42.21"))
+        local discovery = finish(module.discoverJob({"KnoxAtlas"}, read, "42.22.2"))
         local manifest
         for _, value in ipairs(discovery.manifests) do if value.providerId == "pz_base_42_21" then manifest = value end end
         assert(manifest, "the actual source provider must pass discovery")
         local result = finish(module.refreshJob({manifest}, {}, {enabled = true, reason = "manual", nowMs = 1000,
-            build = "42.21", mapId = "fixture-active", activeMaps = {"FixtureMap"}, readModFile = read,
+            build = "42.22.2", mapId = "fixture-active", activeMaps = {"FixtureMap"}, readModFile = read,
             config = {pz_base_42_21 = {enabled = true, policy = "manual"}}}))
         local elapsed = (probeNanos() - started) / 1000000
         assert(result.ledger[1].status == "ready", tostring(result.ledger[1].reason))

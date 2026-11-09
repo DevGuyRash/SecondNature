@@ -7,7 +7,7 @@ local function options(threshold, interval, visit, construction)
 end
 
 local function info(multiplayer, values, safehouse)
-    return {build="42.21", multiplayer=multiplayer, sessionReady=true,
+    return {build="42.22.2", multiplayer=multiplayer, sessionReady=true,
         sandboxSynchronized=true, publicOptionsSynchronized=true, definitionSignature="native-test-definitions",
         readSandbox=function(name)
             assert(name == "MaxItemsForLootRespawn" or name == "HoursForLootRespawn"
@@ -101,7 +101,7 @@ unknownModeInfo.readPublicOption = nil
 assert(not Rules.snapshot(unknownModeInfo).properties.threshold.verified,
     "a missing session mode must not be interpreted as a verified local game")
 
-for _, build in ipairs({"42.20", "42.21.0", "42.22", "unknown"}) do
+for _, build in ipairs({"42.20", "42.21", "42.21.0", "42.22", "42.22.1", "42.22.3", "unknown"}) do
     local unknown = Rules.snapshot({build=build, multiplayer=false, sessionReady=true,
         readSandbox=function() error("unsupported builds must not read candidate properties") end,
         readPublicOption=function() error("unsupported builds must not read candidate public options") end})

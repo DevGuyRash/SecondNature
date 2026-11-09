@@ -34,7 +34,7 @@ local manifest=(require "KnoxAtlas/BuiltinSnapshotsData/Metadata").data.cache.ma
 local compiled=assert(BuiltinSnapshots.lookup(manifest))
 local id=manifest.providerId
 local function activate(config,overrides)
-    local policy={enabled=true,reason="manual",nowMs=1000,build="42.21",mapId="fixture-active",activeMaps={"FixtureMap"},
+    local policy={enabled=true,reason="manual",nowMs=1000,build="42.22.2",mapId="fixture-active",activeMaps={"FixtureMap"},
         builtinSnapshot=BuiltinSnapshots.lookup,config={[id]=config or {enabled=true,policy="manual"}}}
     for key,value in pairs(overrides or {}) do policy[key]=value end
     local result=finish(Packs.refreshJob({manifest},{[id]=compiled},policy))

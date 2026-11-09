@@ -2,4 +2,4 @@ name=KnoxAtlas
 id=KnoxAtlas
 author=DevGuyRash
 description=Standalone atlas, search, navigation and private exploration memory. Client runtime; normal server opt-in for multiplayer.
-versionMin=42.21
+versionMin=42.22

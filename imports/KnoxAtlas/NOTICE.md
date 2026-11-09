@@ -35,7 +35,7 @@ The Vehicle annotation includes the reviewed refueling paragraph. The Fuel annot
 
 ## Vanilla game-derived source facts
 
-The vanilla-sources JSON files contain an original normalized index derived from the installed vanilla 42.21 declarative distribution tables. They retain canonical item identifiers, room and container classes, native entry weights, and literal conditions. They contain no Lua source, executable functions, art, images, live inventories, or predetermined world coordinates. Game content remains The Indie Stone's property. This is an unofficial, noncommercial fan mod.
+The vanilla-sources JSON files contain an original normalized index derived from the reviewed vanilla 42.22.2 declarative distribution tables. They retain canonical item identifiers, room and container classes, native entry weights, and literal conditions. They contain no Lua source, executable functions, art, images, live inventories, or predetermined world coordinates. Game content remains The Indie Stone's property. This is an unofficial, noncommercial fan mod.
 
 The redistribution basis is the express game-content permission in section 2.1 of [The Indie Stone terms](https://projectzomboid.com/blog/support/terms-conditions/), subject to those terms and the [modding policy](https://projectzomboid.com/blog/modding-policy/). That permission is the basis for this particular metadata adaptation. It is not a general software licence or permission to copy other modders' work. Thanks to The Indie Stone for creating Project Zomboid. Preserve this credit, the source provenance, and the noncommercial distribution conditions.
 

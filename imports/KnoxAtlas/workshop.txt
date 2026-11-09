@@ -1,0 +1,6 @@
+version=1
+id=
+title=KnoxAtlas
+description=KnoxAtlas is a standalone client atlas for Project Zomboid Build 42. Enable it through the normal mod system, open the native map, and choose Atlas or press Ctrl+F7. Multiplayer servers activate it normally with Mods=KnoxAtlas. No LuaBuddy, Java agent, companion service, or player setup command is required. Search local definitions and installed reference snapshots, keep private waypoints and exploration memory, and plan routes with separate trip guidance. Private records stay local unless you export them. Snapshot facts and possible sources do not prove current stock, and unsupported route geometry remains unavailable unless you opt into labeled inference. Development qualification covers limited Linux 42.21 gameplay, not the complete specification, every feature, or other platforms. Source rights, tested scope, and remaining limits: https://github.com/DevGuyRash/KnoxAtlas
+tags=Build 42;Interface;Map
+visibility=private

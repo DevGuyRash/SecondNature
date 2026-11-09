@@ -1,0 +1,131 @@
+{
+  "providers": [
+    {
+      "accessStatus": "approved",
+      "adapter": "canonical",
+      "attribution": "Project Zomboid base-game facts, The Indie Stone. Normalized by KnoxAtlas for noncommercial modding. https://projectzomboid.com/blog/support/terms-conditions/",
+      "cache": {
+        "retentionAllowed": true
+      },
+      "compatibility": {
+        "builds": [
+          "42.21"
+        ],
+        "maps": [],
+        "verified": false
+      },
+      "containsCoordinates": false,
+      "coordinateSpec": {
+        "frame": "pz-world-tiles",
+        "mapId": "unknown"
+      },
+      "datasetVersion": "42.21-bdd8ee13cab7ab4f",
+      "domains": [
+        "distributions",
+        "locations"
+      ],
+      "effectiveDate": "2026-11-09",
+      "license": "Project Zomboid terms section 2.1, base-content modification and distribution for noncommercial modding. https://projectzomboid.com/blog/support/terms-conditions/",
+      "lineageId": "theindiestone:projectzomboid:42.21",
+      "name": "Project Zomboid base distribution facts",
+      "providerId": "pz_base_42_21",
+      "runtimeNetwork": false,
+      "schema": 1,
+      "segments": [
+        "media/knoxatlas/vanilla-sources-001.json",
+        "media/knoxatlas/vanilla-sources-002.json",
+        "media/knoxatlas/vanilla-sources-003.json",
+        "media/knoxatlas/vanilla-sources-004.json",
+        "media/knoxatlas/vanilla-sources-005.json",
+        "media/knoxatlas/vanilla-sources-006.json",
+        "media/knoxatlas/vanilla-sources-007.json",
+        "media/knoxatlas/vanilla-sources-008.json",
+        "media/knoxatlas/vanilla-sources-009.json",
+        "media/knoxatlas/vanilla-sources-010.json"
+      ],
+      "sourceClass": "game_snapshot"
+    },
+    {
+      "accessStatus": "approved",
+      "adapter": "canonical",
+      "attribution": "Knox Toolkit, https://knoxtoolkit.com . Compilation and original effect descriptions. Game facts belong to The Indie Stone; some facts derive from PZwiki.",
+      "cache": {
+        "retentionAllowed": true
+      },
+      "compatibility": {
+        "builds": [],
+        "maps": [],
+        "verified": false
+      },
+      "containsCoordinates": false,
+      "coordinateSpec": {
+        "floorField": "z",
+        "frame": "pz-world-tiles",
+        "mapId": "active_world"
+      },
+      "datasetVersion": "2026-10-23-a49030997f83",
+      "effectiveDate": "2026-10-23",
+      "license": "KnoxToolkit attributed JSON reuse grant, https://knoxtoolkit.com/sources/",
+      "lineageId": "pz-game-and-pzwiki",
+      "name": "KnoxToolkit references",
+      "providerId": "knoxtoolkit",
+      "runtimeNetwork": false,
+      "schema": 1,
+      "segments": [
+        "media/knoxatlas/toolkit.json"
+      ],
+      "sourceClass": "annotation",
+      "upstreamBuilds": [
+        "42.18",
+        "42.20.2"
+      ],
+      "upstreamLineageIds": [
+        "pz-game",
+        "pzwiki"
+      ]
+    },
+    {
+      "accessStatus": "approved",
+      "adapter": "wiki_export",
+      "attribution": "PZwiki contributors, https://pzwiki.net . Per-article revision and history links in pzwiki.json. Edited plaintext excerpts under CC BY-NC-SA 3.0.",
+      "cache": {
+        "retentionAllowed": true
+      },
+      "compatibility": {
+        "builds": [],
+        "maps": [],
+        "verified": false
+      },
+      "containsCoordinates": false,
+      "coordinateSpec": {
+        "floorField": "z",
+        "frame": "pz-world-tiles",
+        "mapId": "active_world"
+      },
+      "datasetVersion": "reviewed-e0f0c098798c2943",
+      "effectiveDate": "2026-11-06",
+      "license": "CC BY-NC-SA 3.0, https://creativecommons.org/licenses/by-nc-sa/3.0/",
+      "lineageId": "pzwiki",
+      "name": "PZwiki reviewed annotations",
+      "providerId": "pzwiki",
+      "runtimeNetwork": false,
+      "schema": 1,
+      "segments": [
+        "media/knoxatlas/pzwiki.json"
+      ],
+      "sourceClass": "annotation",
+      "upstreamBuilds": [
+        "42.0.2",
+        "42.10.0",
+        "42.11.0",
+        "42.16.0",
+        "42.18.0",
+        "42.20.2"
+      ],
+      "upstreamLineageIds": [
+        "pzwiki"
+      ]
+    }
+  ],
+  "schema": 1
+}

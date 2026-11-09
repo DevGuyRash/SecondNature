@@ -1,0 +1,19 @@
+Knox Toolkit attributed JSON reuse grant
+
+Credit: Knox Toolkit, https://knoxtoolkit.com
+Source notice: https://knoxtoolkit.com/sources/
+JSON license field: facts; credit knoxtoolkit.com
+
+The JSON tables in /data/traits.json, /data/occupations.json, /data/skills.json
+and /data/meta.json are free to download and reuse, as long as you credit
+Knox Toolkit with a link to knoxtoolkit.com.
+
+These terms cover Knox Toolkit's compilation and original effect descriptions.
+Project Zomboid and its game data belong to The Indie Stone. Some facts derive
+from PZwiki. Shared facts do not provide independent corroboration.
+
+KnoxAtlas converts the named tables to plaintext reference annotations and
+retains facts, descriptions, source-build metadata, attribution, and hashes.
+No artwork, map tiles, source code, or other website datasets are included.
+The published notice contains no numerical retention expiry or request quota.
+This is a notice of the publisher's grant, not a general software license.

@@ -1,0 +1,4336 @@
+{
+  "records": [
+    {
+      "aliases": [
+        "adrenalinejunkie"
+      ],
+      "id": "reference:knoxtoolkit.traits.adrenaline-junkie",
+      "kind": "reference",
+      "name": "Adrenaline Junkie",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "You move a little faster while badly panicked; PZwiki puts the bonus at +0.20 to +0.25 base speed at the top panic levels.",
+        "exclusive": [
+          "Agoraphobic",
+          "Claustrophobic",
+          "Cowardly",
+          "Desensitized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "agoraphobic"
+      ],
+      "id": "reference:knoxtoolkit.traits.agoraphobic",
+      "kind": "reference",
+      "name": "Agoraphobic",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -4,
+        "description": "Panic builds whenever you are outside, and your foraging search radius shrinks (wiki).",
+        "exclusive": [
+          "Adrenaline Junkie",
+          "Brave",
+          "Claustrophobic",
+          "Desensitized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "allthumbs"
+      ],
+      "id": "reference:knoxtoolkit.traits.all-thumbs",
+      "kind": "reference",
+      "name": "All Thumbs",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "Moving items between containers takes much longer (wiki: 400% transfer time), you cannot craft while walking, and rope climbing and weapon shouldering are slower.",
+        "exclusive": [
+          "Dextrous"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "fishing"
+      ],
+      "id": "reference:knoxtoolkit.traits.angler",
+      "kind": "reference",
+      "name": "Angler",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Adds 1 Fishing, lets you make and fix fishing rods and chum, and helps foraging.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fishing": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "artisan"
+      ],
+      "id": "reference:knoxtoolkit.traits.artisan",
+      "kind": "reference",
+      "name": "Artisan",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Adds one level each in Glassmaking and Pottery and unlocks a set of glass recipes such as jars, bottles and window panels.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Glassmaking": 1,
+          "Pottery": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "athletic"
+      ],
+      "id": "reference:knoxtoolkit.traits.athletic",
+      "kind": "reference",
+      "name": "Athletic",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 10,
+        "description": "Adds 4 Fitness levels for faster, longer running (wiki: +20% run speed, 20% less endurance used).",
+        "exclusive": [
+          "Fit",
+          "High Weight",
+          "Out of Shape",
+          "Smoker",
+          "Unfit",
+          "Very High Weight",
+          "Very Low Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": 4
+        }
+      }
+    },
+    {
+      "aliases": [
+        "axeman"
+      ],
+      "id": "reference:knoxtoolkit.traits.ax-pert",
+      "kind": "reference",
+      "name": "Ax-pert",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "Swing axes faster, both in fights and when chopping trees (wiki: 25% faster). Comes free with Lumberjack.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Lumberjack"
+        ],
+        "kind": "occupation",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "baseballplayer"
+      ],
+      "id": "reference:knoxtoolkit.traits.baseball-player",
+      "kind": "reference",
+      "name": "Baseball Player",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Starts you one level higher in Long Blunt and lets you carve baseball bats.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Blunt": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "blacksmith",
+        "blacksmith2"
+      ],
+      "id": "reference:knoxtoolkit.traits.blacksmith-knowledge",
+      "kind": "reference",
+      "name": "Blacksmith Knowledge",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Adds 2 Blacksmithing and 1 Maintenance and lets you work metal on an anvil. The Blacksmith occupation gets the knowledge for free.",
+        "exclusive": [
+          "Blacksmith Knowledge"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Blacksmith"
+        ],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Blacksmith": 2,
+          "Maintenance": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "brave"
+      ],
+      "id": "reference:knoxtoolkit.traits.brave",
+      "kind": "reference",
+      "name": "Brave",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "You panic much less in fights (wiki: 30% of normal panic, phobias and night terrors excluded).",
+        "exclusive": [
+          "Agoraphobic",
+          "Claustrophobic",
+          "Cowardly",
+          "Desensitized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "brawler"
+      ],
+      "id": "reference:knoxtoolkit.traits.brawler",
+      "kind": "reference",
+      "name": "Brawler",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Starts you one level higher in Axe and in Long Blunt.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Axe": 1,
+          "Blunt": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "burglar"
+      ],
+      "id": "reference:knoxtoolkit.traits.burglar",
+      "kind": "reference",
+      "name": "Burglar",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "Lets you hotwire cars and makes you less likely to break a window lock when forcing it. Only the Burglar occupation has it.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Burglar"
+        ],
+        "kind": "occupation",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "wildernessknowledge"
+      ],
+      "id": "reference:knoxtoolkit.traits.bushcrafter",
+      "kind": "reference",
+      "name": "Bushcrafter",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 8,
+        "description": "Adds 1 each to Carving, Foraging, Knapping and Maintenance, finds medicinal herbs, makes simple stone and bone tools and lights campfires faster.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Carving": 1,
+          "FlintKnapping": 1,
+          "Maintenance": 1,
+          "PlantScavenging": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "nightvision"
+      ],
+      "id": "reference:knoxtoolkit.traits.cats-eyes",
+      "kind": "reference",
+      "name": "Cat's Eyes",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 3,
+        "description": "Better vision in the dark (wiki: +20%) and helps foraging.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "claustrophobic"
+      ],
+      "id": "reference:knoxtoolkit.traits.claustrophobic",
+      "kind": "reference",
+      "name": "Claustrophobic",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -4,
+        "description": "Panic rises in small enclosed rooms; the tighter the space, the more panic (wiki).",
+        "exclusive": [
+          "Adrenaline Junkie",
+          "Agoraphobic",
+          "Brave",
+          "Desensitized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "clumsy"
+      ],
+      "id": "reference:knoxtoolkit.traits.clumsy",
+      "kind": "reference",
+      "name": "Clumsy",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "Your footsteps are louder, so zombies hear you from further away (wiki: 120% footstep radius).",
+        "exclusive": [
+          "Graceful"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "conspicuous"
+      ],
+      "id": "reference:knoxtoolkit.traits.conspicuous",
+      "kind": "reference",
+      "name": "Conspicuous",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -4,
+        "description": "Zombies notice you far more easily (wiki: twice the chance of being spotted).",
+        "exclusive": [
+          "Inconspicuous"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "cowardly"
+      ],
+      "id": "reference:knoxtoolkit.traits.cowardly",
+      "kind": "reference",
+      "name": "Cowardly",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "You panic far more easily (wiki: double panic, phobias excluded).",
+        "exclusive": [
+          "Adrenaline Junkie",
+          "Brave",
+          "Desensitized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "crafty"
+      ],
+      "id": "reference:knoxtoolkit.traits.crafty",
+      "kind": "reference",
+      "name": "Crafty",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 3,
+        "description": "All Crafting-group skills gain XP faster (game code: x1.3 for every skill in the Crafting group).",
+        "exclusive": [
+          "Fast Learner",
+          "Slow Learner"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "deaf"
+      ],
+      "id": "reference:knoxtoolkit.traits.deaf",
+      "kind": "reference",
+      "name": "Deaf",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -12,
+        "description": "You hear nothing at all: no zombie sounds, no radio, no alarms.",
+        "exclusive": [
+          "Hard of Hearing",
+          "Keen Hearing"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "desensitized"
+      ],
+      "id": "reference:knoxtoolkit.traits.desensitized",
+      "kind": "reference",
+      "name": "Desensitized",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "Almost no panic from any source (wiki), at the price of more nightmares. Only the Veteran occupation has it.",
+        "exclusive": [
+          "Adrenaline Junkie",
+          "Agoraphobic",
+          "Brave",
+          "Claustrophobic",
+          "Cowardly",
+          "Fear of Blood"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Veteran"
+        ],
+        "kind": "occupation",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "dextrous"
+      ],
+      "id": "reference:knoxtoolkit.traits.dextrous",
+      "kind": "reference",
+      "name": "Dextrous",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Moves items between containers much faster (wiki: 50% transfer time), and helps rope climbing and weapon shouldering.",
+        "exclusive": [
+          "All Thumbs"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "disorganized"
+      ],
+      "id": "reference:knoxtoolkit.traits.disorganized",
+      "kind": "reference",
+      "name": "Disorganized",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -6,
+        "description": "Bags and world containers hold less (wiki: 70% capacity); your main inventory is not affected.",
+        "exclusive": [
+          "Organized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "eagleeyed"
+      ],
+      "id": "reference:knoxtoolkit.traits.eagle-eyed",
+      "kind": "reference",
+      "name": "Eagle Eyed",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Wider field of view, faster visibility fade-in and better long-range weapon sights; also helps foraging.",
+        "exclusive": [
+          "Short Sighted"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "emaciated"
+      ],
+      "id": "reference:knoxtoolkit.traits.emaciated",
+      "kind": "reference",
+      "name": "Emaciated",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -10,
+        "description": "A weight state, not a choice: it appears at very low body weight and brings low strength, low endurance and higher injury risk.",
+        "exclusive": [
+          "High Weight",
+          "Very High Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "state",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "fasthealer"
+      ],
+      "id": "reference:knoxtoolkit.traits.fast-healer",
+      "kind": "reference",
+      "name": "Fast Healer",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Injuries and illness heal faster and new wounds start less severe.",
+        "exclusive": [
+          "Slow Healer"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "fastlearner"
+      ],
+      "id": "reference:knoxtoolkit.traits.fast-learner",
+      "kind": "reference",
+      "name": "Fast Learner",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Every skill except Strength and Fitness gains XP faster (game code: x1.3).",
+        "exclusive": [
+          "Crafty",
+          "Slow Learner"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "weightloss"
+      ],
+      "id": "reference:knoxtoolkit.traits.fast-metabolism",
+      "kind": "reference",
+      "name": "Fast Metabolism",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "Your body tends to lose weight, and you start with the Low Weight state.",
+        "exclusive": [
+          "Slow Metabolism"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "fastreader"
+      ],
+      "id": "reference:knoxtoolkit.traits.fast-reader",
+      "kind": "reference",
+      "name": "Fast Reader",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Reading books takes less time (wiki: 130% reading speed).",
+        "exclusive": [
+          "Illiterate",
+          "Slow Reader"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "hemophobic"
+      ],
+      "id": "reference:knoxtoolkit.traits.fear-of-blood",
+      "kind": "reference",
+      "name": "Fear of Blood",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -5,
+        "description": "Bleeding stresses you, treating your own bleeding wounds causes panic, and you cannot treat other players.",
+        "exclusive": [
+          "Desensitized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "firstaid"
+      ],
+      "id": "reference:knoxtoolkit.traits.first-aider",
+      "kind": "reference",
+      "name": "First Aider",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Starts you one level higher in First Aid.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Doctor": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "fit"
+      ],
+      "id": "reference:knoxtoolkit.traits.fit",
+      "kind": "reference",
+      "name": "Fit",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Adds 2 Fitness levels for better endurance.",
+        "exclusive": [
+          "Athletic",
+          "High Weight",
+          "Out of Shape",
+          "Unfit",
+          "Very High Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "formerscout"
+      ],
+      "id": "reference:knoxtoolkit.traits.former-scout",
+      "kind": "reference",
+      "name": "Former Scout",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Adds 1 First Aid, 1 Fishing and 1 Foraging and lights campfires faster.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Doctor": 1,
+          "Fishing": 1,
+          "PlantScavenging": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "gardener"
+      ],
+      "id": "reference:knoxtoolkit.traits.gardener",
+      "kind": "reference",
+      "name": "Gardener",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Adds 1 Agriculture, helps foraging and unlocks some farming recipes.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Farming": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "graceful"
+      ],
+      "id": "reference:knoxtoolkit.traits.graceful",
+      "kind": "reference",
+      "name": "Graceful",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Quieter footsteps, so zombies hear you less (wiki: 60% footstep radius).",
+        "exclusive": [
+          "Clumsy"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "gymnast"
+      ],
+      "id": "reference:knoxtoolkit.traits.gymnast",
+      "kind": "reference",
+      "name": "Gymnast",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 5,
+        "description": "Adds 1 Lightfooted and 1 Nimble.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Lightfoot": 1,
+          "Nimble": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "handy"
+      ],
+      "id": "reference:knoxtoolkit.traits.handy",
+      "kind": "reference",
+      "name": "Handy",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 8,
+        "description": "Adds 1 each to Carpentry, Carving, Maintenance and Masonry; your builds are sturdier (wiki: +100 HP) and slightly faster.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Carving": 1,
+          "Maintenance": 1,
+          "Masonry": 1,
+          "Woodwork": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "hardofhearing"
+      ],
+      "id": "reference:knoxtoolkit.traits.hard-of-hearing",
+      "kind": "reference",
+      "name": "Hard of Hearing",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -4,
+        "description": "Smaller perception radius and muffled game audio.",
+        "exclusive": [
+          "Deaf",
+          "Keen Hearing"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "heartyappetite"
+      ],
+      "id": "reference:knoxtoolkit.traits.hearty-appetite",
+      "kind": "reference",
+      "name": "Hearty Appetite",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -4,
+        "description": "You get hungry faster (wiki: 150% hunger).",
+        "exclusive": [
+          "Light Eater",
+          "Very Low Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "herbalist",
+        "herbalist_prof"
+      ],
+      "id": "reference:knoxtoolkit.traits.herbalist",
+      "kind": "reference",
+      "name": "Herbalist",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Adds 1 Foraging and lets you find medicinal herbs, make poultices and spot poisonous wild food. Park Ranger gets it free.",
+        "exclusive": [
+          "Herbalist"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Park Ranger"
+        ],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "PlantScavenging": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "highthirst"
+      ],
+      "id": "reference:knoxtoolkit.traits.high-thirst",
+      "kind": "reference",
+      "name": "High Thirst",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "You need more water than normal.",
+        "exclusive": [
+          "Low Thirst"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "overweight"
+      ],
+      "id": "reference:knoxtoolkit.traits.high-weight",
+      "kind": "reference",
+      "name": "High Weight",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "A weight state at high body weight: slower running, more endurance loss and a Fitness cap (wiki: 9). Slow Metabolism starts you with it.",
+        "exclusive": [
+          "Athletic",
+          "Emaciated",
+          "Fit",
+          "Low Weight",
+          "Very High Weight",
+          "Very Low Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "state",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": -1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "hiker"
+      ],
+      "id": "reference:knoxtoolkit.traits.hiker",
+      "kind": "reference",
+      "name": "Hiker",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Adds 1 Foraging and 1 Trapping and unlocks some trap recipes.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "PlantScavenging": 1,
+          "Trapping": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "hunter"
+      ],
+      "id": "reference:knoxtoolkit.traits.hunter",
+      "kind": "reference",
+      "name": "Hunter",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 8,
+        "description": "Adds 1 each to Aiming, Butchering, Short Blade, Sneaking and Tracking and unlocks trap and trophy recipes.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Aiming": 1,
+          "Butchering": 1,
+          "SmallBlade": 1,
+          "Sneak": 1,
+          "Trapping": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "illiterate"
+      ],
+      "id": "reference:knoxtoolkit.traits.illiterate",
+      "kind": "reference",
+      "name": "Illiterate",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -10,
+        "description": "You cannot read books, magazines or in-world text (comic and picture books still work, per the wiki).",
+        "exclusive": [
+          "Fast Reader",
+          "Slow Reader"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "inconspicuous"
+      ],
+      "id": "reference:knoxtoolkit.traits.inconspicuous",
+      "kind": "reference",
+      "name": "Inconspicuous",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Zombies are less likely to spot you (wiki: 50% of the normal chance).",
+        "exclusive": [
+          "Conspicuous"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "inventive",
+        "inventive_prof"
+      ],
+      "id": "reference:knoxtoolkit.traits.inventive",
+      "kind": "reference",
+      "name": "Inventive",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Lowers the skill level you need to research or auto-learn recipes (wiki: by 1 level). DIY Expert gets it free.",
+        "exclusive": [
+          "Inventive"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "DIY Expert"
+        ],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "irongut"
+      ],
+      "id": "reference:knoxtoolkit.traits.iron-gut",
+      "kind": "reference",
+      "name": "Iron Gut",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Lower chance of food illness, and it passes sooner (wiki: 50% chance).",
+        "exclusive": [
+          "Weak Stomach"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "cook",
+        "cook2"
+      ],
+      "id": "reference:knoxtoolkit.traits.keen-cook",
+      "kind": "reference",
+      "name": "Keen Cook",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 3,
+        "description": "Adds 2 Cooking and 1 Butchering, knows extra cooking recipes and helps foraging. Burger Flipper and Chef get it free.",
+        "exclusive": [
+          "Keen Cook"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Burger Flipper",
+          "Chef"
+        ],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Butchering": 1,
+          "Cooking": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "keenhearing"
+      ],
+      "id": "reference:knoxtoolkit.traits.keen-hearing",
+      "kind": "reference",
+      "name": "Keen Hearing",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Doubles your perception radius (wiki: 200%), so zombies behind you show up much earlier.",
+        "exclusive": [
+          "Deaf",
+          "Hard of Hearing"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "lighteater"
+      ],
+      "id": "reference:knoxtoolkit.traits.light-eater",
+      "kind": "reference",
+      "name": "Light Eater",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "You get hungry more slowly (wiki: 75% hunger).",
+        "exclusive": [
+          "Hearty Appetite",
+          "Very High Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "lowthirst"
+      ],
+      "id": "reference:knoxtoolkit.traits.low-thirst",
+      "kind": "reference",
+      "name": "Low Thirst",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "You need less water (wiki: 50% thirst).",
+        "exclusive": [
+          "High Thirst"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "underweight"
+      ],
+      "id": "reference:knoxtoolkit.traits.low-weight",
+      "kind": "reference",
+      "name": "Low Weight",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "A weight state at low body weight: less melee damage and endurance. Fast Metabolism starts you with it.",
+        "exclusive": [
+          "High Weight",
+          "Very High Weight",
+          "Very Low Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "state",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": -1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "marksman"
+      ],
+      "id": "reference:knoxtoolkit.traits.marksman",
+      "kind": "reference",
+      "name": "Marksman",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "Better gun accuracy and damage and quicker reloads. In the 42.18 files no occupation grants it, so you cannot pick it at character creation.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "unavailable",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "mason"
+      ],
+      "id": "reference:knoxtoolkit.traits.mason",
+      "kind": "reference",
+      "name": "Mason",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Adds 2 Masonry and unlocks stone and brick building recipes.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Masonry": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "nightowl"
+      ],
+      "id": "reference:knoxtoolkit.traits.night-owl",
+      "kind": "reference",
+      "name": "Night Owl",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "Recovers from tiredness faster while sleeping and stays alert. Security Guard and Nurse get it free.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Nurse",
+          "Security Guard"
+        ],
+        "kind": "occupation",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "nutritionist",
+        "nutritionist2"
+      ],
+      "id": "reference:knoxtoolkit.traits.nutritionist",
+      "kind": "reference",
+      "name": "Nutritionist",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Shows the nutrition values of any food, packaged or not. Fitness Instructor gets it free.",
+        "exclusive": [
+          "Nutritionist"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Fitness Instructor"
+        ],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "organized"
+      ],
+      "id": "reference:knoxtoolkit.traits.organized",
+      "kind": "reference",
+      "name": "Organized",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Bags and world containers, including car trunks, hold more (wiki: 130% capacity).",
+        "exclusive": [
+          "Disorganized"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "out of shape"
+      ],
+      "id": "reference:knoxtoolkit.traits.out-of-shape",
+      "kind": "reference",
+      "name": "Out of Shape",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -6,
+        "description": "Lowers Fitness by 2, so you tire faster.",
+        "exclusive": [
+          "Athletic",
+          "Fit",
+          "Unfit"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": -2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "outdoorsman"
+      ],
+      "id": "reference:knoxtoolkit.traits.outdoorsy",
+      "kind": "reference",
+      "name": "Outdoorsy",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Bad weather affects you less: fewer colds and fewer scratches from trees (wiki), and it helps foraging.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "pronetoillness"
+      ],
+      "id": "reference:knoxtoolkit.traits.prone-to-illness",
+      "kind": "reference",
+      "name": "Prone to Illness",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -4,
+        "description": "Catch colds more often and zombification progresses faster (wiki: 125% rate).",
+        "exclusive": [
+          "Resilient"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "weak"
+      ],
+      "id": "reference:knoxtoolkit.traits.puny",
+      "kind": "reference",
+      "name": "Puny",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -10,
+        "description": "Lowers Strength by 5: tiny carry weight and very little knockback.",
+        "exclusive": [
+          "Stout",
+          "Strong",
+          "Weak"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Strength": -5
+        }
+      }
+    },
+    {
+      "aliases": [
+        "pacifist"
+      ],
+      "id": "reference:knoxtoolkit.traits.reluctant-fighter",
+      "kind": "reference",
+      "name": "Reluctant Fighter",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -5,
+        "description": "Melee weapon skills and Aiming gain XP more slowly (game code: x0.75).",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "resilient"
+      ],
+      "id": "reference:knoxtoolkit.traits.resilient",
+      "kind": "reference",
+      "name": "Resilient",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Fewer and milder colds, and zombification progresses more slowly (wiki: 75% rate).",
+        "exclusive": [
+          "Prone to Illness"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "insomniac"
+      ],
+      "id": "reference:knoxtoolkit.traits.restless-sleeper",
+      "kind": "reference",
+      "name": "Restless Sleeper",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -6,
+        "description": "Sleep removes tiredness slowly, and you wake up more easily to noise.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "jogger"
+      ],
+      "id": "reference:knoxtoolkit.traits.runner",
+      "kind": "reference",
+      "name": "Runner",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Adds 1 Running (Sprinting).",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Sprinting": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "tailor"
+      ],
+      "id": "reference:knoxtoolkit.traits.sewer",
+      "kind": "reference",
+      "name": "Sewer",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Adds 1 Tailoring and unlocks some clothing recipes.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Tailoring": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "shortsighted"
+      ],
+      "id": "reference:knoxtoolkit.traits.short-sighted",
+      "kind": "reference",
+      "name": "Short Sighted",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "Things beyond about 4 tiles look blurred unless you wear glasses (wiki).",
+        "exclusive": [
+          "Eagle Eyed"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "asthmatic"
+      ],
+      "id": "reference:knoxtoolkit.traits.short-of-breath",
+      "kind": "reference",
+      "name": "Short of Breath",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -5,
+        "description": "You lose endurance faster when running and swinging weapons (wiki: 140% run, 130% swing endurance loss).",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "needsmoresleep"
+      ],
+      "id": "reference:knoxtoolkit.traits.sleepyhead",
+      "kind": "reference",
+      "name": "Sleepyhead",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -4,
+        "description": "You tire faster and sleep less efficiently (wiki: +30% fatigue).",
+        "exclusive": [
+          "Wakeful"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "slowhealer"
+      ],
+      "id": "reference:knoxtoolkit.traits.slow-healer",
+      "kind": "reference",
+      "name": "Slow Healer",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -3,
+        "description": "Injuries and illness heal more slowly and new wounds start more severe.",
+        "exclusive": [
+          "Fast Healer"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "slowlearner"
+      ],
+      "id": "reference:knoxtoolkit.traits.slow-learner",
+      "kind": "reference",
+      "name": "Slow Learner",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -6,
+        "description": "Every skill except Strength and Fitness gains XP more slowly (game code: x0.7).",
+        "exclusive": [
+          "Crafty",
+          "Fast Learner"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "weightgain"
+      ],
+      "id": "reference:knoxtoolkit.traits.slow-metabolism",
+      "kind": "reference",
+      "name": "Slow Metabolism",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "Your body tends to gain weight, and you start with the High Weight state.",
+        "exclusive": [
+          "Fast Metabolism"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "slowreader"
+      ],
+      "id": "reference:knoxtoolkit.traits.slow-reader",
+      "kind": "reference",
+      "name": "Slow Reader",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "Reading takes longer (wiki: 70% reading speed).",
+        "exclusive": [
+          "Fast Reader",
+          "Illiterate"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "smoker"
+      ],
+      "id": "reference:knoxtoolkit.traits.smoker",
+      "kind": "reference",
+      "name": "Smoker",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -3,
+        "description": "Stress and unhappiness creep up unless you smoke; smoking brings them down.",
+        "exclusive": [
+          "Athletic"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "speeddemon"
+      ],
+      "id": "reference:knoxtoolkit.traits.speed-demon",
+      "kind": "reference",
+      "name": "Speed Demon",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 1,
+        "description": "You drive faster and shift gears quicker (wiki: 115% top speed).",
+        "exclusive": [
+          "Sunday Driver"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "stout"
+      ],
+      "id": "reference:knoxtoolkit.traits.stout",
+      "kind": "reference",
+      "name": "Stout",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 6,
+        "description": "Adds 2 Strength for more carry weight and knockback.",
+        "exclusive": [
+          "Puny",
+          "Strong",
+          "Weak"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Strength": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "strong"
+      ],
+      "id": "reference:knoxtoolkit.traits.strong",
+      "kind": "reference",
+      "name": "Strong",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 10,
+        "description": "Adds 4 Strength for much more carry weight and knockback (wiki: +40% knockback).",
+        "exclusive": [
+          "Puny",
+          "Stout",
+          "Weak"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Strength": 4
+        }
+      }
+    },
+    {
+      "aliases": [
+        "sundaydriver"
+      ],
+      "id": "reference:knoxtoolkit.traits.sunday-driver",
+      "kind": "reference",
+      "name": "Sunday Driver",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -1,
+        "description": "You accelerate more slowly and cap your top speed (wiki: 30 mph unless an easy-driving sandbox option is on).",
+        "exclusive": [
+          "Speed Demon"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "target_shooter"
+      ],
+      "id": "reference:knoxtoolkit.traits.target-shooter",
+      "kind": "reference",
+      "name": "Target Shooter",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 5,
+        "description": "Adds 1 Aiming.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Aiming": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "thickskinned"
+      ],
+      "id": "reference:knoxtoolkit.traits.thick-skinned",
+      "kind": "reference",
+      "name": "Thick-skinned",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 8,
+        "description": "Zombie attacks are less likely to scratch or bite you, and clothes tear less in trees.",
+        "exclusive": [
+          "Thin-skinned"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "thinskinned"
+      ],
+      "id": "reference:knoxtoolkit.traits.thin-skinned",
+      "kind": "reference",
+      "name": "Thin-skinned",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -8,
+        "description": "Zombie attacks are more likely to injure you, and clothes tear more often in trees.",
+        "exclusive": [
+          "Thick-skinned"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "tinkerer"
+      ],
+      "id": "reference:knoxtoolkit.traits.tinkerer",
+      "kind": "reference",
+      "name": "Tinkerer",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 4,
+        "description": "Adds 1 Maintenance, so weapons wear out a little more slowly.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Maintenance": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "unfit"
+      ],
+      "id": "reference:knoxtoolkit.traits.unfit",
+      "kind": "reference",
+      "name": "Unfit",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -10,
+        "description": "Lowers Fitness by 4: very low endurance and slow recovery.",
+        "exclusive": [
+          "Athletic",
+          "Fit",
+          "Out of Shape"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": -4
+        }
+      }
+    },
+    {
+      "aliases": [
+        "mechanics",
+        "mechanics2"
+      ],
+      "id": "reference:knoxtoolkit.traits.vehicle-knowledge",
+      "kind": "reference",
+      "name": "Vehicle Knowledge",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 3,
+        "description": "Adds 1 Mechanics and lets you repair standard and heavy-duty vehicles. The Mechanic occupation gets a version that covers every vehicle.",
+        "exclusive": [
+          "Vehicle Knowledge"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [
+          "Mechanic"
+        ],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Mechanics": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "obese"
+      ],
+      "id": "reference:knoxtoolkit.traits.very-high-weight",
+      "kind": "reference",
+      "name": "Very High Weight",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "A weight state at very high body weight: lower running speed, very low endurance and a maximum Fitness cap (wiki: 7).",
+        "exclusive": [
+          "Athletic",
+          "Emaciated",
+          "Fit",
+          "High Weight",
+          "Light Eater",
+          "Low Weight",
+          "Very Low Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "state",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": -2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "very underweight"
+      ],
+      "id": "reference:knoxtoolkit.traits.very-low-weight",
+      "kind": "reference",
+      "name": "Very Low Weight",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 0,
+        "description": "A weight state below Low Weight: lower Fitness, much less melee damage and more trips and falls (wiki).",
+        "exclusive": [
+          "Athletic",
+          "Hearty Appetite",
+          "High Weight",
+          "Low Weight",
+          "Very High Weight"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "state",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Fitness": -2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "needslesssleep"
+      ],
+      "id": "reference:knoxtoolkit.traits.wakeful",
+      "kind": "reference",
+      "name": "Wakeful",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 3,
+        "description": "You get tired more slowly and sleep more efficiently (wiki: 30% slower fatigue, +10% sleep efficiency).",
+        "exclusive": [
+          "Sleepyhead"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "feeble"
+      ],
+      "id": "reference:knoxtoolkit.traits.weak",
+      "kind": "reference",
+      "name": "Weak",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -6,
+        "description": "Lowers Strength by 2: you carry less and push zombies back less often.",
+        "exclusive": [
+          "Puny",
+          "Stout",
+          "Strong"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Strength": -2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "weakstomach"
+      ],
+      "id": "reference:knoxtoolkit.traits.weak-stomach",
+      "kind": "reference",
+      "name": "Weak Stomach",
+      "properties": {
+        "applicability": "unknown",
+        "cost": -2,
+        "description": "Higher chance of food illness, and it lasts longer (wiki: double chance).",
+        "exclusive": [
+          "Iron Gut"
+        ],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "negative",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "whittler"
+      ],
+      "id": "reference:knoxtoolkit.traits.whittler",
+      "kind": "reference",
+      "name": "Whittler",
+      "properties": {
+        "applicability": "unknown",
+        "cost": 2,
+        "description": "Adds 2 Carving and lets you carve wood and bone items such as bone fishing hooks and needles.",
+        "exclusive": [],
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_with": [],
+        "kind": "positive",
+        "referenceType": "traits",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/traits.json",
+        "xp_boosts": {
+          "Carving": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "burglar"
+      ],
+      "id": "reference:knoxtoolkit.occupations.burglar",
+      "kind": "reference",
+      "name": "Burglar",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -6.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Burglar"
+        ],
+        "points": -6,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Lightfoot": 2,
+          "Nimble": 2,
+          "Sneak": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "burgerflipper"
+      ],
+      "id": "reference:knoxtoolkit.occupations.burger-flipper",
+      "kind": "reference",
+      "name": "Burger Flipper",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Keen Cook"
+        ],
+        "points": 2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Cooking": 2,
+          "Maintenance": 1,
+          "SmallBlade": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "carpenter"
+      ],
+      "id": "reference:knoxtoolkit.occupations.carpenter",
+      "kind": "reference",
+      "name": "Carpenter",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": -2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Carving": 1,
+          "Maintenance": 1,
+          "Masonry": 1,
+          "SmallBlunt": 1,
+          "Woodwork": 4
+        }
+      }
+    },
+    {
+      "aliases": [
+        "chef"
+      ],
+      "id": "reference:knoxtoolkit.occupations.chef",
+      "kind": "reference",
+      "name": "Chef",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Keen Cook"
+        ],
+        "points": -2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Butchering": 2,
+          "Cooking": 4,
+          "Maintenance": 1,
+          "SmallBlade": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "constructionworker"
+      ],
+      "id": "reference:knoxtoolkit.occupations.construction-worker",
+      "kind": "reference",
+      "name": "Construction Worker",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": -2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Blunt": 1,
+          "Maintenance": 1,
+          "Masonry": 2,
+          "SmallBlunt": 2,
+          "Woodwork": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "doctor"
+      ],
+      "id": "reference:knoxtoolkit.occupations.doctor",
+      "kind": "reference",
+      "name": "Doctor",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 0.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": 0,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Doctor": 6,
+          "SmallBlade": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "electrician"
+      ],
+      "id": "reference:knoxtoolkit.occupations.electrician",
+      "kind": "reference",
+      "name": "Electrician",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": -2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Electricity": 5
+        }
+      }
+    },
+    {
+      "aliases": [
+        "engineer"
+      ],
+      "id": "reference:knoxtoolkit.occupations.engineer",
+      "kind": "reference",
+      "name": "Engineer",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -4.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": -4,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Electricity": 1,
+          "Masonry": 1,
+          "Woodwork": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "farmer"
+      ],
+      "id": "reference:knoxtoolkit.occupations.farmer",
+      "kind": "reference",
+      "name": "Farmer",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 0.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": 0,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Farming": 4,
+          "Husbandry": 1,
+          "Strength": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "fireofficer"
+      ],
+      "id": "reference:knoxtoolkit.occupations.firefighter",
+      "kind": "reference",
+      "name": "Firefighter",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 0.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": 0,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Axe": 1,
+          "Fitness": 1,
+          "Sprinting": 1,
+          "Strength": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "fisherman"
+      ],
+      "id": "reference:knoxtoolkit.occupations.fishing-guide",
+      "kind": "reference",
+      "name": "Fishing Guide",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": -2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Butchering": 1,
+          "Fishing": 3,
+          "PlantScavenging": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "fitnessinstructor"
+      ],
+      "id": "reference:knoxtoolkit.occupations.fitness-instructor",
+      "kind": "reference",
+      "name": "Fitness Instructor",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -6.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Nutritionist"
+        ],
+        "points": -6,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Fitness": 3,
+          "Sprinting": 2,
+          "Strength": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "lumberjack"
+      ],
+      "id": "reference:knoxtoolkit.occupations.lumberjack",
+      "kind": "reference",
+      "name": "Lumberjack",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 0.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Ax-pert"
+        ],
+        "points": 0,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Axe": 2,
+          "Maintenance": 1,
+          "Strength": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "mechanics"
+      ],
+      "id": "reference:knoxtoolkit.occupations.mechanic",
+      "kind": "reference",
+      "name": "Mechanic",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -4.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Vehicle Knowledge"
+        ],
+        "points": -4,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Mechanics": 4,
+          "MetalWelding": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "metalworker"
+      ],
+      "id": "reference:knoxtoolkit.occupations.welder",
+      "kind": "reference",
+      "name": "Welder",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -4.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": -4,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "MetalWelding": 4
+        }
+      }
+    },
+    {
+      "aliases": [
+        "nurse"
+      ],
+      "id": "reference:knoxtoolkit.occupations.nurse",
+      "kind": "reference",
+      "name": "Nurse",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 0.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Night Owl"
+        ],
+        "points": 0,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Doctor": 3,
+          "Fitness": 1,
+          "Lightfoot": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "parkranger"
+      ],
+      "id": "reference:knoxtoolkit.occupations.park-ranger",
+      "kind": "reference",
+      "name": "Park Ranger",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -4.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Herbalist"
+        ],
+        "points": -4,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Carving": 1,
+          "Doctor": 1,
+          "FlintKnapping": 1,
+          "PlantScavenging": 1,
+          "Trapping": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "policeofficer"
+      ],
+      "id": "reference:knoxtoolkit.occupations.police-officer",
+      "kind": "reference",
+      "name": "Police Officer",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -4.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": -4,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Aiming": 4,
+          "Nimble": 1,
+          "Reloading": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "rancher"
+      ],
+      "id": "reference:knoxtoolkit.occupations.rancher",
+      "kind": "reference",
+      "name": "Rancher",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 0.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": 0,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Butchering": 3,
+          "Fitness": 1,
+          "Husbandry": 4
+        }
+      }
+    },
+    {
+      "aliases": [
+        "repairman"
+      ],
+      "id": "reference:knoxtoolkit.occupations.diy-expert",
+      "kind": "reference",
+      "name": "DIY Expert",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Inventive"
+        ],
+        "points": -2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Maintenance": 2,
+          "Masonry": 1,
+          "SmallBlunt": 1,
+          "Woodwork": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "securityguard"
+      ],
+      "id": "reference:knoxtoolkit.occupations.security-guard",
+      "kind": "reference",
+      "name": "Security Guard",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Night Owl"
+        ],
+        "points": -2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Lightfoot": 1,
+          "SmallBlunt": 1,
+          "Sprinting": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "smither"
+      ],
+      "id": "reference:knoxtoolkit.occupations.blacksmith",
+      "kind": "reference",
+      "name": "Blacksmith",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -6.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Blacksmith Knowledge"
+        ],
+        "points": -6,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Blacksmith": 4,
+          "Maintenance": 1,
+          "SmallBlunt": 1
+        }
+      }
+    },
+    {
+      "aliases": [
+        "tailor"
+      ],
+      "id": "reference:knoxtoolkit.occupations.tailor",
+      "kind": "reference",
+      "name": "Tailor",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 2.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": 2,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Tailoring": 4
+        }
+      }
+    },
+    {
+      "aliases": [
+        "unemployed"
+      ],
+      "id": "reference:knoxtoolkit.occupations.unemployed",
+      "kind": "reference",
+      "name": "Unemployed",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: 8.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [],
+        "points": 8,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {}
+      }
+    },
+    {
+      "aliases": [
+        "veteran"
+      ],
+      "id": "reference:knoxtoolkit.occupations.veteran",
+      "kind": "reference",
+      "name": "Veteran",
+      "properties": {
+        "applicability": "unknown",
+        "description": "Occupation reference. Starting points: -8.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "free_traits": [
+          "Desensitized"
+        ],
+        "points": -8,
+        "referenceType": "occupations",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/occupations.json",
+        "xp_boosts": {
+          "Aiming": 2,
+          "Reloading": 2
+        }
+      }
+    },
+    {
+      "aliases": [
+        "Axe"
+      ],
+      "id": "reference:knoxtoolkit.skills.Axe",
+      "kind": "reference",
+      "name": "Axe",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Combat - Melee",
+        "description": "Skill reference. Category: Combat - Melee.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Blunt"
+      ],
+      "id": "reference:knoxtoolkit.skills.Blunt",
+      "kind": "reference",
+      "name": "Long Blunt",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Combat - Melee",
+        "description": "Skill reference. Category: Combat - Melee.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "SmallBlunt"
+      ],
+      "id": "reference:knoxtoolkit.skills.SmallBlunt",
+      "kind": "reference",
+      "name": "Short Blunt",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Combat - Melee",
+        "description": "Skill reference. Category: Combat - Melee.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "LongBlade"
+      ],
+      "id": "reference:knoxtoolkit.skills.LongBlade",
+      "kind": "reference",
+      "name": "Long Blade",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          4,
+          6,
+          8
+        ],
+        "category": "Combat - Melee",
+        "description": "Skill reference. Category: Combat - Melee.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "SmallBlade"
+      ],
+      "id": "reference:knoxtoolkit.skills.SmallBlade",
+      "kind": "reference",
+      "name": "Short Blade",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Combat - Melee",
+        "description": "Skill reference. Category: Combat - Melee.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Spear"
+      ],
+      "id": "reference:knoxtoolkit.skills.Spear",
+      "kind": "reference",
+      "name": "Spear",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Combat - Melee",
+        "description": "Skill reference. Category: Combat - Melee.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Maintenance"
+      ],
+      "id": "reference:knoxtoolkit.skills.Maintenance",
+      "kind": "reference",
+      "name": "Maintenance",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Combat - Melee",
+        "description": "Skill reference. Category: Combat - Melee.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Aiming"
+      ],
+      "id": "reference:knoxtoolkit.skills.Aiming",
+      "kind": "reference",
+      "name": "Aiming",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          4,
+          6,
+          8
+        ],
+        "category": "Combat - Firearms",
+        "description": "Skill reference. Category: Combat - Firearms.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Reloading"
+      ],
+      "id": "reference:knoxtoolkit.skills.Reloading",
+      "kind": "reference",
+      "name": "Reloading",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          4,
+          6,
+          8
+        ],
+        "category": "Combat - Firearms",
+        "description": "Skill reference. Category: Combat - Firearms.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Woodwork"
+      ],
+      "id": "reference:knoxtoolkit.skills.Woodwork",
+      "kind": "reference",
+      "name": "Carpentry",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Carving"
+      ],
+      "id": "reference:knoxtoolkit.skills.Carving",
+      "kind": "reference",
+      "name": "Carving",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Cooking"
+      ],
+      "id": "reference:knoxtoolkit.skills.Cooking",
+      "kind": "reference",
+      "name": "Cooking",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Electricity"
+      ],
+      "id": "reference:knoxtoolkit.skills.Electricity",
+      "kind": "reference",
+      "name": "Electrical",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Doctor"
+      ],
+      "id": "reference:knoxtoolkit.skills.Doctor",
+      "kind": "reference",
+      "name": "First Aid",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Survival",
+        "description": "Skill reference. Category: Survival.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Glassmaking"
+      ],
+      "id": "reference:knoxtoolkit.skills.Glassmaking",
+      "kind": "reference",
+      "name": "Glassmaking",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "FlintKnapping"
+      ],
+      "id": "reference:knoxtoolkit.skills.FlintKnapping",
+      "kind": "reference",
+      "name": "Knapping",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Masonry"
+      ],
+      "id": "reference:knoxtoolkit.skills.Masonry",
+      "kind": "reference",
+      "name": "Masonry",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Blacksmith"
+      ],
+      "id": "reference:knoxtoolkit.skills.Blacksmith",
+      "kind": "reference",
+      "name": "Blacksmithing",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Mechanics"
+      ],
+      "id": "reference:knoxtoolkit.skills.Mechanics",
+      "kind": "reference",
+      "name": "Mechanics",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Pottery"
+      ],
+      "id": "reference:knoxtoolkit.skills.Pottery",
+      "kind": "reference",
+      "name": "Pottery",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Tailoring"
+      ],
+      "id": "reference:knoxtoolkit.skills.Tailoring",
+      "kind": "reference",
+      "name": "Tailoring",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "MetalWelding"
+      ],
+      "id": "reference:knoxtoolkit.skills.MetalWelding",
+      "kind": "reference",
+      "name": "Welding",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Crafting",
+        "description": "Skill reference. Category: Crafting.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Fishing"
+      ],
+      "id": "reference:knoxtoolkit.skills.Fishing",
+      "kind": "reference",
+      "name": "Fishing",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Survival",
+        "description": "Skill reference. Category: Survival.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "PlantScavenging"
+      ],
+      "id": "reference:knoxtoolkit.skills.PlantScavenging",
+      "kind": "reference",
+      "name": "Foraging",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Survival",
+        "description": "Skill reference. Category: Survival.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Tracking"
+      ],
+      "id": "reference:knoxtoolkit.skills.Tracking",
+      "kind": "reference",
+      "name": "Tracking",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Survival",
+        "description": "Skill reference. Category: Survival.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Trapping"
+      ],
+      "id": "reference:knoxtoolkit.skills.Trapping",
+      "kind": "reference",
+      "name": "Trapping",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Survival",
+        "description": "Skill reference. Category: Survival.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Fitness"
+      ],
+      "id": "reference:knoxtoolkit.skills.Fitness",
+      "kind": "reference",
+      "name": "Fitness",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Physical",
+        "description": "Skill reference. Category: Physical.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          1500,
+          3000,
+          6000,
+          9000,
+          18000,
+          30000,
+          60000,
+          90000,
+          120000,
+          150000
+        ],
+        "xp_total_10": 487500
+      }
+    },
+    {
+      "aliases": [
+        "Strength"
+      ],
+      "id": "reference:knoxtoolkit.skills.Strength",
+      "kind": "reference",
+      "name": "Strength",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Physical",
+        "description": "Skill reference. Category: Physical.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          1500,
+          3000,
+          6000,
+          9000,
+          18000,
+          30000,
+          60000,
+          90000,
+          120000,
+          150000
+        ],
+        "xp_total_10": 487500
+      }
+    },
+    {
+      "aliases": [
+        "Lightfoot"
+      ],
+      "id": "reference:knoxtoolkit.skills.Lightfoot",
+      "kind": "reference",
+      "name": "Lightfooted",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Physical",
+        "description": "Skill reference. Category: Physical.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Nimble"
+      ],
+      "id": "reference:knoxtoolkit.skills.Nimble",
+      "kind": "reference",
+      "name": "Nimble",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Physical",
+        "description": "Skill reference. Category: Physical.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Sprinting"
+      ],
+      "id": "reference:knoxtoolkit.skills.Sprinting",
+      "kind": "reference",
+      "name": "Running",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Physical",
+        "description": "Skill reference. Category: Physical.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Sneak"
+      ],
+      "id": "reference:knoxtoolkit.skills.Sneak",
+      "kind": "reference",
+      "name": "Sneaking",
+      "properties": {
+        "applicability": "unknown",
+        "category": "Physical",
+        "description": "Skill reference. Category: Physical.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Farming"
+      ],
+      "id": "reference:knoxtoolkit.skills.Farming",
+      "kind": "reference",
+      "name": "Agriculture",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Farming",
+        "description": "Skill reference. Category: Farming.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Husbandry"
+      ],
+      "id": "reference:knoxtoolkit.skills.Husbandry",
+      "kind": "reference",
+      "name": "Animal Care",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Farming",
+        "description": "Skill reference. Category: Farming.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    },
+    {
+      "aliases": [
+        "Butchering"
+      ],
+      "id": "reference:knoxtoolkit.skills.Butchering",
+      "kind": "reference",
+      "name": "Butchering",
+      "properties": {
+        "applicability": "unknown",
+        "book_multipliers": [
+          3,
+          5,
+          8,
+          12,
+          16
+        ],
+        "category": "Farming",
+        "description": "Skill reference. Category: Farming.",
+        "factLineage": "Project Zomboid game data and some PZwiki facts. Not independent corroboration.",
+        "referenceType": "skills",
+        "sourceBuildDate": "2026-10-23",
+        "sourceCodeBuild": "42.20.2",
+        "sourceScriptBuild": "42.18",
+        "url": "https://knoxtoolkit.com/data/skills.json",
+        "xp_per_level": [
+          75,
+          150,
+          300,
+          750,
+          1500,
+          3000,
+          4500,
+          6000,
+          7500,
+          9000
+        ],
+        "xp_total_10": 32775
+      }
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "algorithm": "sha256",
+  "files": {
+    "NOTICE.txt": {
+      "bytes": 1130,
+      "sha256": "8f39d663cd91892789dccb5ac6006d878e2ec6b3ec919f704364a227e4cef3b7"
+    },
+    "licenses/CC-BY-NC-SA-3.0.txt": {
+      "bytes": 22306,
+      "sha256": "8812f83442fd0eca14eb0208988e190fdcbfebec58fa5459d3218edfdfdc5a32"
+    },
+    "licenses/KnoxToolkit.txt": {
+      "bytes": 995,
+      "sha256": "65672a1e3675d5bd23123d412aa6ec3f75d69ee359792126e8104cf03967d22f"
+    },
+    "manifest.json": {
+      "bytes": 2427,
+      "sha256": "cdd98183c04785ec1e56d4ca8cd5c573469ec704b77a48b3d08ccbceb2e7c5fb"
+    },
+    "provenance.json": {
+      "bytes": 4699,
+      "sha256": "de9c088196bc09be29ba0bc3e2b815354f39d521768da882a97c5fb36b94d6ef"
+    },
+    "pzwiki.json": {
+      "bytes": 8807,
+      "sha256": "ee180a694f4f11c8b641e93531819b656dbc54a409149baa1f9fae995e7ced31"
+    },
+    "toolkit.json": {
+      "bytes": 130482,
+      "sha256": "7385c4dd9dfcdd638b746b954f3499190016a930ba38921c1af69a7d9f2726ab"
+    }
+  },
+  "schema": 1
+}

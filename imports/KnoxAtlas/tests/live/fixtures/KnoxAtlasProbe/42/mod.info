@@ -1,0 +1,3 @@
+name=KnoxAtlas Native Activation Probe
+id=KnoxAtlasProbe
+description=Developer-only lifecycle observations for disposable native client tests.

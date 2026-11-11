@@ -24,6 +24,8 @@ local Exploration=require "KnoxAtlas/Exploration"
 local App={}
 App.__index=App
 
+local memoryKinds={remembered_item=true,memory_container=true,memory_visit=true}
+
 local function copy(value,seen,pulse)
     if type(value)~="table" or value==Json.null then return value end
     seen=seen or {}; if seen[value] then return seen[value] end
@@ -249,7 +251,7 @@ function App:_detailVisibilityRequest()
     local isExplored=bridge.isExplored
     local started=bridge:clock().sessionMs
     return {key=self:_detailVisibilityKey(),window={startedSessionMs=started,reveal=reveal,mode=mode},includeEntity=function(entity)
-        if mode=="Memory" and entity.kind~="remembered_item" and entity.kind~="memory_container" and entity.kind~="memory_visit" then return false end
+        if mode=="Memory" and not memoryKinds[entity.kind] then return false end
         if reveal=="full" then return true end
         local point=entityPoint(entity)
         if not point then return true end
@@ -887,11 +889,12 @@ function App:runQuery(text,scope,preservedAst)
         end
         scopeValue.route={id=self.plan.id,name=self.plan.name,points=geometry,width=30,mode="spatial"}
     end
-    local limits={signature=tostring(self.revision)..":"..tostring(self.calculation and self.calculation.signature),
+    local queryMode=self.mode
+    local limits={candidateKinds=queryMode=="Memory" and memoryKinds or nil,signature=tostring(self.revision)..":"..tostring(self.calculation and self.calculation.signature),
         maxResults=self.settings["search.pageSize"] or 100,deferDetails=true,basicRows=true,maxMatches=math.max(100000,Catalog.count(self.catalog)),regex={maxPattern=self.settings["search.maxRegexBytes"]},
         maxFieldBytes=self.settings["search.maxFieldBytes"],fuzzy=self.settings["search.fuzzy"],aliases=self.settings["search.aliases"],
         includeEntity=function(entity)
-            if self.mode=="Memory" and entity.kind~="remembered_item" and entity.kind~="memory_container" and entity.kind~="memory_visit" then return false end
+            if queryMode=="Memory" and not memoryKinds[entity.kind] then return false end
             if self.settings["map.reveal"]=="full" then return true end
             local p=entityPoint(entity)
             if not p then return true end

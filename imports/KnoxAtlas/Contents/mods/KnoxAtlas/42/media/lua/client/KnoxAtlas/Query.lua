@@ -525,6 +525,18 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
     if not text then boundaryError=formatError end
     if not groupKinds[scope.kind or "entity"] then boundaryError="Invalid search scope" end
     if suppliedLimits.includeEntity~=nil and type(suppliedLimits.includeEntity)~="function" then boundaryError="includeEntity must be a predicate" end
+    local candidateKinds
+    if suppliedLimits.candidateKinds~=nil then
+        if type(suppliedLimits.candidateKinds)~="table" then boundaryError="candidateKinds must be a kind set"
+        elseif type(suppliedLimits.includeEntity)~="function" then boundaryError="candidateKinds requires includeEntity"
+        else
+            candidateKinds={}
+            for kind,allowed in pairs(suppliedLimits.candidateKinds) do
+                if type(kind)~="string" or kind=="" or allowed~=true then boundaryError="candidateKinds must contain kind strings with true values"
+                else candidateKinds[fold(kind)]=true end
+            end
+        end
+    end
     if scope.route~=nil and type(scope.route)~="table" then boundaryError="Invalid route scope" end
     if scope.area~=nil and type(scope.area)~="table" then boundaryError="Invalid nearby area scope" end
     if type(scope.route)=="table" then
@@ -1259,17 +1271,10 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         end
         return selected.finish()
     end
-    local function prefilter()
+    local function kindCandidates(allowed)
         local postings=catalog.postings
         local layers=postings and (postings.facetLayers or {{facets=postings.facets,idSource=catalog.idSource,offset=0,partial=postings.partial}})
         if not layers or postings.partial then return end
-        local allowed=kindConstraint(ast)
-        if outputKind~="entity" then
-            local outputKinds={[fold(outputKind)]=true}
-            if outputKind=="container" then outputKinds.memory_container=true end
-            if allowed then for kind in pairs(allowed) do if not outputKinds[kind] then allowed[kind]=nil end end else allowed=outputKinds end
-        end
-        if not allowed then return end
         local lists={}
         for _,layer in ipairs(layers) do
             if layer.partial or not layer.facets or not layer.facets.kind and layer.idSource.count>0 then return end
@@ -1278,7 +1283,19 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
                 spend()
             end
         end
-        searchIds=#lists==1 and lists[1] or mergePostings(lists)
+        return #lists==1 and lists[1] or mergePostings(lists)
+    end
+    local function prefilter()
+        local allowed=kindConstraint(ast)
+        if outputKind~="entity" then
+            local outputKinds={[fold(outputKind)]=true}
+            if outputKind=="container" then outputKinds.memory_container=true end
+            if allowed then for kind in pairs(allowed) do if not outputKinds[kind] then allowed[kind]=nil end end else allowed=outputKinds end
+        end
+        if not allowed then return end
+        local candidates=kindCandidates(allowed)
+        if not candidates then return end
+        searchIds=candidates
         for id,entity in pairs(virtualEntities) do if allowed[fold(entity.kind)] then extendSearch(id) end end
         result.prefilter={index="kind",candidates=searchSize(),catalog=Catalog.count(catalog)}
     end
@@ -1438,6 +1455,8 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
     end
     local worker=JobBoundary.create(function()
         buildGroups()
+        local candidateIds
+        if candidateKinds and not suppliedLimits.selectionIds then candidateIds=kindCandidates(candidateKinds) end
         if not suppliedLimits.selectionIds then
             local ids=memberSeeds(ast)
             if ids then
@@ -1455,35 +1474,40 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
             claimIdentities={}
             currentIndex=i
             spend()
-            if result.examined>=limits.maxCandidates then reason("Search reached the candidate limit; continue or refine the query"); result.countExact=false; result.selectionComplete=false; break end
-            local entity=resolve(searchId(i))
-            if entity then
-                local visibilityStart=visibilityTouches
-                local scoped=scopeMatch(entity)
-                if scoped~=FALSE then
-                    local trace=emptyQuery and emptyTrace or {}
-                    local state=emptyQuery and TRUE or evaluate(ast,entity,nil,trace)
-                    if scoped==UNKNOWN and state~=FALSE then state=UNKNOWN end
-                    if state==TRUE then
-                        local matchBasis=visibilityTouches>visibilityStart and "preparation_time" or "matching_snapshot"
-                        local deltas=facetValues(entity)
-                        result.total=result.total+1
-                        if (deferred and matchedBuilder.count() or #matchedIds)<limits.maxMatches then
-                            if deferred then matchedBuilder.add(Catalog.indexOf(catalog,entity.id),entity.id)
-                            else matchedIds[#matchedIds+1]=entity.id end
-                        else result.selectionTruncated=true; reason("Matching IDs exceed the selection limit; refine before selecting all") end
-                        if #result.rows<limits.maxResults then
-                            local row=suppliedLimits.basicRows and basicRow(entity,trace) or detailRow(entity,trace)
-                            if visibilityTouches>visibilityStart then
-                                row.visibilityBasis="preparation_time";row.matchVisibilityBasis=matchBasis;row.visibilityWindow={}
-                                for key,value in pairs(suppliedLimits.preparationWindow) do row.visibilityWindow[key]=value end
-                            end
-                            result.rows[#result.rows+1]=row
-                        elseif not suppliedLimits.deferDetails then reason("Matching rows exceed the display limit; total counts include undisplayed matches") end
-                        commitFacets(deltas)
-                    elseif state==UNKNOWN then result.unknown=result.unknown+1 end
+            local id=searchId(i)
+            if candidateIds and not RecordIds.has(candidateIds,id) and not (virtualEntities[id] and candidateKinds[fold(virtualEntities[id].kind)]) then
+                if deferred and filterVisibility then visibilitySeen.add(Catalog.indexOf(catalog,id),id);spend() end
+            else
+                if result.examined>=limits.maxCandidates then reason("Search reached the candidate limit; continue or refine the query"); result.countExact=false; result.selectionComplete=false; break end
+                local entity=resolve(id)
+                if entity then
+                    local visibilityStart=visibilityTouches
+                    local scoped=scopeMatch(entity)
+                    if scoped~=FALSE then
+                        local trace=emptyQuery and emptyTrace or {}
+                        local state=emptyQuery and TRUE or evaluate(ast,entity,nil,trace)
+                        if scoped==UNKNOWN and state~=FALSE then state=UNKNOWN end
+                        if state==TRUE then
+                            local matchBasis=visibilityTouches>visibilityStart and "preparation_time" or "matching_snapshot"
+                            local deltas=facetValues(entity)
+                            result.total=result.total+1
+                            if (deferred and matchedBuilder.count() or #matchedIds)<limits.maxMatches then
+                                if deferred then matchedBuilder.add(Catalog.indexOf(catalog,entity.id),entity.id)
+                                else matchedIds[#matchedIds+1]=entity.id end
+                            else result.selectionTruncated=true; reason("Matching IDs exceed the selection limit; refine before selecting all") end
+                            if #result.rows<limits.maxResults then
+                                local row=suppliedLimits.basicRows and basicRow(entity,trace) or detailRow(entity,trace)
+                                if visibilityTouches>visibilityStart then
+                                    row.visibilityBasis="preparation_time";row.matchVisibilityBasis=matchBasis;row.visibilityWindow={}
+                                    for key,value in pairs(suppliedLimits.preparationWindow) do row.visibilityWindow[key]=value end
+                                end
+                                result.rows[#result.rows+1]=row
+                            elseif not suppliedLimits.deferDetails then reason("Matching rows exceed the display limit; total counts include undisplayed matches") end
+                            commitFacets(deltas)
+                        elseif state==UNKNOWN then result.unknown=result.unknown+1 end
+                    end
+                    result.examined=result.examined+1
                 end
-                result.examined=result.examined+1
             end
             currentIndex=i+1
         end
@@ -1508,7 +1532,7 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
             detailContext.matchIds=result.matchIds;detailContext.pending=false
             detailContext.visibility=filterVisibility and {seen=visibilitySeen,allowed=visibilityAllowed} or nil
             local options={}
-            for key,value in pairs(suppliedLimits) do if key~="includeEntity" and key~="deferDetails" then options[key]=value end end
+            for key,value in pairs(suppliedLimits) do if key~="includeEntity" and key~="deferDetails" and key~="candidateKinds" then options[key]=value end end
             detailContext.options=options
             detailContext._pageFactory=Query.pageReader(detailContext)
             result._pageFactory=detailContext._pageFactory

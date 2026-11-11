@@ -1,5 +1,6 @@
 local JobBoundary=require "KnoxAtlas/JobBoundary"
 local Text=require "KnoxAtlas/Text"
+local Numbers=require "KnoxAtlas/Numbers"
 local Json = {}
 
 Json.null = {}
@@ -357,8 +358,8 @@ function Json.encodeJob(value, options)
             elseif kind == "boolean" then append(item and "true" or "false")
             elseif kind == "number" then
                 if not finite(item) then JobBoundary.fail("non-finite JSON number", 0) end
-                local text = item == 0 and "0" or string.format("%.17g", item)
-                if not text:match("^[%d%.eE%+%-]+$") then JobBoundary.fail("non-JSON numeric locale", 0) end
+                local text, failure = Numbers.text(item)
+                if not text then JobBoundary.fail(failure, 0) end
                 append(text)
             elseif kind == "string" then str(item)
             elseif kind == "table" then

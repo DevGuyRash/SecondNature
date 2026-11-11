@@ -46,7 +46,7 @@ local function catalog(records, relations, coverage)
         manifest = {lineageId = "fixture", sourceClass = "local", evidence = "definition", applicability = "matched"},
         records = records, relations = relations or {}, coverage = coverage or {}
     }}))
-    equal(#snapshot.ids, #records, "fixture entities retained")
+    equal(Catalog.count(snapshot), #records, "fixture entities retained")
     return snapshot
 end
 
@@ -284,13 +284,12 @@ end)
 
 test("partial catalog coverage and partial indexes cannot fabricate complete matches", function()
     local snapshot = catalog({record("item:A", "item", "A"), record("vehicle:B", "vehicle", "B")}, nil, {partial = true})
-    snapshot.postings = {partial = true, facets = {kind = {item = {"item:A"}}}, tokens = {}}
+    snapshot.postings = {partial = true, facets = {kind = {item = {"item:A"}}}}
     local result = search(snapshot, "kind = vehicle")
     ids(result.entityIds, {"vehicle:B"})
     equal(result.partial, true)
     equal(result.countExact, true)
     local localized = catalog({record("item:Translated", "item", "English", {displayNames = {fr = "Boussole"}})})
-    localized.postings.tokens = {}
     ids(search(localized, "Boussole").entityIds, {"item:Translated"})
 end)
 

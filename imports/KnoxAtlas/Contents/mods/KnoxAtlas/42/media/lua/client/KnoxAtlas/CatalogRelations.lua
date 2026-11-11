@@ -62,19 +62,22 @@ end
 function CatalogRelations:edge(from,to,kind,evidence,extra,slot)
     local key=from.."\0"..to.."\0"..kind.."\0"..tostring(slot or "")
     if self.edges[key] then return end
-    if #self.relations>=350000 then self.skipped=self.skipped+1; return end
+    local count=self.context.relationCount and self.context.relationCount() or #self.relations
+    if count>=350000 then self.skipped=self.skipped+1;return end
     self.edges[key]=true
-    local id="native-relation:"..self.context.hash(key)..":"..tostring(#self.relations+1)
-    self.relations[#self.relations+1]={id=id,from=from,to=to,kind=kind,conditions=extra or {},
+    local id="native-relation:"..self.context.hash(key)..":"..tostring(count+1)
+    local relation={id=id,from=from,to=to,kind=kind,conditions=extra or {},
         claim=self:claim(id,evidence,evidence=="definition" and "active_definition" or "candidate_requires_conditions",extra)}
+    if self.context.relationSink then self.context.relationSink(relation) else self.relations[#self.relations+1]=relation end
 end
 
 function CatalogRelations:record(id,kind,label,properties)
     if self.seen[id] then return true end
-    if #self.records>=78000 then self.skipped=self.skipped+1; return false end
+    local count=self.context.recordCount and self.context.recordCount() or #self.records
+    if count>=78000 then self.skipped=self.skipped+1;return false end
     self.seen[id]=true
-    self.records[#self.records+1]={id=id,kind=kind,name=label,properties=properties,
-        claims={self:claim(id,"definition","active_definition")}}
+    local record={id=id,kind=kind,name=label,properties=properties,claims={self:claim(id,"definition","active_definition")}}
+    if self.context.recordSink then self.context.recordSink(record) else self.records[#self.records+1]=record end
     return true
 end
 
@@ -82,7 +85,7 @@ function CatalogRelations:recipe(recipe,record,legacy)
     local ctx=self.context
     local stats=self.coverage.recipeRelations
     stats.state,stats.reason="available",nil
-    local first=#self.relations
+    local first=self.context.relationCount and self.context.relationCount() or #self.relations
     record.properties.ingredients,record.properties.tools,record.properties.results={},{},{}
     local function items(list,role,slot,detail)
         local amount=ctx.size(list)
@@ -158,7 +161,7 @@ function CatalogRelations:recipe(recipe,record,legacy)
             ctx.pulse()
         end
     end
-    stats.count=stats.count+#self.relations-first
+    stats.count=stats.count+(self.context.relationCount and self.context.relationCount() or #self.relations)-first
 end
 
 function CatalogRelations:room(label,id)
@@ -221,12 +224,17 @@ function CatalogRelations:finish(suburbs,procedural)
                                 {category="possible_loot_source",roomCategory=roomName}) then
                                 classId=id
                                 stats.roomClasses=stats.roomClasses+1
-                                local rooms=roomName~="all" and self.rooms[roomName] or {}
-                                if #rooms==0 then stats.unmappedClasses=stats.unmappedClasses+1 end
-                                for i=1,#rooms do
-                                    self:edge(classId,rooms[i],"possible_source","possible_source",
-                                        {roomCategory=roomName,eligibility="unverified"})
-                                    ctx.pulse()
+                                if ctx.roomCount and ctx.bindRoomClass then
+                                    local count=roomName~="all" and ctx.roomCount(roomName) or 0
+                                    if count==0 then stats.unmappedClasses=stats.unmappedClasses+1 end
+                                    if ctx.bindRoomClass(classId,roomName,count)<count then self.skipped=self.skipped+1 end
+                                else
+                                    local rooms=roomName~="all" and self.rooms[roomName] or {}
+                                    if #rooms==0 then stats.unmappedClasses=stats.unmappedClasses+1 end
+                                    for i=1,#rooms do
+                                        self:edge(classId,rooms[i],"possible_source","possible_source",{roomCategory=roomName,eligibility="unverified"})
+                                        ctx.pulse()
+                                    end
                                 end
                             end
                         end

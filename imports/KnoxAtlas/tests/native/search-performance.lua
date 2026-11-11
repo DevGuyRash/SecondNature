@@ -24,7 +24,7 @@ local buildStarted = probeNanos()
 local snapshot = finish(Catalog.buildJob({{sourceId = "native-search-perf", signature = "native-search-perf-v1",
     manifest = {lineageId = "native-search-perf", sourceClass = "local", evidence = "definition", applicability = "matched"},
     records = records}}))
-print("CORPUS native-engine synthetic entities=" .. #snapshot.ids .. " textPostings=" .. snapshot.coverage.textPostingCount
+print("CORPUS native-engine synthetic entities=" .. Catalog.count(snapshot) .. " textPostings=" .. snapshot.coverage.textPostingCount
     .. " textFallbacks=" .. snapshot.coverage.textFallbackCount .. " buildMs=" .. (probeNanos() - buildStarted) / 1000000)
 local scanned = {}
 for key, value in pairs(snapshot) do scanned[key] = value end

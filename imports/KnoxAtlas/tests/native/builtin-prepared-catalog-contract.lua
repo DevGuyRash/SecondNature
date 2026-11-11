@@ -19,7 +19,42 @@ local function clone(value)
     for key,item in pairs(value) do out[key]=clone(item) end
     return out
 end
+local function comparisonView(value)
+    if type(value)~="table" or value.locationLinks==nil then return value end
+    local segments,links=value.relationSources,value.locationLinks
+    assert(type(segments)=="table" and type(links)=="table" and type(links.relations)=="table",
+        "Location index comparison requires its declared relation sources")
+    local ordinals,declared={},0
+    for ordinal,segment in pairs(segments) do
+        assert(type(ordinal)=="number" and ordinal%1==0 and ordinal>=1 and ordinal<=#segments,
+            "Declared relation sources must be a complete ordinal array")
+        assert(type(segment)=="table" and ordinals[segment]==nil,
+            "Every relation descriptor must have exactly one declared ordinal")
+        ordinals[segment]=ordinal;declared=declared+1
+    end
+    assert(declared==#segments,"No declared relation source may be omitted")
+    local relations=Json.isArray(links.relations) and Json.array() or {}
+    local indexed=0
+    for segment,index in pairs(links.relations) do
+        local ordinal=assert(ordinals[segment],"Every indexed relation descriptor must belong to the catalog")
+        assert(relations[ordinal]==nil,"An indexed relation ordinal cannot be repeated")
+        relations[ordinal]=index;indexed=indexed+1
+    end
+    local copied=0
+    for ordinal,index in pairs(relations) do
+        assert(links.relations[segments[ordinal]]==index,"Every indexed value must remain bound to its declared source")
+        copied=copied+1
+    end
+    assert(copied==indexed,"No indexed relation value may be omitted")
+    local view=Json.isArray(value) and Json.array() or {}
+    local indexView=Json.isArray(links) and Json.array() or {}
+    for key,item in pairs(value) do view[key]=item end
+    for key,item in pairs(links) do indexView[key]=item end
+    indexView.relations=relations;view.locationLinks=indexView
+    return view
+end
 local function same(expected,actual,path)
+    expected,actual=comparisonView(expected),comparisonView(actual)
     path=path or "catalog"
     assert(type(expected)==type(actual),path.." must preserve its type")
     if type(expected)~="table" then assert(expected==actual,path.." must preserve its value"); return end
@@ -45,7 +80,7 @@ local function activate(config,overrides)
 end
 local options={metadataMiB=96,textBytes=2048,byteAllowance=80*1048576}
 local active=activate()
-assert(#active.records==2452 and #active.relations==40592,"The source descriptor must retain every shipped record and relation")
+assert(#active.records==2452 and Catalog.sourceRelationCount(active)==40592,"The source descriptor must retain every shipped record and relation")
 local prepared=assert(BuiltinSnapshots.preparedCatalog(active,{metadataMiB=96,textBytes=2048}),
     "Normal module loading must prepare the exact default active catalog")
 assert(providerReads==0,"Preparation must not read arbitrary provider files")
@@ -96,7 +131,7 @@ local function descriptor()
     out.manifest=clone(active.manifest); out.coverage=clone(active.coverage)
     return out
 end
-for _,key in ipairs({"sourceId","signature","records","relations"}) do
+for _,key in ipairs({"sourceId","signature","records","relationData"}) do
     local changed=descriptor(); changed[key]=type(changed[key])=="table" and {} or "fixture_mismatch"
     assert(BuiltinSnapshots.preparedCatalog(changed,options)==nil,"Changed partition "..key.." must use the ordinary path")
 end
@@ -115,7 +150,7 @@ assert(BuiltinSnapshots.preparedCatalog(changed,options)==nil)
 assert(BuiltinSnapshots.preparedCatalog(active,options)==prepared,"Rejected views must not discard the valid fixed preparation")
 assert(compiled.manifest.sourceClass=="game_snapshot" and compiled.checkedAtMs==0 and compiled.lastAttemptAtMs==0)
 print("PASS exact identity, owned arrays, full domains, precedence, build, manifest, coverage and fixed setting fences")
-print("PREPARED "..assert(Json.encode({sourceRecords=#active.records,sourceRelations=#active.relations,
-    entities=#prepared.ids,relations=prepared.coverage.relationCount,accountedBytes=prepared.resources.accountedBytes,
+print("PREPARED "..assert(Json.encode({sourceRecords=#active.records,sourceRelations=Catalog.sourceRelationCount(active),
+    entities=Catalog.count(prepared),relations=prepared.coverage.relationCount,accountedBytes=prepared.resources.accountedBytes,
     budgetBytes=prepared.resources.budgetBytes,unresolvedRelations=prepared.coverage.unresolvedRelations})))
 return "PASS the fixed built-in catalog is prepared at module load and safely reused only for the exact production view"

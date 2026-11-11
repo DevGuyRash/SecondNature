@@ -1,4 +1,5 @@
 local Bridge=require "KnoxAtlas/Bridge"
+local Candidates=require "KnoxAtlas/LocationCandidates"
 local Catalog=require "KnoxAtlas/Catalog"
 local CatalogRelations=require "KnoxAtlas/CatalogRelations"
 local Query=require "KnoxAtlas/Query"
@@ -26,7 +27,7 @@ end
 
 local function building(label,id,x)
     local room={getName=function() return label end,getX=function() return x+1 end,getY=function() return 201 end,
-        getW=function() return 8 end,getH=function() return 8 end,getZ=function() return 0 end,getIDString=function() return id.."Room" end}
+        getW=function() return 8 end,getH=function() return 8 end,getZ=function() return 0 end,getIDString=function() return tostring(tonumber(id)+1) end}
     return {getIDString=function() return id end,getX=function() return x end,getY=function() return 200 end,
         getW=function() return 10 end,getH=function() return 10 end,getRooms=function() return list({room}) end}
 end
@@ -42,8 +43,8 @@ getScriptManager=function() return {getAllItems=function() return list(definitio
     getAllVehicleScripts=function() return list({}) end,getAllRecipes=function() return list({}) end,
     getAllCraftRecipes=function() return list({}) end} end
 getWorld=function() return {getMetaGrid=function() return {getBuildings=function()
-    return list({building("kitchen","KitchenA",100),building("kitchen","KitchenB",300),
-        building("library","Library",500),building("all","GlobalMetadata",700)}) end} end} end
+    return list({building("kitchen","100",100),building("kitchen","300",300),
+        building("library","500",500),building("all","700",700)}) end} end} end
 local callbacks=0
 local function forbidden() callbacks=callbacks+1; error("Source discovery must not execute native generators") end
 ItemPickerJava={fillContainer=forbidden,rollItem=forbidden,Parse=forbidden}
@@ -72,10 +73,10 @@ local function search(expression,limits)
     return run(Query.searchJob(snapshot,assert(Query.parse(expression)),{kind="entity"},limits))
 end
 local tool=search('id = "item:Fixture.Tool"').rows[1]
-assert(#tool.locations==2 and #tool.locationCandidates==2 and tool.locationsComplete,
+assert(#tool.locations==2 and Candidates.count(tool.locationCandidates)==2 and tool.locationsComplete,
     "Two native kitchens produce exactly two possible locations")
 local mapped={}
-for _,candidate in ipairs(tool.locationCandidates) do
+for _,candidate in Candidates.iter(tool.locationCandidates) do
     mapped[candidate.point.x]=true
     assert(candidate.point.y==205 and candidate.point.z==0 and candidate.possible)
     assert(#candidate.relationIds==8 and #candidate.evidence==8,
@@ -103,8 +104,8 @@ end
 assert(mapped[105] and mapped[305] and not mapped[505] and not mapped[705],"Only matching native room metadata supplies locations")
 for _,entry in ipairs({{item="CounterOnly",container="counter"},{item="CabinetOnly",container="cabinet"}}) do
     local row=search('id = "item:Fixture.'..entry.item..'"').rows[1]
-    assert(#row.locationCandidates==2)
-    for _,candidate in ipairs(row.locationCandidates) do
+    assert(Candidates.count(row.locationCandidates)==2)
+    for _,candidate in Candidates.iter(row.locationCandidates) do
         assert(#candidate.evidence==3,"A shared room class cannot introduce another distribution's branches")
         local source
         for _,claim in ipairs(candidate.evidence) do
@@ -115,10 +116,10 @@ for _,entry in ipairs({{item="CounterOnly",container="counter"},{item="CabinetOn
 end
 local grouped=search('ALL(id = "item:Fixture.Tool" AND evidence = possible_source) WITHIN building')
 assert(#grouped.entityIds==2 and #grouped.rows==2)
-for _,id in ipairs(grouped.entityIds) do assert(id:match(":KitchenA$") or id:match(":KitchenB$")) end
+for _,id in ipairs(grouped.entityIds) do assert(id:match(":100$") or id:match(":300$")) end
 for _,label in ipairs({"GlobalOnly","UnmappedOnly"}) do
     local row=search('id = "item:Fixture.'..label..'"').rows[1]
-    assert(#row.locations==0 and #row.locationCandidates==0,"Global and unmatched sources remain unlocated")
+    assert(#row.locations==0 and Candidates.count(row.locationCandidates)==0,"Global and unmatched sources remain unlocated")
 end
 assert(search('id = "item:Fixture.Tool" AND evidence = observation').total==0,"Mapped room metadata never establishes observed loot")
 local limited=search('id = "item:Fixture.Tool"',{maxLocations=1})
@@ -127,24 +128,24 @@ local shallow=search('id = "item:Fixture.Tool"',{maxJoinDepth=2})
 assert(shallow.total==1 and shallow.partial and #shallow.rows[1].locations==0)
 
 assert(callbacks==0 and snapshot.coverage.unresolvedRelations==0)
-assert(#partition.records==21 and #partition.relations==21,"The hand fixture has thirteen native records, three classes, five distributions and twenty-one joins")
+assert(Catalog.sourceRecordCount(partition)==21 and Catalog.sourceRelationCount(partition)==21,"The hand fixture has thirteen native records, three classes, five distributions and twenty-one joins")
 assert(partition.coverage.distributions.roomClasses==3 and partition.coverage.distributions.unmappedClasses==2)
 assert(partition.coverage.distributions.count==7,"Two containers retain five procedural branches and two unlocated direct sources")
 local classIds,roomLinks={},{}
-for _,record in ipairs(partition.records) do
+for record in Catalog.sourceRecords(partition) do
     if record.kind=="location_class" then
         assert(record.properties.containerType==nil,"Room classes carry no container-specific claim")
         classIds[record.id]=record.properties.roomCategory
     end
 end
-for _,edge in ipairs(partition.relations) do
+for edge in Catalog.sourceRelations(partition) do
     if classIds[edge.from] then
         assert(classIds[edge.from]=="kitchen" and not roomLinks[edge.to],"Each room-type target is joined once")
         roomLinks[edge.to]=true
     end
 end
 local second=run(bridge:catalogJob())
-assert(#partition.records==#second.records and #partition.relations==#second.relations,"Repeated discovery does not append graph data")
+assert(Catalog.sourceRecordCount(partition)==Catalog.sourceRecordCount(second) and Catalog.sourceRelationCount(partition)==Catalog.sourceRelationCount(second),"Repeated discovery does not append graph data")
 local canceled=bridge:catalogJob()
 local linking=false
 for _=1,1000 do

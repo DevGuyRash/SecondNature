@@ -17,12 +17,12 @@ local catalog, catalogFailure = finish(Catalog.buildJob({{
     sourceId = "probe", signature = "v1", manifest = {evidence = "definition", applicability = "matched"},
     records = {{id = "probe:depot", kind = "building", name = "Depot", point = {x = 0, y = 0, z = 0, mapId = "world"}}},
 }}))
-assert(catalog and catalogFailure == nil and #catalog.ids == 1, "a single public source must publish one entity")
-assert(catalog.entitiesById["probe:depot"].name == "Depot", "catalog must retain the source name")
+assert(catalog and catalogFailure == nil and Catalog.count(catalog) == 1, "a single public source must publish one entity")
+assert(Catalog.resolve(catalog,"probe:depot").name == "Depot", "catalog must retain the source name")
 local rejectedCatalog, rejectedCatalogFailure = finish(Catalog.buildJob({{sourceId = false}}))
 assert(rejectedCatalog == nil and rejectedCatalogFailure:find("invalid partition source ID", 1, true), "invalid source must fail without corrupting the engine")
 local healthyCatalog, healthyCatalogFailure = finish(Catalog.buildJob({}))
-assert(healthyCatalog and #healthyCatalog.ids == 0 and healthyCatalogFailure == nil, "failed sources must leave later catalog builds usable")
+assert(healthyCatalog and Catalog.count(healthyCatalog) == 0 and healthyCatalogFailure == nil, "failed sources must leave later catalog builds usable")
 
 local ast, parseFailure = Query.parse("Depot")
 assert(ast and parseFailure == nil, "plain text must parse")

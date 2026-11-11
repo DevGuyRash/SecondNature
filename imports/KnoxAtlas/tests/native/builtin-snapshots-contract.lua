@@ -1,5 +1,6 @@
 local BuiltinSnapshots=require "KnoxAtlas/BuiltinSnapshots"
 local Json=require "KnoxAtlas/Json"
+local Catalog=require "KnoxAtlas/Catalog"
 local Packs=require "KnoxAtlas/Packs"
 
 local function finish(job)
@@ -21,11 +22,11 @@ local manifest
 for _,value in ipairs(discovery.manifests) do if value.providerId=="pz_base_42_21" then manifest=value end end
 assert(manifest,"The actual bundled manifest must pass native discovery")
 local cached=assert(BuiltinSnapshots.lookup(manifest),"The actual owned manifest must match its compiled cache")
-assert(#cached.records==2452 and #cached.relations==40592,"The cache must contain the complete shipped vanilla facts")
-assert(Json.isArray(cached.records) and Json.isArray(cached.relations) and Json.isArray(cached.roads))
+assert(#cached.records==2452 and Catalog.sourceRelationCount(cached)==40592,"The cache must contain the complete shipped vanilla facts")
+assert(Json.isArray(cached.records) and Json.isArray(cached.relationData.roots) and Json.isArray(cached.roads))
 for _=1,1000 do
     local again=assert(BuiltinSnapshots.lookup(manifest))
-    assert(again==cached and again.records==cached.records and again.relations==cached.relations,
+    assert(again==cached and again.records==cached.records and again.relationData==cached.relationData,
         "Repeated lookup and reconnect must reuse the same immutable facts")
 end
 for _,key in ipairs({"modId","providerId","sourceId","datasetVersion","manifestChecksum"}) do
@@ -49,9 +50,13 @@ local function same(expected,actual)
     for key,value in pairs(expected) do assert(actual[key]~=nil,"Compiled facts lost a key"); same(value,actual[key]) end
     for key in pairs(actual) do assert(expected[key]~=nil,"Compiled facts added a key") end
 end
-same(reference,cached)
+local expanded={}
+for key,value in pairs(cached) do if key~="relationData" then expanded[key]=value end end
+expanded.relations=Json.array()
+for relation in Catalog.sourceRelations(cached) do expanded.relations[#expanded.relations+1]=relation end
+same(reference,expanded)
 for index,record in ipairs(reference.records) do assert(cached.records[index].id==record.id) end
-for index,relation in ipairs(reference.relations) do assert(cached.relations[index].id==relation.id) end
+for index,relation in ipairs(reference.relations) do assert(expanded.relations[index].id==relation.id) end
 assert(BuiltinSnapshots.lookup(manifest)==cached,"JSON verification must leave the shared cache unchanged")
 print("PASS bundled cache equals actual native Packs normalization records=2452 orderedRelations=40592 errors=0")
 return "PASS owned literal cache identity, repeated lookup, exact metadata and ordered facts; external packs use JSON"

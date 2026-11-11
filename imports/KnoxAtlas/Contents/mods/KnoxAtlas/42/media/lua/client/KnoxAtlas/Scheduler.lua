@@ -49,7 +49,7 @@ function Scheduler:submit(job, completed, progressed)
     assert(type(job)=="table" and type(job.step)=="function" and job.key, "invalid Atlas job")
     self:cancel(job.key)
     self.order=self.order+1
-    self.jobs[#self.jobs+1]={job=job, completed=completed, progressed=progressed, order=self.order, progress=0}
+    self.jobs[#self.jobs+1]={job=job, completed=completed, progressed=progressed, order=self.order, lastRound=self.round, progress=0}
     table.sort(self.jobs,function(a,b)
         if (a.job.priority or 5)==(b.job.priority or 5) then return a.order<b.order end
         return (a.job.priority or 5)<(b.job.priority or 5)
@@ -75,6 +75,7 @@ function Scheduler:tick(maxMs,maxOps)
     local frameBudget={clock=self.clock,deadline=start+(maxMs or 1)}
     local remaining=math.max(1,maxOps or 128)
     local backgroundServed=false
+    local fairServed=false
     self.round=self.round+1
     while #self.jobs>0 and remaining>0 do
         local selected=1
@@ -86,7 +87,19 @@ function Scheduler:tick(maxMs,maxOps)
             end
             selected=oldest or selected
         end
+        if not fairServed then
+            local oldest
+            for index,candidate in ipairs(self.jobs) do
+                if self.round-candidate.lastRound>=4 and (not oldest
+                    or candidate.lastRound<self.jobs[oldest].lastRound
+                    or candidate.lastRound==self.jobs[oldest].lastRound and candidate.order<self.jobs[oldest].order) then
+                    oldest=index
+                end
+            end
+            if oldest then selected=oldest; fairServed=true end
+        end
         local item=self.jobs[selected]
+        item.lastRound=self.round
         if (item.job.priority or 5)>=4 then backgroundServed=true end
         local slice=math.min(remaining,math.max(1,item.job.stepBudget or 64))
         local ok,result=pcall(item.job.step,slice,frameBudget)

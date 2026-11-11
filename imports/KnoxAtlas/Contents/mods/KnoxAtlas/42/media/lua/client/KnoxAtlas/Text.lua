@@ -64,6 +64,37 @@ local function utf8At(text, at)
     return nil, "invalid UTF-8 at byte " .. at
 end
 
+local function utf16At(text, at)
+    local code = text:byte(at)
+    if code >= 55296 and code <= 56319 then
+        local low = text:byte(at + 1)
+        if not low or low < 56320 or low > 57343 then
+            return nil, "invalid UTF-16 surrogate at unit " .. at
+        end
+        return 65536 + (code - 55296) * 1024 + low - 56320, 2
+    end
+    if code >= 56320 and code <= 57343 then
+        return nil, "invalid UTF-16 surrogate at unit " .. at
+    end
+    return code, 1
+end
+
+function Text.characters(text)
+    assert(type(text) == "string", "display text must be a string")
+    local at = 1
+    local decode = Text.nativeUtf16 and utf16At or utf8At
+    return function()
+        if at > #text then return nil end
+        local first = at
+        local code, width = decode(text, at)
+        local part
+        if code then part = text:sub(at, at + width - 1)
+        else code, width, part = 65533, 1, Text.fromCodepoint(65533) end
+        at = at + width
+        return part, code, first, at - 1
+    end
+end
+
 local function check(text, maxBytes)
     if type(text) ~= "string" then return nil, "text must be a string" end
     if maxBytes ~= nil and (type(maxBytes) ~= "number" or maxBytes ~= math.floor(maxBytes)
@@ -111,41 +142,45 @@ function Text.fromBytes(text, maxBytes, yield)
     return fromBytes(text, maxBytes, yield, Text.nativeUtf16)
 end
 
+local function classifyAscii(text)
+    return not text:find("[^%z\1-\127]")
+end
+
 function Text.toBytes(text, maxBytes, yield)
     if not Text.nativeUtf16 then return fromBytes(text, maxBytes, yield, false) end
     local valid, failure = check(text, maxBytes)
     if not valid then return nil, failure end
-    if ascii(text, yield) then return text end
     local append, finish
     local at, start, bytes, ticks = 1, 1, 0, 0
     while at <= #text do
-        local code, width = text:byte(at), 1
-        if code >= 55296 and code <= 56319 then
-            local low = text:byte(at + 1)
-            if not low or low < 56320 or low > 57343 then
-                return nil, "invalid UTF-16 surrogate at unit " .. at
-            end
-            code, width = 65536 + (code - 55296) * 1024 + low - 56320, 2
-        elseif code >= 56320 and code <= 57343 then
-            return nil, "invalid UTF-16 surrogate at unit " .. at
-        end
-        if code < 128 then
-            bytes = bytes + 1
-            if append and at - start >= 8192 then
-                append(text:sub(start, at - 1))
-                start = at
-            end
+        local last = math.min(at + 8191, #text)
+        local ok, isAscii = coroutine.resume(coroutine.create(classifyAscii), text:sub(at, last))
+        if not ok then error(isAscii, 0) end
+        if isAscii then
+            local width = last - at + 1
+            bytes, at, ticks = bytes + width, last + 1, ticks + width
+            if maxBytes and bytes > maxBytes then return nil, "text byte limit exceeded" end
+            if append then append(text:sub(start, at - 1)); start = at end
+            if yield and ticks >= 128 then ticks = 0; yield(at - 1, #text) end
         else
-            if not append then append, finish = buffer() end
-            if at > start then append(text:sub(start, at - 1)) end
-            local part = utf8(code)
-            bytes = bytes + #part
-            append(part)
-            start = at + width
+            while at <= last do
+                local code, width = utf16At(text, at)
+                if not code then return nil, width end
+                if code < 128 then
+                    bytes = bytes + 1
+                else
+                    if not append then append, finish = buffer() end
+                    if at > start then append(text:sub(start, at - 1)) end
+                    local part = utf8(code)
+                    bytes = bytes + #part
+                    append(part)
+                    start = at + width
+                end
+                if maxBytes and bytes > maxBytes then return nil, "text byte limit exceeded" end
+                at, ticks = at + width, ticks + width
+                if yield and ticks >= 128 then ticks = 0; yield(at - 1, #text) end
+            end
         end
-        if maxBytes and bytes > maxBytes then return nil, "text byte limit exceeded" end
-        at, ticks = at + width, ticks + width
-        if yield and ticks >= 128 then ticks = 0; yield(at - 1, #text) end
     end
     if not append then return text end
     if start <= #text then append(text:sub(start)) end

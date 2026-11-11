@@ -1,4 +1,7 @@
+local SourcePolicy=require "KnoxAtlas/SourcePolicy"
 local Json=require "KnoxAtlas/Json"
+local Catalog=require "KnoxAtlas/Catalog"
+local NativeLocations=require "KnoxAtlas/NativeLocations"
 local JobBoundary=require "KnoxAtlas/JobBoundary"
 local Scheduler=require "KnoxAtlas/Scheduler"
 local LocationBindings={}
@@ -35,7 +38,7 @@ local function signature(partitions,native,mapSignature,maximum)
         parts[#parts+1]=framed(partition.sourceId)
         parts[#parts+1]=framed(partition.signature)
         local manifest=partition.manifest or {}
-        local policy,error=Json.encode({selectedDomains=manifest.selectedDomains,fieldPrecedence=manifest.fieldPrecedence,
+        local policy,error=Json.encode({selectedDomains=manifest.selectedDomains,selectedRegions=manifest.selectedRegions,fieldPrecedence=manifest.fieldPrecedence,
             sourceClass=manifest.sourceClass,precedence=partition.precedence},{maxBytes=16384,maxNodes=4096,maxString=4096})
         if not policy then JobBoundary.fail(error) end
         parts[#parts+1]=framed(policy)
@@ -97,23 +100,31 @@ function LocationBindings.job(partitions,nativePartition,mapSignature,options)
         local coverage={state="possible_room_matches",complete=false,partial=false,classes=0,matchedClasses=0,
             unmatchedClasses=0,unsupportedClasses=0,globalClasses=0,rooms=0,relations=0,limit=maximum,
             reason="Room-type matches do not establish container presence, loot availability, or server distribution overrides."}
-        local output,rooms,roomIds=Json.array(),{},{}
+        local output,rooms,roomIds,roomRecords=Json.array(),{},{},{}
         local prefix="location-binding:"..hash(version,pulse)..":"
         if #partitions>128 then coverage.partial=true; coverage.partitionLimit=128 end
         local native=nativePartition or {}
+        local geometry=native.recordSource and native.recordSource.nativeLocations
         if native.sourceId=="local_game" and identifier(mapSignature) then
-            for index,record in ipairs(native.records or {}) do
-                if index>80000 then coverage.partial=true; coverage.nativeRecordLimit=80000; break end
-                local roomType=nativeRoom(record,mapSignature,pulse)
-                if roomType and not roomIds[record.id] then
-                    roomIds[record.id]=true
-                    local values=rooms[roomType] or {}; rooms[roomType]=values
-                    values[#values+1]=record.id; coverage.rooms=coverage.rooms+1
+            if geometry and geometry.mapId==mapSignature then
+                for roomType in pairs(geometry.roomTypes) do
+                    if identifier(roomType) and roomType~="all" then coverage.rooms=coverage.rooms+NativeLocations.roomTypeCount(geometry,roomType) end
+                    pulse()
                 end
-                pulse()
+            else
+                for index,record in ipairs(native.records or {}) do
+                    if index>80000 then coverage.partial=true;coverage.nativeRecordLimit=80000;break end
+                    local roomType=nativeRoom(record,mapSignature,pulse)
+                    if roomType and not roomIds[record.id] then
+                        roomIds[record.id]=true;roomRecords[record.id]=record
+                        local values=rooms[roomType] or {};rooms[roomType]=values
+                        values[#values+1]=record.id;coverage.rooms=coverage.rooms+1
+                    end
+                    pulse()
+                end
             end
-            if native.coverage and native.coverage.recordLimit then coverage.partial=true; coverage.nativeIncomplete=true end
-        else coverage.partial=true; coverage.nativeUnavailable=true end
+            if native.coverage and native.coverage.recordLimit then coverage.partial=true;coverage.nativeIncomplete=true end
+        else coverage.partial=true;coverage.nativeUnavailable=true end
         for pi=1,math.min(#partitions,128) do
             local partition=partitions[pi]
             local bound={}
@@ -124,39 +135,51 @@ function LocationBindings.job(partitions,nativePartition,mapSignature,options)
                 bound.relations[#bound.relations+1]=relation; used[relation.id]=true; pulse()
             end
             local stats={classes=0,matchedClasses=0,unmatchedClasses=0,unsupportedClasses=0,globalClasses=0,relations=0}
+            local grouped={version=1,count=0,groups={},byFrom={},nativeSourceId=native.sourceId,nativeSignature=geometry and geometry.signature}
+            local groupPrefixes={}
+            local filtered={}
+            local regions=(partition.manifest or {}).selectedRegions
+            local function targets(roomType)
+                local count=geometry and NativeLocations.roomTypeCount(geometry,roomType) or #(rooms[roomType] or {})
+                if geometry then return nil,regions==nil and count or 0,count end
+                if filtered[roomType] then return filtered[roomType],#filtered[roomType],count end
+                local values={}
+                for _,roomId in ipairs(rooms[roomType] or {}) do
+                    if SourcePolicy.allowsRegion(regions,roomRecords[roomId]) then values[#values+1]=roomId end
+                    pulse()
+                end
+                filtered[roomType]=values
+                return values,#values,count
+            end
             local seen={}
             if selected(partition,"locations") then
                 for ri,record in ipairs(partition.records or {}) do
-                    if ri>100000 then coverage.partial=true; stats.recordLimit=100000; break end
+                    if ri>100000 then coverage.partial=true;stats.recordLimit=100000;break end
                     if record.kind=="location_class" and not seen[record.id] then
-                        seen[record.id]=true; stats.classes=stats.classes+1
+                        seen[record.id]=true;stats.classes=stats.classes+1
                         local properties=record.properties or {}
-                        if not identifier(record.id) or properties.selector~="room_type" or properties.targetKind~="room"
-                            or not identifier(properties.roomType) then stats.unsupportedClasses=stats.unsupportedClasses+1
+                        if not identifier(record.id) or properties.selector~="room_type" or properties.targetKind~="room" or not identifier(properties.roomType) then
+                            stats.unsupportedClasses=stats.unsupportedClasses+1
                         elseif properties.roomType=="all" then stats.globalClasses=stats.globalClasses+1
                         else
-                            local matches=rooms[properties.roomType] or {}
-                            if #matches==0 then stats.unmatchedClasses=stats.unmatchedClasses+1
-                            else stats.matchedClasses=stats.matchedClasses+1 end
+                            local values,count,unrestricted=targets(properties.roomType)
+                            if unrestricted==0 then stats.unmatchedClasses=stats.unmatchedClasses+1 else stats.matchedClasses=stats.matchedClasses+1 end
                             for ci,claim in ipairs(record.claims or {}) do
-                                if ci>128 then coverage.partial=true; stats.claimLimit=128; break end
+                                if ci>128 then coverage.partial=true;stats.claimLimit=128;break end
                                 if claim.applicability~="incompatible" then
-                                    for mi,roomId in ipairs(matches) do
-                                        if coverage.relations>=maximum then coverage.partial=true; stats.relationLimit=true; break end
-                                        local id=prefix..pi..":"..ri..":"..ci..":"..mi
-                                        while used[id] do id=id.."x"; pulse() end
-                                        if #id>240 then JobBoundary.fail("Location binding relation identity collision limit exceeded") end
-                                        used[id]=true
+                                    local take=math.min(count,maximum-coverage.relations)
+                                    if take<count then coverage.partial=true;stats.relationLimit=true end
+                                    if take>0 then
                                         local conditions=copy(claim.conditions or {},pulse)
-                                        conditions.selector="room_type"; conditions.roomType=properties.roomType
-                                        conditions.containerPresence="unverified"; conditions.eligibility="unverified"
-                                        bound.relations[#bound.relations+1]={id=id,from=record.id,to=roomId,kind="possible_source",domain="locations",
-                                            sourceId=partition.sourceId,lineageId=(partition.manifest or {}).lineageId,conditions=conditions,
-                                            claim={id=id..":claim",sourceId=partition.sourceId,lineageId=(partition.manifest or {}).lineageId,
-                                                evidence="possible_source",certainty="class_match_not_container_presence",
-                                                applicability=claim.applicability=="matched" and "matched" or "unknown",conditions=conditions}}
-                                        coverage.relations=coverage.relations+1; stats.relations=stats.relations+1
-                                        pulse()
+                                        conditions.selector="room_type";conditions.roomType=properties.roomType
+                                        conditions.containerPresence="unverified";conditions.eligibility="unverified"
+                                        local group={from=record.id,roomType=properties.roomType,count=take,targets=values,
+                                            prefix=prefix..pi..":"..ri..":"..ci..":",conditions=conditions,domain="locations",
+                                            applicability=claim.applicability=="matched" and "matched" or "unknown"}
+                                        grouped.groups[#grouped.groups+1]=group;groupPrefixes[group.prefix]=group
+                                        local positions=grouped.byFrom[record.id] or {};grouped.byFrom[record.id]=positions
+                                        positions[#positions+1]=#grouped.groups
+                                        grouped.count=grouped.count+take;coverage.relations=coverage.relations+take;stats.relations=stats.relations+take
                                     end
                                 end
                                 pulse()
@@ -166,6 +189,19 @@ function LocationBindings.job(partitions,nativePartition,mapSignature,options)
                     pulse()
                 end
             end
+            for id in pairs(used) do
+                local base,number=id:match("^(.*:)(%d+)$")
+                local group=base and groupPrefixes[base]
+                local index=number and tonumber(number)
+                if group and number==tostring(index) and index>=1 and index<=group.count then
+                    local nextId=id
+                    while used[nextId] do nextId=nextId.."x";pulse() end
+                    if #nextId>240 then JobBoundary.fail("Location binding relation identity collision limit exceeded") end
+                    group.overrides=group.overrides or {};group.overrides[index]=nextId
+                end
+                pulse()
+            end
+            bound.relationGroups=Catalog.relationGroups(grouped)
             for _,field in ipairs({"classes","matchedClasses","unmatchedClasses","unsupportedClasses","globalClasses"}) do
                 coverage[field]=coverage[field]+stats[field]
             end

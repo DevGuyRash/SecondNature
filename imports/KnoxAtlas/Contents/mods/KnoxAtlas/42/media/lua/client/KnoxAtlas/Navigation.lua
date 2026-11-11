@@ -50,6 +50,103 @@ end
 local function firstPending(execution,plan)
     for _,s in ipairs(plan and plan.stops or execution.stops or {}) do if not execution.reached[s.id] and not execution.skipped[s.id] then return s.id end end
 end
+local function same(a,b)
+    if type(a)~=type(b) then return false end
+    if type(a)~='table' then return a==b end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function fields(value,names)
+    local out={}
+    for _,name in ipairs(names) do out[name]=copy(value[name]) end
+    return out
+end
+local function visitIntent(stop)
+    return type(stop)=='table' and fields(stop,{'targetId','locationId','target','approach','approachRequired','approachReviewed','dependsOn','origin'}) or nil
+end
+local function intent(plan,scope,tripOrigin)
+    local out={maps=type(scope)=='table' and scope.maps,rules=type(scope)=='table' and scope.rules,stops={},roads={}}
+    for _,stop in ipairs(plan.stops or {}) do
+        local value=visitIntent(stop); value.objectiveNote=stop.note
+        out.stops[stop.id]=value
+    end
+    if plan.settings and plan.settings.returnToOrigin then out.stops['return-origin']={target=copy(tripOrigin),origin=copy(plan.origin)} end
+    for _,road in ipairs(plan.roads or {}) do
+        local value=fields(road,{'mode','direction','fromStopId','toStopId','order','anchor','hard','exception'})
+        value.fromIntent=visitIntent(out.stops[road.fromStopId]); value.toIntent=visitIntent(out.stops[road.toStopId])
+        out.roads[road.id]=value
+    end
+    return out
+end
+local function characterCompatible(execution,scope)
+    if type(scope)~='table' or scope.characterIdentityQuality==nil then return true end
+    if scope.characterIdentityQuality=='native_saved_descriptor' then
+        return execution.characterIdentityQuality==scope.characterIdentityQuality and execution.character==scope.character
+    end
+    return scope.actorSession~=nil and execution.actorSession==scope.actorSession
+end
+
+function Navigation.compatible(execution,plan,scope)
+    if not execution or not plan or execution.planId~=plan.id or execution.scopeId~=scopeId(scope) then return false,'This execution belongs to another plan or world' end
+    if not characterCompatible(execution,scope) then return false,'This trip belongs to a different or unverified character. Start a new trip after reviewing the route.' end
+    if execution.intent~=nil and type(execution.intent)~='table' then return false,'Review changed trip intent before resuming this trip' end
+    local old=execution.intent or plan.scope or {}
+    if type(scope)=='table' and (old.maps~=scope.maps or old.rules~=scope.rules) then return false,'The trip map or rules changed. Start a new trip after reviewing the route.' end
+    if execution.planRevision~=plan.revision then return false,'Review changed trip intent before resuming this trip' end
+    return true
+end
+function Navigation.serialize(execution)
+    if not execution then return nil end
+    local out=fields(execution,{'id','planId','planRevision','scopeId','scopeIdentityQuality','character','characterIdentityQuality','actorSession','intent','reached','skipped','objectives','objectiveHistory',
+        'activeSeconds','startedGameHours','tripOrigin','settings','stops','currentStopId'})
+    out.status=execution.status or 'paused'; out.roadProgress={}
+    for id,value in pairs(execution.roadProgress or {}) do
+        if value==true or type(value)=='table' and (value.satisfied or value.skipped) then out.roadProgress[id]=copy(value)
+        else out.roadProgress[id]={satisfied=false,progress=0} end
+    end
+    return out
+end
+function Navigation.reconcile(previous,plan,scope)
+    if not previous or not plan or previous.planId~=plan.id or previous.scopeId~=scopeId(scope) then return nil,'This execution belongs to another plan or world' end
+    if not characterCompatible(previous,scope) then return nil,'This trip belongs to a different or unverified character. Start a new trip after reviewing the route.' end
+    local old=type(previous.intent)=='table' and previous.intent or nil
+    local authored=plan.scope or {}
+    local frame={maps=old and old.maps or authored.maps,rules=old and old.rules or authored.rules}
+    if type(scope)=='table' and (frame.maps~=scope.maps or frame.rules~=scope.rules) then return nil,'The trip map or rules changed. Start a new trip after reviewing the route.' end
+    local current=intent(plan,scope,previous.tripOrigin)
+    local execution=Navigation.serialize(previous)
+    execution.status='paused'
+    local oldStops=old and type(old.stops)=='table' and old.stops or {}
+    local oldRoads=old and type(old.roads)=='table' and old.roads or {}
+    local summary={preservedStops={},resetStops={},preservedRoads={},resetRoads={},archivedObjectives=0,
+        missingIntent=not old or type(old.stops)~='table' or type(old.roads)~='table'}
+    execution.reached={}; execution.skipped={}; execution.roadProgress={}; execution.objectives={}
+    execution.objectiveHistory=execution.objectiveHistory or {}
+    for id,value in pairs(current.stops) do
+        if same(visitIntent(oldStops[id]),visitIntent(value)) then
+            execution.reached[id]=copy((previous.reached or {})[id]); execution.skipped[id]=copy((previous.skipped or {})[id])
+            summary.preservedStops[#summary.preservedStops+1]=id
+        else summary.resetStops[#summary.resetStops+1]=id end
+        if same(oldStops[id],value) then execution.objectives[id]=copy((previous.objectives or {})[id]) end
+    end
+    for id,value in pairs(previous.objectives or {}) do
+        if execution.objectives[id]==nil then
+            execution.objectiveHistory[#execution.objectiveHistory+1]={stopId=id,planRevision=previous.planRevision,intent=copy(oldStops[id]),completion=copy(value)}
+            summary.archivedObjectives=summary.archivedObjectives+1
+        end
+    end
+    for id,value in pairs(current.roads) do
+        if same(oldRoads[id],value) then
+            local progress=(previous.roadProgress or {})[id]
+            if progress==true or type(progress)=='table' and (progress.satisfied or progress.skipped) then execution.roadProgress[id]=copy(progress) end
+            summary.preservedRoads[#summary.preservedRoads+1]=id
+        else summary.resetRoads[#summary.resetRoads+1]=id end
+    end
+    execution.intent=current; execution.planRevision=plan.revision; execution.stops=copy(plan.stops or {})
+    execution.currentStopId=firstPending(execution); execution.settings=copy(plan.settings or {})
+    return execution,summary
+end
 function Navigation.start(plan,calculation,scope,mode,previous)
     if type(plan)~='table' or not calculation or calculation.feasible==false or #(calculation.conflicts or {})>0 then return nil,'A feasible calculated route is required' end
     if calculation.planRevision~=plan.revision then return nil,'The calculated route belongs to another plan revision' end
@@ -57,18 +154,22 @@ function Navigation.start(plan,calculation,scope,mode,previous)
     if type(mode)=='table' then mode=copy(mode) else mode={kind=mode} end
     local id=scopeId(scope)
     if mode.kind=='resume' then
-        if not previous or previous.planId~=plan.id or previous.scopeId~=id then return nil,'This execution cannot be resumed in the current plan and world' end
-        if previous.planRevision~=plan.revision then return nil,'Resolve changed plan intent before resuming this trip' end
+        local valid,reason=Navigation.compatible(previous,plan,scope)
+        if not valid then return nil,reason end
     end
-    local execution=mode.kind=='resume' and copy(previous) or {
+    local execution=mode.kind=='resume' and Navigation.serialize(previous) or {
         id=mode.id or plan.id..'-trip-'..tostring(calculation.signature),planId=plan.id,planRevision=plan.revision,scopeId=id,
         reached={},skipped={},roadProgress={},objectives={},activeSeconds=0,status='active'}
     execution.status='active'; execution.arrivalEligible=true; execution.settings=copy(plan.settings or {}); execution.stops=copy(plan.stops or {})
     if calculation.returnStop then execution.stops[#execution.stops+1]=copy(calculation.returnStop) end
-    execution.tripOrigin=execution.tripOrigin or copy(calculation.resolvedOrigin)
+    execution.tripOrigin=execution.tripOrigin or copy(mode.tripOrigin or calculation.resolvedOrigin)
+    execution.intent=intent(plan,scope,execution.tripOrigin)
     execution.calculationSignature=calculation.signature; execution.graphSignature=calculation.graphSignature
     execution.routeIndex=routeIndex(calculation); execution.matchNetwork=calculation.matchNetwork; execution.lastSample=nil; execution.match=nil; execution.deviationSince=nil; execution.lastRerouteMs=nil
     execution.scopeIdentityQuality=type(scope)=='table' and scope.identityQuality or nil
+    execution.character=type(scope)=='table' and scope.character or nil
+    execution.characterIdentityQuality=type(scope)=='table' and scope.characterIdentityQuality or nil
+    execution.actorSession=type(scope)=='table' and scope.actorSession or nil
     if mode.kind=='fromStop' or mode.kind=='selected' then
         local selected=mode.stopId; local found=false
         for _,s in ipairs(execution.stops) do
@@ -112,6 +213,22 @@ local function candidates(index,p,radius,current,execution)
     table.sort(out,function(a,b) if a.score==b.score then return a.index<b.index end; return a.score<b.score end)
     return out
 end
+local function nativeZone(properties,id)
+    for _,source in ipairs(properties and properties.provenance or {}) do
+        if source.zoneId==id and (source.shape=='rectangle' or source.shape=='polygon') then return true end
+    end
+    return false
+end
+local function nativeAssociation(edge,p,telemetry)
+    local association=telemetry and telemetry.roadAssociation
+    if edge.sourceId~='local_game' or not edge.properties or edge.properties.coverage~='native_nav_corridor'
+        or type(association)~='table' or association.source~='native_nav_contains'
+        or not association.position or association.position.x~=p.x or association.position.y~=p.y or association.position.z~=p.z
+        or association.mapSignature~=edge.mapSignature then return nil end
+    local ids=association.zoneIds
+    if type(ids)~='table' or #ids~=1 or not nativeZone(edge.properties,ids[1]) then return nil end
+    return ids[1]
+end
 local function matchRoute(execution,p,radius,telemetry)
     local list=candidates(execution.routeIndex,p,radius,execution.match,execution); local best=list[1]
     if not best then return nil,'off_route' end
@@ -128,11 +245,12 @@ local function matchRoute(execution,p,radius,telemetry)
     best.confidence=ambiguous and 'ambiguous' or best.distance>radius*0.7 and 'low' or 'validated'
     local selected=execution.routeIndex.edges[best.index].edge
     local identity=telemetry and telemetry.roadIdentityVerified==true and telemetry.roadId==best.roadId
-    if p.z==nil or best.z==nil then best.confidence='estimated'
-    elseif not identity and (not finite(selected.width) or selected.width<=0 or best.distance>selected.width/2) then best.confidence='estimated'
-    elseif not identity then
+    local zoneId=nativeAssociation(selected,p,telemetry)
+    local established=p.z~=nil and best.z~=nil and (identity or zoneId or finite(selected.width) and selected.width>0 and best.distance<=selected.width/2)
+    if not established and best.confidence=='validated' then best.confidence='estimated' end
+    if not identity then
         local network=execution.matchNetwork
-        if not network then best.confidence='estimated'
+        if not network then if best.confidence=='validated' then best.confidence='estimated' end
         else
             local seen={}; local size=network.cellSize
             for x=floor((p.x-radius)/size),floor((p.x+radius)/size) do for y=floor((p.y-radius)/size),floor((p.y+radius)/size) do
@@ -142,13 +260,18 @@ local function matchRoute(execution,p,radius,telemetry)
                         if segment.roadId~=best.roadId and (segment.z==nil or segment.z==p.z) then
                             local _,d,q=project(p,segment.a,segment.b)
                             local atKnownJunction=segment.z==p.z and (distance(q,selected.a)<EPS or distance(q,selected.b)<EPS) and distance(p,q)<0.1
-                            if d<=best.distance+0.5 and not atKnownJunction then best.confidence='ambiguous' end
+                            local road=network.roadsById and network.roadsById[segment.roadId]
+                            local otherNative=zoneId and road and road.sourceId=='local_game' and road.mapSignature==selected.mapSignature
+                                and road.properties and road.properties.coverage=='native_nav_corridor'
+                                and type(road.properties.provenance)=='table' and #road.properties.provenance>0
+                            if d<=best.distance+0.5 and not atKnownJunction and not otherNative then best.confidence='ambiguous' end
                         end
                     end
                 end
             end end
         end
     end
+    if zoneId then best.association='native_nav_footprint'; best.nativeZoneId=zoneId end
     return best,best.confidence=='validated' and nil or 'uncertain_map_match'
 end
 local function continuous(execution,before,after,delta,dt,settings)
@@ -273,7 +396,22 @@ local function guidance(execution,calculation,telemetry,reason)
         local tailFuel=match.index==#execution.routeIndex.edges and 0 or execution.routeIndex.suffixFuel[match.index+1]
         out.expectedDrivingSeconds=cost.time~=nil and tailSeconds~=nil and cost.time*(1-match.t)+tailSeconds or nil
         out.expectedFuel=cost.fuel~=nil and tailFuel~=nil and cost.fuel*(1-match.t)+tailFuel or nil
-        out.expectedTimeQuality='Remaining modeled edges and declared future turn delays.'
+        out.expectedTimeQuality='Remaining modeled edges and declared future turn delays. Active wall seconds exclude voluntary looting and AFK time.'
+        local dwell=0
+        for _,stop in ipairs(execution.stops or {}) do
+            if not execution.reached[stop.id] and not execution.skipped[stop.id] then dwell=dwell+(stop.durationSeconds or 0) end
+        end
+        out.plannedDwellSeconds=dwell
+        out.includingDwellSeconds=out.expectedDrivingSeconds and out.expectedDrivingSeconds+dwell or nil
+        out.uncertaintyReason='Remaining-route error intervals require comparable held-out remaining-route forecasts.'
+        local departure=telemetry.travelEstimate
+        if departure then
+            out.departureEstimate=copy(departure)
+            if match.routeDistance<=EPS then
+                out.uncertainty=copy(departure.uncertainty); out.fuelUncertainty=copy(departure.fuelUncertainty)
+                out.uncertaintyReason=departure.uncertaintyReason
+            end
+        end
         local speed=telemetry.chosenCruiseTilesPerSecond or execution.stableCruiseTilesPerSecond
         if finite(speed) and speed>0 and not execution.reversing then out.steadyMotionSeconds=remaining/speed; out.steadyMotionAssumptions='Chosen cruise speed; ignores future stops and hazards.' end
     end
@@ -364,7 +502,18 @@ function Navigation.update(previous,calculation,telemetry,clock)
         execution.deviationSince=execution.deviationSince or now
         if now-execution.deviationSince>=(settings.deviationDebounceMs or 2000) and (not execution.lastRerouteMs or now-execution.lastRerouteMs>=(settings.rerouteCooldownMs or 5000)) then reroute='deviation' end
     elseif matched and matched.confidence=='validated' then execution.deviationSince=nil end
-    if reroute then execution.lastRerouteMs=now; execution.events[#execution.events+1]={kind='reroute_requested',reason=reroute} end
+    if reroute then
+        execution.lastRerouteMs=now; execution.events[#execution.events+1]={kind='reroute_requested',reason=reroute}
+        local turn=execution.pendingTurnEvidence
+        if reroute=='deviation' and turn and now-turn.sessionMs<=10000 and not paused and not teleport and not execution.reversing then
+            execution.events[#execution.events+1]={kind='navigation_anomaly',anomalyKind='missed_turn',
+                encounterId=tostring(execution.id)..'|turn|'..turn.edgeId,sessionId=telemetry.sessionId,
+                source='validated_navigation_observation',roadId=turn.roadId,targetRoadId=turn.targetRoadId,
+                mapSignature=telemetry.mapSignature,point=copy(turn.point),sessionMs=now,
+                meaning='Deviation after a validated approach to a planned turn. The cause is unknown.'}
+            execution.pendingTurnEvidence=nil
+        end
+    end
     local current=execution.currentStopId
     for _,s in ipairs(execution.stops) do
         if s.id==current then
@@ -385,6 +534,31 @@ function Navigation.update(previous,calculation,telemetry,clock)
     end
     execution.lastSample={position=copy(telemetry.position),sessionMs=now,vehicleId=telemetry.vehicleId,inVehicle=telemetry.inVehicle,validForLearning=validMotion and not execution.reversing and (not clock.timeMultiplier or clock.timeMultiplier==1)}
     local result=guidance(execution,calculation,telemetry,matchReason); execution.zoomScale=result.zoomScale
+    if matched and matched.confidence=='validated' and not paused and not teleport and clockValid then
+        local maneuver=result.maneuver
+        if maneuver and maneuver.kind~='arrive' and maneuver.distanceTiles<=20 then
+            local target
+            for i=matched.index,min(#execution.routeIndex.edges,matched.index+8) do
+                local edge=execution.routeIndex.edges[i].edge
+                if edge.id==maneuver.edgeId then target=edge.roadId; break end
+            end
+            execution.pendingTurnEvidence={edgeId=maneuver.edgeId,roadId=matched.roadId,targetRoadId=target,
+                point=copy(maneuver.point),sessionMs=now}
+        end
+        local target=result.approach or result.target
+        local nearApproach=target and finite(target.z) and telemetry.position.z==target.z
+            and distance(telemetry.position,target)<=25 and distance(telemetry.position,target)>(settings.arrivalRadiusTiles or 5)+2
+        if nearApproach and execution.reversing then
+            execution.approachDifficultySeconds=(execution.approachDifficultySeconds or 0)+dt
+            if execution.approachDifficultySeconds>=4 then
+                execution.events[#execution.events+1]={kind='navigation_anomaly',anomalyKind='approach_not_reached',
+                    encounterId=tostring(execution.id)..'|approach|'..tostring(execution.currentStopId),sessionId=telemetry.sessionId,
+                    source='validated_navigation_observation',roadId=matched.roadId,stopId=execution.currentStopId,
+                    mapSignature=telemetry.mapSignature,point=copy(target),sessionMs=now,
+                    meaning='Sustained reversing near the selected approach without arrival. Access and cause are unverified.'}
+            end
+        else execution.approachDifficultySeconds=0 end
+    end
     result.events=copy(execution.events)
     return execution,result,reroute
 end

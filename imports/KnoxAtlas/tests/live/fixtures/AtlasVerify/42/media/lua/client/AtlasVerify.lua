@@ -1,4 +1,5 @@
 local Json=require "KnoxAtlas/Json"
+local Subject=require "AtlasVerifySubject"
 local last=0
 local failureSeen
 local Scheduler=require "KnoxAtlas/Scheduler"
@@ -22,7 +23,7 @@ local function instrument(app)
         app.scheduler.submit=function(scheduler,job,completed,progressed)
             if job.key~="search" then return submit(scheduler,job,completed,progressed) end
             local measure={query=app.queryText,startedAtMs=getTimestampMs(),lastTextAtMs=lastTextAt,nativePending=app.nativePending,
-                entities=#app.catalog.ids,backgroundExport=exportState=="running",errors=0}
+                entities=Catalog.count(app.catalog),backgroundExport=exportState=="running",errors=0}
             metrics[#metrics+1]=measure
             if #metrics>24 then table.remove(metrics,1) end
             local step=job.step
@@ -137,13 +138,15 @@ local function snapshot()
         if #memory>=32 then break end
         memory[#memory+1]={id=record.id,kind=record.kind,name=record.name,properties=record.properties,claims=record.claims}
     end
-    return {initialized=true,version=KnoxAtlas.version,revision=view.revision,status=view.status,
+    return {initialized=true,capturedAtMs=getTimestampMs(),subject=Subject.capture(),storageScope=app.storage.scopeText,
+        privateState={settings={values=app.prefs.world},waypoints={records=app.waypoints},annotations={values=app.annotations},
+            library={plans=app.library},searches={values=app.searches},collections={values=app.collections},draft={plan=app.plan,dirty=app.planDirty}},version=KnoxAtlas.version,revision=view.revision,status=view.status,
         mode=view.mode,clock=view.clock,scope=app.scope,position=view.map.position,vehicle=app.telemetry and app.telemetry.vehicle,
         fps=type(getAverageFPS)=="function" and getAverageFPS() or nil,
-        catalog={entityCount=#app.catalog.ids,coverage=app.catalog.coverage,resources=app.catalog.resources,textComplete=app.catalog.postings.text and app.catalog.postings.text.complete},
+        catalog={entityCount=Catalog.count(app.catalog),coverage=app.catalog.coverage,resources=app.catalog.resources,textComplete=app.catalog.postings.text and app.catalog.postings.text.complete},
         preparedBase=base and {available=prepared~=nil,signature=base.signature,fingerprint=Catalog.partitionSignature(base),
-            manifest=base.manifest,coverage=base.coverage,records=#base.records,relations=#base.relations,
-            rawRecords=builtin and base.records==builtin.records,rawRelations=builtin and base.relations==builtin.relations,
+            manifest=base.manifest,coverage=base.coverage,records=#base.records,relations=Catalog.sourceRelationCount(base),
+            rawRecords=builtin and base.records==builtin.records,rawRelations=builtin and base.relationData==builtin.relationData,
             savedConfig=app.sourceConfig.pz_base_42_21},
         queryMetrics=metrics,exportState=exportState,searchUI=watchedSearch and {focused=watchedSearch:isFocused(),text=watchedSearch:getText()},
         riskBindings={cellTiles=app.bridge:riskCellTiles(),staticAtPlayer=view.map.position and app.bridge:staticPopulationAt(view.map.position.x,view.map.position.y,view.map.position.z)},

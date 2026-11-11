@@ -125,6 +125,44 @@
       "upstreamLineageIds": [
         "pzwiki"
       ]
+    },
+    {
+      "accessStatus": "approved",
+      "adapter": "canonical",
+      "attribution": "Treasure hunt event c 2024 by tanpOpO. Published by pkszZomboid/PKSZ. https://github.com/pkszZomboid/pkszTH",
+      "cache": {
+        "retentionAllowed": true
+      },
+      "compatibility": {
+        "builds": [],
+        "maps": [],
+        "verified": false
+      },
+      "containsCoordinates": true,
+      "coordinateSpec": {
+        "floorField": "z",
+        "frame": "pz-world-tiles",
+        "mapId": "publisher_reference_unvalidated"
+      },
+      "datasetVersion": "2024-03-21-447ad503968d",
+      "domains": [
+        "references",
+        "labels"
+      ],
+      "effectiveDate": "2024-03-21",
+      "license": "CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/",
+      "lineageId": "tanpopo:pkszth:hand-authored",
+      "name": "PKSZ historical community hints",
+      "providerId": "pkszth",
+      "runtimeNetwork": false,
+      "schema": 1,
+      "segments": [
+        "media/knoxatlas/pkszth.json"
+      ],
+      "sourceClass": "annotation",
+      "upstreamLineageIds": [
+        "tanpopo:pkszth:hand-authored"
+      ]
     }
   ],
   "schema": 1

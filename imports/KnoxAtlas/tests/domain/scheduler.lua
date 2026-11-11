@@ -24,18 +24,41 @@ check("background priorities share every available slice",function()
     for priority=4,6 do assert(counts["background"..priority]==4,"each background job must receive four of twelve slices") end
 end)
 
-check("continuous interactive work retains the fourth-round background opportunity",function()
+check("continuous interactive work retains bounded background service",function()
     local counts={}
     local scheduler=Scheduler.new(function() return 0 end)
     scheduler:submit(persistent("query",1,counts))
     scheduler:submit(persistent("save",4,counts))
     scheduler:submit(persistent("catalog",5,counts))
     for _=1,8 do scheduler:tick(1,2) end
-    assert(counts.query==14,"interactive work receives the other fourteen slices")
-    assert(counts.save==1 and counts.catalog==1,"only one background slice runs on each fourth tick")
+    assert(counts.query>counts.save+counts.catalog,"interactive work receives most available slices")
+    assert(counts.save>=1 and counts.catalog>=1,"both background jobs receive service during continuous interaction")
+    local saves,catalogs=counts.save,counts.catalog
     scheduler:cancel("query")
     for _=1,4 do scheduler:tick(1,1) end
-    assert(counts.save==3 and counts.catalog==3,"background-only work resumes equal service immediately")
+    assert(counts.save-saves==2 and counts.catalog-catalogs==2,"background-only work resumes equal service immediately")
+end)
+
+check("every priority advances while higher-priority work remains continuous",function()
+    local counts,last={},{}
+    local round=0
+    local scheduler=Scheduler.new(function() return 0 end)
+    for priority=1,6 do
+        local key="priority"..priority
+        local job=persistent(key,priority,counts)
+        local step=job.step
+        job.step=function(...)
+            assert(round-(last[key] or 0)<=4+6,"no queued priority can exceed the aging bound")
+            last[key]=round
+            return step(...)
+        end
+        scheduler:submit(job)
+    end
+    for tick=1,120 do round=tick; scheduler:tick(1,1) end
+    for priority=1,6 do
+        local key="priority"..priority
+        assert(counts[key]>=10 and round-last[key]<=4+6,"each continuous producer receives bounded service")
+    end
 end)
 
 check("priority one work preempts priority two and cancellation removes stale publication",function()

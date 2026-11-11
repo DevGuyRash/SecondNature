@@ -97,4 +97,27 @@ finish(store:saveJob("memory", {schema=1,payload="Stored after failed deletion"}
 assert(store:load("memory").payload == "Stored after failed deletion",
     "Cancellation and disk errors release private deletion ownership")
 print("PASS asynchronous private deletion releases ownership after cancellation and disk failures")
+
+local Json=require "KnoxAtlas/Json"
+local private={schema=1,values={["privacy.profile"]="PRIVATE PROFILE",["privacy.redactExport"]=true,["route.maxStops"]=100},
+    scope={id="PRIVATE SCOPE"},records={{claims={{sourceId="knoxatlas:private",lineageId="PRIVATE SCOPE"},
+        {sourceId="permissioned_pack",lineageId="PUBLISHED LINEAGE"}}}}}
+local redacted=assert(Json.decode(assert(store:export(private,{profile=true}))))
+assert(redacted.values["privacy.profile"]==nil and redacted.scope==nil and redacted.records[1].claims[1].lineageId==nil,
+    "Profile redaction removes dotted settings and private claim identity")
+assert(redacted.values["privacy.redactExport"]==true and redacted.values["route.maxStops"]==100
+    and redacted.records[1].claims[2].lineageId=="PUBLISHED LINEAGE",
+    "Profile redaction preserves ordinary preferences and published source provenance")
+local retained=assert(Json.decode(assert(store:export(private,{profile=false}))))
+assert(retained.values["privacy.profile"]=="PRIVATE PROFILE" and retained.scope.id=="PRIVATE SCOPE"
+    and retained.records[1].claims[1].lineageId=="PRIVATE SCOPE",
+    "The export review can explicitly retain profile identity")
+assert(private.values["privacy.profile"]=="PRIVATE PROFILE" and private.records[1].claims[1].lineageId=="PRIVATE SCOPE",
+    "Export redaction cannot erase the stored private identity")
+local future,importError,status=store:import('{"schema":2,"kind":"waypoints","records":[false]}',"waypoints")
+assert(future and not importError and status.readOnly and status.state=="future",
+    "Future schemas remain available as read-only data")
+assert(assert(Json.decode(assert(store:export(future)))).schema==2,"Future data can still be exported without migration")
+assert(not store:import('return function() end',"waypoints"),"Imports never execute Lua input")
+print("PASS private exports redact profile identity, preserve public provenance, and retain data-only future-schema export")
 return "PASS private storage frame budgets; file IO is simulated"

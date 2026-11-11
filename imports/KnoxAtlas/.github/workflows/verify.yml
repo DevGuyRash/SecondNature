@@ -18,7 +18,23 @@ jobs:
         with:
           python-version: '3.10'
       - name: Install Lua 5.1
-        run: sudo apt-get update && sudo apt-get install -y lua5.1
+        shell: bash
+        run: |
+          lua_dir="$(mktemp -d "$RUNNER_TEMP/lua-5.1.5.XXXXXX")"
+          if ! curl --fail --silent --show-error --location --connect-timeout 15 --max-time 60 \
+            https://www.lua.org/ftp/lua-5.1.5.tar.gz --output "$lua_dir/source.tar.gz"; then
+            curl --fail --silent --show-error --location --connect-timeout 15 --max-time 60 \
+              https://sources.buildroot.net/lua/lua-5.1.5.tar.gz --output "$lua_dir/source.tar.gz"
+          fi
+          printf '%s  %s\n' 2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333 \
+            "$lua_dir/source.tar.gz" | sha256sum --check --strict
+          tar -xzf "$lua_dir/source.tar.gz" -C "$lua_dir"
+          make -C "$lua_dir/lua-5.1.5" generic
+          install -Dm755 "$lua_dir/lua-5.1.5/src/lua" "$lua_dir/bin/lua5.1"
+          install -Dm755 "$lua_dir/lua-5.1.5/src/luac" "$lua_dir/bin/luac5.1"
+          "$lua_dir/bin/lua5.1" -v
+          "$lua_dir/bin/luac5.1" -v
+          printf '%s\n' "$lua_dir/bin" >> "$GITHUB_PATH"
       - name: Build and verify portable behavior
         run: python3 tools/verify.py --evidence .local/ci-verification
       - name: Retain verification evidence

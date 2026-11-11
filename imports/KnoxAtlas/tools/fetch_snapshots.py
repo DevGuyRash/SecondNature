@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh two bounded, permissioned offline packs. No runtime network access.
+"""Refresh the reviewed Toolkit and PZwiki offline packs. No runtime network access.
 
 Run from any directory with Python 3. The wiki revisions and paragraph selectors
 are reviewed inputs. Changing them requires another content and rights review.
@@ -310,28 +310,41 @@ def refresh():
                        "https://creativecommons.org/licenses/by-nc-sa/3.0/ . See licenses/CC-BY-NC-SA-3.0.txt.\n"
                        "https://pzwiki.net/wiki/PZwiki:Copyrights . No developer art, images, or lore included.\n"
                        "The license supplies no warranties. Preserve the attribution, license, and change notices.\n\n"
-                       "Two publishers share some game and PZwiki lineage. No third provider is approved.\n"
-                       "No coordinates, floors, current world observations, or verified build compatibility.\n"
+                       "Toolkit and PZwiki share some game and PZwiki lineage.\n"
+                       "These two files have no coordinates, floors, current world observations, or verified build compatibility.\n"
+                       "Other providers keep their own notices and provenance beside this file.\n"
                        "Original KnoxAtlas code remains the user's copyright. No software license is selected here.\n").encode(),
         "provenance.json": json_bytes({"schema": 1, "userAgent": USER_AGENT, "requests": provenance,
                                       "rightsCheckedOn": datetime.now(timezone.utc).date().isoformat(),
                                       "toolkitMetadata": metadata, "toolkitExportCounts": counts,
                                       "wikiReviewedRevisions": [{key: page[key] for key in ("pageid", "title", "revid", "revisionTimestamp", "upstreamBuild", "contentSha256")} for page in wiki],
                                       "wikiCopyrightPolicyRevision": 1156861,
-                                      "scope": "Two publishers. Shared wiki and game lineage does not establish independent corroboration. No verified third provider.",
+                                      "scope": "Toolkit and PZwiki refresh only. Shared wiki and game lineage does not establish independent corroboration. Other installed providers are retained.",
                                       "transformation": "Toolkit named JSON tables converted to reference annotations. Wiki reviewed gameplay paragraphs converted to plaintext. No assets, coordinates, code, or developer quotations retained."}),
     }
     for name, body in files.items():
         limit = 65536 if name == "manifest.json" else 8388608
         if len(body) > limit:
             raise ValueError("Pack file exceeds runtime limit: " + name)
-    hashes = {name: {"sha256": sha256(body), "bytes": len(body)} for name, body in files.items()}
+    hashes = {}
+    hash_path = DEST / "hashes.json"
+    if hash_path.is_file():
+        previous = json.loads(hash_path.read_text(encoding="utf-8"))
+        if previous.get("schema") != 1 or previous.get("algorithm") != "sha256" or not isinstance(previous.get("files"), dict):
+            raise ValueError("Existing file hash registry has an unsupported shape")
+        for name in previous["files"]:
+            if not re.fullmatch(r"[A-Za-z0-9_./-]+", name) or ".." in Path(name).parts or Path(name).is_absolute():
+                raise ValueError("Unsafe retained hash path")
+            if name not in files:
+                body = (DEST / name).read_bytes()
+                hashes[name] = {"sha256": sha256(body), "bytes": len(body)}
+    hashes.update({name: {"sha256": sha256(body), "bytes": len(body)} for name, body in files.items()})
     files["hashes.json"] = json_bytes({"schema": 1, "algorithm": "sha256", "files": hashes})
     for name, body in files.items():
         path = DEST / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
-    return {"providers": 2 + len(retained), "toolkitRecords": len(records), "toolkitTables": counts, "wikiPages": len(wiki), "datasetHashes": hashes}
+    return {"providers": len([toolkit_manifest, wiki_manifest, *retained]), "toolkitRecords": len(records), "toolkitTables": counts, "wikiPages": len(wiki), "datasetHashes": hashes}
 
 
 if __name__ == "__main__":

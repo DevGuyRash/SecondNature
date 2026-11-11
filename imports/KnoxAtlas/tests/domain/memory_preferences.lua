@@ -5,6 +5,7 @@ end
 
 local Memory = require "KnoxAtlas/Memory"
 local Json = require "KnoxAtlas/Json"
+local Fixture = dofile(root .. "/tests/support/learning_fixture.lua")
 local passed, failed = 0, 0
 
 local function equal(actual, expected, reason)
@@ -24,7 +25,7 @@ local function sample(id, visit, hours, counts, extra)
         buildingId="B", gameHours=hours, sessionMs=hours * 3600000, sessionId="fixture-session",
         inspectionId=visit, sync="verified", settled=true, counts=counts, countSemanticsVerified=true}
     for name, item in pairs(extra or {}) do value[name] = item end
-    return value
+    return Fixture.fullSample(value)
 end
 
 local function properties(memory, id)
@@ -32,6 +33,64 @@ local function properties(memory, id)
         if record.kind == "memory_container" and record.properties.memoryId == id then return record.properties end
     end
     error("Container history was lost")
+end
+
+local function resolvedForecast(memory, state, id, bucket)
+    local reference=assert(state.containers[id].forecasts[bucket],"the actual saved reference remains present")
+    local stored=assert(state.learning.forecasts[reference.id],"the saved reference joins the sole forecast store")
+    for _,record in ipairs(memory:records()) do
+        if record.kind=="memory_container" and record.properties.memoryId==id then
+            local forecast=assert(record.properties.forecasts[bucket],"the actual public forecast remains present")
+            assert(stored.id==reference.id and forecast.id==reference.id and forecast.baselineId==reference.baselineId,
+                "the public forecast resolves the saved reference ID and baseline")
+            assert(type(forecast.status)=="string","a public status assertion cannot pass on a missing reference field")
+            return forecast,stored,reference
+        end
+    end
+    error("the public Memory records must contain the observed container")
+end
+
+local function readyReferences(state,id)
+    local ready,retained=0,0
+    for _,reference in pairs(state.containers[id].forecasts) do
+        local stored=assert(state.learning.forecasts[reference.id],"every retained reference joins a real forecast")
+        assert(stored.id==reference.id and stored.baselineId==reference.baselineId)
+        retained=retained+1
+        if reference.applicability~="historical" and not stored.evaluated then ready=ready+1 end
+    end
+    assert(retained<=5,"one container retains at most five historical or ready IDs")
+    return ready,retained
+end
+
+local function restoredHistory(memory,before,id)
+    local after=memory:serialize()
+    local ready,retained=readyReferences(after,id)
+    equal(ready,0,"restoration retires every ready reference")
+    equal(retained,5,"the five original IDs remain historical")
+    for bucket,originalReference in pairs(before.containers[id].forecasts) do
+        local original=assert(before.learning.forecasts[originalReference.id])
+        local forecast,stored,reference=resolvedForecast(memory,after,id,bucket)
+        equal(reference.id,originalReference.id)
+        equal(reference.baselineId,originalReference.baselineId)
+        equal(reference.applicability,"historical")
+        equal(reference.inactiveReason,"restoration_ended_native_continuity")
+        equal(Json.encode(stored.public),Json.encode(original.public),"restoration preserves the original public payload")
+        equal(forecast.status,"unknown")
+        equal(forecast.historicalStatus,original.public.status)
+        equal(forecast.applicability,"historical")
+        equal(forecast.inactiveReason,"restoration_ended_native_continuity")
+        equal(forecast.probability,nil)
+        equal(forecast.historicalProbability,original.public.probability)
+        equal(stored.evaluated,true,"every restored retained forecast is terminal")
+        equal(Json.encode(forecast.evaluation),Json.encode(stored.evaluation),"public history exposes the real terminal receipt")
+        if original.evaluated then
+            equal(Json.encode(stored.evaluation),Json.encode(original.evaluation),"completed receipts remain unchanged")
+        else
+            equal(stored.evaluation.status,"expired")
+            equal(stored.evaluation.reason,"restoration_ended_native_continuity")
+        end
+    end
+    return after
 end
 
 local function stock(memory, item)
@@ -82,18 +141,18 @@ end)
 
 test("Turning detail retention off removes previous snapshot and change identities", function()
     local memory = Memory.new()
-    local first = memory:accept(sample("transition", "first", 1, {["SecretModule.Tool"]=2}))
+    local first = Fixture.accept(memory, sample("transition", "first", 1, {["SecretModule.Tool"]=2}))
     assert(memory:transfer({id="take-one", confirmed=true, containerId=first.containerId,
         deltas={["SecretModule.Tool"]=-1}, gameHours=2, sessionMs=7200000}).changed)
-    memory:accept(sample("transition", "second", 13, {["SecretModule.Tool"]=1, ["SecretModule.Food"]=1}))
+    Fixture.accept(memory, sample("transition", "second", 13, {["SecretModule.Tool"]=1, ["SecretModule.Food"]=1}))
     assert(memory:configure({itemDetail=false}))
     noItems(memory); noPrivateItemIds(memory:serialize()); noPrivateItemIds(memory:records())
-    local hidden = memory:accept(sample("transition", "third", 25, {["SecretModule.Tool"]=4}))
+    local hidden = Fixture.accept(memory, sample("transition", "third", 25, {["SecretModule.Tool"]=4}))
     equal(hidden.interval, nil)
     assert(memory:configure({itemDetail=true}))
-    local restoredDetail = memory:accept(sample("transition", "fourth", 37, {A=1}))
+    local restoredDetail = Fixture.accept(memory, sample("transition", "fourth", 37, {A=1}))
     equal(restoredDetail.interval, nil, "Discarded counts cannot become an empty learning baseline")
-    local nextVisit = memory:accept(sample("transition", "fifth", 49, {A=2}))
+    local nextVisit = Fixture.accept(memory, sample("transition", "fifth", 49, {A=2}))
     equal(nextVisit.interval.added, 1); equal(nextVisit.interval.removed, 0)
     equal(nextVisit.interval.learning.accepted, true)
     equal(stock(memory, "A"), 2)
@@ -230,9 +289,9 @@ end)
 
 test("Own-storage annotation suppresses learning without removing remembered stock or notes", function()
     local memory = Memory.new()
-    local first = memory:accept(sample("own-storage", "first", 1, {A=1}))
+    local first = Fixture.accept(memory, sample("own-storage", "first", 1, {A=1}))
     assert(memory:annotate(first.containerId, {ownStorage=true, note="My labelled storage"}))
-    local revisit = memory:accept(sample("own-storage", "second", 13, {A=2}))
+    local revisit = Fixture.accept(memory, sample("own-storage", "second", 13, {A=2}))
     equal(revisit.interval.learning.accepted, false)
     equal(revisit.interval.classification, "new_contents_observed_cause_uncertain")
     equal(stock(memory, "A"), 2)
@@ -240,20 +299,20 @@ test("Own-storage annotation suppresses learning without removing remembered sto
     equal(properties(memory, first.containerId).ownStorage, true)
     assert(empty(revisit.forecasts))
     assert(memory:configure({excludeOwnStorage=false}))
-    local enabled = memory:accept(sample("own-storage", "third", 25, {A=3}))
+    local enabled = Fixture.accept(memory, sample("own-storage", "third", 25, {A=3}))
     equal(enabled.interval.learning.accepted, true)
     equal(enabled.interval.learning.mechanism, "cause_uncertain")
 end)
 
 test("Balanced sensitivity changes compatible groups and never removes interference uncertainty", function()
     local strict, balanced = Memory.new(), Memory.new(nil, {contamination="balanced"})
-    strict:accept(sample("strict", "first", 1, {A=1}))
-    balanced:accept(sample("balanced", "first", 1, {A=1}))
-    local a = strict:accept(sample("strict", "second", 13, {A=2}))
-    local b = balanced:accept(sample("balanced", "second", 13, {A=2}))
+    Fixture.accept(strict, sample("strict", "first", 1, {A=1}))
+    Fixture.accept(balanced, sample("balanced", "first", 1, {A=1}))
+    local a = Fixture.accept(strict, sample("strict", "second", 13, {A=2}))
+    local b = Fixture.accept(balanced, sample("balanced", "second", 13, {A=2}))
     assert(a.interval.learning.groupKey ~= b.interval.learning.groupKey)
     equal(b.interval.contaminationContext, "balanced_cause_uncertain")
-    local interference = balanced:accept(sample("balanced", "third", 25, {A=3}, {contamination={"other_player_action"}}))
+    local interference = Fixture.accept(balanced, sample("balanced", "third", 25, {A=3}, {contamination={"other_player_action"}}))
     equal(interference.interval.learning.accepted, false)
     equal(interference.interval.classification, "new_contents_observed_cause_uncertain")
     equal(interference.interval.contamination[1], "other_player_action")
@@ -264,8 +323,8 @@ test("Mechanics hypotheses honor the configured bound and preserve residual unce
     local memory = Memory.new(nil, {maxHypotheses=16})
     local rules = {hypotheses={}}
     for index=1, 20 do rules.hypotheses[index] = {id="candidate-" .. index, threshold=index} end
-    memory:accept(sample("bounded", "first", 1, {A=1}), rules)
-    memory:accept(sample("bounded", "second", 13, {A=2}), rules)
+    Fixture.accept(memory, sample("bounded", "first", 1, {A=1}), rules)
+    Fixture.accept(memory, sample("bounded", "second", 13, {A=2}), rules)
     local mechanics = memory:summary().learning.mechanics
     equal(#mechanics.hypotheses, 16); equal(mechanics.boundaryReached, true)
     equal(mechanics.scoreMeaning, "tempered_support_not_probability")
@@ -313,17 +372,25 @@ end)
 
 test("Aggregate lifetime retires the model generation without losing observations or notes", function()
     local memory = Memory.new(nil, {retentionDays=10, aggregateDays=1})
-    local first = memory:accept(sample("aggregate", "first", 0, {A=1}))
+    local first = Fixture.accept(memory, sample("aggregate", "first", 0, {A=1}))
     memory:annotate(first.containerId, {note="Keep beyond model expiry"})
-    memory:accept(sample("aggregate", "second", 12, {A=2}))
+    Fixture.accept(memory, sample("aggregate", "second", 12, {A=2}))
     equal(memory:summary().learning.revision, 1)
+    local priorForecasts = properties(memory, first.containerId).forecasts
+    assert(not empty(priorForecasts), "the expiry check starts with retained forecast references")
     memory:maintain({gameHours=24}, 1)
     equal(memory:serialize().learning, nil)
-    assert(empty(properties(memory, first.containerId).forecasts))
+    local historical = properties(memory, first.containerId).forecasts
+    for bucket, forecast in pairs(priorForecasts) do
+        equal(historical[bucket].id, forecast.id)
+        equal(historical[bucket].status, "not_retained")
+        equal(historical[bucket].applicability, "historical")
+        equal(historical[bucket].probability, nil)
+    end
     equal(stock(memory, "A"), 2)
     equal(properties(memory, first.containerId).note, "Keep beyond model expiry")
     equal(memory:summary().retention.aggregateExpiryReason, "aggregate_game_day_lifetime")
-    local nextGeneration = memory:accept(sample("aggregate", "third", 36, {A=3}))
+    local nextGeneration = Fixture.accept(memory, sample("aggregate", "third", 36, {A=3}))
     equal(nextGeneration.interval.learning.accepted, true)
     equal(memory:summary().learning.revision, 1)
 end)
@@ -378,30 +445,46 @@ test("Observation byte pressure discards oldest detail and preserves inspected s
 end)
 
 test("A snapshot larger than its budget cannot evict protected annotations or claim emptiness", function()
-    local memory = Memory.new(nil, {observationMiB=0, inference=false})
-    local first = memory:accept(sample("zero-budget", "first", 1, {A=5}))
+    local memory = Memory.new(nil, {inference=false})
+    local counts = {}
+    for index=1, 2048 do counts[string.rep("x", 504) .. string.format("%08d", index)] = 1 end
+    assert(#Json.encode(counts) > 1048576, "The bounded count map alone exceeds one MiB")
+    local first = memory:accept(sample("zero-budget", "first", 1, counts))
     assert(first.changed)
     memory:annotate(first.containerId, {note="Protected with no detail budget"})
+    local retained = memory:serialize().containers[first.containerId]
+    assert(#Json.encode({baseline=retained.baseline,pre=retained.pre,lastFingerprint=retained.lastFingerprint}, {maxString=2097152}) > 4 * 1048576,
+        "The retained serialized observation exceeds the supported detail minimum")
+    assert(memory:configure({observationMiB=4}))
     noItems(memory)
     equal(properties(memory, first.containerId).inspected, true)
     equal(properties(memory, first.containerId).observedEmpty, nil)
-    equal(memory:summary().storage.observationBytes, 0)
+    assert(memory:summary().storage.observationBytes <= 4 * 1048576)
+    equal(properties(memory, first.containerId).detailRetention, "detail_budget")
+    assert(memory:summary().retention.evictedDetails > 0)
     equal(properties(Memory.new(memory:serialize()), first.containerId).note, "Protected with no detail budget")
 end)
 
 test("Configured aggregate bytes retire predictions without discarding observed stock or annotations", function()
     local memory = Memory.new()
-    local first = memory:accept(sample("aggregate-budget", "first", 1, {A=2}))
+    local first = Fixture.accept(memory, sample("aggregate-budget", "first", 1, {A=2},
+        {definitionSignature=string.rep("definition-", 5000)}))
     memory:annotate(first.containerId, {note="Survive model pressure"})
     assert(memory:summary().storage.aggregateBytes > 0)
-    assert(memory:configure({aggregateMiB=0}))
+    assert(memory:summary().storage.aggregateBytes > 2 * 1048576, "The bounded definition payload exceeds the supported aggregate minimum")
+    assert(memory:configure({aggregateMiB=2}))
     equal(memory:serialize().learning, nil)
-    equal(memory:summary().storage.aggregateBytes, 0)
+    assert(memory:summary().storage.aggregateBytes <= 2 * 1048576)
+    equal(memory:serialize().revisitLineages.suspended, true)
+    equal(memory:serialize().revisitLineages.reason, "aggregate_budget_cannot_retain_physical_ledger")
+    equal(memory:summary().retention.evictedAggregateGenerations, 1)
     equal(memory:summary().retention.aggregateExpiryReason, "aggregate_data_byte_budget")
     assert(empty(properties(memory, first.containerId).forecasts))
     equal(stock(memory, "A"), 2)
     equal(properties(memory, first.containerId).note, "Survive model pressure")
-    memory:accept(sample("aggregate-budget", "second", 13, {A=3}))
+    Fixture.accept(memory, sample("aggregate-budget", "second", 13, {A=3},
+        {definitionSignature=string.rep("definition-", 5000)}))
+    equal(memory:serialize().revisitLineages.suspended, true)
     equal(memory:serialize().learning, nil)
     equal(stock(memory, "A"), 3)
     equal(memory:summary().storage.accounting, "conservative_serialized_data_byte_bound_not_jvm_heap")
@@ -440,11 +523,17 @@ test("Direct-property preference stops rule use immediately and preserves observ
 end)
 
 test("Qualitative display hides saved percentages and percent preference cannot manufacture one", function()
-    local memory = Memory.new()
-    local first = memory:accept(sample("display", "first", 1, {A=1}))
+    local memory = Fixture.calibratedMemory()
+    local first = Fixture.accept(memory, sample("display", "first", 625, {A=1}))
+    assert(memory:annotate(first.containerId, {note="Preserve display history"}))
     local saved = memory:serialize()
-    for _, forecast in pairs(saved.containers[first.containerId].forecasts) do forecast.probability = 0.75 end
+    local readyBefore,retainedBefore=readyReferences(saved,first.containerId)
+    equal(readyBefore,5,"five real ready forecasts existed before restoration")
+    equal(retainedBefore,5)
     local qualitative = Memory.new(saved)
+    restoredHistory(qualitative,saved,first.containerId)
+    equal(properties(qualitative, first.containerId).note, "Preserve display history")
+    Fixture.accept(qualitative, sample("display", "after-restoration", 626, {A=1}))
     local qualitativeCount = 0
     for _, forecast in pairs(properties(qualitative, first.containerId).forecasts) do
         qualitativeCount = qualitativeCount + 1
@@ -453,12 +542,19 @@ test("Qualitative display hides saved percentages and percent preference cannot 
     equal(qualitativeCount, 5)
     saved.options.estimateDisplay = "validated_percent"
     local approved = Memory.new(saved)
+    restoredHistory(approved,saved,first.containerId)
+    equal(properties(approved, first.containerId).note, "Preserve display history")
+    Fixture.accept(approved, sample("display", "after-restoration", 626, {A=1}))
     local approvedCount = 0
-    for _, forecast in pairs(properties(approved, first.containerId).forecasts) do
+    local numericalCount = 0
+    local expectedPercentages = {["6_24h"]=0.5}
+    for bucket, forecast in pairs(properties(approved, first.containerId).forecasts) do
         approvedCount = approvedCount + 1
-        equal(forecast.probability, 0.75)
+        equal(forecast.probability, expectedPercentages[bucket])
+        if forecast.probability then numericalCount = numericalCount + 1 end
     end
     equal(approvedCount, 5)
+    equal(numericalCount, 1)
     local sparse = Memory.new(nil, {estimateDisplay="validated_percent"})
     local fresh = sparse:accept(sample("sparse-display", "first", 1, {A=1}))
     local sparseCount = 0

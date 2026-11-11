@@ -57,7 +57,7 @@ local function observedContext(vehicle, context)
     if not definition or definition == "unknown" then return nil end
     local towClass = vehicle.towed == true and "towed" or vehicle.towing == true and "towing"
         or vehicle.towing == false and vehicle.towed == false and "none" or "unknown"
-    local signature = scalar(context.vehicleSignature) or key({definition,
+    local signature = scalar(context.vehicleSignature) or key({definition, scalar(vehicle.definitionGeneration) or "unknown_generation",
         scalar(vehicle.mass) or "unknown_mass", scalar(vehicle.engineCondition) or "unknown_engine",
         scalar(vehicle.fuelCapacity) or "unknown_tank_capacity", partsSignature(vehicle.parts), towClass})
     return {vehicleClass=scalar(context.vehicleClass) or "vehicle", vehicleDefinition=definition,
@@ -73,6 +73,7 @@ local function readSample(telemetry, clock, context)
     end
     if clock.paused == true or telemetry.paused == true then return nil, "paused" end
     if clock.discontinuity == true or telemetry.discontinuity == true then return nil, "clock_discontinuity" end
+    if clock.worldDiscontinuity == true then return nil, "game_clock_discontinuity" end
     if not finite(clock.multiplier) or math.abs(clock.multiplier - 1) > 0.001 then
         return nil, "time_acceleration_or_multiplier_unverified"
     end
@@ -120,7 +121,7 @@ local function readSample(telemetry, clock, context)
         fuelReason = "fuel_interval_contaminated"
     end
     local roadId = scalar(context.roadId)
-    return {sessionId=sessionId, sessionMs=clock.sessionMs, activeSeconds=clock.activeSeconds,
+    return {sessionId=sessionId, sessionMs=clock.sessionMs, activeSeconds=clock.activeSeconds,worldClockGeneration=clock.worldClockGeneration,
         gameHours=finite(clock.gameHours) and clock.gameHours or nil, x=position.x, y=position.y, z=position.z,
         vehicleId=vehicleId, scopeId=scopeId, modelContext=modelContext,
         contextKey=key({scopeId, sessionId, vehicleId, modelContext.rulesSignature, modelContext.mapSignature,
@@ -209,7 +210,7 @@ end
 local function observeMotion(self, sample)
     local previous = self.motionPrevious
     self.motionPrevious = sample
-    if previous and previous.sessionId == sample.sessionId and previous.vehicleId == sample.vehicleId
+    if previous and previous.sessionId == sample.sessionId and previous.worldClockGeneration==sample.worldClockGeneration and previous.vehicleId == sample.vehicleId
         and previous.modelContext.vehicleSignature == sample.modelContext.vehicleSignature and previous.z == sample.z then
         local elapsed = (sample.sessionMs - previous.sessionMs) / 1000
         local seconds = sample.activeSeconds - previous.activeSeconds
@@ -252,6 +253,11 @@ function Tracker:sample(telemetry, clock, context)
     local previous = self.previous
     if not previous then
         startTrip(self, sample)
+    elseif sample.worldClockGeneration~=previous.worldClockGeneration then
+        finishTrip(self,"game_clock_discontinuity",result)
+        clearContinuity(self)
+        startTrip(self,sample)
+        result.diagnostics.status="game_clock_discontinuity"
     elseif sample.sessionId ~= previous.sessionId or sample.contextKey ~= previous.contextKey then
         finishTrip(self, "context_changed", result)
         clearContinuity(self)
@@ -370,7 +376,7 @@ function Tracker:routeContext(graph, telemetry, options)
         coverage={roads=0, timeRoads=0, fuelRoads=0, evidence="observed_completed_trips"}}
     local model = self.model
     if context and context.rulesSignature and context.mapSignature and type(graph) == "table"
-        and model and model.scopeId == options.scopeId and (learnTime or learnFuel) then
+        and Learning.hasTravelRates(model,context,options.scopeId,learnTime,learnFuel) then
         local classes, units, mixedUnits = {}, nil, false
         for _, road in ipairs(graph.roads or {}) do
             local properties = road.properties or {}
@@ -391,7 +397,7 @@ function Tracker:routeContext(graph, telemetry, options)
                     if units and units ~= cost.fuelUnits then mixedUnits = true else units = cost.fuelUnits end
                 end
             end
-            result.edgeCosts[road.id] = cost
+            if cost.secondsPerTile or cost.fuelPerTile then result.edgeCosts[road.id] = cost end
             result.coverage.roads = result.coverage.roads + 1
             if cost.secondsPerTile then result.coverage.timeRoads = result.coverage.timeRoads + 1 end
             if cost.fuelPerTile then result.coverage.fuelRoads = result.coverage.fuelRoads + 1 end
@@ -400,12 +406,124 @@ function Tracker:routeContext(graph, telemetry, options)
             for _, cost in pairs(classes) do cost.fuelPerTile, cost.fuelUnits, cost.fuelIncludesOrdinaryManeuvers = nil, nil, false end
             result.coverage.fuelRoads, result.coverage.fuelReason = 0, "incompatible_fuel_units"
         else result.coverage.fuelUnits = units end
-        result.travelModel = learnTime and {signature=signature, featureAccounting=model.featureAccounting} or nil
-        result.fuelModel = learnFuel and {signature=signature, units=result.coverage.fuelUnits,
+        result.travelModel = result.coverage.timeRoads>0 and {signature=signature, featureAccounting=model.featureAccounting} or nil
+        result.fuelModel = result.coverage.fuelRoads>0 and {signature=signature, units=result.coverage.fuelUnits,
             featureAccounting=model.featureAccounting} or nil
     end
     self.routingContext = {graph=graph, graphSignature=graph and graph.signature, model=model, value=result}
     return result
+end
+
+local function calculationRouteId(calculation,arrivalRadius)
+    local h=5381
+    local function feed(value)
+        local text=tostring(value)
+        for i=1,#text do h=(h*33+text:byte(i))%4294967296 end
+        h=(h*33+124)%4294967296
+    end
+    feed(calculation.graphSignature); feed(arrivalRadius or 5)
+    for _,leg in ipairs(calculation.legs or {}) do
+        for _,edge in ipairs(leg.edges or {}) do
+            feed(edge.roadId); feed(edge.s0); feed(edge.s1); feed(edge.a.z); feed(edge.distance)
+        end
+    end
+    return string.format("route:%08x",h)
+end
+
+function Tracker:calculationEstimate(calculation,telemetry,options)
+    options=options or {}
+    if not calculation or calculation.feasible~=true then return {status="unknown",uncertaintyReason="route_unavailable"} end
+    local context=telemetry and telemetry.vehicle and observedContext(telemetry.vehicle,options)
+    local estimate=Learning.forecastRoute(self.model,{scopeId=options.scopeId,context=context,
+        routeId=self.routeIdentityCache and self.routeIdentityCache.calculation==calculation
+            and self.routeIdentityCache.arrivalRadius==options.arrivalRadius and self.routeIdentityCache.id
+            or calculationRouteId(calculation,options.arrivalRadius),distanceTiles=calculation.distanceTiles,
+        expectedSeconds=calculation.expectedSeconds,expectedFuel=calculation.fuel,
+        fuelUnits=calculation.fuelUnits or self.routingContext and self.routingContext.value.coverage.fuelUnits,sessionMs=telemetry and telemetry.sessionMs,sessionId=telemetry and telemetry.sessionId})
+    self.routeIdentityCache={calculation=calculation,arrivalRadius=options.arrivalRadius,id=estimate.routeId}
+    estimate.plannedDwellSeconds=calculation.plannedDwellSeconds or 0
+    estimate.includingDwellSeconds=estimate.expectedSeconds and estimate.expectedSeconds+estimate.plannedDwellSeconds or nil
+    local cruise=telemetry and telemetry.chosenCruiseTilesPerSecond or self.cruiseTilesPerSecond
+    estimate.steadyMotion={status="unknown",reason="chosen_or_stable_cruise_unavailable",
+        assumptions="Ignores future stops and hazards.",distanceUnit="tile",clockBasis="active_wall"}
+    if finite(cruise) and cruise>0 and finite(calculation.distanceTiles) then
+        estimate.steadyMotion.status="estimated"; estimate.steadyMotion.seconds=calculation.distanceTiles/cruise
+        estimate.steadyMotion.cruiseTilesPerSecond=cruise
+    end
+    return estimate
+end
+
+function Tracker:observeRoute(execution,calculation,telemetry,clock,options)
+    if not execution or not calculation or not telemetry or not telemetry.vehicle then self.routeObservation=nil; return false end
+    options=options or {}; clock=clock or {}
+    local state=self.routeObservation
+    if not state or state.executionId~=execution.id then
+        if execution.status~="active" or options.learnTime==false and options.learnFuel==false then return false end
+        local forecast=self:calculationEstimate(calculation,telemetry,options)
+        if options.learnTime==false then forecast.expectedSeconds=nil end
+        if options.learnFuel==false then forecast.expectedFuel=nil end
+        local match=execution.match
+        state={executionId=execution.id,calculationSignature=calculation.signature,forecast=forecast,
+            startMs=clock.sessionMs,previousMs=clock.sessionMs,previousActive=clock.activeSeconds,worldClockGeneration=clock.worldClockGeneration,
+            previousPosition=copy(telemetry.position),activeSeconds=0,stopSeconds=0,
+            startDistance=match and match.routeDistance or 0,previousRouteDistance=match and match.routeDistance or 0,valid=match and match.confidence=="validated"
+                and match.routeDistance<=2 and forecast.context~=nil,
+            vehicleId=telemetry.vehicle.id,fuelStart=telemetry.vehicle.fuel,fuelValid=true}
+        self.routeObservation=state
+        return false
+    end
+    if state.completed then return false end
+    local dt=finite(clock.activeSeconds) and finite(state.previousActive) and clock.activeSeconds-state.previousActive or nil
+    local elapsed=finite(clock.sessionMs) and finite(state.previousMs) and (clock.sessionMs-state.previousMs)/1000 or nil
+    local match=execution.match
+    local p,old=telemetry.position,state.previousPosition
+    local distance=p and old and math.sqrt((p.x-old.x)^2+(p.y-old.y)^2) or nil
+    if not dt or not elapsed or elapsed<0 or elapsed>MAX_GAP_SECONDS or math.abs(dt-elapsed)>0.05
+        or clock.multiplier~=1 or clock.paused==true or clock.discontinuity==true or clock.worldDiscontinuity==true
+        or state.worldClockGeneration~=clock.worldClockGeneration
+        or execution.status=="paused" or calculation.signature~=state.calculationSignature
+        or telemetry.vehicle.id~=state.vehicleId or not match or match.confidence~="validated"
+        or match and match.routeDistance<(state.previousRouteDistance or 0)-0.5
+        or telemetry.teleported or telemetry.reversing or not distance or distance>100 then state.valid=false end
+    if dt and dt>0 then
+        state.activeSeconds=state.activeSeconds+dt
+        state.stopSeconds=distance and distance<0.05 and state.stopSeconds+dt or 0
+        if state.stopSeconds>=LONG_STOP_SECONDS then state.valid=false end
+    end
+    local fuel=telemetry.fuelObservation
+    if not fuel or fuel.fuelActionsKnown~=true or fuel.unknownExternalChange==true or fuel.leaking==true then state.fuelValid=false end
+    state.previousMs,state.previousActive,state.previousPosition=clock.sessionMs,clock.activeSeconds,copy(p)
+    state.previousRouteDistance=match and match.routeDistance or state.previousRouteDistance
+    if execution.status=="finished" then
+        state.completed=true
+        local observed=match and match.routeDistance-state.startDistance or 0
+        local model,report=Learning.recordRoute(self.model,{id=key({execution.id,telemetry.sessionId or "unknown",state.startMs}),
+            scopeId=options.scopeId,sessionId=telemetry.sessionId,completed=true,valid=state.valid==true,forecast=state.forecast,
+            sessionStartMs=state.startMs,sessionEndMs=clock.sessionMs,activeSeconds=state.activeSeconds,
+            distanceTiles=observed,arrivalToleranceTiles=options.arrivalRadius or 5,
+            fuelVerified=state.fuelValid and finite(state.fuelStart) and finite(telemetry.vehicle.fuel),
+            fuel=finite(state.fuelStart) and finite(telemetry.vehicle.fuel) and state.fuelStart-telemetry.vehicle.fuel or nil,
+            fuelUnits=telemetry.vehicle.fuelUnits})
+        self.routeDiagnostics=report
+        if report.accepted then self.model=model; return true end
+    end
+    return false
+end
+
+function Tracker:observeAnomalies(events,context)
+    local model,changed=Learning.observeTravelAnomalies(self.model,events,context)
+    if changed then self.model=model end
+    return changed
+end
+function Tracker:proposals() return Learning.travelProposals(self.model) end
+function Tracker:proposalStatus()
+    return {limit=32,notRetained=self.model and self.model.anomalies and self.model.anomalies.notRetained or 0,
+        acceptedNotesPreserved=true}
+end
+function Tracker:resolveProposal(id,decision,sessionMs)
+    local model,changed,failure=Learning.resolveTravelProposal(self.model,id,decision,sessionMs)
+    if changed then self.model=model end
+    return changed,failure
 end
 
 function Tracker:serialize()
@@ -415,6 +533,7 @@ end
 function Tracker:reset()
     self.model, self.currentContext, self.scopeId = nil, nil, nil
     self.routingContext = nil
+    self.routeObservation,self.routeDiagnostics=nil,nil
     clearContinuity(self)
     self.motionPrevious, self.cruise, self.cruiseTilesPerSecond = nil, nil, nil
 end

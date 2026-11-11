@@ -1,4 +1,5 @@
 local Overlay = {}
+local Text = require "KnoxAtlas/Text"
 
 local colors = {
     selected={0.98,0.80,0.24}, observation={0.25,0.82,0.79}, annotation={0.95,0.88,0.66},
@@ -126,7 +127,16 @@ function Overlay.draw(map,view)
             else map:drawRectBorder(x-5,y-5,10,10,alpha,c[1],c[2],c[3]) end
             if marker.selected then map:drawRectBorder(x-8,y-8,16,16,alpha,c[1],c[2],c[3]) end
             if not mini and setting(view,"map.labels",true) and (not marker.memory or setting(view,"memory.labels",true)) and row.count==1 and marker.label then
-                map:drawText(tostring(marker.label):sub(1,60),x+10,y-8,c[1],c[2],c[3],alpha,UIFont.Small)
+                local title=tostring(marker.label); local width=math.max(0,math.min(320,map.width-x-22))
+                if getTextManager():MeasureStringX(UIFont.Small,title)>width then
+                    local pieces={}
+                    for character in Text.characters(title) do
+                        pieces[#pieces+1]=character
+                        if getTextManager():MeasureStringX(UIFont.Small,table.concat(pieces).."...")>width then pieces[#pieces]=nil; break end
+                    end
+                    title=getTextManager():MeasureStringX(UIFont.Small,"...")<=width and table.concat(pieces).."..." or ""
+                end
+                map:drawText(title,x+10,y-8,c[1],c[2],c[3],alpha,UIFont.Small)
             end
         end
     end
@@ -139,19 +149,168 @@ local function segmentDistance(x,y,ax,ay,bx,by)
     return (x-ax-t*dx)^2+(y-ay-t*dy)^2,t
 end
 
+local function copy(value)
+    if type(value)~="table" then return value end
+    local result={}; for key,item in pairs(value) do result[key]=copy(item) end
+    return result
+end
+
+local function sourcePoints(road)
+    return road.sourceGeometry or road.geometry or road.anchor and road.anchor.geometry or {}
+end
+
+function Overlay.length(road)
+    local points=sourcePoints(road); local distance=0
+    for i=2,#points do distance=distance+math.sqrt((points[i].x-points[i-1].x)^2+(points[i].y-points[i-1].y)^2) end
+    return distance
+end
+
+function Overlay.interval(road,start,finish)
+    local points=sourcePoints(road); local total=Overlay.length(road)
+    if type(start)~="number" or type(finish)~="number" or start~=start or finish~=finish or start<0 or finish>total or finish<=start then
+        return nil,"Entry and exit must define a nonempty interval within the source road."
+    end
+    local geometry={}; local travelled=0
+    for i=2,#points do
+        local a,b=points[i-1],points[i]
+        local length=math.sqrt((b.x-a.x)^2+(b.y-a.y)^2)
+        if length>0 and travelled<finish and travelled+length>start then
+            local function at(distance)
+                local t=math.max(0,math.min(1,(distance-travelled)/length))
+                return {x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t,z=a.z,mapId=a.mapId or b.mapId}
+            end
+            if a.z~=b.z then return nil,"A road interval cannot cross unknown or different floors." end
+            if #geometry==0 then geometry[1]=at(start) end
+            geometry[#geometry+1]=at(finish)
+        end
+        travelled=travelled+length
+    end
+    if #geometry<2 then return nil,"This road has no usable interval." end
+    local result=copy(road); result.sourceGeometry=copy(points); result.section=true
+    result.intervalStart=start; result.intervalEnd=finish; result.sourceLength=total; result.geometry=geometry
+    result.anchor=copy(road.anchor or {}); result.anchor.geometry=copy(geometry)
+    result.anchor.entry=copy(geometry[1]); result.anchor.exit=copy(geometry[#geometry]); result.anchor.z=geometry[1].z
+    return result
+end
+
 function Overlay.section(road,index,fraction,maxLength)
-    if road.mode or road.section then return road end
-    local points=road.geometry or {}; index=math.min(math.max(1,index or 1),#points-1)
+    if road.mode or road.section then return copy(road) end
+    local points=sourcePoints(road); index=math.min(math.max(1,index or 1),#points-1)
+    local center=0
+    for i=2,index do center=center+math.sqrt((points[i].x-points[i-1].x)^2+(points[i].y-points[i-1].y)^2) end
     local a,b=points[index],points[index+1]
-    if not a or not b then return road end
-    local dx,dy=b.x-a.x,b.y-a.y; local length=math.sqrt(dx*dx+dy*dy)
-    local center=fraction or 0.5; local half=length>0 and math.min(0.5,(maxLength or 80)/2/length) or 0.5
-    local start=math.max(0,math.min(1-half*2,center-half)); local finish=math.min(1,start+half*2)
-    local entry={x=a.x+dx*start,y=a.y+dy*start,z=a.z,mapId=a.mapId}
-    local exit={x=a.x+dx*finish,y=a.y+dy*finish,z=b.z or a.z,mapId=b.mapId or a.mapId}
-    local old=road.anchor or {}
-    return {id=road.id,label=road.label or road.name,explored=road.explored,section=true,geometry={entry,exit},
-        anchor={mapSignature=old.mapSignature,z=entry.z,sourceId=old.sourceId,geometry={entry,exit},entry=entry,exit=exit,width=old.width,contextSignature=old.contextSignature}}
+    if not a or not b then return copy(road) end
+    center=center+math.sqrt((b.x-a.x)^2+(b.y-a.y)^2)*(fraction or 0.5)
+    local total=Overlay.length(road); local length=math.min(total,maxLength or 80)
+    local start=math.max(0,math.min(total-length,center-length/2))
+    return Overlay.interval(road,start,start+length) or copy(road)
+end
+
+function Overlay.distanceAt(road,x,y)
+    local nearest,distance,travelled=math.huge,0,0
+    local points=sourcePoints(road)
+    for i=2,#points do
+        local a,b=points[i-1],points[i]; local length=math.sqrt((b.x-a.x)^2+(b.y-a.y)^2)
+        local d,t=segmentDistance(x,y,a.x,a.y,b.x,b.y)
+        if d<nearest then nearest=d; distance=travelled+t*length end
+        travelled=travelled+length
+    end
+    return distance
+end
+
+function Overlay.roadCandidates(map,x,y,view)
+    local result,seen={},{}; local count=0
+    for _,road in ipairs(view.map and view.map.roads or {}) do
+        if known(view,road) then
+            local points=road.geometry or {}
+            for i=2,#points do
+                count=count+1
+                if count>2000 then result.partial=true; return result end
+                local a,b=points[i-1],points[i]
+                if a.z==b.z then
+                    local ax,ay=project(map,a); local bx,by=project(map,b)
+                    if ax and bx then
+                        local d,fraction=segmentDistance(x,y,ax,ay,bx,by)
+                        if d<=144 and (not seen[road.id] or d<seen[road.id].distance) then
+                            local candidate={kind="road",road=Overlay.section(road,i-1,fraction,setting(view,"route.roadSectionLength",80)),distance=d}
+                            if seen[road.id] then
+                                for position,previous in ipairs(result) do if previous==seen[road.id] then result[position]=candidate; break end end
+                            else result[#result+1]=candidate end
+                            seen[road.id]=candidate
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(result,function(a,b) if a.distance~=b.distance then return a.distance<b.distance end; return tostring(a.road.id)<tostring(b.road.id) end)
+    return result
+end
+
+function Overlay.routeHit(map,x,y,view)
+    local nearest,best=nil,64
+    for _,route in ipairs(view.map and view.map.route or {}) do
+        local points=route.geometry or {}
+        for i=2,#points do
+            if visibleFloor(view,points[i-1]) and visibleFloor(view,points[i]) then
+                local ax,ay=project(map,points[i-1]); local bx,by=project(map,points[i])
+                if ax and bx then
+                    local d=segmentDistance(x,y,ax,ay,bx,by)
+                    if d<best then nearest={legId=route.id}; best=d end
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+function Overlay.handleHit(map,x,y,draft)
+    if not draft then return nil end
+    for _,handle in ipairs({"entry","exit"}) do
+        local px,py=project(map,draft.road.anchor[handle])
+        if px and (x-px)^2+(y-py)^2<=144 then return handle end
+    end
+end
+
+function Overlay.drawEdit(map,draft)
+    if not draft then return end
+    local road=draft.road; local color=colors.preview
+    local previous
+    for _,point in ipairs(draft.leg and draft.leg.geometry or {}) do
+        local x,y=project(map,point)
+        if previous and x then map:drawLine2(previous.x,previous.y,x,y,0.5,1,1,1) end
+        previous=x and {x=x,y=y} or nil
+    end
+    for i=2,#(road.geometry or {}) do
+        local ax,ay=project(map,road.geometry[i-1]); local bx,by=project(map,road.geometry[i])
+        if ax and bx then map:drawLine2(ax,ay,bx,by,1,color[1],color[2],color[3]) end
+    end
+    local points=road.geometry or {}
+    local a,b=points[math.max(1,math.floor(#points/2))],points[math.max(2,math.floor(#points/2)+1)]
+    if a and b then
+        local ax,ay=project(map,a); local bx,by=project(map,b)
+        if ax and bx then
+            local dx,dy=bx-ax,by-ay; local length=math.sqrt(dx*dx+dy*dy)
+            local direction=draft.direction or road.direction or "either"
+            local function arrow(t,sign)
+                local x,y=ax+dx*t,ay+dy*t; local ux,uy=dx/length*sign,dy/length*sign
+                map:drawLine2(x-ux*7+uy*5,y-uy*7-ux*5,x,y,1,color[1],color[2],color[3])
+                map:drawLine2(x-ux*7-uy*5,y-uy*7+ux*5,x,y,1,color[1],color[2],color[3])
+            end
+            if length>0 then
+                if direction~="reverse" then arrow(direction=="either" and 0.7 or 0.5,1) end
+                if direction~="forward" then arrow(direction=="either" and 0.3 or 0.5,-1) end
+            end
+        end
+    end
+    for _,handle in ipairs({"entry","exit"}) do
+        local x,y=project(map,road.anchor[handle])
+        if x then
+            map:drawRect(x-6,y-6,12,12,1,0.08,0.10,0.13)
+            map:drawRectBorder(x-7,y-7,14,14,1,color[1],color[2],color[3])
+            map:drawText(handle=="entry" and "A" or "B",x+10,y-8,color[1],color[2],color[3],1,UIFont.Small)
+        end
+    end
 end
 
 function Overlay.hitTest(map,x,y,view)
@@ -162,25 +321,8 @@ function Overlay.hitTest(map,x,y,view)
             return {kind="entity",id=row.marker.id,point=row.marker.point}
         end
     end
-    local nearest,best=nil,64
-    local count=0
-    for _,road in ipairs(view.map.roads or {}) do
-        if known(view,road) then
-            local points=road.geometry or {}
-            for i=2,#points do
-                count=count+1
-                if count>2000 then return nearest end
-                if visibleFloor(view,points[i]) then
-                    local ax,ay=project(map,points[i-1]); local bx,by=project(map,points[i])
-                    if ax and bx then
-                        local d,fraction=segmentDistance(x,y,ax,ay,bx,by)
-                        if d<best then best=d; nearest={kind="road",road=Overlay.section(road,i-1,fraction,setting(view,"route.roadSectionLength",80))} end
-                    end
-                end
-            end
-        end
-    end
-    return nearest
+    local candidates=Overlay.roadCandidates(map,x,y,view)
+    if candidates[1] then return {kind="road",road=candidates[1].road,candidates=candidates,partial=candidates.partial} end
 end
 
 return Overlay

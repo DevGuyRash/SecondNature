@@ -5,6 +5,7 @@ if package and debug then
 end
 
 local Catalog = require "KnoxAtlas/Catalog"
+local Candidates=require "KnoxAtlas/LocationCandidates"
 local Query = require "KnoxAtlas/Query"
 local Text = require "KnoxAtlas/Text"
 local passed = 0
@@ -87,7 +88,7 @@ check("every public text source and fuzzy edit retains hand-calculated matches",
         {"item:a", "item:b", "item:d", "item:f", "item:g", "item:h", "item:i", "item:j", "item:k", "item:l", "item:n"})
     ids(equivalent(snapshot, 'PHRASE("ammer")', {fuzzy = true}).entityIds,
         {"item:a", "item:d", "item:f", "item:g", "item:h", "item:i", "item:j", "item:k", "item:l", "item:n"})
-    assert(result.prefilter and result.prefilter.candidates < #snapshot.ids)
+    assert(result.prefilter and result.prefilter.candidates < Catalog.count(snapshot))
 end)
 
 check("short terms preserve edits with no shared character", function()
@@ -202,19 +203,19 @@ check("compact postings preserve ordered results across chunk and ordinal byte b
     equal(result.total, 350)
 end)
 
-check("per-entity and global index caps retain the full matcher fallback", function()
+check("text block and global index caps retain the full matcher fallback", function()
     local before = Catalog.limits.textGrams
     Catalog.limits.textGrams = 4
     local snapshot = catalog({record("one", "Hammer"), record("two", "Other", {}, {"Hammer"})})
     Catalog.limits.textGrams = before
     ids(equivalent(snapshot, "hammer", {fuzzy = true}).entityIds, {"item:one", "item:two"})
-    equal(snapshot.coverage.textFallbackCount, 2)
+    assert(snapshot.coverage.textFallbackBlocks>0,"Capped block postings retain literal-block fallback")
     before = Catalog.limits.textPostings
     Catalog.limits.textPostings = 4
     snapshot = catalog({record("one", "Other"), record("two", "Hammer")})
     Catalog.limits.textPostings = before
     ids(equivalent(snapshot, "hammer", {fuzzy = true}).entityIds, {"item:two"})
-    equal(snapshot.coverage.textFallbackCount, 2)
+    assert(snapshot.coverage.textFallbackBlocks>0,"Capped block postings retain literal-block fallback")
 end)
 
 check("boolean scope, display and selection limits retain full public behavior", function()
@@ -327,7 +328,7 @@ check("catalog and query jobs resume within an expired shared frame budget", fun
     local build = Catalog.buildJob({{sourceId = "deadline", records = records}})
     equal(build.step(65536, expired).done, false)
     local snapshot = finish(build)
-    equal(#snapshot.ids, 100)
+    equal(Catalog.count(snapshot), 100)
     local job = Query.searchJob(snapshot, assert(Query.parse("hammer")))
     local update = job.step(65536, expired)
     equal(update.done, false); equal(update.result.operations, 1)
@@ -353,10 +354,28 @@ check("fuzzy candidate filtering retains lazy location provenance", function()
     ids(result.entityIds,{"item:target"})
     equal(#result.rows[1].locations,1)
     equal(result.rows[1].locations[1].x,12); equal(result.rows[1].locations[1].y,34)
-    equal(result.rows[1].locationCandidates[1].possible,true)
-    equal(#result.rows[1].locationCandidates[1].relationIds,3)
+    equal(Candidates.at(result.rows[1].locationCandidates,1).possible,true)
+    equal(#Candidates.at(result.rows[1].locationCandidates,1).relationIds,3)
     equal(result.rows[1].requiresLocationChoice,true)
     assert(result.prefilter and result.prefilter.candidates<10)
+end)
+
+check("ID candidate filters preserve case folding, collisions and remembered identities", function()
+    local snapshot=catalog({record("Base.Hammer","Hammer"),record("base.hammer","Other hammer"),
+        record("remembered","Observed hammer",{itemId="Base.Hammer",containerId="item:box"},{},"remembered_item"),
+        record("box","Observed box",{}, {},"container")})
+    ids(equivalent(snapshot,'id = "ITEM:BASE.HAMMER"').entityIds,{"item:Base.Hammer","item:base.hammer","item:remembered"})
+    ids(equivalent(snapshot,'kind = item AND id IN ("ITEM:BASE.HAMMER")').entityIds,{"item:Base.Hammer","item:base.hammer"})
+    ids(equivalent(snapshot,'ALL(id = "ITEM:BASE.HAMMER") WITHIN container').entityIds,{"item:box"})
+    local limited=equivalent(snapshot,'id = "ITEM:BASE.HAMMER"',{maxFieldBytes=5})
+    equal(limited.total,0);equal(limited.unknown,4)
+end)
+
+check("literal block boundaries do not replace embedded NUL text semantics", function()
+    local value="A"..string.char(0).."B"
+    local snapshot=catalog({record("nul",value),record("other","A B")})
+    local expression='PHRASE("'..value..'")'
+    ids(equivalent(snapshot,expression).entityIds,{"item:nul"})
 end)
 
 print("Search index checks " .. passed .. " passed")

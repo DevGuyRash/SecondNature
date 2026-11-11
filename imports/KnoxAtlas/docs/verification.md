@@ -30,6 +30,22 @@ The suite includes coroutine boundaries, bounded JSON construction, Unicode conv
 
 The same `--game` verification runs `tests/native/workshop-package.py` against the built archive. It extracts the archive into an isolated disposable native cache, reads `workshop.txt` through `SteamWorkshopItem`, and calls the installed `validateContents` method. This checks metadata, preview format, version folders, mod IDs, and content types. The previous 16-bit PNG preview failed with `PreviewFormat`. The replacement exported from the original SVG as an 8-bit PNG passed the native validator in `workshop-package12/report.json`. This check does not authenticate Steam, publish an item, install a subscription, or qualify Windows or other game builds.
 
+The native path also runs the passive road derivation proof on Linux 42.22.2. It compares source generation, complete stock and modified topology, native source events, and codec boundaries with three frozen first-party Lua implementations in `tests/fixtures/native-road-oracles`. Their manifest records exact hashes and their working-snapshot origin based on repository revision `17ec29d`. They are developer fixtures, contain no game files, and remain outside the Workshop archive. A fresh checkout needs no earlier agent cache or private V4 snapshot.
+
+Run that proof alone with the installed game directory. Use a fresh output path with no existing log or JSON sidecar. The bounded verification uses one stock and modified replay with a 768 MiB Java heap, a 30-second compiler timeout, and a 600-second process timeout. Missing native libraries, street metadata, the reviewed JAR, JDK, or changed reference files fail the check. The five-repetition default is a separate diagnostic, not accepted gameplay performance evidence.
+
+```sh
+python3 tests/native/native-road-derivation.py --runtime /path/to/ProjectZomboid/projectzomboid --output /path/outside/repository/native-road-derivation.log --repetitions 1
+```
+
+Successful derivation returns a non-publishing result. Local passive-cache admission stays disabled while whole-application memory and gameplay latency remain unqualified. Native source currency describes an observation window. Detected source mismatches, permission changes, and known map, mod, or context changes still reject work. The proof does not establish a linearizable view of native world state.
+
+The default native road proof also checks geometry reuse during a pending label upgrade, full label publication, repeated complete refresh, graph ownership, cancellation, and permission, map, mod, and source-field revocation. The separate App lifecycle consumer checks a queued 60-tile route and one-time label publication. Its headless fixture disables `WorldMapVisited` because it has no GL context. These checks do not qualify native rendering or game latency.
+
+The same combined native run checks explored-only road and route visibility with isolated native `WorldMapVisited` flags. A separate exact-rational oracle checks 10,402 directional segments in Lua 5.1 and the pinned Kahlua engine. Its existing 60-second Lua and 180-second native-wrapper limits fit inside the combined verifier's 300-second limit. These are coverage and ownership contracts. They do not establish rendered-client behavior. Overlay publication omits whole unproved lines after its shared 512-cell budget and sets `map.partial`.
+
+The combined native run also checks the reviewed horizontal distance convention, production cluster zoom against the native renderer, and native guidance cue provenance and zero-handle behavior. Each preference runner has a 240-second outer limit. The distance runner has at most 180 seconds of bounded native subprocesses. These checks do not qualify rendered preference changes or audible game output.
+
 To reproduce one native contract, run the narrower entry point.
 
 ```sh
@@ -43,6 +59,8 @@ python3 tests/native/run.py --game /path/to/ProjectZomboid/projectzomboid --evid
 ```
 
 The payload has an independently specified size and content. A successful round trip does not qualify every payload up to the configured 64 MiB private limit or establish gameplay frame-time performance. Public cached payloads retain their 8 MiB limit. Preserve the command, heap, timeout, source hashes, and output with a capacity result.
+
+For bounded native game-loop capture, use the separate [QA performance observer](https://github.com/DevGuyRash/KnoxAtlas/blob/e16631edea71028ea80877aac5e4856a5b87fcd1/tests/native/game-performance.md). Synthetic calibration, matched gameplay CPU, GPU presentation, and individual Atlas jobs remain separate evidence.
 
 ## Check the bundled base-game snapshot
 
@@ -62,17 +80,62 @@ The parser does not execute the game files. It checks the expected native JAR ha
 
 ## Exercise an isolated game session
 
-Use Linux, a legally installed runtime, a disposable cache, and an isolated display. Leave any personal game session untouched. The launcher invokes the stock JRE directly and does not read or change an installed launcher configuration.
+Use Linux, Python 3.10 or later, a legally installed stock runtime, and a frozen Workshop archive. Install the developer tools `Xvfb`, `xauth`, `xdotool`, and ImageMagick's `import` and `identify`. The optional portable fake-process driver checks also use a C compiler through `cc`. These tools are test infrastructure. Players need only the installed mod. Leave personal game sessions untouched.
 
-Stage a fresh Atlas client and loopback dedicated server with normal server opt-in. Add the read-only development observer only for a test run.
+Choose fresh disposable paths beneath a child of `~/.../app-verification/KnoxAtlas/`. Set `GAME` to the directory containing `projectzomboid.jar` and `jre64/bin/java`. Set `ARCHIVE` and `ARCHIVE_SHA` to the exact built archive and its independently recorded SHA-256. Keep these local paths outside Git.
 
 ```sh
-python3 tools/probe.py stage --state ~/.local/state/app-verification/KnoxAtlas/atlas-check --game /path/to/ProjectZomboid/projectzomboid --subject atlas --server-opt-in --observer
-python3 tools/probe.py launch-server --state ~/.local/state/app-verification/KnoxAtlas/atlas-check
-xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' python3 tools/probe.py launch-client --foreground --state ~/.local/state/app-verification/KnoxAtlas/atlas-check
+STATE="$HOME/.local/state/app-verification/KnoxAtlas/fresh-sp"
+CACHE="$STATE/client"
+EVIDENCE="$STATE/evidence"
+python3 tests/live/driver.py stage --state "$STATE" --game "$GAME" --cache "$CACHE" --archive "$ARCHIVE" --archive-sha256 "$ARCHIVE_SHA" --evidence "$EVIDENCE"
+python3 tests/live/readback.py capture --state "$STATE" --label before-launch
+python3 tests/live/driver.py launch --state "$STATE" --optional-seconds 1800 --quit-seconds 2700 --cleanup-seconds 3000
 ```
 
-Keep the foreground client command running while driving that display through a display-scoped viewer or input tool. Connect an ordinary disposable account through the game's Multiplayer screen. Use the loopback address and port in the staged manifest. Record the actual role, mod selection, integrity settings, game build, and staged package hash.
+The final command owns and reaps the stock Java process and a fresh private Xvfb display. Keep it running while issuing input commands from another terminal. It writes fixed wall-clock and monotonic deadlines once. Further commands cannot extend them. The ordinary lane selects only KnoxAtlas. Add `--observer` to `stage` only for an instrumented diagnostic run. A benchmark from that lane does not qualify ordinary execution.
+
+Staging creates separate `client-home`, `client-tmp`, `server-home`, and `server-tmp` directories directly beneath `STATE`, each owned by the current user with mode `0700`. Java receives the role's directories through explicit `-Duser.home` and `-Djava.io.tmpdir` properties and matching `HOME` and `TMPDIR` variables. Launch refuses missing, linked, exposed, or differently owned directories. Create a fresh stage when updating the pinned launcher source.
+
+Use the normal UI to create a new disposable world. Capture the screen, inspect the image, and supply window-relative coordinates for the actual visible controls. The driver binds both PID and exact title, the private authority, full window geometry, source hashes, and installed bytes before input. It captures an immutable preframe before each new action. It takes no capture between held input and its matching release.
+
+```sh
+python3 tests/live/driver.py doctor --state "$STATE"
+python3 tests/live/driver.py shot --state "$STATE" --value initial.png
+python3 tests/live/driver.py click --state "$STATE" --xy "$X" "$Y"
+python3 tests/live/driver.py key --state "$STATE" --value ctrl+F7
+python3 tests/live/driver.py drag --state "$STATE" --xy "$X1" "$Y1" "$X2" "$Y2"
+python3 tests/live/driver.py type --state "$STATE" --value 'independently chosen test query'
+```
+
+Captures and `actions.jsonl` live in `EVIDENCE`. After an interrupted input, use `release --state "$STATE"` before another capture or action. A matching release bypasses only the optional-work cutoff. Process, display, source, and normal Quit guards still apply. `control --value NAME` requires the explicit observer lane and sends a real click to the named control. It does not assert the control's effect.
+
+Before the optional cutoff, navigate through the actual UI to the native Quit control. Send its final input with `quitclick` or `quitkey`. Use the coordinates or keyboard sequence observed for that screen. Wait for the foreground launcher to return, then finish the closed readback.
+
+```sh
+python3 tests/live/driver.py quitclick --state "$STATE" --xy "$QUIT_X" "$QUIT_Y"
+python3 tests/live/driver.py finish --state "$STATE"
+python3 tests/live/readback.py capture --state "$STATE" --label after-quit
+```
+
+`finish` requires exit code zero, a matching normal Quit input before the deadline, reaped children, absent authority and display socket, unchanged installed files, and an independent closed readback. Signal cleanup after a deadline does not pass normal closure. SIGTERM, SIGHUP, and SIGINT request a failed owner outcome and run the same cleanup. Every cleanup wait uses the remaining original epoch and monotonic cleanup deadlines. Cleanup attempts the game, display, and authority independently and records cleanup errors in `result.json`. An exhausted cleanup budget can leave a resource pending and cannot pass `finish`. A cache admission lease covers the foreground owner, while the separate input lock remains available after ownership is recorded. A second launcher refuses before starting another display or game for that cache. A readback made before launch is distinct from a closed readback after the game writes. Live readbacks are explicitly non-atomic and cannot support the closed semantic comparison.
+
+Write an independent expected JSON array outside Git. Each assertion names a partition key from the readback, a JSON path expressed as an array, and its source. Use `value` for an independently chosen expected value. Use `retain=true` to compare the original baseline value. For example, an assertion on a settings payload has `{"key":"SCOPE_SHA256/settings","path":["values","SETTING_NAME"],"source":"recorded normal-UI setting change","value":true}`. Use the actual scope, setting, and independently recorded expected value.
+
+```sh
+python3 tests/live/readback.py compare --baseline "$EVIDENCE/before-launch.readback.json" --observed "$EVIDENCE/after-quit.readback.json" --expected "$EXPECTED_JSON" --output "$EVIDENCE/comparison.json"
+python3 tests/live/driver.py launch --state "$STATE" --optional-seconds 600 --quit-seconds 900 --cleanup-seconds 1200
+```
+
+The second launch reopens the same stopped disposable cache. Verify restoration through the actual UI, Quit normally again, and compare the new closed readback with the original independently retained baseline. To start from a previous stopped disposable cache, pass `--clone-cache "$STOPPED_CACHE"` to a fresh `stage`. The source must contain the probe's ownership record and have no active process. Cloning holds the source's cache launch lease through ownership validation and copying. The source must neither contain nor sit inside any destination, including `STATE`. Personal caches, symbolic links, nonempty destinations, and a historical private path are not accepted substitutes. To change the frozen archive after a completed run, use `install --state "$STATE" --archive "$NEXT_ARCHIVE" --archive-sha256 "$NEXT_SHA"` after `finish`. Installation holds every affected cache's launch lease through validation, replacement, and rollback. Occupied leases refuse immediately. It preserves the native cache and prior evidence. Each completed install history has a unique immutable snapshot, including repeated archive sequences. The installer reserves that snapshot before staging, checks every role destination first, and rolls back partial staging or replacement failures.
+
+For dedicated multiplayer, stage with `--server-opt-in`. Start the loopback server with `python3 tools/probe.py launch-server --state "$STATE" --foreground --seconds 3000`. Stage a second ordinary client under a separate state, cache, and evidence directory. Launch each client with its own driver command. Wait for actual server readiness, then connect disposable accounts through the game's Multiplayer screen using the staged loopback ports. Keep subject, peer, and server observations separate. Test the hosted-client path separately. This parameterized launcher and reader do not implement T01 through T22 or establish any scenario pass. Supply the actual observations to the existing [completion receipt validator](completion-evidence.md).
+
+Archive preflight accepts at most 64 MiB of compressed input, 16,384 ZIP members, 16 MiB per expanded member, and 128 MiB of declared or actually read expanded data. It hashes and reads in bounded chunks. It rejects unsafe paths, duplicate normalized paths, file and ancestor conflicts, encrypted selected members, and selected Unix member types other than regular files or directories before creating private state. The private reader supports version 1 with an integer format version. Private payload envelopes must omit `encoding`, including JSON null or Boolean values. Native tombstones return before the encoding check and remain readable.
+
+Run `python3 tests/live/check_boundaries.py` for pure filesystem, archive, envelope, lease, and cleanup-clock controls. It starts no external command and observes no process. Run `python3 tests/live/check_harness.py --isolated-fake-process-window` only when no real-game test, benchmark, or process census shares the window. The check compiles a small fake executable, launches it under the stock Java path name, and supplies fake X tools. It never starts a JVM, X server, or game. It remains separate from `tests/check.py` because the fake stock-path names can interfere with process ownership detectors. Its pass establishes driver behavior against fake dependencies only.
+
+The optional VirtualGL lane accepts `stage --support "$VIRTUALGL_LIBRARY_DIRECTORY" --vgl-display "$RENDER_DISPLAY"`. The directory must contain the system `libdlfaker.so` and `libvglfaker.so`. Their exact bytes are pinned and only this explicit lane sets their preload. It requires a separately configured and permitted render display. The ordinary Xvfb lane does not claim GPU acceleration, and portable fake-process checks do not qualify either rendering backend. The [existing controller instructions](https://github.com/DevGuyRash/KnoxAtlas/blob/e16631edea71028ea80877aac5e4856a5b87fcd1/tests/live/controller.md) and [private VM instructions](https://github.com/DevGuyRash/KnoxAtlas/blob/e16631edea71028ea80877aac5e4856a5b87fcd1/tests/live/vm_controller.md) remain separate optional input lanes.
 
 Exercise controls through the real UI. Check native-map restoration, search and selection, private waypoints, settings, source toggles, route editing and library operations, and legitimate inventory inspection. Use **Copy JSON**, paste into the real import field, and repeat an identical export. Reconnect and restart before claiming persistence. In singleplayer, test search while the native map pauses the game. Record session time separately from active simulation time, source descriptor readiness separately from a rendered search result, and native acquisition separately from searchable publication. Repeat the existing-waypoint edit dialog with a stored note, tags, and folder to verify prefilled fields on the actual interface. Request Calculate and Start while the graph is pending, then check the visible outcome after publication. Exercise cancellation, changed route inputs, and graph failure separately. Drive actual routes before claiming maneuver, arrival, towing, ETA, or fuel behavior. Installed-engine fixtures for these queued requests do not establish a gameplay pass. Repeat the relevant scenarios in singleplayer, hosted multiplayer, and supported platforms. Use the detailed T01 through T22 scenarios in [PRD.md](../PRD.md) and apply only the changes in [approved scope](approved-scope.md).
 
@@ -98,3 +161,7 @@ python3 tools/probe.py stop --state ~/.local/state/app-verification/KnoxAtlas/at
 ```
 
 The stop command checks process identity, launch time, role, main class, and the exact disposable cache argument before signaling. It refuses mismatched records. Wait for owned processes to exit and stop the isolated display. Preserve redacted logs, screenshots, hashes, settings, and outcome summaries outside Git. Remove generated test credentials and disposable worlds when the investigation no longer needs them.
+
+## Run finite scenario workflows
+
+The [finite scenario runner](https://github.com/DevGuyRash/KnoxAtlas/blob/prd-completion/tests/live/README.md) composes the existing foreground driver, normal input journals, native Quit, and independent closed readback for bounded T01, T14, and T18 workflows. It emits incomplete completion receipts. MP remains blocked. T14 emits no memory requirement satisfaction without independent native container and synchronization evidence. Real game verification remains required.

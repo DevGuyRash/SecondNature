@@ -43,7 +43,7 @@
   ],
   "rightsCheckedOn": "2026-11-09",
   "schema": 1,
-  "scope": "Two publishers. Shared wiki and game lineage does not establish independent corroboration. No verified third provider.",
+  "scope": "Toolkit and PZwiki refresh only. Shared wiki and game lineage does not establish independent corroboration. Other installed providers are retained.",
   "toolkitExportCounts": {
     "occupations": 25,
     "skills": 35,

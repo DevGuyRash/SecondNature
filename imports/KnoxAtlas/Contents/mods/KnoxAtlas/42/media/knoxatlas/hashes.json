@@ -2,24 +2,44 @@
   "algorithm": "sha256",
   "files": {
     "NOTICE.txt": {
-      "bytes": 1130,
-      "sha256": "8f39d663cd91892789dccb5ac6006d878e2ec6b3ec919f704364a227e4cef3b7"
+      "bytes": 1196,
+      "sha256": "56a67a435da0b60cd4ea82d49673ae7ba813bcda1710517c0938e4d79408b7a7"
     },
     "licenses/CC-BY-NC-SA-3.0.txt": {
       "bytes": 22306,
       "sha256": "8812f83442fd0eca14eb0208988e190fdcbfebec58fa5459d3218edfdfdc5a32"
     },
+    "licenses/CC-BY-NC-SA-4.0.txt": {
+      "bytes": 20849,
+      "sha256": "1349a4b6148492b44f629e64eed676612e234fe9a839e4f3b277c1482c8849f1"
+    },
     "licenses/KnoxToolkit.txt": {
       "bytes": 995,
       "sha256": "65672a1e3675d5bd23123d412aa6ec3f75d69ee359792126e8104cf03967d22f"
     },
+    "licenses/PKSZ-publisher-README.txt": {
+      "bytes": 226,
+      "sha256": "0fd25b0ab02e0e7309bbfa5a21b266650ed9bc84dfc8705da724a875d85f715a"
+    },
     "manifest.json": {
-      "bytes": 2427,
-      "sha256": "cdd98183c04785ec1e56d4ca8cd5c573469ec704b77a48b3d08ccbceb2e7c5fb"
+      "bytes": 5306,
+      "sha256": "8d1b895a0ad7ebaea8645ae6966791a1b2d375d311dc6ace59e2bef62689d4e4"
+    },
+    "pkszth-NOTICE.txt": {
+      "bytes": 1407,
+      "sha256": "280e584b6ed594a6e33d61e61356cc495a67c54b0747dbfdeea7196d9d2738b6"
+    },
+    "pkszth-provenance.json": {
+      "bytes": 3329,
+      "sha256": "0c44e6e759e7184a926e54d66c64ed9459d3fb7d487eac0c6e8579bf5cd21d2a"
+    },
+    "pkszth.json": {
+      "bytes": 1504254,
+      "sha256": "6a9c7af123e3c0faac3f732c9942fe3b055d33b5a01c2714eda5352c86649d76"
     },
     "provenance.json": {
-      "bytes": 4699,
-      "sha256": "de9c088196bc09be29ba0bc3e2b815354f39d521768da882a97c5fb36b94d6ef"
+      "bytes": 4728,
+      "sha256": "daffef6ce95bafd03432d7167e617e8384f9b400cf83634720a038486d51da07"
     },
     "pzwiki.json": {
       "bytes": 8807,

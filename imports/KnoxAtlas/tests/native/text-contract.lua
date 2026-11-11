@@ -51,6 +51,44 @@ conversionYields = 0
 assert(Text.fromBytes(repeatedBytes, 771, function() conversionYields = conversionYields + 1 end) == repeated,
     "yielded UTF-8 decoding must preserve all public text")
 assert(conversionYields > 0, "UTF-8 decoding must yield when requested")
+local boundarySamples = {
+    {units=string.char(233), bytes=string.char(195,169)},
+    {units=string.char(20013), bytes=string.char(228,184,173)},
+    {units=string.char(55297,56320), bytes=string.char(240,144,144,128)},
+    {units=string.char(56319,57343), bytes=string.char(244,143,191,191)},
+}
+for _, prefix in ipairs({0,8191,8192,8193,16383}) do
+    local before, after = string.rep("a",prefix), string.rep("z",8193)
+    for _, sample in ipairs(boundarySamples) do
+        local input, expected = before..sample.units..after, before..sample.bytes..after
+        local encoded, failure = Text.toBytes(input,#expected)
+        assert(encoded==expected and not failure,"chunk boundaries must preserve independently specified UTF-8 bytes")
+        assert(Text.toBytes(input,#expected-1)==nil,"chunk boundaries must enforce encoded byte limits")
+    end
+    for _, invalid in ipairs({string.char(55297),string.char(56320),string.char(55297,65)}) do
+        local encoded,failure=Text.toBytes(before..invalid..after)
+        assert(not encoded and failure:find("UTF-16 surrogate at unit "..(prefix+1),1,true),
+            "chunk boundaries must preserve absolute surrogate failures")
+    end
+end
+local sparse=string.rep("a",65535)..string.char(65533)..string.rep("z",65536)
+local sparsePulses=0
+local sparseBytes=assert(Text.toBytes(sparse,131074,function() sparsePulses=sparsePulses+1 end))
+assert(sparseBytes==string.rep("a",65535)..string.char(239,191,189)..string.rep("z",65536),
+    "sparse Unicode must preserve surrounding ASCII spans")
+assert(sparsePulses<=128,"one non-ASCII scalar must not force scalar work through the entire sparse source")
+local Scheduler=require "KnoxAtlas/Scheduler"
+local resumed=0
+local cancelled=Scheduler.job("text-cancellation",6,"sparse",function(pulse)
+    local encoded=Text.toBytes(sparse,131074,function() resumed=resumed+1;pulse() end)
+    return encoded
+end)
+assert(not cancelled.step(1).done,"long conversion must yield before completion")
+local beforeCancel=resumed
+cancelled.cancel()
+local cancelledResult=cancelled.step(1000)
+assert(cancelledResult.done and cancelledResult.error=="Cancelled" and resumed==beforeCancel,
+    "cancelled conversion must not resume or publish bytes")
 print("PASS native UTF-16 and strict UTF-8 conversion")
 
 for _, sample in ipairs(samples) do

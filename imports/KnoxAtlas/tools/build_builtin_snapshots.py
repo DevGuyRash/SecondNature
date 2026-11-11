@@ -121,6 +121,72 @@ def wrapped(data):
     return source, validate_literal(source)
 
 
+def string_column(values):
+    offsets, size = [], 0
+    for value in values:
+        offsets.append(CompactData.ordinal(size))
+        size += len(value)
+    offsets.append(CompactData.ordinal(size))
+    return {"data": "".join(values), "offsets": "".join(offsets)}
+
+
+class CompactData:
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    def __init__(self):
+        self.scalars, self.schemas, self.array_schemas, self.nodes, self.roots = [], [], [], [], []
+        self.scalar_ids, self.schema_ids, self.node_ids = {}, {}, {}
+        self.count = 0
+        self.from_ids, self.to_ids, self.domains, self.by_from = [], [], [], {}
+
+    @classmethod
+    def ordinal(cls, value):
+        if not 0 <= value < 16777216:
+            raise ValueError("Compact owned snapshot exceeds the ordinal bound")
+        return "".join(cls.alphabet[(value // (64 ** shift)) % 64] for shift in (3, 2, 1, 0))
+
+    def encode(self, value):
+        if not isinstance(value, (dict, list)):
+            key = (type(value).__name__, json.dumps(value, ensure_ascii=True, sort_keys=True))
+            if key not in self.scalar_ids:
+                self.scalars.append(value)
+                self.scalar_ids[key] = len(self.scalars)
+            return self.scalar_ids[key] * 2
+        array = isinstance(value, list)
+        keys = list(range(1, len(value) + 1)) if array else sorted(value)
+        signature = (array, tuple(self.encode(key) for key in keys))
+        if signature not in self.schema_ids:
+            self.schemas.append(keys)
+            self.array_schemas.append(array)
+            self.schema_ids[signature] = len(self.schemas)
+        parts = [self.ordinal(self.schema_ids[signature])]
+        parts.extend(self.ordinal(self.encode(value[key - 1] if array else value[key])) for key in keys)
+        packed = "".join(parts)
+        if packed not in self.node_ids:
+            self.nodes.append(packed)
+            self.node_ids[packed] = len(self.nodes)
+        return self.node_ids[packed] * 2 + 1
+
+    def add(self, value):
+        reference = self.ordinal(self.encode(value))
+        if self.count % 64 == 0:
+            self.roots.append(reference)
+        else:
+            self.roots[-1] += reference
+        self.count += 1
+        for target, field in ((self.from_ids, "from"), (self.to_ids, "to"), (self.domains, "domain")):
+            encoded = self.ordinal(self.encode(value[field]))
+            if (self.count - 1) % 64 == 0:
+                target.append(encoded)
+            else:
+                target[-1] += encoded
+        bucket = self.by_from.setdefault(value["from"], [])
+        if not bucket or len(bucket[-1]) == 256:
+            bucket.append(self.ordinal(self.count))
+        else:
+            bucket[-1] += self.ordinal(self.count)
+
+
 def generate(root):
     data_root = root / "Contents/mods/KnoxAtlas/42/media/knoxatlas"
     registry = json.loads((data_root / "manifest.json").read_text())
@@ -180,6 +246,18 @@ def generate(root):
     identity = {"modId": MOD, "providerId": PROVIDER, "datasetVersion": manifest["datasetVersion"],
         "manifestChecksum": manifest_hash, "signature": signature, "contentSha256": input_digest.hexdigest(),
         "recordCount": len(records), "relationCount": len(relations)}
+    packed = CompactData()
+    for group in groups:
+        scalar_start, node_start = len(packed.scalars), len(packed.nodes)
+        for relation in group.pop("relations"):
+            packed.add(relation)
+        group["scalars"] = packed.scalars[scalar_start:]
+        group["nodeColumn"] = string_column(packed.nodes[node_start:])
+        group["rootEnd"] = packed.count
+    cache.pop("relations")
+    cache["relationData"] = {"version": 1, "scalars": [], "schemas": packed.schemas,
+        "arraySchemas": packed.array_schemas, "nodes": [], "roots": packed.roots, "count": packed.count,
+        "from": packed.from_ids, "to": packed.to_ids, "domains": packed.domains, "byFrom": packed.by_from}
     outputs = {"Metadata.lua": wrapped({"identity": identity, "cache": cache})}
     for index, group in enumerate(groups, 1):
         outputs[f"Part{index:02d}.lua"] = wrapped(group)

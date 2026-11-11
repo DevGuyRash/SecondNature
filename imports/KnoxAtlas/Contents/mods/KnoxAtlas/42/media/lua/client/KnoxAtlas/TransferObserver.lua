@@ -62,16 +62,19 @@ end
 
 function TransferObserver.install(getApp)
     require "TimedActions/ISInventoryTransferAction"
+    require "TimedActions/ISTimedActionQueue"
     local owner=ISInventoryTransferAction
     if type(getApp)~="function" or type(owner)~="table" then return function() end end
-    local pending,frames,hooks={},{},{}
+    local pending,frames,hooks,actionFacts={},{},{},{}
     local activeCount=0
     local attached=true
 
     local function current(action)
         local playerNum=Bridge.call(action.character,"getPlayerNum")
         if type(playerNum)~="number" then return nil end
-        return getApp(playerNum),playerNum
+        local app=getApp(playerNum)
+        if app and action.character~=app.actor then return nil end
+        return app,playerNum
     end
 
     local function release(action)
@@ -90,11 +93,9 @@ function TransferObserver.install(getApp)
         local value={id="native-transfer:"..tostring(clock.sessionId or app.bridge.sessionId)..":"..sequence,
             playerNum=playerNum,scopeId=app.scope.id,sessionId=clock.sessionId or app.bridge.sessionId,
             transactionId=action.transactionId,items=values,network=nativeClient(),sides={}}
-        local beforeAvailable=true
-        for _,item in ipairs(values) do if not item.wasSource then beforeAvailable=false end end
+        value.factId=actionFacts[action]
         for index,container in ipairs({action.srcContainer,action.destContainer}) do
-            value.sides[index]={locator=app.bridge:containerLocator(container),
-                beforeCounts=beforeAvailable and app.bridge:containerCounts(container) or nil}
+            value.sides[index]={locator=app.bridge:containerLocator(container)}
         end
         return value
     end
@@ -136,18 +137,20 @@ function TransferObserver.install(getApp)
         end
         local any=false
         for _ in pairs(deltas) do any=true; break end
-        if not any then return end
+        if not any then return false end
         for index,container in ipairs({action.srcContainer,action.destContainer}) do
             local side=value.sides[index]
             local locator=app.bridge:containerLocator(container)
-            local after=app.bridge:containerCounts(container)
-            if side and locator and after and side.locator and side.locator.id==locator.id then
+            if side and locator and side.locator and side.locator.id==locator.id then
                 local sign=index==1 and -1 or 1
                 local signed={}
                 for id,count in pairs(deltas) do signed[id]=sign*count end
-                app:observeTransfer({id=value.id..":"..sign,scopeId=value.scopeId,playerNum=value.playerNum,
+                local factId=(value.factId or value.id)..":"..sign
+                app.bridge:inspectionOwnAction(container,factId,"confirmed",signed)
+                local capture=app.bridge:inspectionCapture()
+                app:observeTransfer({id=factId,capture=capture,scopeId=value.scopeId,playerNum=value.playerNum,
                     sessionId=value.sessionId,locator=locator,confirmed=true,playerOrigin=true,
-                    deltas=signed,beforeCounts=side.beforeCounts,afterCounts=after,
+                    deltas=signed,
                     gameHours=clock.gameHours,sessionMs=clock.sessionMs,
                     source=value.network and "native_item_transaction" or "native_inventory_transfer",
                     confirmation=value.network and "server_transaction_done" or "singleplayer_transfer_complete",
@@ -155,36 +158,113 @@ function TransferObserver.install(getApp)
                     sync=value.network and "stabilized" or "verified",countSemantics="direct_item_entries"})
             end
         end
+        return true
     end
 
-    local function wrap(name,before,after)
-        local original=owner[name]
+    local function ownFact(action,phase)
+        local app=current(action)
+        if not app then return end
+        if not actionFacts[action] then
+            local count=0;for _ in pairs(actionFacts) do count=count+1 end
+            if count>=MAX_ACTIONS then app.bridge:_inspectionEvent("Invalidated",{reason="own_action_capacity"});return end
+            sequence=sequence+1;actionFacts[action]="own-action:"..app.bridge.sessionId..":"..sequence
+        end
+        local id=actionFacts[action]
+        for index,container in ipairs({action.srcContainer,action.destContainer}) do
+            app.bridge:inspectionOwnAction(container,id..":"..(index==1 and -1 or 1),phase)
+        end
+    end
+
+    local function wrap(target,name,before,after,failed)
+        local original=target[name]
+        local previous=rawget(target,name)
         if type(original)~="function" then return end
         local wrapper=function(action,...)
             if not attached then return original(action,...) end
             local frame
             if before then
-                local ok,value=pcall(before,action)
+                local ok,value=pcall(before,action,...)
                 if ok then frame=value end
             end
             local result=invoke(original,action,...)
-            if result[1] and after then pcall(after,action,frame) end
-            if not result[1] then release(action) end
+            if result[1] and after then pcall(after,action,frame,result,...)
+            elseif not result[1] and failed then pcall(failed,action,frame,result,...) end
+            if not result[1] and action.srcContainer and action.destContainer then ownFact(action,"pending");release(action) end
             return returned(result)
         end
-        owner[name]=wrapper
-        hooks[#hooks+1]={name=name,original=original,wrapper=wrapper}
+        target[name]=wrapper
+        hooks[#hooks+1]={target=target,name=name,original=previous,wrapper=wrapper}
     end
 
-    wrap("start",nil,remember)
-    wrap("checkQueueList",nil,function(action)
+    local function transferAction(action)
+        return type(action)=="table" and action.Type==owner.Type and action.srcContainer~=nil and action.destContainer~=nil
+    end
+    local function queued(action)
+        if transferAction(action) and not actionFacts[action] then ownFact(action,"pending") end
+    end
+    wrap(ISTimedActionQueue,"addToQueue",function(queue,action) queued(action) end)
+    local function queuedResult(action,result)
+        local queue=result[2]
+        for _,candidate in ipairs(queue and queue.queue or {}) do
+            if candidate==action then queued(action);return end
+        end
+    end
+    wrap(ISTimedActionQueue,"add",nil,function(action,frame,result)
+        queuedResult(action,result)
+    end)
+    wrap(ISTimedActionQueue,"addAfter",nil,function(previous,frame,result,action)
+        queuedResult(action,result)
+    end)
+    wrap(owner,"forceCancel",nil,function(action)
+        ownFact(action,"cancelled");release(action);actionFacts[action]=nil
+    end)
+    wrap(owner,"start",function(action) ownFact(action,"started") end,remember)
+    local function beforeMerge(action)
+        local queue=ISTimedActionQueue.getTimedActionQueue(action.character)
+        local index=queue:indexOf(action)
+        local candidates={queue=queue}
+        if index<0 then return candidates end
+        for position=index+1,#queue.queue do
+            local candidate=queue.queue[position]
+            local id=actionFacts[candidate]
+            if id then candidates[#candidates+1]={action=candidate,id=id,item=candidate.item,
+                source=candidate.srcContainer,destination=candidate.destContainer} end
+        end
+        return candidates
+    end
+    local function afterMerge(action,candidates)
+        for _,candidate in ipairs(candidates or {}) do
+            local removed=candidates.queue:indexOf(candidate.action)==-1
+            local wiped=true
+            for _ in pairs(candidate.action) do wiped=false;break end
+            local moved=false
+            for _,batch in ipairs(action.queueList or {}) do
+                for _,item in ipairs(batch.items or {}) do if item==candidate.item then moved=true;break end end
+                if moved then break end
+            end
+            if removed and wiped and moved and candidate.source==action.srcContainer and candidate.destination==action.destContainer then
+                release(candidate.action);actionFacts[candidate.action]=nil
+                if not actionFacts[action] then ownFact(action,"pending") end
+                local id=actionFacts[action]
+                local app=current(action)
+                if id and app then
+                    for index,container in ipairs({action.srcContainer,action.destContainer}) do
+                        local sign=index==1 and -1 or 1
+                        app.bridge:inspectionOwnAction(container,id..":"..sign,"coalesced",nil,candidate.id..":"..sign)
+                    end
+                end
+            end
+        end
+    end
+    wrap(owner,"checkQueueList",beforeMerge,function(action,candidates)
+        afterMerge(action,candidates)
         local frame=frames[action]
         if frame and nativeClient()==false then
             frame.items=batchItems(action)
             frame.batch=capture(action,frame.items)
         end
-    end)
-    wrap("perform",function(action)
+    end,afterMerge)
+    wrap(owner,"perform",function(action)
         local items=batchItems(action)
         local values=entries(items,action.srcContainer)
         local value=pending[action]
@@ -197,20 +277,29 @@ function TransferObserver.install(getApp)
         return frame
     end,function(action,frame)
         release(action)
-        if frame then report(action,frame) end
-        if nativeClient() and action.transactionId~=0 and action.started~=false then remember(action) end
+        if not frame or not report(action,frame) then ownFact(action,"confirmed") end
+        actionFacts[action]=nil
+        if action.started~=false and action.queueList and #action.queueList>0 then
+            ownFact(action,"pending");remember(action)
+        end
     end)
-    wrap("stop",nil,release)
+    wrap(owner,"stop",nil,function(action) ownFact(action,"cancelled");release(action);actionFacts[action]=nil end)
 
-    return function()
+    local function detach()
         if not attached then return end
         attached=false
-        pending,frames={},{}
+        pending,frames,actionFacts={},{},{}
         activeCount=0
         for _,hook in ipairs(hooks) do
-            if owner[hook.name]==hook.wrapper then owner[hook.name]=hook.original end
+            if hook.target[hook.name]==hook.wrapper then hook.target[hook.name]=hook.original end
         end
         hooks={}
+    end
+    return detach,function(playerNum)
+        for action,value in pairs(pending) do if value.playerNum==playerNum then release(action);actionFacts[action]=nil end end
+        for action in pairs(actionFacts) do
+            if Bridge.call(action.character,"getPlayerNum")==playerNum then release(action);actionFacts[action]=nil end
+        end
     end
 end
 

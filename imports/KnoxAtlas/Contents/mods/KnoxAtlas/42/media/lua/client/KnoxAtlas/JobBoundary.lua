@@ -16,6 +16,11 @@ function JobBoundary.fail(message)
     error(message,0)
 end
 
+function JobBoundary.check(value,message)
+    if not value then JobBoundary.fail(message or "Assertion failed") end
+    return value
+end
+
 function JobBoundary.resume(thread,...)
     local ok,result=coroutine.resume(thread,...)
     if ok and type(result)=="table" and result[failureKey] then return false,result[failureKey] end

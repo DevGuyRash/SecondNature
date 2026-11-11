@@ -3,6 +3,7 @@ if package and package.path then package.path = root .. "/Contents/mods/KnoxAtla
 
 local Memory = require "KnoxAtlas/Memory"
 local Learning = require "KnoxAtlas/Learning"
+local Fixture = dofile(root .. "/tests/support/learning_fixture.lua")
 local passed, failed = 0, 0
 
 local function equal(actual, expected, message)
@@ -41,14 +42,14 @@ local function interval(id, window, outcome, extra)
         buildingId="B", windowId=window, lowerHours=0, upperHours=12, elapsedHours=12,
         outcome=outcome, sync="verified", identityQuality="verified", origin="natural", contamination={}}
     for key, item in pairs(extra or {}) do value[key] = item end
-    return value
+    return Fixture.fullContext(value)
 end
 
 local function context(extra)
     local value = {scopeId="fixture-world", rulesSignature="fixture-rules", containerClass="crate",
         elapsedHours=12, buildingId="B", gameHours=0, sessionMs=0, baselineId="baseline-one"}
     for key, item in pairs(extra or {}) do value[key] = item end
-    return value
+    return Fixture.fullContext(value)
 end
 
 local function container(memory, memoryId)
@@ -113,12 +114,12 @@ end)
 
 test("duplicate UI updates do not become independent revisit trials", function()
     local memory = Memory.new()
-    memory:accept(sample("crate-one", "visit-one", 1, {A=1}))
-    local revisited = memory:accept(sample("crate-one", "visit-two", 13, {A=1, B=1}))
+    Fixture.accept(memory, Fixture.fullSample(sample("crate-one", "visit-one", 1, {A=1})))
+    local revisited = Fixture.accept(memory, Fixture.fullSample(sample("crate-one", "visit-two", 13, {A=1, B=1})))
     assert(revisited.interval.learning.accepted)
     local revision = memory:summary().learning.revision
     for _=1, 20 do
-        local duplicate = memory:accept(sample("crate-one", "visit-two", 13, {A=1, B=1}))
+        local duplicate = memory:accept(Fixture.fullSample(sample("crate-one", "visit-two", 13, {A=1, B=1})))
         equal(duplicate.changed, false); equal(duplicate.interval, nil)
     end
     equal(memory:summary().learning.revision, revision)
@@ -137,6 +138,92 @@ test("confirmed own removal adjusts the baseline exactly once", function()
     local revisit = memory:accept(sample("crate-one", "visit-two", 14, {A=2, B=1}))
     equal(revisit.interval.added, 0); equal(revisit.interval.removed, 0)
     equal(revisit.interval.eventTime.lower, 2); equal(revisit.interval.eventTime.upper, 14)
+end)
+
+test("confirmed own deltas preserve remembered counts without claiming an empty observation", function()
+    local memory = Memory.new()
+    local initial = memory:accept(sample("crate-one", "visit-one", 1, {A=1}))
+    local action = {id="take-last-known-A", confirmed=true, playerOrigin=true, containerId=initial.containerId,
+        scopeId="fixture-world", sessionId="fixture-session", gameHours=2, sessionMs=7200000, deltas={A=-1}}
+    assert(memory:transfer(action).changed)
+    local properties = container(memory, initial.containerId).properties
+    equal(properties.inspected, true); equal(properties.contentsRemembered, true)
+    equal(properties.observedEmpty, false, "own arithmetic is not an empty observation")
+    equal(properties.observedEmptyKnownContainers, 0)
+    equal(memory:summary().observedEmptyKnownContainers, 0)
+    equal(rememberedCount(memory, "A"), 0)
+    local saved = memory:serialize()
+    local record = saved.containers[initial.containerId]
+    equal(record.baseline.count, 0); equal(record.baseline.awaitingOwnReconciliation, true)
+    equal(#record.journal, 1); equal(record.journal[1].deltas.A, -1)
+    equal(#saved.actionOrder, 1)
+    equal(memory:transfer(action).changed, false)
+    equal(#memory:serialize().actionOrder, 1)
+    memory = Memory.new(memory:serialize())
+    equal(container(memory, initial.containerId).properties.observedEmpty, false)
+    assert(memory:accept(sample("crate-one", "visit-one", 3, {C=1})).changed)
+    equal(container(memory, initial.containerId).properties.observedEmpty, false)
+    equal(rememberedCount(memory, "C"), 1)
+end)
+
+test("only actual post-transfer contents can establish an empty observation", function()
+    local memory = Memory.new()
+    local initial = memory:accept(sample("crate-one", "visit-one", 1, {A=1}))
+    assert(memory:transfer({id="take-with-snapshot", confirmed=true, containerId=initial.containerId,
+        gameHours=2, sessionMs=7200000, sessionId="fixture-session", deltas={A=-1}, afterCounts={}}).changed)
+    equal(container(memory, initial.containerId).properties.observedEmpty, true)
+    equal(memory:summary().observedEmptyKnownContainers, 1)
+    memory = Memory.new(memory:serialize())
+    equal(container(memory, initial.containerId).properties.observedEmpty, true, "confirmed snapshot survives restore")
+    assert(memory:transfer({id="add-with-snapshot", confirmed=true, containerId=initial.containerId,
+        gameHours=3, sessionMs=10800000, sessionId="fixture-session", deltas={A=1}, afterCounts={A=1}}).changed)
+    equal(container(memory, initial.containerId).properties.observedEmpty, false)
+    assert(memory:transfer({id="take-without-snapshot", confirmed=true, containerId=initial.containerId,
+        gameHours=4, sessionMs=14400000, sessionId="fixture-session", deltas={A=-1}}).changed)
+    equal(container(memory, initial.containerId).properties.observedEmpty, false)
+    assert(memory:accept(sample("crate-one", "visit-one", 5, {})).changed)
+    equal(container(memory, initial.containerId).properties.observedEmpty, true)
+    assert(memory:transfer({id="add-without-snapshot", confirmed=true, containerId=initial.containerId,
+        gameHours=6, sessionMs=21600000, sessionId="fixture-session", deltas={A=1}}).changed)
+    equal(container(memory, initial.containerId).properties.observedEmpty, false)
+    equal(memory:summary().observedEmptyKnownContainers, 0)
+    equal(rememberedCount(memory, "A"), 1)
+end)
+
+test("restore withdraws legacy derived empty claims while preserving observations and authored state", function()
+    local Json = require "KnoxAtlas/Json"
+    local memory = Memory.new()
+    local initial = memory:accept(sample("crate-one", "visit-one", 1, {A=1}))
+    assert(memory:annotate(initial.containerId, {note="Private shelf", bookmark=true, reminderGameHours=10}))
+    assert(memory:setManual(initial.containerId, true))
+    assert(memory:transfer({id="legacy-take-last-A", confirmed=true, containerId=initial.containerId,
+        gameHours=2, sessionMs=7200000, sessionId="fixture-session", deltas={A=-1}}).changed)
+    local saved = memory:serialize()
+    saved.containers[initial.containerId].observedEmpty = true
+    local old = saved.containers[initial.containerId]
+    equal(old.baseline.countSource, "confirmed_own_transfer_adjustment")
+    equal(old.baseline.awaitingOwnReconciliation, true)
+    memory = Memory.new(saved)
+    local properties = container(memory, initial.containerId).properties
+    equal(properties.observedEmpty, false); equal(memory:summary().observedEmptyKnownContainers, 0)
+    equal(properties.inspected, true); equal(properties.contentsRemembered, true)
+    equal(properties.manualComplete, true); equal(properties.bookmark, true)
+    equal(properties.note, "Private shelf")
+    local restored = memory:serialize()
+    local record = restored.containers[initial.containerId]
+    equal(record.reminderGameHours, 10)
+    for _, field in ipairs({"pre", "baseline", "journal", "changes", "locator", "point"}) do
+        equal(Json.encode(record[field]), Json.encode(old[field]), "restore preserves " .. field)
+    end
+    equal(Json.encode(restored.actionIds), Json.encode(saved.actionIds))
+    equal(Json.encode(restored.actionOrder), Json.encode(saved.actionOrder))
+    equal(saved.containers[initial.containerId].observedEmpty, true, "restore does not mutate its caller's saved state")
+    memory = Memory.new(restored)
+    equal(container(memory, initial.containerId).properties.observedEmpty, false)
+    assert(memory:accept(sample("crate-one", "visit-one", 3, {})).changed)
+    equal(container(memory, initial.containerId).properties.observedEmpty, true)
+    memory = Memory.new(memory:serialize())
+    equal(container(memory, initial.containerId).properties.observedEmpty, true, "ordinary empty observation survives restore")
 end)
 
 test("own transfer confirmation after a UI snapshot does not apply the delta twice", function()
@@ -188,32 +275,33 @@ test("reconnect preserves baseline and rejects foreign scope", function()
 end)
 
 test("strict threshold evidence provides a lower bound rather than equality", function()
-    local model, report = Learning.updateRevisit(nil, interval("strict-event", "window-one", true,
+    local model, report, ledger = Fixture.updateRevisit(nil, interval("strict-event", "window-one", true,
         {naturalConfirmed=true, preCountKnownUntouched=true, countSemanticsVerified=true, preCount=4,
             rules={strictPredicateVerified=true, comparator="<"}}))
     assert(report.accepted)
-    local mechanics = Learning.revisitSummary(model).mechanics
+    local mechanics = Learning.revisitSummary(model, context(), ledger).mechanics
     equal(mechanics.bounds.thresholdAtLeast, 5)
     equal(mechanics.properties.threshold, nil, "five observed items are not a known threshold setting")
     equal(report.mechanism, "cause_uncertain")
 end)
 
 test("unconfirmed additions cannot identify a threshold or a natural restock cause", function()
-    local model, report = Learning.updateRevisit(nil, interval("unknown-event", "window-one", true,
+    local model, report, ledger = Fixture.updateRevisit(nil, interval("unknown-event", "window-one", true,
         {preCount=4, countSemanticsVerified=true, rules={strictPredicateVerified=true, comparator="<"}}))
     assert(report.accepted); equal(report.mechanism, "cause_uncertain")
-    local mechanics = Learning.revisitSummary(model).mechanics
+    local mechanics = Learning.revisitSummary(model, context(), ledger).mechanics
     equal(mechanics.bounds.thresholdAtLeast, nil); equal(mechanics.coverage, "nuisance_causes_unidentified")
-    local forecast = Learning.forecast(model, context())
+    local forecast
+    forecast, model, ledger = Learning.forecast(model, context(), ledger)
     equal(forecast.probability, nil); equal(forecast.currentContents, "unverified")
 end)
 
 test("verified settings survive contradictory inferred events", function()
     local rules = {strictPredicateVerified=true, comparator="<", properties={threshold={value=4,
         source="verified_session_property", verified=true}}}
-    local model = Learning.updateRevisit(nil, interval("contradiction", "window-one", true,
+    local model, _, ledger = Fixture.updateRevisit(nil, interval("contradiction", "window-one", true,
         {naturalConfirmed=true, preCountKnownUntouched=true, countSemanticsVerified=true, preCount=4, rules=rules}))
-    local mechanics = Learning.revisitSummary(model).mechanics
+    local mechanics = Learning.revisitSummary(model, context(), ledger).mechanics
     equal(mechanics.properties.threshold.value, 4)
     equal(mechanics.contradictions, 1)
     equal(mechanics.diagnostic, "custom_behavior_or_incomplete_rule_coverage")
@@ -273,39 +361,52 @@ test("decayed moments match hand weighted samples and reset safely", function()
 end)
 
 test("same building and opportunity window cannot multiply independent evidence", function()
-    local model, first = Learning.updateRevisit(nil, interval("crate-one", "same-window", true))
+    local model, first, ledger = Fixture.updateRevisit(nil, interval("crate-one", "same-window", true))
     assert(first.accepted)
-    local before = Learning.forecast(model, context()).observations
+    local prior
+    prior, model, ledger = Learning.forecast(model, context(), ledger)
+    local before = prior.observations
     local second
-    model, second = Learning.updateRevisit(model, interval("crate-two", "same-window", false))
-    equal(second.accepted, false)
-    equal(Learning.forecast(model, context()).observations, before)
+    model, second, ledger = Fixture.updateRevisit(model, interval("crate-two", "same-window", false), ledger)
+    equal(second.accepted, false); equal(second.reason, "opportunity_already_consumed")
+    local unchanged
+    unchanged, model, ledger = Learning.forecast(model, context(), ledger)
+    equal(unchanged.observations, before)
     local accepted
-    model, accepted = Learning.updateRevisit(model, interval("crate-three", "later-window", false))
+    model, accepted, ledger = Fixture.updateRevisit(model, interval("crate-three", "later-window", false,
+        {lowerHours=24,upperHours=36}), ledger)
     assert(accepted.accepted)
-    equal(Learning.forecast(model, context()).observations, before + 1)
+    local later
+    later, model, ledger = Learning.forecast(model, context(), ledger)
+    equal(later.observations, before + 1)
 end)
 
 test("forecast must precede its outcome and score only once", function()
-    local model
-    for index=1, 6 do model = Learning.updateRevisit(model, interval("training-" .. index, "train-window-" .. index, index <= 3)) end
+    local model, ledger
+    for index=1, 6 do
+        local ignored
+        model, ignored, ledger = Fixture.updateRevisit(model, interval("training-" .. index, "train-window-" .. index,
+            index <= 3, {lowerHours=(index-1)*24,upperHours=(index-1)*24+12}), ledger)
+    end
     local forecast
-    forecast, model = Learning.forecast(model, context({id="prospective", buildingId="A"}))
+    forecast, model, ledger = Learning.forecast(model, context({id="prospective", buildingId="A",gameHours=144}), ledger)
     equal(forecast.probability, nil, "small sample must stay qualitative")
-    local outcome = interval("holdout", "holdout-window", true, {buildingId="A", forecastId=forecast.id, baselineId="baseline-one"})
+    local outcome = interval("holdout", "holdout-window", true, {buildingId="A", forecastId=forecast.id,
+        baselineId=forecast.baselineId,lowerHours=144,upperHours=156})
     local report
-    model, report = Learning.updateRevisit(model, outcome)
+    model, report, ledger = Fixture.updateRevisit(model, outcome, ledger)
     equal(report.forecastScored, true); equal(report.heldOut, true)
-    local calibration = Learning.revisitSummary(model).calibration
+    local calibration = Learning.revisitSummary(model, context(), ledger).calibration
     equal(calibration.prospectiveOutcomes, 1); near(calibration.brier, 0.25)
-    model = Learning.updateRevisit(model, outcome)
-    equal(Learning.revisitSummary(model).calibration.prospectiveOutcomes, 1)
+    model, report, ledger = Fixture.updateRevisit(model, outcome, ledger)
+    equal(Learning.revisitSummary(model, context(), ledger).calibration.prospectiveOutcomes, 1)
     local late
-    late, model = Learning.forecast(model, context({id="retrospective", buildingId="A", gameHours=13}))
-    model, report = Learning.updateRevisit(model, interval("late-outcome", "late-window", true,
-        {buildingId="A", forecastId=late.id, baselineId="baseline-one"}))
-    equal(report.forecastScored, false)
-    equal(Learning.revisitSummary(model).calibration.prospectiveOutcomes, 1)
+    late, model, ledger = Learning.forecast(model, context({id="retrospective", buildingId="A", gameHours=181}), ledger)
+    model, report, ledger = Fixture.updateRevisit(model, interval("late-outcome", "late-window", true,
+        {buildingId="A", forecastId=late.id, baselineId=late.baselineId,lowerHours=168,upperHours=180}), ledger)
+    equal(report.accepted, false); equal(report.reason, "forecast_not_stored_before_selection")
+    equal(report.forecastScored == true, false)
+    equal(Learning.revisitSummary(model, context(), ledger).calibration.prospectiveOutcomes, 1)
 end)
 
 local travelContext = {vehicleClass="car", vehicleDefinition="Base.FixtureCar", roadClass="paved",

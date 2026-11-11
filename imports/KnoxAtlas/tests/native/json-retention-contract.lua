@@ -46,8 +46,8 @@ print("PASS native JSON retention ordinary=" .. ordinaryLive .. " releasedWatche
 
 local partition = assert(Json.decode('[{"sourceId":"probe","signature":"markers-v1","manifest":{"evidence":"definition","applicability":"matched"},"records":[{"id":"probe:marker","kind":"item","name":"Marker","properties":{"emptyArray":[],"emptyObject":{}}}]}]'))
 local catalog, catalogFailure = finish(Catalog.buildJob(partition))
-assert(catalog and not catalogFailure and #catalog.ids == 1, "catalog must accept decoded source arrays and records")
-local properties = catalog.entitiesById["probe:marker"].properties
+assert(catalog and not catalogFailure and Catalog.count(catalog) == 1, "catalog must accept decoded source arrays and records")
+local properties = Catalog.resolve(catalog,"probe:marker").properties
 assert(Json.isArray(properties.emptyArray) and Json.encode(properties.emptyObject) == "{}", "catalog copies must preserve empty JSON containers")
 
 local files = {}

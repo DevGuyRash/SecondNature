@@ -61,11 +61,11 @@ test("four discovered providers preserve local facts, private notes, and mirror 
         {sourceId="knoxatlas:private",manifest={lineageId="private"},records={{id="waypoint:personal",kind="waypoint",name="My safe house",properties={note="Private note"},claims={{evidence="annotation",applicability="matched",sourceId="knoxatlas:private",lineageId="private"}}}}}}
     for _,p in ipairs(result.partitions) do partitions[#partitions+1]=p end
     local catalog=finish(Catalog.buildJob(partitions))
-    equal(catalog.entitiesById["item:Fixture.Hammer"].properties.weight,1)
-    equal(catalog.entitiesById["item:Fixture.Hammer"].name,"Native hammer")
-    equal(catalog.entitiesById["waypoint:personal"].properties.note,"Private note")
+    equal(Catalog.resolve(catalog,"item:Fixture.Hammer").properties.weight,1)
+    equal(Catalog.resolve(catalog,"item:Fixture.Hammer").name,"Native hammer")
+    equal(Catalog.resolve(catalog,"waypoint:personal").properties.note,"Private note")
     local lineage={}
-    for _,claim in ipairs(catalog.entitiesById["item:Fixture.Hammer"].claims) do
+    for _,claim in ipairs(Catalog.resolve(catalog,"item:Fixture.Hammer").claims) do
         if claim.sourceId~="local_game" then equal(claim.evidence,"annotation"); assert(claim.lineageId~="forged"); lineage[claim.lineageId]=true end
     end
     local count=0; for _ in pairs(lineage) do count=count+1 end; equal(count,3,"Mirror cannot add independent lineage")
@@ -73,8 +73,8 @@ test("four discovered providers preserve local facts, private notes, and mirror 
     local mixed=h:run(result.cache,{reason="interval",nowMs=2000})
     partitions[3]=mixed.partitions[1]
     local preferred=finish(Catalog.buildJob(partitions,catalog))
-    equal(preferred.entitiesById["item:Fixture.Hammer"].name,"Alpha")
-    equal(preferred.entitiesById["item:Fixture.Hammer"].properties.weight,1)
+    equal(Catalog.resolve(preferred,"item:Fixture.Hammer").name,"Alpha")
+    equal(Catalog.resolve(preferred,"item:Fixture.Hammer").properties.weight,1)
 end)
 
 test("validated snapshots supply directed roads to the actual route graph",function()
@@ -89,6 +89,57 @@ test("validated snapshots supply directed roads to the actual route graph",funct
     local route=finish(Routing.calculateJob(graph,plan,{})); equal(route.feasible,true)
     equal(route.distanceTiles,10,"Independent straight road length")
     equal(route.expectedSeconds,20,"Independent declared travel time")
+end)
+
+test("exact active lot identities use the current tile frame and preserve their unverified layer",function()
+    local m=manifest("frames");m.coordinateSpec.mapId="Muldraugh, KY"
+    m.compatibility.maps={"Muldraugh, KY","ExactModMap"}
+    local place=record("place:source-frame","Layer landmark",5);place.point.mapId="ExactModMap"
+    place.approach={x=4,y=0,z=0,mapId="ExactModMap"}
+    local way=road("layer",{{x=0,y=0,z=0,mapId="Muldraugh, KY"},{x=10,y=0,z=0,mapId="Muldraugh, KY"}})
+    local h=harness({m},{{records={place},roads={way}}})
+    local accepted=h:run(nil,{activeMaps={"Muldraugh, KY","ExactModMap"},mapId="current-world"})
+    local value=accepted.partitions[1].records[1]
+    equal(value.point.x,5);equal(value.point.y,0);equal(value.point.z,0);equal(value.point.mapId,"current-world")
+    equal(value.approach.mapId,"current-world")
+    for _,claim in ipairs(value.claims) do
+        equal(claim.evidence,"annotation");equal(claim.conditions.sourceMapId,"ExactModMap")
+        equal(claim.conditions.sourceLayerId,"ExactModMap");equal(claim.conditions.layerApplicability,"unverified")
+        equal(claim.conditions.sourceApproach.sourceLayerId,"ExactModMap")
+    end
+    local r=accepted.roads[1]
+    equal(r.points[1].mapId,"current-world");equal(r.provenance.sourceMapId,"Muldraugh, KY")
+    equal(r.provenance.sourceLayerId,"Muldraugh, KY");equal(r.provenance.layerApplicability,"unverified")
+    local graph=finish(Routing.graphJob(accepted.roads,{}))
+    local plan=assert(Routing.newPlan({{id="end",target={x=10,y=0,z=0,mapId="current-world"}}},
+        {mode="fixed",point={x=0,y=0,z=0,mapId="current-world"}},
+        {objective="shortest",maxSnapDistance=1,arrivalRadiusTiles=0.1,alternativeCount=0},{id="frame-contract"}))
+    local route=finish(Routing.calculateJob(graph,plan,{}))
+    equal(route.feasible,true);equal(route.distanceTiles,10)
+    local refreshed=h:run(accepted.cache,{reason="interval",nowMs=2000,activeMaps={"Muldraugh, KY","ExactModMap"},mapId="current-world"})
+    equal(refreshed.partitions[1].records[1].claims[1].conditions.sourceMapId,"ExactModMap")
+end)
+
+test("frame normalization cannot guess aliases, bypass layer bounds, or join different declared layers",function()
+    for _,id in ipairs({"Muldraugh","muldraugh, ky","Exactmodmap","ExactMod","InactiveMap"}) do
+        local m=manifest("bad-frame");m.coordinateSpec.mapId=id;m.compatibility.maps={"Muldraugh, KY"}
+        local h=harness({m},{{roads={road("bad",{{x=0,y=0,z=0},{x=10,y=0,z=0}})}}})
+        local value=h:run(nil,{activeMaps={"Muldraugh, KY","ExactModMap"}})
+        equal(#value.roads,0);equal(value.ledger[1].status,"error")
+    end
+    local m=manifest("bound-frame");m.coordinateSpec.mapId="ExactModMap"
+    local h=harness({m},{{roads={road("outside",{{x=0,y=0,z=0},{x=10,y=0,z=0}})}}})
+    local bounded=h:run(nil,{activeMaps={"FixtureMap","ExactModMap"},mapBounds={ExactModMap={minX=0,minY=-1,maxX=5,maxY=1}}})
+    equal(#bounded.roads,0);equal(bounded.ledger[1].status,"error")
+    local mixed=harness({m},{{roads={road("mixed",{{x=0,y=0,z=0,mapId="FixtureMap"},{x=10,y=0,z=0,mapId="ExactModMap"}})}}})
+    local rejected=mixed:run(nil,{activeMaps={"FixtureMap","ExactModMap"}})
+    equal(#rejected.roads,0);equal(rejected.ledger[1].status,"error")
+    local pixels=manifest("pixels");pixels.coordinateSpec.frame="pixels"
+    local invalid=harness({pixels},{{roads={road("pixels")}}}):run()
+    equal(#invalid.roads,0);equal(invalid.ledger[1].status,"quarantined")
+    local unverified=manifest("unverified-alias");unverified.compatibility.verified=false
+    local alias=harness({unverified},{{roads={road("alias")}}}):run()
+    equal(#alias.roads,0);equal(alias.ledger[1].status,"error")
 end)
 
 test("domain toggles filter fields and roads while preserving the retained generation",function()
@@ -314,7 +365,7 @@ end)
 test("manifest metadata cannot poison catalog IDs or override explicit player activation",function()
     local m=manifest("alpha"); m.enabled=false; m.sourceClass="local"; m.localGame=true; m.fieldPrecedence={definition=99999}
     local h=harness({m},{{records={record()}}}); local first=h:run()
-    local catalog=finish(Catalog.buildJob(first.partitions)); assert(catalog.entitiesById["item:Fixture.Hammer"])
+    local catalog=finish(Catalog.buildJob(first.partitions)); assert(Catalog.resolve(catalog,"item:Fixture.Hammer"))
     equal(first.partitions[1].manifest.sourceClass,"external_snapshot"); equal(first.partitions[1].manifest.fieldPrecedence.definition,500)
     for _,patch in ipairs({{lineageId=string.rep("x",257)},{effectiveDate={}},{name={}}}) do
         local changed=clone(m); for key,value in pairs(patch) do changed[key]=value end; h.manifests={changed}
@@ -343,13 +394,87 @@ test("cross-source relations survive while unselected owned endpoints remain fil
     local native={sourceId="local_game",manifest={sourceClass="local",lineageId="native"},records={record("item:Base.Hammer","Native hammer")}}
     native.records[1].claims={{evidence="definition",applicability="matched"}}
     local catalog=finish(Catalog.buildJob({native,definitions.partitions[1]}))
-    equal(#catalog.relationsByFrom["item:Base.Hammer"],1); equal(catalog.coverage.unresolvedRelations,1)
+    local outgoing=0
+    for _ in Catalog.relations(catalog,"item:Base.Hammer") do outgoing=outgoing+1 end
+    equal(outgoing,1); equal(catalog.coverage.unresolvedRelations,1)
     h.config.alpha.domains={"locations"}
     local locations=h:run(definitions.cache,{nowMs=2000})
     equal(#locations.partitions[1].records,1); equal(#locations.partitions[1].relations,0)
     equal(locations.partitions[1].records[1].properties.selector,"room_type")
     equal(locations.partitions[1].records[1].properties.targetKind,"room")
     equal(locations.partitions[1].records[1].properties.roomType,"kitchen")
+end)
+
+test("regional source policy keeps declared regions and removes unknown records and roads",function()
+    local north=record("place:north","North label",5);north.properties.region="north"
+    local south=record("place:south","South label",10);south.properties.regionId="south"
+    local unknown=record("place:unknown","Unknown label",15)
+    local northRoad=road("north");northRoad.properties.regionId="north"
+    local southRoad=road("south");southRoad.properties.regionId="south"
+    local h=harness({manifest("regional")},{{records={north,south,unknown},roads={northRoad,southRoad},relations={
+        {id="r:within",from="place:north",to="place:north",kind="near",domain="locations"},
+        {id="r:cross",from="place:north",to="place:south",kind="near",domain="locations"},
+        {id="r:unknown",from="place:north",to="native:unknown",kind="near",domain="locations"}}}})
+    local all=h:run();equal(#all.partitions[1].records,3)
+    h.config.regional.regions={"north"}
+    local restricted=h:run(all.cache,{reason="interval",nowMs=2000})
+    equal(#restricted.partitions[1].records,1);equal(restricted.partitions[1].records[1].id,"place:north")
+    equal(#restricted.roads,1);equal(restricted.roads[1].properties.regionId,"north")
+    equal(#restricted.partitions[1].relations,1)
+    equal(#restricted.cache.regional.records,3,"Filtering cannot remove retained provider content")
+    equal(table.concat(restricted.ledger[1].knownRegions,","),"north,south")
+    equal(restricted.ledger[1].effectiveAllowedRegions[1],"north")
+    h.config.regional.regions={}
+    local none=h:run(restricted.cache,{reason="interval",nowMs=3000})
+    equal(#none.partitions[1].records,0);equal(#none.roads,0)
+    h.config.regional.regions=nil
+    equal(#h:run(none.cache,{reason="interval",nowMs=4000}).partitions[1].records,3)
+end)
+
+test("per-field label preference does not promote evidence or native properties",function()
+    local m=manifest("labels");local r=record(nil,"Preferred label")
+    local h=harness({m},{{records={r}}})
+    h.config.labels.fieldPrecedence={labels="preferred",definition="preferred",placement="preferred"}
+    local active=h:run()
+    local native={sourceId="local_game",manifest={sourceClass="local",lineageId="game"},records={record(nil,"Native label",20)}}
+    native.records[1].properties.weight=1
+    local catalog=finish(Catalog.buildJob({native,active.partitions[1]}))
+    local value=Catalog.resolve(catalog,r.id)
+    equal(value.name,"Preferred label");equal(value.properties.weight,1);equal(value.point.x,20)
+    for _,claim in ipairs(value.claims) do if claim.sourceId=="labels" then equal(claim.evidence,"annotation") end end
+    equal(active.ledger[1].fieldPolicyOrigins.labels,"field")
+    equal(active.ledger[1].effectiveFieldPrecedence.labels,"preferred")
+end)
+
+test("regional builtin views retain packed relations with a restricted endpoint filter",function()
+    local Data=require "KnoxAtlas/CatalogData"
+    local a,b=record("place:a","A"),record("place:b","B")
+    a.properties.regionId="north";b.properties.regionId="south"
+    local builder=Data.builder()
+    builder.add({id="r:cross",from="place:a",to="place:b",kind="near",domain="locations"})
+    local builtin={signature="packed-fixture",records={a,b},roads={},domains={"definitions","labels","locations","classifications"},
+        relationData=builder.store,coverage={state="fixture"}}
+    local m=manifest("packed")
+    local h=harness({m},{{}});h.config.packed.regions={"north"}
+    local refreshed=h:run(nil,{builtinSnapshot=function() return builtin end})
+    local active=refreshed.partitions[1]
+    equal(#active.records,1);equal(active.records[1].id,"place:a")
+    equal(active.recordSignature,nil,"Restricted view cannot reuse an unrestricted record cache")
+    equal(active.relationData,builtin.relationData);equal(active.relationFilter.selected["place:a"],true)
+    equal(active.relationFilter.selected["place:b"],nil);equal(active.relationFilter.regionsRestricted,true)
+end)
+
+test("region aliases agree exactly and region selectors retain at most 512 identifiers",function()
+    local SourcePolicy=require "KnoxAtlas/SourcePolicy"
+    equal(SourcePolicy.region({properties={region="north"}}),"north")
+    equal(SourcePolicy.region({regionId="north",properties={region="north",regionId="north"}}),"north")
+    equal(SourcePolicy.allowsRegion({"north"},{regionId="north",properties={region="south"}}),false)
+    equal(SourcePolicy.allowsRegion({"north"},{properties={region={"north"}}}),false)
+    local records={}
+    for i=1,513 do records[i]={properties={region="region:"..i}} end
+    local known,coverage=SourcePolicy.knownRegions({records=records})
+    equal(#known,512);equal(coverage.partial,true);assert(coverage.reason)
+    equal(SourcePolicy.allowsRegion({"region:513"},records[513]),true,"Selector discovery truncation cannot change explicit policy evaluation")
 end)
 
 print("Snapshot policies and data contracts. "..passed.." passed, "..failed.." failed")

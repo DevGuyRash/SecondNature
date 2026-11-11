@@ -12,6 +12,7 @@ https://creativecommons.org/licenses/by-nc-sa/3.0/ . See licenses/CC-BY-NC-SA-3.
 https://pzwiki.net/wiki/PZwiki:Copyrights . No developer art, images, or lore included.
 The license supplies no warranties. Preserve the attribution, license, and change notices.
 
-Two publishers share some game and PZwiki lineage. No third provider is approved.
-No coordinates, floors, current world observations, or verified build compatibility.
+Toolkit and PZwiki share some game and PZwiki lineage.
+These two files have no coordinates, floors, current world observations, or verified build compatibility.
+Other providers keep their own notices and provenance beside this file.
 Original KnoxAtlas code remains the user's copyright. No software license is selected here.

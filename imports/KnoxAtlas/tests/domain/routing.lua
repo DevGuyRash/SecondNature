@@ -409,7 +409,9 @@ test('T10 negative or missing objective costs cannot produce an exact route', fu
     conflict(calculate(g, plan({p(20, 0)}, p(0, 0), {objective = 'time'}), {edgeCosts = {main = {secondsPerTile = -1}}}), 'negative_cost')
     local missing = road('missing', {p(0, 0), p(20, 0)}); missing.properties.fuelPerTile = nil
     conflict(calculate(graph({missing}), plan({p(20, 0)}, p(0, 0), {objective = 'fuel'})), 'objective_unavailable')
-    local task = Routing.calculateJob(g, plan({p(20, 0)}, p(0, 0), {turnPenaltyCost = -1, uTurnPenaltyCost = -1}), {
+    local invalid, reason = Routing.newPlan({p(20, 0)}, {mode='fixed',point=p(0,0)}, {turnPenaltyCost=-1,uTurnPenaltyCost=-1})
+    check(not invalid and type(reason)=='string', 'negative saved transition penalties must reject before activation')
+    local task = Routing.calculateJob(g, plan({p(20, 0)}, p(0, 0)), {
         turnRestrictions = {[originalEdge(g, 'main', 0, 0, 10, 0)] = {[originalEdge(g, 'main', 10, 0, 20, 0)] = {cost = -1}}}})
     local ended
     for _ = 1, 10000 do local state = task.step(7); if state.done then ended = state; break end end
@@ -449,6 +451,153 @@ test('T22 a reconnect can omit completed and explicitly skipped targets without 
     result=feasible(calculate(g,value,{position=p(60,0),execution=execution},{kind='remaining'}))
     close(result.distanceTiles,0)
     check(#result.geometry==0,'A finished trip must not route back to completed destinations')
+end)
+
+test('NAV-15 stable road updates retain one intent and fail closed on invalid edits',function()
+    local g=graph({road('main',{p(0,0),p(100,0)})})
+    local value=choice(plan({p(100,0)},p(0,0)),'section',p(10,0),p(20,0),'forward')
+    local updated,why=Routing.edit(value,{type='updateRoad',roadId='section',changes={mode='prefer',direction='either',anchor={entry=p(15,0),exit=p(25,0)}}})
+    check(updated,why); check(#updated.roads==1 and updated.roads[1].id=='section','An edit must keep the same intent identity')
+    check(updated.roads[1].mode=='prefer' and value.roads[1].mode=='must','The original plan is immutable')
+    feasible(calculate(g,updated))
+    check(not Routing.edit(value,{type='updateRoad',roadId='section',changes={direction='sideways'}}),'Invalid direction must reject')
+    check(not Routing.edit(value,{type='updateRoad',roadId='section',changes={anchor={entry=p(5,0),exit={x='bad',y=0}}}}),'Invalid interval must reject')
+    check(not Routing.edit(value,{type='updateRoad',roadId='missing',changes={mode='avoid'}}),'Unknown identity must reject')
+    check(not Routing.edit(value,{type='updateRoad',roadId='section',changes={anchor={entry=p(5,0),exit=p(5,0)}}}),'A zero-length interval must reject')
+    check(not Routing.edit(value,{type='updateRoad',roadId='section',changes={exception='approved'}}),'A malformed exception must reject')
+    check(not Routing.edit(value,{type='updateRoad',roadId='section',changes=false}),'Malformed changes must reject')
+    updated=assert(Routing.edit(value,{type='updateRoad',roadId='section',changes={mode='must'}}))
+    conflict(calculate(g,updated,{restrictions={closedRoads={'main'}}}),'required_road_conflict')
+    check(#updated.roads==1 and updated.roads[1].mode=='must','An infeasible route retains its pending road obligation')
+end)
+
+test('NAV-23 changed incoming state revalues retained suffix using the independent turn oracle',function()
+    local g=graph({road('direct',{p(-10,0),p(0,0)},{direction='forward'}),
+        road('detour',{p(-10,0),p(-10,-5),p(0,0)},{direction='forward'}),road('suffix',{p(0,0),p(10,0)},{direction='forward'})})
+    local value=plan({p(0,0),p(10,0)},p(-10,0),{objective='time'}); value.origin.mode='current'
+    local direct=originalEdge(g,'direct',-10,0,0,0); local suffix=originalEdge(g,'suffix',0,0,10,0)
+    local context={position=p(-10,0),turnRestrictions={[direct]={[suffix]={seconds=50}}}}
+    local before=feasible(calculate(g,value,context)); context.position=p(-1,0)
+    local after=feasible(calculate(g,value,context,nil,before))
+    local expected=oracle({arc('direct','O','J',1),arc('suffix','J','T',10)},'O',{{node='J'}},'time',{direct={suffix=50}},false,'suffix')+10
+    close(after.cost,expected); close(after.expectedSeconds,61); close(after.legs[2].expectedSeconds,60)
+    check(after.legs[2].reused and after.legs[2].boundaryRevalidated,'A changed join must revalue the retained next leg')
+    check(#after.changedLegIds==2,'A material downstream turn estimate is an actual changed dependency')
+    check(after.exactness=='best_within_retained_route','Retaining a downstream path narrows the exactness claim')
+end)
+
+test('NAV-23 metadata reuse retains road obligations and exactness but material costs require search',function()
+    local g=graph({road('main',{p(0,0),p(100,0)})})
+    local value=choice(plan({p(30,0),p(60,0),p(100,0)},p(0,0)),'required',p(40,0),p(50,0),'forward',2,1)
+    local before=feasible(calculate(g,value))
+    local edited=assert(Routing.edit(value,{type='updateStop',stopId=value.stops[1].id,changes={note='Supplies',durationSeconds=12}}))
+    local after=feasible(calculate(g,edited,{},nil,before))
+    check(after.search.states==0 and #after.changedLegIds==0,'Metadata cannot invalidate a compatible path')
+    check(after.exactness==before.exactness,'Unchanged paths keep their exactness contract')
+    check(#after.obligations==1 and after.legs[2].obligations[1].id=='required','Reuse cannot satisfy or drop a required road')
+    close(after.distanceTiles,100); close(after.expectedSeconds,100); close(after.includingDwellSeconds,112)
+    local changed=feasible(calculate(g,edited,{vehicle={mass=1000}},nil,after))
+    check(changed.search.states>0,'Changed vehicle dependency must not reuse the previous cost snapshot')
+    for _,leg in ipairs(changed.legs) do check(not leg.reused,'All legs depend on the changed vehicle profile') end
+    check(changed.exactness=='optimal_within_graph_for_fixed_stop_order','A full search restores full fixed-order exactness')
+end)
+
+test('NAV-23 reuse follows material vehicle inputs and current road obligation progress',function()
+    local g=graph({road('main',{p(0,0),p(100,0)})})
+    local value=choice(plan({p(100,0)},p(0,0)),'reverse-section',p(20,0),p(80,0),'reverse')
+    local before=feasible(calculate(g,value,{vehicle={mass=1000,speedKmHour=10,fuel=30}})); close(before.distanceTiles,220)
+    local edited=assert(Routing.edit(value,{type='updateStop',stopId=value.stops[1].id,changes={note='Directions'}}))
+    local unchanged=feasible(calculate(g,edited,{vehicle={mass=1000,speedKmHour=20,fuel=29}},nil,before))
+    check(unchanged.search.states==0,'Transient telemetry cannot invalidate a frozen unchanged path model')
+    local progressed=feasible(calculate(g,edited,{vehicle={mass=1000},execution={roadProgress={['reverse-section']={satisfied=true}}}},nil,unchanged))
+    close(progressed.distanceTiles,100); check(progressed.search.states>0,'Newly satisfied road obligations change path feasibility inputs')
+    check(#progressed.obligations==1 and progressed.obligations[1].id=='reverse-section','Execution progress never removes the saved road intent')
+end)
+
+test('NAV-23 a removed stop projection cannot invalidate an unrelated retained path',function()
+    local g=graph({road('main',{p(0,0),p(100,0)})})
+    local value=plan({p(20,0),p(80,0),p(10,0),p(100,0)},p(0,0))
+    local before=feasible(calculate(g,value))
+    local edited=assert(Routing.edit(value,{type='updateStop',stopId=value.stops[2].id,changes={target=p(75,0)}}))
+    local after=feasible(calculate(g,edited,{},nil,before))
+    close(after.distanceTiles,230); check(after.legs[1].reused and after.legs[4].reused,'Unchanged endpoints retain their geometry across removed query splits')
+    check(#after.changedLegIds==2,'Only the moved endpoint adjacent paths change')
+end)
+
+test('NAV-20 imported route arrays and metadata reject malformed shapes without losing legacy empty arrays',function()
+    local value=plan({},p(0,0)); check(Routing.validatePlan(value),'Legacy empty tables are valid arrays')
+    value.stops={hidden={id='unread-stop'}}; check(not Routing.validatePlan(value),'Object-shaped stops must reject')
+    value.stops={}; value.roads={hidden={id='unread-road'}}; check(not Routing.validatePlan(value),'Object-shaped road choices must reject')
+    value.roads={}; value.tags={hidden='unread-tag'}; check(not Routing.validatePlan(value),'Object-shaped tags must reject')
+    value.tags={}; value.name={}; check(not Routing.validatePlan(value),'Invalid route text must reject')
+    value.name='Valid'; value.stops={false}; check(not Routing.validatePlan(value),'Scalar stop entries must reject')
+    value.stops={}; value.roads={false}; check(not Routing.validatePlan(value),'Scalar road entries must reject')
+end)
+
+test('NAV-23 retained stationary stops preserve the last directed arrival for every retained scope',function()
+    local g=graph({road('east',{p(0,0),p(10,0),p(20,0)},{direction='forward'}),
+        road('north',{p(10,0),p(10,10)},{direction='forward'}),
+        road('detour-north',{p(20,0),p(20,10)},{direction='forward'}),
+        road('detour-west',{p(20,10),p(10,10)},{direction='forward'})})
+    local incoming=originalEdge(g,'east',0,0,10,0)
+    local outgoing=originalEdge(g,'north',10,0,10,10)
+    for _,stationary in ipairs({false,true}) do
+        local context={turnRestrictions={[incoming]={[outgoing]=false}},incomingEdge=stationary and incoming or nil}
+        local value=plan({p(10,0),p(10,0),p(20,0)},stationary and p(10,0) or p(0,0))
+        local before=feasible(calculate(g,value,context))
+        local edited=assert(Routing.edit(value,{type='updateStop',stopId=value.stops[3].id,changes={target=p(10,10)}}))
+        local expected=stationary and 30 or 40
+        close(feasible(calculate(g,edited,context,{kind='all'})).distanceTiles,expected)
+        for _,scope in ipairs({{kind='selectedLeg',stopId=value.stops[3].id},{kind='fromStop',stopId=value.stops[2].id},{}}) do
+            local after=feasible(calculate(g,edited,context,scope.kind and scope or nil,before))
+            close(after.distanceTiles,expected,'A stationary retained stop cannot erase a forbidden turn')
+            check(after.boundaries.startIncoming~=nil,'The retained boundary publishes its incoming edge')
+            check(roadNames(after.legs[3])=='east,detour-north,detour-west','The final leg must take the directed detour')
+        end
+    end
+end)
+
+test('NAV-23 retained suffix publishes the actual join point',function()
+    local g=graph({road('main',{p(0,0),p(10,0),p(20,0)})})
+    local value=plan({p(10,0),p(20,0)},p(0,0))
+    local before=feasible(calculate(g,value))
+    local after=feasible(calculate(g,value,{}, {kind='selectedLeg',stopId=value.stops[1].id},before))
+    check(after.boundaries.retainedOutgoing~=nil,'The selected leg retains a suffix edge')
+    close(after.boundaries.join.x,10); close(after.boundaries.join.y,0)
+end)
+
+test('stop priorities prefer earlier feasible visits before route distance without changing manual order',function()
+    local g=graph({road('main',{p(0,0),p(100,0)})})
+    local value=plan({{id='low',target=p(10,0),priority=0},{id='high',target=p(80,0),priority=100}},p(0,0),{objective='shortest'})
+    local manual=feasible(calculate(g,value))
+    close(manual.cost,80)
+    local optimized=finish(Routing.optimizeJob(g,value,{}))
+    feasible(optimized.calculation)
+    check(value.stops[1].targetId=='low','Optimization must leave the caller manual plan untouched')
+    check(optimized.plan.stops[1].targetId=='high','Higher priority should be visited first even when it increases distance')
+    close(optimized.calculation.cost,150)
+    close(optimized.priorityScore,100)
+    check(optimized.provenOptimal==false and optimized.constraintsPreserved==true)
+    local locked=assert(Routing.edit(value,{type='updateStop',stopId=value.stops[1].id,changes={locked=true}}))
+    local constrained=finish(Routing.optimizeJob(g,locked,{}))
+    check(constrained.plan.stops[1].targetId=='low','Priorities cannot move locked positions')
+    local dependent=assert(Routing.edit(value,{type='updateStop',stopId=value.stops[2].id,changes={dependsOn={value.stops[1].id}}}))
+    constrained=finish(Routing.optimizeJob(g,dependent,{}))
+    check(constrained.plan.stops[1].targetId=='low','Priorities cannot violate required dependencies')
+    local disconnected=graph({road('near',{p(0,0),p(20,0)}),road('far',{p(70,0),p(100,0)})})
+    check(finish(Routing.optimizeJob(disconnected,value,{})).feasible==false,'Priorities cannot create a missing path')
+    local excluded=plan({{target=p(80,0),priority=100}},p(0,0),{objective='shortest',avoidHighways='exclude'})
+    local highway=graph({road('highway',{p(0,0),p(100,0)},{highway=true})})
+    check(finish(Routing.optimizeJob(highway,excluded,{})).feasible==false,'Priorities cannot violate hard highway exclusion')
+    for _,priority in ipairs({-1,101,1.5,10^308,math.huge,0/0}) do
+        local edited=Routing.edit(value,{type='updateStop',stopId=value.stops[2].id,changes={priority=priority}})
+        check(edited==nil,'The public edit API must reject priorities outside integer0..100')
+        value.stops[2].priority=priority
+        check(not Routing.validatePlan(value),'Invalid persisted priorities cannot activate')
+        local invalid=finish(Routing.optimizeJob(g,value,{}))
+        check(invalid.feasible==false and invalid.conflicts[1].code=='invalid_plan','Optimization must refuse invalid priorities before scoring')
+        value.stops[2].priority=100
+    end
 end)
 
 print(string.format('Routing domain fixtures. %d passed, %d failed. Native driving and UI remain unverified.', cases - #failures, #failures))

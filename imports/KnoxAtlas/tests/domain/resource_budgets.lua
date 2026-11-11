@@ -271,12 +271,12 @@ end
 check("32 and 128 MiB metadata budgets change retained coverage without claiming heap usage", function()
     local records = {}
     local payload = string.rep("p", 200000)
-    for i = 1, 80 do records[i] = {id="item:budget-" .. i, kind="item", name="Needle " .. i, properties={description=payload}} end
+    for i = 1, 80 do records[i] = {id="item:budget-" .. i, kind="item", name="Needle " .. i, properties={description=payload..tostring(i)}} end
     local source = partition(records)
     local large = finish(Catalog.buildJob(source, nil, {metadataMiB=128}))
-    equal(#large.ids, 80); equal(large.coverage.partial, false)
+    equal(Catalog.count(large), 80); equal(large.coverage.partial, false)
     local small = finish(Catalog.buildJob(source, large, {metadataMiB=32}))
-    assert(#small.ids > 0 and #small.ids < 80)
+    assert(Catalog.count(small) > 0 and Catalog.count(small) < 80)
     equal(small.coverage.partial, true)
     assert(small.signature ~= large.signature, "budget changes must invalidate the catalog")
     for _, snapshot in ipairs({small, large}) do
@@ -284,10 +284,10 @@ check("32 and 128 MiB metadata budgets change retained coverage without claiming
         equal(snapshot.resources.model, "retained-metadata-v1")
         assert(snapshot.resources.excludes:find("JVM heap", 1, true))
         local result = finish(Query.searchJob(snapshot, assert(Query.parse("Needle")), nil, {fuzzy=false}))
-        equal(result.total, #snapshot.ids, "all retained matching definitions stay searchable")
+        equal(result.total, Catalog.count(snapshot), "all retained matching definitions stay searchable")
     end
     local raised = finish(Catalog.buildJob(source, small, {metadataMiB=128}))
-    equal(#raised.ids, 80); equal(raised.coverage.partial, false)
+    equal(Catalog.count(raised), 80); equal(raised.coverage.partial, false)
     equal(status(Catalog.buildJob(source, nil, {metadataMiB=false})).result, nil)
 end)
 
@@ -301,7 +301,8 @@ check("catalog limits belong to each job and capped text retains matcher candida
     local normal = Catalog.buildJob(source, nil, {metadataMiB=128})
     local a, b = finish(limited), finish(normal)
     equal(a.coverage.limits.textGrams, 4); equal(b.coverage.limits.textGrams, old)
-    equal(a.coverage.textFallbackCount, 2)
+    equal(a.coverage.textFallbackCount, 0)
+    equal(a.coverage.textFallbackBlocks, 1)
     for _, snapshot in ipairs({a,b}) do
         local result = finish(Query.searchJob(snapshot, assert(Query.parse("Hammer")), nil, {fuzzy=false}))
         equal(result.total, 2)
@@ -312,7 +313,7 @@ end)
 check("public pressure preserves private search and leaves room for the query index", function()
     local records = {}
     local payload = string.rep("p", 200000)
-    for i = 1, 80 do records[i] = {id="item:public-" .. i, kind="item", name=i == 1 and "Hammer" or "Unrelated", properties={description=payload}} end
+    for i = 1, 80 do records[i] = {id="item:public-" .. i, kind="item", name=i == 1 and "Hammer" or "Unrelated", properties={description=payload..tostring(i)}} end
     local sources = {{sourceId="aa-public", signature="public-pressure-v1", records=records},
         {sourceId="zz-private-waypoints", signature="private-waypoints-v1", manifest={sourceClass="private"},
             records={{id="waypoint:kept", kind="waypoint", name="QA4 Walker Home"}}},
@@ -320,7 +321,7 @@ check("public pressure preserves private search and leaves room for the query in
             records={{id="memory:kept", kind="memory_container", name="Counter memory", properties={contents={["Base.Hammer"]=1}}}}}}
     local snapshot = finish(Catalog.buildJob(sources, nil, {metadataMiB=32,textBytes=2048}))
     equal(snapshot.coverage.partial, true)
-    assert(#snapshot.ids < #records + 2)
+    assert(Catalog.count(snapshot) < #records + 2)
     assert(snapshot.resources.accountedBytes <= snapshot.resources.budgetBytes)
     assert(snapshot.resources.components.indexes > 0)
     equal(snapshot.coverage.textFallbackCount, 0)
@@ -331,14 +332,14 @@ check("public pressure preserves private search and leaves room for the query in
     equal(waypoint.total, 1); equal(waypoint.entityIds[1], "waypoint:kept")
     local memory = search('kind = memory_container AND TEXT("Hammer")')
     equal(memory.total, 1); equal(memory.entityIds[1], "memory:kept")
-    assert(memory.prefilter and memory.prefilter.candidates < #snapshot.ids)
+    assert(memory.prefilter and memory.prefilter.candidates < Catalog.count(snapshot))
     local previous = Catalog.limits.entities
     Catalog.limits.entities = 6
     local limited = Catalog.buildJob(sources, nil, {metadataMiB=32,textBytes=2048})
     Catalog.limits.entities = previous
     snapshot = finish(limited)
-    equal(#snapshot.ids, 2)
-    assert(snapshot.entitiesById["waypoint:kept"] and snapshot.entitiesById["memory:kept"])
+    equal(Catalog.count(snapshot), 2)
+    assert(Catalog.resolve(snapshot,"waypoint:kept") and Catalog.resolve(snapshot,"memory:kept"))
 end)
 
 print("PASS " .. passed .. " resource budget cases. File IO is simulated; live game controls are a separate check.")

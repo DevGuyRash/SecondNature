@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build(output):
+    subprocess.run([sys.executable, str(ROOT / "tools/check_native_lua.py")], check=True)
     preview = (ROOT / "preview.png").read_bytes()
     if len(preview) < 33 or preview[:8] != b"\x89PNG\r\n\x1a\n" or preview[12:16] != b"IHDR":
         raise ValueError("A valid Steam Workshop preview.png is required")
@@ -43,7 +44,7 @@ def build(output):
                 raise ValueError("luac5.1 is required to verify the release runtime syntax")
             subprocess.run([compiler, "-p", str(path)], check=True)
             lua_count += 1
-    included = files + [ROOT / "workshop.txt", ROOT / "README.md", ROOT / "PRD.md"]
+    included = files + [ROOT / "workshop.txt", ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "PRD.md"]
     included += sorted((ROOT / "docs").glob("*.md"))
     for optional in [ROOT / "preview.png", ROOT / "LICENSE", ROOT / "NOTICE.md", ROOT / ".audit/decisions.tsv"]:
         if optional.is_file():

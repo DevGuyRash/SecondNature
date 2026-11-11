@@ -1,8 +1,57 @@
 local Tables=require "KnoxAtlas/Tables"
 local JobBoundary=require "KnoxAtlas/JobBoundary"
 local Catalog=require "KnoxAtlas/Catalog"
+local RecordIds=require "KnoxAtlas/RecordIds"
+local Data=require "KnoxAtlas/CatalogData"
+local Text=require "KnoxAtlas/Text"
+local Scheduler=require "KnoxAtlas/Scheduler"
 local Regex = require "KnoxAtlas/Regex"
+local Membership=require "KnoxAtlas/QueryMembership"
+local Numbers=require "KnoxAtlas/Numbers"
+local Candidates=require "KnoxAtlas/LocationCandidates"
 local Query = {}
+
+function Query.contains(result,id)
+    if result.matchIds then return RecordIds.has(result.matchIds,id) end
+    if result._matchBuilder then return result._matchBuilder.has(id) end
+    if result.matchedSet then return not not result.matchedSet[id] end
+    for _,value in ipairs(result.entityIds or result.matchedIds or {}) do if value==id then return true end end
+    return false
+end
+
+function Query.ids(result)
+    return result.matchIds or RecordIds.array(result.entityIds or result.matchedIds or {})
+end
+
+function Query.context(result) return result._context or result end
+
+function Query.pageReader(context)
+    return function(page,requested,basicOnly,visibilityRequest)
+        local count=context.pageSize
+        local first=(math.max(1,page or 1)-1)*count
+        local ids={}
+        if requested then
+            if #requested>100 then return {key="query-page",priority=2,signature=context.catalogSignature,step=function() return {done=true,error="Prepare at most 100 result details per batch"} end} end
+            for index,id in ipairs(requested) do ids[index]=id end
+        else
+            for index=first+1,math.min(context.matchIds.count,first+count) do ids[#ids+1]=RecordIds.at(context.matchIds,index) end
+        end
+        local options={}
+        for key,value in pairs(context.options) do options[key]=value end
+        options.deferDetails=false;options.basicRows=basicOnly==true;options.selectionIds=ids;options.snapshotVisibility=context.visibility
+        if visibilityRequest then options.includeEntity=visibilityRequest.includeEntity;options.preparationWindow=visibilityRequest.window end
+        options.maxResults=math.max(1,#ids)
+        local child=Query.searchJob(context._catalog,context.queryAst,context.scope,options)
+        return {key="query-page",priority=2,signature=context.catalogSignature..":page:"..tostring(page or "ids"),step=function(maxOps,budget)
+            local state=child.step(maxOps,budget)
+            if state.done and state.result then
+                state.result.page=page or 1;state.result.pageSize=count
+                state.result.pageCount=math.max(1,math.ceil(context.matchIds.count/count))
+            end
+            return state
+        end,cancel=child.cancel}
+    end
+end
 
 Query.grammar = {
     operators = "NOT, AND, OR in decreasing precedence; parentheses; = != < <= > >=; IN, NOT IN, MATCHES; IS UNKNOWN, IS KNOWN",
@@ -30,8 +79,50 @@ local unitTable = {
 local defaultUnits = {["observed.age"]="game_hours", ["memory.age"]="game_hours", ["route.detour"]="tiles", distance="tiles"}
 local facetFields = {"kind", "category", "source", "map", "mod", "region", "floor", "evidence", "applicability", "memory.state"}
 
+local function nextToken(text, pattern, at)
+    local first, last = text:find(pattern, at)
+    if first then return text:sub(first, last), last + 1 end
+end
+
+local function tokens(text, pattern)
+    local at = 1
+    return function()
+        if at > #text then return nil end
+        local ok, value, after = coroutine.resume(coroutine.create(nextToken), text, pattern, at)
+        if not ok then error(value, 0) end
+        at = after or #text + 1
+        return value
+    end
+end
+
 local function fold(value)
-    return (value:gsub("[A-Z]", function(char) return string.char(char:byte() + 32) end))
+    local lowered=value:lower()
+    if lowered==value then return value end
+    local ascii=#lowered==#value
+    if ascii then
+        for first=1,#value,64 do
+            local last=math.min(first+63,#value)
+            local bytes,lowerBytes={value:byte(first,last)},{lowered:byte(first,last)}
+            for index,byte in ipairs(bytes) do
+                if byte>127 or byte>=65 and byte<=90 and lowerBytes[index]~=byte+32 then ascii=false;break end
+            end
+            if not ascii then break end
+        end
+    end
+    if ascii then return lowered end
+    local parts,first=nil,1
+    for index=1,#value do
+        local byte=value:byte(index)
+        if byte>=65 and byte<=90 then
+            parts=parts or {}
+            parts[#parts+1]=value:sub(first,index-1)
+            parts[#parts+1]=string.char(byte+32)
+            first=index+1
+        end
+    end
+    if not parts then return value end
+    parts[#parts+1]=value:sub(first)
+    return table.concat(parts)
 end
 
 local function quote(value)
@@ -307,10 +398,13 @@ end
 
 function Query.format(ast)
     if not validate(ast) then return nil, "Invalid query AST" end
+    local failure
     local function literal(value)
         if value.type == "string" then return quote(value.value) end
         if value.type == "boolean" then return value.value and "true" or "false" end
-        return string.format("%.17g",value.value) .. (value.unit and " " .. value.unit or "")
+        local text, err = Numbers.text(value.value)
+        if not text then failure = err; return "" end
+        return text .. (value.unit and " " .. value.unit or "")
     end
     local render
     render = function(node)
@@ -345,15 +439,22 @@ function Query.format(ast)
         end
         return prefix .. node.op .. " " .. literal(node.value)
     end
-    return render(ast)
+    local text = render(ast)
+    if failure then return nil, failure end
+    return text
 end
 
 local function atPath(value,path)
     if type(value)~="table" then return nil end
     if value[path]~=nil then return value[path] end
-    for part in path:gmatch("[^.]+") do
-        if type(value)~="table" then return nil end
-        value=value[part]
+    local first=1
+    while first<=#path do
+        local last=path:find(".",first,true) or #path+1
+        if last>first then
+            if type(value)~="table" then return nil end
+            value=value[path:sub(first,last-1)]
+        end
+        first=last+1
     end
     return value
 end
@@ -404,8 +505,10 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
     if suppliedLimits~=nil and type(suppliedLimits)~="table" then boundaryError="Invalid search limits"; suppliedLimits=nil end
     scope=scope or {}
     suppliedLimits=suppliedLimits or {}
-    if type(catalog)~="table" or type(catalog.ids)~="table" or type(catalog.entitiesById)~="table" then
-        boundaryError="Expected a catalog snapshot"; catalog={ids={},entitiesById={},signature="invalid"}
+    if suppliedLimits.deferDetails~=nil and type(suppliedLimits.deferDetails)~="boolean" then boundaryError="Deferred details must be a boolean" end
+    if suppliedLimits.basicRows~=nil and type(suppliedLimits.basicRows)~="boolean" then boundaryError="Basic result rows must be a boolean" end
+    if type(catalog)~="table" or type(catalog.idSource)~="table" or type(catalog.entitiesById)~="table" then
+        boundaryError="Expected a catalog snapshot"; catalog={idSource=RecordIds.array({}),entitiesById={},signature="invalid"}
     end
     local limits={maxCandidates=200000,maxResults=20000,maxMatches=100000,maxOps=10000000,maxFieldBytes=16384,maxMembers=20000,
         maxJoinDepth=16,maxJoinVisits=4096,maxRelations=250000,maxMemberships=100000,maxLocations=256,maxLocationVisits=16384,
@@ -441,16 +544,35 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         .. "|" .. tostring(suppliedLimits.signature or "")
     local job={key="query",priority=30,signature=signature}
     local canceled,done,failure,operations=false,false,boundaryError,0
+    local phase,finalizationOperations="evaluating",0
     local currentIndex=limits.startIndex
+    local deferred=suppliedLimits.deferDetails==true
+    local includeEntity=suppliedLimits.includeEntity
+    local filterVisibility=includeEntity~=nil
     local matchedIds={}
+    local matchedBuilder=deferred and RecordIds.builder(catalog.idSource)
     local result={rows={},entityIds=matchedIds,matchedIds=matchedIds,total=0,unknown=0,partial=false,facets={},reasons={},catalogSignature=catalog and catalog.signature,
         catalogRevision=catalog and catalog.revision,queryText=text,queryAst=ast,scope=scope,examined=0,countExact=false,selectionComplete=false,pending=true,unknownMembership=0,locationsComplete=true}
+    if suppliedLimits.basicRows then result.locationsComplete=nil;result.detailsPending=true end
     local reasonSet={}
     local function reason(message)
         result.partial=true
         if not reasonSet[message] then reasonSet[message]=true; result.reasons[#result.reasons+1]=message end
     end
-    local function spend() coroutine.yield() end
+    local detailPulse,stepLimit,stepRemaining
+    local pendingOperations=0
+    local function spend()
+        if detailPulse then detailPulse();return end
+        pendingOperations=pendingOperations+1
+        if pendingOperations>=8 or stepRemaining and pendingOperations>=stepRemaining
+            or phase=="evaluating" and operations+pendingOperations>=limits.maxOps then
+            local charged=pendingOperations;pendingOperations=0
+            coroutine.yield(charged)
+        elseif stepLimit and pendingOperations%4==0 and stepLimit.clock()>=stepLimit.deadline then
+            local charged=pendingOperations;pendingOperations=0
+            coroutine.yield(charged)
+        end
+    end
     local programs,childOrder,nodeText={},{},{}
     local requiredKinds={}
     local outputKind=scope.kind or "entity"
@@ -490,14 +612,59 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         end
         if outputKind~="entity" then requiredKinds[outputKind]=true end
     end
-    local groups,memberships,parents={},{},{}
+    local membership
+    local claimIdentities={}
+    local function locationClaim(claim)
+        local value=Catalog.locationClaim(claim,spend)
+        local key,owner=Catalog.locationClaimIdentity(claim)
+        if owner then claimIdentities[value]={key=key,owner=owner} end
+        return value
+    end
     result.outputKind=outputKind
-    local virtualEntities,searchIds={},catalog.ids
-    local function resolve(id) return virtualEntities[id] or catalog.entitiesById[id] end
-    local function visible(entity)
-        if not suppliedLimits.includeEntity then return true end
-        local ok,allowed=pcall(suppliedLimits.includeEntity,entity)
+    local virtualEntities,searchIds={},suppliedLimits.selectionIds and RecordIds.array(suppliedLimits.selectionIds) or catalog.idSource
+    local function searchSize() return searchIds.count or #searchIds end
+    local function searchId(index) return searchIds.kind and RecordIds.at(searchIds,index) or searchIds[index] end
+    local function extendSearch(id)
+        if searchIds.kind then searchIds=RecordIds.concat({searchIds,RecordIds.array({id})}) else searchIds[#searchIds+1]=id end
+    end
+    local function resolve(id) return virtualEntities[id] or Catalog.resolve(catalog,id,spend) end
+    local visibilitySeen=deferred and RecordIds.builder(catalog.idSource)
+    local visibilityAllowed=deferred and RecordIds.builder(catalog.idSource)
+    local visibilityFrozen=false
+    local requestVisibility={}
+    local visibilityTouches=0
+    local function visible(entity,unknown)
+        if suppliedLimits.snapshotVisibility then
+            local snapshot=suppliedLimits.snapshotVisibility
+            if RecordIds.has(snapshot.seen,entity.id) then return RecordIds.has(snapshot.allowed,entity.id) end
+            if suppliedLimits.preparationWindow and includeEntity then
+                visibilityTouches=visibilityTouches+1
+                if requestVisibility[entity.id]~=nil then return requestVisibility[entity.id] end
+                local ok,allowed=pcall(includeEntity,entity)
+                if not ok then JobBoundary.fail("Visibility predicate failed") end
+                requestVisibility[entity.id]=allowed==true
+                return allowed==true
+            end
+            if unknown then unknown("Visibility was not captured for this location in the matching snapshot") end
+            return false
+        end
+        if not filterVisibility then return true end
+        if deferred then
+            if visibilityFrozen then
+                if RecordIds.has(visibilitySeen,entity.id) then return RecordIds.has(visibilityAllowed,entity.id) end
+            elseif visibilitySeen.has(entity.id) then return visibilityAllowed.has(entity.id) end
+            if visibilityFrozen then
+                if unknown then unknown("Visibility was not captured for this location in the matching snapshot") end
+                return false
+            end
+        end
+        local ok,allowed=pcall(includeEntity,entity)
         if not ok then JobBoundary.fail("Visibility predicate failed") end
+        if deferred then
+            local ordinal=Catalog.indexOf(catalog,entity.id)
+            visibilitySeen.add(ordinal,entity.id)
+            if allowed==true then visibilityAllowed.add(ordinal,entity.id) end
+        end
         return allowed==true
     end
     local function claimsFor(entity,context)
@@ -507,22 +674,24 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
     local function groupingKind(entity)
         return entity.kind=="memory_container" and "container" or entity.kind
     end
-    local locationCache,locationVisits={},0
+    local locationState={cache={},count=0,visits=0,facts={},edges={},edgeCount=0,result=result,reason=reason}
     local locationParents={in_container=true,in_room=true,in_building=true,in_area=true,located_at=true,at=true,
         part_of=true,member_of=true,location=true,within=true}
-    local function pointsFor(entity,context)
-        local cached=not context and locationCache[entity.id]
+    local function pointsFor(entity,context,owner)
+        owner=owner or locationState
+        local cached=not context and owner.cache[entity.id]
         if cached then return cached.points,cached.candidates,cached.complete end
-        local points,seen,candidates,candidateByPoint={},{},{},{}
-        local complete=true
+        local points,seen={},{ }
+        local candidates={}
+        local complete,full=true,false
         local function gap(message)
-            complete=false; result.locationsComplete=false; reason(message)
+            complete=false;owner.result.locationsComplete=false;owner.reason(message)
         end
         local function add(point)
             if validPoint(point) then
                 local key=tostring(point.mapId) .. "|" .. tostring(point.z) .. "|" .. point.x .. "|" .. point.y
                 if not seen[key] then
-                    if #points>=limits.maxLocations then gap("Location candidates exceed the per-entity limit"); return nil end
+                    if #points>=limits.maxLocations then gap("Location candidates exceed the per-entity limit");full=true; return nil end
                     seen[key]=true; points[#points+1]=point
                 end
                 return key
@@ -546,81 +715,85 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         end
         if #points==0 and context then add(context.point) end
         if not context then
-            local queue={{id=entity.id,depth=0}}
-            local head,relations=1,0
+            local level={{id=entity.id,depth=0}}
+            local relations,visits=0,0
+            owner.facts=owner.facts or {};owner.edges=owner.edges or {};owner.edgeCount=owner.edgeCount or 0
+            owner.candidateFacts=owner.candidateFacts or {}
+            local candidateBuilder=Candidates.builder(owner.candidateFacts,limits.maxLocations,gap,spend,catalog)
             local function candidate(target,point,visit)
                 local key=add(point)
-                if not key then return end
-                local value=candidateByPoint[key]
-                if not value then
-                    value={point=point,locationId=target.id,possible=true,evidence={},relationIds={},placementEvidence=target.claims or {}}
-                    candidateByPoint[key]=value; candidates[#candidates+1]=value
-                end
-                local seenClaims,seenRelations={},{}
-                for i=1,#value.evidence do seenClaims[value.evidence[i].id or value.evidence[i]]=true end
-                for i=1,#value.relationIds do seenRelations[value.relationIds[i]]=true end
-                local path={}
-                while visit and visit.edge do path[#path+1]=visit.edge; visit=visit.parent end
-                for i=#path,1,-1 do
-                    spend()
-                    local edge=path[i]
-                    local claim=edge.claim
-                    if claim and not seenClaims[claim.id or claim] then
-                        if #value.evidence>=256 then gap("Location candidate evidence exceeds the per-location limit"); return end
-                        value.evidence[#value.evidence+1]=claim; seenClaims[claim.id or claim]=true
-                    end
-                    if edge.id and not seenRelations[edge.id] then
-                        if #value.relationIds>=256 then gap("Location candidate evidence exceeds the per-location limit"); return end
-                        value.relationIds[#value.relationIds+1]=edge.id; seenRelations[edge.id]=true
-                    end
-                end
+                if key and not candidateBuilder.add(target,point,visit,key.."\0"..target.id) then full=true end
             end
-            while head<=#queue do
-                spend()
-                local visit=queue[head]; head=head+1
-                if visit.depth>0 then locationVisits=locationVisits+1 end
-                local target=resolve(visit.id)
-                if not target then gap("A location candidate refers to an unavailable entity")
-                elseif visible(target) then
-                    local located=false
-                    if visit.depth>0 then
-                        local function mapped(point)
-                            if validPoint(point) then located=true; candidate(target,point,visit) end
-                        end
-                        mapped(target.point); mapped(target.properties and target.properties.point)
-                        for i=1,#(target.claims or {}) do
-                            spend()
-                            local claim=target.claims[i]
-                            if claim.applicability~="incompatible" then mapped(claim.point) end
-                        end
-                    end
-                    if not located then
-                        for _,edge in pairs(catalog.relationsByFrom and catalog.relationsByFrom[visit.id] or {}) do
-                            spend()
-                            relations=relations+1
-                            if relations>limits.maxRelations then gap("Location candidates exceed the relation limit"); break end
-                            if type(edge)=="table" and (edge.kind=="possible_source" or visit.depth>0 and locationParents[edge.kind])
+            while #level>0 and not full do
+                local following={}
+                for _,entry in ipairs(level) do
+                    while not full do
+                        local visit=entry
+                        if entry.read then
+                            local edge=entry.read()
+                            if not edge then break end
+                            spend();relations=relations+1
+                            if relations>limits.maxRelations then gap("Location candidates exceed the relation limit");full=true;break end
+                            if type(edge)=="table" and (edge.kind=="possible_source" or entry.parent.depth>0 and locationParents[edge.kind])
                                 and (not edge.claim or edge.claim.applicability~="incompatible") then
-                                local ancestor,cycle=visit,false
+                                local ancestor,cycle=entry.parent,false
                                 while ancestor do
                                     spend()
-                                    if ancestor.id==edge.to then cycle=true; break end
+                                    if ancestor.id==edge.to then cycle=true;break end
                                     ancestor=ancestor.parent
                                 end
-                                if not cycle then
-                                    if visit.depth>=limits.maxJoinDepth then gap("A location candidate exceeds the depth limit")
-                                    elseif #queue>=limits.maxJoinVisits then gap("Location candidates exceed the visit limit")
-                                    elseif locationVisits+#queue-head+1>=limits.maxLocationVisits then
-                                        gap("Search reached the total location visit limit; refine to inspect more candidates"); break
-                                    else queue[#queue+1]={id=edge.to,depth=visit.depth+1,parent=visit,edge=edge} end
+                                if not cycle and entry.parent.depth>=limits.maxJoinDepth then
+                                    gap("A location candidate exceeds the depth limit");visit=nil
+                                elseif not cycle then
+                                    local key=edge.claim and edge.claim.sourceId and edge.claim.id and edge.claim.sourceId.."\0"..edge.claim.id.."\0"..edge.id.."\0"..edge.from.."\0"..edge.to
+                                    if key then
+                                        local shared=owner.edges[key]
+                                        if shared then edge=shared
+                                        elseif owner.edgeCount<limits.maxJoinVisits then owner.edges[key]=edge;owner.edgeCount=owner.edgeCount+1 end
+                                    end
+                                    visit={id=edge.to,depth=entry.parent.depth+1,parent=entry.parent,edge=edge}
+                                else visit=nil end
+                            else visit=nil end
+                        end
+                        if visit then
+                            spend();visits=visits+1
+                            if visits>limits.maxJoinVisits then gap("Location candidates exceed the visit limit");full=true;break end
+                            local target=owner.facts[visit.id]
+                            if target==nil then
+                                if visit.depth>0 then
+                                    if owner.visits>=limits.maxLocationVisits then
+                                        gap("Search reached the total location visit limit; refine to inspect more candidates");full=true;break
+                                    end
+                                    owner.visits=owner.visits+1
                                 end
+                                target=resolve(visit.id);owner.facts[visit.id]=target or false
+                            end
+                            if not target then gap("A location candidate refers to an unavailable entity")
+                            elseif visible(target,gap) then
+                                local located=false
+                                if visit.depth>0 then
+                                    local function mapped(point)
+                                        if validPoint(point) then located=true;candidate(target,point,visit) end
+                                    end
+                                    mapped(target.point);mapped(target.properties and target.properties.point)
+                                    for i=1,#(target.claims or {}) do
+                                        spend()
+                                        local claim=target.claims[i]
+                                        if claim.applicability~="incompatible" then mapped(claim.point) end
+                                    end
+                                end
+                                if not located then following[#following+1]={parent=visit,read=Catalog.relations(catalog,visit.id,spend)} end
                             end
                         end
+                        if not entry.read then break end
                     end
+                    if full then break end
                 end
-                if relations>limits.maxRelations then break end
+                level=following
             end
-            locationCache[entity.id]={points=points,candidates=candidates,complete=complete}
+            candidates=candidateBuilder.finish()
+            if suppliedLimits.deferDetails and owner.count>=128 then owner.cache={};owner.count=0 end
+            owner.cache[entity.id]={points=points,candidates=candidates,complete=complete};owner.count=owner.count+1
         end
         return points,candidates,complete
     end
@@ -761,7 +934,7 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
     local function textPredicate(node,entity)
         if node.value=="" then return TRUE,"all" end
         local terms={}
-        if node.phrase then terms[1]=fold(node.value) else for term in fold(node.value):gmatch("%S+") do terms[#terms+1]=term end end
+        if node.phrase then terms[1]=fold(node.value) else for term in tokens(fold(node.value),"%S+") do terms[#terms+1]=term end end
         local values=textValues(entity)
         local uncertain,usedFuzzy=values.unknown or false,false
         for i=1,#terms do
@@ -775,7 +948,7 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
                         value=fold(value)
                         if value:find(terms[i],1,true) then found=true; break end
                         if suppliedLimits.fuzzy and not node.phrase then
-                            for token in value:gmatch("[^%s%p]+") do
+                            for token in tokens(value,"[^%s%p]+") do
                                 if fuzzyMatch(terms[i],token) then found=true; usedFuzzy=true; break end
                             end
                             if found then break end
@@ -801,18 +974,66 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         end
         return unknown and UNKNOWN or conjunction and TRUE or FALSE
     end
+    local seedCache={}
+    local function memberSeeds(node)
+        if not catalog.postings and not catalog.detailProjection then return nil end
+        if limits.maxFieldBytes<(catalog.identityMaxBytes or 768) then return nil end
+        if seedCache[node]~=nil then return seedCache[node] or nil end
+        local ids
+        if node.type=="predicate" and node.field=="id" then
+            if node.op=="=" and node.value.type=="string" then ids={node.value.value}
+            elseif node.op=="in" then
+                ids={}
+                for _,value in ipairs(node.values) do if value.type~="string" then ids=nil;break end;ids[#ids+1]=value.value end
+            end
+        elseif node.type=="and" then
+            for _,child in ipairs(node.children) do local values=memberSeeds(child);if values and (not ids or #values<#ids) then ids=values end end
+        elseif node.type=="or" then
+            ids={};local seen={}
+            for _,child in ipairs(node.children) do
+                local values=memberSeeds(child)
+                if not values then ids=nil;break end
+                for _,id in ipairs(values) do if not seen[id] then seen[id]=true;ids[#ids+1]=id end end
+            end
+        end
+        if ids and node.type=="predicate" then
+            local actual,seen={},{ }
+            for _,value in ipairs(ids) do
+                for _,id in ipairs(Catalog.matchingIds(catalog,value,spend)) do if not seen[id] then seen[id]=true;actual[#actual+1]=id end end
+                for id in pairs(virtualEntities) do if fold(id)==fold(value) and not seen[id] then seen[id]=true;actual[#actual+1]=id end end
+            end
+            ids=actual
+        end
+        seedCache[node]=ids or false
+        return ids
+    end
     local scopeMatch
     local function evaluateGroup(node,group,trace)
-        local kind=node.within
-        local members=groups[kind] and groups[kind][group.id]
-        if not members then return UNKNOWN end
         local all=node.mode=="all"
         local unknown=false
+        local members
         for i=1,#node.children do
             local childMatched,childUnknown=false,false
-            for j=1,#members do
+            local seeds=memberSeeds(node.children[i])
+            local candidates={}
+            local coverage=catalog.coverage or {}
+            local incomplete=coverage.partial or coverage.complete==false or coverage.locationComplete==false or coverage.relationsComplete==false
+            if seeds and group.kind~="area" and group.kind~="route" then
+                for _,id in ipairs(seeds) do
+                    local entity=resolve(id)
+                    if entity then
+                        local member,partial=membership.match(entity,group)
+                        if member then candidates[#candidates+1]=member end
+                        incomplete=incomplete or partial
+                    end
+                    spend()
+                end
+            else
+                members=members or membership.members(group)
+                candidates=members;incomplete=members.partial
+            end
+            for _,member in ipairs(candidates) do
                 spend()
-                local member=members[j]
                 local entity=resolve(member.id)
                 local childTrace={}
                 local context={groupId=group.id,claims=member.claims,pathClaims=member.pathClaims,point=entityPoint(group,group.claims or {})}
@@ -821,13 +1042,13 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
                 if scoped==UNKNOWN and state~=FALSE then state=UNKNOWN end
                 if state==TRUE then
                     childMatched=true
-                    for k=1,#childTrace do trace[#trace+1]=childTrace[k] end
+                    for _,value in ipairs(childTrace) do trace[#trace+1]=value end
                     break
                 elseif state==UNKNOWN then childUnknown=true end
             end
             if childMatched and not all then return TRUE end
             if not childMatched then
-                if childUnknown or members.partial then unknown=true elseif all then return FALSE end
+                if childUnknown or incomplete then unknown=true elseif all then return FALSE end
             end
         end
         if unknown then return UNKNOWN end
@@ -850,8 +1071,8 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
             return FALSE
         elseif node.type=="group" and (node.within or "entity")~="entity" then
             if entity.kind==node.within then return evaluateGroup(node,entity,trace) end
-            local candidates=memberships[entity.id] and memberships[entity.id][node.within]
-            local uncertain=false
+            local candidates,incomplete=membership.ancestors(entity,node.within)
+            local uncertain=incomplete==true
             if not candidates then return UNKNOWN end
             for id in pairs(candidates) do
                 local group=resolve(id)
@@ -865,151 +1086,20 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         end
         return combine(node,entity,context,trace)
     end
-    local function addParent(child,parent,claim)
-        if type(child)~="string" or type(parent)~="string" or child==parent then return end
-        local list=parents[child]
-        if not list then list={}; parents[child]=list end
-        list[#list+1]={id=parent,claim=claim}
-    end
-    local forward={in_container=true,in_room=true,in_building=true,in_area=true,in_route=true,located_at=true,at=true,
-        part_of=true,member_of=true,possible_source=true,spawns_in=true,distribution=true,source=true,location=true,
-        observed_in=true,stored_in=true,spawn=true,within=true}
-    local reverse={contains=true,has_room=true,has_container=true,has_member=true}
     local function buildGroups()
         if not Tables.any(requiredKinds) then return end
-        local relationCount,membershipCount,joinsIncomplete=0,0,false
-        local function mergeClaims(target,extra,members)
-            local seen={}
-            for i=1,#target do spend(); seen[target[i].id or target[i]]=true end
-            for i=1,#extra do
-                spend()
-                local key=extra[i].id or extra[i]
-                if not seen[key] then
-                    if #target>=256 then members.partial=true; joinsIncomplete=true; reason("Location evidence exceeds the per-member limit"); break end
-                    target[#target+1]=extra[i]; seen[key]=true
-                end
-            end
-        end
+        membership=Membership.new(Catalog.project(catalog),resolve,spend,limits,reason,visible,scope,virtualEntities,locationClaim)
         local function virtual(kind,data,point)
-            local id=data.id or kind .. ":current"
-            if not catalog.entitiesById[id] then
+            local id=data.id or kind..":current"
+            if not Catalog.has(catalog,id) then
                 virtualEntities[id]={id=id,kind=kind,name=data.name or (kind=="route" and "Current route" or "Nearby area"),aliases={},
-                    properties={point=point},claims={{id=id .. ":scope",sourceId="private_" .. kind,lineageId=id,evidence="annotation",applicability="matched",certainty="user-defined",point=point}}}
-                if searchIds==catalog.ids then local copy={}; for i=1,#catalog.ids do spend(); copy[i]=catalog.ids[i] end; searchIds=copy end
-                searchIds[#searchIds+1]=id
+                    properties={point=point},claims={{id=id..":scope",sourceId="private_"..kind,lineageId=id,evidence="annotation",applicability="matched",certainty="user-defined",point=point}}}
+                extendSearch(id)
             end
-            return id
         end
         local routePoints=scope.route and (scope.route.points or scope.route.geometry)
-        local routeId,areaId
-        if requiredKinds.route and routePoints and #routePoints>=2 then routeId=virtual("route",scope.route,routePoints[1]) end
-        if requiredKinds.area and scope.area then areaId=virtual("area",scope.area,scope.area.center) end
-        for i=1,#searchIds do
-            spend()
-            local entity=resolve(searchIds[i])
-            if entity then
-                local p=entity.properties or {}
-                for kind in pairs(requiredKinds) do
-                    if groupingKind(entity)==kind then
-                        groups[kind]=groups[kind] or {}
-                        groups[kind][entity.id]={}
-                    end
-                end
-                for _,kind in ipairs({"container","room","building","area","route"}) do addParent(entity.id,p[kind .. "Id"]) end
-                for j=1,#(entity.claims or {}) do
-                    spend()
-                    local claim=entity.claims[j]
-                    if claim.applicability~="incompatible" then addParent(entity.id,claim.locationId,claim) end
-                end
-                local point=entityPoint(entity,entity.claims or {})
-                if point and visible(entity) then
-                    if routeId then
-                        for j=2,#routePoints do
-                            spend()
-                            if pointMatches(point,routePoints[j-1]) and pointMatches(point,routePoints[j])
-                                and segmentDistanceSquared(point,routePoints[j-1],routePoints[j])<=(scope.route.width or 30)^2 then
-                                addParent(entity.id,routeId); break
-                            end
-                        end
-                    end
-                    if areaId and pointMatches(point,scope.area.center)
-                        and segmentDistanceSquared(point,scope.area.center,scope.area.center)<=scope.area.radius^2 then addParent(entity.id,areaId) end
-                end
-                for _,relation in pairs(catalog.relationsByFrom and catalog.relationsByFrom[entity.id] or {}) do
-                    spend()
-                    relationCount=relationCount+1
-                    if relationCount>limits.maxRelations then reason("Location joins exceed the relation limit"); joinsIncomplete=true; break end
-                    if type(relation)=="table" then
-                        if not relation.claim or relation.claim.applicability~="incompatible" then
-                            if forward[relation.kind] then addParent(relation.from or entity.id,relation.to,relation.claim)
-                            elseif reverse[relation.kind] then addParent(relation.to,relation.from or entity.id,relation.claim)
-                            else
-                                local target=resolve(relation.to)
-                                if target and requiredKinds[groupingKind(target)] then
-                                    joinsIncomplete=true; reason("An unsupported location relation cannot establish group membership")
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        for i=1,#searchIds do
-            local id=searchIds[i]
-            local entity=resolve(id)
-            if entity and visible(entity) then
-                local queue={{id=id,depth=0,claims={},pathClaims={}}}
-                local head,seen=1,{}
-                memberships[id]={}
-                while head<=#queue do
-                    spend()
-                    if head>limits.maxJoinVisits then reason("A location join exceeds the visit limit"); result.unknownMembership=result.unknownMembership+1; joinsIncomplete=true; break end
-                    local visit=queue[head]; head=head+1
-                    local target=resolve(visit.id)
-                    local key=visit.id .. "|" .. (visit.claims[1] and (visit.claims[1].id or tostring(visit.claims[1])) or "")
-                    if not seen[key] then
-                        seen[key]=true
-                        local targetKind=target and groupingKind(target)
-                        if target and requiredKinds[targetKind] then
-                            local members=groups[targetKind][target.id]
-                            memberships[id][targetKind]=memberships[id][targetKind] or {}
-                            local existing=memberships[id][targetKind][target.id]
-                            if existing then
-                                mergeClaims(existing.claims,visit.claims,members)
-                                mergeClaims(existing.pathClaims,visit.pathClaims,members)
-                            elseif #members<limits.maxMembers and membershipCount<limits.maxMemberships then
-                                local member={id=id,claims=visit.claims,pathClaims=visit.pathClaims}
-                                if id==target.id then member.claims=entity.claims or {} end
-                                members[#members+1]=member
-                                membershipCount=membershipCount+1
-                                memberships[id][targetKind][target.id]=member
-                            else members.partial=true; joinsIncomplete=true; reason("Location groups exceed the membership limit") end
-                        end
-                        local edges=parents[visit.id] or {}
-                        if visit.depth<limits.maxJoinDepth then
-                            for j=1,#edges do
-                                spend()
-                                if #queue>=limits.maxJoinVisits then reason("A location join exceeds the visit limit"); result.unknownMembership=result.unknownMembership+1; joinsIncomplete=true; break end
-                                local claims={}
-                                for k=1,#visit.claims do claims[k]=visit.claims[k] end
-                                local pathClaims={}
-                                for k=1,#visit.pathClaims do pathClaims[k]=visit.pathClaims[k] end
-                                if edges[j].claim then
-                                    if #claims==0 then claims[1]=edges[j].claim end
-                                    pathClaims[#pathClaims+1]=edges[j].claim
-                                elseif visit.depth==0 then
-                                    for k=1,#(entity.claims or {}) do claims[k]=entity.claims[k] end
-                                end
-                                queue[#queue+1]={id=edges[j].id,depth=visit.depth+1,claims=claims,pathClaims=pathClaims}
-                            end
-                        elseif #edges>0 then reason("A location join exceeds the depth limit"); result.unknownMembership=result.unknownMembership+1; joinsIncomplete=true end
-                    end
-                end
-            end
-        end
-        local coverage=catalog.coverage or {}
-        if coverage.partial or coverage.complete==false or coverage.locationComplete==false or coverage.relationsComplete==false then joinsIncomplete=true end
-        if joinsIncomplete then for _,byId in pairs(groups) do for _,members in pairs(byId) do spend(); members.partial=true end end end
+        if requiredKinds.route and routePoints and #routePoints>=2 then virtual("route",scope.route,routePoints[1]) end
+        if requiredKinds.area and scope.area then virtual("area",scope.area,scope.area.center) end
     end
     scopeMatch=function(entity,member,context)
         if not visible(entity) then return FALSE end
@@ -1077,8 +1167,12 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
     local function rowEvidence(entity,trace,candidates)
         local evidence,seen={},{}
         local function collect(claim)
-            local key=claim.id or claim
-            if not seen[key] then seen[key]=true; evidence[#evidence+1]=claim end
+            local identity=claimIdentities[claim]
+            local owner=identity and identity.owner or false
+            local key=identity and identity.key or claim.id or claim
+            local claims=seen[owner]
+            if not claims then claims={};seen[owner]=claims end
+            if not claims[key] then claims[key]=true;evidence[#evidence+1]=claim end
         end
         for i=1,#(entity.claims or {}) do collect(entity.claims[i]) end
         for i=1,#trace do
@@ -1089,26 +1183,32 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
             for j=1,#(trace[i].claimIds or {}) do wanted[trace[i].claimIds[j]]=true end
             if member then for j=1,#(member.claims or {}) do if wanted[member.claims[j].id] then collect(member.claims[j]) end end end
         end
-        for i=1,#candidates do
-            for j=1,#candidates[i].evidence do collect(candidates[i].evidence[j]) end
-        end
-        return evidence
+        return Candidates.evidenceView(evidence,candidates)
     end
+    local facetScratch={}
+    for i,field in ipairs(facetFields) do facetScratch[i]={field=field,values={},seen={}} end
     local function facetValues(entity)
-        local deltas={}
-        for i=1,#facetFields do
+        for i,field in ipairs(facetFields) do
             spend()
-            local field=facetFields[i]
-            local values=valuesFor(entity,field)
-            local delta={field=field,values={},unknown=not values.known or values.unknown or false}
-            deltas[#deltas+1]=delta
-            local seen={}
+            local delta=facetScratch[i]
+            for j=#delta.values,1,-1 do delta.seen[delta.values[j]]=nil;delta.values[j]=nil end
+            local values
+            delta.unprepared=false
+            if suppliedLimits.basicRows and (field=="map" or field=="floor") and not locationState.cache[entity.id] then
+                values={}
+                append(values,entity.properties and entity.properties[field])
+                local function direct(point) if validPoint(point) then append(values,field=="map" and point.mapId or point.z) end end
+                direct(entity.point);direct(entity.properties and entity.properties.point)
+                for _,claim in ipairs(entity.claims or {}) do if claim.applicability~="incompatible" then direct(claim.point) end;spend() end
+                delta.unprepared=true
+            else values=valuesFor(entity,field) end
+            delta.unknown=not values.known or values.unknown or false
             for j=1,#values do
                 local value=tostring(values[j].value)
-                if not seen[value] then seen[value]=true; delta.values[#delta.values+1]=value end
+                if not delta.seen[value] then delta.seen[value]=true;delta.values[#delta.values+1]=value end
             end
         end
-        return deltas
+        return facetScratch
     end
     local function commitFacets(deltas)
         for i=1,#deltas do
@@ -1116,6 +1216,9 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
             local facet=result.facets[delta.field]
             if not facet then facet={values={},unknown=0,partial=false}; result.facets[delta.field]=facet end
             if delta.unknown then facet.unknown=facet.unknown+1 end
+            if delta.unprepared then
+                facet.partial=true;facet.partialReason="joined_locations_not_prepared";facet.unpreparedCount=(facet.unpreparedCount or 0)+1
+            end
             for j=1,#delta.values do local value=delta.values[j]; facet.values[value]=(facet.values[value] or 0)+1 end
         end
     end
@@ -1143,163 +1246,240 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         return nil
     end
     local function mergePostings(lists)
-        if #lists==1 and lists[1].count==nil then return lists[1] end
-        local heap,ids={},{}
-        local function less(a,b) return a.id<b.id or a.id==b.id and a.list<b.list end
-        local function push(entry)
-            local index=#heap+1
-            while index>1 do local parent=math.floor(index/2); if not less(entry,heap[parent]) then break end; heap[index]=heap[parent]; index=parent end
-            heap[index]=entry
-        end
-        for i=1,#lists do spend(); if Catalog.postingCount(lists[i])>0 then push({id=Catalog.postingId(catalog,lists[i],1),list=i,position=1}) end end
-        while #heap>0 do
-            spend()
-            local top,last=heap[1],table.remove(heap)
-            if #heap>0 then
-                local index=1
-                while index*2<=#heap do
-                    local child=index*2
-                    if child<#heap and less(heap[child+1],heap[child]) then child=child+1 end
-                    if not less(heap[child],last) then break end
-                    heap[index]=heap[child]; index=child
-                end
-                heap[index]=last
+        local selected=RecordIds.builder(catalog.idSource,spend,true)
+        for _,list in ipairs(lists) do
+            local series=list.kind and list or RecordIds.postings(list,catalog.idSource,0)
+            for index=1,series.count do
+                local ordinal=RecordIds.baseOrdinal(series,index)
+                local id
+                if not ordinal then id=RecordIds.at(series,index);ordinal=Catalog.indexOf(catalog,id) end
+                if ordinal then selected.add(ordinal) elseif id and virtualEntities[id] then selected.add(nil,id) end
+                spend()
             end
-            if ids[#ids]~=top.id then ids[#ids+1]=top.id end
-            local nextId=Catalog.postingId(catalog,lists[top.list],top.position+1)
-            if nextId then push({id=nextId,list=top.list,position=top.position+1}) end
         end
-        return ids
+        return selected.finish()
     end
     local function prefilter()
-        local facets=catalog.postings and catalog.postings.facets
-        if not facets or not facets.kind or catalog.postings.partial then return end
+        local postings=catalog.postings
+        local layers=postings and (postings.facetLayers or {{facets=postings.facets,idSource=catalog.idSource,offset=0,partial=postings.partial}})
+        if not layers or postings.partial then return end
         local allowed=kindConstraint(ast)
         if outputKind~="entity" then
             local outputKinds={[fold(outputKind)]=true}
             if outputKind=="container" then outputKinds.memory_container=true end
-            if allowed then for kind in pairs(allowed) do if not outputKinds[kind] then allowed[kind]=nil end end
-            else allowed=outputKinds end
+            if allowed then for kind in pairs(allowed) do if not outputKinds[kind] then allowed[kind]=nil end end else allowed=outputKinds end
         end
         if not allowed then return end
         local lists={}
-        for kind,list in pairs(facets.kind) do
-            spend()
-            if allowed[fold(tostring(kind))] then lists[#lists+1]=list end
+        for _,layer in ipairs(layers) do
+            if layer.partial or not layer.facets or not layer.facets.kind and layer.idSource.count>0 then return end
+            for kind,list in pairs(layer.facets.kind or {}) do
+                if allowed[fold(tostring(kind))] then lists[#lists+1]=RecordIds.postings(list,layer.idSource,layer.offset) end
+                spend()
+            end
         end
-        if #lists==1 and not Tables.any(virtualEntities) then searchIds=lists[1]
-        else
-            local ids=mergePostings(lists)
-            if #lists==1 then local copy={}; for i=1,#ids do spend(); copy[i]=ids[i] end; ids=copy end
-            for id,entity in pairs(virtualEntities) do if allowed[fold(entity.kind)] then ids[#ids+1]=id end end
-            searchIds=ids
-        end
-        result.prefilter={index="kind",candidates=#searchIds,catalog=#catalog.ids}
+        searchIds=#lists==1 and lists[1] or mergePostings(lists)
+        for id,entity in pairs(virtualEntities) do if allowed[fold(entity.kind)] then extendSearch(id) end end
+        result.prefilter={index="kind",candidates=searchSize(),catalog=Catalog.count(catalog)}
     end
-    local function textPrefilter()
-        local postings=catalog.postings
-        local index=postings and postings.text
-        if not index or not index.complete or not index.grams or Tables.any(requiredKinds)
-            or limits.maxTextValues<index.maxValues or limits.maxFieldBytes<index.maxBytes
-            or #(index.fallbackIds or {})==#catalog.ids then return end
-        local best,bestLists,bestCost
+    local function blockPrefilter(index)
+        if not index.complete or Tables.any(requiredKinds) or limits.maxTextValues<index.maxValues
+            or limits.maxFieldBytes<index.maxBytes then return end
+        local best,bestIds,bestCost
         local function candidate(value,fuzzy)
             if value=="" then return end
             local parts=fuzzy and #value<=limits.maxFuzzyLength and limits.fuzzyDistance+1 or 1
             if #value<parts then return end
-            local lists,cost={},0
+            if fuzzy then for at=1,#value do if value:byte(at)>127 then return end end end
+            local fragments={}
+            local function estimate(fragment)
+                if not index.gramBlocks then return math.huge end
+                local width=math.min(3,#fragment)
+                local cost
+                for at=1,#fragment-width+1 do
+                    local bucket=index.gramBlocks[width][fragment:sub(at,at+width-1)]
+                    local amount=Catalog.textGramFrequency(bucket)
+                    if not cost or amount<cost then cost=amount end
+                end
+                return cost or 0
+            end
+            local estimated=0
             for part=1,parts do
                 local first=math.floor((part-1)*#value/parts)+1
                 local last=math.floor(part*#value/parts)
-                local width=math.min(3,last-first+1)
-                local chosen,smallest
-                for at=first,last-width+1 do
-                    spend()
-                    local list=index.grams[width][value:sub(at,at+width-1)] or {}
-                    local count=Catalog.postingCount(list)
-                    if not smallest or count<smallest then chosen,smallest=list,count end
-                    if smallest==0 then break end
-                end
-                lists[#lists+1],cost=chosen,cost+smallest
+                local fragment=Text.toBytes(value:sub(first,last),limits.maxFieldBytes,spend)
+                if not fragment then return end
+                fragments[#fragments+1]=fragment;estimated=estimated+estimate(fragment)
             end
-            if parts>1 then
+            if parts>1 and index.gramBlocks then
                 for width=1,math.min(3,#value) do
-                    local choices,seen={},{}
+                    local choices,seen={},{ }
                     for at=1,#value-width+1 do
-                        spend()
                         local gram=value:sub(at,at+width-1)
-                        if not seen[gram] then
-                            seen[gram]=true
-                            choices[#choices+1]={gram=gram,list=index.grams[width][gram] or {}}
-                        end
+                        if not seen[gram] then seen[gram]=true;choices[#choices+1]={value=gram,cost=estimate(gram)} end
+                        spend()
                     end
-                    local minimumDistinctGramsForEditBudget=width*limits.fuzzyDistance+1
-                    if #choices>=minimumDistinctGramsForEditBudget then
-                        table.sort(choices,function(a,b)
-                            local ac,bc=Catalog.postingCount(a.list),Catalog.postingCount(b.list)
-                            return ac==bc and a.gram<b.gram or ac<bc
-                        end)
-                        local alternative,alternativeCost={},0
-                        for i=1,minimumDistinctGramsForEditBudget do alternative[i]=choices[i].list; alternativeCost=alternativeCost+Catalog.postingCount(choices[i].list) end
-                        if alternativeCost<cost then lists,cost=alternative,alternativeCost end
+                    local required=width*limits.fuzzyDistance+1
+                    if #choices>=required then
+                        table.sort(choices,function(a,b) return a.cost==b.cost and a.value<b.value or a.cost<b.cost end)
+                        local alternative,cost={},0
+                        for index=1,required do alternative[index]=choices[index].value;cost=cost+choices[index].cost end
+                        if cost<estimated then fragments,estimated=alternative,cost end
                     end
                 end
             end
-            if not bestCost or cost<bestCost then best,bestLists,bestCost=value,lists,cost end
+            local lists,cost={},0
+            for _,fragment in ipairs(fragments) do
+                local ids={}
+                local blockIds
+                if index.gramBlocks and not fragment:find("\0",1,true) then
+                    local width=math.min(3,#fragment)
+                    local chosen,smallest
+                    for at=1,#fragment-width+1 do
+                        local bucket=index.gramBlocks[width][fragment:sub(at,at+width-1)]
+                        local count=Catalog.textGramCount(bucket)
+                        if not smallest or count<smallest then chosen,smallest=bucket,count end
+                        if smallest==0 then break end
+                        spend()
+                    end
+                    local seen={};blockIds={}
+                    for position=1,smallest or 0 do
+                        local ordinal=Catalog.textGramOrdinal(chosen,position)
+                        if not seen[ordinal] then seen[ordinal]=true;blockIds[#blockIds+1]=ordinal end
+                        spend()
+                    end
+                    for _,ordinal in ipairs(index.fallbackBlocks or {}) do if not seen[ordinal] then seen[ordinal]=true;blockIds[#blockIds+1]=ordinal end;spend() end
+                end
+                for position=1,blockIds and #blockIds or #index.blocks do
+                    local block=index.blocks[blockIds and blockIds[position] or position]
+                    local cursor=1
+                    while true do
+                        local found=block.text:find(fragment,cursor,true)
+                        if not found then break end
+                        local lo,hi=1,#block.starts/4
+                        while lo<hi do
+                            local mid=math.floor((lo+hi+1)/2)
+                            if Data.number(block.starts,(mid-1)*4+1)<=found then lo=mid else hi=mid-1 end
+                            spend()
+                        end
+                        local ordinal=Data.number(block.ordinals,(lo-1)*4+1)
+                        local id=Catalog.idAt(catalog,ordinal+1)
+                        if ids[#ids]~=id then ids[#ids+1]=id end
+                        cursor=found+1
+                        spend()
+                    end
+                    spend()
+                end
+                lists[#lists+1]=ids;cost=cost+#ids
+            end
+            for i=1,#lists do lists[i]=RecordIds.array(lists[i]) end
+            for _,values in ipairs(index.fallbackLayers or {index.fallbackIds or {}}) do lists[#lists+1]=RecordIds.array(values) end
+            local ids=mergePostings(lists)
+            if not bestCost or ids.count<bestCost then best,bestIds,bestCost=value,ids,ids.count end
         end
         local function term(node)
             if node.type=="text" then
                 if node.phrase then candidate(fold(node.value),false)
-                else for value in fold(node.value):gmatch("%S+") do candidate(value,suppliedLimits.fuzzy) end end
-            elseif node.type=="and" then for i=1,#node.children do term(node.children[i]) end end
+                else for value in tokens(fold(node.value),"%S+") do candidate(value,suppliedLimits.fuzzy) end end
+            elseif node.type=="predicate" and node.field=="name" and node.op=="=" and node.value.type=="string" then
+                candidate(fold(node.value.value),false)
+            elseif node.type=="and" then for _,child in ipairs(node.children) do term(child) end end
         end
         term(ast)
         if not best then return end
-        bestLists[#bestLists+1]=index.fallbackIds or {}
-        local ids=mergePostings(bestLists)
         local allowed=kindConstraint(ast)
-        if allowed or outputKind~="entity" then
-            local filtered={}
-            for i=1,#ids do
-                spend()
-                local entity=resolve(ids[i])
-                if entity and (not allowed or allowed[fold(entity.kind)]) and (outputKind=="entity" or groupingKind(entity)==outputKind) then
-                    filtered[#filtered+1]=ids[i]
-                end
-            end
-            ids=filtered
+        local filtered=RecordIds.builder(catalog.idSource,spend,true)
+        for i=1,bestIds.count do
+            local id=RecordIds.at(bestIds,i)
+            local entity=resolve(id)
+            if entity and (not allowed or allowed[fold(entity.kind)]) and (outputKind=="entity" or groupingKind(entity)==outputKind) then filtered.add(Catalog.indexOf(catalog,id),id) end
+            spend()
         end
-        searchIds=ids
-        result.prefilter={index=result.prefilter and "kind+text" or "text",term=best,candidates=#ids,catalog=#catalog.ids,
-            touchedPostings=bestCost+#(index.fallbackIds or {}),fallbacks=#(index.fallbackIds or {})}
+        searchIds=filtered.finish()
+        result.prefilter={index="text",term=best,candidates=searchSize(),catalog=Catalog.count(catalog),
+            touchedPostings=bestCost,fallbacks=#(index.fallbackIds or {})}
+    end
+    local function textPrefilter()
+        local index=catalog.postings and catalog.postings.text
+        if index and index.encoding=="blocks-v1" then blockPrefilter(index) end
+    end
+    local emptyQuery=ast and ast.type=="text" and ast.value==""
+    local emptyTrace={}
+    local function detailRow(entity,trace,owner)
+        local points,candidates,complete=pointsFor(entity,nil,owner)
+        if emptyQuery then trace={proof(entity,ast,nil,"all entities in the matching snapshot scope")} end
+        return {id=entity.id,entity=entity,name=entity.name or entity.id,kind=entity.kind,
+            point=complete and #points==1 and points[1] or nil,locations=points,
+            locationCandidates=candidates,locationsComplete=complete,
+            requiresLocationChoice=Candidates.count(candidates)>0 or #points>1 or not complete and #points>0,
+            matchedBy=trace,evidence=rowEvidence(entity,trace,candidates)}
+    end
+    local function basicRow(entity,trace)
+        local direct
+        local ambiguous=false
+        local function add(point)
+            if validPoint(point) then
+                if direct and (direct.x~=point.x or direct.y~=point.y or direct.z~=point.z or direct.mapId~=point.mapId) then ambiguous=true
+                else direct=point end
+            end
+        end
+        add(entity.point);add(entity.properties and entity.properties.point)
+        for _,claim in ipairs(entity.claims or {}) do if claim.applicability~="incompatible" then add(claim.point) end;spend() end
+        if ambiguous then direct=nil end
+        if emptyQuery then trace={proof(entity,ast,nil,"all entities in the matching snapshot scope")} end
+        return {id=entity.id,entity=entity,name=entity.name or entity.id,kind=entity.kind,point=direct,
+            locations=direct and {direct} or {},locationCandidates={},detailsPending=true,matchedBy=trace,evidence=rowEvidence(entity,trace,{})}
+    end
+    local detailContext
+    if deferred then
+        detailContext={_catalog=Catalog.project(catalog),queryAst=ast,scope=scope,catalogSignature=catalog.signature,pageSize=limits.maxResults,pending=true}
+        result._catalog=detailContext._catalog;result.entityIds=nil;result.matchedIds=nil;result._matchBuilder=matchedBuilder
+        result._context=detailContext;result.page=1;result.pageSize=limits.maxResults;result.pageCount=1;result.pagePending=false
     end
     local worker=JobBoundary.create(function()
         buildGroups()
-        prefilter()
-        textPrefilter()
-        for i=limits.startIndex,#searchIds do
+        if not suppliedLimits.selectionIds then
+            local ids=memberSeeds(ast)
+            if ids then
+                local candidates=RecordIds.builder(catalog.idSource,spend,true)
+                for _,id in ipairs(ids) do
+                    local ordinal=Catalog.indexOf(catalog,id)
+                    if ordinal then candidates.add(ordinal) end
+                    spend()
+                end
+                searchIds=candidates.finish()
+                result.prefilter={index="identity",candidates=searchSize(),catalog=Catalog.count(catalog)}
+            else prefilter();textPrefilter() end
+        end
+        for i=limits.startIndex,searchSize() do
+            claimIdentities={}
             currentIndex=i
             spend()
             if result.examined>=limits.maxCandidates then reason("Search reached the candidate limit; continue or refine the query"); result.countExact=false; result.selectionComplete=false; break end
-            local entity=resolve(searchIds[i])
+            local entity=resolve(searchId(i))
             if entity then
+                local visibilityStart=visibilityTouches
                 local scoped=scopeMatch(entity)
                 if scoped~=FALSE then
-                    local trace={}
-                    local state=evaluate(ast,entity,nil,trace)
+                    local trace=emptyQuery and emptyTrace or {}
+                    local state=emptyQuery and TRUE or evaluate(ast,entity,nil,trace)
                     if scoped==UNKNOWN and state~=FALSE then state=UNKNOWN end
                     if state==TRUE then
+                        local matchBasis=visibilityTouches>visibilityStart and "preparation_time" or "matching_snapshot"
                         local deltas=facetValues(entity)
-                        local points,candidates,complete=pointsFor(entity)
                         result.total=result.total+1
-                        if #matchedIds<limits.maxMatches then matchedIds[#matchedIds+1]=entity.id
+                        if (deferred and matchedBuilder.count() or #matchedIds)<limits.maxMatches then
+                            if deferred then matchedBuilder.add(Catalog.indexOf(catalog,entity.id),entity.id)
+                            else matchedIds[#matchedIds+1]=entity.id end
                         else result.selectionTruncated=true; reason("Matching IDs exceed the selection limit; refine before selecting all") end
                         if #result.rows<limits.maxResults then
-                            result.rows[#result.rows+1]={id=entity.id,entity=entity,name=entity.name or entity.id,kind=entity.kind,
-                                point=complete and #points==1 and points[1] or nil,locations=points,
-                                locationCandidates=candidates,locationsComplete=complete,requiresLocationChoice=#candidates>0 or #points>1 or not complete and #points>0,
-                                matchedBy=trace,evidence=rowEvidence(entity,trace,candidates)}
-                        else reason("Matching rows exceed the display limit; total counts include undisplayed matches") end
+                            local row=suppliedLimits.basicRows and basicRow(entity,trace) or detailRow(entity,trace)
+                            if visibilityTouches>visibilityStart then
+                                row.visibilityBasis="preparation_time";row.matchVisibilityBasis=matchBasis;row.visibilityWindow={}
+                                for key,value in pairs(suppliedLimits.preparationWindow) do row.visibilityWindow[key]=value end
+                            end
+                            result.rows[#result.rows+1]=row
+                        elseif not suppliedLimits.deferDetails then reason("Matching rows exceed the display limit; total counts include undisplayed matches") end
                         commitFacets(deltas)
                     elseif state==UNKNOWN then result.unknown=result.unknown+1 end
                 end
@@ -1310,42 +1490,95 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         local coverage=catalog.coverage or {}
         if coverage.partial or coverage.complete==false then reason("Catalog coverage is partial") end
         if result.unknownMembership>0 then reason("Some location memberships are unknown") end
-        for _,facet in pairs(result.facets) do facet.partial=result.partial end
-        result.countExact=currentIndex>#searchIds
+        for _,facet in pairs(result.facets) do facet.partial=facet.partial or result.partial end
+        result.countExact=currentIndex>searchSize()
         result.selectionComplete=result.countExact and not result.selectionTruncated
-        if currentIndex<=#searchIds then result.resume={startIndex=currentIndex,catalogSignature=catalog.signature,queryText=text,signature=signature} end
-        result.pending=false
+        if currentIndex<=searchSize() then result.resume={startIndex=currentIndex,catalogSignature=catalog.signature,queryText=text,signature=signature} end
+        Candidates.seal(locationState.candidateFacts)
         result.outputKind=outputKind
-        return result
+        if deferred then result.pageCount=math.max(1,math.ceil(matchedBuilder.count()/limits.maxResults)) end
+        return true
     end)
+    local completeSelection
+    local function finalize()
+        if deferred then
+            result.matchIds=matchedBuilder.finish(spend);matchedBuilder=nil;result._matchBuilder=nil
+            result.pageCount=math.max(1,math.ceil(result.matchIds.count/limits.maxResults))
+            visibilitySeen=visibilitySeen.finish(spend);visibilityAllowed=visibilityAllowed.finish(spend)
+            detailContext.matchIds=result.matchIds;detailContext.pending=false
+            detailContext.visibility=filterVisibility and {seen=visibilitySeen,allowed=visibilityAllowed} or nil
+            local options={}
+            for key,value in pairs(suppliedLimits) do if key~="includeEntity" and key~="deferDetails" then options[key]=value end end
+            detailContext.options=options
+            detailContext._pageFactory=Query.pageReader(detailContext)
+            result._pageFactory=detailContext._pageFactory
+            catalog=detailContext._catalog;searchIds=result.matchIds
+            locationState.cache={};locationState.count=0
+            includeEntity=nil;suppliedLimits=options
+        end
+        visibilityFrozen=true
+        result.selectionComplete=completeSelection
+        result.pending=false
+        for _,facet in pairs(result.facets) do facet.partial=facet.partial or result.partial end
+        return true
+    end
+    local function finishEvaluation()
+        claimIdentities={}
+        phase="finalizing"
+        completeSelection=result.selectionComplete
+        result.selectionComplete=false
+        worker=JobBoundary.create(finalize)
+    end
+    local function cancel()
+        reason("Search canceled");result.canceled=true;result.countExact=false;result.selectionComplete=false
+        completeSelection=false
+    end
     function job.cancel() canceled=true end
     function job.step(maxOps,frameBudget)
         if done then return {done=true,progress=1,result=not failure and result or nil,error=failure} end
-        if failure then done=true; return {done=true,progress=1,error=failure} end
+        if failure and phase=="evaluating" then done=true; return {done=true,progress=1,error=failure} end
         local budget=tonumber(maxOps) or 1024
         if budget~=budget or budget<0 then budget=0 end
         budget=math.floor(math.min(budget,65536))
-        if canceled then done=true; reason("Search canceled"); result.canceled=true; result.countExact=false; result.selectionComplete=false end
+        if canceled then
+            cancel()
+            if phase=="evaluating" then finishEvaluation() end
+        end
         while budget>0 and not done do
-            if canceled then done=true; reason("Search canceled"); result.canceled=true; result.countExact=false; result.selectionComplete=false; break end
-            if operations>=limits.maxOps then
-                done=true; reason("Search reached the operation limit; continue or refine the query"); result.countExact=false; result.selectionComplete=false
-                result.resume={startIndex=currentIndex,catalogSignature=catalog.signature,queryText=text,signature=signature}; break
+            if canceled then
+                cancel()
+                if phase=="evaluating" then finishEvaluation() end
             end
-            budget,operations=budget-1,operations+1
+            if phase=="evaluating" and operations>=limits.maxOps then
+                reason("Search reached the operation limit; continue or refine the query");result.countExact=false;result.selectionComplete=false
+                result.resume={startIndex=currentIndex,catalogSignature=catalog.signature,queryText=text,signature=signature}
+                finishEvaluation()
+            end
+            stepLimit=frameBudget
+            stepRemaining=frameBudget and frameBudget.clock()>=frameBudget.deadline and 1 or budget
             local ok,value=JobBoundary.resume(worker)
-            if not ok then done,failure=true,"Query evaluation failed: " .. tostring(value)
-            elseif coroutine.status(worker)=="dead" then done=true; result=value end
+            local charged=type(value)=="number" and value or pendingOperations+1
+            if not ok or coroutine.status(worker)=="dead" then pendingOperations=0 end
+            budget=budget-charged
+            if phase=="evaluating" then operations=operations+charged else finalizationOperations=finalizationOperations+charged end
+            if not ok then
+                failure="Query evaluation failed: " .. tostring(value)
+                result.partial=true;result.countExact=false;result.selectionComplete=false
+                if phase=="evaluating" then finishEvaluation()
+                else
+                    done=true;worker=nil;result.pending=false
+                    if detailContext then detailContext.pending=false end
+                end
+            elseif coroutine.status(worker)=="dead" then
+                if phase=="evaluating" then finishEvaluation() else done=true;worker=nil end
+            end
             if frameBudget and frameBudget.clock()>=frameBudget.deadline then break end
         end
-        local progress=#searchIds==0 and 1 or math.min(0.999,currentIndex/math.max(1,#searchIds))
+        local progress=searchSize()==0 and 1 or math.min(0.999,currentIndex/math.max(1,searchSize()))
         if done then progress=1 end
-        if done then
-            result.pending=false
-            for _,facet in pairs(result.facets) do facet.partial=result.partial end
-        end
         result.operations=operations
-        return {done=done,progress=progress,result=not failure and result or nil,error=failure}
+        result.finalizationOperations=finalizationOperations
+        return {done=done,progress=progress,result=not failure and result or nil,error=done and failure or nil}
     end
     return job
 end

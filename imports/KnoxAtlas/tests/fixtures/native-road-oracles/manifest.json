@@ -1,0 +1,18 @@
+{
+  "basedOnCommit": "17ec29dfa2569bab1443cef14ea5c36bd5f24d44",
+  "copyright": "Original KnoxAtlas source remains the user's copyright. No general software license has been selected.",
+  "files": {
+    "NativeRoadCodec.lua": "e86592a3352c070ec134fb210c0b9dae53d80596c11636de609355d84ea9d67a",
+    "RoadZones.lua": "a5fdbaa9d094d02c54ad3980cbd96c23d8b80730e419bf713160d89b17d0d744",
+    "Routing.lua": "89188dde4db0ebcb741384de32ab18821e099109b08a5c8297430c5b408b2b3b"
+  },
+  "purpose": "Developer-only frozen reference implementations for native road and codec equivalence. They contain no licensed game files and are excluded from the Workshop archive.",
+  "repository": "https://github.com/DevGuyRash/KnoxAtlas",
+  "revisionKind": "Uncommitted first-party working snapshots based on this commit, not the files committed at this revision.",
+  "schema": 1,
+  "snapshots": {
+    "NativeRoadCodec.lua": "Pre-verifier road codec seed",
+    "RoadZones.lua": "V4 road-throughput baseline",
+    "Routing.lua": "V4 road-throughput baseline"
+  }
+}

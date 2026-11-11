@@ -4,6 +4,7 @@ if not loadfile or not package then
 end
 
 local root=(arg and arg[0] or ""):match("^(.*)/tests/domain/observer.lua$") or "."
+local previousPath=package.path
 package.path=root.."/Contents/mods/KnoxAtlas/42/media/lua/client/?.lua;"..package.path
 local Scheduler=require "KnoxAtlas/Scheduler"
 local tick
@@ -16,7 +17,18 @@ getFileWriter=function(path)
 end
 local app={scheduler=Scheduler.new(function() return now end),catalog={ids={}},queryText="Hammer",results={}}
 KnoxAtlas={getApp=function() return app end}
-assert(loadfile(root.."/tests/live/fixtures/AtlasVerify/42/media/lua/client/AtlasVerify.lua"))()
+local fixture=root.."/tests/live/fixtures/AtlasVerify/42/media/lua/client/"
+local observer=assert(loadfile(fixture.."AtlasVerify.lua"))
+local Subject=assert(loadfile(fixture.."AtlasVerifySubject.lua"))()
+local previousRequire=require
+require=function(name)
+    if name=="AtlasVerifySubject" then return Subject end
+    return previousRequire(name)
+end
+local loaded,failure=pcall(observer)
+require=previousRequire
+package.path=previousPath
+assert(loaded,failure)
 tick()
 
 local partial={rows={{id="item:Base.Hammer"}},total=1}

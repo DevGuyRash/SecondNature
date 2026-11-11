@@ -1,5 +1,6 @@
 local Bridge=require "KnoxAtlas/Bridge"
 local Scheduler=require "KnoxAtlas/Scheduler"
+local Catalog=require "KnoxAtlas/Catalog"
 local calls=0
 local function list(values)
     return {size=function() return #values end,get=function(_,index) return values[index+1] end}
@@ -13,8 +14,8 @@ local function room(id,x)
 end
 local buildings={}
 for i=1,3 do
-    buildings[i]={getX=value(i*10),getY=value(20),getW=value(10),getH=value(10),getIDString=value("B"..i),
-        getRooms=value(list({room("R"..i.."a",i*10+1),room("R"..i.."b",i*10+5)}))}
+    buildings[i]={getX=value(i*10),getY=value(20),getW=value(10),getH=value(10),getIDString=value(tostring(i)),
+        getRooms=value(list({room(tostring(i*10+1),i*10+1),room(tostring(i*10+2),i*10+5)}))}
 end
 local recipeDomainsRead=0
 local function recipeList() calls=calls+1; recipeDomainsRead=recipeDomainsRead+1; return list({}) end
@@ -63,21 +64,21 @@ for _=1,1000 do
     end
     assert(active.records>=0 and active.relations>=0)
 end
-assert(source and #source.records==12 and #source.relations==14,"one item, three buildings, six rooms, class and distribution retain fourteen joins")
-assert(definitions and #definitions.records==1 and #definitions.relations==0,"early publication contains definitions only")
+assert(source and Catalog.sourceRecordCount(source)==12 and Catalog.sourceRelationCount(source)==14,"one item, three buildings, six rooms, class and distribution retain fourteen joins")
+assert(definitions and Catalog.sourceRecordCount(definitions)==1 and Catalog.sourceRelationCount(definitions)==0,"early publication contains definitions only")
 assert(publications==2 and earlyDefinitions and earlyDefinitions~=definitions,"each completed acquisition stage publishes one snapshot")
-assert(earlyDefinitions.records~=definitions.records and #earlyDefinitions.records==1 and #earlyDefinitions.relations==0,
+assert(earlyDefinitions.recordSource~=definitions.recordSource and Catalog.sourceRecordCount(earlyDefinitions)==1 and Catalog.sourceRelationCount(earlyDefinitions)==0,
     "later recipe and world acquisition cannot mutate the early snapshot arrays")
 assert(earlyDefinitions.signature~=definitions.signature and definitions.coverage.recipes=="indexed")
 assert(phases.definitions and phases.definitions_publication and phases.buildings and phases.rooms and phases.linking)
 assert(domains.getAllItems and domains.getAllVehicleScripts and domains.getAllRecipes and domains.getAllCraftRecipes)
 assert(source.coverage.buildings.count==3 and not source.coverage.recordLimit)
 local rooms,buildingsCount,bookEdges=0,0,0
-for _,record in ipairs(source.records) do
+for record in Catalog.sourceRecords(source) do
     if record.kind=="room" then rooms=rooms+1
     elseif record.kind=="building" then buildingsCount=buildingsCount+1 end
 end
-for _,edge in ipairs(source.relations) do
+for edge in Catalog.sourceRelations(source) do
     if edge.from=="item:Base.Book" then assert(edge.kind=="possible_source"); bookEdges=bookEdges+1 end
 end
 assert(rooms==6 and buildingsCount==3 and bookEdges==1,"locations and possible-source semantics survive time slicing")

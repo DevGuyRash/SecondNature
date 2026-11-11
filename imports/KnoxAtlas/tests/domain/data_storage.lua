@@ -75,6 +75,27 @@ local function generationManifest(fixture, generation)
     error("fixture generation manifest missing")
 end
 
+test("public cache preserves explicit unknown floors and rejects invalid numeric floors", function()
+    local fixture=fixtureIO()
+    local writer=store(fixture)
+    local function payload(floor)
+        return {schema=1,cache={publisher={records={{id="historical",properties={publishedCoordinate={
+            x=10618,y=10561,z=floor,mapId="publisher_reference_unvalidated",floorStatus="unknown"}}}}}}}
+    end
+    completed(writer:saveJob("public_packs",payload(Json.null)))
+    local restored,status=store(fixture):load("public_packs")
+    equal(status.state,"loaded")
+    local coordinate=restored.cache.publisher.records[1].properties.publishedCoordinate
+    equal(coordinate.z,Json.null);equal(coordinate.floorStatus,"unknown")
+    equal(restored.cache.publisher.records[1].point,nil)
+    for _,floor in ipairs({-33,65,0.5,math.huge,-math.huge,0/0}) do
+        local rejected=finish(writer:saveJob("public_packs",payload(floor)))
+        assert(rejected.error and not rejected.result,"invalid numeric floor must reject")
+    end
+    local unchanged=store(fixture):load("public_packs")
+    equal(unchanged.cache.publisher.records[1].properties.publishedCoordinate.z,Json.null)
+end)
+
 test("JSON preserves empty arrays, objects, nulls, and valid Unicode", function()
     equal(Json.encode(Json.array()), "[]"); equal(Json.encode(Json.object()), "{}")
     local arrays = assert(Json.decode("[]")); local objects = assert(Json.decode("{}"))
@@ -352,13 +373,15 @@ test("remembered items inherit active names while retaining count and observatio
     equal(entity.claims[1].evidence, "observation"); equal(entity.claims[1].observedGameHours, 12)
 end)
 
-test("bounded catalog indexes report token truncation and spatial result limits", function()
+test("catalog text retains tail terms while spatial result limits remain explicit", function()
     local words = {}
     for index=1, 150 do words[index] = "word" .. index end
     local catalog = completed(Catalog.buildJob({partition("source", {
         record("item:Base.A", {name=table.concat(words," "), point={x=10,y=10,z=0,mapId="fixture-map"}}),
         record("item:Base.B", {point={x=11,y=11,z=0,mapId="fixture-map"}})})}))
-    equal(catalog.coverage.partial, true); assert(catalog.coverage.truncatedTokens > 0)
+    local query=require "KnoxAtlas/Query"
+    local matches=completed(query.searchJob(catalog,assert(query.parse("word150")),nil,{fuzzy=false}))
+    equal(matches.total,1);equal(matches.entityIds[1],"item:Base.A")
     local ids, partial = Catalog.pointCandidates(catalog, {minX=0,minY=0,maxX=20,maxY=20,mapId="fixture-map"},0,1)
     equal(#ids, 1); equal(partial, true)
     local cancelled = Catalog.buildJob({partition("source", {record("item:Base.A")})})

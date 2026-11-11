@@ -2,6 +2,7 @@ local Catalog=require "KnoxAtlas/Catalog"
 local Composition=require "KnoxAtlas/CatalogComposition"
 local Scheduler=require "KnoxAtlas/Scheduler"
 local Query=require "KnoxAtlas/Query"
+local App=require "KnoxAtlas/App"
 local function clock() return probeNanos()/1000000 end
 local ticks=0
 local function finish(job)
@@ -19,7 +20,7 @@ local function partition(id,class,records)
 end
 local function records(prefix,count,note)
     local out={}
-    for i=1,count do out[i]={id=prefix..":"..i,kind=prefix=="waypoint" and "waypoint" or "item",name=prefix.." record "..i,properties={note=note}} end
+    for i=1,count do out[i]={id=prefix..":"..i,kind=prefix=="waypoint" and "waypoint" or "item",name=prefix.." record "..i,properties={note=note and note..":"..i}} end
     return out
 end
 local function build(parts,allowance)
@@ -33,12 +34,43 @@ local initialAllowance=Composition.allowance(initialPrivate,96*1048576)
 local initialPublic=build({publicSource},initialAllowance)
 local initial=finish(Composition.job(initialPrivate,initialPublic,{metadataMiB=96}))
 assert(initial.catalog and initial.catalog.resources.accountedBytes<=96*1048576)
-local growingPrivate=build({partition("knoxatlas:private","private",records("waypoint",900,string.rep("private growth ",160)))},96*1048576-4096)
-assert(#growingPrivate.ids==900,"private records retain priority under public pressure")
+local moderatePartition=partition("knoxatlas:private","private",records("waypoint",1901,string.rep("private growth ",545)))
+local moderatePrivate=build({moderatePartition},96*1048576-4096)
+assert(Catalog.count(initialPublic)==3500 and Catalog.count(moderatePrivate)==1901,
+    "The pressure fixture must retain all 3500 public and 1901 private records")
+assert(initialPublic.resources.accountedBytes>Composition.allowance(moderatePrivate,96*1048576),
+    "private growth lowers future admission below the already completed public catalog")
+local policy,configuration="fixture-policy","96:128"
+local function input(parts,config)
+    local values={config}
+    for _,part in ipairs(parts) do values[#values+1]=part.sourceId.."="..assert(Catalog.partitionSignature(part)) end
+    return table.concat(values,"|")
+end
+local app=setmetatable({settings={["storage.ramMiB"]=96,["search.maxFieldBytes"]=128},
+    scheduler=Scheduler.new(clock),catalog=initial.catalog,scope={},packPartitions={},indexDirty=true,
+    partitions={private=moderatePartition,public=publicSource},
+    catalogLanes={configuration=configuration,policy=policy,accessPolicy=policy,
+        private={ready=moderatePrivate,input=input({moderatePartition},configuration)},
+        public={ready=initialPublic,input=input({publicSource},configuration..":"..policy)}}},App)
+app._catalogPolicy=function() return policy,policy end
+app.runQuery=function() end
+app.publish=function() end
+app._error=function(_,_,failure) error(failure) end
+app:_queueIndex()
+assert(app.catalogLanes.public.ready==initialPublic,"future admission estimates cannot discard a completed public snapshot")
+for _=1,100000 do
+    if #app.scheduler.jobs==0 then break end
+    app.scheduler:tick(1,1000)
+end
+assert(#app.scheduler.jobs==0 and Catalog.resolve(app.catalog,"waypoint:1900"))
+assert(Catalog.resolve(app.catalog,"item:1") and app.catalog.resources.accountedBytes<=96*1048576,
+    "a completed public catalog and newer private visits publish when actual combined accounting fits")
+local growingPrivate=build({partition("knoxatlas:private","private",records("waypoint",900,string.rep("private growth ",1230)))},96*1048576-4096)
+assert(Catalog.count(growingPrivate)==900,"private records retain priority under public pressure")
 local reducedAllowance=Composition.allowance(growingPrivate,96*1048576)
 assert(reducedAllowance>8192 and reducedAllowance<initialAllowance,"completed private growth reduces public admission")
 local reducedPublic=build({publicSource},reducedAllowance)
-assert(#reducedPublic.ids<#initialPublic.ids,"a smaller staged public catalog releases retained accounting for private growth")
+assert(Catalog.count(reducedPublic)<Catalog.count(initialPublic),"a smaller staged public catalog releases retained accounting for private growth")
 local combined=finish(Composition.job(growingPrivate,reducedPublic,{metadataMiB=96}))
 assert(combined.catalog and combined.catalog.resources.accountedBytes<=96*1048576)
 assert(combined.catalog.resources.components.private==growingPrivate.resources.accountedBytes)

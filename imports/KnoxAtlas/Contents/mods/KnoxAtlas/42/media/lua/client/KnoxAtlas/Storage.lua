@@ -1,6 +1,8 @@
 local JobBoundary=require "KnoxAtlas/JobBoundary"
 local Json = require "KnoxAtlas/Json"
 local Text = require "KnoxAtlas/Text"
+local NativeRoadCodec=require "KnoxAtlas/NativeRoadCodec"
+local Scheduler=require "KnoxAtlas/Scheduler"
 local Storage = {}
 local Store = {}
 Store.__index = Store
@@ -52,55 +54,82 @@ local function callWrite(io, path, text)
     return true
 end
 
-local function validateData(value, dataLimits, yield)
+local function validateData(value, dataLimits, yield, documentKind)
     local seen, nodes, future = {}, 0, false
-    local function visit(item, depth)
-        nodes = nodes + 1
-        if nodes > dataLimits.maxNodes or depth > dataLimits.maxDepth then JobBoundary.fail("stored data nesting or count limit exceeded", 0) end
-        if nodes % 64 == 0 and yield then yield() end
-        if item == Json.null then return end
-        local kind = type(item)
-        if kind == "number" then
-            if not finite(item) then JobBoundary.fail("stored numbers must be finite", 0) end
-        elseif kind == "string" then
-            if #item > dataLimits.maxString then JobBoundary.fail("stored string limit exceeded", 0) end
-        elseif kind == "table" then
-            if not Json.isDataTable(item) then JobBoundary.fail("stored data cannot have metatables", 0) end
-            if seen[item] then JobBoundary.fail("cyclic stored data", 0) end
-            seen[item] = true
-            local schema = item.schema
-            if schema ~= nil and schema ~= Json.null then
-                if not integer(schema) or schema < 1 then JobBoundary.fail("invalid stored schema", 0) end
-                if schema > 1 then future = true end
-            end
-            if item.x ~= nil and item.y ~= nil then
-                if not finite(item.x) or not finite(item.y) or math.abs(item.x) > 10000000 or math.abs(item.y) > 10000000 then
-                    JobBoundary.fail("stored coordinates are outside supported bounds", 0)
-                end
-                if item.z ~= nil and (not integer(item.z) or item.z < -32 or item.z > 64) then
-                    JobBoundary.fail("stored floor is outside supported bounds", 0)
-                end
-            end
-            local count = 0
-            for key, entry in pairs(item) do
-                count = count + 1
-                if count > dataLimits.maxContainer then JobBoundary.fail("stored container limit exceeded", 0) end
-                if type(key) ~= "string" and (not integer(key) or key < 1) then JobBoundary.fail("invalid stored data key", 0) end
-                visit(entry, depth + 1)
-            end
-            seen[item] = nil
-        elseif kind ~= "boolean" and kind ~= "nil" then JobBoundary.fail("stored values must be data only", 0) end
+    local ownsMemory=documentKind=="memory" and type(value)=="table" and value.schema==2 and value.kind=="knoxatlas_memory"
+        and type(value.state)=="table" and value.state.schema==2 and value.state.kind=="knoxatlas_memory_state"
+    local path={}
+    local function ownedPath(depth,first,second)
+        return #path==depth and (depth==0 or path[1]==first) and (depth<2 or path[2]==second)
     end
-    visit(value, 1)
-    return future
+    local function visit(item, depth)
+        nodes=nodes+1
+        if nodes>dataLimits.maxNodes or depth>dataLimits.maxDepth then JobBoundary.fail("stored data nesting or count limit exceeded",0) end
+        if nodes%64==0 and yield then yield() end
+        if item==Json.null then return end
+        local kind=type(item)
+        if kind=="number" then
+            if not finite(item) then JobBoundary.fail("stored numbers must be finite",0) end
+        elseif kind=="string" then
+            if #item>dataLimits.maxString then JobBoundary.fail("stored string limit exceeded",0) end
+        elseif kind=="table" then
+            if not Json.isDataTable(item) then JobBoundary.fail("stored data cannot have metatables",0) end
+            if seen[item] then JobBoundary.fail("cyclic stored data",0) end
+            seen[item]=true
+            local schema=item.schema
+            local learningPath=documentKind=="memory" and ownedPath(2,"state","learning")
+            if documentKind=="memory" and ownedPath(1,"state") and item.schema==2
+                and item.kind=="knoxatlas_memory_state" and item.detectionVersion~=1 then future=true end
+            if learningPath and (item.kind~="revisit" or item.schema~=(ownsMemory and 2 or 1)
+                or item.version~=(ownsMemory and 2 or 1)) then future=true end
+            if integer(schema) and schema>1 then
+                local owned=ownsMemory and schema==2 and (
+                    ownedPath(0) and item.kind=="knoxatlas_memory"
+                    or ownedPath(1,"state") and item.kind=="knoxatlas_memory_state"
+                    or learningPath and item.kind=="revisit" and item.version==2)
+                if not owned then future=true end
+            end
+            local count=0
+            for key,entry in pairs(item) do
+                count=count+1
+                if count>dataLimits.maxContainer then JobBoundary.fail("stored container limit exceeded",0) end
+                if type(key)~="string" and (not integer(key) or key<1) then JobBoundary.fail("invalid stored data key",0) end
+                path[#path+1]=key
+                visit(entry,depth+1)
+                path[#path]=nil
+            end
+            seen[item]=nil
+        elseif kind~="boolean" and kind~="nil" then JobBoundary.fail("stored values must be data only",0) end
+    end
+    visit(value,1)
+    if future then return true end
+    local function semantics(item)
+        if type(item)~="table" or item==Json.null then return end
+        if yield then yield() end
+        if item.schema~=nil and item.schema~=Json.null and (not integer(item.schema) or item.schema<1) then
+            JobBoundary.fail("invalid stored schema",0)
+        end
+        if item.x~=nil and item.y~=nil then
+            if not finite(item.x) or not finite(item.y) or math.abs(item.x)>10000000 or math.abs(item.y)>10000000 then
+                JobBoundary.fail("stored coordinates are outside supported bounds",0)
+            end
+            if item.z~=nil and item.z~=Json.null and (not integer(item.z) or item.z< -32 or item.z>64) then
+                JobBoundary.fail("stored floor is outside supported bounds",0)
+            end
+        end
+        for _,child in pairs(item) do semantics(child) end
+    end
+    semantics(value)
+    return false
 end
 
-local function stagedValidation(value, dataLimits, yield)
-    local future = validateData(value, dataLimits, yield)
+local function stagedValidation(value, dataLimits, yield, documentKind)
+    local future = validateData(value, dataLimits, yield, documentKind)
     local function plans(item)
         if type(item) ~= "table" or item == Json.null then return end
+        if yield then yield() end
         if type(item.stops) == "table" then
-            if #item.stops > 256 then JobBoundary.fail("plan stop limit exceeded", 0) end
+            if #item.stops > 300 then JobBoundary.fail("plan stop limit exceeded", 0) end
             local byId = {}
             for _, stop in ipairs(item.stops) do
                 if type(stop) ~= "table" or type(stop.id) ~= "string" or #stop.id > 256 or byId[stop.id] then
@@ -157,7 +186,7 @@ function Storage.new(io, scope)
     if not encoded then return nil, err end
     local scopeKey = Json.checksum(encoded) .. "-" .. #encoded
     return setmetatable({io = io, scope = identity, scopeText = encoded, scopeKey = scopeKey,
-        readOnly = {}, loaded = {}, active = {}, serial = 0, publicBudgetBytes = 256 * 1048576,
+        readOnly = {}, loaded = {}, active = {}, privateWatermarks = {}, serial = 0, publicBudgetBytes = 256 * 1048576,
         publicResources = {state="unmeasured", budgetBytes=256 * 1048576, cacheMiB=256,
             formatCapacityBytes=2 * #publicOrder * (publicLimits.maxBytes + publicLimits.envelope.maxBytes),
             activePayloadCapacityBytes=#publicOrder * publicLimits.maxBytes, scope="this dataset scope",
@@ -344,6 +373,16 @@ local function decode(text, limits, yield)
     end
 end
 
+local function decodeNativeRoads(chunks,maximum,yield)
+    local job=NativeRoadCodec.decodeJob(chunks,maximum)
+    local budget
+    while true do
+        local state=job.step(1,budget)
+        if state.done then return state.result,state.error end
+        if yield then budget=yield() end
+    end
+end
+
 function Store:_readSlot(kind, slot, yield)
     local limits = limitsFor(kind)
     local dataLimits, envelopeLimits = limits.data, limits.envelope
@@ -367,6 +406,10 @@ function Store:_readSlot(kind, slot, yield)
     if envelope.deleted == true then
         return {slot = slot, generation = envelope.generation, deleted = true, envelope = envelope}, {slot = slot, valid = true}
     end
+    local nativeRoads=kind=="public_graph" and envelope.encoding==NativeRoadCodec.encoding
+    if envelope.encoding~=nil and not nativeRoads then
+        return nil,{slot=slot,readOnly=true,future=true,envelope=envelope,generation=envelope.generation,error="unsupported public cache encoding"}
+    end
     local payload
     if version == 0 then
         payload, err = Json.encode(envelope.data, dataLimits)
@@ -385,15 +428,22 @@ function Store:_readSlot(kind, slot, yield)
                 return nil, {slot = slot, error = "invalid storage segment descriptor"}
             end
             local chunk, readError = callRead(self.io, segment.path, SEGMENT_BYTES)
-            if not chunk or #chunk ~= segment.bytes or Json.checksum(chunk, yield) ~= segment.checksum then
+            if not chunk or #chunk ~= segment.bytes or (nativeRoads and NativeRoadCodec.blockChecksum(chunk,yield) or Json.checksum(chunk, yield)) ~= segment.checksum then
                 return nil, {slot = slot, error = readError or "storage segment checksum mismatch"}
             end
             chunks[#chunks + 1], total = chunk, total + #chunk
             if total > limits.maxBytes then return nil, {slot = slot, error = "storage partition byte limit exceeded"} end
             if yield then yield() end
         end
+        if total ~= envelope.bytes then return nil, {slot = slot, error = "storage partition length mismatch"} end
+        if nativeRoads then
+            if NativeRoadCodec.checksum(chunks,yield)~=envelope.checksum then return nil,{slot=slot,error="native road cache checksum mismatch"} end
+            local decoded,decodeError=decodeNativeRoads(chunks,limits.maxBytes,yield)
+            if not decoded then return nil,{slot=slot,error=decodeError} end
+            local future=decoded.readOnly or stagedValidation(decoded.value,dataLimits,yield,kind)
+            return {slot=slot,generation=envelope.generation,value=decoded.value,readOnly=future,envelope=envelope}, {slot=slot,valid=true,readOnly=future}
+        end
         payload = table.concat(chunks)
-        if #payload ~= envelope.bytes then return nil, {slot = slot, error = "storage partition length mismatch"} end
     end
     if Json.checksum(payload, yield) ~= envelope.checksum then return nil, {slot = slot, error = "storage payload checksum mismatch"} end
     local value, decodeError = decode(payload, dataLimits, yield)
@@ -401,7 +451,7 @@ function Store:_readSlot(kind, slot, yield)
     local future
     if yield then
         local validator = JobBoundary.create(function()
-            return stagedValidation(value, dataLimits, function() coroutine.yield() end)
+            return stagedValidation(value, dataLimits, function() coroutine.yield() end, kind)
         end)
         while true do
             local ok, checked = JobBoundary.resume(validator)
@@ -410,11 +460,11 @@ function Store:_readSlot(kind, slot, yield)
             yield()
         end
     else
-        local ok, checked = pcall(stagedValidation, value, dataLimits)
+        local ok, checked = pcall(stagedValidation, value, dataLimits, nil, kind)
         if not ok then return nil, {slot = slot, error = tostring(checked)} end
         future = checked
     end
-    return {slot = slot, generation = envelope.generation, value = value, readOnly = future,
+    return {slot = slot, generation = envelope.generation, value = value, readOnly = future, raw = future and payload or nil,
         migrated = version == 0, envelope = envelope}, {slot = slot, valid = true, readOnly = future}
 end
 
@@ -424,9 +474,9 @@ function Store:_scan(kind, yield)
     local best = a
     if b and (not best or b.generation > best.generation) then best = b end
     local future = aStatus.future and aStatus or bStatus.future and bStatus
-    if a and a.readOnly then future = {readOnly = true, future = true, generation = a.generation} end
+    if a and a.readOnly then future = {readOnly = true, future = true, generation = a.generation, value = a.value, raw = a.raw} end
     if b and b.readOnly and (not future or b.generation > future.generation) then
-        future = {readOnly = true, future = true, generation = b.generation}
+        future = {readOnly = true, future = true, generation = b.generation, value = b.value, raw = b.raw}
     end
     return best, {a = aStatus, b = bStatus, future = future, first = a, second = b}
 end
@@ -436,7 +486,7 @@ function Store:load(kind)
     local best, scan = self:_scan(kind)
     self.readOnly[kind] = scan.future ~= nil
     if scan.future and (not best or scan.future.generation >= best.generation) then
-        local value = scan.future.envelope or (best and best.value)
+        local value = scan.future.value or scan.future.envelope or (best and best.value)
         return value, {state = "future", readOnly = true, error = "unsupported future schema; export is available", raw = scan.future.raw}
     end
     if not best then
@@ -447,8 +497,26 @@ function Store:load(kind)
     self.loaded[kind] = best.generation
     local recovered = (scan.a.error ~= nil and not scan.a.missing) or (scan.b.error ~= nil and not scan.b.missing)
     return best.value, {state = best.deleted and "purged" or recovered and "recovered" or best.migrated and "migrated" or "loaded",
-        generation = best.generation, readOnly = self.readOnly[kind], recovered = recovered,
+        generation = best.generation, readOnly = self.readOnly[kind], raw = scan.future and scan.future.raw, recovered = recovered,
         migrated = best.migrated, generations = {scan.a, scan.b}}
+end
+
+function Store:loadPublicGraphJob()
+    local store=self
+    return Scheduler.job("load:public_graph",4,self.scopeKey,function(pulse,budget)
+        local kind="public_graph"
+        local best,scan=store:_scan(kind,function()pulse();return budget()end)
+        store.readOnly[kind]=scan.future~=nil
+        if scan.future and (not best or scan.future.generation>=best.generation) then
+            return {value=scan.future.value,status={state="future",readOnly=true}}
+        end
+        if not best then
+            local missing=scan.a.missing and scan.b.missing
+            return {status={state=missing and "missing" or "corrupt",readOnly=store.readOnly[kind],error=not missing and "no valid storage generation" or nil}}
+        end
+        store.loaded[kind]=best.generation
+        return {value=best.value,status={state=best.deleted and "purged" or "loaded",generation=best.generation,readOnly=store.readOnly[kind]}}
+    end)
 end
 
 function Store:saveJob(kind, value)
@@ -468,14 +536,15 @@ function Store:saveJob(kind, value)
             while store.publicOwner and store.publicOwner ~= owner do yield() end
             store.publicOwner = owner
         end
-        local future = stagedValidation(value, dataLimits, yield)
+        local future = stagedValidation(value, dataLimits, yield, kind)
         if future or store.readOnly[kind] then JobBoundary.fail("future schema is read-only; export before changing it", 0) end
-        local encoder = Json.encodeJob(value, dataLimits)
-        local text
+        local nativeRoads=kind=="public_graph" and NativeRoadCodec.isPayload(value)
+        local encoder = nativeRoads and NativeRoadCodec.encodeJob(value,limits.maxBytes) or Json.encodeJob(value, dataLimits)
+        local text,chunks
         while true do
             local status = encoder.step(1, workBudget)
             if status.error then JobBoundary.fail(status.error, 0) end
-            if status.done then text = status.result; break end
+            if status.done then if nativeRoads then chunks=status.result else text=status.result end; break end
             yield(0.1)
         end
         local best, scan = store:_scan(kind, yield)
@@ -486,24 +555,32 @@ function Store:saveJob(kind, value)
         local generation = (best and best.generation or 0) + 1
         local slot = best and (best.slot == "a" and "b" or "a") or "a"
         if generation > 9007199254740000 then JobBoundary.fail("storage generation limit exceeded", 0) end
+        local bytes=0
+        if nativeRoads then for _,chunk in ipairs(chunks) do bytes=bytes+#chunk end else bytes=#text end
         local envelope = {format = "knoxatlas-store", formatVersion = FORMAT_VERSION, kind = kind,
-            scope = store.scopeText, generation = generation, bytes = #text,
-            checksum = Json.checksum(text, yield), segments = Json.array()}
-        local segmentCount = math.ceil(#text / SEGMENT_BYTES)
-        local inventory
+            scope = store.scopeText, generation = generation, bytes = bytes,
+            checksum = nativeRoads and NativeRoadCodec.checksum(chunks,yield) or Json.checksum(text, yield), segments = Json.array(),
+            encoding=nativeRoads and NativeRoadCodec.encoding or nil}
+        local segmentCount = nativeRoads and #chunks or math.ceil(#text / SEGMENT_BYTES)
+        local inventory, cleanupLimit
         if publicKinds[kind] then
             inventory = store:_publicInventory(yield)
             envelope.cacheOrder = math.min(9007199254740000, inventory.maximumOrder + 1)
+        else
+            local marks = store.privateWatermarks[kind] or {}
+            store.privateWatermarks[kind] = marks
+            cleanupLimit = marks[slot] or privateLimits.maxSegments
+            marks[slot] = math.max(cleanupLimit, segmentCount)
         end
         for index = 1, segmentCount do
-            local chunk = text:sub((index - 1) * SEGMENT_BYTES + 1, index * SEGMENT_BYTES)
-            envelope.segments[index] = {path=store:_path(kind, slot, index), bytes=#chunk, checksum=Json.checksum(chunk, yield)}
+            local chunk = nativeRoads and chunks[index] or text:sub((index - 1) * SEGMENT_BYTES + 1, index * SEGMENT_BYTES)
+            envelope.segments[index] = {path=store:_path(kind, slot, index), bytes=#chunk, checksum=nativeRoads and NativeRoadCodec.blockChecksum(chunk,yield) or Json.checksum(chunk, yield)}
             yield(0.15 + 0.15 * index / segmentCount)
         end
         local encoded, encodeError = Json.encode(envelope, envelopeLimits)
         if not encoded then JobBoundary.fail(encodeError, 0) end
         if inventory then
-            local enforced, budgetError = store:_enforcePublic(inventory, yield, {kind=kind, slot=slot, bytes=#text + #encoded, generation=generation - 1})
+            local enforced, budgetError = store:_enforcePublic(inventory, yield, {kind=kind, slot=slot, bytes=bytes + #encoded, generation=generation - 1})
             if not enforced then JobBoundary.fail(budgetError, 0) end
             local target = inventory.kinds[kind].slots[slot]
             for _, path in ipairs(target.paths) do
@@ -511,16 +588,16 @@ function Store:saveJob(kind, value)
                 if not ok then JobBoundary.fail(err, 0) end
                 yield()
             end
-            inventory.bytes = inventory.bytes - target.bytes + #text + #encoded
-            inventory.kinds[kind].bytes = inventory.kinds[kind].bytes - target.bytes + #text + #encoded
+            inventory.bytes = inventory.bytes - target.bytes + bytes + #encoded
+            inventory.kinds[kind].bytes = inventory.kinds[kind].bytes - target.bytes + bytes + #encoded
             local paths = {store:_path(kind, slot)}
             for index = 1, segmentCount do paths[#paths + 1] = store:_path(kind, slot, index) end
-            inventory.kinds[kind].slots[slot] = {bytes=#text + #encoded, paths=paths}
+            inventory.kinds[kind].slots[slot] = {bytes=bytes + #encoded, paths=paths}
             inventory.kinds[kind].order = envelope.cacheOrder
             inventory.measured, inventory.state = false, "writing"
         end
         for index = 1, segmentCount do
-            local chunk = text:sub((index - 1) * SEGMENT_BYTES + 1, index * SEGMENT_BYTES)
+            local chunk = nativeRoads and chunks[index] or text:sub((index - 1) * SEGMENT_BYTES + 1, index * SEGMENT_BYTES)
             local path = store:_path(kind, slot, index)
             local ok, writeError = callWrite(store.io, path, chunk)
             if not ok then JobBoundary.fail(writeError, 0) end
@@ -535,6 +612,32 @@ function Store:saveJob(kind, value)
         if verified ~= encoded then JobBoundary.fail(readError or "storage envelope verification failed", 0) end
         store.loaded[kind] = generation
         local state = "saved"
+        local cleanup
+        if not inventory then
+            cleanup = {state="complete", reclaimedSegments=0, errors={}, failedPaths=0,
+                physicalRemoval=type(store.io.remove) == "function" and "removed" or "truncated"}
+            for index = segmentCount + 1, cleanupLimit do
+                local surplus = store:_path(kind, slot, index)
+                local old, _, missing = callRead(store.io, surplus, SEGMENT_BYTES)
+                local cleaned, cleanupError = true, nil
+                if (old and #old > 0) or (not old and not missing) then
+                    cleaned, cleanupError = store:_removeOwned(surplus)
+                    if cleaned then
+                        local remainder, verifyError, removed = callRead(store.io, surplus, SEGMENT_BYTES)
+                        if remainder ~= "" and not removed then
+                            cleaned, cleanupError = nil, verifyError or "private segment cleanup verification failed"
+                        end
+                    end
+                    if cleaned then cleanup.reclaimedSegments = cleanup.reclaimedSegments + 1 end
+                end
+                if not cleaned then
+                    cleanup.state, cleanup.failedPaths = "partial", cleanup.failedPaths + 1
+                    if #cleanup.errors < 8 then cleanup.errors[#cleanup.errors + 1] = tostring(cleanupError) end
+                end
+                yield()
+            end
+            if cleanup.state == "complete" then store.privateWatermarks[kind][slot] = segmentCount end
+        end
         if inventory then
             if inventory.bytes > store.publicBudgetBytes then
                 local enforced, budgetError = store:_enforcePublic(inventory, yield)
@@ -544,7 +647,7 @@ function Store:saveJob(kind, value)
             inventory.measured, inventory.withinBudget, inventory.state = true, inventory.bytes <= store.publicBudgetBytes, "within_budget"
         end
         return {kind = kind, state = state, generation = generation, slot = slot,
-            bytes = #text, segments = segmentCount, checksum = envelope.checksum}
+            bytes = bytes, segments = segmentCount, checksum = envelope.checksum, cleanup=cleanup}
     end)
     local function release()
         if store.active[kind] == owner then store.active[kind] = nil end
@@ -574,9 +677,36 @@ function Store:import(text, kind)
     local dataLimits = limitsFor(kind).data
     local value, err = Json.decode(text, dataLimits)
     if value == nil then return nil, err end
-    local ok, future = pcall(stagedValidation, value, dataLimits)
+    local ok, future = pcall(stagedValidation, value, dataLimits, nil, kind)
     if not ok then return nil, tostring(future) end
     return value, nil, {readOnly = future, state = future and "future" or "staged", kind = kind}
+end
+
+function Store:importJob(text, kind)
+    local cancelled,done,result,failure=false,false,nil,nil
+    local workBudget
+    local thread=JobBoundary.create(function()
+        if not kindValid(kind) then JobBoundary.fail("invalid storage kind") end
+        local dataLimits=limitsFor(kind).data
+        local function yield() coroutine.yield(); return workBudget end
+        local value,err=decode(text,dataLimits,yield)
+        if value==nil then JobBoundary.fail(err) end
+        local future=stagedValidation(value,dataLimits,yield,kind)
+        return {value=value,status={readOnly=future,state=future and "future" or "staged",kind=kind}}
+    end)
+    return {key="import-data",priority=2,signature=tostring(kind),
+        cancel=function() cancelled=true end,
+        step=function(maxOps,budget)
+            if cancelled then return {done=true,error="cancelled"} end
+            workBudget=budget
+            for op=1,math.max(1,math.min(100000,math.floor(tonumber(maxOps) or 16))) do
+                if done or op>1 and budget and budget.clock()>=budget.deadline then break end
+                local ok,value=JobBoundary.resume(thread)
+                if not ok then done,failure=true,tostring(value)
+                elseif coroutine.status(thread)=="dead" then done,result=true,value end
+            end
+            return {done=done,progress=done and 1 or 0,result=result,error=failure}
+        end}
 end
 
 local function redact(value, policy, key, seen)
@@ -587,7 +717,9 @@ local function redact(value, policy, key, seen)
     local out = Json.isArray(value) and Json.array() or {}
     for field, item in pairs(value) do
         local remove = type(field) == "string" and policy.fields and policy.fields[field]
-        if policy.profile and (field == "scope" or field == "scopeId" or field == "profile" or field == "world" or field == "character" or field == "serverAddress") then remove = true end
+        if policy.profile and (field == "scope" or field == "scopeId" or field == "profile" or field == "privacy.profile"
+            or field == "world" or field == "character" or field == "serverAddress"
+            or field == "lineageId" and value.sourceId == "knoxatlas:private") then remove = true end
         if policy.names and (field == "name" or field == "label" or field == "notes" or field == "note") then remove = true end
         if policy.coordinates and (field == "point" or field == "target" or field == "approach" or field == "geometry" or field == "entry" or field == "exit"
             or field == "x" or field == "y" or field == "z" or field == "mapId") then remove = true end

@@ -2,6 +2,8 @@
 """Stage and own a disposable, stock Project Zomboid activation probe."""
 
 import argparse
+from contextlib import contextmanager, ExitStack
+import fcntl
 import hashlib
 import json
 import os
@@ -13,10 +15,12 @@ import socket
 import stat
 import subprocess
 import time
+import zipfile
 
 FIXTURE = Path(__file__).resolve().parents[1] / "tests/live/fixtures/KnoxAtlasProbe"
 ATLAS = Path(__file__).resolve().parents[1] / "Contents/mods/KnoxAtlas"
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid"
+ARCHIVE_LIMITS = {"compressed_bytes": 67108864, "members": 16384, "member_bytes": 16777216, "expanded_bytes": 134217728}
 MAIN = {"client": "zombie.gameStates.MainScreenState", "server": "zombie.network.GameServer"}
 
 
@@ -37,6 +41,154 @@ def state_path(raw):
     return path
 
 
+def digest(path):
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1048576), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def tree_files(path):
+    return {str(file.relative_to(path)): digest(file) for file in sorted(path.rglob("*")) if file.is_file()}
+
+
+def private_path(raw):
+    path = Path(raw).expanduser().absolute()
+    if any(item.is_symlink() for item in (path, *path.parents)):
+        raise ValueError("disposable paths must not traverse symbolic links")
+    return state_path(path)
+
+
+def cache_path(manifest, role, state):
+    return private_path(manifest.get("caches", {}).get(role, str(state / role)))
+
+
+def jvm_paths(state, role):
+    return tuple(private_path(state / f"{role}-{name}") for name in ("home", "tmp"))
+
+
+def active_cache(cache):
+    argument = f"-cachedir={cache}".encode()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if argument in entry.joinpath("cmdline").read_bytes().split(b"\0"):
+                return True
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
+    return False
+
+
+def archive_files(archive, expected):
+    if not isinstance(expected, str) or len(expected) != 64 or any(char not in "0123456789abcdef" for char in expected):
+        raise ValueError("archive requires its explicit frozen SHA-256")
+    files, selected, names = {}, [], {}
+    prefix = "KnoxAtlas/Contents/mods/KnoxAtlas/"
+    with archive.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size > ARCHIVE_LIMITS["compressed_bytes"]:
+            raise ValueError("archive exceeds its compressed byte limit")
+        checksum, compressed = hashlib.sha256(), 0
+        for chunk in iter(lambda: stream.read(1048576), b""):
+            compressed += len(chunk)
+            if compressed > ARCHIVE_LIMITS["compressed_bytes"]:
+                raise ValueError("archive exceeds its compressed byte limit")
+            checksum.update(chunk)
+        if checksum.hexdigest() != expected:
+            raise ValueError("archive does not match its explicit frozen SHA-256")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as package:
+            entries = package.infolist()
+            if len(entries) > ARCHIVE_LIMITS["members"]:
+                raise ValueError("archive exceeds its member count limit")
+            declared = 0
+            for info in entries:
+                declared += info.file_size
+                if info.file_size > ARCHIVE_LIMITS["member_bytes"] or declared > ARCHIVE_LIMITS["expanded_bytes"]:
+                    raise ValueError("archive exceeds its declared expanded byte limits")
+                if not info.filename.startswith(prefix):
+                    continue
+                raw = info.filename[len(prefix):]
+                if not raw and info.is_dir():
+                    continue
+                relative = Path(raw)
+                name = str(relative)
+                mode = stat.S_IFMT(info.external_attr >> 16)
+                directory = info.is_dir()
+                if not raw or relative.is_absolute() or ".." in relative.parts or name == "." or "\\" in raw or info.orig_filename != info.filename or name in names:
+                    raise ValueError("archive contains an unsafe or duplicate runtime path")
+                if mode not in (0, stat.S_IFDIR if directory else stat.S_IFREG) or info.flag_bits & 1 or (directory and info.file_size):
+                    raise ValueError("archive contains an unsupported runtime member type")
+                if any(str(parent) in names and not names[str(parent)] for parent in relative.parents if str(parent) != ".") or (not directory and any(previous.startswith(name + "/") for previous in names)):
+                    raise ValueError("archive runtime paths contain a file and ancestor conflict")
+                names[name] = directory
+                if not directory:
+                    selected.append((name, info))
+            if "42/mod.info" not in names or names["42/mod.info"]:
+                raise ValueError("archive does not contain an Atlas mod")
+            expanded = 0
+            for name, info in selected:
+                data = bytearray()
+                with package.open(info) as member:
+                    while True:
+                        chunk = member.read(min(1048576, ARCHIVE_LIMITS["member_bytes"] - len(data) + 1, ARCHIVE_LIMITS["expanded_bytes"] - expanded + 1))
+                        if not chunk:
+                            break
+                        data.extend(chunk)
+                        expanded += len(chunk)
+                        if len(data) > ARCHIVE_LIMITS["member_bytes"] or expanded > ARCHIVE_LIMITS["expanded_bytes"]:
+                            raise ValueError("archive exceeds its actual expanded byte limits")
+                if len(data) != info.file_size:
+                    raise ValueError("archive member differs from its declared expanded size")
+                files[name] = bytes(data)
+    return files
+
+
+@contextmanager
+def launch_lease(state, role):
+    initial = json.loads((state / "probe.json").read_text())
+    cache = cache_path(initial, role, state)
+    path = cache / ".knoxatlas-launch.lock"
+    if path.is_symlink():
+        raise ValueError("cache launch lease must not be a symbolic link")
+    with path.open("a") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        manifest = json.loads((state / "probe.json").read_text())
+        if cache_path(manifest, role, state) != cache:
+            raise ValueError("cache changed while acquiring its launch lease")
+        record = manifest["processes"].get(role)
+        if (record and owned_process(record, state)) or active_cache(cache):
+            raise ValueError(f"an owned {role} cache is already running")
+        yield manifest
+
+
+def install_files(files, target):
+    target.mkdir(parents=True)
+    for name, data in files.items():
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def validate_artifacts(manifest):
+    for name, expected in manifest.get("runtime_files", {}).items():
+        if digest(Path(manifest["game"]) / name) != expected:
+            raise ValueError(f"staged runtime changed: {name}")
+    if manifest.get("archive") and digest(Path(manifest["archive"])) != manifest["archive_sha256"]:
+        raise ValueError("frozen archive changed")
+    for role, expected in manifest.get("installed_files", {}).items():
+        if tree_files(Path(manifest["caches"][role]) / "mods" / manifest["mod_id"]) != expected:
+            raise ValueError(f"installed {role} mod files changed")
+    graphics = manifest.get("graphics", {})
+    for name, expected in graphics.get("files", {}).items():
+        if digest(Path(graphics["support"]) / name) != expected:
+            raise ValueError("optional VirtualGL support changed")
+    for name, expected in manifest.get("source_files", {}).items():
+        if digest(Path(name)) != expected:
+            raise ValueError("live harness source changed after staging")
+
+
 def free_port(requested=0):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", requested))
@@ -49,23 +201,75 @@ def stage(args, state):
     game = args.game.expanduser().resolve()
     if not (game / "jre64/bin/java").is_file() or not (game / "projectzomboid.jar").is_file():
         raise ValueError("--game must contain stock jre64/bin/java and projectzomboid.jar")
-    port, udp_port = free_port(args.port), free_port(args.udp_port)
-    while udp_port == port:
-        if args.udp_port:
-            raise ValueError("--port and --udp-port must differ")
-        udp_port = free_port()
-    state.mkdir(parents=True, exist_ok=True)
-    state.chmod(0o700)
-    subject = ATLAS if args.subject == "atlas" else FIXTURE
-    mod_id = "KnoxAtlas" if args.subject == "atlas" else "KnoxAtlasProbe"
-    client, server = state / "client", state / "server"
+    archive = getattr(args, "archive", None)
+    files = archive_files(archive.expanduser().resolve(), args.archive_sha256) if archive else None
+    if archive and args.subject != "atlas":
+        raise ValueError("--archive requires --subject atlas")
+    if args.observer and args.subject != "atlas":
+        raise ValueError("--observer requires the Atlas subject")
+    client = private_path(getattr(args, "cache", None) or state / "client")
+    server = private_path(getattr(args, "server_cache", None) or state / "server")
+    evidence = private_path(getattr(args, "evidence", None) or state / "evidence")
+    paths = (client, server, evidence, *(path for role in MAIN for path in jvm_paths(state, role)))
+    if any(left == right or left.is_relative_to(right) or right.is_relative_to(left) for index, left in enumerate(paths) for right in paths[index + 1:]):
+        raise ValueError("cache, evidence, and JVM destinations must be separate")
+    for path in paths:
+        if path.exists() and any(path.iterdir()):
+            raise ValueError("cache and evidence destinations must be fresh and empty")
+    clone = getattr(args, "clone_cache", None)
+    with ExitStack() as leases:
+        if clone:
+            clone = private_path(clone)
+            if any(path == clone or path.is_relative_to(clone) or clone.is_relative_to(path) for path in (state, *paths)):
+                raise ValueError("clone source and every destination must be separate")
+            owner = clone / ".knoxatlas-owner.json"
+            binding = json.loads(owner.read_text())
+            source_state = private_path(binding["state"])
+            source = leases.enter_context(launch_lease(source_state, "client"))
+            binding = json.loads(owner.read_text())
+            if binding.get("state") != str(source_state) or binding.get("cache") != str(clone) or binding.get("role") != "client":
+                raise ValueError("clone source ownership changed")
+            if source.get("state") != str(source_state) or source.get("schema_version") != 1 or cache_path(source, "client", source_state) != clone:
+                raise ValueError("clone source ownership changed")
+            if any(owned_process(record, source_state) for record in source["processes"].values()):
+                raise ValueError("clone source has a running owned process")
+            if any(path.is_symlink() for path in clone.rglob("*")):
+                raise ValueError("clone source contains a symbolic link")
+        port, udp_port = free_port(args.port), free_port(args.udp_port)
+        while udp_port == port:
+            if args.udp_port:
+                raise ValueError("--port and --udp-port must differ")
+            udp_port = free_port()
+        state.mkdir(parents=True, exist_ok=True)
+        state.chmod(0o700)
+        subject = ATLAS if args.subject == "atlas" else FIXTURE
+        mod_id = "KnoxAtlas" if args.subject == "atlas" else "KnoxAtlasProbe"
+        if clone:
+            if client.exists():
+                client.rmdir()
+            shutil.copytree(clone, client)
+            if (client / "mods").exists():
+                shutil.rmtree(client / "mods")
+            if (client / "Lua/AtlasVerify").exists():
+                shutil.rmtree(client / "Lua/AtlasVerify")
     (client / "mods").mkdir(parents=True)
     (server / "Server").mkdir(parents=True)
-    shutil.copytree(subject, client / "mods" / mod_id)
+    evidence.mkdir(parents=True, exist_ok=True)
+    for path in (client, server, evidence):
+        path.chmod(0o700)
+    for role in MAIN:
+        for path in jvm_paths(state, role):
+            path.mkdir(mode=0o700, exist_ok=True)
+            path.chmod(0o700)
+    if files is not None:
+        install_files(files, client / "mods" / mod_id)
+    else:
+        shutil.copytree(subject, client / "mods" / mod_id)
     (client / "mods/default.txt").write_text(
         f"VERSION = 1,\nmods\n{{\n    mod = {mod_id},\n}}\nmaps\n{{\n}}\n", encoding="utf-8"
     )
-    (client / "options.ini").write_text(
+    if not clone:
+        (client / "options.ini").write_text(
         "version=7\nwidth=1280\nheight=720\nfullScreen=false\nborderless=false\n"
         "tutorialDone=true\nshowFirstTimeSneakTutorial=false\nshowFirstTimeSearchTutorial=false\n"
         "doneNewSaveFolder=true\n", encoding="utf-8"
@@ -77,24 +281,32 @@ def stage(args, state):
     )
     if args.server_opt_in:
         (server / "mods").mkdir()
-        shutil.copytree(subject, server / "mods" / mod_id)
+        if files is not None:
+            install_files(files, server / "mods" / mod_id)
+        else:
+            shutil.copytree(subject, server / "mods" / mod_id)
     if args.observer:
-        if args.subject != "atlas" or not args.server_opt_in:
-            raise ValueError("--observer requires the Atlas subject and normal server opt-in")
         observer = FIXTURE.parent / "AtlasVerify"
-        for cache in (client, server):
+        for cache in (client, server) if args.server_opt_in else (client,):
             shutil.copytree(observer, cache / "mods/AtlasVerify")
+        (client / "mods/default.txt").write_text((client / "mods/default.txt").read_text().replace("mod = KnoxAtlas,", "mod = KnoxAtlas,\n    mod = AtlasVerify,"))
         config_path = server / "Server/knoxatlas-probe.ini"
         config_path.write_text(config_path.read_text().replace("Mods=KnoxAtlas\n", "Mods=KnoxAtlas;AtlasVerify\n"))
-    digest = hashlib.sha256()
-    for file in sorted(subject.rglob("*")):
-        if file.is_file():
-            digest.update(str(file.relative_to(subject)).encode())
-            digest.update(file.read_bytes())
+    fixture_digest = hashlib.sha256()
+    for name, value in sorted(tree_files(client / "mods" / mod_id).items()):
+        fixture_digest.update(name.encode())
+        fixture_digest.update((client / "mods" / mod_id / name).read_bytes())
     manifest = {"schema_version": 1, "game": str(game), "state": str(state),
-                "port": port, "udp_port": udp_port, "fixture_sha256": digest.hexdigest(),
+                "port": port, "udp_port": udp_port, "fixture_sha256": fixture_digest.hexdigest(),
                 "created_at": time.time(), "processes": {}, "subject": args.subject,
                 "mod_id": mod_id, "server_opt_in": args.server_opt_in}
+    manifest.update({"caches": {"client": str(client), "server": str(server)}, "evidence": str(evidence),
+                     "observer": args.observer, "runtime_files": {name: digest(game / name) for name in ("projectzomboid.jar", "jre64/bin/java")},
+                     "installed_files": {role: tree_files(cache / "mods" / mod_id) for role, cache in (("client", client), ("server", server)) if (cache / "mods" / mod_id).exists()}})
+    if archive:
+        manifest.update({"archive": str(archive.expanduser().resolve()), "archive_sha256": args.archive_sha256})
+    for role, cache in (("client", client), ("server", server)):
+        write_json(cache / ".knoxatlas-owner.json", {"state": str(state), "cache": str(cache), "role": role})
     write_json(state / "probe.json", manifest)
     write_json(state / "server-admin.json", {"username": "probe_admin_" + secrets.token_hex(4),
                                               "password": secrets.token_urlsafe(24)})
@@ -112,25 +324,35 @@ def process_identity(pid):
 
 def owned_process(record, state):
     role = record["role"]
-    if role not in MAIN or record["cache_argument"] != f"-cachedir={state / role}":
+    manifest = json.loads((state / "probe.json").read_text())
+    if role not in MAIN or record["cache_argument"] != f"-cachedir={cache_path(manifest, role, state)}":
         raise ValueError("process record does not belong to this state's role cache")
     identity = process_identity(record["pid"])
     if identity is None or identity[2] == "Z":
         return False
     if identity[0] != record["start_ticks"] or record["cache_argument"] not in identity[1] or MAIN[record["role"]] not in identity[1]:
         raise ValueError("process identity changed; refusing to signal or replace its ownership record")
+    if identity[1] != java_command(manifest, role, state):
+        raise ValueError("process command differs from the exact staged launch")
+    process = Path("/proc") / str(record["pid"])
+    if process.stat().st_uid != os.getuid() or identity[1].count(record["cache_argument"]) != 1 or sum(part.startswith("-cachedir=") for part in identity[1]) != 1:
+        raise ValueError("process user or cache identity changed")
+    if process.joinpath("exe").resolve() != Path(record["exe"]) or process.joinpath("cwd").resolve() != Path(record["cwd"]):
+        raise ValueError("process executable or working directory changed")
     return True
 
 
 def java_command(manifest, role, state):
     game = Path(manifest["game"])
+    home, temporary = jvm_paths(state, role)
     command = [str(game / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC",
                "--enable-native-access=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+               f"-Duser.home={home}", f"-Djava.io.tmpdir={temporary}",
                "-Dzomboid.steam=0", "-Dzomboid.znetlog=1", "-Djava.library.path=.:natives",
                "-XX:-OmitStackTraceInFastThrow", "-Djava.security.egd=file:/dev/urandom"]
     if role == "server":
         command.append("-Djava.awt.headless=true")
-    command += ["-cp", ".:projectzomboid.jar", MAIN[role], f"-cachedir={state / role}", "-nosteam"]
+    command += ["-cp", ".:projectzomboid.jar", MAIN[role], f"-cachedir={cache_path(manifest, role, state)}", "-nosteam"]
     if role == "client":
         command += ["-modfolders", "mods", "-nosound", "-novoip"]
     else:
@@ -141,17 +363,25 @@ def java_command(manifest, role, state):
     return command
 
 
-def launch(args, state, manifest):
+def launch(args, state, manifest, *, supervise=None, on_spawn=None, cleanup_budget=None, admitted=False):
     role = args.command.removeprefix("launch-")
+    if not args.dry_run and not admitted:
+        with launch_lease(state, role) as current:
+            return launch(args, state, current, supervise=supervise, on_spawn=on_spawn, cleanup_budget=cleanup_budget, admitted=True)
     record = manifest["processes"].get(role)
     if record and owned_process(record, state):
         raise ValueError(f"an owned {role} is already running")
+    validate_artifacts(manifest)
+    home, temporary = jvm_paths(state, role)
+    for path in (home, temporary):
+        if not path.is_dir() or path.stat().st_uid != os.getuid() or stat.S_IMODE(path.stat().st_mode) != 0o700:
+            raise ValueError("owned JVM home and temporary directories must be private directories")
     command = java_command(manifest, role, state)
     public_command = list(command)
     if "-adminpassword" in public_command:
         public_command[public_command.index("-adminpassword") + 1] = "<ephemeral-test-password>"
     if args.dry_run:
-        return {"argv": public_command, "cwd": manifest["game"], "cache": str(state / role)}
+        return {"argv": public_command, "cwd": manifest["game"], "cache": str(cache_path(manifest, role, state))}
     if role == "client" and not os.environ.get("DISPLAY"):
         raise ValueError("launch-client requires an owned display in DISPLAY")
     if role == "server":
@@ -161,7 +391,13 @@ def launch(args, state, manifest):
         "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH", "LD_PRELOAD"
     }}
     game = Path(manifest["game"])
+    env.update({"HOME": str(home), "TMPDIR": str(temporary)})
     env["LD_LIBRARY_PATH"] = f"{game}:{game / 'natives'}:{game / 'jre64/lib'}"
+    graphics = manifest.get("graphics", {})
+    if graphics.get("backend") == "virtualgl":
+        env["LD_PRELOAD"] = ":".join(str(Path(graphics["support"]) / name) for name in ("libdlfaker.so", "libvglfaker.so"))
+        env["VGL_DISPLAY"] = graphics["vgl_display"]
+        env["VGL_COMPRESS"] = "proxy"
     log = state / f"{role}-stdout.txt"
     console_fd = None
     if role == "server":
@@ -179,26 +415,40 @@ def launch(args, state, manifest):
     finally:
         if console_fd is not None:
             os.close(console_fd)
+    if on_spawn is not None:
+        on_spawn(process)
     identity = process_identity(process.pid)
-    if identity is None:
+    if identity is None or identity[2] == "Z":
+        process.wait(timeout=cleanup_budget() if cleanup_budget is not None else 10)
         raise ValueError(f"{role} exited before ownership was recorded; inspect {log}")
     record = {"pid": process.pid, "start_ticks": identity[0], "role": role,
-              "cache_argument": f"-cachedir={state / role}", "argv": public_command,
-              "stdout": str(log), "launched_at": time.time()}
+              "cache_argument": f"-cachedir={cache_path(manifest, role, state)}", "argv": public_command,
+              "stdout": str(log), "launched_at": time.time(), "exe": str(game.joinpath("jre64/bin/java").resolve()), "cwd": str(game)}
+    if Path(f"/proc/{process.pid}/exe").resolve() != Path(record["exe"]):
+        process.terminate()
+        process.wait(timeout=cleanup_budget() if cleanup_budget is not None else 10)
+        raise ValueError("launched process is not the stock runtime executable")
     manifest["processes"][role] = record
     try:
         write_json(state / "probe.json", manifest)
     except OSError:
         process.terminate()
-        process.wait(timeout=10)
+        process.wait(timeout=cleanup_budget() if cleanup_budget is not None else 10)
         raise
+    if supervise is not None:
+        return supervise(process, record)
     if args.foreground:
         print(json.dumps(record, indent=2), flush=True)
         try:
-            record["exit_code"] = process.wait()
-        except KeyboardInterrupt:
+            record["exit_code"] = process.wait(timeout=getattr(args, "seconds", 3600))
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
             process.terminate()
-            record["exit_code"] = process.wait(timeout=15)
+            try:
+                record["exit_code"] = process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                record["exit_code"] = process.wait(timeout=5)
+            record["signal_fallback"] = True
     return record
 
 
@@ -238,6 +488,13 @@ def main():
     parser.add_argument("command", choices=["stage", "launch-client", "launch-server", "status", "stop", "command"])
     parser.add_argument("--state", required=True, help="fresh child of ~/.../app-verification/KnoxAtlas/")
     parser.add_argument("--game", type=Path, default=DEFAULT_GAME)
+    parser.add_argument("--cache", type=Path, help="fresh explicit disposable client cache")
+    parser.add_argument("--server-cache", type=Path)
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--clone-cache", type=Path, help="stopped cache created by this probe")
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--archive-sha256")
+    parser.add_argument("--seconds", type=float, default=3600)
     parser.add_argument("--port", type=int, default=0, help="loopback server port; 0 selects an unused port")
     parser.add_argument("--udp-port", type=int, default=0)
     parser.add_argument("--dry-run", action="store_true", help="print a launch command without starting it")
@@ -250,7 +507,7 @@ def main():
     if not 0 <= args.port <= 65535 or not 0 <= args.udp_port <= 65535:
         parser.error("ports must be between 0 and 65535")
     try:
-        state = state_path(args.state)
+        state = private_path(args.state)
         if args.command == "stage":
             if args.dry_run:
                 raise ValueError("stage itself does not launch anything; --dry-run applies to launch commands")
@@ -272,7 +529,7 @@ def main():
                 result = {role: {**record, "running": owned_process(record, state)}
                           for role, record in manifest["processes"].items()}
         print(json.dumps(result, indent=2))
-    except (OSError, ValueError, KeyError) as failure:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as failure:
         parser.exit(1, f"probe: {failure}\n")
 
 

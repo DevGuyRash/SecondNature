@@ -15,6 +15,55 @@ function Data.isOwned(value)
     return type(value)=="table" and value._ownedCatalogData==ownedTag
 end
 
+function Data.sameRecordStorage(current,prior,pulse)
+    if type(current)~="table" or type(prior)~="table" or getmetatable(current)~=nil or getmetatable(prior)~=nil
+        or type(current.data)~="table" or type(prior.data)~="table" or getmetatable(current.data)~=nil or getmetatable(prior.data)~=nil
+        or not Data.isOwned(current.data) or not Data.isOwned(prior.data) then return false end
+    local forward,reverse,pending={},{},{}
+    local function step() if pulse then pulse() end end
+    local function same(a,b)
+        local kind=type(a)
+        if kind~=type(b) then return false end
+        if kind=="string" then
+            if #a~=#b then return false end
+            for first=1,#a,1024 do
+                local last=math.min(first+1023,#a)
+                if a:sub(first,last)~=b:sub(first,last) then return false end
+                step()
+            end
+            return true
+        end
+        if kind=="number" then return a==b and a==a and math.abs(a)<math.huge and (a~=0 or 1/a==1/b) end
+        if kind=="nil" or kind=="boolean" then return a==b end
+        if kind~="table" then return false end
+        if a==Json.null or b==Json.null or a==ownedTag or b==ownedTag then return a==b end
+        if forward[a] or reverse[b] then return forward[a]==b and reverse[b]==a end
+        if not Json.isDataTable(a) or not Json.isDataTable(b) or getmetatable(a)~=getmetatable(b) then return false end
+        forward[a],reverse[b]=b,a
+        pending[#pending+1]={a,b}
+        return true
+    end
+    local function key(value)
+        local kind=type(value)
+        return (kind=="string" or kind=="number") and same(value,value)
+    end
+    if not same(current,prior) then return false end
+    while #pending>0 do
+        local pair=pending[#pending];pending[#pending]=nil
+        local a,b=pair[1],pair[2]
+        for name,value in pairs(a) do
+            if not key(name) or b[name]==nil or not same(value,b[name]) then return false end
+            step()
+        end
+        for name in pairs(b) do
+            if not key(name) or a[name]==nil then return false end
+            step()
+        end
+        step()
+    end
+    return true
+end
+
 function Data.ordinal(value)
     if value<0 or value>=16777216 or value%1~=0 then JobBoundary.fail("Compact catalog ordinal exceeds its supported range") end
     local a=math.floor(value/262144)%64+1

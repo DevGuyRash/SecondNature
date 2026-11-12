@@ -355,9 +355,45 @@ function Bridge:readModFileJob(modId,path,limit)
     return job
 end
 
-function Bridge:catalogJob(onDefinitions,priorIdentity)
+local function priorDefinitionParts(source,lineage)
+    local selected,ambiguous={},{}
+    local function owned(value)
+        return type(value)=="table" and getmetatable(value)==nil and value.normalized==true and value.ownerId=="local_game" and value.ownerLineage==lineage
+    end
+    local function select(part)
+        if not owned(part) or part.kind~="packed-records" or part.parts~=nil or part.nativeLocations~=nil or type(part.signature)~="string" then return end
+        local environment,stage,hash=part.signature:match("^(%x%x%x%x%x%x%x%x):([%a%-]+):(%x%x%x%x%x%x%x%x)$")
+        local role=stage=="items-and-vehicles" and "itemsAndVehicles" or stage=="recipes" and "recipes" or nil
+        if not environment or not hash or not role then return end
+        if selected[role] or ambiguous[role] then selected[role]=nil;ambiguous[role]=true else selected[role]=part end
+    end
+    if not owned(source) then return selected end
+    if source.kind=="packed-records" then select(source);return selected end
+    if source.kind~="combined-records" or type(source.parts)~="table" or getmetatable(source.parts)~=nil then return selected end
+    local count=0
+    for index,part in pairs(source.parts) do
+        if type(index)~="number" or index%1~=0 or index<1 or index>4 or type(part)~="table" or getmetatable(part)~=nil then return {} end
+        if part.kind=="packed-records" then
+            if not owned(part) or part.parts~=nil or part.nativeLocations~=nil then return {} end
+        elseif part.kind=="native-locations" then
+            if part.normalized~=true or part.parts~=nil or part.nativeLocations~=part.storage or part.storage~=source.nativeLocations then return {} end
+        else return {} end
+        count=count+1
+    end
+    for index=1,count do
+        local part=source.parts[index]
+        if not part then return {} end
+        select(part)
+    end
+    return selected
+end
+
+function Bridge:catalogJob(onDefinitions,priorIdentity,priorSource)
     local bridge=self
-    return Scheduler.job("native-definitions",5,self.modSignature..self.mapSignature,function(pulse)
+    local lineage=bridge.build..":"..bridge.modSignature
+    local prior=priorDefinitionParts(priorSource,lineage)
+    priorSource=nil
+    local job=Scheduler.job("native-definitions",5,self.modSignature..self.mapSignature,function(pulse)
         local coverage={}
         local report={phase="definitions",progress=0,processed=0,records=0,relations=0}
         local definitionCount,enrichmentCount,withinCount=0,0,0
@@ -384,7 +420,6 @@ function Bridge:catalogJob(onDefinitions,priorIdentity)
             resolvedMods[#resolvedMods+1]={id=id,version=call(info,"getModVersion"),versionDir=call(info,"getVersionDir")};checkpoint()
         end
         local environment=fingerprint({build=bridge.build,mods=resolvedMods,maps=strings(global("getLotDirectories")),rules=bridge:rules().signature},checkpoint)
-        local lineage=bridge.build..":"..bridge.modSignature
         local records=Catalog.recordBuilder("local_game",lineage,checkpoint)
         local enrichment=Catalog.recordBuilder("local_game",lineage,checkpoint)
         recipeEdges=Catalog.relationBuilder("local_game",lineage,checkpoint)
@@ -455,11 +490,15 @@ function Bridge:catalogJob(onDefinitions,priorIdentity)
                 report.processed=index+1;report.progress=report.processed/math.max(1,report.total);checkpoint()
             end
             if domain.method=="getAllVehicleScripts" then
-                definitionParts[#definitionParts+1]=records.finish(environment..":items-and-vehicles:"..fingerprint(definitionHashes,checkpoint))
+                local candidate=prior.itemsAndVehicles;prior.itemsAndVehicles=nil
+                definitionParts[#definitionParts+1]=records.finish(environment..":items-and-vehicles:"..fingerprint(definitionHashes,checkpoint),candidate)
+                candidate=nil
                 records=Catalog.recordBuilder("local_game",lineage,checkpoint);publishDefinitions("items_and_vehicles")
             end
         end
-        definitionParts[#definitionParts+1]=records.finish(environment..":recipes:"..fingerprint(definitionHashes,checkpoint));records=nil
+        local candidate=prior.recipes;prior.recipes=nil
+        definitionParts[#definitionParts+1]=records.finish(environment..":recipes:"..fingerprint(definitionHashes,checkpoint),candidate)
+        candidate,records,prior=nil,nil,nil
         recipeData=recipeEdges.finish();recipeEdges=nil;activeEdges=enrichmentEdges
         publishDefinitions("complete")
         local buildings=call(call(global("getWorld"),"getMetaGrid"),"getBuildings")
@@ -521,6 +560,26 @@ function Bridge:catalogJob(onDefinitions,priorIdentity)
             recordSource=Catalog.combineRecordSources(definitionParts,signature),relationStores={recipeData,enrichmentData},
             relationGroups=groups,records={},relations={},coverage=coverage}
     end)
+    local step,cancel=job.step,job.cancel
+    local inactiveError
+    local function retire()
+        if prior then prior.itemsAndVehicles,prior.recipes=nil,nil end
+        prior,priorIdentity,step,cancel=nil,nil,nil,nil
+    end
+    job.step=function(maxOps,budget)
+        if not step then return {done=true,error=inactiveError} end
+        local ok,result=pcall(step,maxOps,budget)
+        if not ok then inactiveError=tostring(result);retire();error(result,0) end
+        if result.done then inactiveError=result.error;retire() end
+        return result
+    end
+    job.cancel=function()
+        local stop=cancel
+        inactiveError="Cancelled"
+        retire()
+        if stop then stop() end
+    end
+    return job
 end
 
 function Bridge:mapSourceIdentity()

@@ -583,7 +583,7 @@ function App:_queueLocalCatalog()
     end
     local current=self.partitions.local_game
     local native=current and current.recordSource and current.recordSource.nativeLocations
-    job=self.bridge:catalogJob(publish,native and native.ids)
+    job=self.bridge:catalogJob(publish,native and native.ids,current and current.recordSource)
     self.nativeJob=job; self.nativePending=true
     self.scheduler:submit(job,function(partition,failure)
         if self.nativeJob~=job then return end

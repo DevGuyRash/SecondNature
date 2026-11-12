@@ -252,11 +252,24 @@ function Catalog.relationBuilder(sourceId,lineageId,pulse)
         end}
 end
 
+local function packedRecordSource(sourceId,lineageId,signature,storage)
+    local store,ids,lookup=storage.data,storage.ids,storage.lookup
+    local read=Data.reader(store,256)
+    local function value(index,pulse)
+        return pulse and Data.reader(store,256,pulse)(index) or read(index)
+    end
+    return Catalog.recordSource({kind="packed-records",count=#ids,signature=signature,storage=storage,
+        normalized=true,ownerId=sourceId,ownerLineage=lineageId,
+        idAt=function(index) return ids[index] end,indexOf=function(id) return lookup[id] end,
+        has=function(id) return lookup[id]~=nil end,resolve=function(id,_,pulse) local index=lookup[id];return index and value(index,pulse) or nil end,
+        resolveAt=function(index,_,_,pulse) return value(index,pulse) end})
+end
+
 function Catalog.recordBuilder(sourceId,lineageId,pulse)
     local codec=Data.builder(pulse)
     local ids,lookup,strings={},{},{}
     local owner={id=sourceId,lineageId=lineageId,manifest={},entitySourceIds={sourceId},entityLineageIds={lineageId}}
-    local complete=false
+    local complete,finalCount=false,0
     local function work() if pulse then pulse() end end
     local function add(raw)
         if complete then JobBoundary.fail("Owned record builder is already complete") end
@@ -265,25 +278,27 @@ function Catalog.recordBuilder(sourceId,lineageId,pulse)
         codec.add(record);ids[#ids+1]=record.id;lookup[record.id]=#ids
         return #ids
     end
-    local function finish(signature)
+    local function finish(signature,prior)
         if complete then JobBoundary.fail("Owned record builder is already complete") end
-        complete=true
+        complete,finalCount=true,#ids
         local store=codec.store
         codec,strings=nil,nil
+        local storage={data=store,ids=ids,lookup=lookup}
+        ids,lookup=nil,nil
         Data.freezeRecordNodes(store,pulse)
         Data.owned(store)
-        local read=Data.reader(store,256)
-        local function value(index,pulse)
-            return pulse and Data.reader(store,256,pulse)(index) or read(index)
+        if type(prior)=="table" and getmetatable(prior)==nil and prior._recordSourceTag==recordSourceTag and prior.kind=="packed-records"
+            and prior.normalized==true and prior.ownerId==sourceId and prior.ownerLineage==lineageId
+            and prior.signature==signature and prior.count==finalCount and prior.parts==nil and prior.nativeLocations==nil
+            and prior.pointAt==nil and prior.fieldAt==nil and type(prior.idAt)=="function" and type(prior.indexOf)=="function"
+            and type(prior.has)=="function" and type(prior.resolve)=="function" and type(prior.resolveAt)=="function"
+            and Data.sameRecordStorage(storage,prior.storage,pulse) then
+            storage=prior.storage
         end
-        local source=Catalog.recordSource({kind="packed-records",count=#ids,signature=signature,storage={data=store,ids=ids,lookup=lookup},
-            normalized=true,ownerId=sourceId,ownerLineage=lineageId,
-            idAt=function(index) return ids[index] end,indexOf=function(id) return lookup[id] end,
-            has=function(id) return lookup[id]~=nil end,resolve=function(id,_,pulse) local index=lookup[id];return index and value(index,pulse) or nil end,
-            resolveAt=function(index,_,_,pulse) return value(index,pulse) end})
-        return source
+        store,prior=nil,nil
+        return packedRecordSource(sourceId,lineageId,signature,storage)
     end
-    return {add=add,finish=finish,count=function() return #ids end}
+    return {add=add,finish=finish,count=function() return complete and finalCount or #ids end}
 end
 
 function Catalog.combineRecordSources(parts,signature)

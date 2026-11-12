@@ -77,14 +77,14 @@ local function entityPoint(entity)
 end
 
 local function incompleteEmptyLocations(row)
-    return row and row.locationsComplete==false and #(row.locations or {})==0 and Candidates.count(row.locationCandidates)==0
+    return row and row.locationsComplete==false and row.locationCount==0 and Candidates.count(row.locationCandidates)==0
 end
 
 local function directLocationRow(entity)
     if not entity then return end
     local p=entityPoint(entity)
     if p or Candidates.count(entity.locationCandidates)>0 then
-        return {id=entity.id,entity=entity,name=entity.name,kind=entity.kind,point=p,locations=entity.locations or p and {p} or {},
+        return {id=entity.id,entity=entity,name=entity.name,kind=entity.kind,point=p,locationCount=entity.locationCount or p and 1 or 0,
             locationCandidates=entity.locationCandidates or {},locationsComplete=entity.locationsComplete~=false,
             requiresLocationChoice=entity.requiresLocationChoice==true,matchedBy={}}
     end
@@ -303,10 +303,10 @@ local function selectable(app,id,catalog,rows)
     if not rows and not row and app.selectedRows then row=app.selectedRows[id] end
     local entity=row and row.entity or Catalog.resolve(catalog or app.catalog,id)
     if not entity then return nil end
-    if not row or not row.locationCandidates or Candidates.count(row.locationCandidates)==0 and #(row.locations or {})==0 and row.locationsComplete~=false then return entity end
+    if not row or not row.locationCandidates or Candidates.count(row.locationCandidates)==0 and row.locationCount==0 and row.locationsComplete~=false then return entity end
     local value={}
     for key,item in pairs(entity) do value[key]=item end
-    value.locationCandidates=row.locationCandidates; value.locations=row.locations
+    value.locationCandidates=row.locationCandidates; value.locationCount=row.locationCount
     value.locationsComplete=row.locationsComplete; value.requiresLocationChoice=row.requiresLocationChoice
     return value
 end
@@ -1028,7 +1028,7 @@ function App:ensureSelectionDetails(ids,completed,jobKey)
             local p=entityPoint(entity)
             if p then
                 context={_catalog=Catalog.project(self.catalog)}
-                row={id=id,entity=entity,name=entity.name,kind=entity.kind,point=p,locations={p},locationCandidates={},locationsComplete=true,requiresLocationChoice=false,matchedBy={}}
+                row={id=id,entity=entity,name=entity.name,kind=entity.kind,point=p,locationCount=1,locationCandidates={},locationsComplete=true,requiresLocationChoice=false,matchedBy={}}
             end
         end
         if row then found[id]={row=row,context=context,entity=selectable(self,id,context and context._catalog,{[id]=row}),inspector=rowInspector}

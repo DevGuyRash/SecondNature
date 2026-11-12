@@ -248,7 +248,7 @@ test("Off-page location preparation retains old query witnesses and colocated lo
     equal(state.app.inspector.entity.id,"item:detail-300");equal(state.app.inspector.detailsPending,nil)
     equal(Candidates.count(state.app.inspector.entity.locationCandidates),2,"Concurrent preparation must not abandon the inspector detail request")
     local row=details.rows[1]
-    equal(row.id,"item:detail-301");equal(#row.locations,1);equal(Candidates.count(row.locationCandidates),2);equal(row.requiresLocationChoice,true)
+    equal(row.id,"item:detail-301");equal(row.locationCount,1);equal(Candidates.count(row.locationCandidates),2);equal(row.requiresLocationChoice,true)
     local candidates={};for _,candidate in Candidates.iter(row.locationCandidates) do candidates[candidate.locationId]=candidate end
     equal(candidates["room:detail-a"].approachRequired,true);equal(candidates["room:detail-a"].approachStatus,"requires_review")
     equal(candidates["room:detail-a"].approachReason,"Fixture requires review")
@@ -404,7 +404,7 @@ test("Native heavy definitions prepare one hundred rows and retain three hundred
         local details=app:view().selection.details
         equal(details.status,"ready");equal(details.preparedCount,100)
         for index,row in ipairs(details.rows) do
-            equal(row.id,batch[index]);equal(#row.locations,256);equal(Candidates.count(row.locationCandidates),256)
+            equal(row.id,batch[index]);equal(row.locationCount,256);equal(Candidates.count(row.locationCandidates),256)
             equal(row.locationsComplete,false);equal(row.requiresLocationChoice,true);equal(row.point,nil)
             for number,candidate in Candidates.iter(row.locationCandidates) do
                 equal(candidate.locationId,"room:fixture-map:"..number)

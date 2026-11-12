@@ -95,9 +95,10 @@ local candidates=search('ALL(id = "item:Base.Book_Legal" AND evidence = possible
 assert(#candidates.entityIds==1 and candidates.entityIds[1]:match(":100$"),"Police legal books have one possible mapped library, not every building")
 assert(candidates.rows[1].point.x==105 and candidates.rows[1].point.y==205)
 local plainBook=search('id = "item:Base.Book_Legal"')
-assert(#plainBook.rows==1 and #plainBook.rows[1].locations==1,"Plain item search resolves the compact native source graph")
-assert(plainBook.rows[1].locations[1].x==105 and plainBook.rows[1].locations[1].y==205)
+assert(#plainBook.rows==1 and plainBook.rows[1].locationCount==1,"Plain item search resolves the compact native source graph")
+assert(plainBook.rows[1].point.x==105 and plainBook.rows[1].point.y==205)
 assert(Candidates.at(plainBook.rows[1].locationCandidates,1).possible==true and plainBook.rows[1].requiresLocationChoice==true)
+assert(Candidates.at(plainBook.rows[1].locationCandidates,1).point.x==105 and Candidates.at(plainBook.rows[1].locationCandidates,1).point.y==205)
 local candidateEvidence=Candidates.at(plainBook.rows[1].locationCandidates,1).evidence
 local weight,zone,container=false,false,false
 for _,claim in ipairs(candidateEvidence) do
@@ -108,9 +109,9 @@ for _,claim in ipairs(candidateEvidence) do
 end
 assert(weight and zone and container,"Native weights, zone restrictions, and missing container presence remain explicit")
 local plainNeedle=search('id = "item:Base.Needle"')
-assert(#plainNeedle.rows[1].locations==1,"Global fallback does not add guessed room coordinates to plain item search")
+assert(plainNeedle.rows[1].locationCount==1,"Global fallback does not add guessed room coordinates to plain item search")
 local plainOutput=search('id = "item:Base.Hat_RagBandana"')
-assert(#plainOutput.rows[1].locations==0,"Crafting roles cannot locate produced items")
+assert(plainOutput.rows[1].locationCount==0,"Crafting roles cannot locate produced items")
 assert(#search('ALL(id = "item:Base.Book_Legal" AND evidence = observation) WITHIN building').entityIds==0,"Static loot associations never become observations")
 assert(#search('ALL(id = "item:Base.Needle" AND evidence = possible_source) WITHIN building').entityIds==1,"Global fallback remains unlocated while the library junk source stays possible")
 assert(#search('ALL(id = "item:Base.Hat_RagBandana") WITHIN building').entityIds==0,"Recipe joins do not invent loot locations for outputs")

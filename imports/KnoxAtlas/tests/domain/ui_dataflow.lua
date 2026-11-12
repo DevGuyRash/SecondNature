@@ -3634,7 +3634,7 @@ test("Compact location candidates keep explicit room choice and approach metadat
         local edge={id="choice:"..name,from=root.id,to=target.id,claim={id="claim:"..name,evidence="possible_source",sourceId="fixture"}}
         assert(builder.add(target,point,{id=target.id,depth=1,parent=root,edge=edge},target.id))
     end
-    local row={id=root.id,name="Choice",kind="item",locations={point},locationCandidates=builder.finish(),locationsComplete=false,requiresLocationChoice=true}
+    local row={id=root.id,name="Choice",kind="item",locationCount=1,locationCandidates=builder.finish(),locationsComplete=false,requiresLocationChoice=true}
     local selected
     local work=setmetatable({},{__index=Workspace})
     work.browser=function(_,_,choices,choose,description)
@@ -3647,6 +3647,176 @@ test("Compact location candidates keep explicit room choice and approach metadat
     assert(#selected==1 and selected[1].id==root.id and selected[1].locationId=="room:Second")
     assert(selected[1].target.x==50 and selected[1].target.y==60 and selected[1].target.z==2)
     assert(selected[1].approachRequired==true and selected[1].approachReason=="Review the room approach.")
+end)
+
+test("Tab makes route keyboard ownership visible through preview Apply Undo and modal focus",function()
+    local app=uiAppFixture(); app:attachMap({width=100,height=100}); settleUIApp(app)
+    assert(app:dispatch({type="createPlan",targets={{id="a",label="A",point={x=10,y=0,z=0,mapId="ui-map"}},
+        {id="b",label="B",point={x=80,y=0,z=0,mapId="ui-map"}}},origin={mode="current"}})); settleUIApp(app)
+    assert(app:dispatch({type="setMode",mode="Plan"}))
+    local a,b=app:view().plan.stops[1].id,app:view().plan.stops[2].id
+    assert(app:dispatch({type="editPlan",edit={type="updateStop",stopId=a,changes={durationSeconds=60}}})); settleUIApp(app)
+    assert(app:dispatch({type="editPlan",edit={type="updateStop",stopId=b,changes={durationSeconds=120}}})); settleUIApp(app)
+    local work=renderableWorkspace(app:view()); work.app=app; work.children={}; work.form=Workspace.form
+    work.search=ISTextEntryBox:new("",0,0,200,28)
+    local oldManager,oldPrerender,oldCtrl=getTextManager,ISPanelJoypad.prerender,isCtrlKeyDown
+    local manager=nativeSmallFont(); getTextManager=function() return manager end
+    ISPanelJoypad.prerender=function() end
+    local ctrl=false; isCtrlKeyDown=function() return ctrl end
+    local list=classes.KnoxAtlasVirtualList:new(0,0,480,300,work,"route"); work.routeList=list
+    list.focus=false; list.setJoypadFocused=function(self,enabled) self.joypadFocused=enabled end
+    work.allJoypadButtons={work.search,list,work.routeTools[1]}; work:sync()
+    for index,row in ipairs(list.rows) do if row.id==a then list.cursor=index end end
+    local function frame()
+        local output={border=false,hint=false,text={}}
+        list.setStencilRect=function() end; list.clearStencilRect=function() end; list.drawRect=function() end; list.drawTextRight=function() end
+        list.drawRectBorder=function(_,x,y,width,height)
+            if x<=1 and y<=1 and width>=list.width-2 and height>=list.height-2 then output.border=true end
+        end
+        list.drawText=function(_,text,x,y)
+            output.text[#output.text+1]=text
+            if text:find("Ctrl+Up/Down",1,true) then
+                output.hint=true
+                local top=(list.cursor-list.top)*list.rowHeight
+                assert(y>=top and y+manager:getFontHeight(UIFont.Small)<=top+list.rowHeight,"the hint belongs to the selected stop")
+            end
+            assert(x+manager:MeasureStringX(UIFont.Small,text)<=list.width-10,"native font text must fit the route list")
+        end
+        list:prerender(); return output
+    end
+    local plain=frame(); assert(not plain.border and not plain.hint and table.concat(plain.text," "):find("1. A",1,true),"selection alone cannot claim keyboard focus")
+    work:keyboard(Keyboard.KEY_TAB); assert(work.keyboardControl==work.search and not frame().border)
+    work:keyboard(Keyboard.KEY_TAB)
+    local focused=frame(); assert(work.keyboardControl==list and focused.border and focused.hint,"Tab must show both route focus and its reorder shortcut")
+    local selected=list.cursor; work:keyboard(Keyboard.KEY_DOWN)
+    assert(list.cursor==selected+1 and app:view().preview==nil and frame().border and not frame().hint,"ordinary Down selects a travel leg without proposing an edit")
+    work:keyboard(Keyboard.KEY_UP); assert(list.cursor==selected and frame().hint and app:view().preview==nil)
+    ctrl=true; work:keyboard(Keyboard.KEY_DOWN); ctrl=false; settleUIApp(app); work:sync()
+    local preview=app:view().preview
+    assert(preview and preview.status=="ready" and preview.plan.stops[1].id==b and preview.plan.stops[2].id==a and app:view().plan.stops[1].id==a,"Ctrl+Down must preview B/A while A/B stays committed")
+    assert(preview.plan.stops[1].target.x==80 and preview.plan.stops[1].durationSeconds==120 and preview.plan.stops[2].target.x==10 and preview.plan.stops[2].durationSeconds==60)
+    assert(frame().border and frame().hint)
+    work:previewActions(); assert(work.sheet and work.keyboardControl==nil and not frame().border and not frame().hint,"review owns focus even if the list retains its old focus flag")
+    work:keyboard(Keyboard.KEY_TAB); assert(work.keyboardControl~=list and not frame().border)
+    work.sheet.actionButtons[1]:forceClick(); settleUIApp(app); work:sync()
+    assert(not work.sheet and app:view().preview==nil and app:view().plan.stops[1].id==b and app:view().plan.stops[2].id==a and not frame().border)
+    assert(work:send({type="undo"})); settleUIApp(app); work:sync()
+    local restored=app:view().plan
+    assert(restored.stops[1].id==a and restored.stops[1].target.x==10 and restored.stops[1].durationSeconds==60 and restored.stops[2].id==b and restored.stops[2].target.x==80 and restored.stops[2].durationSeconds==120)
+    work:keyboard(Keyboard.KEY_TAB); work:keyboard(Keyboard.KEY_TAB); assert(frame().border and frame().hint)
+    work:keyboard(Keyboard.KEY_TAB); assert(not frame().border and not frame().hint)
+    work:keyboard(Keyboard.KEY_TAB); assert(work.keyboardControl==work.search and not frame().border)
+    work:keyboard(Keyboard.KEY_TAB); assert(frame().border and frame().hint,"focus must return after traversing search")
+    work:form("Edit stop",{},{{label="Cancel",run=function() end}})
+    work.sheet.actionButtons[1]:forceClick(); assert(not work.sheet and work.keyboardControl==nil and not frame().border and not frame().hint,"Cancel cannot leave a visible focus claim behind")
+    work:keyboard(Keyboard.KEY_TAB); work:keyboard(Keyboard.KEY_TAB); assert(frame().border and frame().hint)
+    local current=list.rows[list.cursor]; current.stopIndex=99; assert(not frame().hint,"a stale row cannot advertise an edit")
+    current.stopIndex=1; restored.stops[1].locked=true; assert(not frame().hint,"a locked stop cannot advertise reordering")
+    restored.stops[1].locked=false
+    list.width=240; assert(frame().border,"a narrow list must keep its focus border")
+    getTextManager,ISPanelJoypad.prerender,isCtrlKeyDown=oldManager,oldPrerender,oldCtrl
+    app:shutdown()
+end)
+
+test("native text entry Tab leaves search once and respects modal fields and editing",function()
+    local oldKeyboard,oldGameKeyboard,oldCore,oldShift,oldCtrl=Keyboard,GameKeyboard,getCore,isShiftKeyDown,isCtrlKeyDown
+    local oldNew,oldInitialise,oldLayout,oldPrerender=ISTextEntryBox.new,Workspace.initialise,Workspace.layout,ISPanelJoypad.prerender
+    Keyboard={KEY_TAB=15,KEY_ESCAPE=1,KEY_RETURN=28,KEY_UP=200,KEY_DOWN=208,KEY_LEFT=203,KEY_RIGHT=205}
+    local textFocus,shift,ctrl=nil,false,false
+    local eaten,nativeOther,nativeArrows={},{},{}
+    GameKeyboard={eatKeyPress=function(key) eaten[key]=true end}
+    getCore=function() return {isDoingTextEntry=function() return textFocus~=nil end,getScreenWidth=function() return 1280 end,getScreenHeight=function() return 720 end} end
+    isShiftKeyDown=function() return shift end; isCtrlKeyDown=function() return ctrl end
+    ISTextEntryBox.new=function(self,...)
+        local control=oldNew(self,...)
+        control.focus=function(self)
+            if textFocus then textFocus.focused=false end
+            textFocus=self; self.focused=true
+        end
+        control.unfocus=function(self) self.focused=false; if textFocus==self then textFocus=nil end end
+        control.isFocused=function(self) return textFocus==self end
+        control.onOtherKey=function(self,key) nativeOther[#nativeOther+1]={control=self,key=key}; return "stock callback" end
+        control.setMultipleLine=function(self,value) self.multipleLine=value end
+        control.setMaxLines=function(self,value) self.maxLines=value end
+        control.setJoypadFocused=function(self,value) self.joypadFocused=value; if value then self:focus() else self:unfocus() end end
+        return control
+    end
+    local app=uiAppFixture(); app:attachMap({width=100,height=100}); settleUIApp(app)
+    assert(app:dispatch({type="createPlan",targets={{id="a",label="A",point={x=10,y=0,z=0,mapId="ui-map"}},
+        {id="b",label="B",point={x=80,y=0,z=0,mapId="ui-map"}}},origin={mode="current"}})); settleUIApp(app)
+    assert(app:dispatch({type="setMode",mode="Plan"}))
+    Workspace.initialise=function(self) self:createChildren() end; Workspace.layout=function() end
+    local map=element(0,0,1280,720); local detach=UI.attach(map,app); local work=map.children[1]
+    Workspace.initialise,Workspace.layout=oldInitialise,oldLayout
+    local list=work.routeList
+    list.focus=false; list.setJoypadFocused=function(self,value) self.joypadFocused=value end
+    work.allJoypadButtons={work.headerButtons[1],work.search,list,work.routeTools[1]}; work:sync()
+    for index,row in ipairs(list.rows) do if row.id==app:view().plan.stops[1].id then list.cursor=index end end
+    local function nativeStroke(key,backward,character)
+        shift=backward==true
+        local entry=textFocus
+        if entry then
+            if key==15 or key==1 then
+                if entry.onOtherKey then entry:onOtherKey(key) end
+                if key==1 then eaten[key]=true end
+            elseif key==28 then
+                if entry.multipleLine then entry:setText(entry:getText().."\n")
+                elseif entry.onCommandEntered then entry:onCommandEntered() end
+            elseif key==200 or key==208 or key==203 or key==205 then nativeArrows[#nativeArrows+1]=key
+            elseif character then entry:setText(entry:getText()..character); if entry.onTextChange then entry:onTextChange() end end
+        end
+        if eaten[key] then eaten[key]=nil
+        elseif not textFocus then map:onKeyRelease(key) end
+        shift=false
+    end
+    local function frame()
+        local border,hint=false,false
+        ISPanelJoypad.prerender=function() end
+        list.setStencilRect=function() end; list.clearStencilRect=function() end; list.drawRect=function() end; list.drawTextRight=function() end
+        list.drawRectBorder=function(_,x,y,width,height) if x<=1 and y<=1 and width>=list.width-2 and height>=list.height-2 then border=true end end
+        list.drawText=function(_,text) if text:find("Ctrl+Up/Down",1,true) then hint=true end end
+        list:prerender(); return border,hint
+    end
+    nativeStroke(15); assert(work.keyboardControl==work.headerButtons[1],"the first Tab starts at the header")
+    nativeStroke(15); assert(work.keyboardControl==work.search and textFocus==work.search,"the second Tab focuses native search")
+    nativeStroke(15)
+    assert(work.keyboardControl==list and textFocus==nil,"native text entry Tab must leave search exactly once for the route list")
+    local border,hint=frame(); assert(border and hint,"the reached route list must show its focus border and reorder shortcut")
+    assert(work.search:getText()=="" and #nativeOther==0 and app:view().preview==nil,"Tab cannot insert text, call an unrelated callback, or propose an edit")
+    nativeStroke(15,true); assert(textFocus==work.search and work.keyboardControl==work.search,"Shift+Tab returns to search")
+    nativeStroke(15,true); assert(textFocus==nil and work.keyboardControl==work.headerButtons[1],"native Shift+Tab leaves search once for the preceding header")
+    nativeStroke(15); assert(textFocus==work.search)
+    nativeStroke(30,false,"Depot"); assert(work.search:getText()=="Depot" and work.pendingText=="Depot")
+    for _,key in ipairs({203,205,200,208}) do nativeStroke(key) end
+    assert(#nativeArrows==4 and work.keyboardControl==work.search and app:view().preview==nil,"native text arrows cannot move or reorder the route list")
+    local originalSearch=work.runSearch; local submissions=0
+    work.runSearch=function(self) submissions=submissions+1; return originalSearch(self) end
+    nativeStroke(28); assert(submissions==1 and work.querySubmission.text=="Depot","native Enter must submit the unchanged search callback once")
+    assert(work.search:onOtherKey(1)=="stock callback" and nativeOther[#nativeOther].control==work.search and nativeOther[#nativeOther].key==1,"non-Tab callbacks retain the stock delegation contract")
+    local cancelled=0
+    work:form("Edit stop",{{key="name",value="Depot"},{key="note",value="Authored note",multiline=true}},{{label="Cancel",run=function() cancelled=cancelled+1 end}})
+    local sheet=work.sheet; local name,note=sheet.controls.name.control,sheet.controls.note.control
+    sheet.allJoypadButtons={name,note,sheet.actionButtons[1]}
+    note:focus(); work.keyboardControl=work.headerButtons[1]
+    nativeStroke(15); assert(work.keyboardControl==sheet.actionButtons[1] and textFocus==nil and work.sheet==sheet,"Tab from a mouse-focused multiline field reaches its modal Cancel once")
+    assert(note:getText()=="Authored note" and name:getText()=="Depot" and work.search:getText()=="Depot","modal Tab cannot add a tab, newline, or change another entry")
+    nativeStroke(15,true); assert(work.keyboardControl==note and textFocus==note)
+    nativeStroke(15,true); assert(work.keyboardControl==name and textFocus==name,"native Shift+Tab traverses text fields within the modal")
+    nativeStroke(15,true); assert(work.keyboardControl==sheet.actionButtons[1] and textFocus==nil and work.sheet==sheet,"backward traversal wraps inside the modal")
+    nativeStroke(28); assert(cancelled==1 and not work.sheet and work.keyboardControl==nil and textFocus==nil,"Cancel must close its modal once and release text focus")
+    local browser,browserList,search=work:browser("Choose stop",{{id="a",name="Depot"},{id="b",name="Camp"}},function() end)
+    browserList.focus=false; browserList.setJoypadFocused=function(self,value) self.joypadFocused=value end
+    browser.allJoypadButtons={search,browserList,browser.actionButtons[1]}
+    search:focus(); nativeStroke(15)
+    assert(work.keyboardControl==browserList and textFocus==nil and work.sheet==browser,"browser search shares the owning Workspace navigation")
+    nativeStroke(15,true); assert(textFocus==search and work.keyboardControl==search)
+    nativeStroke(15,true); assert(work.keyboardControl==browser.actionButtons[1] and textFocus==nil,"browser Shift+Tab wraps within its modal")
+    nativeStroke(28); assert(not work.sheet)
+    work.search:setJoypadFocused(true); assert(textFocus==work.search and work.search.joypadFocused)
+    work.search:setJoypadFocused(false); assert(textFocus==nil and not work.search.joypadFocused,"native controller text focus keeps its original callback")
+    detach(); app:shutdown()
+    ISTextEntryBox.new,Workspace.initialise,Workspace.layout,ISPanelJoypad.prerender=oldNew,oldInitialise,oldLayout,oldPrerender
+    Keyboard,GameKeyboard,getCore,isShiftKeyDown,isCtrlKeyDown=oldKeyboard,oldGameKeyboard,oldCore,oldShift,oldCtrl
 end)
 
 print("PASS "..passed.." UI dataflow cases. Native rendering and controller routing require in-game verification.")

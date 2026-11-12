@@ -78,7 +78,7 @@ local found=search(catalog,"Kept stockroom")
 local seen=false
 for _,id in ipairs(found.entityIds) do if id==first.id then seen=true end end
 assert(seen,"The published hint must be searchable through the production query engine")
-for _,row in ipairs(found.rows) do assert(row.point==nil and #row.locations==0 and not row.requiresLocationChoice) end
+for _,row in ipairs(found.rows) do assert(row.point==nil and row.locationCount==0 and not row.requiresLocationChoice) end
 assert(search(catalog,"floor IS KNOWN").total==0,"Published metadata must not impersonate an active-world floor")
 print("PASS actual PKSZ discover, explicit enable, 794 searchable unlocated references, 810 rows, 9 unknown floors")
 

@@ -73,7 +73,7 @@ local function search(expression,limits)
     return run(Query.searchJob(snapshot,assert(Query.parse(expression)),{kind="entity"},limits))
 end
 local tool=search('id = "item:Fixture.Tool"').rows[1]
-assert(#tool.locations==2 and Candidates.count(tool.locationCandidates)==2 and tool.locationsComplete,
+assert(tool.locationCount==2 and Candidates.count(tool.locationCandidates)==2 and tool.locationsComplete,
     "Two native kitchens produce exactly two possible locations")
 local mapped={}
 for _,candidate in Candidates.iter(tool.locationCandidates) do
@@ -119,13 +119,13 @@ assert(#grouped.entityIds==2 and #grouped.rows==2)
 for _,id in ipairs(grouped.entityIds) do assert(id:match(":100$") or id:match(":300$")) end
 for _,label in ipairs({"GlobalOnly","UnmappedOnly"}) do
     local row=search('id = "item:Fixture.'..label..'"').rows[1]
-    assert(#row.locations==0 and Candidates.count(row.locationCandidates)==0,"Global and unmatched sources remain unlocated")
+    assert(row.locationCount==0 and Candidates.count(row.locationCandidates)==0,"Global and unmatched sources remain unlocated")
 end
 assert(search('id = "item:Fixture.Tool" AND evidence = observation').total==0,"Mapped room metadata never establishes observed loot")
 local limited=search('id = "item:Fixture.Tool"',{maxLocations=1})
 assert(limited.total==1 and limited.countExact and limited.partial and not limited.locationsComplete)
 local shallow=search('id = "item:Fixture.Tool"',{maxJoinDepth=2})
-assert(shallow.total==1 and shallow.partial and #shallow.rows[1].locations==0)
+assert(shallow.total==1 and shallow.partial and shallow.rows[1].locationCount==0)
 
 assert(callbacks==0 and snapshot.coverage.unresolvedRelations==0)
 assert(Catalog.sourceRecordCount(partition)==21 and Catalog.sourceRelationCount(partition)==21,"The hand fixture has thirteen native records, three classes, five distributions and twenty-one joins")

@@ -17,11 +17,13 @@ KnoxAtlas is an unpublished development build targeting Project Zomboid 42.22.2 
 
 ### Changed
 
+- Replace published query-row location arrays with a coordinate count while preserving candidate identities and explicit Pin locations. Memory and latency acceptance remain open.
 - Updated the compatibility target and bundled base-game data from 42.21 to 42.22.2 Stable. Earlier 42.21 gameplay evidence remains historical.
 - Adopted normal multiplayer server activation through the `KnoxAtlas` mod ID and installed passive snapshot refresh under the [approved scope](docs/approved-scope.md). Production executable Lua remains client-only. Workshop updates distribute replacement snapshots. General live HTTPS refresh remains unavailable.
 
 ### Fixed
 
+- Let native text-entry Tab advance through Atlas controls, including backward wrapping under Kahlua. Show a border and reorder hint when the route list owns keyboard focus. Ordinary-game checks reached a reorder candidate. Apply remained blocked by pending street data in that flight.
 - Preserve queued private writes and intentional trip clears through the tested normal-exit paths. Earlier lost visits cannot be reconstructed. Crash and real network-loss recovery remain unqualified.
 - Preserve authored waypoint fields during name-only edits, clear a deleted waypoint from the inspector, and retain visible feedback for invalid floors.
 - Preserve the last valid search results after tested malformed queries so a corrected query can recover.

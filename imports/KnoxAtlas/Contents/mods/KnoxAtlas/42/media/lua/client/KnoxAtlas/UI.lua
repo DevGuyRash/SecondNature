@@ -346,8 +346,17 @@ local function layoutGuidance(owner,panel,buttons,view,maxHeight)
     body:setYScroll(math.min(0,math.max(body.height-contentHeight,body:getYScroll())))
 end
 
-local function entry(parent,text,x,y,w)
+local function entry(workspace,parent,text,x,y,w)
     local e=ISTextEntryBox:new(clean(text),x,y,w,math.max(28,getTextManager():getFontHeight(UIFont.Small)+12))
+    local nativeOtherKey=e.onOtherKey
+    e.onOtherKey=function(control,key)
+        if key==Keyboard.KEY_TAB then
+            GameKeyboard.eatKeyPress(key)
+            workspace.keyboardControl=control
+            return workspace:keyboard(key)
+        end
+        if nativeOtherKey then return nativeOtherKey(control,key) end
+    end
     e:initialise(); parent:addChild(e)
     e:setClearButton(true)
     if parent.insertNewLineOfButtons then parent:insertNewLineOfButtons(e) end
@@ -383,6 +392,13 @@ function List:setRows(rows)
 end
 function List:prerender()
     ISPanelJoypad.prerender(self)
+    local keyboardFocused=self.joypadFocused and self.workspace.keyboardControl==self and not self.workspace.sheet
+    local reorderStop
+    if keyboardFocused and self.kind=="route" then
+        local row=self.rows[self.cursor]; local plan=self.workspace:editPlan()
+        local stop=plan and row and row.stopIndex and plan.stops[row.stopIndex]
+        reorderStop=stop and stop.id==row.id and not stop.locked and #plan.stops>1
+    end
     local last=math.min(#self.rows,self.top+math.ceil(self.height/self.rowHeight)-1)
     self:setStencilRect(1,1,self.width-2,self.height-2)
     for i=self.top,last do
@@ -402,6 +418,7 @@ function List:prerender()
         local evidence=Candidates.evidence(row.evidence)
         if not row.subtitle and evidence and evidence[1] then subtitle=subtitle.." | "..label(evidence[1].evidence or "") end
         if row.detailsPending then subtitle=label("Locations not prepared").." | "..subtitle end
+        if i==self.cursor and reorderStop then subtitle=label("Ctrl+Up/Down to reorder").." | "..subtitle end
         self:drawText(fitText(subtitle,self.width-x-actionWidth),x,y+getTextManager():getFontHeight(UIFont.Small)+10,C.muted[1],C.muted[2],C.muted[3],1,UIFont.Small)
         if self.kind=="results" or self.kind=="memory" then self:drawText(fitText(label("Route"),actionWidth-16),self.width-actionWidth+4,y+12,C.accent[1],C.accent[2],C.accent[3],1,UIFont.Small) end
         if self.dragTarget==i then self:drawRect(1,y,self.width-2,3,1,C.warning[1],C.warning[2],C.warning[3]) end
@@ -412,6 +429,10 @@ function List:prerender()
     self:clearStencilRect()
     if #self.rows>0 then
         self:drawTextRight(tostring(self.top).." / "..tostring(#self.rows),self.width-8,self.height-18,C.muted[1],C.muted[2],C.muted[3],0.8,UIFont.Small)
+    end
+    if keyboardFocused then
+        self:drawRectBorder(0,0,self.width,self.height,1,C.accent[1],C.accent[2],C.accent[3])
+        self:drawRectBorder(1,1,self.width-2,self.height-2,1,C.accent[1],C.accent[2],C.accent[3])
     end
 end
 function List:onMouseWheel(delta)
@@ -624,7 +645,9 @@ function Workspace:keyboard(key)
         local current=0
         for i,control in ipairs(controls) do if control==self.keyboardControl then current=i; break end end
         if current==0 and isShiftKeyDown() then current=1 end
-        self.tabIndex=(current-1+(isShiftKeyDown() and -1 or 1))%#controls+1
+        self.tabIndex=current+(isShiftKeyDown() and -1 or 1)
+        if self.tabIndex<1 then self.tabIndex=#controls
+        elseif self.tabIndex>#controls then self.tabIndex=1 end
         if self.keyboardControl then
             if self.keyboardControl.unfocus then self.keyboardControl:unfocus() end
             if self.keyboardControl.setJoypadFocused then self.keyboardControl:setJoypadFocused(false) end
@@ -688,7 +711,7 @@ function Workspace:form(title,fields,actions,description,desiredHeight)
                 if optionValue(option)==field.value then control.selected=i end
             end
             body:addChild(control); body:insertNewLineOfButtons(control)
-        else control=entry(body,field.value,10,y,width-60) end
+        else control=entry(self,body,field.value,10,y,width-60) end
         local fieldHeight=controlHeight
         if field.multiline and control.setMultipleLine then
             fieldHeight=180; control:setMultipleLine(true); control:setMaxLines(1024); control:setHeight(fieldHeight)
@@ -793,7 +816,7 @@ function Workspace:createChildren()
     self.headerButtons[#self.headerButtons+1]=button(self.header,"Sources",448,4,78,function() self:showSources() end)
     self.headerButtons[#self.headerButtons+1]=button(self.header,"Settings",530,4,78,function() self:showSettings() end)
     self.headerButtons[#self.headerButtons+1]=button(self.header,"Results",612,4,90,function() self.resultsCollapsed=not self.resultsCollapsed; self.lastRevision=-1 end)
-    self.search=entry(self.header,"",12,43,self.header.width-190)
+    self.search=entry(self,self.header,"",12,43,self.header.width-190)
     self.search:setPlaceholderText(label("Search names, IDs, places, or an expression"))
     self.lastObservedText=self.search:getText()
     self.search.onTextChange=function()
@@ -876,7 +899,7 @@ function Workspace:browser(title,rows,onActivate,description,back)
         for _,line in ipairs(lines(description,sheet.body.width-42)) do textLabel(sheet.body,line,10,y,sheet.body.width-42); y=y+height end
         y=y+8
     end
-    local search=entry(sheet.body,"",10,y,sheet.body.width-40)
+    local search=entry(self,sheet.body,"",10,y,sheet.body.width-40)
     sheet.search=search
     search:setPlaceholderText(label("Search this list"))
     y=y+search.height+10
@@ -3189,7 +3212,7 @@ function UI.openSettings(app)
         host=ISPanelJoypad.new(OptionsWorkspace,0,0,width,height)
         host.app=app; host.header={}; host.list={}; host.routeList={}; host.status=""; host.lastRevision=-1; host.exportText=app:view().exportText
         host:initialise(); paint(host)
-        host.search=entry(host,"",0,0,1); host.search:setVisible(false)
+        host.search=entry(host,host,"",0,0,1); host.search:setVisible(false)
         installation.optionsHost=host
     end
     host:setWidth(width); host:setHeight(height); host.active=true; host:setVisible(true); host:addToUIManager()

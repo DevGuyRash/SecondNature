@@ -83,7 +83,7 @@ check("plain item search resolves mapped candidates and retains every conditiona
     local result=search(graph,"hammer")
     equal(result.total,1); equal(result.entityIds[1],"item:Hammer")
     local row=result.rows[1]
-    equal(#row.locations,2); equal(Candidates.count(row.locationCandidates),2)
+    equal(row.locationCount,2); equal(Candidates.count(row.locationCandidates),2)
     equal(row.point,nil); equal(row.requiresLocationChoice,true); equal(row.locationsComplete,true)
     local byId={}
     for _,candidate in Candidates.iter(row.locationCandidates) do byId[candidate.locationId]=candidate end
@@ -109,7 +109,7 @@ end)
 check("recipes and unmapped classes remain searchable without invented coordinates",function()
     for _,text in ipairs({"unmapped tool","crafted tool"}) do
         local row=search(graph,text).rows[1]
-        equal(#row.locations,0); equal(Candidates.count(row.locationCandidates),0)
+        equal(row.locationCount,0); equal(Candidates.count(row.locationCandidates),0)
         equal(row.point,nil); equal(row.requiresLocationChoice,false)
     end
 end)
@@ -117,7 +117,7 @@ end)
 check("candidate visibility follows the same predicate as mapped results",function()
     local result=search(graph,"hammer",{includeEntity=function(value) return value.id~="room:Library" end})
     local row=result.rows[1]
-    equal(#row.locations,1); equal(Candidates.at(row.locationCandidates,1).locationId,"room:Annex")
+    equal(row.locationCount,1); equal(Candidates.at(row.locationCandidates,1).locationId,"room:Annex")
     equal(row.point.x,30); equal(row.requiresLocationChoice,true)
     equal(row.locationsComplete,true)
 end)
@@ -128,7 +128,7 @@ check("location caps preserve full item selection and unknown spatial membership
     equal(result.countExact,true); equal(result.selectionComplete,true); equal(result.partial,true)
     equal(result.locationsComplete,false); equal(result.rows[1].locationsComplete,false)
     equal(result.rows[1].point,nil); equal(result.rows[1].requiresLocationChoice,true)
-    equal(#result.rows[1].locations,1)
+    equal(result.rows[1].locationCount,1)
     local scoped=search(graph,"hammer",{maxLocations=1},{area={center=point(30,40,2),radius=0}})
     equal(scoped.total,0); equal(scoped.unknown,1); equal(scoped.partial,true)
     local floor=search(graph,'id = "item:Hammer" AND floor = 2',{maxLocations=1})
@@ -154,8 +154,8 @@ check("a shared location work budget preserves exact IDs across matching items",
     equal(result.entityIds[1],"item:A"); equal(result.entityIds[2],"item:B")
     equal(result.countExact,true); equal(result.selectionComplete,true)
     equal(result.partial,false); equal(result.locationsComplete,true)
-    equal(#result.rows[1].locations,1); equal(result.rows[1].locationsComplete,true)
-    equal(#result.rows[2].locations,1); equal(result.rows[2].locationsComplete,true)
+    equal(result.rows[1].locationCount,1); equal(result.rows[1].locationsComplete,true)
+    equal(result.rows[2].locationCount,1); equal(result.rows[2].locationsComplete,true)
     equal(Candidates.at(result.rows[2].locationCandidates,1).locationId,"room:Shared")
     equal(#result.reasons,0)
     local disjoint=snapshot({entity("item:A","item","Hammer A"),entity("item:B","item","Hammer B"),
@@ -165,7 +165,7 @@ check("a shared location work budget preserves exact IDs across matching items",
         edge("source:room:a","distribution:A","room:A"),edge("source:room:b","distribution:B","room:B")})
     local bounded=search(disjoint,"hammer",{maxLocationVisits=2})
     equal(bounded.total,2);equal(bounded.partial,true);equal(bounded.locationsComplete,false)
-    equal(#bounded.rows[1].locations,1);equal(#bounded.rows[2].locations,0)
+    equal(bounded.rows[1].locationCount,1);equal(bounded.rows[2].locationCount,0)
     equal(bounded.rows[2].locationsComplete,false)
 end)
 
@@ -178,7 +178,7 @@ check("unmapped rooms may reach a building while incompatible edges are excluded
         edge("room:building","room:NoPoint","building:Mapped","within"),
         edge("incompatible","distribution:Tool","room:Incompatible",nil,nil,"incompatible")})
     local row=search(catalog,"kind = item").rows[1]
-    equal(#row.locations,1); equal(Candidates.at(row.locationCandidates,1).locationId,"building:Mapped")
+    equal(row.locationCount,1); equal(Candidates.at(row.locationCandidates,1).locationId,"building:Mapped")
     equal(row.point.x,70); equal(row.point.y,80); equal(row.requiresLocationChoice,true)
 end)
 

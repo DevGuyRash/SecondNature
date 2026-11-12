@@ -1426,7 +1426,7 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         local points,candidates,complete=pointsFor(entity,nil,owner)
         if emptyQuery then trace={proof(entity,ast,nil,"all entities in the matching snapshot scope")} end
         return {id=entity.id,entity=entity,name=entity.name or entity.id,kind=entity.kind,
-            point=complete and #points==1 and points[1] or nil,locations=points,
+            point=complete and #points==1 and points[1] or nil,locationCount=#points,
             locationCandidates=candidates,locationsComplete=complete,
             requiresLocationChoice=Candidates.count(candidates)>0 or #points>1 or not complete and #points>0,
             matchedBy=trace,evidence=rowEvidence(entity,trace,candidates)}
@@ -1445,7 +1445,7 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
         if ambiguous then direct=nil end
         if emptyQuery then trace={proof(entity,ast,nil,"all entities in the matching snapshot scope")} end
         return {id=entity.id,entity=entity,name=entity.name or entity.id,kind=entity.kind,point=direct,
-            locations=direct and {direct} or {},locationCandidates={},detailsPending=true,matchedBy=trace,evidence=rowEvidence(entity,trace,{})}
+            locationCount=direct and 1 or 0,locationCandidates={},detailsPending=true,matchedBy=trace,evidence=rowEvidence(entity,trace,{})}
     end
     local detailContext
     if deferred then

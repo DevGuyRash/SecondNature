@@ -299,7 +299,9 @@ test("Result pages keep full matching counts and off-page selection snapshot det
     equal(state.app:view().selection.count,15)
     local snapshot=state.app.selectionSnapshot.catalogSignature
     action(state.app,{type="inspect",id="place:paged-15"});settle(state.app)
-    equal(state.app.inspector.entity.locations[1].x,15);assert(#state.app.inspector.matchedBy>0)
+    equal(state.app.inspector.entity.locationCount,1)
+    equal(state.app.inspector.entity.claims[1].id,"place:paged-15:claim")
+    equal(state.app.inspector.entity.claims[1].point.x,15);assert(#state.app.inspector.matchedBy>0)
     action(state.app,{type="queryPage",page=2})
     equal(state.app:view().results.pagePending,true)
     rejected(state.app,{type="selectPage"})
@@ -3020,7 +3022,7 @@ test("Native heavy preflight prepares all one hundred selected definitions",func
     local details=app:view().selection.details
     equal(details.status,"ready");equal(details.preparedCount,100)
     for _,row in ipairs(details.rows) do
-        equal(Candidates.count(row.locationCandidates),256);equal(#row.locations,256)
+        equal(Candidates.count(row.locationCandidates),256);equal(row.locationCount,256)
         equal(row.locationsComplete,false);equal(row.requiresLocationChoice,true)
     end
     equal(app:view().selection.count,100)
@@ -3192,6 +3194,188 @@ test("unchanged source checks preserve pending and failed durable writes without
     equal(assert(publicStore:load("public_packs")).cache.fixture_pack,nil)
     equal(#state.app.searches,1,"public cache purge preserves the private saved query")
     equal(state.app.searches[1].name,"Retained private query")
+    state.app:shutdown()
+end)
+
+local Tables=require "KnoxAtlas/Tables"
+
+local function summaryPoint(x,z)
+    return {x=x,y=20,z=z,mapId="fixture-map"}
+end
+
+local function summaryWorld()
+    local Native=require "KnoxAtlas/NativeLocations"
+    local Scheduler=require "KnoxAtlas/Scheduler"
+    local bridge=bridgeFixture()
+    bridge.contentRevision=1
+    function bridge:catalogJob()
+        local first=self.contentRevision==1 and 10.5 or 99
+        local geometry=Native.builder("fixture-map","summary-native",nil,4)
+        geometry.beginBuilding("building:fixture-map:1",0,0,200,40)
+        geometry.addRoom("room:fixture-map:1","office",first*2,40,0,1)
+        geometry.addRoom("room:fixture-map:2","library",first*2,40,0,1)
+        geometry.addRoom("room:fixture-map:3","storage",22,40,1,1)
+        geometry.endBuilding({"fixture"})
+        local records={entity("item:summary:joined","Joined definition"),entity("item:summary:empty","Empty definition"),
+            entity("item:summary:chain","Chain definition"),
+            {id="distribution:summary",kind="distribution",name="Chain distribution",claims={}},
+            {id="item:summary:direct",kind="item",name="Direct definition",claims={{id="direct:placement",evidence="placement",applicability="matched",point=summaryPoint(10.5,0)}}},
+            {id="item:summary:multi",kind="item",name="Multiple direct points",claims={
+                {id="multi:zero",evidence="placement",applicability="matched",point=summaryPoint(10.5,0)},
+                {id="multi:one",evidence="placement",applicability="matched",point=summaryPoint(11,1)}}},
+            {id="item:summary:unknown",kind="item",name="Unknown direct floor",properties={point={x=10.5,y=20,mapId="fixture-map",label="keep"}},claims={}},
+            {id="item:summary:firstseen",kind="item",name="Same native coordinates",properties={point={x=10.5,y=20,z=0,mapId="fixture-map",label="keep"}},claims={}},
+            {id="item:summary:mixed",kind="item",name="Unknown and native floors",properties={point={x=10.5,y=20,mapId="fixture-map",label="keep"}},claims={}}}
+        local relations={
+            {id="summary:join:a",from="item:summary:joined",to="room:fixture-map:1",kind="possible_source"},
+            {id="summary:join:b",from="item:summary:joined",to="room:fixture-map:2",kind="possible_source"},
+            {id="summary:join:d",from="item:summary:joined",to="room:fixture-map:3",kind="possible_source"},
+            {id="summary:firstseen:a",from="item:summary:firstseen",to="room:fixture-map:1",kind="possible_source"},
+            {id="summary:mixed:a",from="item:summary:mixed",to="room:fixture-map:1",kind="possible_source"},
+            {id="summary:chain:class",from="item:summary:chain",to="distribution:summary",kind="possible_source"},
+            {id="summary:chain:room",from="distribution:summary",to="room:fixture-map:1",kind="possible_source"}}
+        local source=Catalog.recordSource(geometry.finish("summary-geometry-"..self.contentRevision))
+        return Scheduler.job("local-catalog",5,"summary-native-"..self.contentRevision,function()
+            return {sourceId="local_game",signature="summary-native-"..self.contentRevision,manifest={sourceClass="local",lineageId="summary-native"},
+                recordSource=source,records=records,relations=relations,coverage={state="complete",definitions="complete",locations="complete"}}
+        end)
+    end
+    local state=world({bridge=bridge})
+    action(state.app,{type="query",text='kind = item'});settle(state.app)
+    action(state.app,{type="selectAll"});settle(state.app)
+    return state
+end
+
+local function summaryPrepare(state,ids,request)
+    action(state.app,{type="prepareSelectionDetails",ids=ids,requestId=request});settle(state.app)
+    local details=state.app:view().selection.details
+    equal(details.status,"ready");equal(details.preparedCount,#ids)
+    local rows={}
+    for _,row in ipairs(details.rows) do rows[row.id]=row;equal(row.locations,nil,"published rows have no point array") end
+    return rows,details
+end
+
+test("Location count summaries preserve direct points empty rows and scratch predicates through App",function()
+    local state=summaryWorld()
+    local basicCounts={["item:summary:direct"]=1,["item:summary:multi"]=0,["item:summary:empty"]=0,["item:summary:unknown"]=1,["item:summary:mixed"]=1,["item:summary:joined"]=0}
+    for _,row in ipairs(state.app.results.rows) do
+        if basicCounts[row.id]~=nil then equal(row.locationCount,basicCounts[row.id],row.id);equal(row.locations,nil) end
+    end
+    local rows=summaryPrepare(state,{"item:summary:direct","item:summary:multi","item:summary:empty","item:summary:unknown","item:summary:mixed","item:summary:firstseen"},"summary-shapes")
+    local direct=rows["item:summary:direct"]
+    equal(direct.locationCount,1);equal(direct.point.x,10.5);equal(direct.point.y,20);equal(direct.point.z,0)
+    equal(direct.point,direct.entity.claims[1].point);equal(direct.requiresLocationChoice,false);equal(direct.locationsComplete,true)
+    equal(direct.entity.point,nil,"preparation does not assign a point to the canonical entity")
+    local selected=state.app:_selectedEntity(direct.id)
+    equal(selected.locationCount,nil,"canonical selected entity has no prepared summary");equal(selected.point,nil);equal(selected.locations,nil)
+    action(state.app,{type="createPlan",ids={direct.id}});settle(state.app)
+    equal(state.app.plan.stops[1].target.x,10.5);equal(state.app.plan.stops[1].target.y,20)
+    local multi=rows["item:summary:multi"]
+    equal(multi.locationCount,2);equal(multi.point,nil);equal(Candidates.count(multi.locationCandidates),0)
+    equal(multi.requiresLocationChoice,true);equal(multi.locationsComplete,true)
+    rejected(state.app,{type="createPlan",ids={multi.id}})
+    local empty=rows["item:summary:empty"]
+    equal(empty.locationCount,0);equal(empty.point,nil);equal(empty.locationsComplete,true);equal(empty.requiresLocationChoice,false)
+    equal(state.app:_selectedEntity(empty.id).locationCount,nil,"complete empty selection uses the canonical entity")
+    local unknown=rows["item:summary:unknown"]
+    equal(unknown.locationCount,1);equal(unknown.point.z,nil);equal(unknown.point.label,"keep")
+    equal(unknown.point,unknown.entity.properties.point)
+    local first=rows["item:summary:firstseen"]
+    equal(first.locationCount,1);equal(first.point.label,"keep");equal(first.point,first.entity.properties.point)
+    equal(first.requiresLocationChoice,true);equal(Candidates.at(first.locationCandidates,1).point.x,10.5)
+    equal(Candidates.at(first.locationCandidates,1).point.z,0);equal(Candidates.at(first.locationCandidates,1).point.label,nil)
+    local mixed=rows["item:summary:mixed"]
+    equal(mixed.locationCount,2);equal(mixed.point,nil);equal(Candidates.count(mixed.locationCandidates),1)
+    equal(Candidates.at(mixed.locationCandidates,1).point.z,0)
+    for _,case in ipairs({
+        {'id = "item:summary:unknown" AND floor = 0',0,1},
+        {'id = "item:summary:unknown" AND floor IS UNKNOWN',1,0},
+        {'id = "item:summary:multi" AND floor = 1',1,0},
+        {'id = "item:summary:multi" AND x = 10.5',0,1},
+        {'id = "item:summary:mixed" AND floor = 0',1,0}}) do
+        action(state.app,{type="query",text=case[1]});settle(state.app)
+        equal(state.app.results.total,case[2],case[1]);equal(state.app.results.unknown,case[3],case[1])
+    end
+    state.app:shutdown()
+end)
+
+test("Location count keeps colocated native choices pin arrays Show and route identities",function()
+    local state=summaryWorld()
+    local rows,details=summaryPrepare(state,{"item:summary:joined"},"summary-native-choices")
+    local row=rows["item:summary:joined"]
+    equal(row.locationCount,2);equal(row.point,nil);equal(row.locationsComplete,true);equal(row.requiresLocationChoice,true)
+    equal(Candidates.count(row.locationCandidates),3);equal(row.entity.point,nil)
+    for index,expected in ipairs({
+        {"room:fixture-map:1",10.5,0,"summary:join:a"},
+        {"room:fixture-map:2",10.5,0,"summary:join:b"},
+        {"room:fixture-map:3",11,1,"summary:join:d"}}) do
+        local candidate=Candidates.at(row.locationCandidates,index)
+        equal(candidate.locationId,expected[1]);equal(candidate.point.x,expected[2]);equal(candidate.point.y,20)
+        equal(candidate.point.z,expected[3]);equal(candidate.point.mapId,"fixture-map")
+        equal(candidate.relationIds[1],expected[4]);equal(candidate.placementEvidence[1].id,"placement:"..expected[1])
+        equal(candidate.placementEvidence[1].evidence,"placement");equal(candidate.approachRequired,true)
+        equal(candidate.approachStatus,"requires_review")
+    end
+    action(state.app,{type="showSelection",ids={row.id},selectionContextToken=details.contextToken})
+    equal(state.app.shownIds[1],row.id)
+    action(state.app,{type="createPlan",targets={{id=row.id,locationId="room:fixture-map:1",target=summaryPoint(10.5,0)}}})
+    settle(state.app)
+    equal(state.app.plan.stops[1].targetId,row.id);equal(state.app.plan.stops[1].locationId,"room:fixture-map:1")
+    equal(state.app.plan.stops[1].target.x,10.5);equal(state.app.plan.stops[1].target.y,20)
+    equal(state.app.plan.stops[1].approachRequired,true)
+    rows,details=summaryPrepare(state,{row.id},"summary-add-route-context")
+    action(state.app,{type="addToPlan",targets={{id=row.id,locationId="room:fixture-map:2",target=summaryPoint(10.5,0)}}})
+    settle(state.app)
+    equal(state.app.plan.stops[2].locationId,"room:fixture-map:2");equal(state.app.plan.stops[2].target.x,10.5)
+    rows,details=summaryPrepare(state,{row.id},"summary-pin-context")
+    for _,id in ipairs({"room:fixture-map:1","room:fixture-map:2"}) do
+        action(state.app,{type="pinSelection",ids={row.id},locations={{id=row.id,point=summaryPoint(10.5,0),locationId=id}},selectionContextToken=details.contextToken})
+        equal(state.app.annotations[row.id].point.x,10.5);equal(state.app.annotations[row.id].point.y,20)
+        equal(state.app.annotations[row.id].locationId,id)
+    end
+    rejected(state.app,{type="pinSelection",ids={row.id},locations={{id=row.id,point=summaryPoint(10.5,0),locationId="room:fixture-map:3"}},selectionContextToken=details.contextToken})
+    rejected(state.app,{type="pinSelection",ids={row.id},locations={[2]={id=row.id,point=summaryPoint(10.5,0),locationId="room:fixture-map:1"}},selectionContextToken=details.contextToken})
+    state.app:shutdown()
+end)
+
+test("Location count held native candidates keep their old source after replacement and Clear",function()
+    local state=summaryWorld()
+    local rows=summaryPrepare(state,{"item:summary:joined"},"summary-held-native")
+    local held=rows["item:summary:joined"]
+    state.bridge.contentRevision=2
+    action(state.app,{type="rebuildLocal"});settle(state.app)
+    equal(Candidates.at(held.locationCandidates,1).point.x,10.5)
+    action(state.app,{type="clearSelection"})
+    action(state.app,{type="query",text='id = "item:summary:joined"'});settle(state.app)
+    action(state.app,{type="selectAll"});settle(state.app)
+    local fresh=summaryPrepare(state,{"item:summary:joined"},"summary-new-native")["item:summary:joined"]
+    equal(fresh.locationCount,2);equal(Candidates.at(fresh.locationCandidates,1).point.x,99)
+    equal(Candidates.at(held.locationCandidates,1).point.x,10.5)
+    action(state.app,{type="showSelection",ids={fresh.id}})
+    action(state.app,{type="addWaypoint",name="Keep pin",point=summaryPoint(50,0)});settle(state.app)
+    action(state.app,{type="inspect",id=fresh.id});settle(state.app)
+    local query,inspector,shown,waypoint=state.app.results,state.app.inspector,state.app.shownIds,state.app.waypoints[1]
+    action(state.app,{type="clearSelection"})
+    equal(#state.app._preparedOrder,0);equal(Tables.any(state.app._preparedRows),false);equal(Tables.any(state.app.selectedRows),false)
+    equal(state.app.results,query);equal(state.app.inspector,inspector);equal(state.app.shownIds,shown);equal(state.app.waypoints[1],waypoint)
+    equal(Candidates.at(held.locationCandidates,1).point.x,10.5)
+    state.app:shutdown()
+end)
+
+test("Location count incomplete empty preparation is uncached and cancellation cannot republish",function()
+    local state=summaryWorld()
+    local context=state.app:_selectedContext("item:summary:chain")
+    context.options.maxLocationVisits=1
+    action(state.app,{type="prepareSelectionDetails",ids={"item:summary:chain"},requestId="summary-incomplete-empty"});settle(state.app)
+    equal(state.app:view().selection.details.status,"error")
+    equal(state.app._preparedRows["item:summary:chain"],nil)
+    context.options.maxLocationVisits=nil
+    action(state.app,{type="prepareSelectionDetails",ids={"item:summary:joined"},requestId="summary-cancelled"})
+    equal(state.app:view().selection.details.status,"pending")
+    action(state.app,{type="clearSelection"});settle(state.app)
+    equal(state.app:view().selection.details.status,"error");equal(state.app:view().selection.details.requestId,"summary-cancelled")
+    equal(#state.app:view().selection.details.rows,0);equal(#state.app._preparedOrder,0);equal(state.app._preparedRows["item:summary:joined"],nil)
+    equal(state.app:view().selection.count,0)
     state.app:shutdown()
 end)
 

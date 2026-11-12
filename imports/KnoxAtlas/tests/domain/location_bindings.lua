@@ -128,7 +128,7 @@ test("installed source facts resolve the hand hammer only to verified kitchen ro
     equal(binding.conditions.containerPresence,"unverified"); equal(weight,4); equal(container,"counter")
     equal(Catalog.resolve(snapshot,"item:Base.Hammer").claims[1].evidence,"definition")
     local global=search(snapshot,'id = "item:Base.Nails"').rows[1]
-    equal(Candidates.count(global.locationCandidates),0); equal(#global.locations,0)
+    equal(Candidates.count(global.locationCandidates),0); equal(global.locationCount,0)
     equal(#loaded.partitions[1].relations,4,"Binding cannot mutate source facts")
 end)
 

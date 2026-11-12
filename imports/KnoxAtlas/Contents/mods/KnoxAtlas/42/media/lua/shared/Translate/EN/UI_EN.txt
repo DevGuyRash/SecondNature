@@ -188,6 +188,7 @@ UI_EN = {
     UI_KnoxAtlas_Ctrl_F7 = "Ctrl+F7",
     UI_KnoxAtlas_Ctrl_P = "Ctrl+P",
     UI_KnoxAtlas_Ctrl_R = "Ctrl+R",
+    UI_KnoxAtlas_Ctrl_Up_Down_to_reorder = "Ctrl+Up/Down to reorder",
     UI_KnoxAtlas_Ctrl_W = "Ctrl+W",
     UI_KnoxAtlas_Current_preferences = "Current preferences",
     UI_KnoxAtlas_Data_and_privacy = "Data and privacy",

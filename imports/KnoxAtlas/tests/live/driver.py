@@ -24,6 +24,16 @@ JAR_PIN = "3c4a7c5f149d784758c6fb5f8fa85f3a21d572e38bc081400e89035f8120d287"
 INPUTS = {"resize", "click", "right", "move", "double", "control", "key", "type", "type-file", "scroll", "drag", "quitclick", "quitkey"}
 
 
+class StartupNotReady(ValueError):
+    pass
+
+
+class WindowGeometryError(ValueError):
+    def __init__(self, geometry):
+        self.geometry = geometry
+        super().__init__("the complete game window must fit inside the owned display: " + json.dumps(geometry, sort_keys=True))
+
+
 def digest(path):
     return PROBE.digest(path)
 
@@ -190,7 +200,7 @@ def display_server(display):
     return record
 
 
-def owned(state, *, quit_action=False):
+def owned(state, *, quit_action=False, startup_deadline=None):
     manifest = load(state)
     launch = json.loads((state / "launch.json").read_text())
     remaining = check_deadlines(launch, quit_action=quit_action)
@@ -224,8 +234,19 @@ def owned(state, *, quit_action=False):
     env = dict(os.environ, **{key: display[key] for key in ("DISPLAY", "XAUTHORITY")})
     phase = "quit" if quit_action else "optional"
     env.update({"__ATLAS_DEADLINE_EPOCH": str(launch[phase + "_epoch"]), "__ATLAS_DEADLINE_MONOTONIC": str(launch[phase + "_monotonic"])})
-    matches = native(["xdotool", "search", "--all", "--pid", record["pid"], "--name", "^Project Zomboid$"], env, timeout=min(10, remaining)).stdout.splitlines()
+    if startup_deadline is not None:
+        env["__ATLAS_DEADLINE_MONOTONIC"] = str(min(float(env["__ATLAS_DEADLINE_MONOTONIC"]), startup_deadline))
+        env["__ATLAS_DEADLINE_EPOCH"] = str(min(float(env["__ATLAS_DEADLINE_EPOCH"]), time.time() + max(0, startup_deadline - time.monotonic())))
+    try:
+        visibility = ["--onlyvisible"] if startup_deadline is not None else []
+        matches = native(["xdotool", "search", *visibility, "--all", "--pid", record["pid"], "--name", "^Project Zomboid$"], env, timeout=min(10, remaining)).stdout.splitlines()
+    except subprocess.CalledProcessError as failure:
+        if display.get("window") or failure.returncode != 1 or failure.stdout != "" or failure.stderr != "":
+            raise
+        matches = []
     if len(matches) != 1:
+        if not matches and not display.get("window"):
+            raise StartupNotReady("expected one window matching both exact PID and title")
         raise ValueError("expected one window matching both exact PID and title")
     window = matches[0]
     if native(["xdotool", "getwindowpid", window], env, timeout=min(10, remaining)).stdout.strip() != str(record["pid"]):
@@ -241,9 +262,115 @@ def owned(state, *, quit_action=False):
 def geometry(env, window, launch):
     text = native(["xdotool", "getwindowgeometry", "--shell", window], env).stdout
     result = {key: int(value) for key, value in (line.split("=", 1) for line in text.splitlines() if "=" in line) if key in {"X", "Y", "WIDTH", "HEIGHT"}}
-    if set(result) != {"X", "Y", "WIDTH", "HEIGHT"} or result["X"] < 0 or result["Y"] < 0 or result["WIDTH"] < 640 or result["HEIGHT"] < 480 or result["X"] + result["WIDTH"] > launch["width"] or result["Y"] + result["HEIGHT"] > launch["height"]:
-        raise ValueError("the complete game window must fit inside the owned display")
+    return check_geometry(result, launch)
+
+
+def check_geometry(result, launch):
+    if (not isinstance(result, dict) or set(result) != {"X", "Y", "WIDTH", "HEIGHT"}
+            or any(type(value) is not int for value in result.values()) or result["X"] < 0 or result["Y"] < 0
+            or result["WIDTH"] < 640 or result["HEIGHT"] < 480
+            or result["X"] + result["WIDTH"] > launch["width"] or result["Y"] + result["HEIGHT"] > launch["height"]):
+        raise WindowGeometryError(result)
     return result
+
+
+def capture_output(value):
+    if value is None:
+        return {"type": "NoneType", "value": None}
+    if isinstance(value, (str, bytes)):
+        data = {"type": type(value).__name__, "length": len(value), "truncated": len(value) > 8192}
+        data["text" if isinstance(value, str) else "hex"] = value[:8192] if isinstance(value, str) else value[:8192].hex()
+        return data
+    raise TypeError("capture output must be text, bytes, or None")
+
+
+def capture_frame(manifest, record, env, window, launch, frame, *, quit_action=False, expected_geometry=None, before=None):
+    evidence = Path(manifest["evidence"])
+    if frame.parent.resolve() != evidence or frame.exists() or frame.suffix != ".png":
+        raise ValueError("capture must be a fresh PNG directly inside the evidence directory")
+    before = geometry(env, window, launch) if before is None else before
+    metadata = {"pid": record["pid"], "start_ticks": record["start_ticks"], "window": window,
+                "launch_sha256": record["launch_sha256"], "geometry": before}
+    if expected_geometry is not None:
+        metadata["expected_geometry"] = expected_geometry
+    stage = "import"
+    try:
+        native(["import", "-window", window, frame], env, timeout=min(10, check_deadlines(launch, quit_action=quit_action)))
+        stage = "identify"
+        dimensions = native(["identify", "-format", "%w %h", frame], env).stdout.split()
+        metadata["dimensions"] = dimensions
+        stage = "frame_digest"
+        metadata["frame_sha256"] = digest(frame)
+        stage = "after_geometry"
+        try:
+            after = geometry(env, window, launch)
+        except WindowGeometryError as failure:
+            metadata["after_geometry"] = failure.geometry
+            metadata["verified"] = False
+            metadata["error"] = str(failure)
+            PROBE.write_json(frame.with_suffix(".json"), metadata)
+            raise
+        metadata["after_geometry"] = after
+        stable = dimensions == [str(before["WIDTH"]), str(before["HEIGHT"])] and after == before
+        metadata["verified"] = stable and (expected_geometry is None or before == expected_geometry)
+        PROBE.write_json(frame.with_suffix(".json"), metadata)
+        stage = "verify_geometry"
+        if not stable:
+            raise StartupNotReady("preframe dimensions or geometry changed")
+        if not metadata["verified"]:
+            raise StartupNotReady("initial preframe differs from the recorded layout")
+        return before
+    except (OSError, ValueError, subprocess.SubprocessError) as failure:
+        diagnostic = {**metadata, "stage": stage, "error_type": type(failure).__name__, "error": str(failure)}
+        if isinstance(failure, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+            diagnostic.update({"argv": failure.cmd, "stdout": capture_output(failure.stdout), "stderr": capture_output(failure.stderr)})
+            if isinstance(failure, subprocess.CalledProcessError):
+                diagnostic["returncode"] = failure.returncode
+        path = frame.with_suffix(".failure.json")
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as output:
+            output.write(json.dumps(diagnostic, indent=2) + "\n")
+        failure.capture_failure = diagnostic
+        failure.capture_failure_path = path
+        raise
+
+
+def startup_launch(state, previous_launch_sha256):
+    try:
+        launch_sha = digest(state / "launch.json")
+    except FileNotFoundError as failure:
+        if failure.filename != str(state / "launch.json"):
+            raise
+        raise StartupNotReady("foreground launch is not yet admitted") from failure
+    if launch_sha == previous_launch_sha256:
+        raise StartupNotReady("foreground launch is not yet admitted")
+    with (state / "input.lock").open("a") as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as failure:
+            raise StartupNotReady("foreground launch still holds its admission lease") from failure
+        if digest(state / "launch.json") != launch_sha:
+            raise ValueError("launch changed during startup admission")
+        return launch_sha
+
+
+def startup_frame(state, expected_geometry, deadline, launch_sha):
+    if digest(state / "launch.json") != launch_sha:
+        raise ValueError("admitted startup launch changed")
+    with (state / "input.lock").open("a") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        manifest, record, env, window = owned(state, startup_deadline=deadline)
+        if (state / "held-input.json").exists():
+            raise ValueError("release matching held input before any new capture or action")
+        launch = json.loads((state / "launch.json").read_text())
+        frame = Path(manifest["evidence"]) / ("ready-" + str(time.time_ns()) + ".png")
+        before = geometry(env, window, launch)
+        if before != expected_geometry:
+            raise StartupNotReady("initial window differs from the recorded layout")
+        capture_frame(manifest, record, env, window, launch, frame, expected_geometry=expected_geometry, before=before)
+        current = owned(state, startup_deadline=deadline)
+        if current[1] != record or current[3] != window or digest(state / "launch.json") != launch_sha:
+            raise ValueError("input ownership changed")
+        return frame
 
 
 def drive(args, state):
@@ -253,6 +380,11 @@ def drive(args, state):
     launch_sha = digest(state / "launch.json")
     held_path = state / "held-input.json"
     evidence = Path(manifest["evidence"])
+    expected_geometry = getattr(args, "expected_geometry", None)
+    if expected_geometry is not None:
+        if args.command not in INPUTS or len(expected_geometry) != 4:
+            raise ValueError("expected geometry requires one input and four recorded geometry integers")
+        expected_geometry = check_geometry(dict(zip(("X", "Y", "WIDTH", "HEIGHT"), expected_geometry)), launch)
 
     def held():
         value = json.loads(held_path.read_text()) if held_path.exists() else None
@@ -311,16 +443,12 @@ def drive(args, state):
                 "archive_sha256": manifest["archive_sha256"], "observer": manifest["observer"], "deadline_seconds": check_deadlines(launch)}
     if args.command not in INPUTS | {"shot"}:
         raise ValueError("unsupported input operation")
-    xdo("windowfocus", "--sync", window)
+    if expected_geometry is None:
+        xdo("windowfocus", "--sync", window)
     frame = evidence / (args.value if args.command == "shot" else "pre-" + str(time.time_ns()) + "-" + args.command + ".png")
-    if frame.parent.resolve() != evidence or frame.exists() or frame.suffix != ".png":
-        raise ValueError("capture must be a fresh PNG directly inside the evidence directory")
-    native(["import", "-window", window, frame], env, timeout=min(10, check_deadlines(launch, quit_action=quit_action)))
-    dimensions = native(["identify", "-format", "%w %h", frame], env).stdout.split()
-    if dimensions != [str(before["WIDTH"]), str(before["HEIGHT"])] or geometry(env, window, launch) != before:
-        raise ValueError("preframe dimensions or geometry changed")
-    PROBE.write_json(frame.with_suffix(".json"), {"pid": record["pid"], "start_ticks": record["start_ticks"], "window": window, "launch_sha256": launch_sha,
-                                               "frame_sha256": digest(frame), "geometry": before})
+    capture_frame(manifest, record, env, window, launch, frame, quit_action=quit_action, before=before, expected_geometry=expected_geometry)
+    if expected_geometry is not None:
+        xdo("windowfocus", "--sync", window)
 
     def point(values):
         if len(values or []) != 2:
@@ -627,6 +755,7 @@ def main():
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--value")
     parser.add_argument("--xy", nargs="+", type=int)
+    parser.add_argument("--expected-geometry", nargs=4, type=int)
     parser.add_argument("--duration", type=float, default=0.18)
     parser.add_argument("--down", action="store_true")
     args = parser.parse_args()

@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -40,6 +41,12 @@ SOURCES = ("PRD.md", "docs/approved-scope.md", "tools/probe.py", "tools/completi
 
 class Blocked(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class Journal:
+    actions: list
+    initial_geometry: dict = None
 
 
 def read_json(path, maximum=4194304):
@@ -134,7 +141,7 @@ class Command:
             raise
 
 
-def journal(path, *, quit_only=False, consumed=None):
+def journal(path, *, quit_only=False, consumed=None, initial_layout=False):
     data = readback.bounded_read(path, 1048576)
     if consumed is not None:
         consumed[path.name] = data
@@ -169,7 +176,13 @@ def journal(path, *, quit_only=False, consumed=None):
         result.append((argv, delay))
     if quit_only and len(result) != 1:
         raise Blocked("Quit journal must contain exactly one final native Quit action")
-    return result
+    initial_geometry = rows[0].get("geometry") if initial_layout else None
+    if initial_layout:
+        try:
+            driver.check_geometry(initial_geometry, {"width": 3840, "height": 2160})
+        except driver.WindowGeometryError as failure:
+            raise Blocked("initial input requires its recorded complete-window geometry") from failure
+    return Journal(result, initial_geometry)
 
 
 class Run:
@@ -206,14 +219,15 @@ class Run:
             child.wait()
         return child
 
-    def replay(self, actions):
-        for action, delay in actions:
+    def replay(self, actions, *, expected_geometry=None):
+        for index, (action, delay) in enumerate(actions.actions):
             self.deadline.check()
             end = time.monotonic() + delay
             while time.monotonic() < end:
                 self.deadline.check()
                 time.sleep(min(0.1, max(0, end - time.monotonic())))
-            self.command(action)
+            expectation = ["--expected-geometry", *(str(expected_geometry[key]) for key in ("X", "Y", "WIDTH", "HEIGHT"))] if index == 0 and expected_geometry is not None else []
+            self.command(action + expectation)
         return time.time()
 
     def wait_observer(self, name, launch_epoch):
@@ -259,26 +273,35 @@ class Run:
         return copied, value
 
     def leg(self, name, phases, inputs, quit_actions, rules, baseline, scenario):
+        initial = inputs["reopen-enter" if name == "reopen" else "enter"]
+        if initial.initial_geometry is None:
+            raise Blocked("initial input requires its recorded complete-window geometry")
         remaining = self.deadline.remaining()
         if remaining <= 10:
             raise ValueError("not enough original deadline remains to admit a game leg")
+        previous_launch = PROBE.digest(self.state / "launch.json") if (self.state / "launch.json").exists() else None
         self.command(["launch", "--optional-seconds", str(remaining * 0.7), "--quit-seconds", str(remaining * 0.9),
                       "--cleanup-seconds", str(min(86400, self.deadline.remaining(cleanup=True)))], owner=True)
         end = time.monotonic() + min(30, self.deadline.remaining())
+        admitted_launch = None
         while time.monotonic() < end:
             self.deadline.check()
             if self.owner.process.poll() is not None:
                 self.owner.wait()
                 raise ValueError("owner ended before input admission")
             try:
-                driver.owned(self.state)
+                if admitted_launch is None:
+                    admitted_launch = driver.startup_launch(self.state, previous_launch)
+                frame = driver.startup_frame(self.state, initial.initial_geometry, end, admitted_launch)
+                self.copy(frame, name + ".ready.png")
+                self.copy(frame.with_suffix(".json"), name + ".ready.json")
                 break
-            except (FileNotFoundError, ValueError, KeyError):
-                time.sleep(0.1)
+            except driver.StartupNotReady:
+                time.sleep(min(0.1, max(0, end - time.monotonic())))
         else:
-            raise Blocked("owned native window did not become available")
+            raise Blocked("owned native window did not establish the recorded initial frame")
         launch = read_json(self.state / "launch.json")
-        self.replay(inputs["reopen-enter" if name == "reopen" else "enter"])
+        self.replay(initial, expected_geometry=initial.initial_geometry)
         native_data, native = self.wait_observer("native-facts.json", launch["started_epoch"])
         self.copy_bytes(native_data, name + ".native-facts.json")
         observations = []
@@ -405,7 +428,7 @@ def preflight(scenario, context, state, inputs, expected):
     phases = SCENARIOS[scenario][0]
     names = ("enter", *phases, *(("reopen-enter",) if scenario != "T14" else ()))
     consumed = {}
-    journals = {name: journal(inputs / (name + ".jsonl"), consumed=consumed) for name in names}
+    journals = {name: journal(inputs / (name + ".jsonl"), consumed=consumed, initial_layout=name in {"enter", "reopen-enter"}) for name in names}
     quits = journal(inputs / "quit.jsonl", quit_only=True, consumed=consumed)
     consumed["expected.json"] = readback.bounded_read(expected, 4194304)
     rules = readback.decode(consumed["expected.json"])
@@ -483,7 +506,7 @@ def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence
         receipt["observations"] = run.legs
         native = run.legs[0]["native"]
         version = native.get("gameVersion")
-        if version != "42.22.2":
+        if version != "42.22.2 3d39148846":
             raise Blocked("actual native gameVersion does not establish 42.22.2 Stable")
         configuration = {"selected": (PROBE.cache_path(manifest, "client", state) / "mods/default.txt").read_text(),
                          "installed": manifest["installed_files"]}
@@ -523,6 +546,9 @@ def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence
         receipt["status"] = "blocked" if isinstance(error, (Blocked, FileNotFoundError)) else "failed"
         receipt["requirements"] = {}
         receipt["qualification"]["gaps"].append(str(error))
+        if hasattr(error, "capture_failure"):
+            receipt["captureFailure"] = error.capture_failure
+            run.copy(error.capture_failure_path, "capture.failure.json")
     finally:
         cleanup_errors = run.cleanup()
         if cleanup_errors:

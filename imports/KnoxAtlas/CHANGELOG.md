@@ -17,6 +17,7 @@ KnoxAtlas is an unpublished development build targeting Project Zomboid 42.22.2 
 
 ### Changed
 
+- Share immutable catalog payloads after complete equality while keeping readers independent. Relative memory savings and latency remain unmeasured, and the corrected full workload still exceeds both memory references.
 - Replace published query-row location arrays with a coordinate count while preserving candidate identities and explicit Pin locations. Memory and latency acceptance remain open.
 - Updated the compatibility target and bundled base-game data from 42.21 to 42.22.2 Stable. Earlier 42.21 gameplay evidence remains historical.
 - Adopted normal multiplayer server activation through the `KnoxAtlas` mod ID and installed passive snapshot refresh under the [approved scope](docs/approved-scope.md). Production executable Lua remains client-only. Workshop updates distribute replacement snapshots. General live HTTPS refresh remains unavailable.

@@ -25,6 +25,7 @@ KnoxAtlas is an unpublished development build targeting Project Zomboid 42.22.2 
 ### Fixed
 
 - Keep deferred native road preparation alive when the map requests roads. Portable application checks cover the scheduler collision. Attribution of the observed game delay remains unproven.
+- Show the current route calculation's conflict explanations and supplied resolutions in Navigation, including after an infeasible Resume.
 - Wrap keyboard-focused combo selections within their options under Kahlua. Ordinary-game Settings checks passed Up and Down wrapping and unsaved cancellation.
 - Let native text-entry Tab advance through Atlas controls, including backward wrapping under Kahlua. Show a border and reorder hint when the route list owns keyboard focus. Ordinary-game checks reached a reorder candidate. Apply remained blocked by pending street data in that flight.
 - Preserve queued private writes and intentional trip clears through the tested normal-exit paths. Earlier lost visits cannot be reconstructed. Crash and real network-loss recovery remain unqualified.

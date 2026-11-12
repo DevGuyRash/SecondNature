@@ -2956,6 +2956,71 @@ local function settleUIApp(app)
     error("The public UI fixture did not settle")
 end
 
+test("a real infeasible Resume exposes the current calculation in the navigation form",function()
+    local app=uiAppFixture({settings={["route.objective"]="shortest"}})
+    app:attachMap({width=100,height=100}); settleUIApp(app)
+    assert(app:dispatch({type="createPlan",targets={{label="Pending stop",point={x=80,y=0,z=0,mapId="ui-map"}}},origin={mode="current"}})); settleUIApp(app)
+    assert(app:view().plan.calculation.feasible)
+    assert(app:dispatch({type="startTrip",mode="new"})); settleUIApp(app)
+    assert(app:dispatch({type="pauseTrip"}))
+    local telemetry=app.bridge.telemetry
+    app.bridge.telemetry=function(self) local value=telemetry(self);value.position={x=500,y=500,z=0,mapId="ui-map"};return value end
+    assert(app:dispatch({type="resumeTrip"})); settleUIApp(app)
+    local view=app:view(); local calculation=view.plan.calculation
+    assert(calculation.feasible==false and calculation.conflicts[1].code=="off_network_origin" and view.execution.status=="paused")
+    local work=formWorkspace(view); work.app=app; work:showNavigation()
+    local shown=sheetText(work.sheet)
+    assert(shown:find("No road coverage within the configured approach distance",1,true),"Resume must explain why its current position cannot reach the road graph")
+    for _,resolution in ipairs(calculation.conflicts[1].resolutions) do assert(shown:find(resolution,1,true),"navigation must retain each supplied resolution") end
+    assert(view.execution.status=="paused" and view.plan.calculation==calculation and not view.preview,"opening navigation must only explain the current route")
+    app:shutdown()
+end)
+
+test("navigation wraps every current conflict and localized resolution without changing actions",function()
+    local message=string.rep("The required road remains excluded by the chosen restriction. ",12)
+    local resolution="Choose another road."
+    local localized="Eine andere Strasse mit unveraenderten Beschraenkungen auswaehlen."
+    local originalText=getTextOrNull
+    getTextOrNull=function(key)
+        if key=="UI_KnoxAtlas_Resolution" then return "Loesung" end
+        if key=="UI_KnoxAtlas_Choose_another_road_" then return localized end
+        return originalText(key)
+    end
+    local conflicts={{message=message,code="required_road_conflict",resolutions={resolution}},{code="coverage_unknown"},"The destination needs review."}
+    local view={plan={calculation={feasible=false,conflicts=conflicts}},execution={status="paused",currentStopId="pending"},
+        guidance={warning="Guidance paused. Resume after reviewing the route."},preview={conflicts={{message="Unapplied preview only."}}}}
+    local work=formWorkspace(view)
+    for index,kind in ipairs({"resumeTrip","skipStop","completeObjective"}) do
+        work.app.action=nil; work:showNavigation()
+        local sheet=work.sheet; local shown=sheetText(sheet)
+        assert(shown:find(message:sub(1,-2),1,true) and shown:find("coverage_unknown",1,true) and shown:find("The destination needs review.",1,true))
+        assert(shown:find("Loesung | "..localized,1,true) and not shown:find("Unapplied preview only.",1,true),"current conflicts must stay separate from an unapplied preview")
+        assert(sheet.body:getScrollHeight()>sheet.body.height and sheet.controls.orientation and sheet.controls.follow,"long explanations must use the existing scroll body and retain the view controls")
+        for _,child in ipairs(sheet.body.children) do
+            if child.name then assert(getTextManager():MeasureStringX(UIFont.Small,child.name)<=sheet.body.width-38,"every conflict line must fit the form body") end
+        end
+        assert(work.app.action==nil and view.plan.calculation.conflicts==conflicts and conflicts[1].message==message,"reading conflict details cannot dispatch or mutate route state")
+        assert(sheet.actionButtons[index+1].atlasTitle==({"Resume","Skip stop","Confirm objective"})[index])
+        sheet.actionButtons[index+1]:forceClick()
+        assert(work.app.action.type==kind,"the existing navigation actions must keep their commands")
+        assert(work.app.action.stopId==(index~=1 and "pending" or nil),"the existing navigation actions must keep their stop identity")
+    end
+    getTextOrNull=originalText
+end)
+
+test("navigation tolerates absent calculations and displays conflicts with unknown feasibility",function()
+    for _,view in ipairs({{}, {plan={}}, {plan={calculation={feasible=true,conflicts={}}}}, {plan={calculation={feasible=false}}},
+        {plan={calculation={conflicts={{message="Coverage has not been established."}}}}}}) do
+        local work=formWorkspace(view); work:showNavigation()
+        local shown=sheetText(work.sheet)
+        assert(work.sheet.actionButtons[2].atlasTitle=="Resume" and work.sheet.actionButtons[3].atlasTitle=="Skip stop" and work.sheet.actionButtons[4].atlasTitle=="Confirm objective")
+        if view.plan and view.plan.calculation and view.plan.calculation.conflicts and #view.plan.calculation.conflicts>0 then
+            assert(shown:find("Coverage has not been established.",1,true),"unknown feasibility cannot hide a supplied conflict")
+        else assert(not shown:find("Resolution |",1,true),"an absent conflict cannot invent a resolution") end
+        assert(work.app.action==nil)
+    end
+end)
+
 local function bodyAction(work,title)
     for _,child in ipairs(work.sheet.body.children) do if child.atlasTitle==title then child:forceClick(); return end end
     error("Body action unavailable "..title)

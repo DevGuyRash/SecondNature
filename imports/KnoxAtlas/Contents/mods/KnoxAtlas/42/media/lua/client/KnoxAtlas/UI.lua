@@ -2362,6 +2362,13 @@ function Workspace:showNavigation()
     local view=self.app:view(); local g=view.guidance or {}; local e=view.execution or {}
     local linesText=label("Trip status").." "..clean(e.status or g.status or "No active trip").."\n"..label("Remaining distance").." "..distance(view,g.remainingDistanceTiles).."\n"..
         clean(g.warning).."\n"..label("Arrival does not confirm that an inspection or acquisition objective is complete.")
+    local calculation=view.plan and view.plan.calculation or {}
+    for _,conflict in ipairs(calculation.conflicts or {}) do
+        linesText=linesText.."\n"..clean(type(conflict)=="table" and (conflict.message or conflict.code) or conflict)
+        if type(conflict)=="table" then
+            for _,resolution in ipairs(conflict.resolutions or {}) do linesText=linesText.."\n"..label("Resolution").." | "..label(resolution) end
+        end
+    end
     local fuelUnits=g.fuelUnits or g.departureEstimate and g.departureEstimate.fuelUnits
     linesText=linesText.."\n"..travelDescription({expectedSeconds=g.expectedDrivingSeconds,expectedFuel=g.expectedFuel,fuelUnits=fuelUnits,
         plannedDwellSeconds=g.plannedDwellSeconds,includingDwellSeconds=g.includingDwellSeconds,

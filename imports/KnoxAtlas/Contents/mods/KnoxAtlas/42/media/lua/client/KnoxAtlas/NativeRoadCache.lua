@@ -258,6 +258,7 @@ function Cache.bind(bridge,store,scheduler)
     if startup and startup.identity==bridge:mapSourceIdentity() then
         local pending=startup;startup=nil
         bridge.nativeRoadCachePreparing=true
+        pending.job.key="native-road-bootstrap"
         scheduler:submit(pending.job,function(value,failure)
             bridge.nativeRoadCachePreparing=false
             if not failure and value and value.available then

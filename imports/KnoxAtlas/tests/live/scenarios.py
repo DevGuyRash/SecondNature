@@ -17,6 +17,7 @@ import sys
 import time
 
 import driver
+import menu_readiness
 import readback
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +37,7 @@ SCENARIOS = {
         "Outgoing request capture, export review/redaction, and native-save integrity require independent observations not supplied by the current reader.")),
 }
 REPLAY = {"click", "right", "move", "double", "control", "key", "type", "scroll", "drag", "resize"}
-SOURCES = ("PRD.md", "docs/approved-scope.md", "tools/probe.py", "tools/completion.py", "tests/live/driver.py", "tests/live/readback.py", "tests/live/scenarios.py", "tests/live/fixtures/AtlasVerify/42/media/lua/client/AtlasVerify.lua", "tests/live/fixtures/AtlasVerify/42/media/lua/client/NativeFacts.lua", "tests/live/fixtures/AtlasVerify/42/media/lua/client/AtlasVerifySubject.lua")
+SOURCES = ("PRD.md", "docs/approved-scope.md", "tools/probe.py", "tools/completion.py", "tests/live/driver.py", "tests/live/readback.py", "tests/live/scenarios.py", "tests/live/menu_readiness.py", "tests/live/fixtures/AtlasVerify/42/media/lua/client/AtlasVerify.lua", "tests/live/fixtures/AtlasVerify/42/media/lua/client/NativeFacts.lua", "tests/live/fixtures/AtlasVerify/42/media/lua/client/AtlasVerifySubject.lua")
 
 
 class Blocked(ValueError):
@@ -193,6 +194,10 @@ class Run:
         self.artifacts = set()
         self.legs = []
         self.peak_rss = 0
+        self.menu_plan = None
+        self.menu_gates = {}
+        self.menu_executed = set()
+        self.menu_reports = []
 
     def artifact(self, path):
         self.artifacts.add(path.relative_to(self.evidence).as_posix())
@@ -219,7 +224,35 @@ class Run:
             child.wait()
         return child
 
-    def replay(self, actions, *, expected_geometry=None):
+    def collect_menu_reports(self):
+        source = Path(driver.load(self.state)["evidence"])
+        launch_sha = PROBE.digest(self.state / "launch.json")
+        for report in sorted(source.glob("menu-readiness-*.json")):
+            if report.name in self.menu_reports:
+                continue
+            data = readback.bounded_read(report, 4194304)
+            value = readback.decode(data)
+            if (value.get("binding", {}).get("plan_sha256") != PROBE.digest(self.menu_plan)
+                    or value.get("identity", {}).get("launch_sha256") != launch_sha):
+                continue
+            self.copy_bytes(data, report.name)
+            self.menu_reports.append(report.name)
+            frames = {value.get("admitted_frame")}
+            if value.get("observations"):
+                frames.add(value["observations"][-1]["frame"])
+            for item in frames - {None}:
+                frame = Path(item)
+                if frame.parent != source:
+                    raise ValueError("menu readiness frame left the owned evidence directory")
+                expected_sha = next(observation["frame_sha256"] for observation in value["observations"] if observation["frame"] == item)
+                if PROBE.digest(frame) != expected_sha:
+                    raise ValueError("menu readiness observation frame changed")
+                copied = self.copy(frame, frame.name)
+                if PROBE.digest(copied) != expected_sha:
+                    raise ValueError("menu readiness copied frame changed")
+                self.copy(frame.with_suffix(".json"), frame.with_suffix(".json").name)
+
+    def replay(self, actions, *, expected_geometry=None, menu_journal=None):
         for index, (action, delay) in enumerate(actions.actions):
             self.deadline.check()
             end = time.monotonic() + delay
@@ -227,7 +260,24 @@ class Run:
                 self.deadline.check()
                 time.sleep(min(0.1, max(0, end - time.monotonic())))
             expectation = ["--expected-geometry", *(str(expected_geometry[key]) for key in ("X", "Y", "WIDTH", "HEIGHT"))] if index == 0 and expected_geometry is not None else []
-            self.command(action + expectation)
+            gate = (menu_journal, index)
+            admission = []
+            previous_reports = len(self.menu_reports)
+            if gate in self.menu_gates:
+                admission = ["--menu-readiness", self.menu_plan, "--menu-journal", self.evidence / ("input-" + menu_journal + ".jsonl"),
+                             "--menu-action", str(index), "--menu-journal-name", menu_journal,
+                             "--work-deadline-epoch", str(self.deadline.epoch + self.deadline.work),
+                             "--work-deadline-monotonic", str(self.deadline.monotonic + self.deadline.work)]
+            try:
+                self.command(action + expectation + admission)
+            finally:
+                if admission:
+                    self.collect_menu_reports()
+            if admission:
+                reports = [read_json(self.evidence / name) for name in self.menu_reports[previous_reports:]]
+                if len(reports) != 1 or reports[0].get("status") != "admitted" or reports[0].get("binding") != self.menu_gates[gate].binding:
+                    raise ValueError("executed menu readiness action lacks its bound admitted report")
+                self.menu_executed.add(gate)
         return time.time()
 
     def wait_observer(self, name, launch_epoch):
@@ -301,7 +351,8 @@ class Run:
         else:
             raise Blocked("owned native window did not establish the recorded initial frame")
         launch = read_json(self.state / "launch.json")
-        self.replay(initial, expected_geometry=initial.initial_geometry)
+        self.replay(initial, expected_geometry=initial.initial_geometry,
+                    menu_journal="reopen-enter" if name == "reopen" else "enter")
         native_data, native = self.wait_observer("native-facts.json", launch["started_epoch"])
         self.copy_bytes(native_data, name + ".native-facts.json")
         observations = []
@@ -446,7 +497,7 @@ def preflight(scenario, context, state, inputs, expected):
     return manifest, journals, quits, rules, consumed
 
 
-def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence, seconds=600, cleanup_seconds=30):
+def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence, seconds=600, cleanup_seconds=30, menu_plan=None):
     if scenario not in SCENARIOS or context not in {"sp", "mp"}:
         raise ValueError("scenario must be T01, T14, or T18 with context sp or mp")
     if not 0 < seconds <= 86000 or not 0 < cleanup_seconds <= 300 or seconds + cleanup_seconds > 86400:
@@ -467,10 +518,19 @@ def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence
                "sourceHashes": {name: PROBE.digest(ROOT / name) for name in SOURCES if (ROOT / name).is_file()},
                "status": "blocked", "qualification": {"complete": False, "gaps": list(SCENARIOS[scenario][1])},
                "requirements": {}, "settings": {}, "artifacts": [], "environment": {"tags": []}, "execution": {}}
+    receipt["menuReadiness"] = {"requested": menu_plan is not None, "status": "pending" if menu_plan is not None else "not_requested",
+                                "scope": "Declared menu regions only; geometry admission alone does not establish menu readiness.",
+                                "reports": run.menu_reports}
     try:
         for signum in previous:
             signal.signal(signum, cancel)
         manifest, actions, quits, rules, consumed = preflight(scenario, context, state, Path(inputs), Path(expected))
+        if menu_plan is not None:
+            data, run.menu_gates = menu_readiness.plan(menu_plan, {name: consumed[name + ".jsonl"]
+                for name in actions if name in {"enter", "reopen-enter"}})
+            run.menu_plan = run.copy_bytes(data, "input-menu-readiness.json")
+            receipt["menuReadiness"].update({"status": "validated", "planSha256": PROBE.digest(run.menu_plan),
+                                            "policy": menu_readiness.POLICY, "stabilitySeconds": menu_readiness.STABILITY_SECONDS})
         deadline.check()
         receipt["runtimeFingerprint"] = COMPLETION.runtime_fingerprint()
         receipt["packageSha256"] = COMPLETION.package_identity(Path(manifest["archive"]))
@@ -498,6 +558,10 @@ def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence
             if any(item["result"] != "equal" for item in findings):
                 raise ValueError("reopened closed private-state comparison differs")
         receipt["status"] = "partial"
+        if run.menu_plan is not None:
+            if run.menu_executed != set(run.menu_gates):
+                raise ValueError("declared menu readiness gates were not all executed")
+            receipt["menuReadiness"]["status"] = "matched_declared_plan"
         if (COMPLETION.runtime_fingerprint() != receipt["runtimeFingerprint"]
                 or any(PROBE.digest(ROOT / name) != sha for name, sha in receipt["sourceHashes"].items())):
             raise ValueError("runtime or verification source changed during the scenario")
@@ -550,6 +614,8 @@ def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence
             receipt["captureFailure"] = error.capture_failure
             run.copy(error.capture_failure_path, "capture.failure.json")
     finally:
+        if menu_plan is not None and receipt["menuReadiness"]["status"] != "matched_declared_plan":
+            receipt["menuReadiness"]["status"] = "incomplete"
         cleanup_errors = run.cleanup()
         if cleanup_errors:
             receipt["status"] = "failed"
@@ -579,12 +645,13 @@ def main():
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--seconds", type=float, default=600)
     parser.add_argument("--cleanup-seconds", type=float, default=30)
+    parser.add_argument("--menu-readiness", type=Path, help="require a SHA-bound Load and saved-game Play plan for every initial journal")
     args = parser.parse_args()
     if sys.platform != "linux" or ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
         parser.exit(2, "scenarios: Linux child-subreaper ownership is required\n")
     try:
         result = run_scenario(args.scenario, args.context, args.subject_state, expected=args.expected, inputs=args.inputs,
-                              evidence=args.evidence, seconds=args.seconds, cleanup_seconds=args.cleanup_seconds)
+                              evidence=args.evidence, seconds=args.seconds, cleanup_seconds=args.cleanup_seconds, menu_plan=args.menu_readiness)
         print(json.dumps({"receipt": str(Path(args.evidence) / "receipt.json"), "status": result["status"], "qualificationComplete": False}))
         return 0 if result["status"] == "partial" else 2 if result["status"] == "blocked" else 1
     except (OSError, ValueError, KeyError, TypeError) as failure:

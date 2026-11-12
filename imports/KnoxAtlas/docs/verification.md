@@ -165,3 +165,29 @@ The stop command checks process identity, launch time, role, main class, and the
 ## Run finite scenario workflows
 
 The [finite scenario runner](https://github.com/DevGuyRash/KnoxAtlas/blob/prd-completion/tests/live/README.md) composes the existing foreground driver, normal input journals, native Quit, and independent closed readback for bounded T01, T14, and T18 workflows. It emits incomplete completion receipts. MP remains blocked. T14 emits no memory requirement satisfaction without independent native container and synchronization evidence. Real game verification remains required.
+
+Use `--menu-readiness "$PLAN"` to require declared menu regions before the existing Load and Play clicks in each initial journal. Without this option, the receipt records `menuReadiness.status` as `not_requested`. Existing window and geometry admission does not establish that menu controls accept input. A requested plan fails closed if any gate is missing, duplicated, out of range, unexecuted, or bound to different journal or reference bytes.
+
+The plan is a JSON object with `schema` equal to `1` and an `entries` array. Each entry contains the following fields.
+
+| Field | Value |
+| --- | --- |
+| `journal` | `enter` or `reopen-enter`, matching an executed initial journal. |
+| `journal_sha256` | SHA-256 of the original complete journal file. |
+| `action` | Zero-based index of an existing `click` action. |
+| `preframe_sha256` | The action row's original `preframe_sha256`. The reference image comes from that row's `preframe` path. |
+| `regions` | An object mapping `load` to its rectangle, or mapping both `saved-game` and `play` to their rectangles. Rectangles are `[x, y, width, height]` in the recorded window. |
+
+Each executed initial journal requires exactly one `load` entry and one later entry containing both `saved-game` and `play`. The control rectangle must contain the original click. The original PNG must have the journal's recorded complete dimensions. For the reviewed 1280 by 720 recording, the rectangles are `[80, 264, 74, 34]` for Load, `[535, 8, 210, 28]` for Select Saved Game, and `[1207, 688, 44, 20]` for Play. These coordinates apply only to that recording. Keep actual game screenshots and plans outside Git.
+
+The driver retains its ownership, launch identity, geometry, focus, and input-lock checks. Under the same input lock, it requires consecutive matches spanning at least 500 milliseconds and then a fresh matching original preframe before sending the original input. A mismatch resets the interval. Waiting uses the existing optional-work and scenario-work deadlines. It adds no click or retry and preserves the journal's original action values, coordinates, and delay rows. Each later delay starts after the preceding action completes, so waiting cannot rush later rows. The Play gate observes the saved-game header and Play glyph together, checking the actual effect of Load before Play.
+
+The absolute grayscale matcher requires glyph-mask intersection over union of at least `0.85`, reference-core luminance of at least `0.80`, and core-minus-background contrast of at least `0.50`. The mask includes reference pixels at least `179`, the core includes reference pixels at least `230`, and the reference background includes pixels at most `60`. ImageMagick supplies grayscale pixels. No OCR or extra image dependency is required. Reports retain the source bindings, policy, launch identity, stability observations, scores, and admitted frame. Receipts copy those reports and their admitted or final observed frames, including refusals.
+
+Matching establishes agreement with the declared regions. It does not prove internal render progress or detect every unseen modal. Visible disabled controls behind a modal remain unqualified. The retained genuine corpus separated the reviewed Load, saved-game header, and Play samples, but does not establish universal control readiness. Native observer freshness remains a separate requirement.
+
+To inspect one frame without a game or display, run the matcher CLI. It returns `0` for a match and `2` for a mismatch. Invalid references or plans fail before scoring.
+
+```sh
+python3 tests/live/menu_readiness.py --plan "$PLAN" --journal "$INPUTS/reopen-enter.jsonl" --journal-name reopen-enter --action 1 --frame "$FRAME"
+```

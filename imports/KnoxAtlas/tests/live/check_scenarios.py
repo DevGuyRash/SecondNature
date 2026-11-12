@@ -3,6 +3,8 @@
 
 import ast
 import ctypes
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -55,6 +57,8 @@ def check_cli(work):
                 "blocked CLI must use the existing incomplete receipt shape")
         require(receipt["requirements"] == {} and receipt["settings"] == {} and receipt["environment"]["tags"] == [],
                 "a control run cannot emit licensed-client identity or satisfy a requirement")
+        require(receipt["menuReadiness"]["requested"] is False and receipt["menuReadiness"]["status"] == "not_requested",
+                "an absent menu plan must explicitly retain geometry-only admission")
         proof = {"path": scenario + "/receipt.json", "sha256": scenarios.PROBE.digest(evidence / "receipt.json")}
         checked, missing = scenarios.COMPLETION.read_receipt(proof, work, receipt["runtimeFingerprint"], None,
             {"sources": {}, "evidencePolicy": {"requiredEnvironmentFields": ["build", "platform", "modFingerprint"]}})
@@ -65,7 +69,8 @@ def check_cli(work):
         require(repeat.returncode == 1, "an existing immutable receipt directory must not be overwritten")
     result = subprocess.run([sys.executable, "-B", str(Path(scenarios.__file__)), "--help"], stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, timeout=10)
-    require(result.returncode == 0 and "--subject-state" in result.stdout, "the scenario command must expose its actual inputs")
+    require(result.returncode == 0 and "--subject-state" in result.stdout and "--menu-readiness" in result.stdout,
+            "the scenario command must expose its actual inputs and explicit menu plan")
 
 
 def store(cache, count):
@@ -129,6 +134,246 @@ def check_journals(work):
                     {**geometry, "HEIGHT": 2160}):
         path.write_text(json.dumps({**row, "geometry": invalid}))
         refuses(lambda: scenarios.journal(path, initial_layout=True), "missing or invalid recorded geometry must refuse before launch")
+
+
+def check_menu_readiness(work):
+    menu, driver = scenarios.menu_readiness, scenarios.driver
+    directory = work / "menu-controls"
+    directory.mkdir()
+    geometry = {"X": 0, "Y": 0, "WIDTH": 640, "HEIGHT": 480}
+    rectangles = {"load": [20, 20, 40, 20], "saved-game": [100, 10, 60, 20], "play": [580, 440, 40, 20]}
+
+    def png(names, brightness=255):
+        pixels = bytearray(640 * 480)
+        for name in names:
+            x, y, width, height = rectangles[name]
+            for row in range(4, height - 4):
+                for column in range(4, width - 4):
+                    if (row // 3 + column // 3) % 2:
+                        pixels[(y + row) * 640 + x + column] = brightness
+        def chunk(kind, data):
+            return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+        header = (640).to_bytes(4, "big") + (480).to_bytes(4, "big") + b"\x08\x00\x00\x00\x00"
+        rows = b"".join(b"\x00" + pixels[row * 640:(row + 1) * 640] for row in range(480))
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+    images = {"black": png([]), "load": png(["load"]), "saved": png(["saved-game", "play"]),
+              "header": png(["saved-game"]), "play": png(["play"]), "dim": png(["load"], 170)}
+    paths = {}
+    for name, data in images.items():
+        paths[name] = directory / (name + ".png")
+        paths[name].write_bytes(data)
+    rows = [{"at": 10, "command": "click", "value": None, "xy": [25, 25], "geometry": geometry,
+             "preframe": str(paths["load"]), "preframe_sha256": driver.digest(paths["load"])},
+            {"at": 12, "command": "click", "value": None, "xy": [590, 450], "geometry": geometry,
+             "preframe": str(paths["saved"]), "preframe_sha256": driver.digest(paths["saved"])}]
+    journal = directory / "enter.jsonl"
+    journal.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    data = journal.read_bytes()
+    entries = [{"journal": "enter", "journal_sha256": menu.sha(data), "action": index,
+                "preframe_sha256": row["preframe_sha256"],
+                "regions": {name: rectangles[name] for name in (["load"] if index == 0 else ["saved-game", "play"])}}
+               for index, row in enumerate(rows)]
+    plan = directory / "plan.json"
+    plan.write_text(json.dumps({"schema": 1, "entries": entries}))
+    original_plan = plan.read_bytes()
+    _, gates = menu.plan(plan, {"enter": data})
+    require(set(gates) == {("enter", 0), ("enter", 1)}, "the declared initial journal must map to both existing clicks")
+    for action, frame, expected in ((0, "load", 0), (0, "black", 2), (0, "dim", 2),
+                                    (1, "saved", 0), (1, "load", 2), (1, "header", 2), (1, "play", 2)):
+        result = subprocess.run([sys.executable, "-B", str(Path(menu.__file__)), "--plan", str(plan), "--journal", str(journal),
+                                 "--action", str(action), "--frame", str(paths[frame])],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        require(result.returncode == expected,
+                "the actual matcher CLI must distinguish the authored full-brightness shapes and absent or dim regions. "
+                + json.dumps({"action": action, "frame": frame, "expectedReturncode": expected,
+                              "returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}, sort_keys=True))
+        value = json.loads(result.stdout)
+        require(value["matched"] == (expected == 0) and value["policy"] == {"glyph_iou": 0.85, "core_luminance": 0.80, "local_contrast": 0.50},
+                "CLI evidence must retain the declared absolute thresholds")
+    mutations = [entries[:1], entries + [entries[0]], [{**entries[0], "action": 5}, entries[1]],
+                 [{**entries[0], "preframe_sha256": "0" * 64}, entries[1]],
+                 [{**entries[0], "journal_sha256": "0" * 64}, entries[1]],
+                 [entries[0], {**entries[1], "regions": {"play": rectangles["play"]}}],
+                 [{**entries[0], "regions": {"load": [0, 0, 10, 10]}}, entries[1]],
+                 [{**entries[0], "regions": {"load": [630, 470, 40, 20]}}, entries[1]]]
+    for invalid in mutations:
+        plan.write_text(json.dumps({"schema": 1, "entries": invalid}))
+        refuses(lambda: menu.plan(plan, {"enter": data}), "missing, duplicate, unbound, misplaced, or out-of-range requirements must fail before input")
+    plan.write_bytes(original_plan)
+    refuses(lambda: menu.plan(plan, {"enter": data, "reopen-enter": data}), "every executed initial journal needs its own declared gates")
+    try:
+        menu.plan(directory / "absent.json", {"enter": data})
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("a requested missing plan cannot silently disable the gate")
+
+    def exercise(name, select, *, action=0, span=3, work_span=None, geometry_change=None, change_after=None):
+        state = directory / name
+        state.mkdir()
+        frames = state / "frames"
+        frames.mkdir()
+        clock = [1000.0]
+        launch = {"started_epoch": 1000, "started_monotonic": 1000, "width": 1024, "height": 768}
+        for phase, seconds in (("optional", span), ("quit", span + 5), ("cleanup", span + 6)):
+            launch.update({phase + "_seconds": seconds, phase + "_epoch": 1000 + seconds, phase + "_monotonic": 1000 + seconds})
+        (state / "launch.json").write_text(json.dumps(launch))
+        record = {"pid": 12345, "start_ticks": "neutral", "launch_sha256": driver.digest(state / "launch.json")}
+        manifest = {"evidence": str(frames)}
+        inputs, captures, input_calls = [], [], []
+        current_geometry = [geometry]
+        original_admit = menu.admit
+        def admission(*args, **kwargs):
+            result = original_admit(*args, **kwargs)
+            if change_after == "admission":
+                current_geometry[0] = geometry_change
+            return result
+        def locked():
+            with (state / "input.lock").open("a") as lease:
+                try:
+                    driver.fcntl.flock(lease, driver.fcntl.LOCK_EX | driver.fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return
+            raise AssertionError("capture and original input must share the driver's actual input lock")
+        def owned(*args, **kwargs):
+            locked()
+            remaining = driver.check_deadlines(launch, quit_action=kwargs.get("quit_action", False))
+            end = min(1000 + span, kwargs.get("startup_deadline") or 1000 + span)
+            return manifest, record, {"__ATLAS_DEADLINE_EPOCH": str(end), "__ATLAS_DEADLINE_MONOTONIC": str(end)}, "77"
+        def native(argv, env, **kwargs):
+            locked()
+            if argv[0] == "import":
+                final = Path(argv[-1]).name.startswith("pre-")
+                image = select(final, len(captures))
+                Path(argv[-1]).write_bytes(images[image])
+                captures.append((final, image, clock[0]))
+                require(float(env["__ATLAS_DEADLINE_MONOTONIC"]) <= 1000 + min(span, work_span if work_span is not None else span),
+                        "every menu capture must retain the earlier existing work deadline")
+                output = ""
+            elif argv[0] == "identify":
+                output = "640 480"
+            elif argv[:2] == ["xdotool", "getwindowfocus"]:
+                output = "77"
+            else:
+                require(argv[0] == "xdotool", "the neutral driver may only deliver its original input")
+                if argv[1] in {"mousemove", "mousedown", "mouseup"}:
+                    inputs.append((argv[1], clock[0]))
+                    input_calls.append(list(map(str, argv)))
+                    if change_after == argv[1]:
+                        current_geometry[0] = geometry_change
+                        if argv[1] == "mousedown":
+                            raise ValueError("neutral input failure after the owned press")
+                output = ""
+            return SimpleNamespace(stdout=output)
+        arguments = ["driver", "click", "--state", str(state), "--xy", *map(str, rows[action]["xy"]),
+                     "--menu-readiness", str(plan), "--menu-journal", str(journal), "--menu-action", str(action)]
+        if work_span is not None:
+            arguments += ["--work-deadline-epoch", str(1000 + work_span), "--work-deadline-monotonic", str(1000 + work_span)]
+        clock_api = SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0], time_ns=time.time_ns,
+                                    sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        with mock.patch.object(sys, "argv", arguments), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
+                mock.patch.object(driver.PROBE, "private_path", return_value=state), mock.patch.object(driver, "owned", side_effect=owned), \
+                mock.patch.object(driver, "geometry", side_effect=lambda *args: current_geometry[0]), mock.patch.object(driver, "native", side_effect=native), \
+                mock.patch.object(menu, "admit", side_effect=admission), \
+                mock.patch.object(driver, "time", clock_api), mock.patch.object(menu, "time", clock_api):
+            try:
+                driver.main()
+                status = 0
+            except SystemExit as failure:
+                status = failure.code
+        reports = [json.loads(path.read_text()) for path in frames.glob("menu-readiness-*.json")]
+        require(len(reports) == 1 and not (state / "held-input.json").exists(), "each admitted or timed-out gate must retain its report and leave no held input")
+        with (state / "input.lock").open("a") as lease:
+            driver.fcntl.flock(lease, driver.fcntl.LOCK_EX | driver.fcntl.LOCK_NB)
+        return SimpleNamespace(status=status, inputs=inputs, input_calls=input_calls, captures=captures,
+                               report=reports[0], elapsed=clock[0] - 1000, state=state)
+
+    success = exercise("black-then-load", lambda final, index: "black" if index == 0 else "load")
+    require(success.status == 0 and [name for name, _ in success.inputs] == ["mousemove", "mousedown", "mouseup"],
+            "black startup must wait and then send exactly the original click " + repr((success.status, success.inputs, success.report.get("error"))))
+    observed = success.report["observations"]
+    require(observed[-1]["final"] and observed[-2]["stable_seconds"] >= 0.5
+            and observed[-1]["frame"] != observed[-2]["frame"] and observed[-1]["matched"]
+            and success.report["admitted_frame"] == observed[-1]["frame"],
+            "500 milliseconds of consecutive matches must precede a distinct fresh matching original preframe")
+    reset = exercise("mismatch-reset", lambda final, index: "black" if index == 2 else "load")
+    require(reset.status == 0 and reset.inputs[0][1] >= 1000.8, "a mismatch must restart the full interval rather than accumulate positive durations")
+    final_misses = []
+    def fresh(final, index):
+        if final and not final_misses:
+            final_misses.append(index)
+            return "black"
+        return "load"
+    final_reset = exercise("fresh-final-reset", fresh)
+    require(final_reset.status == 0 and len([item for item in final_reset.captures if item[0]]) == 2
+            and final_reset.inputs[0][1] >= 1001.0,
+            "a mismatching fresh final preframe must withhold input and restart all stability observations")
+    for key in ("X", "Y", "WIDTH", "HEIGHT"):
+        changed = {**geometry, key: geometry[key] + 100}
+        result = exercise("post-admission-" + key, lambda final, index: "load",
+                          geometry_change=changed, change_after="admission")
+        require(result.status == 1 and not result.inputs,
+                "a changed admitted " + key + " must refuse before pointer delivery without adapting the original coordinates")
+    changed = {**geometry, "X": 100}
+    before_press = exercise("post-move-geometry", lambda final, index: "load",
+                            geometry_change=changed, change_after="mousemove")
+    require(before_press.status == 1 and before_press.input_calls == [["xdotool", "mousemove", "25", "25"], ["xdotool", "mouseup", "1"]],
+            "geometry changed after the original move must refuse the press and preserve held-input cleanup")
+    after_press = exercise("post-press-failure", lambda final, index: "load",
+                           geometry_change=changed, change_after="mousedown")
+    require(after_press.status == 1 and [name for name, _ in after_press.inputs] == ["mousemove", "mousedown", "mouseup"],
+            "a press delivered before a geometry change must still release on failure")
+    for name, image, action, work_span in (("never-black", "black", 0, None), ("wrong-state", "load", 1, None),
+                                           ("header-only", "header", 1, None), ("work-cutoff", "black", 0, 0.35)):
+        result = exercise(name, lambda final, index: image, action=action, span=0.35 if work_span is None else 3, work_span=work_span)
+        require(result.status == 1 and not result.inputs and 0.35 <= result.elapsed < 0.351
+                and result.report["status"] == "blocked", "black or wrong-state observations must stop at the existing deadline without holding input")
+    replay = scenarios.Run(directory, directory, scenarios.Deadline(20, 1))
+    clock, starts = [1000.0], []
+    def command(*args):
+        starts.append(clock[0])
+        clock[0] += 0.7
+    clock_api = SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with mock.patch.object(scenarios, "time", clock_api), \
+            mock.patch.object(replay.deadline, "check"), mock.patch.object(replay, "command", side_effect=command):
+        replay.replay(scenarios.journal(journal))
+    require(abs(starts[1] - starts[0] - 2.7) < 0.00001 and journal.read_bytes() == data,
+            "waiting inside an admitted command must preserve the full later recorded gap and original journal bytes")
+    copied = directory / "collected"
+    copied.mkdir()
+    collector = scenarios.Run(success.state, copied, scenarios.Deadline(20, 1))
+    collector.menu_plan, collector.menu_gates = plan, {("enter", 0): gates[("enter", 0)]}
+    stale = {**success.report, "identity": {**success.report["identity"], "launch_sha256": "stale-launch"}}
+    (success.state / "frames/menu-readiness-stale.json").write_text(json.dumps(stale))
+    with mock.patch.object(driver, "load", return_value={"evidence": str(success.state / "frames")}):
+        collector.collect_menu_reports()
+        collector.collect_menu_reports()
+        require(len(collector.menu_reports) == 1 and json.loads((copied / collector.menu_reports[0]).read_text()) == success.report
+                and driver.digest(copied / Path(success.report["admitted_frame"]).name) == success.report["admitted_frame_sha256"],
+                "receipts must copy the actual admitted report and frame once while refusing stale-launch contamination")
+        with mock.patch.object(collector, "command"):
+            refuses(lambda: collector.replay(scenarios.Journal([scenarios.journal(journal).actions[0]]), menu_journal="enter"),
+                    "a successful command without its newly admitted report cannot count as an executed gate")
+        require(not collector.menu_executed, "an unproven gate must remain unexecuted")
+        altered = Path(success.report["admitted_frame"])
+        original_frame = altered.read_bytes()
+        altered.write_bytes(images["black"])
+        rejected = directory / "changed-frame"
+        rejected.mkdir()
+        broken = scenarios.Run(success.state, rejected, scenarios.Deadline(20, 1))
+        broken.menu_plan = plan
+        refuses(broken.collect_menu_reports, "a frame changed after admission cannot support copied receipt evidence")
+        altered.write_bytes(original_frame)
+    manifest = {"archive": "unused-control.zip"}
+    actions = {"enter": scenarios.journal(journal)}
+    consumed = {"enter.jsonl": data}
+    with mock.patch.object(scenarios, "preflight", return_value=(manifest, actions, [], [], consumed)):
+        receipt = scenarios.run_scenario("T14", "sp", directory / "unused-state", expected=directory / "unused-expected",
+            inputs=directory, evidence=directory / "missing-plan-receipt", menu_plan=directory / "absent-plan.json", seconds=5, cleanup_seconds=1)
+    require(receipt["status"] == "blocked" and receipt["menuReadiness"]["requested"] is True
+            and receipt["menuReadiness"]["status"] == "incomplete" and receipt["requirements"] == {},
+            "a requested unavailable plan must remain explicit and blocked in the persisted scenario receipt")
 
 
 def check_commands(work):
@@ -820,6 +1065,7 @@ def main():
         check_cli(work)
         check_readback(work)
         check_journals(work)
+        check_menu_readiness(work)
         check_commands(work)
         with mock.patch.object(subprocess, "Popen", side_effect=forbidden), \
                 mock.patch.object(os, "kill", side_effect=forbidden), mock.patch.object(os, "killpg", side_effect=forbidden), \
@@ -834,7 +1080,7 @@ def main():
             check_observer(work)
             check_version_receipts(work)
     print(json.dumps({"status": "pass", "liveGame": "not_run", "positiveClientReceipts": 0,
-                      "checks": ["blocked CLI and immutable receipts", "independent native-format readback", "journal admission", "neutral Python ownership", "same observed scope and restored values", "after-final-action capture", "bounded owned-window startup discovery", "native cleanup preservation", "native-derived subject and blocked MP", "exact native version receipt admission"],
+                      "checks": ["blocked CLI and immutable receipts", "independent native-format readback", "journal admission", "SHA-bound menu plan, real matcher CLI, same-lock stable admission, fresh final reset and unheld bounded refusal", "neutral Python ownership", "same observed scope and restored values", "after-final-action capture", "bounded owned-window startup discovery", "native cleanup preservation", "native-derived subject and blocked MP", "exact native version receipt admission"],
                       "affinity": sorted(os.sched_getaffinity(0)), "coreLimits": list(resource.getrlimit(resource.RLIMIT_CORE))}))
 
 

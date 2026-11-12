@@ -16,6 +16,8 @@ import subprocess
 import time
 import zipfile
 
+import menu_readiness
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("atlas_probe", ROOT / "tools/probe.py")
 PROBE = importlib.util.module_from_spec(SPEC)
@@ -64,7 +66,7 @@ def stage(args, state):
     args.udp_port = args.udp_port or 0
     manifest = PROBE.stage(args, state)
     manifest.update({"game_jar_sha256": args.expected_jar_sha256,
-                     "source_files": {str(path): digest(path) for path in (ROOT / "tools/probe.py", Path(__file__).resolve(), Path(__file__).with_name("readback.py"))},
+                     "source_files": {str(path): digest(path) for path in (ROOT / "tools/probe.py", Path(__file__).resolve(), Path(__file__).with_name("readback.py"), Path(__file__).with_name("menu_readiness.py"))},
                      "graphics": {"backend": "virtualgl" if support else "xvfb"}})
     if args.observer:
         manifest["observer_files"] = PROBE.tree_files(Path(manifest["caches"]["client"]) / "mods/AtlasVerify")
@@ -375,12 +377,28 @@ def startup_frame(state, expected_geometry, deadline, launch_sha):
 
 def drive(args, state):
     quit_action = args.command in {"quitclick", "quitkey", "release"}
-    manifest, record, env, window = owned(state, quit_action=quit_action)
+    work_deadline = getattr(args, "work_deadline_monotonic", None) if getattr(args, "menu_readiness", None) is not None else None
+    manifest, record, env, window = owned(state, quit_action=quit_action, startup_deadline=work_deadline)
     launch = json.loads((state / "launch.json").read_text())
     launch_sha = digest(state / "launch.json")
     held_path = state / "held-input.json"
     evidence = Path(manifest["evidence"])
     expected_geometry = getattr(args, "expected_geometry", None)
+    menu_plan = getattr(args, "menu_readiness", None)
+    menu_journal = getattr(args, "menu_journal", None)
+    menu_action = getattr(args, "menu_action", None)
+    required = None
+    menu_receipt = None
+    if any(value is not None for value in (menu_plan, menu_journal, menu_action)):
+        if menu_plan is None or menu_journal is None or menu_action is None:
+            raise ValueError("menu readiness requires its plan, original journal, and action index")
+        required = menu_readiness.gate(menu_plan, menu_journal, menu_action, getattr(args, "menu_journal_name", None))
+        if required.binding["input"] != {"command": args.command, "value": args.value, "xy": args.xy}:
+            raise ValueError("menu readiness action differs from its original journal input")
+        planned_geometry = [required.binding["geometry"][key] for key in ("X", "Y", "WIDTH", "HEIGHT")]
+        if expected_geometry is not None and expected_geometry != planned_geometry:
+            raise ValueError("menu readiness cannot replace the existing recorded geometry requirement")
+        expected_geometry = planned_geometry
     if expected_geometry is not None:
         if args.command not in INPUTS or len(expected_geometry) != 4:
             raise ValueError("expected geometry requires one input and four recorded geometry integers")
@@ -394,11 +412,16 @@ def drive(args, state):
 
     def xdo(*parts, timeout=10):
         release = parts[0] in {"keyup", "mouseup"}
-        current = owned(state, quit_action=quit_action or release)
+        if required is not None and not release:
+            menu_remaining()
+        current = owned(state, quit_action=quit_action or release,
+                        startup_deadline=time.monotonic() + menu_remaining() if required is not None and not release else None)
         if current[1]["pid"] != record["pid"] or current[3] != window:
             raise ValueError("input ownership changed")
         remaining = check_deadlines(launch, quit_action=quit_action or release)
         current_env = current[2]
+        if required is not None and not release:
+            current_env = bounded_env(current_env)
         pair = ["mouse" if parts[0] in {"mousedown", "mouseup"} else "key", str(parts[1])] if parts[0] in {"mousedown", "mouseup", "keydown", "keyup"} else None
         value = held()
         if release:
@@ -414,6 +437,8 @@ def drive(args, state):
             PROBE.write_json(held_path, value)
         if parts[0] != "windowfocus" and native(["xdotool", "getwindowfocus"], current_env, timeout=min(10, remaining)).stdout.strip() != window:
             raise ValueError("owned window does not have focus")
+        if required is not None and not release and parts[0] != "windowfocus" and geometry(current_env, window, launch) != before:
+            raise ValueError("menu readiness geometry changed before input")
         result = native(["xdotool", *parts], current_env, timeout=min(timeout, remaining))
         if release:
             value["held"].remove(pair)
@@ -443,11 +468,60 @@ def drive(args, state):
                 "archive_sha256": manifest["archive_sha256"], "observer": manifest["observer"], "deadline_seconds": check_deadlines(launch)}
     if args.command not in INPUTS | {"shot"}:
         raise ValueError("unsupported input operation")
-    if expected_geometry is None:
+    def menu_remaining():
+        remaining = check_deadlines(launch)
+        for clock, now in (("epoch", time.time()), ("monotonic", time.monotonic())):
+            limit = getattr(args, "work_deadline_" + clock, None)
+            if limit is not None:
+                remaining = min(remaining, limit - now)
+        if remaining <= 0:
+            raise ValueError("menu readiness reached the existing work deadline")
+        return remaining
+
+    def bounded_env(current_env):
+        remaining = menu_remaining()
+        return {**current_env,
+                "__ATLAS_DEADLINE_EPOCH": str(min(float(current_env["__ATLAS_DEADLINE_EPOCH"]), time.time() + remaining)),
+                "__ATLAS_DEADLINE_MONOTONIC": str(min(float(current_env["__ATLAS_DEADLINE_MONOTONIC"]), time.monotonic() + remaining))}
+
+    def menu_capture(final):
+        current = owned(state, startup_deadline=time.monotonic() + menu_remaining())
+        if current[1] != record or current[3] != window or digest(state / "launch.json") != launch_sha:
+            raise ValueError("menu readiness input ownership changed")
+        if held_path.exists():
+            raise ValueError("release matching held input before menu readiness capture")
+        frame = evidence / (("pre-" if final else "menu-") + str(time.time_ns()) + "-" + args.command + ".png")
+        captured_geometry = capture_frame(manifest, record, bounded_env(current[2]), window, launch, frame,
+                                          expected_geometry=expected_geometry)
+        current = owned(state, startup_deadline=time.monotonic() + menu_remaining())
+        if current[1] != record or current[3] != window or digest(state / "launch.json") != launch_sha:
+            raise ValueError("menu readiness input ownership changed")
+        return frame, captured_geometry
+
+    if expected_geometry is None or required is not None:
         xdo("windowfocus", "--sync", window)
-    frame = evidence / (args.value if args.command == "shot" else "pre-" + str(time.time_ns()) + "-" + args.command + ".png")
-    capture_frame(manifest, record, env, window, launch, frame, quit_action=quit_action, before=before, expected_geometry=expected_geometry)
-    if expected_geometry is not None:
+    if required is not None:
+        menu_receipt = evidence / ("menu-readiness-" + str(time.time_ns()) + ".json")
+        report = {"schema": 1, "binding": required.binding, "policy": menu_readiness.POLICY,
+                  "stability_seconds": menu_readiness.STABILITY_SECONDS, "status": "blocked", "observations": [],
+                  "identity": {"pid": record["pid"], "start_ticks": record["start_ticks"], "window": window, "launch_sha256": launch_sha}}
+        try:
+            frame, before = menu_readiness.admit(required, menu_capture, menu_remaining, report["observations"])
+            report["status"] = "admitted"
+            report["admitted_frame"] = str(frame)
+            report["admitted_frame_sha256"] = digest(frame)
+        except BaseException as failure:
+            report["error"] = str(failure)
+            raise
+        finally:
+            with menu_receipt.open("x", encoding="utf-8") as output:
+                json.dump(report, output, indent=2)
+                output.write("\n")
+            menu_receipt.chmod(0o600)
+    else:
+        frame = evidence / (args.value if args.command == "shot" else "pre-" + str(time.time_ns()) + "-" + args.command + ".png")
+        capture_frame(manifest, record, env, window, launch, frame, quit_action=quit_action, before=before, expected_geometry=expected_geometry)
+    if expected_geometry is not None and required is None:
         xdo("windowfocus", "--sync", window)
 
     def point(values):
@@ -517,6 +591,8 @@ def drive(args, state):
               "launch_sha256": launch_sha, "preframe": str(frame), "preframe_sha256": digest(frame), "geometry": before,
               "value": "<owned private file>" if args.command == "type-file" else args.value, "xy": args.xy,
               "normal_quit_seconds_remaining": check_deadlines(launch, quit_action=True)}
+    if menu_receipt is not None:
+        action["menu_readiness"] = {"path": str(menu_receipt), "sha256": digest(menu_receipt)}
     with (evidence / "actions.jsonl").open("a") as output:
         output.write(json.dumps(action) + "\n")
     return {"completed": args.command, "pid": record["pid"], "window": window, "preframe": str(frame)}
@@ -756,6 +832,12 @@ def main():
     parser.add_argument("--value")
     parser.add_argument("--xy", nargs="+", type=int)
     parser.add_argument("--expected-geometry", nargs=4, type=int)
+    parser.add_argument("--menu-readiness", type=Path)
+    parser.add_argument("--menu-journal", type=Path)
+    parser.add_argument("--menu-action", type=int)
+    parser.add_argument("--menu-journal-name", choices=["enter", "reopen-enter"])
+    parser.add_argument("--work-deadline-epoch", type=float)
+    parser.add_argument("--work-deadline-monotonic", type=float)
     parser.add_argument("--duration", type=float, default=0.18)
     parser.add_argument("--down", action="store_true")
     args = parser.parse_args()

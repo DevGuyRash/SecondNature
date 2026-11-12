@@ -663,7 +663,9 @@ function Workspace:keyboard(key)
     if key==Keyboard.KEY_RETURN and c and c.forceClick then c:forceClick(); return true end
     if c and c.activate and c.rows then return c:onKeyRelease(key) or false end
     if c and c.options and (key==Keyboard.KEY_UP or key==Keyboard.KEY_DOWN) then
-        c.selected=(c.selected-1+(key==Keyboard.KEY_DOWN and 1 or -1))%math.max(1,#c.options)+1
+        c.selected=c.selected+(key==Keyboard.KEY_DOWN and 1 or -1)
+        if c.selected<1 then c.selected=math.max(1,#c.options)
+        elseif c.selected>#c.options then c.selected=1 end
         if c.onChange then c.onChange(c.target,c,(c.onChangeArgs or {})[1],(c.onChangeArgs or {})[2]) end
         return true
     end

@@ -316,6 +316,38 @@ test("Tab skips hidden controls and scrolls the focused form field into view",fu
     assert(body.scroll<=-154,"the focused field must fit inside the form's visible scroll region")
 end)
 
+test("combo arrows wrap selections and preserve callback arguments",function()
+    local work=workspace({})
+    assert(work:keyboard(Keyboard.KEY_UP)==false and work:keyboard(Keyboard.KEY_DOWN)==false,"arrows without an owned control stay unhandled")
+    local target,firstArg={},{}
+    local callbacks=0
+    local combo={options={"one","two","three"},selected=1,target=target,onChangeArgs={firstArg,false},isReallyVisible=function() return true end}
+    local callbackIndex
+    combo.onChange=function(gotTarget,control,first,second)
+        assert(gotTarget==target and control==combo and first==firstArg and second==false,"selection changes retain the callback target, control, and arguments")
+        callbacks=callbacks+1; callbackIndex=control.selected
+    end
+    work.keyboardControl=combo
+    local function press(key,expected)
+        local before=callbacks
+        assert(work:keyboard(key)==true and combo.selected==expected,"the owned combo must select the expected option")
+        assert(callbacks==before+1 and callbackIndex==expected,"the callback observes the selected option exactly once")
+        assert(work.keyboardControl==combo,"selection changes retain keyboard ownership")
+    end
+    press(Keyboard.KEY_UP,3)
+    press(Keyboard.KEY_DOWN,1)
+    press(Keyboard.KEY_DOWN,2)
+    press(Keyboard.KEY_UP,1)
+    for _,options in ipairs({{"only"},{}}) do
+        combo.options=options; combo.selected=1
+        press(Keyboard.KEY_UP,1)
+        press(Keyboard.KEY_DOWN,1)
+    end
+    combo.options={"one","two","three"}; combo.selected=1; combo.onChange=nil
+    local before=callbacks
+    assert(work:keyboard(Keyboard.KEY_DOWN)==true and combo.selected==2 and callbacks==before,"a combo without a callback still changes its selection")
+end)
+
 local Element={}
 function Element:setX(value) self.x=value end
 function Element:setY(value) self.y=value end

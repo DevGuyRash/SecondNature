@@ -22,6 +22,10 @@ Select located results and choose **Create route**. Review the ordered destinati
 
 Choose **Show** when you only want map locations. Choose **Calculate** to inspect a route. Start guidance with the separate **Start trip** action after a feasible calculation is available. A pending calculation shows progress. Canceling a preview preserves the current plan.
 
+When the departure is ambiguous, select **Choose departure road** in the route drawer or revision preview. Inspect an actual nearby projection, review its source, floor, and distance, then confirm **Use for this departure**. **Show on map** highlights the segment without starting guidance. If you already requested Start or Resume, the confirmation names that continuation. **Cancel departure selection** clears it. A new trip that already reset progress remains paused after cancellation.
+
+The choice applies to the exact departure and current routing inputs. **Change departure road** clears it for another review. Movement, changed maps, source permission, revisions, or routing context can expire it. More than eight nearby projections require a closer departure or reviewed fixed origin. Unknown floors remain unknown, and an explicitly enabled inferred connection retains its uncertainty. The choice does not relax directions or hard restrictions, verify vehicle access, or count as navigation progress. Save and export retain the plan's origin policy without this temporary choice. Reconnect resolves the departure again.
+
 Edit a destination or approach from its route row. Reorder with the row's keyboard or controller actions, or drag where available. Locks and dependencies restrict changes. Priorities affect an explicit **Optimize** operation. They do not reorder a manually authored itinerary as you edit them.
 
 Select a road section to review its actual candidates, floor, interval, and direction. **Must use** requires traversal of the chosen interval. **Prefer** is a softer request. **Avoid** excludes it. Merely touching an endpoint does not satisfy a required section. Keep a hard highway, surface, or region restriction unless you explicitly approve a conflict resolution.

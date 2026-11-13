@@ -804,7 +804,7 @@ function Routing.edit(plan,edit)
     return nextPlan
 end
 
-local function indexedNearest(graph,p,radius)
+local function indexedNearest(graph,p,radius,departure)
     local best,candidates,seen=nil,{},{}
     local size=graph.cellSize; local x0,y0,x1,y1=cells({x=p.x-radius,y=p.y-radius},{x=p.x+radius,y=p.y+radius},size)
     for gx=x0,x1 do for gy=y0,y1 do
@@ -815,7 +815,7 @@ local function indexedNearest(graph,p,radius)
                 if (not p.roadId or p.roadId==s.roadId) and (p.z==nil or s.z==nil or p.z==s.z) and (not p.mapId or not s.a.mapId or p.mapId==s.a.mapId) then
                     local t,d,q=project(p,s.a,s.b)
                     if d<=radius then
-                        local candidate={roadId=s.roadId,s=s.s0+t*(s.s1-s.s0),point=q,distance=d,z=s.z}
+                        local candidate={roadId=s.roadId,s=s.s0+t*(s.s1-s.s0),point=q,distance=d,z=s.z,segmentId=s.id}
                         candidates[#candidates+1]=candidate
                         if not best or d<best.distance then best=candidate end
                     end
@@ -825,11 +825,11 @@ local function indexedNearest(graph,p,radius)
     end end
     if best then
         for _,c in ipairs(candidates) do
-            if abs(c.distance-best.distance)<0.1 and (c.roadId~=best.roadId) and (distance(c.point,best.point)>0.1 or c.z==nil or best.z==nil or c.z~=best.z) then return nil,'Several nearby roads need an explicit approach selection' end
+            if abs(c.distance-best.distance)<0.1 and (c.roadId~=best.roadId) and (distance(c.point,best.point)>0.1 or c.z==nil or best.z==nil or c.z~=best.z) then return nil,'Several nearby roads need an explicit approach selection',departure and candidates end
             if p.z~=nil and c==best and c.z==nil then
                 if graph.settings.inferCrossings==true and p.z==0 then best.inferredLevel=true else return nil,'The nearest road level is unknown; choose a verified approach or explicitly enable inferred connectivity' end
             end
-            if p.z==nil and abs(c.distance-best.distance)<0.1 and c.z~=best.z then return nil,'Overlapping floors need an explicit approach selection' end
+            if p.z==nil and abs(c.distance-best.distance)<0.1 and c.z~=best.z then return nil,'Overlapping floors need an explicit approach selection',departure and candidates end
         end
     end
     return best,best and nil or 'No road coverage within the configured approach distance'
@@ -1423,6 +1423,59 @@ local function modelSignature(plan,context,graph)
         travel=context.travelModel,fuel=context.fuelModel,risk=context.riskModel,
         costs=context.edgeCosts,turns=context.turnRestrictions,restrictions=context.restrictions,material=context.materialSignature})
 end
+function Routing.effectiveOrigin(plan,context)
+    context=context or {}
+    if plan.origin.mode=='fixed' and not context.execution then return plan.origin.point,'fixed' end
+    return context.position or context.currentPosition or plan.origin.point,'current'
+end
+local function departureContext(graph,plan,context)
+    return context.departureSignature or signature({scope=context.scopeId,model=modelSignature(plan,context,graph)})
+end
+local function sameDeparturePoint(a,b)
+    return type(a)=='table' and type(b)=='table' and a.x==b.x and a.y==b.y and a.z==b.z and a.mapId==b.mapId and a.roadId==b.roadId
+end
+function Routing.departureCurrent(graph,plan,context,departure)
+    if not departure or not Routing.canReuseGraph(graph) then return false end
+    local origin,kind=Routing.effectiveOrigin(plan,context)
+    return departure.planId==plan.id and departure.planRevision==plan.revision
+        and departure.graphSignature==graph.signature and departure.contextSignature==departureContext(graph,plan,context)
+        and departure.originKind==kind and sameDeparturePoint(departure.origin,origin)
+end
+local function departureOptions(graph,plan,context,origin,kind,candidates)
+    local out={origin=copy(origin),originKind=kind,planId=plan.id,planRevision=plan.revision,
+        graphSignature=graph.signature,contextSignature=departureContext(graph,plan,context),candidates={},overflow=false}
+    if origin.z==nil then out.reason='The departure floor is unknown. Review the origin coordinates before choosing a road.'; return out end
+    table.sort(candidates,function(a,b)
+        if a.distance~=b.distance then return a.distance<b.distance end
+        if a.roadId~=b.roadId then return a.roadId<b.roadId end
+        return a.s<b.s
+    end)
+    local seen={}
+    for _,candidate in ipairs(candidates) do
+        work()
+        local inferred=candidate.z==nil and graph.settings.inferCrossings==true and origin.z==0
+        if candidate.z==origin.z or inferred then
+            local projections=seen[candidate.roadId] or {}; seen[candidate.roadId]=projections
+            local duplicate=false
+            for _,s in ipairs(projections) do if abs(s-candidate.s)<EPS then duplicate=true; break end end
+            if not duplicate then
+                projections[#projections+1]=candidate.s
+                if #out.candidates==8 then out.overflow=true; break end
+                local road=graph.roadsById[candidate.roadId]; local segment=graph.segments[candidate.segmentId]
+                local row={roadId=candidate.roadId,sourceId=road.sourceId,mapSignature=road.mapSignature,
+                    z=candidate.z,inferredLevel=inferred or nil,point=copy(candidate.point),s=candidate.s,distance=candidate.distance,
+                    label=tostring(road.name or candidate.roadId):sub(1,256),
+                    direction=(road.properties or {}).direction or (road.properties or {}).oneway,
+                    segment={copy(segment.a),copy(segment.b)}}
+                row.id=tostring(#out.candidates+1)..':'..signature({graph.signature,row.roadId,row.sourceId,row.mapSignature,row.z,row.s,row.point})
+                out.candidates[#out.candidates+1]=row
+            end
+        end
+    end
+    if out.overflow then out.reason='More than eight nearby departure projections are available. Move closer to the intended road or review a fixed origin.' end
+    if #out.candidates==0 then out.reason=out.reason or 'No nearby road has a compatible departure floor under the current inference policy.' end
+    return out
+end
 local function legIntent(plan,index,choices,context)
     local stop=plan.stops[index]; local previous=plan.stops[index-1]
     local own={}
@@ -1442,17 +1495,25 @@ end
 function Routing.calculateJob(graph,plan,context,editScope,previous)
     local automatic=editScope==nil
     context=context or {}; editScope=copy(editScope or {kind='all'})
-    local inputSignature=signature({graph and graph.signature,plan and plan.id,plan and plan.revision,context.materialSignature,context.position,editScope})..'-'..tostring(context)
+    local inputSignature=signature({graph and graph.signature,plan and plan.id,plan and plan.revision,context.materialSignature,context.position,context.departureReceipt,editScope})..'-'..tostring(context)
     return job('route-calculate',50,inputSignature,function(budget)
-        if not NativeRoadCache.fence(graph) then return calculationConflict(plan or {},graph,{fail('native_source_unavailable','The cached native source or map permission changed. Refresh native roads before calculating.')},inputSignature) end
+        local departureReceipt
+        local function rejected(value,source,conflicts,sig)
+            local result=calculationConflict(value,source,conflicts,sig)
+            if departureReceipt then
+                if not NativeRoadCache.verify(source,budget) then return calculationConflict(value,source,{fail('native_source_unavailable','The cached native source or map permission changed. Refresh native roads before calculating.')},sig) end
+                result.departureReceipt=copy(departureReceipt)
+            end
+            return result
+        end
+        if not NativeRoadCache.fence(graph) then return rejected(plan or {},graph,{fail('native_source_unavailable','The cached native source or map permission changed. Refresh native roads before calculating.')},inputSignature) end
         local valid,why=Routing.validatePlan(plan,work)
-        if not valid then return calculationConflict(plan or {},graph,{fail('invalid_plan',why)},inputSignature) end
-        if not graph or not graph.signature then return calculationConflict(plan,graph,{fail('missing_graph','No usable road graph is available')},inputSignature) end
+        if not valid then return rejected(plan or {},graph,{fail('invalid_plan',why)},inputSignature) end
+        if not graph or not graph.signature then return rejected(plan,graph,{fail('missing_graph','No usable road graph is available')},inputSignature) end
         plan=copy(plan); plan.settings=normalizedSettings(plan.settings)
-        if #plan.stops==0 then return calculationConflict(plan,graph,{fail('empty_plan','Add a destination before calculating')},inputSignature) end
-        local origin=context.position or context.currentPosition or plan.origin.point
-        if plan.origin.mode=='fixed' and not context.execution then origin=plan.origin.point end
-        if not point(origin) then return calculationConflict(plan,graph,{fail('missing_origin','Current player position is unavailable')},inputSignature) end
+        if #plan.stops==0 then return rejected(plan,graph,{fail('empty_plan','Add a destination before calculating')},inputSignature) end
+        local origin,originKind=Routing.effectiveOrigin(plan,context)
+        if not point(origin) then return rejected(plan,graph,{fail('missing_origin','Current player position is unavailable')},inputSignature) end
         local returnStop
         if plan.settings.returnToOrigin==true then
             local returnOrigin=(context.execution or {}).tripOrigin or origin
@@ -1465,12 +1526,36 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
             if not relationValid(plan,r) then conflicts[#conflicts+1]=fail('road_relation_needs_review','A road choice no longer has its original neighboring stops',{choiceId=r.id})
             elseif r.binding~='matched' then conflicts[#conflicts+1]=fail('road_needs_review','The saved road choice has no unique compatible binding',{choiceId=r.id}) end
         end
-        if #conflicts>0 then return calculationConflict(plan,graph,conflicts,inputSignature) end
+        if #conflicts>0 then return rejected(plan,graph,conflicts,inputSignature) end
         local maxSnap=(plan.settings or {}).maxSnapDistance or 35
-        if not finite(maxSnap) or maxSnap<=0 or maxSnap>10000 then return calculationConflict(plan,graph,{fail('invalid_snap','Approach distance is outside the supported bounds')},inputSignature) end
+        if not finite(maxSnap) or maxSnap<=0 or maxSnap>10000 then return rejected(plan,graph,{fail('invalid_snap','Approach distance is outside the supported bounds')},inputSignature) end
         local locations,stops={},{}
-        local originLocation,err=indexedNearest(graph,origin,maxSnap)
-        if not originLocation then return calculationConflict(plan,graph,{fail('off_network_origin',err,{point=origin,offNetwork=true})},inputSignature) end
+        local originLocation,err,candidates=indexedNearest(graph,origin,maxSnap,true)
+        if candidates then
+            local departure=departureOptions(graph,plan,context,origin,originKind,candidates)
+            local receipt=context.departureReceipt
+            if not departure.overflow and Routing.departureCurrent(graph,plan,context,receipt) then
+                for _,candidate in ipairs(departure.candidates) do
+                    if candidate.id==receipt.candidateId and candidate.roadId==receipt.roadId and candidate.s==receipt.s
+                        and sameDeparturePoint(candidate.point,receipt.point) and candidate.z==receipt.z
+                        and candidate.sourceId==receipt.sourceId and candidate.mapSignature==receipt.mapSignature then
+                        originLocation={roadId=candidate.roadId,s=candidate.s,point=copy(candidate.point),distance=candidate.distance,
+                            z=candidate.z,inferredLevel=candidate.inferredLevel}
+                        departureReceipt=copy(candidate); departureReceipt.candidateId=candidate.id; departureReceipt.id=nil; departureReceipt.segment=nil
+                        for _,field in ipairs({'origin','originKind','planId','planRevision','graphSignature','contextSignature'}) do departureReceipt[field]=copy(departure[field]) end
+                        break
+                    end
+                end
+            end
+            if not originLocation then
+                if not NativeRoadCache.verify(graph,budget) then return rejected(plan,graph,{fail('native_source_unavailable','The cached native source or map permission changed. Refresh native roads before choosing a departure.')},inputSignature) end
+                local result=calculationConflict(plan,graph,{fail('origin_selection_required',departure.reason or 'Choose the actual road for this departure. Directions and hard restrictions still apply.',
+                    {point=copy(origin),resolutions={'Choose departure road.','Move closer to the intended road or review the fixed origin.'}})},inputSignature)
+                result.departure=departure; return result
+            end
+        end
+        if not originLocation then return rejected(plan,graph,{fail('off_network_origin',err,{point=origin,offNetwork=true})},inputSignature) end
+        local resolvedDeparture={roadId=originLocation.roadId,s=originLocation.s,z=originLocation.z,inferredLevel=originLocation.inferredLevel}
         locations[#locations+1]=originLocation
         for i,s in ipairs(plan.stops) do
             work()
@@ -1512,7 +1597,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 local id=legId(plan.stops[i-1] and plan.stops[i-1].id,stop.id)
                 local old=reusable[id]
                 if not old or old.completed or old.intentSignature~=legIntent(plan,i,choices,context)
-                    or i==1 and (signature(previous.resolvedOrigin)~=signature(origin)
+                    or i==1 and (signature(previous.resolvedOrigin)~=signature(origin) or signature(previous.dependencies.departure)~=signature(resolvedDeparture)
                         or signature(previous.dependencies.incomingEdge)~=signature(context.incomingEdge)) then
                     first=min(first,i); last=max(last,i)
                     affected[i]=true
@@ -1524,6 +1609,9 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
         local retained=editScope.kind~='all' and editScope.kind~='remaining' and editScope.kind~='fromStop' and editScope.kind~=nil
             and (not automaticReuse or retainedCount>0)
         local hasPrefix=first>1 and first<=last and editScope.kind~='remaining'
+        if hasPrefix and previous and departureReceipt and signature(previous.dependencies and previous.dependencies.departure)~=signature(resolvedDeparture) then
+            conflicts[#conflicts+1]=fail('stale_retained_departure','The retained first leg starts on a different departure projection. Recalculate the entire route.')
+        end
         if (retained or hasPrefix) and not previous then conflicts[#conflicts+1]=fail('retained_route_required','This scope needs a compatible previously calculated route') end
         if previous and previous.graphSignature~=graph.signature and (retained or hasPrefix) then conflicts[#conflicts+1]=fail('stale_retained_graph','Retained route geometry belongs to a changed graph') end
         if previous and previous.dependencies and previous.dependencies.modelSignature~=modelSig and (retained or hasPrefix) then conflicts[#conflicts+1]=fail('stale_retained_costs','Material costs or restrictions changed; recalculate the wider route') end
@@ -1541,7 +1629,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 else locations[#locations+1]=joinLocation; retainedTail={}; for i=joinIndex+1,#joinLeg.edges do retainedTail[#retainedTail+1]=joinLeg.edges[i] end end
             end
         end
-        if #conflicts>0 then return calculationConflict(plan,graph,conflicts,inputSignature) end
+        if #conflicts>0 then return rejected(plan,graph,conflicts,inputSignature) end
         if automaticReuse then
             for i,stop in ipairs(plan.stops) do
                 if not affected[i] then
@@ -1555,7 +1643,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
         end
         local query=augment(graph,locations)
         local model,costError=prepareCosts(query,plan,context,choices)
-        if not model then return calculationConflict(plan,graph,{costError},inputSignature) end
+        if not model then return rejected(plan,graph,{costError},inputSignature) end
         local stages,byLeg={},{}
         local obligations={}
         for i=1,#plan.stops do
@@ -1586,7 +1674,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 local old=reusable[legId(from,to)]; local fixed={}
                 for _,edge in ipairs(old.edges or {}) do
                     local parts=edgeParts(query,edge)
-                    if not parts then return calculationConflict(plan,graph,{fail('retained_path_invalid','A retained edge cannot be rebound',{legId=old.id})},inputSignature) end
+                    if not parts then return rejected(plan,graph,{fail('retained_path_invalid','A retained edge cannot be rebound',{legId=old.id})},inputSignature) end
                     for _,id in ipairs(parts) do fixed[#fixed+1]=id end
                 end
                 stages[#stages+1]={kind='retained',edges=fixed,legIndex=i}
@@ -1594,7 +1682,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
             if i>=first and i<=last and (editScope.kind~='remaining' or pending(context,to,'stop')) then stages[#stages+1]={kind='stop',node=stops[i].node,stopId=to,legIndex=i} end
             byLeg[i]=own
         end
-        if #conflicts>0 then return calculationConflict(plan,graph,conflicts,inputSignature) end
+        if #conflicts>0 then return rejected(plan,graph,conflicts,inputSignature) end
         local startNode=originLocation.node; local startIncoming=context.incomingEdge and mapIncoming(query,context.incomingEdge,startNode)
         if first>1 and first<=last and editScope.kind~='remaining' then
             startNode=stops[first-1].node
@@ -1605,7 +1693,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 if edge then arrival=edge; break end
             end
             startIncoming=arrival and mapIncoming(query,arrival,startNode)
-            if arrival and not startIncoming then return calculationConflict(plan,graph,{fail('retained_arrival_unavailable','The retained arrival edge cannot be rebound; select a wider scope')},inputSignature) end
+            if arrival and not startIncoming then return rejected(plan,graph,{fail('retained_arrival_unavailable','The retained arrival edge cannot be rebound; select a wider scope')},inputSignature) end
         end
         local goalIncoming,goalOutgoing,suffixLegIndex
         if joinLocation then goalIncoming=matchEdge(query,joinLeg.edges[joinIndex])
@@ -1616,20 +1704,20 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 if edge then local parts=edgeParts(query,edge); goalOutgoing=parts and parts[1]; suffixLegIndex=i; break end
             end
         end
-        if joinLocation and not goalIncoming or suffixLegIndex and not goalOutgoing then return calculationConflict(plan,graph,{fail('retained_arrival_unavailable','The retained boundary edge cannot be rebound; select a wider scope')},inputSignature) end
+        if joinLocation and not goalIncoming or suffixLegIndex and not goalOutgoing then return rejected(plan,graph,{fail('retained_arrival_unavailable','The retained boundary edge cannot be rebound; select a wider scope')},inputSignature) end
         local retainedBoundary
         if retainedTail then
             retainedBoundary={node=joinLocation.node,edges={}}
             for _,edge in ipairs(retainedTail) do
                 local parts=edgeParts(query,edge)
-                if not parts then return calculationConflict(plan,graph,{fail('retained_suffix_invalid','A retained suffix edge changed')},inputSignature) end
+                if not parts then return rejected(plan,graph,{fail('retained_suffix_invalid','A retained suffix edge changed')},inputSignature) end
                 for _,id in ipairs(parts) do retainedBoundary.edges[#retainedBoundary.edges+1]=id end
             end
         end
         local found,statistics
         if first>last then found={path={},states=0,transitions=0}
         else found,statistics=search(query,model,startNode,startIncoming,stages,goalIncoming,min(500000,(plan.settings or {}).maxRouteStates or 500000),goalOutgoing,retainedBoundary) end
-        if not found then return calculationConflict(plan,graph,{fail('no_route','No route satisfies the ordered roads, turn rules, and hard restrictions',{search=statistics})},inputSignature) end
+        if not found then return rejected(plan,graph,{fail('no_route','No route satisfies the ordered roads, turn rules, and hard restrictions',{search=statistics})},inputSignature) end
         local legs={}; local priorIncoming=startIncoming
         for i=1,#plan.stops do
             work()
@@ -1641,14 +1729,14 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 legs[i].signature=signature({modelSig,legs[i].intentSignature,'completed'})
             elseif i<first or i>last then
                 local old=reusable[legId(plan.stops[i-1] and plan.stops[i-1].id,plan.stops[i].id)] or previous and previous.legs and previous.legs[i]
-                if not old or old.intentSignature~=legIntent(plan,i,choices,context) then return calculationConflict(plan,graph,{fail('unaffected_leg_changed','The requested retained leg has changed intent; select a wider scope',{stopId=plan.stops[i].id})},inputSignature) end
+                if not old or old.intentSignature~=legIntent(plan,i,choices,context) then return rejected(plan,graph,{fail('unaffected_leg_changed','The requested retained leg has changed intent; select a wider scope',{stopId=plan.stops[i].id})},inputSignature) end
                 legs[i]=copy(old); legs[i].reused=true
                 legs[i].index=i; legs[i].target=copy(plan.stops[i].target); legs[i].approach=copy(plan.stops[i].approach)
                 legs[i].durationSeconds=plan.stops[i].durationSeconds or 0; legs[i].boundaryRevalidated=nil; legs[i].boundaryChanged=nil
                 for _,e in ipairs(legs[i].edges or {}) do
                     local parts=edgeParts(query,e)
-                    if not parts then return calculationConflict(plan,graph,{fail('retained_path_invalid','A retained edge is unavailable under current topology',{legId=old.id})},inputSignature) end
-                    for _,newId in ipairs(parts) do if not effectiveCost(model,newId,i) then return calculationConflict(plan,graph,{fail('retained_path_invalid','A retained edge is unavailable under current restrictions',{legId=old.id})},inputSignature) end end
+                    if not parts then return rejected(plan,graph,{fail('retained_path_invalid','A retained edge is unavailable under current topology',{legId=old.id})},inputSignature) end
+                    for _,newId in ipairs(parts) do if not effectiveCost(model,newId,i) then return rejected(plan,graph,{fail('retained_path_invalid','A retained edge is unavailable under current restrictions',{legId=old.id})},inputSignature) end end
                 end
             else
                 local path={}
@@ -1656,11 +1744,11 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 if retainedTail then
                     for _,e in ipairs(retainedTail) do
                         local parts=edgeParts(query,e)
-                        if not parts then return calculationConflict(plan,graph,{fail('retained_suffix_invalid','A retained suffix edge changed')},inputSignature) end
+                        if not parts then return rejected(plan,graph,{fail('retained_suffix_invalid','A retained suffix edge changed')},inputSignature) end
                         for _,newId in ipairs(parts) do
-                            if not effectiveCost(model,newId,i) then return calculationConflict(plan,graph,{fail('retained_suffix_invalid','A retained suffix edge became prohibited')},inputSignature) end
+                            if not effectiveCost(model,newId,i) then return rejected(plan,graph,{fail('retained_suffix_invalid','A retained suffix edge became prohibited')},inputSignature) end
                             local incoming=path[#path] and path[#path].edgeId or startIncoming; local tc,ts,tf=turnCost(query,model,incoming,newId)
-                            if not tc then return calculationConflict(plan,graph,{fail('retained_turn_invalid','The retained suffix cannot be entered legally')},inputSignature) end
+                            if not tc then return rejected(plan,graph,{fail('retained_turn_invalid','The retained suffix cannot be entered legally')},inputSignature) end
                             path[#path+1]={edgeId=newId,turnSeconds=ts,turnFuel=tf,turnObjectiveCost=tc}
                         end
                     end
@@ -1698,7 +1786,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
             end
         end
         local calc={planRevision=plan.revision,signature=inputSignature,graphSignature=graph.signature,modelSignature=modelSig,
-            dependencies={modelSignature=modelSig,graphSignature=graph.signature,incomingEdge=copy(context.incomingEdge)},legs=legs,maneuvers=maneuvers(legs),geometry=geometry,
+            dependencies={modelSignature=modelSig,graphSignature=graph.signature,incomingEdge=copy(context.incomingEdge),departure=resolvedDeparture},departureReceipt=departureReceipt,legs=legs,maneuvers=maneuvers(legs),geometry=geometry,
             distanceTiles=total.distance,expectedSeconds=total.time,fuel=total.fuel,risk=total.risk,cost=total.cost,costBreakdown=total,
             plannedDwellSeconds=plannedSeconds,includingDwellSeconds=total.time and total.time+plannedSeconds,
             matchNetwork={segments=graph.segments,spatial=graph.spatial,roadsById=graph.roadsById,cellSize=graph.cellSize,signature=graph.signature},coverage=copy(graph.coverage),exactness=automaticReuse and first>last and previous.exactness or (retained or first>1) and 'best_within_retained_route' or 'optimal_within_graph_for_fixed_stop_order',
@@ -1765,7 +1853,7 @@ function Routing.calculateJob(graph,plan,context,editScope,previous)
                 for i,leg in ipairs(alternative.legs or {}) do leg.durationSeconds=plan.stops[i].durationSeconds or 0 end
             end
         end
-        if not NativeRoadCache.verify(graph,budget) then return calculationConflict(plan,graph,{fail('native_source_unavailable','The cached native source or map permission changed during calculation. Refresh native roads before calculating.')},inputSignature) end
+        if not NativeRoadCache.verify(graph,budget) then return rejected(plan,graph,{fail('native_source_unavailable','The cached native source or map permission changed during calculation. Refresh native roads before calculating.')},inputSignature) end
         return calc
     end,nil,function()
         if not NativeRoadCache.fence(graph) then return calculationConflict(plan or {},graph,{fail('native_source_unavailable','The cached native source, world or map permission changed during calculation.')},inputSignature) end
@@ -1804,8 +1892,8 @@ function Routing.optimizeJob(graph,plan,context)
         for id in pairs((context.execution or {}).reached or {}) do protected[id]=true end
         for id in pairs((context.execution or {}).skipped or {}) do protected[id]=true end
         local arcCache,arcSearches={},0
-        local origin=plan.origin.mode=='fixed' and plan.origin.point or context.position or context.currentPosition or plan.origin.point
-        local arcContext=copy(context); arcContext.execution=nil; arcContext.position=nil; arcContext.currentPosition=nil; arcContext.incomingEdge=nil
+        local origin=Routing.effectiveOrigin(plan,context)
+        local arcContext=copy(context); arcContext.execution=nil; arcContext.position=nil; arcContext.currentPosition=nil; arcContext.incomingEdge=nil; arcContext.departureReceipt=nil
         local function arc(from,to)
             local cacheKey=(from and from.id or 'origin')..'>'..to.id
             if arcCache[cacheKey]~=nil then return arcCache[cacheKey] end
@@ -1814,7 +1902,15 @@ function Routing.optimizeJob(graph,plan,context)
                 origin={mode='fixed',point=copy(from and (from.approach or from.target) or origin)},
                 stops={destination},roads={},settings=copy(plan.settings),blocks=plan.blocks,vehicleProfile=plan.vehicleProfile,scope=plan.scope}
             request.settings.alternativeCount=0; request.settings.returnToOrigin=false
-            local result=calculate(request,arcContext); arcSearches=arcSearches+1
+            local requestContext=arcContext
+            if not from and best.departureReceipt then
+                requestContext=copy(arcContext)
+                local selected=copy(best.departureReceipt)
+                selected.planId=request.id; selected.planRevision=request.revision; selected.originKind='fixed'
+                selected.origin=copy(request.origin.point); selected.contextSignature=departureContext(graph,request,requestContext)
+                requestContext.departureReceipt=selected
+            end
+            local result=calculate(request,requestContext); arcSearches=arcSearches+1
             arcCache[cacheKey]=result.feasible and result.cost or huge
             return arcCache[cacheKey]
         end
@@ -1855,7 +1951,12 @@ function Routing.optimizeJob(graph,plan,context)
             if not improved or attempts>=maxAttempts then break end
         end
         bestPlan.revision=plan.revision+1
-        best.planRevision=bestPlan.revision
+        if best.departureReceipt then
+            context.departureReceipt=copy(best.departureReceipt); context.departureReceipt.planRevision=bestPlan.revision
+            best=calculate(bestPlan)
+            if not best.feasible then return {plan=bestPlan,calculation=best,feasible=false,conflicts=best.conflicts,exactness='heuristic',originalOrder=copy(plan.stops)} end
+            best.priorityScore=bestPriority; best.priorityPolicy=priorityPolicy
+        else best.planRevision=bestPlan.revision end
         return {plan=bestPlan,calculation=best,feasible=true,exactness='heuristic_relocation',provenOptimal=false,attempts=attempts,originalOrder=copy(plan.stops),priorityScore=bestPriority,priorityPolicy=priorityPolicy,label='Heuristic stop order. Higher priorities prefer earlier visits; route cost breaks equal priority scores.',constraintsPreserved=true,arcSearches=arcSearches,arcCostCache='directed graph costs without incoming boundary state; heuristic ranking only, every accepted itinerary fully validated'}
     end,function() return bestCancelled end)
 end

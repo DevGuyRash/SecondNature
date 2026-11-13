@@ -448,7 +448,9 @@ function List:activate(row,navigate,checkbox)
         elseif navigate then w:createRoute({row.id})
         else w:send({type="inspect",id=row.id,matchedBy=row.matchedBy,evidence=Candidates.evidence(row.evidence)}) end
     elseif self.kind=="route" then
-        if row.kind=="return" then
+        if row.kind=="departure" then
+            if row.selected then w:changeDeparture(row.previewId) else w:departureChoice(row.previewId) end
+        elseif row.kind=="return" then
             local p=row.returnStop.target or {}
             w:form("Return to origin",{},{{label="Close",run=function() end}},label("This is a derived return leg. It is not an additional editable destination.").."\n"..clean(p.x)..", "..clean(p.y).." | "..label("Floor").." "..clean(p.z).."\n"..label("Distance").." "..distance(w.app:view(),row.returnLeg and row.returnLeg.distanceTiles))
         elseif row.kind=="road" then w:editRoad(row.road,row.leg)
@@ -1853,6 +1855,62 @@ function Workspace:chooseRoad(leg,candidates,onChoose)
         label("Choose the actual road and floor. The highlighted interval is editable before preview.")..(candidates and candidates.partial and "\n"..label("Partial road coverage. Zoom in before choosing.") or ""))
 end
 
+function Workspace:changeDeparture(previewId)
+    local view=self.app:view(); local preview=previewId and view.preview
+    local calculation=preview and preview.calculation or view.plan and view.plan.calculation
+    if not calculation then return end
+    if self:send({type="clearDeparture",previewId=previewId,calculationSignature=calculation.signature}) then
+        self:closeSheet()
+        if previewId then self:previewActions() end
+    end
+end
+
+function Workspace:departureChoice(previewId)
+    local view=self.app:view(); local departure=previewId and view.previewDeparture or not previewId and view.departure
+    if not departure or departure.previewId~=previewId then self.status=label("This departure choice expired. Calculate the route again."); return end
+    local rows={}
+    for _,candidate in ipairs(departure.candidates or {}) do
+        local floor=candidate.inferredLevel and label("Unknown floor, inferred ground connection enabled") or label("Floor").." "..clean(candidate.z)
+        rows[#rows+1]={id=candidate.id,name=clean(candidate.label),candidate=candidate,
+            subtitle=floor.." | "..clean(candidate.sourceId or label("Unknown source")).." | "..distance(view,candidate.distance)}
+    end
+    rows[#rows+1]={id="cancel",name=label("Cancel departure selection"),subtitle=label("Clear the pending trip continuation"),cancel=true}
+    local description=label("Choose the actual nearby road. This temporary choice does not change saved route intent or verify vehicle access.")
+    if departure.reason then description=description.."\n"..label(departure.reason) end
+    if departure.continuation then description=description.."\n"..label("Confirmation continues the trip you requested. Inspecting or showing a road does not start guidance.") end
+    local sheet=self:browser("Choose departure road",rows,function(row)
+        if row.cancel then self:send({type="cancelDeparture",requestId=departure.id}); self:closeSheet(); return end
+        self:inspectDeparture(departure,row.candidate)
+    end,description,previewId and function() self:previewActions(); return false end or nil)
+    self.departureSheet=sheet; self.departureNotice=departure.id
+end
+
+function Workspace:inspectDeparture(departure,candidate)
+    if not self:send({type="inspectDeparture",requestId=departure.id,candidateId=candidate.id}) then return end
+    local point=candidate.point or {}
+    local description=clean(candidate.label).."\n"..label("Road ID").." "..clean(candidate.roadId).."\n"..
+        label("Source").." "..clean(candidate.sourceId or label("Unknown source")).."\n"..label("Projected point").." "..clean(point.x)..", "..clean(point.y).."\n"..
+        label("Distance to departure").." "..distance(self.app:view(),candidate.distance).."\n"..
+        (candidate.inferredLevel and label("Unknown floor, inferred ground connection enabled") or label("Floor").." "..clean(candidate.z)).."\n"..
+        label("Directions and hard restrictions are checked after confirmation. Road geometry does not verify vehicle access.")
+    if candidate.direction~=nil then description=description.."\n"..label("Source direction").." "..clean(candidate.direction) end
+    if departure.reason then description=description.."\n"..label(departure.reason) end
+    local confirmation=departure.continuation=="resume" and "Use and resume requested trip" or departure.continuation=="start" and "Use and start requested trip"
+        or departure.continuation=="trip" and "Use and continue requested trip" or "Use for this departure"
+    local sheet=self:form("Review departure road",{},{{label=confirmation,run=function()
+        if not self:send({type="chooseDeparture",requestId=departure.id,candidateId=candidate.id}) then return false end
+        if departure.previewId then self:previewActions(); return false end
+        return true
+    end},{label="Show on map",run=function()
+        if not self:send({type="inspectDeparture",requestId=departure.id,candidateId=candidate.id}) then return false end
+        if self.map and self.map.mapAPI then self.map.mapAPI:centerOn(point.x,point.y) end
+        self:closeSheet(); return false
+    end},{label="Back to candidates",run=function() self:departureChoice(departure.previewId); return false end},
+        {label="Cancel departure selection",run=function() return self:send({type="cancelDeparture",requestId=departure.id}) end}},description)
+    if sheet.actionButtons then sheet.actionButtons[1]:setEnable(not departure.overflow) end
+    self.departureSheet=sheet; self.departureNotice=departure.id
+end
+
 function Workspace:editRoad(road,leg,context)
     local view=self.app:view(); local prefs=values(view); local plan,calculation=self:targetPlan(context)
     if not plan then self.status=label("Create a route before choosing a road section."); return end
@@ -2374,12 +2432,17 @@ function Workspace:showNavigation()
         plannedDwellSeconds=g.plannedDwellSeconds,includingDwellSeconds=g.includingDwellSeconds,
         steadyMotion={seconds=g.steadyMotionSeconds,assumptions=g.steadyMotionAssumptions},uncertainty=g.uncertainty,fuelUncertainty=g.fuelUncertainty,uncertaintyReason=g.uncertaintyReason})
     if g.departureEstimate then linesText=linesText.."\n\n"..label("Departure estimate, not a remaining-route interval").."\n"..travelDescription(g.departureEstimate) end
-    local sheet=self:form("Navigation",{{key="orientation",label="Display orientation",value=values(view)["map.orientation"],options={"native","north","heading","isometric"}},
-        {key="follow",label="Map follow",value=values(view)["navigation.follow"],options={"follow","browse"}}},
-        {{label="Apply view",run=function(v) self:send({type="setSetting",key="map.orientation",value=v.orientation,scope="session"}); return self:send({type="setSetting",key="navigation.follow",value=v.follow,scope="session"}) end},
+    local actions={{label="Apply view",run=function(v) self:send({type="setSetting",key="map.orientation",value=v.orientation,scope="session"}); return self:send({type="setSetting",key="navigation.follow",value=v.follow,scope="session"}) end},
         {label="Resume",run=function() return self:send({type="resumeTrip"}) end},
         {label="Skip stop",run=function() return self:send({type="skipStop",stopId=e.currentStopId}) end},
-        {label="Confirm objective",run=function() return self:send({type="completeObjective",stopId=e.currentStopId}) end}},linesText)
+        {label="Confirm objective",run=function() return self:send({type="completeObjective",stopId=e.currentStopId}) end}}
+    if view.departure or calculation.departureReceipt then actions[#actions+1]={label=view.departure and "Choose departure road" or "Change departure road",run=function()
+        if view.departure then self:departureChoice() else self:changeDeparture() end
+        return false
+    end} end
+    local sheet=self:form("Navigation",{{key="orientation",label="Display orientation",value=values(view)["map.orientation"],options={"native","north","heading","isometric"}},
+        {key="follow",label="Map follow",value=values(view)["navigation.follow"],options={"follow","browse"}}},
+        actions,linesText)
     if sheet.body then
         local y=sheet.body:getScrollHeight()+8
         local width=math.min(sheet.body.width-24,math.max(180,getTextManager():MeasureStringX(UIFont.Small,label("Travel estimates and evidence"))+24))
@@ -2444,6 +2507,7 @@ function Workspace:previewActions()
     end
     if preview.kind=="load" and not preview.calculation then description=description.."\n"..label("Resolve coordinate review and current feasibility before applying this candidate.") end
     if candidate.origin then description=description.."\n"..label("Origin").." "..describe(candidate.origin) end
+    if calculation.departureReceipt then description=description.."\n"..label("Temporary departure road").." "..clean(calculation.departureReceipt.label or calculation.departureReceipt.roadId) end
     local scope=calculation.scope or preview.scope or {}; local boundaries=calculation.boundaries or {}
     local scopeNames={approach="Approach only",selectedLeg="Selected leg",fromStop="From this row onward",remaining="Remaining route",all="Entire route"}
     description=description.."\n"..label("Recalculation scope").." "..label(scopeNames[scope.kind] or scope.kind or "Entire route")
@@ -2522,6 +2586,10 @@ function Workspace:previewActions()
         return false
     end}}
     if preview.kind~="load" and preview.kind~="append" and preview.kind~="resume" then table.insert(actions,4,{label="Undo",run=function() return self:send({type="undo"}) end}) end
+    if self.app:view().previewDeparture or calculation.departureReceipt then actions[#actions+1]={label=self.app:view().previewDeparture and "Choose departure road" or "Change departure road",run=function()
+        if self.app:view().previewDeparture then self:departureChoice(preview.id) else self:changeDeparture(preview.id) end
+        return false
+    end} end
     local sheet=self:form("Route revision preview",{},actions,description,450)
     self.routeReviewSheet=sheet; self.routeNotice={id=preview.id,status=preview.status,signature=calculation.signature}
     if sheet.actionButtons then sheet.actionButtons[1]:setEnable(recalculate or preview.status=="ready" and #conflicts==0) end
@@ -2600,6 +2668,13 @@ function Workspace:sync()
         self.rightLines={clean(plan and plan.name or label("No plan"))..(plan and plan.dirty and " *" or "")}
         local displayed,previewId=self:editPlan(view)
         local routeRows={}; local calculation=previewId and view.preview.calculation or not previewId and plan and plan.calculation or {}; local legs={}
+        local departure=previewId and view.previewDeparture or not previewId and view.departure
+        if departure or calculation.departureReceipt then
+            local receipt=calculation.departureReceipt
+            routeRows[#routeRows+1]={id="departure",kind="departure",previewId=previewId,selected=receipt~=nil,
+                name=label(departure and "Choose departure road" or "Change departure road"),
+                subtitle=receipt and clean(receipt.label or receipt.roadId).." | "..label("Temporary for this departure") or label("Review the actual nearby road before calculating")}
+        end
         if previewId then self.rightLines[#self.rightLines+1]=label("Pending order preview. Apply or cancel explicitly.") end
         plan=displayed
         for _,leg in ipairs(calculation.legs or {}) do legs[leg.toStopId]=leg end
@@ -3246,6 +3321,12 @@ function UI.open(app)
 end
 
 function Workspace:updateDialogs(view,requested)
+    if self.departureSheet and self.sheet==self.departureSheet then
+        local main,preview=view.departure,view.previewDeparture
+        if (not main or main.id~=self.departureNotice) and (not preview or preview.id~=self.departureNotice) then
+            self:closeSheet(); self.departureSheet=nil; self.departureNotice=nil
+        end
+    end
     if self.routeReviewSheet and self.sheet==self.routeReviewSheet then
         local route=view.preview; local previous=self.routeNotice
         if not route then self:closeSheet(); self.routeReviewSheet=nil; self.routeNotice=nil

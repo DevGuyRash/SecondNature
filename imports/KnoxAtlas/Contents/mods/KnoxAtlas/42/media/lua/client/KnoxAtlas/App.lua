@@ -1639,6 +1639,7 @@ function App:_routeRequestCurrent(request)
     return self.routeRequests and self.routeRequests[request.key]==request and self.running
         and not self.erasingProfile and not self.purgeFailed and not self.profileChangeRequested
         and (self.plan and self.plan.id)==request.planId and (self.plan and self.plan.revision)==request.revision
+        and (not request.candidate or request.candidate.id==request.candidateId and request.candidate.revision==request.candidateRevision)
         and request.settings==routeRequestSettings(self)
         and (not request.graph or self.graph~=request.graph or self.graph.signature==request.graphSignature)
         and (not request.waitingNativeRoads or request.roadLoadEpoch==self.roadLoadEpoch)
@@ -1651,11 +1652,47 @@ end
 function App:_discardRouteRequest(request)
     if not self.routeRequests or self.routeRequests[request.key]~=request then return end
     self.routeRequests[request.key]=nil
+    local departure=request.departure
+    if departure and self.calculation and self.calculation.departure and self.calculation.departure.id==departure.id then self.calculation.departure=nil end
+    if departure and self.inspector and self.inspector.departureId==departure.id then self.inspector=nil end
+    request.departure=nil; request.departureReceipt=nil; request.startTrip=nil; request.tripAction=nil
     if request.tripId and self.pendingTrip==request.tripId then self.pendingTrip=nil end
     if request.previewId and self.preview and self.preview.id==request.previewId then
         self.preview.status="stale"; self.preview.conflicts={{message="Route inputs changed. Recalculate this preview."}}
+        if self.preview.calculation then self.preview.calculation.departure=nil end
     end
     self:_releaseGraphPriority()
+end
+
+function App:_departureContext(plan,request)
+    local telemetry=self.bridge:telemetry() or {}
+    local context=self:context(plan,telemetry,request and request.details and (request.details.execution or false))
+    context.departureSignature=self:_routingSignature(telemetry,plan)
+    return context
+end
+
+function App:_departureRequest(id)
+    for _,key in ipairs({"route-calculate","route-preview"}) do
+        local request=self.routeRequests and self.routeRequests[key]
+        if request and request.phase=="departure" and request.departure and request.departure.id==id then return request end
+    end
+end
+
+function App:_departureCurrent(request)
+    local plan=request.candidate or self.plan
+    return self:_routeRequestCurrent(request) and request.graph==self.graph
+        and (not request.previewId or self.preview and self.preview.id==request.previewId)
+        and Routing.departureCurrent(self.graph,plan,self:_departureContext(plan,request),request.departure)
+end
+
+function App:_departureView(request)
+    if not request or request.phase~="departure" or not request.departure then return end
+    local result=copy(request.departure)
+    result.previewId=request.previewId
+    local start=request.startTrip or request.tripAction
+    result.continuation=start and (start.type=="resumeTrip" or start.mode=="resume") and "resume"
+        or start and "start" or request.tripId and "trip" or nil
+    return result
 end
 
 function App:calculate(scope,preview,candidate,request,optimize,details)
@@ -1673,12 +1710,14 @@ function App:calculate(scope,preview,candidate,request,optimize,details)
         end
     else
         self.routeRequests=self.routeRequests or {}
-        request={key=key,scope=copy(scope),preview=preview,candidate=candidate,optimize=optimize==true,planId=self.plan and self.plan.id,
+        local previous=preview and self.preview and self.preview.calculation or self.calculation
+        request={key=key,scope=copy(scope),preview=preview,candidate=candidate,candidateId=candidate and candidate.id,candidateRevision=candidate and candidate.revision,optimize=optimize==true,planId=self.plan and self.plan.id,
             revision=self.plan and self.plan.revision,world=self.scope.id,maps=self.scope.maps,rules=self.scope.rules,
             graph=self.graph,graphSignature=self.graph and self.graph.signature,
             roadRequest=self.roadRequest,roadLoadEpoch=self.roadLoadEpoch,roadInputs=self.roadInputs,sourceRoads=roadInput(self,""),waitingNativeRoads=self.roadLoadPending,
-            tripId=self.pendingTrip,vehicle=self:_routingSignature(nil,plan,true),
+            tripId=not preview and self.pendingTrip or nil,vehicle=self:_routingSignature(nil,plan,true),
             settings=routeRequestSettings(self),details=details}
+        if previous then request.departureReceipt=copy(previous.departureReceipt) end
         self.routeRequests[key]=request; self.scheduler:cancel(key)
         if preview then
             self.preview={id=self:_id("preview"),kind=details and details.kind or request.optimize and "optimization" or "edit",inputRevision=request.revision,
@@ -1710,19 +1749,32 @@ function App:calculate(scope,preview,candidate,request,optimize,details)
     local graphSignature=self.graph.signature
     local contextSignature=self:_routingSignature(nil,plan)
     local vehicleSignature=self:_routingSignature(nil,plan,true)
-    local context=self:context(plan,self.bridge:telemetry(),request.details and (request.details.execution or false))
+    local context=self:_departureContext(plan,request)
+    if Routing.departureCurrent(self.graph,plan,context,request.departureReceipt) then context.departureReceipt=copy(request.departureReceipt) end
+    if request.departure and self.calculation and self.calculation.departure and self.calculation.departure.id==request.departure.id then self.calculation.departure=nil end
+    request.departure=nil; request.departureReceipt=context.departureReceipt
+    request.graph=self.graph; request.graphSignature=graphSignature
     local job=self:_calculationJob(plan,context,scope,request.optimize)
     job.key=preview and "route-preview" or "route-calculate"; job.priority=2; job.stepBudget=128
     if preview and self.preview and self.preview.id==request.previewId then self.preview.inputGraph=graphSignature; self.preview.inputContext=contextSignature end
     local previewId=request.previewId
     self.scheduler:submit(job,function(result,error)
         if not self:_routeRequestCurrent(request) or not self.graph or self.graph.signature~=graphSignature then self:_discardRouteRequest(request); return end
-        self.routeRequests[key]=nil
         if self:_routingSignature(nil,plan)~=contextSignature then
+            self:_discardRouteRequest(request)
             if preview and self.preview and self.preview.id==previewId then self.preview.status="stale"; self.preview.conflicts={{message="Vehicle or routing context changed. Recalculate this preview."}} end
             self:publish(); return
         end
         local calculation=request.optimize and result and result.calculation or result
+        local resultPlan=request.optimize and result and result.plan or plan
+        local departure=calculation and (calculation.departure or calculation.departureReceipt)
+        if departure and (not Routing.departureCurrent(self.graph,resultPlan,self:_departureContext(resultPlan,request),departure) or request.graph~=self.graph) then
+            self:_discardRouteRequest(request); self.status="Departure changed. Calculate again from the current origin."; self:publish(); return
+        end
+        if calculation and calculation.departure then
+            request.phase="departure"; request.departure=calculation.departure; request.departure.id=self:_id("departure")
+            calculation.departure=copy(request.departure)
+        else self.routeRequests[key]=nil end
         if calculation then
             calculation.contextSignature=contextSignature; calculation.vehicleSignature=vehicleSignature
             calculation.fuelUnits=context.fuelModel and context.fuelModel.units
@@ -1755,7 +1807,8 @@ function App:calculate(scope,preview,candidate,request,optimize,details)
             if not calculation.feasible and self.execution then self.execution.status="paused"; self.dirtyKinds.execution=true end
             if self.pendingTrip and self.execution and self.pendingTrip==self.execution.id then
                 if calculation.feasible then self.execution.status=self.execution.currentStopId and "active" or "finished" end
-                self.pendingTrip=nil; self.dirtyKinds.execution=true
+                if not request.departure then self.pendingTrip=nil end
+                self.dirtyKinds.execution=true
             end
             if self.optimizeAfterCalculation==revision then
                 self.optimizeAfterCalculation=nil
@@ -1772,7 +1825,7 @@ function App:calculate(scope,preview,candidate,request,optimize,details)
 end
 
 function App:_rememberPlan()
-    if self.plan then self.undoStack[#self.undoStack+1]={plan=copy(self.plan),calculation=self.calculation,dirty=self.planDirty==true} end
+    if self.plan then self.undoStack[#self.undoStack+1]={plan=copy(self.plan),calculation=self.calculation,departureResolved=self.calculation and self.calculation.departureReceipt~=nil,dirty=self.planDirty==true} end
     if #self.undoStack>32 then table.remove(self.undoStack,1) end
     self.redoStack={}
 end
@@ -1781,10 +1834,11 @@ function App:_setExecution(execution)
     self.execution=execution; self.dirtyKinds.execution=true
 end
 
-function App:_markPlan()
+function App:_markPlan(keepDeparture)
     self.planDirty=true; self.dirtyKinds.draft=true; self.preview=nil
     self.pendingTrip=nil
     self.routeRequests={}
+    if self.calculation and not keepDeparture then self.calculation.departureReceipt=nil; self.calculation.departure=nil end
     self:_releaseGraphPriority()
     if self.execution and self.execution.planRevision~=self.plan.revision then self.execution.status="paused"; self.dirtyKinds.execution=true end
 end
@@ -2061,6 +2115,18 @@ function App:_visibleRoads(rect,cap)
 end
 
 function App:publish()
+    for _,key in ipairs({"route-calculate","route-preview"}) do
+        local request=self.routeRequests and self.routeRequests[key]
+        if request and request.phase=="departure" and not self:_departureCurrent(request) then self:_discardRouteRequest(request) end
+    end
+    if self.calculation and self.calculation.departureReceipt and not Routing.departureCurrent(self.graph,self.plan,self:_departureContext(self.plan),self.calculation.departureReceipt) then
+        self.calculation.departureReceipt=nil
+    end
+    local preview=self.preview
+    if preview and preview.calculation and preview.calculation.departureReceipt and not Routing.departureCurrent(self.graph,preview.plan,self:_departureContext(preview.plan,
+        {details=preview.kind=="resume" and {execution=self.resumePreview and self.resumePreview.execution} or nil}),preview.calculation.departureReceipt) then
+        preview.calculation.departureReceipt=nil; preview.status="stale"; preview.conflicts={{message="Departure changed. Recalculate this preview before applying."}}
+    end
     self:_checkSelectionDetails()
     self.revision=self.revision+1
     local results={rows=self.results.rows or {},total=self.results.total or 0,unknown=self.results.unknown or 0,
@@ -2209,7 +2275,8 @@ function App:publish()
     self.sourcePolicyViews=policyViews
     self.cachedView={revision=self.revision,mode=self.mode,results=results,
         selection={entityIds=ids,entityIdsComplete=selectionCount<=#ids,count=selectionCount,token=self:_selectionToken(),hiddenCount=hidden,hiddenCountPending=self.hiddenSelectionPending,querySnapshot=self.selectionSnapshot,details=self.selectionDetails},
-        inspector=self.inspector,plan=plan,library=self.library,waypoints=self.waypoints,preview=self.preview,execution=self.execution,
+        inspector=self.inspector,plan=plan,departure=self:_departureView(self.routeRequests and self.routeRequests["route-calculate"]),
+        previewDeparture=self:_departureView(self.routeRequests and self.routeRequests["route-preview"]),library=self.library,waypoints=self.waypoints,preview=self.preview,execution=self.execution,
         guidance=guidance,memory={summary=self.memory:summary(),records=self.partitions.memory.records,rows=results.rows,
             page=results.page,pageSize=results.pageSize,pageCount=results.pageCount,pagePending=results.pagePending,reminders=self.reminders},
         settings={values=self.settings,origins=self.settingOrigins,errors=self.settingErrors,schema=Settings.schema},sources=sources,
@@ -2751,6 +2818,46 @@ function App:dispatch(action)
             return self:calculate(action.scope,true,plan)
         end
         self:_rememberPlan(); self.plan=plan; self:_markPlan(); self:calculate(action.scope,false)
+    elseif kind=="chooseDeparture" or kind=="inspectDeparture" or kind=="cancelDeparture" then
+        local request=self:_departureRequest(action.requestId)
+        if not request then return false,"This departure choice expired. Calculate the route again." end
+        if kind=="cancelDeparture" then
+            self.scheduler:cancel(request.key); self:_discardRouteRequest(request)
+            if request.previewId then self.preview=nil; self.resumePreview=nil end
+            self.status="Departure selection cancelled. Guidance remains paused when the route needs review."
+        else
+            if not self:_departureCurrent(request) then
+                self:_discardRouteRequest(request); self:publish(); return false,"Departure changed. Calculate again from the current origin."
+            end
+            local departure=request.departure; local candidate
+            for _,row in ipairs(departure.candidates) do if row.id==action.candidateId then candidate=row; break end end
+            if not candidate then return false,"Choose a current departure candidate" end
+            if kind=="inspectDeparture" then
+                self.inspector={kind="road",departureId=departure.id,road={id=candidate.roadId,label=candidate.label,geometry=copy(candidate.segment)}}
+                self.inspectorLocation=nil
+            else
+                if departure.overflow then return false,departure.reason end
+                local receipt=copy(candidate)
+                receipt.candidateId=candidate.id; receipt.id=nil; receipt.segment=nil
+                for _,field in ipairs({"origin","originKind","planId","planRevision","graphSignature","contextSignature"}) do receipt[field]=copy(departure[field]) end
+                request.departureReceipt=receipt
+                if self.inspector and self.inspector.departureId==departure.id then self.inspector=nil end
+                return self:calculate(request.scope,request.preview,request.candidate,request)
+            end
+        end
+    elseif kind=="clearDeparture" then
+        local preview=action.previewId and self.preview
+        if action.previewId and (not preview or preview.id~=action.previewId) then return false,"This route preview changed" end
+        local calculation=preview and preview.calculation or self.calculation
+        if not calculation or calculation.signature~=action.calculationSignature or not calculation.departureReceipt then return false,"This departure choice changed" end
+        calculation.departureReceipt=nil
+        if preview then
+            local details={}
+            for _,field in ipairs({"kind","warnings","sourceScope","imported","edited","reconciliation","summary"}) do details[field]=preview[field] end
+            if preview.kind=="resume" then details.execution=self.resumePreview and self.resumePreview.execution end
+            return self:calculate(preview.scope,true,preview.plan,nil,false,details)
+        end
+        return self:calculate(self.execution and {kind="remaining"} or nil,false)
     elseif kind=="calculate" then
         if action.previewId then
             local preview=self.preview
@@ -2798,6 +2905,11 @@ function App:dispatch(action)
             or preview.inputWorld and preview.inputWorld~=self.scope.id or preview.inputMaps and preview.inputMaps~=self.scope.maps
             or preview.inputRules and preview.inputRules~=self.scope.rules or preview.inputGraph and (not self.graph or preview.inputGraph~=self.graph.signature) then return false,"The route changed while this preview was running" end
         if preview.inputContext and preview.inputContext~=self:_routingSignature(nil,preview.plan) then return false,"Vehicle or routing context changed. Recalculate this preview." end
+        if preview.calculation and preview.calculation.departureReceipt and not Routing.departureCurrent(self.graph,preview.plan,self:_departureContext(preview.plan,
+            {details=preview.kind=="resume" and {execution=self.resumePreview and self.resumePreview.execution} or nil}),preview.calculation.departureReceipt) then
+            preview.status="stale"; preview.calculation.departureReceipt=nil; self:publish()
+            return false,"Departure changed. Recalculate this preview before applying."
+        end
         local valid,vehicleFailure=self:_validateVehicle(preview.plan)
         if not valid then return false,vehicleFailure end
         if preview.kind=="load" or preview.kind=="append" then
@@ -2809,7 +2921,7 @@ function App:dispatch(action)
             self.guidance=nil; self:publish(); return true
         end
         self:_rememberPlan(); self.plan=preview.plan; self.calculation=preview.calculation
-        self:_markPlan()
+        self:_markPlan(true)
         if preview.kind=="load" then self:_setExecution(nil); self.guidance=nil; self.planDirty=preview.imported==true or preview.edited==true
         elseif preview.kind=="append" then self:calculate(nil,false) end
     elseif kind=="undo" or kind=="redo" then
@@ -2817,10 +2929,11 @@ function App:dispatch(action)
         local to=kind=="undo" and self.redoStack or self.undoStack
         local saved=table.remove(from)
         if not saved then return false,"No route edit to "..kind end
-        if self.plan then to[#to+1]={plan=copy(self.plan),calculation=self.calculation,dirty=self.planDirty==true} end
+        if self.plan then to[#to+1]={plan=copy(self.plan),calculation=self.calculation,departureResolved=self.calculation and self.calculation.departureReceipt~=nil,dirty=self.planDirty==true} end
+        local hadDeparture=saved.departureResolved or saved.calculation and saved.calculation.departureReceipt~=nil
         self.plan=saved.plan; self.calculation=saved.calculation; self:_markPlan()
         self.planDirty=saved.dirty~=false or not matchesNamedPlan(self.plan,self.library)
-        if not self.calculation or not self.graph or self.calculation.graphSignature~=self.graph.signature
+        if hadDeparture or not self.calculation or not self.graph or self.calculation.graphSignature~=self.graph.signature
             or self.calculation.contextSignature~=self:_routingSignature(nil,self.plan) then self:calculate(nil,false) end
     elseif kind=="optimize" then
         if not self.plan or not self.graph then return false,"Create and calculate a route first" end
@@ -2920,6 +3033,10 @@ function App:dispatch(action)
         if not self.plan then return false,"Create a route first" end
         local mode=kind=="resumeTrip" and "resume" or action.mode or "new"
         if mode=="selected" then mode="fromStop" end
+        local departureRequest=self.routeRequests and self.routeRequests["route-calculate"]
+        if departureRequest and departureRequest.phase=="departure" and self:_departureCurrent(departureRequest) then
+            departureRequest.startTrip=copy(action); self.status="Choose a departure road to continue the requested trip."; self:publish(); return true
+        end
         if not self.calculation or not self.graph or self.graphBuild or self.roadLoadPending or self.roadInputs~=self.roadGeometrySignature then
             local queued,reason=self:calculate(nil,false)
             if not queued then return false,reason end
@@ -2936,10 +3053,12 @@ function App:dispatch(action)
         self.mode="Navigate"
         local queued,reason=self:calculate({kind="remaining"},false)
         if not queued then self.pendingTrip=nil; return false,reason end
+        local request=self.routeRequests and self.routeRequests["route-calculate"]
+        if request then request.tripAction=copy(action) end
     elseif kind=="pauseTrip" then
         self.pendingTrip=nil
         local request=self.routeRequests and self.routeRequests["route-calculate"]
-        if request then request.startTrip=nil end
+        if request then request.startTrip=nil; request.tripAction=nil; request.tripId=nil end
         if self.execution then self.execution.status="paused"; self.dirtyKinds.execution=true end
     elseif kind=="skipStop" or kind=="completeObjective" then
         if not self.execution then return false,"Start a trip first" end

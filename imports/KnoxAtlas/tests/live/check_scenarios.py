@@ -44,14 +44,26 @@ def until(predicate, seconds=3):
     raise AssertionError("bounded control handshake did not arrive")
 
 
+def owned_state(path):
+    path.mkdir(parents=True, exist_ok=True)
+    manifest = {"schema_version": 1, "state": str(path), "processes": {}}
+    binding = scenarios.PROBE.verification_root(path)
+    if binding is not None:
+        manifest["verification_root"] = binding
+    scenarios.PROBE.write_json(path / "probe.json", manifest)
+    return path
+
+
 def check_cli(work):
+    state = owned_state(work / "cli-state")
+    original = (state / "probe.json").read_bytes()
     for scenario in ("T01", "T14", "T18"):
         evidence = work / scenario
         command = [sys.executable, "-B", str(Path(scenarios.__file__)), "--scenario", scenario, "--context", "mp",
-                   "--subject-state", str(work / "absent-state"), "--inputs", str(work / "absent-inputs"),
+                   "--subject-state", str(state), "--inputs", str(work / "absent-inputs"),
                    "--expected", str(work / "absent-expected"), "--evidence", str(evidence), "--seconds", "1", "--cleanup-seconds", "1"]
         result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
-        require(result.returncode == 2, "unsupported MP must exit blocked before any launch or state read")
+        require(result.returncode == 2, "unsupported MP must exit blocked after root admission and before any launch")
         receipt = json.loads((evidence / "receipt.json").read_text())
         require(receipt["schema"] == 1 and receipt["status"] == "blocked" and receipt["qualification"]["complete"] is False,
                 "blocked CLI must use the existing incomplete receipt shape")
@@ -64,7 +76,8 @@ def check_cli(work):
             {"sources": {}, "evidencePolicy": {"requiredEnvironmentFields": ["build", "platform", "modFingerprint"]}})
         require(checked["status"] == "blocked" and "Receipt explicitly declares incomplete qualification" in missing,
                 "the existing strict receipt reader must retain blocked observations as incomplete")
-        require(not (work / "absent-state").exists(), "missing prerequisites must not create a native cache")
+        require((state / "probe.json").read_bytes() == original and list(state.iterdir()) == [state / "probe.json"],
+                "blocked MP must preserve admitted state without creating a native cache")
         repeat = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
         require(repeat.returncode == 1, "an existing immutable receipt directory must not be overwritten")
     result = subprocess.run([sys.executable, "-B", str(Path(scenarios.__file__)), "--help"], stdin=subprocess.DEVNULL,
@@ -220,7 +233,9 @@ def check_menu_readiness(work):
             launch.update({phase + "_seconds": seconds, phase + "_epoch": 1000 + seconds, phase + "_monotonic": 1000 + seconds})
         (state / "launch.json").write_text(json.dumps(launch))
         record = {"pid": 12345, "start_ticks": "neutral", "launch_sha256": driver.digest(state / "launch.json")}
-        manifest = {"evidence": str(frames)}
+        manifest = {"schema_version": 1, "state": str(state), "processes": {}, "evidence": str(frames)}
+        manifest["verification_root"] = scenarios.PROBE.verification_root(state)
+        (state / "probe.json").write_text(json.dumps(manifest))
         inputs, captures, input_calls = [], [], []
         current_geometry = [geometry]
         original_admit = menu.admit
@@ -369,7 +384,7 @@ def check_menu_readiness(work):
     actions = {"enter": scenarios.journal(journal)}
     consumed = {"enter.jsonl": data}
     with mock.patch.object(scenarios, "preflight", return_value=(manifest, actions, [], [], consumed)):
-        receipt = scenarios.run_scenario("T14", "sp", directory / "unused-state", expected=directory / "unused-expected",
+        receipt = scenarios.run_scenario("T14", "sp", owned_state(directory / "unused-state"), expected=directory / "unused-expected",
             inputs=directory, evidence=directory / "missing-plan-receipt", menu_plan=directory / "absent-plan.json", seconds=5, cleanup_seconds=1)
     require(receipt["status"] == "blocked" and receipt["menuReadiness"]["requested"] is True
             and receipt["menuReadiness"]["status"] == "incomplete" and receipt["requirements"] == {},
@@ -525,9 +540,10 @@ def check_window_readiness(work):
         for phase, span in (("optional", 100), ("quit", 110), ("cleanup", 120)):
             launch.update({phase + "_seconds": span, phase + "_epoch": 1000.0 + span, phase + "_monotonic": 1000.0 + span})
         (state / "launch.json").write_text('{"previous_launch":true}')
-        record = {"pid": 12345, "start_ticks": "1"}
+        record = {"pid": 12345, "start_ticks": "1", "role": "client"}
         manifest = {"schema_version": 1, "state": str(state), "processes": {"client": record}, "observer": False,
                     "archive_sha256": "neutral-package", "evidence": str(evidence)}
+        manifest["verification_root"] = scenarios.PROBE.verification_root(state)
         authority, lock, socket = (state / item for item in ("authority", "lock", "socket"))
         authority.write_text("neutral authority")
         authority.chmod(0o600)
@@ -800,7 +816,7 @@ def check_window_readiness(work):
     failure = result.result
     evidence = work / "capture-failed-receipt"
     with mock.patch.object(scenarios, "preflight", side_effect=failure):
-        receipt = scenarios.run_scenario("T18", "sp", work / "unused-state", expected=work / "unused-expected",
+        receipt = scenarios.run_scenario("T18", "sp", owned_state(work / "unused-state"), expected=work / "unused-expected",
                                          inputs=work / "unused-inputs", evidence=evidence, seconds=5, cleanup_seconds=1)
     require(receipt["status"] == "failed" and receipt["requirements"] == {} and receipt["qualification"]["complete"] is False
             and receipt["captureFailure"] == result.diagnostics[0]
@@ -872,9 +888,11 @@ def check_cleanup(work):
 
 
 def check_receipts(work):
+    state = owned_state(work / "receipt-state")
+    original = (state / "probe.json").read_bytes()
     for case in ("T01", "T14", "T18"):
         evidence = work / ("in-process-" + case)
-        receipt = scenarios.run_scenario(case, "mp", work / "missing-state", expected=work / "missing-expected",
+        receipt = scenarios.run_scenario(case, "mp", state, expected=work / "missing-expected",
                                          inputs=work / "missing-inputs", evidence=evidence, seconds=1, cleanup_seconds=1)
         require(receipt["status"] == "blocked" and receipt["requirements"] == {} and receipt["environment"]["tags"] == [],
                 "MP must block before launch without subject or requirement tags")
@@ -883,7 +901,8 @@ def check_receipts(work):
         _, gaps = scenarios.COMPLETION.read_receipt(proof, work, receipt["runtimeFingerprint"], None,
             {"sources": {}, "evidencePolicy": {"requiredEnvironmentFields": ["build", "platform", "modFingerprint"]}})
         require("Receipt explicitly declares incomplete qualification" in gaps, "strict reader must retain qualification gap")
-        require(not (work / "missing-state").exists(), "blocked MP cannot create subject state")
+        require((state / "probe.json").read_bytes() == original and list(state.iterdir()) == [state / "probe.json"],
+                "blocked MP must preserve admitted subject state")
     source = Path(scenarios.__file__).read_text()
     require("subject:normal-player" not in source, "no caller-derived normal player assertion may be emitted")
     require('receipt["context"] = run.legs[0]["observations"][0]["subject"]["mode"]' in source, "positive context must use native observation")
@@ -933,7 +952,7 @@ def check_version_receipts(work):
                 mock.patch.object(scenarios.COMPLETION, "package_identity", return_value="control-package"), \
                 mock.patch.object(scenarios.readback, "capture_state", return_value={"artifact": str(baseline)}), \
                 mock.patch.object(scenarios.Run, "leg", new=leg):
-            receipt = scenarios.run_scenario("T18", "sp", work / "unused-state", expected=work / "unused-expected",
+            receipt = scenarios.run_scenario("T18", "sp", owned_state(work / "unused-state"), expected=work / "unused-expected",
                                              inputs=work / "unused-inputs", evidence=evidence, seconds=5, cleanup_seconds=1)
         saved = json.loads((evidence / "receipt.json").read_text())
         require(saved == receipt and receipt["qualification"]["complete"] is False,
@@ -1045,7 +1064,7 @@ def check_capture_diagnostic_files(work):
             "an incomplete diagnostic cannot attach evidence to either exception")
     receipt_directory = work / "diagnostic-incomplete-receipt"
     with mock.patch.object(scenarios, "preflight", side_effect=write_failure):
-        receipt = scenarios.run_scenario("T18", "sp", work / "unused-state", expected=work / "unused-expected",
+        receipt = scenarios.run_scenario("T18", "sp", owned_state(work / "unused-state"), expected=work / "unused-expected",
                                          inputs=work / "unused-inputs", evidence=receipt_directory, seconds=5, cleanup_seconds=1)
     require(receipt["status"] == "failed" and receipt["requirements"] == {} and receipt["qualification"]["complete"] is False
             and "captureFailure" not in receipt and not (receipt_directory / "capture.failure.json").exists()
@@ -1059,9 +1078,12 @@ def check_capture_diagnostic_files(work):
 def main():
     if sys.platform != "linux" or ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
         raise SystemExit("Linux child-subreaper ownership is required")
-    with tempfile.TemporaryDirectory(prefix="finite-boundaries-", dir=Path.home()) as temporary:
-        work = Path(temporary) / "app-verification/KnoxAtlas/controls"
-        work.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="finite-boundaries-") as temporary:
+        root = Path(temporary).resolve() / "app-verification/KnoxAtlas"
+        root.parent.mkdir()
+        scenarios.PROBE.initialize_root(root)
+        work = root / "controls"
+        work.mkdir()
         check_cli(work)
         check_readback(work)
         check_journals(work)

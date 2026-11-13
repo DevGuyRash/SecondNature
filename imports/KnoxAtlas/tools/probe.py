@@ -22,6 +22,8 @@ ATLAS = Path(__file__).resolve().parents[1] / "Contents/mods/KnoxAtlas"
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid"
 ARCHIVE_LIMITS = {"compressed_bytes": 67108864, "members": 16384, "member_bytes": 16777216, "expanded_bytes": 134217728}
 MAIN = {"client": "zombie.gameStates.MainScreenState", "server": "zombie.network.GameServer"}
+ROOT_MARKER = ".knoxatlas-root.json"
+ROOT_PURPOSE = "KnoxAtlas disposable verification"
 
 
 def write_json(path, value):
@@ -31,14 +33,94 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def canonical_private_path(raw):
+    path = Path(raw).expanduser().absolute()
+    if any(item.is_symlink() for item in (path, *path.parents)):
+        raise ValueError("disposable paths must not traverse symbolic links")
+    return path.resolve()
+
+
+def root_binding(root):
+    root = canonical_private_path(root)
+    info = root.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("verification root must be an owned private directory with mode 0700")
+    descriptor = os.open(root / ROOT_MARKER, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        marker = os.fstat(stream.fileno())
+        if not stat.S_ISREG(marker.st_mode) or marker.st_uid != os.getuid() or marker.st_nlink != 1 or stat.S_IMODE(marker.st_mode) != 0o600:
+            raise ValueError("verification root marker must be an owned regular file with mode 0600 and one link")
+        data = stream.read(8193)
+    if len(data) > 8192:
+        raise ValueError("verification root marker exceeds its byte limit")
+    value = json.loads(data)
+    expected = {"schema_version": 1, "purpose": ROOT_PURPOSE, "path": str(root),
+                "device": info.st_dev, "inode": info.st_ino, "uid": info.st_uid}
+    if not isinstance(value, dict) or any(type(value.get(key)) is not type(item) or value[key] != item for key, item in expected.items()):
+        raise ValueError("verification root marker does not match this directory")
+    nonce = value.get("nonce")
+    if not isinstance(nonce, str) or len(nonce) != 64 or any(char not in "0123456789abcdef" for char in nonce):
+        raise ValueError("verification root marker requires its initialization nonce")
+    return {**expected, "nonce": nonce, "marker_device": marker.st_dev, "marker_inode": marker.st_ino,
+            "marker_sha256": hashlib.sha256(data).hexdigest()}
+
+
+def initialize_root(raw):
+    root = canonical_private_path(raw)
+    if root.name != "KnoxAtlas" or root.parent.name != "app-verification":
+        raise ValueError("--root must end in app-verification/KnoxAtlas")
+    if root.exists():
+        if (root / ROOT_MARKER).exists() or (root / ROOT_MARKER).is_symlink():
+            return root_binding(root)
+        info = root.stat()
+        if not root.is_dir() or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700 or any(root.iterdir()):
+            raise ValueError("root initialization requires a fresh owned empty directory with mode 0700")
+    else:
+        root.mkdir(mode=0o700)
+        root.chmod(0o700)
+    info = root.stat()
+    value = {"schema_version": 1, "purpose": ROOT_PURPOSE, "path": str(root),
+             "device": info.st_dev, "inode": info.st_ino, "uid": info.st_uid, "nonce": secrets.token_hex(32)}
+    descriptor = os.open(root / ROOT_MARKER, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(json.dumps(value, indent=2) + "\n")
+    return root_binding(root)
+
+
+def verification_root(path):
+    root = next((item for item in path.parents if item.name == "KnoxAtlas" and item.parent.name == "app-verification"), None)
+    if root is None or path.name == "KnoxAtlas":
+        raise ValueError("disposable paths must name a strict child of app-verification/KnoxAtlas")
+    if (root / ROOT_MARKER).exists() or (root / ROOT_MARKER).is_symlink() or not path.is_relative_to(Path.home().resolve()):
+        return root_binding(root)
+    return None
+
+
 def state_path(raw):
-    path = Path(raw).expanduser().resolve()
-    parents = (path, *path.parents)
-    if not path.is_relative_to(Path.home().resolve()) or not any(
-        item.name == "KnoxAtlas" and item.parent.name == "app-verification" for item in parents
-    ) or path.name == "KnoxAtlas":
-        raise ValueError("--state must name a disposable child of ~/.../app-verification/KnoxAtlas/")
+    path = canonical_private_path(raw)
+    verification_root(path)
     return path
+
+
+def validate_manifest(manifest, state):
+    state = private_path(state)
+    if manifest["state"] != str(state) or manifest["schema_version"] != 1:
+        raise ValueError("state manifest does not match this directory or supported schema")
+    binding = verification_root(state)
+    if manifest.get("verification_root") != binding:
+        raise ValueError("state verification root identity changed")
+    for raw in (*manifest.get("caches", {}).values(), manifest.get("evidence", str(state / "evidence"))):
+        if verification_root(private_path(raw)) != binding:
+            raise ValueError("state, caches, and evidence must share one verification root")
+    if any(role not in MAIN or record.get("role") != role for role, record in manifest["processes"].items()):
+        raise ValueError("process role does not match its ownership slot")
+    return manifest
+
+
+def load_manifest(state):
+    state = private_path(state)
+    return validate_manifest(json.loads((state / "probe.json").read_text()), state)
 
 
 def digest(path):
@@ -54,10 +136,7 @@ def tree_files(path):
 
 
 def private_path(raw):
-    path = Path(raw).expanduser().absolute()
-    if any(item.is_symlink() for item in (path, *path.parents)):
-        raise ValueError("disposable paths must not traverse symbolic links")
-    return state_path(path)
+    return state_path(raw)
 
 
 def cache_path(manifest, role, state):
@@ -147,14 +226,14 @@ def archive_files(archive, expected):
 
 @contextmanager
 def launch_lease(state, role):
-    initial = json.loads((state / "probe.json").read_text())
+    initial = load_manifest(state)
     cache = cache_path(initial, role, state)
     path = cache / ".knoxatlas-launch.lock"
     if path.is_symlink():
         raise ValueError("cache launch lease must not be a symbolic link")
     with path.open("a") as lease:
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        manifest = json.loads((state / "probe.json").read_text())
+        manifest = load_manifest(state)
         if cache_path(manifest, role, state) != cache:
             raise ValueError("cache changed while acquiring its launch lease")
         record = manifest["processes"].get(role)
@@ -196,6 +275,8 @@ def free_port(requested=0):
 
 
 def stage(args, state):
+    state = private_path(state)
+    destination_root_binding = verification_root(state)
     if state.exists() and any(state.iterdir()):
         raise ValueError("stage requires a fresh empty --state directory")
     game = args.game.expanduser().resolve()
@@ -211,6 +292,8 @@ def stage(args, state):
     server = private_path(getattr(args, "server_cache", None) or state / "server")
     evidence = private_path(getattr(args, "evidence", None) or state / "evidence")
     paths = (client, server, evidence, *(path for role in MAIN for path in jvm_paths(state, role)))
+    if any(verification_root(path) != destination_root_binding for path in paths):
+        raise ValueError("state, caches, and evidence must share one verification root")
     if any(left == right or left.is_relative_to(right) or right.is_relative_to(left) for index, left in enumerate(paths) for right in paths[index + 1:]):
         raise ValueError("cache, evidence, and JVM destinations must be separate")
     for path in paths:
@@ -223,11 +306,11 @@ def stage(args, state):
             if any(path == clone or path.is_relative_to(clone) or clone.is_relative_to(path) for path in (state, *paths)):
                 raise ValueError("clone source and every destination must be separate")
             owner = clone / ".knoxatlas-owner.json"
-            binding = json.loads(owner.read_text())
-            source_state = private_path(binding["state"])
+            source_owner = json.loads(owner.read_text())
+            source_state = private_path(source_owner["state"])
             source = leases.enter_context(launch_lease(source_state, "client"))
-            binding = json.loads(owner.read_text())
-            if binding.get("state") != str(source_state) or binding.get("cache") != str(clone) or binding.get("role") != "client":
+            source_owner = json.loads(owner.read_text())
+            if source_owner.get("state") != str(source_state) or source_owner.get("cache") != str(clone) or source_owner.get("role") != "client":
                 raise ValueError("clone source ownership changed")
             if source.get("state") != str(source_state) or source.get("schema_version") != 1 or cache_path(source, "client", source_state) != clone:
                 raise ValueError("clone source ownership changed")
@@ -300,6 +383,8 @@ def stage(args, state):
                 "port": port, "udp_port": udp_port, "fixture_sha256": fixture_digest.hexdigest(),
                 "created_at": time.time(), "processes": {}, "subject": args.subject,
                 "mod_id": mod_id, "server_opt_in": args.server_opt_in}
+    if destination_root_binding is not None:
+        manifest["verification_root"] = destination_root_binding
     manifest.update({"caches": {"client": str(client), "server": str(server)}, "evidence": str(evidence),
                      "observer": args.observer, "runtime_files": {name: digest(game / name) for name in ("projectzomboid.jar", "jre64/bin/java")},
                      "installed_files": {role: tree_files(cache / "mods" / mod_id) for role, cache in (("client", client), ("server", server)) if (cache / "mods" / mod_id).exists()}})
@@ -324,7 +409,7 @@ def process_identity(pid):
 
 def owned_process(record, state):
     role = record["role"]
-    manifest = json.loads((state / "probe.json").read_text())
+    manifest = load_manifest(state)
     if role not in MAIN or record["cache_argument"] != f"-cachedir={cache_path(manifest, role, state)}":
         raise ValueError("process record does not belong to this state's role cache")
     identity = process_identity(record["pid"])
@@ -346,6 +431,7 @@ def java_command(manifest, role, state):
     game = Path(manifest["game"])
     home, temporary = jvm_paths(state, role)
     command = [str(game / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC",
+               f"-XX:ErrorFile={state / (role + '-hs_err_pid%p.log')}",
                "--enable-native-access=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
                f"-Duser.home={home}", f"-Djava.io.tmpdir={temporary}",
                "-Dzomboid.steam=0", "-Dzomboid.znetlog=1", "-Djava.library.path=.:natives",
@@ -364,6 +450,7 @@ def java_command(manifest, role, state):
 
 
 def launch(args, state, manifest, *, supervise=None, on_spawn=None, cleanup_budget=None, admitted=False):
+    validate_manifest(manifest, state)
     role = args.command.removeprefix("launch-")
     if not args.dry_run and not admitted:
         with launch_lease(state, role) as current:
@@ -453,6 +540,7 @@ def launch(args, state, manifest, *, supervise=None, on_spawn=None, cleanup_budg
 
 
 def stop(state, manifest):
+    validate_manifest(manifest, state)
     for record in manifest["processes"].values():
         if owned_process(record, state):
             os.kill(record["pid"], signal.SIGTERM)
@@ -485,8 +573,9 @@ def console_command(state, manifest, command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["stage", "launch-client", "launch-server", "status", "stop", "command"])
-    parser.add_argument("--state", required=True, help="fresh child of ~/.../app-verification/KnoxAtlas/")
+    parser.add_argument("command", choices=["init-root", "stage", "launch-client", "launch-server", "status", "stop", "command"])
+    parser.add_argument("--state", help="disposable child of a home or initialized verification root")
+    parser.add_argument("--root", help="fresh owned root ending in app-verification/KnoxAtlas")
     parser.add_argument("--game", type=Path, default=DEFAULT_GAME)
     parser.add_argument("--cache", type=Path, help="fresh explicit disposable client cache")
     parser.add_argument("--server-cache", type=Path)
@@ -507,18 +596,20 @@ def main():
     if not 0 <= args.port <= 65535 or not 0 <= args.udp_port <= 65535:
         parser.error("ports must be between 0 and 65535")
     try:
+        if args.command == "init-root":
+            if not args.root or args.state:
+                raise ValueError("init-root requires --root and does not accept --state")
+            print(json.dumps(initialize_root(args.root), indent=2))
+            return
+        if not args.state or args.root:
+            raise ValueError("this command requires --state and does not accept --root")
         state = private_path(args.state)
         if args.command == "stage":
             if args.dry_run:
                 raise ValueError("stage itself does not launch anything; --dry-run applies to launch commands")
             result = stage(args, state)
         else:
-            manifest = json.loads((state / "probe.json").read_text())
-            if manifest["state"] != str(state) or manifest["schema_version"] != 1:
-                raise ValueError("state manifest does not match this directory or supported schema")
-            if any(role not in MAIN or record.get("role") != role
-                   for role, record in manifest["processes"].items()):
-                raise ValueError("process role does not match its ownership slot")
+            manifest = load_manifest(state)
             if args.command.startswith("launch-"):
                 result = launch(args, state, manifest)
             elif args.command == "stop":
@@ -529,7 +620,7 @@ def main():
                 result = {role: {**record, "running": owned_process(record, state)}
                           for role, record in manifest["processes"].items()}
         print(json.dumps(result, indent=2))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as failure:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, zipfile.BadZipFile) as failure:
         parser.exit(1, f"probe: {failure}\n")
 
 

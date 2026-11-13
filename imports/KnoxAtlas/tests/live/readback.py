@@ -128,9 +128,7 @@ def capture_state(state, label):
     state = PROBE.private_path(state)
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", label):
         raise ValueError("readback label must be a bounded filename component")
-    manifest = json.loads((state / "probe.json").read_text())
-    if manifest["state"] != str(state):
-        raise ValueError("state manifest belongs to another directory")
+    manifest = PROBE.load_manifest(state)
     PROBE.validate_artifacts(manifest)
     cache = PROBE.cache_path(manifest, "client", state)
     live_before = PROBE.active_cache(cache)

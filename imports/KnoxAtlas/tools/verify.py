@@ -155,6 +155,7 @@ def main():
             print(f"FAIL package-contract: {failure}", flush=True)
     if all(check["status"] == "pass" for check in report["checks"]):
         checks = [("launcher-safety", [sys.executable, str(ROOT / "tests/check.py")], 120),
+                  ("external-root-ownership", [sys.executable, str(ROOT / "tests/external_roots.py")], 120),
                   ("finite-scenario-controls", [sys.executable, str(ROOT / "tests/live/check_scenarios.py")], 180),
                   ("completion-register", [sys.executable, str(ROOT / "tools/completion.py"),
                     "--output", str(evidence / "completion.json")], 30),

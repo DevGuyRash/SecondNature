@@ -213,7 +213,7 @@ def check_leases(work, probe):
     state.mkdir()
     cache = state / "client"
     cache.mkdir()
-    manifest = {"caches": {"client": str(cache)}, "processes": {}}
+    manifest = {"schema_version": 1, "state": str(state), "caches": {"client": str(cache)}, "processes": {}}
     probe.write_json(state / "probe.json", manifest)
     with mock.patch.object(probe, "active_cache", return_value=False), mock.patch.object(probe, "owned_process", return_value=True):
         with probe.launch_lease(state, "client"):
@@ -226,7 +226,7 @@ def check_leases(work, probe):
         flock = probe.fcntl.flock
         def claim_after_acquire(descriptor, operation):
             flock(descriptor, operation)
-            probe.write_json(state / "probe.json", dict(manifest, processes={"client": {"independentOwner": "other invocation"}}))
+            probe.write_json(state / "probe.json", dict(manifest, processes={"client": {"role": "client", "independentOwner": "other invocation"}}))
         with mock.patch.object(probe.fcntl, "flock", side_effect=claim_after_acquire):
             def stale():
                 with probe.launch_lease(state, "client"):

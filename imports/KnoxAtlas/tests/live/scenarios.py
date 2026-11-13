@@ -462,10 +462,9 @@ def validate_observer(manifest, state):
         raise Blocked("installed developer observer differs from the reviewed source; stage a fresh cache")
 
 
-def preflight(scenario, context, state, inputs, expected):
+def preflight(scenario, context, state, inputs, expected, manifest):
     if context != "sp":
         raise Blocked("MP requires independently observed native subject role, peer identity, server readiness, and ordinary metadata activation; the current observer does not supply them")
-    manifest = driver.load(state)
     PROBE.validate_artifacts(manifest)
     if manifest.get("mod_id") != "KnoxAtlas" or not manifest.get("archive") or not manifest.get("observer"):
         raise Blocked("stage the frozen KnoxAtlas archive with the explicit --observer diagnostic lane")
@@ -502,7 +501,11 @@ def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence
         raise ValueError("scenario must be T01, T14, or T18 with context sp or mp")
     if not 0 < seconds <= 86000 or not 0 < cleanup_seconds <= 300 or seconds + cleanup_seconds > 86400:
         raise ValueError("scenario and cleanup budgets must be positive and total at most 86400 seconds")
-    state, evidence = PROBE.private_path(subject_state), PROBE.private_path(evidence)
+    state = PROBE.private_path(subject_state)
+    manifest = driver.load(state)
+    evidence = PROBE.private_path(evidence)
+    if PROBE.verification_root(evidence) != manifest.get("verification_root"):
+        raise ValueError("scenario state and evidence must share one verification root")
     if evidence.exists() and any(evidence.iterdir()):
         raise ValueError("scenario evidence must be fresh and empty")
     evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -524,7 +527,7 @@ def run_scenario(scenario, context, subject_state, *, expected, inputs, evidence
     try:
         for signum in previous:
             signal.signal(signum, cancel)
-        manifest, actions, quits, rules, consumed = preflight(scenario, context, state, Path(inputs), Path(expected))
+        manifest, actions, quits, rules, consumed = preflight(scenario, context, state, Path(inputs), Path(expected), manifest)
         if menu_plan is not None:
             data, run.menu_gates = menu_readiness.plan(menu_plan, {name: consumed[name + ".jsonl"]
                 for name in actions if name in {"enter", "reopen-enter"}})

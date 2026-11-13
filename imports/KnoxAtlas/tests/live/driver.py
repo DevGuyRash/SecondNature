@@ -41,10 +41,7 @@ def digest(path):
 
 
 def load(state):
-    manifest = json.loads((state / "probe.json").read_text())
-    if manifest["state"] != str(state) or manifest["schema_version"] != 1:
-        raise ValueError("state identity does not match this directory")
-    return manifest
+    return PROBE.load_manifest(state)
 
 
 def stage(args, state):
@@ -845,6 +842,8 @@ def main():
         if not 0.18 <= args.duration <= 2 or not 640 <= args.width <= 3840 or not 480 <= args.height <= 2160:
             raise ValueError("invalid bounded hold duration or display dimensions")
         state = PROBE.private_path(args.state)
+        if args.command != "stage":
+            load(state)
         if args.command == "stage":
             result = stage(args, state)
         elif args.command == "launch":

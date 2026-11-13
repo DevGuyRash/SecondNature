@@ -88,7 +88,8 @@ def main():
     portable = 'package.path="Contents/mods/KnoxAtlas/42/media/lua/client/?.lua;"..package.path\n' + source
     subprocess.run(["lua5.1", "-"], input=portable, text=True, cwd=ROOT, check=True, timeout=60)
     if args.game:
-        with tempfile.TemporaryDirectory(prefix="exploration-oracle-", dir=ROOT / ".local") as scratch:
+        args.evidence.resolve().parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="exploration-oracle-", dir=args.evidence.resolve().parent) as scratch:
             check = Path(scratch) / "exploration-exact-oracle.lua"
             check.write_text(source)
             subprocess.run(["python3", str(ROOT / "tests/native/run.py"), "--game", str(args.game.resolve()),

@@ -3,11 +3,14 @@
 
 import argparse
 import ctypes
+import concurrent.futures
+import importlib.util
 import json
 import os
 from pathlib import Path
 import select
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -125,6 +128,62 @@ def owner_signal_case(state, binaries, signum):
             finish(outside)
 
 
+def neutral_reply_case(state, binaries, old_controller):
+    pad = controller.Pad(state, binaries)
+    receiver = spawn(pad)
+    try:
+        pad.expected = controller.process_identity(receiver.pid)
+        pad.handle_one()
+        assert lines(receiver, 1) == [{"ready": True}]
+        original_check = pad.check
+
+        def slow_check():
+            time.sleep(1.5)
+            original_check()
+
+        def exercise(client, expect_timeout):
+            for code in controller.BUTTONS.values():
+                pad.emit(1, code, 1)
+            for code, _, _ in controller.AXES.values():
+                pad.emit(3, code, 1)
+            lines(receiver, 36)
+            pad.check = slow_check
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    serving = pool.submit(pad.handle_one)
+                    try:
+                        reply = client(pad.state, {"op": "neutral"})
+                    except socket.timeout:
+                        if not expect_timeout:
+                            raise
+                        reply = None
+                    else:
+                        assert not expect_timeout and reply["completed"] == "neutral"
+                    serving.result(timeout=60)
+            finally:
+                pad.check = original_check
+            events = lines(receiver, 36)
+            expected = ([(1, code, 0) for code in (304, 305, 307, 308, 310, 311, 314, 315, 317, 318)] +
+                        [(3, code, 0) for code in (0, 1, 2, 3, 4, 5, 16, 17)])
+            assert all(event == {"type": 0, "code": 0, "value": 0} for event in events[1::2])
+            assert sorted((event["type"], event["code"], event["value"]) for event in events[::2]) == sorted(expected)
+            assert '"type"' not in (pad.state / "monitor.jsonl").read_text()
+            return {"reply": reply, "reset_events": 18, "outside_events": 0}
+
+        result = {}
+        if old_controller:
+            spec = importlib.util.spec_from_file_location("old_controller", old_controller)
+            old = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = old
+            spec.loader.exec_module(old)
+            result["old"] = exercise(old.request, True)
+        result["current"] = exercise(controller.request, False)
+        return result
+    finally:
+        pad.close()
+        finish(receiver)
+
+
 def run(args):
     state = args.state.resolve()
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -230,6 +289,7 @@ def run(args):
             report["cases"].append(owner_signal_case(state / signal.Signals(signum).name.lower(), binaries, signum))
     finally:
         ctypes.CDLL(None).prctl(36, 0, 0, 0, 0)
+    report["cases"].append({"slow_neutral_reply": neutral_reply_case(state / "slow-neutral", binaries, args.old_controller)})
     controller.write_json(state / "result.json", report)
     print(json.dumps(report, indent=2))
 
@@ -239,6 +299,7 @@ if __name__ == "__main__":
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--binaries", type=Path)
     parser.add_argument("--worker", action="store_true")
+    parser.add_argument("--old-controller", type=Path)
     arguments = parser.parse_args()
     try:
         controller.private_guest()

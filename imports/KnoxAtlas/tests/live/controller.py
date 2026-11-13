@@ -385,7 +385,7 @@ def request(state, command):
     if process_identity(owner["pid"]) != owner:
         raise ValueError("controller owner identity changed")
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
-        connection.settimeout(25)
+        connection.settimeout(120 if command["op"] == "neutral" else 25)
         connection.connect(manifest["environment"]["ATLAS_PAD_SOCKET"])
         command["nonce"] = manifest["environment"]["ATLAS_PAD_NONCE"]
         connection.send(json.dumps(command).encode())

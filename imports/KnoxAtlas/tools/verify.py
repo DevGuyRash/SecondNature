@@ -161,6 +161,7 @@ def main():
                     "--output", str(evidence / "completion.json")], 30),
                   ("completion-guard", [sys.executable, str(ROOT / "tests/completion.py")], 120)]
         checks.append(("native-global-guard", [sys.executable, str(ROOT / "tests/native_compatibility.py")], 30))
+        checks.append(("controller-overlay-guards", [sys.executable, "-B", str(ROOT / "tests/live/check_vm_overlay.py")], 30))
         checks.append(("community-source-adapter", [sys.executable, str(ROOT / "tests/domain/community_sources.py")], 120))
         settings_command = [sys.executable, str(ROOT / "tests/acceptance/settings.py"),
                             "--evidence", str(evidence / "settings-facets")]

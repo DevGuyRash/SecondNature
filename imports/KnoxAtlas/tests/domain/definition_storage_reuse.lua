@@ -1,5 +1,7 @@
 local root = (arg and arg[0] and arg[0]:match("^(.*)/tests/domain/[^/]+$")) or "."
-package.path = root .. "/Contents/mods/KnoxAtlas/42/media/lua/client/?.lua;" .. package.path
+if package and package.path then
+    package.path = root .. "/Contents/mods/KnoxAtlas/42/media/lua/client/?.lua;" .. package.path
+end
 
 local Catalog = require "KnoxAtlas/Catalog"
 local Json = require "KnoxAtlas/Json"
@@ -77,7 +79,7 @@ local changes = {
         check = function(value) assert(value.properties.labels[1] == nil and value.properties.labels["1"] == "text") end},
     {apply = function(raw) raw.properties.empty = Json.object() end,
         check = function(value) assert(not Json.isArray(value.properties.empty) and not Tables.any(value.properties.empty)) end},
-    {apply = function(raw) raw.properties.zero = -1 / math.huge end,
+    {apply = function(raw) raw.properties.zero = -0.0 end,
         check = function(value) assert(1 / value.properties.zero == -math.huge) end}
 }
 for _, change in ipairs(changes) do

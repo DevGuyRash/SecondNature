@@ -679,6 +679,81 @@ test("Trip restart resumes persisted progress while a new trip resets only execu
     equal(findPlan(view,plan.id).stops[1].targetId,"place:depot"); equal(#view.plan.stops,2)
 end)
 
+test("Finished trips restore terminal status and exact arrival and objective progress",function()
+    local state=withRoads(world()); local plan=createPlan(state)
+    action(state.app,{type="startTrip",mode="new"}); settle(state.app)
+    for x=1,80 do state.bridge.position=point(x); state.app:tick() end
+    for _=1,20 do state.app:tick() end
+    local execution=state.app:view().execution
+    equal(execution.status,"finished","Navigation finishes after both arrivals"); equal(execution.currentStopId,nil)
+    for _,stop in ipairs(plan.stops) do
+        equal(execution.reached[stop.id].kind,"arrival"); equal(execution.reached[stop.id].objectiveComplete,false)
+    end
+    for id in pairs(execution.objectives) do error("Arrival must not confirm objective "..id) end
+    action(state.app,{type="completeObjective",stopId=plan.stops[1].id}); flush(state)
+    local saved=assert(state.storage:load("execution"))
+    equal(saved.execution.status,"finished"); equal(saved.execution.objectives[plan.stops[1].id].confirmed,true)
+    equal(saved.execution.objectives[plan.stops[2].id],nil)
+    for _,status in ipairs({"finished","complete"}) do
+        if status=="complete" then
+            saved.execution.status=status
+            local job=assert(state.storage:saveJob("execution",saved)); local done
+            for _=1,10000 do
+                local result=job.step(128)
+                if result.done then assert(not result.error,result.error); done=true; break end
+            end
+            assert(done,"The supported terminal status must reach public storage")
+        end
+        local restored=world({io=state.io}); local view=restored.app:view()
+        equal(view.execution.status,"finished","A cold route preview retains the saved terminal state")
+        withRoads(restored); view=restored.app:view()
+        equal(view.execution.status,"finished"); equal(view.guidance.status,"finished"); equal(view.guidance.warning,"Trip finished.")
+        local expected=copy(saved.execution); expected.status="finished"
+        equal(assert(Json.encode(view.execution)),assert(Json.encode(expected)),"Restoration retains progress and normalizes the supported terminal alias")
+        equal(restored.app.pendingTrip,nil)
+    end
+end)
+
+test("Active trips restore paused with exact progress until explicit Resume",function()
+    local state=withRoads(world()); local plan=createPlan(state)
+    action(state.app,{type="startTrip",mode="new"}); settle(state.app)
+    action(state.app,{type="skipStop",stopId=plan.stops[1].id})
+    action(state.app,{type="completeObjective",stopId=plan.stops[1].id}); settle(state.app); flush(state)
+    local saved=assert(state.storage:load("execution")).execution
+    equal(saved.status,"active"); equal(saved.currentStopId,plan.stops[2].id)
+    local bridge=bridgeFixture(); bridge.position=point(60)
+    local restored=withRoads(world({io=state.io,bridge=bridge})); local view=restored.app:view()
+    equal(view.execution.status,"paused"); equal(view.guidance.status,"paused")
+    equal(view.guidance.warning,"Guidance paused. Resume after reviewing the route.")
+    saved.status="paused"
+    equal(assert(Json.encode(view.execution)),assert(Json.encode(saved)),"Restoration changes only the active status")
+    equal(restored.app.pendingTrip,nil)
+    action(restored.app,{type="resumeTrip"}); settle(restored.app)
+    equal(restored.app.execution.status,"active"); equal(restored.app.execution.id,saved.id)
+    equal(restored.app.execution.currentStopId,plan.stops[2].id)
+    equal(restored.app.calculation.resolvedOrigin.x,60); equal(restored.app.calculation.distanceTiles,20)
+    equal(assert(Json.encode(restored.app.execution.skipped)),assert(Json.encode(saved.skipped)))
+    equal(assert(Json.encode(restored.app.execution.objectives)),assert(Json.encode(saved.objectives)))
+end)
+
+test("Restored paused missing and unknown statuses retain the safe paused fallback",function()
+    local state=withRoads(world()); createPlan(state)
+    action(state.app,{type="startTrip",mode="new"}); settle(state.app); flush(state)
+    local saved=assert(state.storage:load("execution"))
+    for _,case in ipairs({{status="paused"},{},{status="unknown"}}) do
+        saved.execution.status=case.status
+        local job=assert(state.storage:saveJob("execution",saved)); local done
+        for _=1,10000 do
+            local result=job.step(128)
+            if result.done then assert(not result.error,result.error); done=true; break end
+        end
+        assert(done,"The existing status input must reach public storage")
+        local restored=withRoads(world({io=state.io})); local view=restored.app:view()
+        equal(view.execution.status,"paused"); equal(view.execution.id,saved.execution.id)
+        equal(view.guidance.status,"paused"); equal(restored.app.pendingTrip,nil)
+    end
+end)
+
 test("Start from a selected stop is explicit and does not rewrite the saved plan", function()
     local state=withRoads(world())
     local plan=createPlan(state)

@@ -414,7 +414,9 @@ function App.new(bridge,storage,savedSettings)
         else self.planDirty=not matchesNamedPlan(self.plan,self.library) end
     end
     local execution=load("execution"); self.execution=execution and execution.execution
-    if self.execution then self.execution.status="paused" end
+    if self.execution then
+        self.execution.status=(self.execution.status=="finished" or self.execution.status=="complete") and "finished" or "paused"
+    end
     local memory=load("memory")
     local memoryFailure
     if memory and (type(memory)~="table" or type(memory.state)~="table" or memory.schema~=1 and memory.schema~=2 or memory.schema==2 and memory.kind~="knoxatlas_memory") then
@@ -1804,7 +1806,7 @@ function App:calculate(scope,preview,candidate,request,optimize,details)
             end
             self.calculation=calculation
             self.status=calculation.feasible and "Route ready" or "Route needs review"
-            if not calculation.feasible and self.execution then self.execution.status="paused"; self.dirtyKinds.execution=true end
+            if not calculation.feasible and self.execution and self.execution.status=="active" then self.execution.status="paused"; self.dirtyKinds.execution=true end
             if self.pendingTrip and self.execution and self.pendingTrip==self.execution.id then
                 if calculation.feasible then self.execution.status=self.execution.currentStopId and "active" or "finished" end
                 if not request.departure then self.pendingTrip=nil end

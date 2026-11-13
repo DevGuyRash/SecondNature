@@ -1783,6 +1783,12 @@ test("compact guidance retains native viewport anchoring and footer geometry at 
             local scroll=math.max(body.height-body:getScrollHeight(),-20);body:setYScroll(scroll);UI.update(app)
             assert(panel.atlasGuidanceBody==body and body:getYScroll()==scroll,"compact no-op refresh must retain the same text and scroll state")
         end
+        for _,status in ipairs({"finished","complete"}) do
+            view.execution.status=status; view.guidance={status=status,warning="Trip finished."}; UI.update(app)
+            assert(panel.visible==false,"a terminal execution must not reopen compact guidance")
+        end
+        view.execution.status="paused"; UI.update(app)
+        assert(panel.visible,"a paused execution must still expose compact guidance")
         detach();local remaining=0;for _ in pairs(managed) do remaining=remaining+1 end
         assert(remaining==0,"the compact guidance check must release its root panel")
     end
@@ -2171,7 +2177,7 @@ test("library resume belongs only to the eligible current execution",function()
     local eligible=work:resumeEligibility(plan); assert(eligible)
     work:libraryActions(plan); activate(work,"More"); activate(work,"Resume this trip")
     assert(app.action.type=="startTrip" and app.action.mode=="resume")
-    for _,change in ipairs({{planRevision=3},{scopeId="another-world"},{planId="other"},{status="finished"}}) do
+    for _,change in ipairs({{planRevision=3},{scopeId="another-world"},{planId="other"},{status="finished"},{status="complete"}}) do
         local execution={planId="saved",planRevision=4,scopeId="world",status="paused"}; for key,value in pairs(change) do execution[key]=value end
         view.execution=execution; app.action=nil
         local canResume,reason=work:resumeEligibility(plan); assert(not canResume and #reason>20)

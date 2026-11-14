@@ -1346,6 +1346,23 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
                 end
             end
             local lists,cost={},0
+            local tracker,distinct
+            if bestCost then
+                tracker,distinct=RecordIds.builder(catalog.idSource,spend,true),0
+                for _,values in ipairs(index.fallbackLayers or {index.fallbackIds or {}}) do
+                    for _,id in ipairs(values) do
+                        local ordinal=Catalog.indexOf(catalog,id)
+                        if ordinal then
+                            if tracker.add(ordinal) then distinct=distinct+1 end
+                        elseif id and virtualEntities[id] then
+                            if tracker.add(nil,id) then distinct=distinct+1 end
+                        end
+                        spend()
+                    end
+                    spend()
+                end
+                if distinct>=bestCost then return end
+            end
             for _,fragment in ipairs(fragments) do
                 local ids={}
                 local blockIds
@@ -1381,9 +1398,20 @@ function Query.searchJob(catalog,ast,scope,suppliedLimits)
                         end
                         local ordinal=Data.number(block.ordinals,(lo-1)*4+1)
                         local id=Catalog.idAt(catalog,ordinal+1)
-                        if ids[#ids]~=id then ids[#ids+1]=id end
+                        if ids[#ids]~=id then
+                            ids[#ids+1]=id
+                            if tracker then
+                                local mapped=Catalog.indexOf(catalog,id)
+                                if mapped then
+                                    if tracker.add(mapped) then distinct=distinct+1 end
+                                elseif id and virtualEntities[id] then
+                                    if tracker.add(nil,id) then distinct=distinct+1 end
+                                end
+                            end
+                        end
                         cursor=found+1
                         spend()
+                        if tracker and distinct>=bestCost then return end
                     end
                     spend()
                 end

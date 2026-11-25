@@ -87,12 +87,16 @@ function Log.step(what, fields)
 end
 
 -- Runs fn and returns ok, result. A failing hook is reported with the state the
--- mod was in and is switched off after repeated failures, so one bad assumption
--- cannot break the game UI or flood the log.
-local LIMIT = 8
+-- mod was in. One that keeps failing without ever working in between rests for a
+-- minute and is then tried again, so one bad assumption can neither break the game UI
+-- nor flood the log, and a passing problem does not switch anything off for good.
+local LIMIT, REST_MS, REPORTS = 8, 60000, 12
 function Log.guard(name, fn, ...)
     local fault = Log.faults[name]
-    if fault and fault.off then return false end
+    if fault and fault.off then
+        if clock() < fault.off then return false end
+        fault.off = nil
+    end
     local before = clock()
     local depth = Log.current
     local ok, a, b = pcall(fn, ...)
@@ -101,20 +105,29 @@ function Log.guard(name, fn, ...)
     if not p then p = { n = 0, ms = 0, max = 0 } Log.perf[name] = p end
     p.n, p.ms = p.n + 1, p.ms + spent
     if spent > p.max then p.max = spent end
-    if ok then return true, a, b end
-    fault = fault or { n = 0 }
+    if ok then
+        if fault then fault.n = 0 end
+        return true, a, b
+    end
+    fault = fault or { n = 0, reports = 0 }
     Log.faults[name] = fault
     fault.n = fault.n + 1
-    if fault.n >= LIMIT then fault.off = true end
-    if fault.n <= 3 or fault.off then
+    local resting = fault.n >= LIMIT
+    if resting then fault.off = clock() + REST_MS end
+    if fault.reports < REPORTS and (fault.n <= 3 or resting) then
+        fault.reports = fault.reports + 1
         local snap = Log.snapshot and Log.snapshot() or nil
-        Log.error("fault", { hook = name, message = tostring(a), count = fault.n, disabled = fault.off or false,
+        Log.error("fault", { hook = name, message = tostring(a), count = fault.n, resting = resting,
             intent = Log.current and Log.current.intent, state = snap })
     end
     while Log.current and Log.current ~= depth do
         local open = Log.current
         open:finish(false, "fault: " .. tostring(a))
         if Log.current == open then Log.current = open.parent end
+    end
+    if resting and not fault.told then
+        fault.told = true
+        if Log.onRest then pcall(Log.onRest, name) end
     end
     return false
 end

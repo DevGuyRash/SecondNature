@@ -131,6 +131,8 @@ function Trip.update(x, y)
     local limit = Route.env.driving() and OFF_DRIVE or OFF_WALK
     local isOff = not leg.direct and off > limit and not beginning and not ending
     if leg.direct then isOff = off > 60 end
+    -- A new way is being worked out: nothing to be off yet, or to tick off.
+    if leg.waiting then isOff = false end
     if isOff then
         Trip.offSince = Trip.offSince or now
         if now - Trip.offSince > OFF_MS and now - (Trip.rerouted or -1e9) > REROUTE_MS then
@@ -146,7 +148,7 @@ function Trip.update(x, y)
     else
         Trip.offSince = nil
     end
-    if not isOff then
+    if not isOff and not leg.waiting then
         for i, v in ipairs(leg.vias or {}) do
             local span = leg.viaSpans[i]
             -- Being past it is not enough: it has to have been driven on.
@@ -164,7 +166,7 @@ function Trip.update(x, y)
     if leg.direct or (total - at < 3) then remaining = Util.dist(x, y, stop.x, stop.y) end
     local tail = 0
     for i = 2, #Route.legs do tail = tail + Route.legs[i].length + Route.legs[i].startGap + Route.legs[i].endGap end
-    Trip.view = { stop = stop, remaining = remaining, total = remaining + tail, more = #Route.legs - 1, turn = turn, turnIn = turn and turn.at - at or nil,
+    Trip.view = { stop = stop, waiting = leg.waiting, remaining = remaining, total = remaining + tail, more = #Route.legs - 1, turn = turn, turnIn = turn and turn.at - at or nil,
         street = currentStreet(leg), direct = leg.direct or (not turn and total - at < 3) or false, off = isOff, offBy = off, compass = Util.compass(x, y, stop.x, stop.y),
         final = not turn and not leg.direct, seconds = Route.seconds(remaining), totalSeconds = Route.seconds(remaining + tail), bearing = math.atan2(stop.y - y, stop.x - x) }
     return Trip.view

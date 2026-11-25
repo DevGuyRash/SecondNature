@@ -30,4 +30,25 @@ function Ask.text(intent, title, default, fn)
     return box
 end
 
+-- A yes or no question, for what cannot be undone.
+function Ask.confirm(intent, text, fn)
+    local trace = Log.begin(intent, { asked = text })
+    Log.current = trace.parent
+    local w, h = 380, 120
+    local box = ISModalDialog:new(getCore():getScreenWidth() / 2 - w / 2, getCore():getScreenHeight() / 2 - h / 2, w, h, text, true, nil, function(_, button)
+        if button.internal ~= "YES" then
+            trace:finish(false, "cancelled")
+            return
+        end
+        Log.current = trace
+        local ok = Log.guard("ask:" .. intent, fn)
+        trace:finish(ok, ok and "done" or "failed")
+    end, 0)
+    box:initialise()
+    box:addToUIManager()
+    box:setAlwaysOnTop(true)
+    if JoypadState.players[1] then setJoypadFocus(0, box) end
+    return box
+end
+
 return Ask

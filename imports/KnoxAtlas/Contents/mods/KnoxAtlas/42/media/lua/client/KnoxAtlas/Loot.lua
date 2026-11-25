@@ -5,7 +5,13 @@
 --   Rand.Next(10000) < weight * 100 * lootModifier * lootMultiplier
 -- with junk lists using 1.4 x weight and no modifier. The zombie-density bonus is
 -- left out because it depends on live state, so a figure is "about".
-local Loot = { ready = false, lists = {}, byItem = {}, inList = {}, forced = {} }
+--
+-- The index is kept as text: a list's items as "|Base.Axe=0.0123|...", where it is used
+-- as "place share special needs|...", and the lists an item is in as "3,17,". A table per
+-- entry would take around a hundred megabytes; this takes a few, and reading back what one
+-- question needs is quick.
+--   place = { room, container } or { bag } or { vehicle, part }
+local Loot = { ready = false, lists = {}, order = {}, places = {}, byItem = {}, byRoom = {}, rooms = {}, inList = {}, forced = {} }
 
 local function qualify(name)
     if string.find(name, ".", 1, true) then return name end
@@ -17,7 +23,7 @@ local function rollsOf(def, env)
     return math.max(math.floor((def.rolls or 1) * (env.rollsMultiplier or 1)), 1)
 end
 
-local function addItems(list, def, junk, env)
+local function addItems(into, def, junk, env)
     local items = def.items
     if type(items) ~= "table" then return end
     local rolls = rollsOf(def, env)
@@ -34,19 +40,74 @@ local function addItems(list, def, junk, env)
             if p > 1 then p = 1 end
             local chance = 1 - (1 - p) ^ rolls
             if chance > 0 then
-                local at = list.items[name]
-                list.items[name] = at and (1 - (1 - at) * (1 - chance)) or chance
+                local at = into[name]
+                into[name] = at and (1 - (1 - at) * (1 - chance)) or chance
             end
         end
     end
 end
 
 local function readList(key, def, env)
-    local list = { key = key, items = {}, sources = {} }
-    addItems(list, def, false, env)
-    if type(def.junk) == "table" then addItems(list, def.junk, true, env) end
+    local items, out = {}, {}
+    addItems(items, def, false, env)
+    if type(def.junk) == "table" then addItems(items, def.junk, true, env) end
+    for item, chance in pairs(items) do
+        if not string.find(item, "[|=]") then out[#out + 1] = item .. "=" .. string.format("%.8f", chance) end
+    end
+    local list = { key = key, items = "|" .. table.concat(out, "|") .. "|", uses = {} }
     Loot.lists[key] = list
+    Loot.order[#Loot.order + 1] = list
     return list
+end
+
+-- The chance of an item in a list, per container it is drawn for.
+function Loot.chance(list, item)
+    local _, from = string.find(list.items, "|" .. item .. "=", 1, true)
+    if not from then return nil end
+    return tonumber(string.sub(list.items, from + 1, string.find(list.items, "|", from, true) - 1))
+end
+
+-- Calls fn(item, chance) for the next few items of a list, from a position (start with
+-- 1). Returns where to go on from, or nil at the end: some lists hold thousands.
+function Loot.some(list, at, count, fn)
+    local items = list.items
+    for _ = 1, count do
+        local equals = string.find(items, "=", at, true)
+        if not equals then return nil end
+        local stop = string.find(items, "|", equals, true)
+        fn(string.sub(items, at + 1, equals - 1), tonumber(string.sub(items, equals + 1, stop - 1)))
+        at = stop
+    end
+    return at
+end
+
+-- Where a list is used: { place, share, special, needs }, ...
+function Loot.uses(list)
+    local out = {}
+    for place, share, special, needs in string.gmatch(list.uses, "(%d+) (%S+) (%d) ([^|]*)|") do
+        out[#out + 1] = { place = Loot.places[tonumber(place)], share = tonumber(share), special = special == "1" or nil, needs = needs ~= "" and Loot.split(needs) or nil }
+    end
+    return out
+end
+
+local function newPlace(place)
+    Loot.places[#Loot.places + 1] = place
+    place.id = #Loot.places
+    return place
+end
+
+-- While building, list.uses is a table of pieces; it becomes one string at the end.
+local function addUse(list, place, share, special, needs)
+    list.uses[#list.uses + 1] = string.format("%d %.8f %d %s|", place.id, share, special and 1 or 0, needs or "")
+    if place.room then
+        local lists = Loot.byRoom[place.room]
+        if not lists then
+            lists = {}
+            Loot.byRoom[place.room] = lists
+            Loot.rooms[#Loot.rooms + 1] = place.room
+        end
+        if lists[#lists] ~= list then lists[#lists + 1] = list end
+    end
 end
 
 function Loot.split(text)
@@ -58,7 +119,7 @@ end
 -- Which procedural list a container gets. Forced entries replace the draw, but
 -- only where their tile, item, zone or room is present.
 local function addProcedural(room, container, def)
-    local total = 0
+    local total, place = 0, newPlace({ room = room, container = container })
     for _, p in pairs(def.procList or {}) do
         if type(p) == "table" and not (p.forceForItems or p.forceForZones or p.forceForTiles or p.forceForRooms) then
             local w = tonumber(p.weightChance) or 0
@@ -77,16 +138,15 @@ local function addProcedural(room, container, def)
             local forced = p.forceForItems or p.forceForZones or p.forceForTiles or p.forceForRooms
             local w = tonumber(p.weightChance) or 0
             if w <= 0 then w = 1 end
-            list.sources[#list.sources + 1] = { room = room, container = container, share = forced and 1 or w / math.max(total, 1),
-                -- forceForRooms can be checked per building; the rest depend on the exact fixture.
-                needs = p.forceForRooms and Loot.split(p.forceForRooms) or nil, special = (p.forceForItems or p.forceForZones or p.forceForTiles) and true or nil }
+            -- forceForRooms can be checked per building; the rest depend on the exact fixture.
+            addUse(list, place, forced and 1 or w / math.max(total, 1), p.forceForItems or p.forceForZones or p.forceForTiles, p.forceForRooms)
         end
     end
 end
 
 -- env = { suburbs, procedural, vehicles, modifier(fullType), multiplier, rollsMultiplier }
 function Loot.builder(env)
-    Loot.ready, Loot.lists, Loot.byItem, Loot.inList, Loot.forced = false, {}, {}, {}, {}
+    Loot.ready, Loot.lists, Loot.order, Loot.places, Loot.byItem, Loot.byRoom, Loot.rooms, Loot.inList, Loot.forced = false, {}, {}, {}, {}, {}, {}, {}, {}
     local tasks = {}
     for key, def in pairs(env.procedural or {}) do
         if type(def) == "table" then tasks[#tasks + 1] = function() readList(key, def, env) end end
@@ -96,7 +156,7 @@ function Loot.builder(env)
             addProcedural(room, container, def)
         elseif def.items then
             local list = readList(room .. "/" .. container, def, env)
-            list.sources[1] = { room = room, container = container, share = 1 }
+            addUse(list, newPlace({ room = room, container = container }), 1)
         end
     end
     for room, def in pairs(env.suburbs or {}) do
@@ -104,7 +164,7 @@ function Loot.builder(env)
             if def.rolls then
                 tasks[#tasks + 1] = function()
                     local list = readList("bag/" .. room, def, env)
-                    list.sources[1] = { bag = room, share = 1 }
+                    addUse(list, newPlace({ bag = room }), 1)
                 end
             else
                 for container, inner in pairs(def) do
@@ -121,7 +181,7 @@ function Loot.builder(env)
                     tasks[#tasks + 1] = function()
                         if inner.items then
                             local list = readList("vehicle/" .. name .. "/" .. part, inner, env)
-                            list.sources[1] = { vehicle = name, part = part, share = 1 }
+                            addUse(list, newPlace({ vehicle = name, part = part }), 1)
                         end
                     end
                 end
@@ -129,30 +189,24 @@ function Loot.builder(env)
         end
     end
     -- Procedural lists were queued first, so every procList reference resolves.
-    local i, keys, k = 1, nil, 1
+    local i, k, at = 1, 1, 1
     return function()
         if tasks[i] then
             tasks[i]()
             i = i + 1
             return false
         end
-        if not keys then
-            keys = {}
-            for key in pairs(Loot.lists) do keys[#keys + 1] = key end
-        end
-        local list = Loot.lists[keys[k]]
+        local list = Loot.order[k]
         if not list then
             Loot.ready = true
             return true
         end
-        if #list.sources > 0 then
-            for item, chance in pairs(list.items) do
-                local rows = Loot.byItem[item]
-                if not rows then rows = {} Loot.byItem[item] = rows end
-                rows[#rows + 1] = { list = list, chance = chance }
-            end
-        end
-        k = k + 1
+        if at == 1 then list.uses = table.concat(list.uses) end
+        if list.uses ~= "" then
+            local id = tostring(k) .. ","
+            at = Loot.some(list, at, 100, function(item) Loot.byItem[item] = (Loot.byItem[item] or "") .. id end)
+        else at = nil end
+        if not at then k, at = k + 1, 1 end
         return false
     end
 end
@@ -162,61 +216,108 @@ end
 --                           special = chance in particular fixtures only, needs = { { rooms, chance, container } } } }
 --   anywhere = { [containerType] = chance }   containers in rooms with no table of their own
 --   zombies, bags, vehicles = { [name] = chance }
-function Loot.sources(types)
+function Loot.sourcesJob(types)
     local out = { rooms = {}, anywhere = {}, zombies = {}, bags = {}, vehicles = {} }
     local function add(t, key, chance)
         t[key] = 1 - (1 - (t[key] or 0)) * (1 - chance)
     end
-    for _, item in ipairs(types) do
-        for _, row in ipairs(Loot.byItem[item] or {}) do
-            for _, s in ipairs(row.list.sources) do
-                local chance = row.chance * s.share
-                if s.bag then add(out.bags, s.bag, chance)
-                elseif s.vehicle then add(out.vehicles, s.vehicle, chance)
-                elseif s.room == "all" then
-                    if s.container == "inventorymale" or s.container == "inventoryfemale" then add(out.zombies, "any", chance)
-                    elseif string.sub(s.container, 1, 7) == "Outfit_" then add(out.zombies, string.sub(s.container, 8), chance)
-                    else add(out.anywhere, s.container, chance) end
-                else
-                    local room = out.rooms[s.room]
-                    if not room then room = { chance = 0, containers = {}, special = 0, fixtures = {}, needs = {} } out.rooms[s.room] = room end
-                    if s.special then
-                        add(room.fixtures, s.container, chance)
-                        if room.fixtures[s.container] > room.special then room.special = room.fixtures[s.container] end
-                    elseif s.needs then room.needs[#room.needs + 1] = { rooms = s.needs, chance = chance, container = s.container }
-                    else add(room.containers, s.container, chance) end
-                end
+    local function take(list, item)
+        local base = Loot.chance(list, item)
+        for _, use in ipairs(Loot.uses(list)) do
+            local place, chance = use.place, base * use.share
+            if place.bag then add(out.bags, place.bag, chance)
+            elseif place.vehicle then add(out.vehicles, place.vehicle, chance)
+            elseif place.room == "all" then
+                if place.container == "inventorymale" or place.container == "inventoryfemale" then add(out.zombies, "any", chance)
+                elseif string.sub(place.container, 1, 7) == "Outfit_" then add(out.zombies, string.sub(place.container, 8), chance)
+                else add(out.anywhere, place.container, chance) end
+            else
+                local room = out.rooms[place.room]
+                if not room then room = { chance = 0, containers = {}, special = 0, fixtures = {}, needs = {} } out.rooms[place.room] = room end
+                if use.special then
+                    add(room.fixtures, place.container, chance)
+                    if room.fixtures[place.container] > room.special then room.special = room.fixtures[place.container] end
+                elseif use.needs then room.needs[#room.needs + 1] = { rooms = use.needs, chance = chance, container = place.container }
+                else add(room.containers, place.container, chance) end
             end
         end
     end
-    for _, room in pairs(out.rooms) do
-        for _, chance in pairs(room.containers) do if chance > room.chance then room.chance = chance end end
-    end
+    local t, at = 1, 1
+    return function()
+        local item = types[t]
+        if not item then
+            for _, room in pairs(out.rooms) do
+                for _, chance in pairs(room.containers) do if chance > room.chance then room.chance = chance end end
+            end
+            return true
+        end
+        local packed = Loot.byItem[item]
+        local stop = packed and string.find(packed, ",", at, true)
+        if not stop then
+            t, at = t + 1, 1
+            return false
+        end
+        take(Loot.order[tonumber(string.sub(packed, at, stop - 1))], item)
+        at = stop + 1
+        return false
+    end, out
+end
+
+function Loot.sources(types)
+    local step, out = Loot.sourcesJob(types)
+    while not step() do end
     return out
 end
 
--- The most likely items in a room type, for "what could be here".
-function Loot.inRoom(room, limit)
-    if Loot.inList[room] then return Loot.inList[room] end
-    local best = {}
-    for _, list in pairs(Loot.lists) do
-        for _, s in ipairs(list.sources) do
-            if s.room == room and not s.needs then
-                for item, chance in pairs(list.items) do
-                    local v = chance * s.share
-                    if not best[item] or v > best[item] then best[item] = v end
-                end
-            end
-        end
+-- The most likely items in a room type, for "what could be here". `special` marks
+-- those found only in particular fixtures of the kind.
+function Loot.inRoomJob(room, limit)
+    if Loot.inList[room] then
+        local rows = Loot.inList[room]
+        return function() return true end, rows
     end
-    local rows = {}
-    for item, chance in pairs(best) do rows[#rows + 1] = { item = item, chance = chance } end
-    table.sort(rows, function(a, b)
-        if a.chance ~= b.chance then return a.chance > b.chance end
-        return a.item < b.item
-    end)
-    for i = #rows, (limit or 40) + 1, -1 do rows[i] = nil end
-    Loot.inList[room] = rows
+    local lists, best, fixture = Loot.byRoom[room] or {}, {}, {}
+    local rows, i, at, share, special = {}, 1, nil, 0, 0
+    return function()
+        local list = lists[i]
+        if list then
+            if not at then
+                share, special, at = 0, 0, 1
+                for _, use in ipairs(Loot.uses(list)) do
+                    if use.place.room == room and not use.needs then
+                        if use.special then special = math.max(special, use.share) else share = math.max(share, use.share) end
+                    end
+                end
+            elseif share > 0 or special > 0 then
+                at = Loot.some(list, at, 60, function(item, chance)
+                    if share > 0 and chance * share > (best[item] or 0) then best[item] = chance * share end
+                    if special > 0 and chance * special > (fixture[item] or 0) then fixture[item] = chance * special end
+                end)
+            else at = nil end
+            if not at then i = i + 1 end
+            return false
+        end
+        -- Only the best few are shown, so they are kept in order as they are found.
+        local function offer(item, chance, special)
+            local n = #rows
+            if n >= limit and chance <= rows[n].chance then return end
+            local at = n < limit and n + 1 or n
+            while at > 1 and (rows[at - 1].chance < chance or (rows[at - 1].chance == chance and rows[at - 1].item > item)) do
+                rows[at] = rows[at - 1]
+                at = at - 1
+            end
+            rows[at] = { item = item, chance = chance, special = special }
+        end
+        for item, chance in pairs(best) do offer(item, chance, nil) end
+        for item, chance in pairs(fixture) do if not best[item] then offer(item, chance, true) end end
+        Loot.inList[room] = rows
+        return true
+    end, rows
+end
+
+function Loot.inRoom(room, limit)
+    local step, rows = Loot.inRoomJob(room, limit or 40)
+    while not step() do end
     return rows
 end
 

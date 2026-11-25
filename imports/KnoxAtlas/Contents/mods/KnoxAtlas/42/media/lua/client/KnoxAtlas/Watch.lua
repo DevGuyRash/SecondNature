@@ -12,6 +12,8 @@ local Work = require "KnoxAtlas/Work"
 local Vehicles = require "KnoxAtlas/Vehicles"
 local Watch = { visit = nil }
 
+function Watch.reset() Watch.visit, Watch.inside, Watch.recheck = nil, nil, nil end
+
 -- In multiplayer contents arrive a moment after the container is first shown.
 local SETTLE_SP, SETTLE_MP = 150, 1200
 
@@ -82,35 +84,69 @@ local function describe(container, key, sq, parent)
         at = getGameTime():getWorldAgeHours(), looted = looted(container), playerMade = instanceof(parent, "IsoThumpable") or instanceof(parent, "IsoCompost") or nil }
 end
 
--- Counts the containers in a building so "4 of 9" means something. Room by room in
--- the background: a mall has thousands of squares.
+-- Counts the containers in a building so "4 of 9" means something, and notices which
+-- remembered ones are no longer there. A room at a time in the background: a mall has
+-- thousands of squares.
 function Watch.survey(square, done)
     local building = square and square:getBuilding()
     local def = building and building:getDef()
     local b = World.fromDef(def)
     if not b or Work.busy("survey") then return b end
-    local rooms, r, known = def:getRooms(), 0, 0
+    local rooms, r, known, present, looked = def:getRooms(), 0, 0, {}, {}
+    -- Only a count of every room, with all of it loaded from start to end, is the whole.
+    local whole = def:isFullyStreamedIn() == true
+    local squares, q = nil, 0
     Work.add("survey", function()
+        if squares then
+            for _ = 1, 25 do
+                if q >= squares:size() then squares = nil return false end
+                local sq = squares:get(q)
+                q = q + 1
+                local objects, types = sq:getObjects(), {}
+                local where = tostring(sq:getX()) .. "," .. tostring(sq:getY()) .. "," .. tostring(sq:getZ()) .. ":"
+                looked[where] = true
+                for o = 0, objects:size() - 1 do
+                    local object = objects:get(o)
+                    if not instanceof(object, "IsoWorldInventoryObject") then
+                        for c = 0, object:getContainerCount() - 1 do
+                            -- The same key Watch.key gives.
+                            local ctype = object:getContainerByIndex(c):getType()
+                            local nth = types[ctype] or 0
+                            types[ctype] = nth + 1
+                            present[where .. ctype .. ":" .. tostring(nth)] = true
+                            known = known + 1
+                        end
+                    end
+                end
+            end
+            return false
+        end
         if r >= rooms:size() then return true end
         local room = rooms:get(r):getIsoRoom()
         r = r + 1
-        if not room then return false end
         -- IsoRoom.containers stays empty for loaded rooms, so look at the squares.
-        local squares = room:getSquares()
-        for q = 0, squares:size() - 1 do
-            local objects = squares:get(q):getObjects()
-            for o = 0, objects:size() - 1 do
-                local object = objects:get(o)
-                if not instanceof(object, "IsoWorldInventoryObject") then known = known + object:getContainerCount() end
-            end
-        end
+        if room then squares, q = room:getSquares(), 0 end
+        if not room or squares:size() == 0 then whole = false end
         return false
     end, function()
         local state = Memory.building(b.id)
-        -- A half-loaded building may only raise the count, never lower it.
-        local loaded = def:isFullyStreamedIn()
-        if loaded or known > ((state and state.known) or 0) then state = Memory.markBuilding(b.id, "known", known) end
-        Log.debug("building", { what = "counted", title = World.title(b), id = b.id, known = known, seen = state and state.seen or 0, loaded = loaded })
+        -- A half-loaded building may only raise the count, and is never a full count.
+        local loaded = whole and def:isFullyStreamedIn() == true
+        if loaded or known > ((state and state.known) or 0) then
+            state = Memory.markBuilding(b.id, "known", known)
+            Memory.markBuilding(b.id, "whole", loaded or nil)
+        end
+        local gone = 0
+        if loaded then
+            for _, record in ipairs(Memory.inBuilding(b)) do
+                -- Only where its own square was looked at.
+                if not present[record.key] and looked[string.sub(record.key, 1, string.find(record.key, ":", 1, true))] then
+                    gone = gone + 1
+                    Memory.setGone(record)
+                end
+            end
+        end
+        Log.debug("building", { what = "counted", title = World.title(b), id = b.id, known = known, seen = state and state.seen or 0, loaded = loaded, gone = gone })
         if done then done() end
     end)
     return b
@@ -296,7 +332,8 @@ function Watch.rechecks()
     local now, left = getTimestampMs(), {}
     for container, due in pairs(Watch.recheck) do
         if due <= now then
-            if Options.get("remember") then see(container, "transfer", false) end
+            -- A container nobody has looked into yet may not have its contents here.
+            if Options.get("remember") and container:isExplored() then see(container, "transfer", false) end
         else left[container] = due end
     end
     Watch.recheck = not Util.isEmpty(left) and left or nil

@@ -8,7 +8,9 @@ local Route = { plan = nil, legs = {}, undo = {}, pace = { drive = 11, walk = 1.
 
 -- Supplied by the game glue: where the player is, whether they drive, and how
 -- dangerous a place is expected to be (0..1).
-Route.env = { position = function() return 0, 0 end, driving = function() return false end, risk = nil, loaded = function() return true end }
+-- `later(step, done)` runs a job over the next frames; without it everything is worked
+-- out at once.
+Route.env = { position = function() return 0, 0 end, driving = function() return false end, risk = nil, later = nil }
 
 Route.DIRECT = 140 -- on foot, closer than this is a straight line
 
@@ -38,72 +40,179 @@ end
 function Route.summary()
     if not Route.plan then return nil end
     local names = {}
-    for i, s in ipairs(Route.plan.stops) do names[i] = (s.done and "[done] " or "") .. s.name .. " @" .. tostring(math.floor(s.x)) .. "," .. tostring(math.floor(s.y)) end
+    for i, s in ipairs(Route.plan.stops) do names[i] = (s.done and (s.skipped and "[skipped] " or "[done] ") or "") .. s.name .. " @" .. tostring(math.floor(s.x)) .. "," .. tostring(math.floor(s.y)) end
     return { stops = names, active = Route.plan.active or false, objective = Route.plan.objective, avoidHighways = Route.plan.avoidHighways or false,
         roads = #Route.plan.vias, avoid = #Route.plan.avoid, length = Route.length and Util.round(Route.length), legs = #Route.legs, name = Route.plan.name }
 end
 
-local function options()
-    local plan = Route.plan
-    local avoid = {}
-    for _, k in ipairs(plan.avoid) do
-        local edge = Roads.fromKey(k)
-        if edge then avoid[edge.id] = true end
+-- Road choices that no longer match a road on this map. They are kept and shown for
+-- the player to deal with, never dropped or moved to another road.
+function Route.lostRoads()
+    local out = {}
+    if Route.plan and Roads.ready then
+        for _, v in ipairs(Route.plan.vias) do if v.lost then out[#out + 1] = v.key end end
+        for _, k in ipairs(Route.plan.avoid) do if k.lost then out[#out + 1] = k end end
     end
-    return { objective = plan.objective, avoidHighways = plan.avoidHighways, avoid = avoid, risk = Route.env.risk }
+    return out
 end
 
-local function leg(x, y, stop, opts)
-    local straight = Util.dist(x, y, stop.x, stop.y)
-    local function direct(why)
-        return { pts = { x, y, stop.x, stop.y }, roads = {}, edges = {}, length = straight, startGap = 0, endGap = 0, direct = true, why = why, stop = stop }
+local function options()
+    local plan = Route.plan
+    local avoid, list = {}, {}
+    for _, k in ipairs(Roads.ready and plan.avoid or {}) do
+        local edge = Roads.fromKey(k)
+        k.lost = edge == nil or nil
+        if edge then
+            avoid[edge.id] = true
+            list[#list + 1] = edge.id
+        else Log.step("avoided road missing", { road = k }) end
     end
-    local vias, choices = {}, {}
+    table.sort(list)
+    return { objective = plan.objective, avoidHighways = plan.avoidHighways, avoid = avoid, avoiding = #list > 0, risk = Route.env.risk,
+        key = plan.objective .. tostring(plan.avoidHighways) .. table.concat(list, ",") .. tostring(Route.env.driving()) }
+end
+
+-- What a leg depends on. An earlier leg with the same signature is still right.
+local function inputs(x, y, stop, opts)
+    local vias, choices, ids, missing = {}, {}, {}, false
     for _, v in ipairs(Roads.ready and Route.plan.vias or {}) do
         -- A chosen road counts once; going back to it later would be wrong.
         if v.stop == stop.id and not v.passed then
             local edge = Roads.fromKey(v.key)
+            v.lost = edge == nil or nil
             if edge then
                 vias[#vias + 1] = edge
                 choices[#choices + 1] = v
-            else Log.step("chosen road missing", { road = v.key }) end
+                ids[#ids + 1] = edge.id
+            else
+                missing = true
+                Log.step("chosen road missing", { road = v.key })
+            end
         end
     end
-    if not Route.env.driving() and #vias == 0 and straight < Route.DIRECT then return direct("close") end
-    if not Roads.ready then return direct("roads not ready") end
-    local found, why = Roads.route(x, y, stop.x, stop.y, opts, vias)
-    if not found then return direct(why) end
-    -- Walking two sides of a field to use a road nobody needs.
-    if not Route.env.driving() and #vias == 0 and found.length + found.startGap + found.endGap > straight * 2.2 then return direct("shorter on foot") end
-    found.stop, found.vias = stop, choices
-    return found
+    local sig = table.concat({ tostring(x), tostring(y), tostring(stop.x), tostring(stop.y), opts.key, table.concat(ids, ","), tostring(Roads.ready) }, "|")
+    return { x = x, y = y, stop = stop, vias = vias, choices = choices, missing = missing, sig = sig }
 end
 
--- Rebuilds every remaining leg. `x, y` defaults to the player.
+local function direct(input, why)
+    return { pts = { input.x, input.y, input.stop.x, input.stop.y }, roads = {}, edges = {}, length = Util.dist(input.x, input.y, input.stop.x, input.stop.y),
+        startGap = 0, endGap = 0, direct = true, why = why, stop = input.stop, sig = input.sig }
+end
+
+local function legJob(input, opts)
+    local out = {}
+    local straight = Util.dist(input.x, input.y, input.stop.x, input.stop.y)
+    local onFoot = not Route.env.driving() and #input.vias == 0
+    local function only(why)
+        out.leg = direct(input, why)
+        return function() return true end, out
+    end
+    if onFoot and straight < Route.DIRECT then return only("close") end
+    if not Roads.ready then return only("roads not ready") end
+    local step, result = Roads.routeJob(input.x, input.y, input.stop.x, input.stop.y, opts, input.vias)
+    return function()
+        if not step() then return false end
+        local found = result.route
+        if not found then out.leg = direct(input, result.why == "no connected road" and opts.avoiding and "avoided roads" or result.why)
+        -- Walking two sides of a field to use a road nobody needs.
+        elseif onFoot and found.length + found.startGap + found.endGap > straight * 2.2 then out.leg = direct(input, "shorter on foot")
+        else
+            found.stop, found.vias, found.sig = input.stop, input.choices, input.sig
+            out.leg = found
+        end
+        return true
+    end, out
+end
+
+local function measure()
+    Route.length = 0
+    for _, l in ipairs(Route.legs) do Route.length = Route.length + l.length + l.startGap + l.endGap end
+end
+
+-- Rebuilds the remaining legs, starting from the player. Legs that nothing has changed
+-- for are kept; the others keep showing what they had until the new one is ready.
 function Route.calculate(reason)
-    Route.legs, Route.length = {}, 0
+    local before = Route.legs
+    Route.legs, Route.length, Route.busy = {}, 0, false
     Route.version = Route.version + 1
+    local run = Route.version
     if not Route.exists() then return end
     local began = getTimestampMs and getTimestampMs() or 0
     local x, y = Route.env.position()
     Route.originX, Route.originY = x, y
     local opts = options()
+    local same, old, todo = {}, {}, {}
+    for _, l in ipairs(before) do
+        if not l.pending then
+            -- One that was itself waiting to be replaced answers an older question.
+            if not l.waiting and l.why ~= "failed" then same[l.sig] = l end
+            old[l.stop.id] = l
+        end
+    end
     for _, stop in ipairs(Route.plan.stops) do
         if not stop.done then
-            local l = leg(x, y, stop, opts)
-            Route.legs[#Route.legs + 1] = l
-            Route.length = Route.length + l.length + l.startGap + l.endGap
+            local input = inputs(x, y, stop, opts)
+            local n = #Route.legs + 1
+            local l = same[input.sig]
+            if l then
+                same[input.sig] = nil -- going the same way twice takes two legs
+                l.stop, l.vias, l.waiting = stop, l.vias and input.choices, nil
+            else
+                todo[#todo + 1] = { n = n, input = input }
+                l = old[stop.id]
+                -- Shown meanwhile, but not something to steer by.
+                if l and Util.dist(l.stop.x, l.stop.y, stop.x, stop.y) < 1 then l.stop = stop
+                else
+                    l = direct(input, "calculating")
+                    l.pending = true
+                end
+                l.waiting = true
+            end
+            l.missing = input.missing
+            Route.legs[n] = l
             x, y = stop.x, stop.y
         end
     end
-    local rows = {}
-    for i, l in ipairs(Route.legs) do
-        local names = {}
-        for _, r in ipairs(l.roads) do if names[#names] ~= r.street.name then names[#names + 1] = r.street.name end end
-        rows[i] = { to = l.stop.name, length = Util.round(l.length), direct = l.direct and l.why or nil, roads = names, gapStart = Util.round(l.startGap), gapEnd = Util.round(l.endGap) }
+    measure()
+    local kept = #Route.legs - #todo
+    local i, step, out = 1, nil, nil
+    local function advance()
+        if run ~= Route.version then return true end -- something newer took over
+        local item = todo[i]
+        if not item then return true end
+        if not step then step, out = legJob(item.input, opts) end
+        if step() then
+            Route.legs[item.n] = out.leg
+            out.leg.missing = item.input.missing
+            measure()
+            i, step = i + 1, nil
+        end
+        return false
     end
-    Log.step("route calculated", { reason = reason, ms = (getTimestampMs and getTimestampMs() or 0) - began, from = { math.floor(Route.originX), math.floor(Route.originY) }, legs = rows })
-    if Route.onChange then Route.onChange(reason) end
+    local function finished()
+        if run ~= Route.version then return end
+        Route.busy = false
+        local rows = {}
+        for n, l in ipairs(Route.legs) do
+            local names = {}
+            for _, r in ipairs(l.roads) do if names[#names] ~= r.street.name then names[#names + 1] = r.street.name end end
+            rows[n] = { to = l.stop.name, length = Util.round(l.length), direct = l.direct and l.why or nil, roads = names, gapStart = Util.round(l.startGap), gapEnd = Util.round(l.endGap) }
+        end
+        Log.step("route calculated", { reason = reason, ms = (getTimestampMs and getTimestampMs() or 0) - began, from = { math.floor(Route.originX), math.floor(Route.originY) }, kept = kept, lost = #Route.lostRoads(), legs = rows })
+        if Route.onChange then Route.onChange(reason) end
+    end
+    Route.busy = #todo > 0
+    local function failed()
+        if run ~= Route.version then return end
+        for k = i, #todo do Route.legs[todo[k].n] = direct(todo[k].input, "failed") end
+        Route.busy = false
+        measure()
+    end
+    if Route.env.later and #todo > 0 then Route.env.later(advance, finished, failed)
+    else
+        while not advance() do end
+        finished()
+    end
 end
 
 local function remember()
@@ -194,13 +303,15 @@ function Route.moveStop(stop, to)
     return true
 end
 
-function Route.setDone(stop, done)
+-- `skipped` tells a stop passed over from one that was reached.
+function Route.setDone(stop, done, skipped)
     local i = Route.indexOf(stop)
     if not i then return false end
     remember()
     Route.plan.stops[i].done = done or nil
+    Route.plan.stops[i].skipped = done and skipped or nil
     if not done then for _, v in ipairs(Route.plan.vias) do if v.stop == stop.id then v.passed = nil end end end
-    changed(done and "stop done" or "stop reopened")
+    changed(done and (skipped and "stop skipped" or "stop done") or "stop reopened")
     return true
 end
 
@@ -221,36 +332,49 @@ function Route.optimise()
     for _, s in ipairs(plan.stops) do if s.done then done[#done + 1] = s else rest[#rest + 1] = s end end
     if #rest < 3 then return false end
     local px, py = Route.env.position()
+    local here = { x = px, y = py }
+    local function between(a, b) return Util.dist(a.x, a.y, b.x, b.y) end
     local function total(list)
-        local x, y, sum = px, py, 0
-        for _, s in ipairs(list) do sum = sum + Util.dist(x, y, s.x, s.y) x, y = s.x, s.y end
+        local at, sum = here, 0
+        for _, s in ipairs(list) do
+            sum = sum + between(at, s)
+            at = s
+        end
         return sum
     end
     local before = total(rest)
-    local order, x, y, pool = {}, px, py, {}
+    local order, at, pool = {}, here, {}
     for i, s in ipairs(rest) do pool[i] = s end
     while #pool > 0 do
         local best, bestD = 1, nil
         for i, s in ipairs(pool) do
-            local d = Util.dist(x, y, s.x, s.y)
+            local d = between(at, s)
             if not bestD or d < bestD then best, bestD = i, d end
         end
-        local s = table.remove(pool, best)
-        order[#order + 1] = s
-        x, y = s.x, s.y
+        at = table.remove(pool, best)
+        order[#order + 1] = at
     end
-    local current, improved, passes = total(order), true, 0
+    -- Turning a stretch round only changes the two joins at its ends.
+    local improved, passes, n = true, 0, #order
     while improved and passes < 12 do
         improved, passes = false, passes + 1
-        for i = 1, #order - 1 do
-            for j = i + 1, #order do
-                local try = {}
-                for k = 1, #order do try[k] = order[(k >= i and k <= j) and (i + j - k) or k] end
-                local t = total(try)
-                if t < current - 0.5 then order, current, improved = try, t, true end
+        for i = 1, n - 1 do
+            for j = i + 1, n do
+                local a, b, c, d = order[i - 1] or here, order[i], order[j], order[j + 1]
+                local gain = between(a, b) - between(a, c)
+                if d then gain = gain + between(c, d) - between(b, d) end
+                if gain > 0.5 then
+                    local lo, hi = i, j
+                    while lo < hi do
+                        order[lo], order[hi] = order[hi], order[lo]
+                        lo, hi = lo + 1, hi - 1
+                    end
+                    improved = true
+                end
             end
         end
     end
+    local current = total(order)
     Log.step("order optimised", { before = Util.round(before), after = Util.round(math.min(before, current)), stops = #rest })
     if current >= before - 0.5 then return false end
     remember()
@@ -314,6 +438,18 @@ function Route.chooseRoad(edge, choice)
     return true
 end
 
+-- Removes one choice, matching or not.
+function Route.dropRoad(key)
+    if not Route.plan then return false end
+    remember()
+    local removed = false
+    for i = #Route.plan.vias, 1, -1 do if sameRoad(Route.plan.vias[i].key, key) then table.remove(Route.plan.vias, i) removed = true end end
+    for i = #Route.plan.avoid, 1, -1 do if sameRoad(Route.plan.avoid[i], key) then table.remove(Route.plan.avoid, i) removed = true end end
+    if not removed then table.remove(Route.undo) return false end
+    changed("road choice removed")
+    return true
+end
+
 function Route.clearRoads()
     remember()
     Route.plan.vias, Route.plan.avoid = {}, {}
@@ -323,7 +459,7 @@ end
 function Route.start()
     if not Route.exists() then return false end
     if not Route.nextStop() then
-        for _, s in ipairs(Route.plan.stops) do s.done = nil end
+        for _, s in ipairs(Route.plan.stops) do s.done, s.skipped = nil, nil end
         for _, v in ipairs(Route.plan.vias) do v.passed = nil end
     end
     Route.plan.active = true
@@ -348,7 +484,7 @@ function Route.load(plan)
     Route.plan = copy(plan)
     Route.plan.vias, Route.plan.avoid = Route.plan.vias or {}, Route.plan.avoid or {}
     Route.plan.active = false
-    for _, s in ipairs(Route.plan.stops) do s.done = nil end
+    for _, s in ipairs(Route.plan.stops) do s.done, s.skipped = nil, nil end
     for _, v in ipairs(Route.plan.vias) do v.passed = nil end
     changed("load")
 end

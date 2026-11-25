@@ -80,6 +80,8 @@ function getFileReader(path)
     return { readLine = function() i = i + 1 return lines[i] end, close = function() end }
 end
 function isClient() return false end
+local resetId = "7"
+function getServerOptions() return { getOptionByName = function(_, name) return name == "ResetID" and { getValue = function() return resetId end } or nil end } end
 local worldName = "Test"
 modData = {}
 ModData = { getOrCreate = function(tag) modData[tag] = modData[tag] or {} return modData[tag] end }
@@ -94,6 +96,32 @@ test("a save cut short falls back to the other copy", function()
     files[path] = files[path]:sub(1, 20)
     local rows = Store.load("places")
     eq(#rows, 2) eq(rows[2].name, "two")
+end)
+test("saving again after a cut-off save never risks the only good copy", function()
+    local realWriter = getFileWriter
+    local cut = nil -- characters that still reach the disk
+    getFileWriter = function(path)
+        files[path] = ""
+        return { write = function(_, s)
+            if cut then s = s:sub(1, cut) cut = cut - #s end
+            files[path] = files[path] .. s
+        end, close = function() end }
+    end
+    local realPrint = print print = function() end
+    for first = 0, 60, 3 do
+        for second = 0, 60, 3 do
+            files = {} cut = nil Store.open(1)
+            Store.save("places", { { name = "kept" } })
+            cut = first Store.save("places", { { name = "kept" }, { name = "b" } })
+            -- The game is restarted, and the next save is cut off as well.
+            cut = nil Store.open(1) Store.load("places")
+            cut = second Store.save("places", { { name = "kept" }, { name = "c" } })
+            cut = nil Store.open(1)
+            local rows = Store.load("places")
+            eq(rows and rows[1] and rows[1].name, "kept", "cut at " .. first .. " then " .. second)
+        end
+    end
+    getFileWriter, print = realWriter, realPrint
 end)
 test("a save that cannot be written stays pending and keeps the old copy", function()
     files = {} Store.open(1) Memory.reset()
@@ -119,6 +147,16 @@ test("a wiped server starts a separate history; a restored backup does not", fun
     Store.open(91)
     eq(Store.load("places")[1].name, "new")
     isClient = function() return false end
+end)
+test("a server's reset number tells worlds apart whatever the clock says", function()
+    isClient = function() return true end
+    local realPrint = print print = function() end
+    files = {} resetId = "7" Store.open(500) Store.save("places", { { name = "old" } })
+    Store.open(501) eq(Store.load("places")[1].name, "old")
+    resetId = "8" Store.open(502) eq(Store.load("places"), nil, "reset, with a clock that looks fine")
+    Store.open(503) eq(Store.load("places"), nil, "and only once")
+    Store.save("places", { { name = "new" } }) Store.startOver(504) eq(Store.load("places"), nil) Store.open(505) eq(Store.load("places"), nil)
+    print = realPrint resetId = "7" isClient = function() return false end
 end)
 test("in singleplayer the id kept in the save decides, not its name or clock", function()
     files = {} modData = {} Store.open(500) Store.save("places", { { name = "mine" } })
@@ -169,6 +207,10 @@ test("with a seen-hours rule a passed check is only ever a maybe", function()
     eq(s.state, "possible") eq(s.unsure, true)
     eq(status({ at = 100, items = 0, looted = true }, nil, 200).unsure, nil)
 end)
+test("a rule the game does not have is unknown, not off", function()
+    eq(status({ at = 0, items = 0 }, nil, 999, { maxItems = 5, seenHours = 0 }).state, "unknown")
+    eq(status({ at = 0, items = 0 }, nil, 999, { interval = 168, seenHours = 0 }).state, "unknown")
+end)
 test("a client that cannot know about looting does not call it untouched", function()
     eq(status({ at = 0, items = 0 }, nil, 200).state, "possible")
 end)
@@ -211,6 +253,13 @@ test("loot forced by another room is only offered where that room exists", funct
     -- There it replaces the ordinary draw, so ordinary loot is only in the other one.
     w = Search.where({ name = "Axe", types = { "Base.Axe" } }, 0, 0, nil, 5)
     eq(w.total, 1) eq(w.likely[1].building.x, 0)
+end)
+test("what could be here says when only some fixtures hold it", function()
+    build({ procedural = { S = { rolls = 1, items = { "Mag", 80 } }, P = { rolls = 1, items = { "Comb", 60 } } },
+        suburbs = { garage = { shelf = { procedural = true, procList = { { name = "S", forceForTiles = "salon_1" }, { name = "P", weightChance = 10 } } } } } })
+    local by = {}
+    for _, row in ipairs(Loot.inRoom("garage", 10)) do by[row.item] = row end
+    eq(by["Base.Mag"].special, true) eq(by["Base.Comb"].special, nil) near(by["Base.Comb"].chance, 0.6)
 end)
 test("loot tied to a particular fixture is offered as such", function()
     build({ procedural = { S = { rolls = 1, items = { "Mag", 80 } }, P = { rolls = 1, items = { "Comb", 80 } } },
@@ -278,6 +327,13 @@ test("fewest zombies goes round a dangerous street", function()
     local names = {}
     for _, road in ipairs(r.roads) do names[road.street.name] = true end
     eq(names["Back St"], true) eq(names["Main St"], nil)
+end)
+test("a place whose danger cannot be read is not preferred as safe", function()
+    town2()
+    local r = Roads.route(100, 60, 300, 60, { objective = "quiet", risk = function(x, y) if y > 90 then return nil end return 0.1 end })
+    local used = {}
+    for _, road in ipairs(r.roads) do used[road.street.name] = true end
+    eq(used["Main St"], nil) eq(used["Back St"], true)
 end)
 test("a stretch of road is found again after a restart", function()
     town2()
@@ -411,6 +467,55 @@ test("a destination straight across from the car has no road to follow", functio
     Route.goTo({ name = "Field", x = 200, y = 160 }) eq(Route.legs[1].direct, true)
     local v = Trip.update(px, py) near(v.remaining, 60, 0.1)
 end)
+test("a road choice that no longer matches is kept and reported, not dropped", function()
+    town2() px, py = 100, 10
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "use") Route.chooseRoad(Roads.at(950, 900, 10), "avoid")
+    eq(#Route.lostRoads(), 0)
+    Roads.build({ street("Main St", 8, 0, 400, 400, 400), street("A St", 6, 100, 0, 100, 396), street("B St", 6, 300, 0, 300, 396), street("Back St", 6, 97, 0, 303, 0) })
+    Route.calculate("map changed")
+    eq(Route.legs[1].missing, true, "the leg says it goes without it")
+    eq(#Route.lostRoads(), 2) eq(#Route.plan.vias, 1) eq(#Route.plan.avoid, 1)
+    Route.dropRoad(Route.lostRoads()[1]) eq(#Route.lostRoads(), 1)
+    town2() Route.calculate("map back") eq(#Route.lostRoads(), 0)
+end)
+test("a stop no road may reach says why", function()
+    town2() px, py = 100, 10
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    for _, e in ipairs(Roads.edges) do if e.street.name ~= "Island Rd" then Route.plan.avoid[#Route.plan.avoid + 1] = Roads.keyOf(e) end end
+    Route.calculate("test") eq(Route.legs[1].direct, true) eq(Route.legs[1].why, "avoided roads")
+end)
+test("only what changed is worked out again, and the result is the same", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 100, y = 10 }) Route.addStop({ name = "B", x = 300, y = 10 }, "last") Route.addStop({ name = "C", x = 390, y = 100 }, "last")
+    local kept, b, c = {}, Route.legs[2], Route.legs[3]
+    px, py = 20, 100 Route.calculate("moved") eq(Route.legs[2], b) eq(Route.legs[3], c)
+    local length = Route.length
+    Route.legs = {} Route.calculate("from nothing") near(Route.length, length)
+    Route.setObjective("short") assert(Route.legs[2] ~= b, "another preference is another route")
+end)
+test("worked out over frames: the old way shows until the new one is ready, a newer change wins", function()
+    town2() px, py = 100, 10
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    local first, jobs = Route.legs[1], {}
+    Route.env.later = function(step, done) jobs[#jobs + 1] = { step = step, done = done } end
+    local function finish(j) while not j.step() do end j.done() end
+    px, py = 100, 60 Route.calculate("moved") eq(Route.legs[1], first) eq(Route.busy, true)
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    finish(jobs[1]) eq(Route.busy, true, "the first answer is out of date") eq(Route.legs[1], first)
+    finish(jobs[2]) eq(Route.busy, false) eq(Route.legs[1].roads[2].street.name, "Main St")
+    Route.goTo({ name = "Elsewhere", x = 10, y = 100 }) eq(Route.legs[1].pending, true, "never another destination's way")
+    eq(Trip.update(px, py).off, false)
+    finish(jobs[3]) eq(Route.legs[1].pending, nil) eq(Route.legs[1].stop.name, "Elsewhere")
+    Route.env.later = nil
+end)
+test("a stop passed over is not a stop reached", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 300, y = 100 }, "last")
+    Route.setDone(Route.nextStop(), true, true) eq(Route.plan.stops[1].skipped, true)
+    Route.setDone(Route.plan.stops[1], false) eq(Route.plan.stops[1].skipped, nil)
+    Route.setDone(Route.plan.stops[1], true) eq(Route.plan.stops[1].skipped, nil)
+end)
 test("on foot, choosing a road beats the straight line", function()
     town2() driving = false px, py = 150, 60
     Route.goTo({ name = "Near", x = 250, y = 60 }) eq(Route.legs[1].direct, true)
@@ -454,22 +559,188 @@ test("a building is done when every counted container was seen", function()
     Memory.reset() local b = { id = "b1", x = 0, y = 0, x2 = 20, y2 = 20 }
     eq(Memory.progress(b), nil) Memory.markBuilding("b1", "entered", 1) eq(Memory.progress(b), "entered")
     Memory.markBuilding("b1", "known", 2) Memory.observe(seen({}, 1), true) eq(Memory.progress(b), "partial")
-    Memory.observe(seen({}, 1, { key = "k2" }), true) eq(Memory.progress(b), "done")
+    Memory.observe(seen({}, 1, { key = "k2" }), true) eq(Memory.progress(b), "partial", "counted with part of it not loaded")
+    Memory.markBuilding("b1", "whole", true) eq(Memory.progress(b), "done")
     Memory.forget(Memory.find("k2", 10, 10)) eq(Memory.progress(b), "partial")
     eq(#Memory.inBuilding(b), 1)
+    Memory.markBuilding("b1", "done", true) eq(Memory.progress(b), "marked", "the player's word is told apart")
+end)
+test("a container that is gone stops counting and being offered, until it is seen again", function()
+    Memory.reset() local b = { id = "b1", x = 0, y = 0, x2 = 20, y2 = 20 }
+    Memory.markBuilding("b1", "known", 1) Memory.markBuilding("b1", "whole", true)
+    local record = Memory.observe(seen({ Axe = 1 }, 1), true) eq(Memory.progress(b), "done")
+    Memory.setGone(record) Memory.setGone(record)
+    eq(Memory.buildings.b1.seen, 0) eq(#Memory.holding({ "Axe" }, 0, 0), 0) eq(Memory.progress(b), nil)
+    files = {} Store.open(1) Memory.save() Memory.load()
+    eq(Memory.buildings.b1.seen, 0, "still gone after a restart") eq(#Memory.holding({ "Axe" }, 0, 0), 0)
+    Memory.observe(seen({ Axe = 2 }, 5), true) eq(Memory.buildings.b1.seen, 1) eq(Memory.holding({ "Axe" }, 0, 0)[1].count, 2)
+end)
+test("making room does not undo a searched building, nor finish one early", function()
+    Memory.reset() local limit, b = Memory.LIMIT, { id = "b1", x = 0, y = 0, x2 = 20, y2 = 20 }
+    Memory.markBuilding("b1", "known", 4) Memory.markBuilding("b1", "whole", true)
+    for i = 1, 3 do Memory.observe(seen({ Axe = i }, i * 24, { key = "k" .. i }), true) end
+    Memory.LIMIT = 1
+    local step = Memory.tidyJob() while not step() do end
+    Memory.LIMIT = limit
+    eq(Memory.total, 1) eq(Memory.looked(Memory.buildings.b1), 3) eq(Memory.progress(b), "partial")
+    Memory.observe(seen({ Axe = 1 }, 99, { key = "k1" }), true) eq(Memory.progress(b), "partial", "the same one again")
+    Memory.observe(seen({ Axe = 1 }, 99, { key = "k2" }), true) Memory.observe(seen({ Axe = 1 }, 99, { key = "k4" }), true) eq(Memory.progress(b), "done")
+end)
+test("vehicles that are not the player's are let go of, oldest first", function()
+    Memory.reset() local others = Memory.OTHERS
+    Memory.OTHERS = 2
+    for i = 1, 5 do Memory.rememberVehicle({ key = tostring(i), script = "Van", x = i, y = i, at = i, own = i == 1 or nil }) end
+    local step = Memory.tidyJob() while not step() do end
+    Memory.OTHERS = others
+    eq(Memory.vehicles["1"].own, true) eq(Memory.vehicles["2"], nil) eq(Memory.vehicles["3"], nil) assert(Memory.vehicles["5"])
+end)
+test("rows that make no sense are kept aside and do not stop the rest", function()
+    local realPrint = print print = function() end
+    files = {} Store.open(1) local dir = "KnoxAtlas/" .. Store.world .. "/"
+    files[dir .. "buildings.txt"] = '5\n{"id":"b1","entered":1}\n#end'
+    files[dir .. "cells.txt"] = 'true\n{"cell":"0_0"}\n#end'
+    files[dir .. "vehicles.txt"] = '{"key":"k","cargo":7}\n{"key":"8","x":1,"y":1}\n#end'
+    files[dir .. "seen-0_0.txt"] = '{"key":"a","items":{"Axe":1}}\n{"at":1,"key":"k","x":1,"y":1,"z":0,"type":"crate","items":{"Axe":1},"count":1}\n#end'
+    files[dir .. "places.txt"] = '7\n{"name":"one","x":1,"y":1}\n{"name":"no x"}\n#end'
+    files[dir .. "routes.txt"] = '{"name":"bad","stops":[{"name":"s"}]}\n{"name":"good","stops":[{"id":1,"name":"s","x":1,"y":1}]}\n#end'
+    for _ = 1, 3 do Memory.load() Places.load() end
+    print = realPrint
+    eq(Memory.total, 1) assert(Memory.buildings.b1 and Memory.vehicles["8"]) eq(#Places.list, 1) eq(#Places.routes, 1)
+    assert(files[dir .. "seen-0_0.damaged.txt"]:find('"a"', 1, true) and files[dir .. "places.damaged.txt"]:find("no x", 1, true))
+    eq(files[dir .. "places.damaged2.txt"], nil, "kept once, not once a session")
+end)
+test("past the limit the containers looked into longest ago go, never the player's own", function()
+    Memory.reset() local limit = Memory.LIMIT
+    Memory.LIMIT = 3
+    for i = 1, 6 do Memory.observe(seen({ Axe = i }, i * 24, { key = "k" .. i, x = i * 400 }), true) end
+    Memory.setFlag(Memory.find("k1", 400, 10), "mine", true)
+    local step = Memory.tidyJob() while not step() do end
+    Memory.LIMIT = limit
+    eq(Memory.total, 3) assert(Memory.find("k1", 400, 10), "the player's own stays")
+    eq(Memory.find("k2", 800, 10), nil) eq(Memory.find("k4", 1600, 10), nil) assert(Memory.find("k6", 2400, 10)) assert(Memory.find("k5", 2000, 10))
+    -- Within one day any may go, but never one from a later day.
+    Memory.reset() Memory.LIMIT = 2
+    for i, at in ipairs({ 100, 101, 10, 11 }) do Memory.observe(seen({ Axe = i }, at, { key = "d" .. i, x = i * 400 }), true) end
+    step = Memory.tidyJob() while not step() do end
+    Memory.LIMIT = limit
+    eq(Memory.total, 2) assert(Memory.find("d1", 400, 10)) assert(Memory.find("d2", 800, 10))
+end)
+test("a save spread over frames that is stopped halfway loses nothing", function()
+    files = {} Store.open(1) Memory.reset()
+    for i = 1, 4 do Memory.observe(seen({ Axe = i }, 1, { key = "k" .. i, x = i * 400 }), true) end
+    for stop = 1, 40 do
+        files = {} Store.open(1)
+        for i = 1, 4 do Memory.setFlag(Memory.find("k" .. i, i * 400, 10), "note", "n" .. stop) end
+        Memory.dirty = true
+        local step, result = Memory.saveJob()
+        local finished = false
+        for _ = 1, stop do if step() then finished = true break end end
+        if not finished then result.abandon() end
+        Memory.save()
+        local total = 0
+        for i = 1, 4 do for _, row in ipairs(Store.load("seen-" .. math.floor(i * 400 / 300) .. "_0") or {}) do if row.note == "n" .. stop then total = total + 1 end end end
+        eq(total, 4, "stopped after " .. stop) eq(#Store.load("cells"), 4)
+        for i = 1, 4 do Memory.find("k" .. i, i * 400, 10).note = nil end
+    end
+end)
+test("what 2.0 saved is still read", function()
+    files = {} Store.open(1) local dir = "KnoxAtlas/" .. Store.world .. "/"
+    files[dir .. "cells.txt"] = '{"cell":"0_0"}\n#end'
+    files[dir .. "seen-0_0.txt"] = '{"at":12,"building":"b1","count":3,"key":"10,10,0:crate:0","items":{"Base.Axe":1,"Base.Nails":2},"type":"crate","x":10,"y":10,"z":0}\n#end'
+    Memory.load() eq(Memory.total, 1) eq(Memory.holding({ "Base.Nails" }, 0, 0)[1].count, 2)
+    Memory.setFlag(Memory.find("10,10,0:crate:0", 10, 10), "mine", true) Memory.save() Memory.load()
+    local r = Memory.find("10,10,0:crate:0", 10, 10) eq(r.items["Base.Axe"], 1) eq(r.mine, true) eq(r.count, 3)
+end)
+test("unreadable files are kept aside and what can be read is used", function()
+    files = {} Store.open(1) local dir = "KnoxAtlas/" .. Store.world .. "/"
+    files[dir .. "places.txt"] = '{"id":1,"name":"one","x":1,"y":1}\n{"id":2,"name":"two","x":2,"y":2}\n{"id":3,"na'
+    local realPrint = print print = function() end
+    Places.load() eq(#Places.list, 2) eq(Places.list[2].name, "two")
+    Places.add("three", 5, 5) Places.load() eq(#Places.list, 3)
+    assert(files[dir .. "places.damaged.txt"]:find('"na', 1, true), "the cut line is still there")
+    -- The list of cells lost altogether: the cells are found again.
+    Memory.reset() Memory.observe(seen({ Axe = 1 }, 1, { x = 650, y = 1300 }), true) Memory.save()
+    files[dir .. "cells.txt"], files[dir .. "cells.new.txt"] = "{bro", "{bro"
+    Memory.load() print = realPrint eq(Memory.total, 1) eq(#Memory.holding({ "Axe" }, 0, 0), 1)
+end)
+test("files from a newer version are read and left alone", function()
+    files = {} Store.open(1) Store.save("places", { { name = "kept", x = 1, y = 1 } })
+    local base = "KnoxAtlas/" .. Store.world .. "/"
+    files[base .. "world.txt"] = files[base .. "world.txt"]:gsub('"format":%d+', '"format":99')
+    local realPrint = print print = function() end
+    Store.open(2) print = realPrint
+    local before = files[base .. "places.txt"]
+    eq(Store.save("places", {}), false) eq(files[base .. "places.txt"], before) eq(Store.load("places")[1].name, "kept")
+    Store.readOnly = false
 end)
 test("memory is the same after saving and loading", function()
     files = {} Store.open(1) Memory.reset()
     Memory.observe(seen({ Axe = 2 }, 1), true) Memory.observe(seen({ Saw = 1 }, 2, { key = "far", x = 5000, y = 10 }), true)
     Memory.markBuilding("b1", "known", 1)
     local v = Memory.rememberVehicle({ key = "77", script = "Van", x = 5, y = 5, own = true })
-    Memory.observeCargo(v, "TruckBed", { key = "v77:TruckBed", x = 5, y = 5, vehicle = "77", items = { Axe = 4 }, count = 4, at = 3 })
+    Memory.observeCargo(v, "TruckBed", { key = "v77:TruckBed", type = "TruckBed", x = 5, y = 5, vehicle = "77", items = { Axe = 4 }, count = 4, at = 3 })
     Memory.save() Memory.load()
     eq(Memory.total, 2) eq(#Memory.holding({ "Saw" }, 0, 0), 1) eq(Memory.buildings.b1.seen, 2, "recounted")
     eq(Memory.holding({ "Axe" }, 0, 0)[1].count, 4, "trunk") 
     Memory.rememberVehicle({ key = "77", script = "Van", x = 800, y = 800 })
     eq(Memory.vehicles["77"].own, true) eq(Memory.holding({ "Axe" }, 800, 800)[1].record.x, 800, "cargo moved with the van")
     Memory.forgetVehicle("77") eq(#Memory.holding({ "Axe" }, 0, 0), 1)
+end)
+
+test("a save job that fails leaves what it had taken on still to be saved", function()
+    files = {} Store.open(1) Memory.reset()
+    Memory.observe(seen({ Axe = 1 }, 1), true)
+    local real = getFileReader
+    local step, result = Memory.saveJob()
+    getFileReader = function() error("disk gone") end
+    eq(pcall(function() while not step() do end end), false)
+    getFileReader = real
+    result.abandon() Memory.save() Memory.load() eq(Memory.total, 1)
+end)
+test("a catalogue with a bad row, or an empty one, does not hide what it listed", function()
+    local realPrint = print print = function() end
+    for _, text in ipairs({ "", '{"cell":5x}\n#end' }) do
+        files = {} Store.open(1) Memory.reset()
+        Memory.observe(seen({ Axe = 1 }, 1, { x = 650, y = 1300 }), true) Memory.save()
+        local dir = "KnoxAtlas/" .. Store.world .. "/"
+        files[dir .. "cells.txt"], files[dir .. "cells.new.txt"] = text, nil
+        Memory.load() eq(Memory.total, 1, text)
+    end
+    print = realPrint
+end)
+test("a new history that cannot be recorded is not begun", function()
+    isClient = function() return true end
+    local realPrint, realWriter = print, getFileWriter print = function() end
+    files = {} Store.open(500) Store.save("places", { { name = "old" } })
+    getFileWriter = function() return nil end
+    eq(Store.startOver(501), false) eq(Store.load("places")[1].name, "old")
+    Store.open(10) eq(Store.readOnly, true, "wiped, but it cannot be told next time")
+    getFileWriter, print = realWriter, realPrint
+    isClient = function() return false end Store.readOnly = false
+end)
+
+-- Work -------------------------------------------------------------------------------
+local Work = require "KnoxAtlas/Work"
+test("a job that replaces or cancels itself is neither finished nor run on", function()
+    local log, clock2 = {}, 0
+    getTimestampMs = function() clock2 = clock2 + 0.25 return clock2 end
+    local ran = 0
+    Work.now("a", function()
+        ran = ran + 1
+        if ran == 1 then Work.now("a", function() return true end, function() log[#log + 1] = "new" end) end
+        return false
+    end, function() log[#log + 1] = "old" end)
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(ran, 1) eq(table.concat(log, ","), "new") eq(Work.busy(), false)
+end)
+test("a job that throws tells its owner and does not block the next", function()
+    local realPrint = print print = function() end
+    local told, after = false, false
+    Work.add("bad", function() error("boom") end, function() told = "done" end, function() told = "failed" end)
+    Work.add("good", function() return true end, function() after = true end)
+    for _ = 1, 5 do Work.tick(3, 3) end
+    print = realPrint getTimestampMs = nil
+    eq(told, "failed") eq(after, true)
 end)
 
 -- Search -----------------------------------------------------------------------------
@@ -519,11 +790,45 @@ test("places, streets and saved places are found too", function()
     index() Places.list = { { name = "Hammer stash", x = 5, y = 5 } }
     eq(titles("hammer st")[1], "Hammer stash") eq(titles("hammer")[1], "Hammer", "exact name first") eq(titles("hardware")[1], "Hardware store") eq(titles("main st")[1], "Main St")
 end)
-test("a broken pattern is reported, not run", function()
+test("a broken pattern or filter is reported, not run", function()
     index()
-    local rows, problem = Search.run("/[/", 0, 0, 5)
-    eq(#rows, 0) eq(problem, "pattern")
+    for _, bad in ipairs({ "/[/", "/a(/", "/*a/", "/a{99}/", "/(?=a)/", "/\\1/", "hammer /a[/" }) do
+        local rows, problem = Search.run(bad, 0, 0, 5)
+        eq(#rows, 0, bad) eq(problem, "pattern", bad)
+    end
+    local rows, problem = Search.run("is:bogus", 0, 0, 5) eq(#rows, 0) eq(problem, "is")
+    eq(select(2, Search.run("hammer is:se", 0, 0, 5)), "unfinished")
     eq(titles("/^nail/")[1], "Nails")
+end)
+test("patterns are regular expressions, case ignored, classes kept apart", function()
+    index()
+    eq(titles("/CLAW\\shammer/")[1], "Claw Hammer") eq(#titles("/claw\\Shammer/"), 0)
+    eq(#titles("/^(nails|hammer)$/"), 2) eq(titles("/sl.dge|xyz/")[1], "Sledgehammer") eq(#titles("/a{3}/"), 0) eq(#titles("/a$^/"), 0)
+end)
+test("a pattern too slow for some names gives no answer rather than half of one", function()
+    local Regex = require "KnoxAtlas/Regex"
+    eq(Regex.compile("\\b(\\w*\\w*){10}!"):matches(string.rep("abc def ", 8)), nil)
+    index()
+    local step = Items.builder(list({ item(string.rep("abc def ", 8), "Base.Long", "Tool"), item("Hammer", "Base.HammerX", "Tool") }))
+    while not step() do end
+    local rows, problem = Search.run("/\\b(\\w*\\w*){10}!/", 0, 0, 5)
+    eq(problem, "slow") eq(#rows, 0)
+end)
+test("a pattern built to explode is still quick", function()
+    local Regex = require "KnoxAtlas/Regex"
+    local began = os.clock()
+    for _, p in ipairs({ "(a*)*b", "(a|aa)+$b", ".*.*.*.*.*z", "(a?){30}a{30}", "(((((){50}){50}){50}){50})", "[aeiou][a-z ]{24}q", "(.*)(.*)(.*)(.*)[^ab]c", "\\b(a*)*\\bz" }) do
+        local r = Regex.compile(p) -- too complex is an answer too
+        if r then r:matches(string.rep("a", 60)) end
+    end
+    assert(os.clock() - began < 2, "took " .. (os.clock() - began))
+end)
+test("streets and counts follow what has been discovered", function()
+    index()
+    local function run(text, known) return (Search.run(text, 0, 0, 20, { known = function(x) return known and x < 150 end, knownBuilding = function(b) return known and b.x < 100 end })) end
+    eq((Search.run("main st", 0, 0, 20, { known = function(x) return x > 60 and x < 110 end })[1] or {}).title, "Main St", "only a stretch between its ends discovered")
+    eq(#run("island", true), 0) eq(run("main st", true)[1].title, "Main St") eq(#run("main st", false), 0)
+    eq(run("hardware", true)[1].count, 1, "one of two discovered") eq(run("hardware", false)[1].count, 0)
 end)
 test("where: likely buildings by chance and distance, seen ones first", function()
     index()
@@ -557,7 +862,7 @@ test("an interaction that ends after its parent does not revive it", function()
     Log.current = parent parent:finish(true, "done") eq(Log.current, nil)
     Log.current = child child:finish(true, "open") eq(Log.current, nil)
 end)
-test("a failing hook is reported with state, closes its interaction and is switched off", function()
+test("a failing hook is reported with state, closes its interaction, rests and is tried again", function()
     local lines = {}
     Log.sink = function(text) lines[#lines + 1] = Json.decode(text) end
     local realPrint = print
@@ -567,9 +872,18 @@ test("a failing hook is reported with state, closes its interaction and is switc
     print = realPrint
     Log.sink = function() end
     eq(calls, 8) eq(Log.current, nil)
-    local fault
-    for _, l in ipairs(lines) do if l.ev == "fault" then fault = l end end
-    eq(fault.disabled, true) assert(fault.message:find("boom"))
+    local fault, reports
+    for _, l in ipairs(lines) do if l.ev == "fault" then fault, reports = l, (reports or 0) + 1 end end
+    eq(fault.resting, true) assert(fault.message:find("boom")) assert(reports <= 12)
+end)
+test("failures with successes in between never switch a hook off, nor flood the log", function()
+    local lines = 0
+    Log.sink = function(text) if text:find('"fault"', 1, true) then lines = lines + 1 end end
+    local realPrint = print print = function() end
+    local calls = 0
+    for i = 1, 200 do Log.guard("sometimes", function() calls = calls + 1 if i % 2 == 0 then error("odd") end end) end
+    print = realPrint Log.sink = function() end
+    eq(calls, 200) assert(lines <= 12, lines)
 end)
 
 -- The real map, when the game is installed -----------------------------------------------

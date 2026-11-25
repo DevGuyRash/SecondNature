@@ -128,11 +128,14 @@ end
 local function itemView(sel)
     local x, y = Game.position()
     local w, rows = sel.where, {}
+    if not w then return { title = sel.title, sub = Items.categoryName(sel.group), rows = { { title = Select.waitText(sel) } }, script = sel.group.script } end
     if #w.seen > 0 then
         rows[#rows + 1] = { header = true, title = t("seenHeader") }
         for i = 1, math.min(#w.seen, 30) do
             local s = w.seen[i]
-            rows[#rows + 1] = placeRow(Targets.container(s.record), t("seenRow", tostring(s.count), Actions.ago(getGameTime():getWorldAgeHours() - s.record.at)), Game.distance(Util.dist(x, y, s.record.x, s.record.y)))
+            local sub = t("seenRow", tostring(s.count), Actions.ago(getGameTime():getWorldAgeHours() - s.record.at))
+            if s.record.mine then sub = t("yours") .. "  -  " .. sub end
+            rows[#rows + 1] = placeRow(Targets.container(s.record), sub, Game.distance(Util.dist(x, y, s.record.x, s.record.y)))
         end
     end
     if #w.likely > 0 then
@@ -141,9 +144,9 @@ local function itemView(sel)
             local b = row.building
             local progress = Memory.progress(b)
             local sub = t("likelyRow", row.special and t("someFixtures") or t("chance" .. Loot.word(row.top)), Names.room(row.room), containerNames(row.containers))
-            if progress == "done" then sub = t("alreadySearched") .. "  -  " .. sub end
+            if Memory.finished(b) then sub = t("progress_" .. progress) .. "  -  " .. sub end
             local r = placeRow(Targets.building(b), sub, Game.distance(Util.dist(x, y, b.cx, b.cy)))
-            r.faded = progress == "done"
+            r.faded = Memory.finished(b)
             rows[#rows + 1] = r
         end
     end
@@ -176,19 +179,21 @@ end
 local function roomsView(sel)
     local x, y = Game.position()
     local rows = {}
-    for i = 1, math.min(#sel.list, 60) do
+    if not sel.list then return { title = sel.title, rows = { { title = Select.waitText(sel) } }, icon = sel.icon } end
+    for i = 1, #sel.list do
         local b = sel.list[i].building
         local progress = Memory.progress(b)
         local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t("roomsCount", tostring(b.roomCount)), Game.distance(Util.dist(x, y, b.cx, b.cy)))
-        r.faded = progress == "done"
+        r.faded = Memory.finished(b)
         rows[#rows + 1] = r
     end
     if #sel.list == 0 then rows[1] = { title = t("noneKnown") } end
     if sel.hidden > 0 then rows[#rows + 1] = moreRow(sel.hidden) end
-    return { title = sel.title, sub = t("placesKnown", tostring(#sel.list)), rows = rows, icon = sel.icon }
+    return { title = sel.title, sub = t("placesKnown", tostring(sel.total)), rows = rows, icon = sel.icon }
 end
 
-local function buildingRows(b, rows)
+local function buildingRows(b, rows, sel)
+    local contents = sel.contents
     local records = Memory.inBuilding(b)
     local totals = {}
     for _, record in ipairs(records) do
@@ -205,26 +210,19 @@ local function buildingRows(b, rows)
     local changed = 0
     for _, record in ipairs(records) do if record.change then changed = changed + 1 end end
     if changed > 0 then rows[#rows + 1] = { title = t("changedHere", tostring(changed)), color = Theme.accent } end
-    local seenRoom, possible = {}, {}
-    for room in pairs(b.rooms) do
-        for _, row in ipairs(Loot.inRoom(room, 40)) do
-            if not seenRoom[row.item] or row.chance > seenRoom[row.item] then seenRoom[row.item] = row.chance end
-        end
-    end
-    for item, chance in pairs(seenRoom) do if Items.byType[item] then possible[#possible + 1] = { item = item, chance = chance } end end
-    table.sort(possible, function(a, c)
-        if a.chance ~= c.chance then return a.chance > c.chance end
-        return a.item < c.item
-    end)
-    if #possible > 0 then
+    if not contents then
         rows[#rows + 1] = { header = true, title = t("couldBeHere") }
-        local used = {}
-        for _, row in ipairs(possible) do
+        rows[#rows + 1] = { title = Select.waitText(sel) }
+    elseif #contents > 0 then
+        rows[#rows + 1] = { header = true, title = t("couldBeHere") }
+        local used, n = {}, 0
+        for _, row in ipairs(contents) do
             local group = Items.byType[row.item]
             if not used[group.name] then
                 used[group.name] = true
-                rows[#rows + 1] = { title = group.name, right = t("chance" .. Loot.word(row.chance)), script = group.script, run = function() Select.item(group) end }
-                if Util.count(used) >= 40 then break end
+                n = n + 1
+                rows[#rows + 1] = { title = group.name, right = row.special and t("someFixtures") or t("chance" .. Loot.word(row.chance)), script = group.script, run = function() Select.item(group) end }
+                if n >= 40 then break end
             end
         end
     end
@@ -238,8 +236,8 @@ local function targetView(sel)
         local b = target.ref
         local state = Memory.building(b.id)
         local progress = Memory.progress(b)
-        if progress then sub = sub .. "  -  " .. ((state.known or 0) > 0 and not state.done and t("searchedOf", tostring(state.seen or 0), tostring(state.known)) or t("progress_" .. progress)) end
-        buildingRows(b, rows)
+        if progress then sub = sub .. "  -  " .. ((state.known or 0) > 0 and not state.done and Actions.searchedText(state) or t("progress_" .. progress)) end
+        buildingRows(b, rows, sel)
         -- The rule is per container; show the most hopeful one.
         for _, record in ipairs(Memory.inBuilding(b)) do
             local text, status = Actions.restockText(record)
@@ -248,6 +246,8 @@ local function targetView(sel)
     elseif target.kind == "container" then
         local record = target.ref
         sub = sub .. "  -  " .. Actions.ago(getGameTime():getWorldAgeHours() - record.at)
+        if record.mine then sub = sub .. "  -  " .. t("yours") end
+        if record.gone then rows[#rows + 1] = { title = t("containerGone"), color = Theme.bad } end
         local change, restock = Actions.changeText(record), Actions.restockText(record)
         if change then rows[#rows + 1] = { title = change, color = Theme.accent } end
         if restock then rows[#rows + 1] = { title = restock } end
@@ -275,6 +275,9 @@ local function targetView(sel)
     return { title = target.name, sub = sub, rows = rows, icon = target.icon, target = target }
 end
 
+-- Why a leg is a straight line, where the player can do something about it.
+local WHY = { ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen" }
+
 local function tripView()
     local rows, number = {}, 0
     local view, legs = Trip.view, {}
@@ -283,18 +286,27 @@ local function tripView()
         local target = Targets.stop(stop)
         local leg, sub = legs[stop.id], nil
         if not stop.done then number = number + 1 end
-        if stop.done then sub = t("stopReached")
+        if stop.done then sub = stop.skipped and t("stopSkipped") or t("stopReached")
         elseif leg then
             local d = leg.length + leg.startGap + leg.endGap
             if view and view.stop.id == stop.id then d = view.remaining end
             local via = {}
-            for _, r in ipairs(leg.roads) do if via[#via] ~= r.street.name then via[#via + 1] = r.street.name end end
+            for _, r in ipairs(leg.roads) do
+                -- Streets the player has not discovered are not named.
+                if via[#via] ~= r.street.name and Game.known(leg.pts[r.from * 2 - 1], leg.pts[r.from * 2]) then via[#via + 1] = r.street.name end
+            end
             sub = Game.distance(d) .. "  -  " .. Util.duration(Route.seconds(d))
-            if leg.direct then sub = sub .. "  -  " .. t("straightLine")
+            if leg.pending then sub = t("working")
+            elseif leg.direct then sub = sub .. "  -  " .. (WHY[leg.why] and t(WHY[leg.why]) or t("straightLine"))
             elseif #via > 0 then sub = sub .. "  -  " .. t("viaRoads", table.concat(via, ", ")) end
+            if leg.missing then sub = t("withoutChosen") .. "  -  " .. sub end
         end
-        rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and "map_checkmark" or nil, faded = stop.done, stop = stop,
+        rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
             menu = placeMenu(target), run = function() Actions.centerOn(stop.x, stop.y) end }
+    end
+    for _, key in ipairs(Route.lostRoads()) do
+        rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,
+            menu = function(_, sx, sy, list) Menus.open(Actions.lostRoads(), { surface = "trip", focus = list }, sx, sy) end }
     end
     local total = (view and view.total) or Route.length or 0
     local sub = Game.distance(total) .. "  -  " .. Util.duration(Route.seconds(total))
@@ -311,9 +323,9 @@ end
 -- A value that changes whenever the contents should be rebuilt.
 local function stamp()
     local sel = Select.current
-    if sel then return "c" .. tostring(sel) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
+    if sel then return "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
     local v = Trip.view
-    return "r" .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. (v and tostring(Util.round(v.remaining / 10)) or "")
+    return "r" .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")
 end
 
 local function actionButton(b, action, ctx, label)

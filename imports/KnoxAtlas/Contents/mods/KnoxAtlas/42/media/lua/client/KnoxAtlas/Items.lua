@@ -1,8 +1,12 @@
 -- Every item the running game defines, grouped by the name players see.
-local Items = { ready = false, groups = {}, byName = {}, byType = {} }
+local Items = { ready = false, groups = {}, byName = {}, byType = {}, blocks = {} }
+
+-- Names are also kept joined, a couple of hundred to a block, so that a search can
+-- use the engine's own substring search over a block instead of trying each name.
+Items.BLOCK = 200
 
 function Items.builder(list)
-    Items.ready, Items.groups, Items.byName, Items.byType = false, {}, {}, {}
+    Items.ready, Items.groups, Items.byName, Items.byType, Items.blocks = false, {}, {}, {}, {}
     local i, n = 0, list:size()
     return function()
         if i >= n then
@@ -26,6 +30,24 @@ function Items.builder(list)
         end
         return false
     end
+end
+
+-- Block b = { text = "\nname\nname\n", starts = { position of each name }, first = index }
+function Items.block(b)
+    local first = (b - 1) * Items.BLOCK + 1
+    if first > #Items.groups then return nil end
+    local block = Items.blocks[b]
+    if block then return block end
+    local names, starts, at = {}, {}, 2
+    for i = first, math.min(first + Items.BLOCK - 1, #Items.groups) do
+        local name = Items.groups[i].lower
+        names[#names + 1] = name
+        starts[#starts + 1] = at
+        at = at + #name + 1
+    end
+    block = { text = "\n" .. table.concat(names, "\n") .. "\n", starts = starts, first = first, count = #names }
+    Items.blocks[b] = block
+    return block
 end
 
 function Items.name(fullType)

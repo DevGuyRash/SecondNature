@@ -11,7 +11,7 @@
 | `ui/Actions`, `ui/Menus` | Every action and the condition under which it applies; menus built from them |
 | `ui/SearchBox`, `ui/Dock`, `ui/MapLayer`, `ui/Hud`, `ui/Rows` | What is drawn |
 
-**Adding an action.** Put one entry in `ui/Actions.lua` with `id`, `label`, `when(ctx)` and `run(ctx)`. `when` returns true, or false and a short reason; the reason goes in the log. Return false from `run` when nothing changed. Use `children` for a submenu and `lazy = true` if the list costs something to make. There is no other place to register it.
+**Adding an action.** Put one entry in `ui/Actions.lua` with `id`, `label`, `when(ctx)` and `run(ctx)`. `when` returns true, or false and a short reason; the reason goes in the log. Return false from `run` when nothing changed. Use `children` for a submenu and `job(ctx)` (a step function and a table, see below) if the list takes work; `children(ctx, table)` is then asked when it is done. There is no other place to register it.
 
 **Getting data.** Ask the running game before inventing anything. These hold for 42.22.2 and were read from the engine and measured in it:
 
@@ -24,7 +24,11 @@
 | Restock rule | `zombie.LootRespawn` | |
 | Discovered areas | `WorldMapVisited.getInstance():isKnown(x, y)` | |
 
-All of it is built a few milliseconds per frame after loading, and at once if you open search first. Nothing is cached on disk.
+All of it is built a millisecond or so per frame after loading, faster while someone waits at the search field. Nothing is cached on disk.
+
+**Work is done in steps.** Anything that can take more than a couple of milliseconds is a job: a step function called until it returns true (`Work`). `Work.now(key, step, done)` is for what the player asked for, and a new one replaces an unfinished one with the same key; `Work.add` is for the rest. Aim for steps under 2 ms. Still done in one go, because they are short or the game is busy anyway: "Shorter order", places and routes you save yourself, and everything when the game saves or closes. `Work.now` runs its first few milliseconds straight away, so quick answers never show "Working...". Every job has a plain version that runs to the end (`Search.run`, `Roads.route`, `Memory.load`) for tests.
+
+**Lua tables are heavy.** In Kahlua a small table is several hundred bytes, so anything kept in the tens of thousands is kept as text and taken apart when asked for; see `Loot`.
 
 **Engine traps.**
 
@@ -48,7 +52,7 @@ All of it is built a few milliseconds per frame after loading, and at once if yo
 | `transfer` | Items moving: both containers before and after, and whether they arrived |
 | `seen`, `visit`, `building`, `vehicle` | Container contents and changes, loot-window visits, buildings, vehicles |
 | `trip`, `search`, `map`, `store`, `work`, `perf` | Guidance once a second, queries, the map opening and closing, files, background jobs, time spent per hook |
-| `fault` | A hook failed: the message, the state, the interaction it was in. A hook that fails eight times is switched off |
+| `fault` | A hook failed: the message, the state, the interaction it was in. A hook that fails eight times in a row rests for a minute |
 
 ```sh
 tools/logview.py --problems

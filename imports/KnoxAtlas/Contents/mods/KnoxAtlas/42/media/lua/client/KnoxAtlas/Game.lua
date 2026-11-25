@@ -43,10 +43,20 @@ function Game.known(x, y)
     return WorldMapVisited.getInstance():isKnown(math.floor(x), math.floor(y))
 end
 
-function Game.knownBuilding(b)
-    if Options.get("unexplored") then return true end
+-- What is discovered stays discovered, so a yes is only asked for once. Returns a
+-- function for many buildings in a row: the answer needs the setting and the map's own
+-- record, which are looked up once.
+function Game.discovered()
+    if Options.get("unexplored") then return function() return true end end
     local visited = WorldMapVisited.getInstance()
-    return visited:isKnown(math.floor(b.cx), math.floor(b.cy)) or Memory.buildings[b.id] ~= nil
+    return function(b)
+        if b.discovered then return true end
+        if visited:isKnown(math.floor(b.cx), math.floor(b.cy)) or Memory.buildings[b.id] ~= nil then
+            b.discovered = true
+            return true
+        end
+        return false
+    end
 end
 
 local function sandbox(name, fallback)
@@ -56,51 +66,70 @@ local function sandbox(name, fallback)
     return v
 end
 
--- Streets from every loaded map, mod maps included, read through a private map
--- object so the player's own map is never touched.
-local function readStreets()
-    local api = UIWorldMap.new({}):getAPIv3():getStreetsAPI()
-    local editor = api:getEditorAPI()
-    local dirs, raw = getLotDirectories(), {}
-    for i = 0, dirs:size() - 1 do
-        local file = "media/maps/" .. dirs:get(i) .. "/streets.xml"
+-- Streets from every loaded map, mod maps included, read through a private map object
+-- so the player's own map is never touched. The engine reads a file in one go; copying
+-- it out is a street per step.
+local function streetReader(raw)
+    local api, editor, dirs, d, i, count = nil, nil, nil, 0, 0, 0
+    return function()
+        if not api then
+            api = UIWorldMap.new({}):getAPIv3():getStreetsAPI()
+            editor = api:getEditorAPI()
+            dirs = getLotDirectories()
+            return false
+        end
+        if i < count then
+            local street = editor:getStreetByIndex(i)
+            i = i + 1
+            local pts = {}
+            for p = 0, street:getNumPoints() - 1 do
+                pts[#pts + 1] = street:getPointX(p)
+                pts[#pts + 1] = street:getPointY(p)
+            end
+            raw[#raw + 1] = { name = street:getTranslatedText(), width = street:getWidth(), pts = pts }
+            return false
+        end
+        if d >= dirs:size() then return true end
+        local file = "media/maps/" .. dirs:get(d) .. "/streets.xml"
+        d, i, count = d + 1, 0, 0
         if fileExists(file) then
             api:addStreetData(file)
             editor:setStreetData(file)
-            for s = 0, editor:getStreetCount() - 1 do
-                local street = editor:getStreetByIndex(s)
-                local pts = {}
-                for p = 0, street:getNumPoints() - 1 do
-                    pts[#pts + 1] = street:getPointX(p)
-                    pts[#pts + 1] = street:getPointY(p)
-                end
-                raw[#raw + 1] = { name = street:getTranslatedText(), width = street:getWidth(), pts = pts }
-            end
+            count = editor:getStreetCount()
         end
+        return false
     end
-    return raw
 end
 
 function Game.buildIndex()
     Game.ready = false
-    Work.add("items", Items.builder(getScriptManager():getAllItems()))
-    Work.add("buildings", World.builder(getWorld():getMetaGrid():getBuildings()))
     local modifiers = {}
-    Work.add("loot", Loot.builder({ suburbs = SuburbsDistributions, procedural = ProceduralDistributions and ProceduralDistributions.list, vehicles = VehicleDistributions,
-        modifier = function(item)
-            local m = modifiers[item]
-            if not m then m = ItemPickerJava.getLootModifier(item) modifiers[item] = m end
-            return m
-        end,
-        multiplier = getSandboxOptions():getCurrentLootMultiplier(), rollsMultiplier = sandbox("RollsMultiplier", 1) }))
-    local build
-    Work.add("streets", function()
-        if not build then build = Roads.builder(readStreets()) return false end
-        return build()
-    end, function()
+    -- Set up one step at a time: even finding what there is to read takes a moment.
+    local function lazily(make)
+        local step = nil
+        return function()
+            if not step then step = make() return false end
+            return step()
+        end
+    end
+    Work.add("items", lazily(function() return Items.builder(getScriptManager():getAllItems()) end))
+    Work.add("buildings", lazily(function() return World.builder(getWorld():getMetaGrid():getBuildings()) end))
+    Work.add("loot", lazily(function()
+        return Loot.builder({ suburbs = SuburbsDistributions, procedural = ProceduralDistributions and ProceduralDistributions.list, vehicles = VehicleDistributions,
+            modifier = function(item)
+                local m = modifiers[item]
+                if not m then m = ItemPickerJava.getLootModifier(item) modifiers[item] = m end
+                return m
+            end,
+            multiplier = getSandboxOptions():getCurrentLootMultiplier(), rollsMultiplier = sandbox("RollsMultiplier", 1) })
+    end))
+    local raw = {}
+    Work.add("streets", streetReader(raw))
+    Work.add("roads", lazily(function() return Roads.builder(raw) end), function()
+        raw = nil
         Game.ready = true
         Log.info("index", { items = #Items.groups, buildings = World.count, streets = #Roads.streets, junctions = #Roads.nodes, roadParts = #Roads.parts,
-            lootLists = Util.count(Loot.lists), lootItems = Util.count(Loot.byItem) })
+            lootLists = #Loot.order, lootItems = Util.count(Loot.byItem) })
         if Route.exists() then Route.calculate("index ready") end
     end)
 end
@@ -108,52 +137,134 @@ end
 -- Zombie population baked into the map (0..1), not live zombies. The map stores a
 -- byte per chunk; IsoMetaChunk turns it into 0.06 + 11.94 * (byte * 0.5 * population
 -- factor / 255). Undone here, real bytes are 0 in the wild and 1 to 10 in towns, and
--- noisy from chunk to chunk, so a few chunks around the point are averaged.
+-- noisy from chunk to chunk, so a few chunks around the point are averaged. nil where
+-- none of them can be read: unknown is not the same as empty.
 local POPULATION = { 4, 3, 2, 1, 0.35 }
 local AROUND = { 0, 0, 24, 0, -24, 0, 0, 24, 0, -24 }
 function Game.risk(x, y)
     local factor = POPULATION[sandbox("Zombies", 4)]
     if not factor then return 0 end
-    local world, sum = getWorld(), 0
+    local world, sum, read = getWorld(), 0, 0
     for i = 1, #AROUND, 2 do
         local chunk = world:getMetaChunk(math.floor((x + AROUND[i]) / 8), math.floor((y + AROUND[i + 1]) / 8))
-        if chunk then sum = sum + (chunk:getZombieIntensity(false) - 0.06) / 11.94 * 255 / (0.5 * factor) end
+        if chunk then
+            sum = sum + (chunk:getZombieIntensity(false) - 0.06) / 11.94 * 255 / (0.5 * factor)
+            read = read + 1
+        end
     end
-    return Util.clamp(sum / (#AROUND / 2) / 4, 0, 1)
+    if read == 0 then return nil end
+    return Util.clamp(sum / read / 4, 0, 1)
 end
 
-function Game.load()
-    Store.open(getGameTime():getWorldAgeHours())
-    Places.load()
-    Memory.load()
-    local prefs = (Store.load("prefs") or {})[1] or {}
-    if prefs.drive then Route.pace.drive = prefs.drive end
-    if prefs.walk then Route.pace.walk = prefs.walk end
-    Vehicles.fuel = prefs.fuel or {}
-    Route.objective, Route.avoidHighways = prefs.objective or "fast", prefs.avoidHighways or false
-    Options.hud = prefs.hud
-    Route.plan, Route.undo, Route.dirty = nil, {}, false
-    if prefs.plan and prefs.plan.stops and #prefs.plan.stops > 0 then
-        Route.plan = prefs.plan
-        Route.plan.vias, Route.plan.avoid = Route.plan.vias or {}, Route.plan.avoid or {}
-        Log.info("route", { what = "restored", route = Route.summary() })
+-- What was kept for this world, as a job. Nothing is recorded or saved until it is all
+-- back: half a history must not be written over a whole one.
+local function loader()
+    local stage, step = 1, nil
+    return function()
+        if stage == 1 then
+            Store.open(getGameTime():getWorldAgeHours())
+            Places.load()
+            stage, step = 2, Memory.loadJob()
+        elseif stage == 2 then
+            if step() then stage = 3 end
+        else
+            local prefs = (Store.load("prefs") or {})[1] or {}
+            if prefs.drive then Route.pace.drive = prefs.drive end
+            if prefs.walk then Route.pace.walk = prefs.walk end
+            Vehicles.fuel = prefs.fuel or {}
+            Route.objective, Route.avoidHighways = prefs.objective or "fast", prefs.avoidHighways or false
+            Options.hud = prefs.hud
+            Route.plan, Route.undo, Route.dirty = nil, {}, false
+            if type(prefs.plan) == "table" and Places.aRoute(prefs.plan) and #prefs.plan.stops > 0 then
+                Route.plan = prefs.plan
+                Route.plan.vias, Route.plan.avoid = Route.plan.vias or {}, Route.plan.avoid or {}
+                Log.info("route", { what = "restored", route = Route.summary() })
+            end
+            Log.info("loaded", { places = #Places.list, routes = #Places.routes, containers = Memory.total, buildings = Util.count(Memory.buildings), vehicles = Util.count(Memory.vehicles) })
+            return true
+        end
+        return false
     end
-    Log.info("loaded", { places = #Places.list, routes = #Places.routes, containers = Memory.total, buildings = Util.count(Memory.buildings), vehicles = Util.count(Memory.vehicles) })
 end
 
+-- Something the player needs to know about, above their head.
+function Game.tell(key)
+    local player = Game.player()
+    if player then HaloTextHelper.addBadText(player, getText("UI_KnoxAtlas_" .. key)) end
+end
+
+function Game.load(done)
+    Game.loaded, Game.loading = false, true
+    Work.now("load", loader(), function()
+        Game.loaded, Game.loading = true, false
+        if Memory.total > Memory.LIMIT then Work.add("tidy", Memory.tidyJob()) end
+        if Store.readOnly then Game.tell("readOnly") end
+        if Game.ready and Route.exists() then Route.calculate("loaded") end
+        Log.info("player", { state = Snap.state() })
+        if done then done() end
+    end, function()
+        Game.loading = false
+        Game.tell("loadFailed")
+    end)
+end
+
+local function savePrefs()
+    if not (Route.dirty or Route.paceDirty) then return end
+    local ok = Store.save("prefs", { { drive = Route.pace.drive, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, hud = Options.hud, plan = Route.plan } })
+    if ok then Route.dirty, Route.paceDirty = false, false end
+end
+
+-- Every couple of minutes: spread over frames.
+local saving = nil
+local function saveSoon()
+    if not Store.world or not Game.loaded or Work.busy("save") then return end
+    local step, result = Memory.saveJob()
+    saving = result
+    Work.add("save", step, function()
+        saving = nil
+        savePrefs()
+        Log.debug("save", { why = "periodic", cells = result.written })
+    end, function()
+        saving = nil
+        result.abandon()
+    end)
+    if (Memory.total > Memory.LIMIT + 200 or Util.count(Memory.vehicles) > Memory.OTHERS + 50) and not Work.busy("tidy") then Work.add("tidy", Memory.tidyJob()) end
+end
+
+local function stopSaving()
+    if not saving then return end
+    Work.cancel("save")
+    saving.abandon()
+    saving = nil
+end
+
+-- When the game saves or closes: everything, now.
 function Game.save(why)
     if not Store.world or not Game.loaded then return end
     local began = getTimestampMs()
+    stopSaving()
     local cells = Memory.save()
-    if Route.dirty or Route.paceDirty then
-        local ok = Store.save("prefs", { { drive = Route.pace.drive, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, hud = Options.hud, plan = Route.plan } })
-        if ok then Route.dirty, Route.paceDirty = false, false end
-    end
-    if why ~= "periodic" then Store.stamp(getGameTime():getWorldAgeHours()) end
+    savePrefs()
+    Store.stamp(getGameTime():getWorldAgeHours())
     Log.debug("save", { why = why, cells = cells, ms = getTimestampMs() - began })
 end
 
-Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk }
+-- Puts the history of this world away and begins an empty one.
+function Game.startOver()
+    if not Game.loaded then return false end
+    Game.save("starting over")
+    if not Store.startOver(getGameTime():getWorldAgeHours()) then return false end
+    -- Nothing begun in the old history may end in the new one.
+    for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route" }) do Work.cancel(key) end
+    if Game.onStartOver then Game.onStartOver() end
+    Watch.reset()
+    Route.clear()
+    Route.undo = {}
+    Game.load()
+    return true
+end
+
+Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, later = function(step, done, failed) Work.now("route", step, done, failed) end }
 Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end }
 
 Snap.extra.route = function() return Route.summary() end
@@ -162,7 +273,7 @@ Snap.extra.trip = function()
     return v and { to = v.stop.name, remaining = Util.round(v.remaining), off = v.off, offBy = Util.round(v.offBy), turn = v.turn and v.turn.kind, turnIn = v.turnIn and Util.round(v.turnIn) }
 end
 Snap.extra.memory = function() return { containers = Memory.total, visit = Watch.visit and Watch.visit.key, inside = Watch.inside and Watch.inside.id } end
-Snap.extra.index = function() return { ready = Game.ready, jobs = #Work.queue } end
+Snap.extra.index = function() return { ready = Game.ready, jobs = #Work.queue + #Work.front } end
 
 -- A server sends its clock every ten seconds (GameTime.sendTimeSync), and the clock
 -- helps decide which history belongs to the world.
@@ -170,8 +281,17 @@ local SETTLE_MS = 12000
 
 function Game.start()
     Game.loadAt = getTimestampMs() + (isClient() and SETTLE_MS or 0)
-    Game.loaded = false
+    Game.loaded, Game.loading = false, false
     Game.buildIndex()
+end
+
+-- How many milliseconds of a frame jobs may use: about a fifth of however long frames
+-- already take for something the player asked for (3 at 60 frames a second), and about
+-- a twelfth for the rest (1).
+local function budgets()
+    if Game.hurry and getTimestampMs() - Game.hurry < 500 then return 8, 8 end
+    local frame = 1000 / math.max(getAverageFPS(), 1)
+    return Util.clamp(math.floor(frame / 5), 3, 15), Util.clamp(math.floor(frame / 12), 1, 4)
 end
 
 local fast, slow, minute, autosave = 0, 0, 0, 0
@@ -180,18 +300,10 @@ function Game.tick()
     if Game.loadAt and now >= Game.loadAt and Game.player() then
         Game.loadAt = nil
         minute, autosave = now, now
-        -- After a failed load nothing is recorded or saved: half a history must not
-        -- be written over a whole one.
-        Game.loaded = Log.guard("load", Game.load)
-        if Game.ready and Route.exists() then Route.calculate("loaded") end
-        Log.info("player", { state = Snap.state() })
+        Game.load()
     end
-    if not Game.loaded then
-        Log.guard("work", Work.tick, 8)
-        return
-    end
-    -- Building the index may use more of a frame while the map covers the world.
-    Log.guard("work", Work.tick, (ISWorldMap_instance and ISWorldMap_instance:isVisible()) and 12 or 4)
+    Work.tick(budgets())
+    if not Game.loaded then return end
     local player = Game.player()
     if not player then return end
     if now - fast >= 250 then
@@ -220,7 +332,7 @@ function Game.tick()
     end
     if now - autosave >= 120000 then
         autosave = now
-        Log.guard("save", Game.save, "periodic")
+        Log.guard("save", saveSoon)
     end
 end
 

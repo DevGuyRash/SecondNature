@@ -1,41 +1,97 @@
--- Time-sliced background jobs. A job is a step function called repeatedly until
--- it returns true. No coroutines: in Kahlua a Java error inside one corrupts pcall.
+-- Work spread over frames. A job is a step function called repeatedly until it
+-- returns true. No coroutines: in Kahlua a Java error inside one corrupts pcall.
+--   Work.now(key, ...)  something the player is waiting for; a new job with the same
+--                       key replaces an unfinished one
+--   Work.add(name, ...) background
 local Log = require "KnoxAtlas/Log"
-local Work = { queue = {}, budgetMs = 4 }
+local Work = { queue = {}, front = {} }
 
-function Work.add(name, step, done)
-    Work.queue[#Work.queue + 1] = { name = name, step = step, done = done, ms = 0, slices = 0 }
+-- The job being run right now, and the one that started it, if any.
+local running = {}
+
+local function job(name, step, done, failed)
+    return { name = name, step = step, done = done, failed = failed, ms = 0, slices = 0, longest = 0 }
 end
 
+function Work.add(name, step, done, failed)
+    Work.queue[#Work.queue + 1] = job(name, step, done, failed)
+end
+
+function Work.cancel(key)
+    for i = 1, #running do if running[i].name == key then running[i].cancelled = true end end
+    for _, list in ipairs({ Work.front, Work.queue }) do
+        for i = #list, 1, -1 do
+            if list[i].name == key then
+                list[i].cancelled = true
+                table.remove(list, i)
+            end
+        end
+    end
+end
+
+
 function Work.busy(name)
+    for i = 1, #Work.front do if not name or Work.front[i].name == name then return true end end
     for i = 1, #Work.queue do if not name or Work.queue[i].name == name then return true end end
     return false
 end
 
-local function advance(job, deadline)
+local function advance(j, deadline)
     while true do
-        if job.step() then return true end
+        if j.step() then return true end
+        if j.cancelled then return false end
         if getTimestampMs() >= deadline then return false end
     end
 end
 
-function Work.tick(budgetMs)
-    local job = Work.queue[1]
-    if not job then return end
+-- Runs jobs from one list until the time is used up.
+local function run(list, budgetMs, quiet)
     local began = getTimestampMs()
-    local ok, finished = Log.guard("work:" .. job.name, advance, job, began + (budgetMs or Work.budgetMs))
-    job.ms = job.ms + getTimestampMs() - began
-    job.slices = job.slices + 1
-    if ok and not finished then return end
-    table.remove(Work.queue, 1)
-    Log.info("work", { job = job.name, ok = ok, ms = job.ms, slices = job.slices })
-    if ok and job.done then Log.guard("work:" .. job.name .. ":done", job.done) end
+    local deadline = began + budgetMs
+    while list[1] do
+        local j, from = list[1], getTimestampMs()
+        running[#running + 1] = j
+        local ok, finished = Log.guard("work:" .. j.name, advance, j, deadline)
+        running[#running] = nil
+        local spent = getTimestampMs() - from
+        j.ms, j.slices = j.ms + spent, j.slices + 1
+        if spent > j.longest then j.longest = spent end
+        if j.cancelled then
+            if list[1] == j then table.remove(list, 1) end
+        else
+            if ok and not finished then return end
+            table.remove(list, 1)
+            Log.write(quiet and "D" or "I", "work", { job = j.name, ok = ok, ms = j.ms, slices = j.slices, longest = j.longest })
+            if ok and j.done then Log.guard("work:" .. j.name .. ":done", j.done)
+            elseif not ok and j.failed then Log.guard("work:" .. j.name .. ":failed", j.failed) end
+        end
+        if getTimestampMs() >= deadline then return end
+    end
 end
 
--- Finishes everything queued now. Used when the player opens search before the
--- index is ready: the whole index takes a fraction of a second.
-function Work.drain()
-    while Work.queue[1] do Work.tick(10000) end
+-- Starts at once: most of what a player asks for is ready before the frame is over, and
+-- nothing has to say "working".
+local FIRST_MS = 3
+function Work.now(key, step, done, failed)
+    Work.cancel(key)
+    local list = { job(key, step, done, failed) }
+    run(list, FIRST_MS, true)
+    local j = list[1]
+    if j and not j.cancelled then Work.front[#Work.front + 1] = j end
+end
+
+function Work.tick(frontMs, backMs)
+    if Work.front[1] then
+        run(Work.front, frontMs, true)
+    elseif Work.queue[1] then
+        run(Work.queue, backMs, false)
+    end
+end
+
+-- Runs a step function to its end at once, for tests and for work that must finish
+-- now (the game is closing).
+function Work.finish(step)
+    while not step() do end
 end
 
 return Work

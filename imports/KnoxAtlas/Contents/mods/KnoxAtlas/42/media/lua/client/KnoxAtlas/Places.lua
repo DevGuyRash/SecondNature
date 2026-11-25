@@ -7,20 +7,35 @@ local Places = { list = {}, routes = {}, nextId = 1, dirty = false }
 Places.icons = { "map_star", "map_house", "map_lock", "map_apple", "map_medcross", "map_gun", "map_hammer", "map_fuel", "map_wrench", "map_book", "map_skull", "map_question", "map_x" }
 Places.colors = { { id = "white", 1, 1, 1 }, { id = "yellow", 1, 0.82, 0.25 }, { id = "green", 0.45, 0.85, 0.45 }, { id = "blue", 0.45, 0.7, 1 }, { id = "red", 1, 0.42, 0.38 } }
 
+local function aPlace(row)
+    if type(row.x) ~= "number" or type(row.y) ~= "number" or type(row.name) ~= "string" then return nil end
+    if type(row.id) ~= "number" then row.id = nil end
+    return row
+end
+
+function Places.aRoute(row)
+    if type(row.stops) ~= "table" then return nil end
+    for _, stop in ipairs(row.stops) do
+        if type(stop) ~= "table" or type(stop.x) ~= "number" or type(stop.y) ~= "number" or type(stop.name) ~= "string" or stop.id == nil then return nil end
+    end
+    for _, v in ipairs(row.vias or {}) do if type(v) ~= "table" or type(v.key) ~= "table" or type(v.key.x) ~= "number" or type(v.key.y) ~= "number" then return nil end end
+    for _, k in ipairs(row.avoid or {}) do if type(k) ~= "table" or type(k.x) ~= "number" or type(k.y) ~= "number" then return nil end end
+    return row
+end
+
 function Places.load()
     Places.list, Places.routes, Places.nextId = {}, {}, 1
-    for _, row in ipairs(Store.load("places") or {}) do
-        if row.x and row.y then
-            Places.list[#Places.list + 1] = row
-            if row.id and row.id >= Places.nextId then Places.nextId = row.id + 1 end
-        end
+    for _, row in ipairs(Store.load("places", aPlace) or {}) do
+        Places.list[#Places.list + 1] = row
+        if row.id and row.id >= Places.nextId then Places.nextId = row.id + 1 end
     end
-    for _, row in ipairs(Store.load("routes") or {}) do if row.name then Places.routes[#Places.routes + 1] = row end end
+    Places.routes = Store.load("routes", function(row) return type(row.name) == "string" and Places.aRoute(row) or nil end) or {}
 end
 
 function Places.save()
     Places.dirty = false
-    return Store.save("places", Places.list) and Store.save("routes", Places.routes)
+    local ok = Store.save("places", Places.list)
+    return Store.save("routes", Places.routes) and ok
 end
 
 function Places.add(name, x, y, z, icon)
@@ -50,6 +65,11 @@ end
 function Places.color(place)
     for _, c in ipairs(Places.colors) do if c.id == place.color then return c end end
     return Places.colors[1]
+end
+
+function Places.findRoute(name)
+    for _, r in ipairs(Places.routes) do if r.name == name then return r end end
+    return nil
 end
 
 function Places.saveRoute(name, plan)

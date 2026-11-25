@@ -1,5 +1,7 @@
 -- Draws the route, pins, saved places and searched buildings on the full map and
--- the minimap, and answers "what is under the cursor".
+-- the minimap, and answers "what is under the cursor". All of this happens every frame
+-- the map is open, so lines are simplified to what the zoom can show and everything
+-- off screen is left out early.
 local Theme = require "KnoxAtlas/ui/Theme"
 local Targets = require "KnoxAtlas/ui/Targets"
 local Select = require "KnoxAtlas/ui/Select"
@@ -16,59 +18,192 @@ local MapLayer = { hits = {} }
 
 local SIZE = 22
 
-local function project(map, x, y)
-    return map.mapAPI:worldToUIX(x, y), map.mapAPI:worldToUIY(x, y)
-end
-
--- Liang-Barsky clip to the panel, so nothing is drawn outside the minimap.
-local function clip(x1, y1, x2, y2, w, h)
-    local t0, t1, dx, dy = 0, 1, x2 - x1, y2 - y1
-    local p, q = { -dx, dx, -dy, dy }, { x1, w - x1, y1, h - y1 }
-    for i = 1, 4 do
-        if p[i] == 0 then
-            if q[i] < 0 then return nil end
-        else
-            local r = q[i] / p[i]
-            if p[i] < 0 then
-                if r > t1 then return nil end
-                if r > t0 then t0 = r end
-            else
-                if r < t0 then return nil end
-                if r < t1 then t1 = r end
-            end
-        end
+-- World to screen for this frame. The map's own projection is a straight scaling and
+-- turning, so three points give all of it; asking the engine for each point costs far
+-- more. A fourth point checks that it still holds, and the engine is asked if not.
+local function projector(map)
+    local api = map.mapAPI
+    local cx, cy = api:uiToWorldX(map.width / 2, map.height / 2), api:uiToWorldY(map.width / 2, map.height / 2)
+    local STEP = 500
+    local x0, y0 = api:worldToUIX(cx, cy), api:worldToUIY(cx, cy)
+    local ax, ay = (api:worldToUIX(cx + STEP, cy) - x0) / STEP, (api:worldToUIY(cx + STEP, cy) - y0) / STEP
+    local bx, by = (api:worldToUIX(cx, cy + STEP) - x0) / STEP, (api:worldToUIY(cx, cy + STEP) - y0) / STEP
+    local px, py = cx - 400, cy + 300
+    local ex, ey = x0 - 400 * ax + 300 * bx, y0 - 400 * ay + 300 * by
+    if math.abs(ex - api:worldToUIX(px, py)) + math.abs(ey - api:worldToUIY(px, py)) > 1.5 then
+        return function(x, y) return api:worldToUIX(x, y), api:worldToUIY(x, y) end
     end
-    return x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy
+    return function(x, y)
+        local dx, dy = x - cx, y - cy
+        return x0 + dx * ax + dy * bx, y0 + dx * ay + dy * by
+    end
 end
 
+-- One straight piece, cut to the panel so nothing is drawn outside the minimap.
 local function line(map, x1, y1, x2, y2, width, c, a)
-    local ax, ay, bx, by = clip(x1, y1, x2, y2, map.width, map.height)
-    if ax then map:drawLine(nil, ax, ay, bx, by, width, a, c[1], c[2], c[3]) end
+    local w, h = map.width, map.height
+    if (x1 < 0 and x2 < 0) or (y1 < 0 and y2 < 0) or (x1 > w and x2 > w) or (y1 > h and y2 > h) then return end
+    if x1 < 0 or x1 > w or y1 < 0 or y1 > h or x2 < 0 or x2 > w or y2 < 0 or y2 > h then
+        local dx, dy, t0, t1 = x2 - x1, y2 - y1, 0, 1
+        for side = 1, 4 do
+            local p = side == 1 and -dx or side == 2 and dx or side == 3 and -dy or dy
+            local q = side == 1 and x1 or side == 2 and w - x1 or side == 3 and y1 or h - y1
+            if p == 0 then
+                if q < 0 then return end
+            else
+                local r = q / p
+                if p < 0 then
+                    if r > t1 then return end
+                    if r > t0 then t0 = r end
+                else
+                    if r < t0 then return end
+                    if r < t1 then t1 = r end
+                end
+            end
+        end
+        x1, y1, x2, y2 = x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy
+    end
+    map:drawLine(nil, x1, y1, x2, y2, width, a, c[1], c[2], c[3])
 end
 
-local function polyline(map, pts, width, c, a)
-    local px, py = project(map, pts[1], pts[2])
-    for i = 2, #pts / 2 do
-        local x, y = project(map, pts[i * 2 - 1], pts[i * 2])
-        -- Skip sub-pixel steps on long routes at low zoom.
-        if i == #pts / 2 or math.abs(x - px) + math.abs(y - py) > 2 then
-            line(map, px, py, x, y, width, c, a)
-            -- Fills the notch thick lines leave at a bend.
-            if i < #pts / 2 and x > 4 and y > 4 and x < map.width - 4 and y < map.height - 4 then
-                map:drawRect(x - width / 2 + 0.5, y - width / 2 + 0.5, width - 1, width - 1, a, c[1], c[2], c[3])
+-- Points that stray less than `tolerance` from the line are left out. Works along the
+-- line once; every dropped point is checked against the piece that replaces it.
+local function simplify(pts, tolerance)
+    local n = #pts / 2
+    if n <= 2 or tolerance < 0.5 then return pts end
+    local out, from = { pts[1], pts[2] }, 1
+    for i = 2, n - 1 do
+        local far = false
+        for k = from + 1, i do
+            if Util.project(pts[k * 2 - 1], pts[k * 2], pts[from * 2 - 1], pts[from * 2], pts[i * 2 + 1], pts[i * 2 + 2]) > tolerance then far = true break end
+        end
+        -- A long gentle run is cut now and then so the check above stays short.
+        if far or i - from >= 24 then
+            out[#out + 1], out[#out + 2] = pts[i * 2 - 1], pts[i * 2]
+            from = i
+        end
+    end
+    out[#out + 1], out[#out + 2] = pts[n * 2 - 1], pts[n * 2]
+    return out
+end
+MapLayer.simplify = simplify
+
+-- The stretches of a leg the player may see and those through country they have not
+-- discovered, of which only the two ends are shown.
+local PIECE = 40
+local rebuilt = false
+local function runsOf(leg, order)
+    local all = Options.get("unexplored") == true
+    local now = getTimestampMs()
+    if leg.runs and leg.runsAll == all and (leg.runsDone or now - leg.runsAt < 4000 + order * 350) then return leg.runs end
+    local pts, n = leg.pts, #leg.pts / 2
+    -- One leg a frame; the others wait their turn.
+    if rebuilt and not all then
+        if leg.runs and leg.runsAll == all then return leg.runs end
+        return { { known = false, pts = { pts[1], pts[2], pts[n * 2 - 1], pts[n * 2] } } }
+    end
+    rebuilt = true
+    local runs, run, hiddenAny = {}, nil, false
+    local function add(x, y, known)
+        if not run or run.known ~= known then
+            local last = run
+            run = { known = known, pts = {}, lod = {} }
+            runs[#runs + 1] = run
+            -- Neighbours share the point where one ends and the next begins.
+            if last then
+                run.pts[1], run.pts[2] = last.pts[#last.pts - 1], last.pts[#last.pts]
             end
-            px, py = x, y
+        end
+        run.pts[#run.pts + 1], run.pts[#run.pts + 2] = x, y
+        if not known then hiddenAny = true end
+    end
+    if all then
+        runs[1] = { known = true, pts = pts, lod = {} }
+    else
+        add(pts[1], pts[2], Game.known(pts[1], pts[2]))
+        for i = 2, n do
+            local ax, ay, bx, by = pts[i * 2 - 3], pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2]
+            local pieces = math.max(1, math.ceil(Util.dist(ax, ay, bx, by) / PIECE))
+            for p = 1, pieces do
+                local f = p / pieces
+                local x, y = ax + (bx - ax) * f, ay + (by - ay) * f
+                add(x, y, Game.known(x, y))
+            end
+        end
+    end
+    leg.runs, leg.runsAll, leg.runsAt, leg.runsDone = runs, all, now, not hiddenAny
+    return runs
+end
+
+-- A run for a zoom, worked out once per doubling of it: simplified, and cut into
+-- stretches with the box around each, so those off screen are left out at once.
+local STRETCH = 24
+local function stretchesFor(run, scale)
+    local level, tolerance = 0, (scale < 0.5 and 1.5 or 0.8) / scale
+    while tolerance > 1 and level < 8 do level, tolerance = level + 1, tolerance / 2 end
+    local list = run.lod[level]
+    if list then return list end
+    local pts = simplify(run.pts, level == 0 and 0 or 2 ^ (level - 1))
+    local n, i = #pts / 2, 1
+    list = {}
+    while i < n do
+        local last = math.min(i + STRETCH, n)
+        local s = { joined = i > 1, pts = {}, x1 = pts[i * 2 - 1], y1 = pts[i * 2], x2 = pts[i * 2 - 1], y2 = pts[i * 2] }
+        for k = i, last do
+            local x, y = pts[k * 2 - 1], pts[k * 2]
+            s.pts[#s.pts + 1], s.pts[#s.pts + 2] = x, y
+            s.x1, s.x2, s.y1, s.y2 = math.min(s.x1, x), math.max(s.x2, x), math.min(s.y1, y), math.max(s.y2, y)
+        end
+        list[#list + 1] = s
+        i = last
+    end
+    run.lod[level] = list
+    return list
+end
+
+local SX, SY = {}, {}
+local function polyline(map, to, stretch, scale, wide, narrow, dark, c)
+    local w, h = map.width, map.height
+    local ax, ay = to(stretch.x1, stretch.y1)
+    local bx, by = to(stretch.x2, stretch.y1)
+    local cx, cy = to(stretch.x1, stretch.y2)
+    local dx, dy = to(stretch.x2, stretch.y2)
+    if math.max(ax, bx, cx, dx) < -10 or math.min(ax, bx, cx, dx) > w + 10 or math.max(ay, by, cy, dy) < -10 or math.min(ay, by, cy, dy) > h + 10 then return end
+    local pts = stretch.pts
+    local n = #pts / 2
+    for i = 1, n do SX[i], SY[i] = to(pts[i * 2 - 1], pts[i * 2]) end
+    for pass = 1, 2 do
+        local width, colour = pass == 1 and wide or narrow, pass == 1 and dark or c
+        for i = stretch.joined and 1 or 2, n do
+            local x, y = SX[i], SY[i]
+            if i > 1 then line(map, SX[i - 1], SY[i - 1], x, y, width, colour, 1) end
+            -- Fills the notch thick lines leave at a bend, where it can be seen.
+            if scale > 1 and i < n and x > 4 and y > 4 and x < w - 4 and y < h - 4 then
+                map:drawRect(x - width / 2 + 0.5, y - width / 2 + 0.5, width - 1, width - 1, 1, colour[1], colour[2], colour[3])
+            end
         end
     end
 end
 
-local function dashed(map, x1, y1, x2, y2, c)
-    local ax, ay = project(map, x1, y1)
-    local bx, by = project(map, x2, y2)
+local function dashed(map, to, x1, y1, x2, y2, c)
+    local ax, ay = to(x1, y1)
+    local bx, by = to(x2, y2)
     local d = Util.dist(ax, ay, bx, by)
     if d < 2 then return end
-    local n = math.min(math.floor(d / 14) + 1, 120)
-    for i = 0, n - 1 do
+    -- Only the dashes that can be on screen.
+    local w, h = map.width, map.height
+    if (ax < 0 and bx < 0) or (ay < 0 and by < 0) or (ax > w and bx > w) or (ay > h and by > h) then return end
+    local n = math.floor(d / 14) + 1
+    local first, last = 0, n - 1
+    if n > 60 then
+        -- The middle of the panel is nearest to this far along.
+        local _, _, _, t = Util.project(w / 2, h / 2, ax, ay, bx, by)
+        local reach = (w + h) / d / 2
+        first, last = math.max(0, math.floor((t - reach) * n)), math.min(n - 1, math.ceil((t + reach) * n))
+        local skip = math.ceil((last - first + 1) / 90)
+        if skip > 1 then n, first, last = math.ceil(n / skip), math.floor(first / skip), math.ceil(last / skip) end
+    end
+    for i = first, last do
         local f, g = i / n, math.min((i + 0.55) / n, 1)
         line(map, ax + (bx - ax) * f, ay + (by - ay) * f, ax + (bx - ax) * g, ay + (by - ay) * g, 3, c, 0.9)
     end
@@ -76,18 +211,24 @@ end
 
 local DARK = { 0.03, 0.05, 0.1 }
 
-local function drawRoute(map, mini)
+local LATER = { 0.35, 0.5, 0.75 }
+local function drawRoute(map, to, scale, mini)
     local x, y = Game.position()
-    for i, leg in ipairs(Route.legs) do
-        local c = i == 1 and Theme.route or { 0.35, 0.5, 0.75 }
+    rebuilt = false
+    for i = #Route.legs, 1, -1 do
+        local leg = Route.legs[i]
+        local c = i == 1 and Theme.route or LATER
         local n = #leg.pts
         if leg.direct then
-            dashed(map, leg.pts[1], leg.pts[2], leg.pts[3], leg.pts[4], c)
+            dashed(map, to, leg.pts[1], leg.pts[2], leg.pts[3], leg.pts[4], c)
         else
-            polyline(map, leg.pts, mini and 5 or 7, DARK, 1)
-            polyline(map, leg.pts, mini and 3 or 4, c, 1)
-            if i == 1 and leg.startGap > 3 then dashed(map, Route.originX or x, Route.originY or y, leg.pts[1], leg.pts[2], c) end
-            if leg.endGap > 3 then dashed(map, leg.pts[n - 1], leg.pts[n], leg.stop.x, leg.stop.y, c) end
+            for _, run in ipairs(runsOf(leg, i)) do
+                local p = run.pts
+                if run.known then for _, stretch in ipairs(stretchesFor(run, scale)) do polyline(map, to, stretch, scale, mini and 5 or 7, mini and 3 or 4, DARK, c) end
+                else dashed(map, to, p[1], p[2], p[#p - 1], p[#p], c) end
+            end
+            if i == 1 and leg.startGap > 3 then dashed(map, to, Route.originX or x, Route.originY or y, leg.pts[1], leg.pts[2], c) end
+            if leg.endGap > 3 then dashed(map, to, leg.pts[n - 1], leg.pts[n], leg.stop.x, leg.stop.y, c) end
         end
     end
 end
@@ -105,36 +246,85 @@ end
 
 local function inside(map, x, y, pad) return x > -pad and y > -pad and x < map.width + pad and y < map.height + pad end
 
+-- Buildings the player has been in, by map square, so only those on screen are visited.
+local SQUARE = 128
+local Grid = { list = nil, at = 0, cells = {} }
+local function index()
+    if Grid.list ~= Memory.buildingList then Grid.list, Grid.at, Grid.cells = Memory.buildingList, 0, {} end
+    if not World.ready then return end
+    for _ = 1, 100 do
+        local id = Grid.list[Grid.at + 1]
+        if not id then return end
+        Grid.at = Grid.at + 1
+        local b = World.byId[id]
+        if b then
+            local k = math.floor(b.cx / SQUARE) * 1000 + math.floor(b.cy / SQUARE)
+            Grid.cells[k] = Grid.cells[k] or {}
+            table.insert(Grid.cells[k], b)
+        end
+    end
+end
+
+local LOOKS = {
+    done = { "map_checkmark", { 0.1, 0.45, 0.12 } }, marked = { "map_checkmark", { 0.1, 0.45, 0.12 } },
+    partial = { "map_exclamation", { 0.75, 0.42, 0 } }, entered = { "map_eye", { 0.25, 0.25, 0.3 } },
+}
+local MOST = 250
+
+local function drawBuildings(map, to)
+    local api, w, h = map.mapAPI, map.width, map.height
+    local x1, y1, x2, y2 = nil, nil, nil, nil
+    for corner = 0, 3 do
+        local ux, uy = (corner == 1 or corner == 2) and w or 0, corner >= 2 and h or 0
+        local x, y = api:uiToWorldX(ux, uy), api:uiToWorldY(ux, uy)
+        x1, x2 = x1 and math.min(x1, x) or x, x2 and math.max(x2, x) or x
+        y1, y2 = y1 and math.min(y1, y) or y, y2 and math.max(y2, y) or y
+    end
+    local taken, drawn = {}, 0
+    for cx = math.floor(x1 / SQUARE), math.floor(x2 / SQUARE) do
+        for cy = math.floor(y1 / SQUARE), math.floor(y2 / SQUARE) do
+            local list = Grid.cells[cx * 1000 + cy]
+            for i = 1, list and #list or 0 do
+                local b = list[i]
+                local x, y = to(b.cx, b.cy)
+                if x > -10 and y > -10 and x < w + 10 and y < h + 10 then
+                    -- One mark to a spot: more would only cover each other.
+                    local k = math.floor(x / 14) * 1000 + math.floor(y / 14)
+                    local look = not taken[k] and LOOKS[Memory.progress(b)]
+                    if look then
+                        taken[k] = true
+                        local c = look[2]
+                        map:drawTextureScaledAspect(Theme.icon(look[1]), x - 8, y - 8, 16, 16, 0.95, c[1], c[2], c[3])
+                        drawn = drawn + 1
+                        if drawn >= MOST then return end
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- Full map: called after the map is drawn and before its panels.
 function MapLayer.draw(map)
     local hits = {}
     MapLayer.hits = hits
     local scale = map.mapAPI:getWorldScale()
+    local to = projector(map)
     local function hit(rect, target) if rect then rect.target = target hits[#hits + 1] = rect end end
 
-    if Options.get("layerBuildings") and scale > 0.35 then
-        for id in pairs(Memory.buildings) do
-            local b = World.byId[id]
-            if b then
-                local x, y = project(map, b.cx, b.cy)
-                if inside(map, x, y, 10) then
-                    local progress = Memory.progress(b)
-                    local icon = progress == "done" and "map_checkmark" or (progress == "partial" and "map_exclamation" or "map_eye")
-                    local c = progress == "done" and { 0.1, 0.45, 0.12 } or (progress == "partial" and { 0.75, 0.42, 0 } or { 0.25, 0.25, 0.3 })
-                    map:drawTextureScaledAspect(Theme.icon(icon), x - 8, y - 8, 16, 16, 0.95, c[1], c[2], c[3])
-                end
-            end
-        end
+    if Options.get("layerBuildings") then
+        index()
+        if scale > 0.6 then drawBuildings(map, to) end
     end
 
-    if #Route.legs > 0 then drawRoute(map, false) end
+    if #Route.legs > 0 then drawRoute(map, to, scale, false) end
 
     -- Pins that would overlap are merged into one with a count.
     local groups, order = {}, {}
     for _, p in ipairs(Select.pins) do
-        local x, y = project(map, p.target.x, p.target.y)
+        local x, y = to(p.target.x, p.target.y)
         if inside(map, x, y, SIZE) then
-            local k = tostring(math.floor(x / (SIZE + 4))) .. ":" .. tostring(math.floor(y / (SIZE + 4)))
+            local k = math.floor(x / (SIZE + 4)) * 1000 + math.floor(y / (SIZE + 4))
             local g = groups[k]
             if not g then
                 g = { x = x, y = y, pin = p, n = 0 }
@@ -152,14 +342,19 @@ function MapLayer.draw(map)
 
     if Options.get("layerSaved") then
         for _, place in ipairs(Places.list) do
-            local x, y = project(map, place.x, place.y)
+            local x, y = to(place.x, place.y)
             local rect = pin(map, x, y, place.icon, Places.color(place), SIZE)
-            if rect and scale > 0.5 then Theme.chip(map, place.name, x, rect.y2 + 2, Theme.text, true) end
-            hit(rect, Targets.saved(place))
+            if rect then
+                if scale > 0.5 then Theme.chip(map, place.name, x, rect.y2 + 2, Theme.text, true) end
+                hit(rect, Targets.saved(place))
+            end
         end
         for _, v in pairs(Memory.vehicles) do
-            local x, y = project(map, v.x, v.y)
-            if v.own then hit(pin(map, x, y, "map_steeringwheel", { 0.6, 0.85, 1 }, 18), Targets.vehicle(v)) end
+            if v.own then
+                local x, y = to(v.x, v.y)
+                local rect = pin(map, x, y, "map_steeringwheel", { 0.6, 0.85, 1 }, 18)
+                if rect then hit(rect, Targets.vehicle(v)) end
+            end
         end
     end
 
@@ -167,18 +362,20 @@ function MapLayer.draw(map)
         local number = 0
         for _, stop in ipairs(Route.plan.stops) do
             if not stop.done then number = number + 1 end
-            local x, y = project(map, stop.x, stop.y)
-            local rect = pin(map, x, y, stop.done and "map_checkmark" or nil, stop.done and Theme.dim or { 0.55, 0.75, 1 }, SIZE, not stop.done and tostring(number) or nil)
-            if rect and not stop.done and scale > 0.3 then Theme.chip(map, stop.name, x, rect.y2 + 2, Theme.text, true) end
-            hit(rect, Targets.stop(stop))
+            local x, y = to(stop.x, stop.y)
+            local rect = pin(map, x, y, stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, stop.done and Theme.dim or { 0.55, 0.75, 1 }, SIZE, not stop.done and tostring(number) or nil)
+            if rect then
+                if not stop.done and scale > 0.3 then Theme.chip(map, stop.name, x, rect.y2 + 2, Theme.text, true) end
+                hit(rect, Targets.stop(stop))
+            end
         end
         for _, v in ipairs(Route.plan.vias) do
-            local x, y = project(map, v.key.x, v.key.y)
-            if inside(map, x, y, 20) then map:drawTextureScaledAspect(Theme.icon("map_checkmark"), x - 8, y - 8, 16, 16, 1, 0.1, 0.4, 0.9) end
+            local x, y = to(v.key.x, v.key.y)
+            if inside(map, x, y, 20) then map:drawTextureScaledAspect(Theme.icon(v.lost and "map_exclamation" or "map_checkmark"), x - 8, y - 8, 16, 16, 1, v.lost and 0.8 or 0.1, v.lost and 0.1 or 0.4, v.lost and 0.1 or 0.9) end
         end
         for _, k in ipairs(Route.plan.avoid) do
-            local x, y = project(map, k.x, k.y)
-            if inside(map, x, y, 20) then map:drawTextureScaledAspect(Theme.icon("map_x"), x - 8, y - 8, 16, 16, 1, 0.8, 0.1, 0.1) end
+            local x, y = to(k.x, k.y)
+            if inside(map, x, y, 20) then map:drawTextureScaledAspect(Theme.icon(k.lost and "map_exclamation" or "map_x"), x - 8, y - 8, 16, 16, 1, 0.8, 0.1, 0.1) end
         end
     end
 
@@ -192,9 +389,11 @@ end
 -- Minimap: only what helps while moving.
 function MapLayer.drawMini(map)
     if not Options.get("minimap") then return end
-    if #Route.legs > 0 then drawRoute(map, true) end
+    if #Route.legs == 0 and #Select.pins == 0 then return end
+    local to = projector(map)
+    if #Route.legs > 0 then drawRoute(map, to, map.mapAPI:getWorldScale(), true) end
     local function dot(x, y, icon, c)
-        local ux, uy = project(map, x, y)
+        local ux, uy = to(x, y)
         if ux > 8 and uy > 8 and ux < map.width - 8 and uy < map.height - 8 then pin(map, ux, uy, icon, c, 14) end
     end
     for i = 1, math.min(#Select.pins, 30) do dot(Select.pins[i].target.x, Select.pins[i].target.y, Select.pins[i].target.icon, Select.pins[i].color) end
@@ -224,7 +423,8 @@ function MapLayer.context(map, x, y)
     if not ctx.target then
         if Roads.ready and ctx.known then
             -- Easier to hit when zoomed out, never wider than the road looks.
-            ctx.road = Roads.at(wx, wy, math.max(4, 10 / map.mapAPI:getWorldScale()))
+            local edge, hit = Roads.at(wx, wy, math.max(4, 10 / map.mapAPI:getWorldScale()))
+            ctx.road = edge and Game.known(hit.x, hit.y) and edge or nil
         end
         ctx.target = ctx.known and Targets.point(wx, wy) or { kind = "point", name = Theme.t("unexplored"), x = wx, y = wy, z = 0, icon = "map_target" }
     end

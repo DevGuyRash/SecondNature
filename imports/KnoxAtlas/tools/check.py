@@ -62,7 +62,7 @@ def check_requires():
 DYNAMIC = {
     "cat_": r'id = "(\w+)", icon = "map_\w+", rooms',
     "chance": None, "color_": None, "icon_": None, "kind_": None, "layer_": None, "obj_": None, "opt_": None,
-    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None,
+    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None, "why": None,
 }
 
 
@@ -70,7 +70,7 @@ def check_text():
     table = json.loads((LUA / "shared/Translate/EN/UI.json").read_text())
     text = "\n".join(p.read_text() for p in sources())
     used = {k for k in re.findall(r'(?<![\w.])t\("(\w+)"', text)} | {k for k in re.findall(r'Theme\.t\("(\w+)"', text)}
-    used |= {k for k in re.findall(r'"UI_KnoxAtlas_(\w+)"', text)}
+    used |= {k for k in re.findall(r'"UI_KnoxAtlas_(\w+)"', text)} | {k for k in re.findall(r'Game\.tell\("(\w+)"', text)}
     used = {k for k in used if k not in DYNAMIC}
     for key in sorted(used):
         if "UI_KnoxAtlas_" + key not in table:

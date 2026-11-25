@@ -53,7 +53,7 @@ function Roads.builder(raw)
 
     local function addStreet(r)
         if #r.pts < 4 or Roads.isRail(r.name) then return end
-        local s = { id = #streets + 1, name = r.name, width = math.max(r.width or 6, 2), pts = r.pts, cum = { 0 }, cuts = {} }
+        local s = { id = #streets + 1, name = r.name, lower = string.lower(r.name), width = math.max(r.width or 6, 2), pts = r.pts, cum = { 0 }, cuts = {} }
         s.highway = Roads.isHighway(s)
         streets[s.id] = s
         for i = 1, #r.pts / 2 - 1 do
@@ -190,37 +190,39 @@ function Roads.builder(raw)
     end
 
     -- Connected parts, so a destination never snaps only to an isolated track.
+    local part, size, biggest, stack, nextNode = 0, {}, nil, {}, 1
     local function finish()
-        local part, size, biggest = 0, {}, nil
-        for _, n in ipairs(nodes) do
-            if not n.part then
+        for _ = 1, 40 do
+            local at = table.remove(stack)
+            if at then
+                size[part] = size[part] + 1
+                for _, e in ipairs(at.edges) do
+                    local o = e.a == at and e.b or e.a
+                    if not o.part then o.part = part stack[#stack + 1] = o end
+                end
+            else
+                if part > 0 and (not biggest or size[part] > size[biggest]) then biggest = part end
+                while nodes[nextNode] and nodes[nextNode].part do nextNode = nextNode + 1 end
+                local n = nodes[nextNode]
+                if not n then
+                    Roads.nodes, Roads.edges, Roads.streets, Roads.grid, Roads.main, Roads.parts = nodes, edges, streets, edgeGrid, biggest, size
+                    Roads.ready = true
+                    return true
+                end
                 part = part + 1
                 size[part] = 0
-                local stack = { n }
                 n.part = part
-                while #stack > 0 do
-                    local at = table.remove(stack)
-                    size[part] = size[part] + 1
-                    for _, e in ipairs(at.edges) do
-                        local o = e.a == at and e.b or e.a
-                        if not o.part then o.part = part stack[#stack + 1] = o end
-                    end
-                end
-                if not biggest or size[part] > size[biggest] then biggest = part end
+                stack[1] = n
             end
         end
-        Roads.nodes, Roads.edges, Roads.streets, Roads.grid, Roads.main, Roads.parts = nodes, edges, streets, edgeGrid, biggest, size
-        Roads.ready = true
+        return false
     end
 
     local phases = { { raw, addStreet }, { segs, crossings }, { streets, ends }, { streets, split } }
     local phase, i = 1, 1
     return function()
         local p = phases[phase]
-        if not p then
-            finish()
-            return true
-        end
+        if not p then return finish() end
         if i > #p[1] then
             phase, i = phase + 1, 1
             return false
@@ -305,6 +307,10 @@ function Roads.speed(street)
     return 8
 end
 
+-- A place whose danger cannot be read is not a safe place.
+local UNKNOWN_RISK = 0.5
+local samples = 0
+
 local function edgeCost(edge, opts)
     if opts.avoid and opts.avoid[edge.id] then return nil end
     local cost = edge.length
@@ -314,7 +320,8 @@ local function edgeCost(edge, opts)
             local steps, sum = math.max(1, math.floor(edge.length / 60)), 0
             for i = 0, steps do
                 local px, py = Roads.pointAlong(edge.pts, edge.cum, edge.length * i / steps)
-                sum = sum + opts.risk(px, py)
+                samples = samples + 1
+                sum = sum + (opts.risk(px, py) or UNKNOWN_RISK)
             end
             edge.risk = sum / (steps + 1)
         end
@@ -370,11 +377,13 @@ local function seedsFor(place, opts)
     return seeds
 end
 
--- Dijkstra with a straight-line bound. The bound is scaled by the cheapest
--- possible cost per tile, so it never overestimates.
-local function search(from, to, opts)
+-- Dijkstra with a straight-line bound, a few junctions per step. The bound is scaled
+-- by the cheapest possible cost per tile, so it never overestimates.
+-- Returns step, which returns true when finished, and a table that then holds `found`.
+local function searcher(from, to, opts)
+    local out = {}
     local starts, ends = seedsFor(from, opts), seedsFor(to, opts)
-    if #starts == 0 or #ends == 0 then return nil end
+    if #starts == 0 or #ends == 0 then return function() return true end, out end
     local goal, gx, gy, slack = {}, to.x or to.node.x, to.y or to.node.y, 0
     for _, s in ipairs(ends) do
         if not goal[s.node.id] or s.cost < goal[s.node.id].cost then goal[s.node.id] = s end
@@ -405,40 +414,53 @@ local function search(from, to, opts)
             end
         end
     end
-    local visited = 0
-    while #heap > 0 do
-        local top = heapPop(heap)
-        local n = top[2]
-        if finishCost and top[1] >= finishCost then break end
-        if not closed[n.id] then
-            closed[n.id] = true
-            visited = visited + 1
-            local g = goal[n.id]
-            if g and (not finishCost or best[n.id] + g.cost < finishCost) then finish, finishCost = g, best[n.id] + g.cost end
-            for _, e in ipairs(n.edges) do
-                local o = e.a == n and e.b or e.a
-                if not closed[o.id] then
-                    local c = edgeCost(e, opts)
-                    if c then
-                        local cost = best[n.id] + c
-                        if not best[o.id] or cost < best[o.id] then
-                            best[o.id] = cost
-                            came[o.id] = { edge = e, from = n }
-                            heapPush(heap, cost + bound(o), o)
+    local function conclude()
+        if direct and (not finishCost or direct.cost <= finishCost) then
+            out.found = { cost = direct.cost, direct = direct }
+        elseif finish then
+            local back, n = {}, finish.node
+            while came[n.id].edge do
+                back[#back + 1] = came[n.id]
+                n = came[n.id].from
+            end
+            local chain = {}
+            for i = #back, 1, -1 do chain[#chain + 1] = { edge = back[i].edge, from = back[i].from } end
+            out.found = { cost = finishCost, chain = chain, startSeed = came[n.id].seed, endSeed = finish }
+        end
+        return true
+    end
+    local function step()
+        local before = samples
+        for _ = 1, 12 do
+            -- Reading how dangerous a road is costs more than the rest together.
+            if samples - before > 8 then return false end
+            if #heap == 0 then return conclude() end
+            local top = heapPop(heap)
+            local n = top[2]
+            if finishCost and top[1] >= finishCost then return conclude() end
+            if not closed[n.id] then
+                closed[n.id] = true
+                local g = goal[n.id]
+                if g and (not finishCost or best[n.id] + g.cost < finishCost) then finish, finishCost = g, best[n.id] + g.cost end
+                for _, e in ipairs(n.edges) do
+                    local o = e.a == n and e.b or e.a
+                    if not closed[o.id] then
+                        local c = edgeCost(e, opts)
+                        if c then
+                            local cost = best[n.id] + c
+                            if not best[o.id] or cost < best[o.id] then
+                                best[o.id] = cost
+                                came[o.id] = { edge = e, from = n }
+                                heapPush(heap, cost + bound(o), o)
+                            end
                         end
                     end
                 end
             end
         end
+        return false
     end
-    if direct and (not finishCost or direct.cost <= finishCost) then return { cost = direct.cost, direct = direct, visited = visited } end
-    if not finish then return nil, visited end
-    local chain, n = {}, finish.node
-    while came[n.id].edge do
-        table.insert(chain, 1, { edge = came[n.id].edge, from = came[n.id].from })
-        n = came[n.id].from
-    end
-    return { cost = finishCost, chain = chain, startSeed = came[n.id].seed, endSeed = finish, visited = visited }
+    return step, out
 end
 
 local function emit(out, x, y)
@@ -488,59 +510,102 @@ end
 
 -- Drives from one point to another, through `vias` (edges, in order, either way).
 -- opts = { objective = "short"|"fast"|"quiet", avoidHighways, avoid = {[edgeId]=true}, risk = fn(x,y) }
-function Roads.route(x1, y1, x2, y2, opts, vias)
-    opts = opts or {}
-    local from = { x = x1, y = y1, hits = Roads.near(x1, y1) }
-    local to = { x = x2, y = y2, hits = Roads.near(x2, y2) }
-    if #from.hits == 0 or #to.hits == 0 then return nil, "no road nearby" end
-    -- states[i] = best way to be at each end of via i, having driven it.
-    local states = { { place = from, cost = 0, parts = {} } }
-    for _, edge in ipairs(vias or {}) do
-        local c = edgeCost(edge, { objective = opts.objective, risk = opts.risk })
-        local nextStates = {}
-        for dir = 1, 2 do
-            local enter, leave = edge.a, edge.b
-            if dir == 2 then enter, leave = edge.b, edge.a end
-            local best = nil
-            for _, st in ipairs(states) do
-                local found = search(st.place, { node = enter, x = enter.x, y = enter.y }, opts)
-                if found and (not best or st.cost + found.cost + c < best.cost) then
-                    local parts = {}
-                    for _, p in ipairs(st.parts) do parts[#parts + 1] = p end
-                    parts[#parts + 1] = { found = found }
-                    parts[#parts + 1] = { edge = edge, dir = dir }
-                    best = { place = { node = leave, x = leave.x, y = leave.y }, cost = st.cost + found.cost + c, parts = parts }
-                end
+-- Returns step and a table; once step returns true it holds `route`, or `why` there is none.
+function Roads.routeJob(x1, y1, x2, y2, opts, vias)
+    local out = {}
+    opts, vias = opts or {}, vias or {}
+    local from, to, states, stage, dir, s = nil, nil, nil, 1, 1, 0
+    local nextStates, best, running, result, cost = nil, nil, nil, nil, 0
+
+    local function build(last)
+        -- viaSpans[i] is where along the result the i-th chosen road starts and ends.
+        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, viaSpans = {} }
+        for _, p in ipairs(last.parts) do
+            if p.found then trace(route, p.found)
+            else
+                local start = route.length
+                emitEdge(route, p.edge, p.dir == 1 and 0 or p.edge.length, p.dir == 1 and p.edge.length or 0)
+                route.viaSpans[#route.viaSpans + 1] = { start, route.length }
             end
-            if best then nextStates[#nextStates + 1] = best end
         end
-        states = nextStates
-        if #states == 0 then return nil, "the chosen road cannot be reached" end
+        trace(route, last.last)
+        if #route.pts < 4 then out.why = "no road to follow" return end
+        local n = #route.pts
+        route.startGap = Util.dist(x1, y1, route.pts[1], route.pts[2])
+        route.endGap = Util.dist(x2, y2, route.pts[n - 1], route.pts[n])
+        out.route = route
     end
-    local best = nil
-    for _, st in ipairs(states) do
-        local found, visited = search(st.place, to, opts)
-        if found and (not best or st.cost + found.cost < best.cost) then
+
+    local function begin()
+        from = { x = x1, y = y1, hits = Roads.near(x1, y1) }
+        to = { x = x2, y = y2, hits = Roads.near(x2, y2) }
+        if #from.hits == 0 or #to.hits == 0 then out.why = "no road nearby" return true end
+        -- states[i] = best way to be at each end of the last via, having driven it.
+        states = { { place = from, cost = 0, parts = {} } }
+        nextStates, best = {}, nil
+        return false
+    end
+
+    -- One more leg-search: from states[s] to whichever end of the current via comes
+    -- next, or to the destination after the last one.
+    local function advance()
+        s = s + 1
+        local via = vias[stage]
+        local st = states[s]
+        if not st then
+            if via then
+                if best then nextStates[#nextStates + 1] = best end
+                best, s = nil, 0
+                dir = dir + 1
+                if dir > 2 then
+                    states, nextStates, dir, stage = nextStates, {}, 1, stage + 1
+                    if #states == 0 then out.why = "the chosen road cannot be reached" return true end
+                end
+                return false
+            end
+            if best then build(best) else out.why = "no connected road" end
+            return true
+        end
+        local target = to
+        if via then
+            local enter = dir == 1 and via.a or via.b
+            target = { node = enter, x = enter.x, y = enter.y }
+            cost = edgeCost(via, { objective = opts.objective, risk = opts.risk })
+        end
+        running, result = searcher(st.place, target, opts)
+        return false
+    end
+
+    local function take()
+        local via, st, found = vias[stage], states[s], result.found
+        running = nil
+        if not found then return end
+        if via then
+            local total = st.cost + found.cost + cost
+            if not best or total < best.cost then
+                local parts, leave = {}, dir == 1 and via.b or via.a
+                for _, p in ipairs(st.parts) do parts[#parts + 1] = p end
+                parts[#parts + 1] = { found = found }
+                parts[#parts + 1] = { edge = via, dir = dir }
+                best = { place = { node = leave, x = leave.x, y = leave.y }, cost = total, parts = parts }
+            end
+        elseif not best or st.cost + found.cost < best.cost then
             best = { cost = st.cost + found.cost, parts = st.parts, last = found }
         end
     end
-    if not best then return nil, "no connected road" end
-    -- viaSpans[i] is where along the result the i-th chosen road starts and ends.
-    local out = { pts = {}, roads = {}, edges = {}, length = 0, cost = best.cost, viaSpans = {} }
-    for _, p in ipairs(best.parts) do
-        if p.found then trace(out, p.found)
-        else
-            local from = out.length
-            emitEdge(out, p.edge, p.dir == 1 and 0 or p.edge.length, p.dir == 1 and p.edge.length or 0)
-            out.viaSpans[#out.viaSpans + 1] = { from, out.length }
-        end
-    end
-    trace(out, best.last)
-    if #out.pts < 4 then return nil, "no road to follow" end
-    local n = #out.pts
-    out.startGap = Util.dist(x1, y1, out.pts[1], out.pts[2])
-    out.endGap = Util.dist(x2, y2, out.pts[n - 1], out.pts[n])
-    return out
+
+    return function()
+        if not states then return begin() end
+        if not running then return advance() end
+        if running() then take() end
+        return false
+    end, out
+end
+
+function Roads.route(x1, y1, x2, y2, opts, vias)
+    local step, out = Roads.routeJob(x1, y1, x2, y2, opts, vias)
+    while not step() do end
+    return out.route, out.why
 end
 
 -- The road under a point, for menus. Edges carry a key that survives a restart.

@@ -43,6 +43,11 @@ function Options.register()
     handle:addSlider("arrive", "UI_KnoxAtlas_opt_arrive", 5, 60, 5, Options.values.arrive, "UI_KnoxAtlas_opt_arrive_tip")
     handle:addTitle("UI_KnoxAtlas_opt_memoryTitle")
     tick("remember")
+    handle:addButton("startOver", "UI_KnoxAtlas_opt_startOver", "UI_KnoxAtlas_opt_startOver_tip", function()
+        local Game = require "KnoxAtlas/Game"
+        if not Game.loaded then return end
+        require("KnoxAtlas/ui/Ask").confirm("history.startOver", getText("UI_KnoxAtlas_startOverAsk"), function() return Game.startOver() end)
+    end)
     local log = handle:addComboBox("log", "UI_KnoxAtlas_opt_log", "UI_KnoxAtlas_opt_log_tip")
     log:addItem("UI_KnoxAtlas_opt_log_off", false)
     log:addItem("UI_KnoxAtlas_opt_log_normal", false)

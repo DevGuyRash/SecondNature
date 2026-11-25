@@ -5,6 +5,7 @@ local World = require "KnoxAtlas/World"
 local Roads = require "KnoxAtlas/Roads"
 local Names = require "KnoxAtlas/Names"
 local Memory = require "KnoxAtlas/Memory"
+local Game = require "KnoxAtlas/Game"
 local Theme = require "KnoxAtlas/ui/Theme"
 local Targets = {}
 
@@ -15,6 +16,8 @@ end
 function Targets.point(x, y)
     local edge, hit = nil, nil
     if Roads.ready then edge, hit = Roads.at(x, y, 60) end
+    -- A street the player has not discovered is not named.
+    if hit and not Game.known(hit.x, hit.y) then edge = nil end
     local name = edge and (hit.d < 8 and edge.street.name or Theme.t("near", edge.street.name)) or (tostring(math.floor(x)) .. ", " .. tostring(math.floor(y)))
     return { kind = "point", name = name, x = x, y = y, z = 0, icon = "map_target" }
 end

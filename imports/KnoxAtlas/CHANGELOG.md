@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.1.0
+
+Speed and memory:
+
+- Searching, looking up an item, building cards, the Nearest and Find more menus, routing, loading, and the regular saves are spread over frames. Before, a search could hold up the game for a tenth to half a second, loading 5,000 remembered containers for over two seconds, and a badly chosen `/pattern/` for half a minute. What is written when the game itself saves or closes is still written at once.
+- The index takes under a third of the memory it did (164 MiB before and 48 MiB now with sixty mods).
+- About 6,000 containers and 150 vehicles that are not yours are remembered; beyond that the ones seen longest ago are let go. Your own are never let go, and buildings stay as searched as they were.
+- The map draws long routes and many visited buildings several times faster.
+- Changing one stop works out only the legs it affects.
+
+Results that could mislead:
+
+- A building is "Searched" only if it was counted while all of it was loaded. Containers that are no longer there stop counting. Marked by you and worked out are told apart.
+- A road you chose that no longer matches the map is kept, shown and no longer silently dropped. A stop that cannot be reached says why.
+- "Fewest zombies" no longer prefers places it cannot read.
+- Places and streets you have not discovered are not listed or named. (A panel may still say how many more there are.)
+- "Could be here" on a building says when only some fixtures hold the item.
+- A skipped stop is not shown as reached.
+- A container whose contents have not arrived from the server is not recorded after a transfer.
+- A restock rule the game does not have counts as unknown instead of off.
+- `/pattern/` is a real regular expression. A wrong pattern or filter says so and is not run in part.
+
+Safety of what you keep:
+
+- Files that cannot be read are kept aside and whatever can be read is used, instead of being written over.
+- A server reset is recognised by the game's own reset number. **Start this world over** in the options is for one that cannot be.
+- Replacing a saved route under another name and removing a saved place or route ask first.
+- A part of the mod that keeps failing rests for a minute instead of being off until you restart.
+- The log no longer holds the server's folder name.
+
+Correction to 2.0.0 below: only the latest change of each container is kept.
+
 ## 2.0.0
 
 Rewritten from scratch. Nothing of 0.1 remains in the mod.

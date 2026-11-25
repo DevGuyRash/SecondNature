@@ -22,8 +22,14 @@ function Theme.t(id, ...)
     return getText("UI_KnoxAtlas_" .. id, ...)
 end
 
+local icons = {}
 function Theme.icon(name)
-    return getTexture("media/ui/LootableMaps/" .. name .. ".png")
+    local icon = icons[name]
+    if not icon then
+        icon = getTexture("media/ui/LootableMaps/" .. name .. ".png")
+        icons[name] = icon
+    end
+    return icon
 end
 
 function Theme.width(text, font) return getTextManager():MeasureStringX(font or UIFont.Small, text) end

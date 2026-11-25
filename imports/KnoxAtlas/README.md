@@ -11,21 +11,23 @@ Everything starts from things you already do.
 | Open the map and type in the field at the top (or Ctrl+F) | Items, kinds of places, streets, saved places, your vehicles. Pick an item to see where you have seen one, and where one could be, nearest and likeliest first |
 | Right-click the map | Only what applies to the thing under the cursor: go there, add a stop, what could be in that building, road choices while you have a route, the nearest of sixteen kinds of place, saved routes, map layers |
 | Right-click an item | **Find more**: the nearest ones you have seen, the likeliest places, or all of them on the map |
-| Right-click a container you have looked into | What was in it and when, what changed since, when it can restock, and whether it is yours |
-| Right-click the door of a building you have entered | How much of it is searched, and marking it done |
+| Right-click a container you have looked into | What was in it and when, what changed since the last visit, and when it can restock. Marking it as yours stops treating it as loot |
+| Right-click the door of a building you have entered | How much of it is searched, and marking it done. "Of at least" means not all of it was loaded when it was counted |
 | Right-click your vehicle | Keeping track of where it is and what is in it |
 | Follow a route | One strip above the hotbar or dashboard with the next turn. Right-click it for options, drag it anywhere |
 
-Search understands `cat:tool`, `in:kitchen`, `is:seen`, `-word`, `a | b`, `"exact words"`, `/pattern/`, and small typos. Searches respect the map's own fog until you choose **Show on map > Places you haven't discovered**. Settings are under Options > Mods.
+Search understands `cat:tool`, `in:kitchen`, `is:seen`, `is:saved`, `-word`, `a | b`, `"exact words"`, small typos, and regular expressions such as `/^(wood|hand) axe$/`. Searches follow the map's own fog until you choose **Show on map > Places you haven't discovered**: places and streets you have not discovered are not listed or named, though a panel may say how many more there are. A route may still use roads you have not discovered; those parts are drawn as a dashed straight line and their streets are not named. Settings are under Options > Mods.
 
-On a server, add `KnoxAtlas` to the mod list. All code runs on the client and nothing is sent anywhere. Saved data is in `Zomboid/Lua/KnoxAtlas/<world>/`.
+On a server, add `KnoxAtlas` to the mod list. All code runs on the client and nothing is sent anywhere. Saved data is in `Zomboid/Lua/KnoxAtlas/<world>/`; a file that cannot be read is kept beside it as `.damaged`. About 6,000 containers are remembered, those looked into most recently, and always the ones you marked as yours or left out of search.
+
+A log of what you do with the mod and what came of it is written to `Zomboid/Logs`, in full unless you choose less under Options > Mods. It stays on your computer. It holds positions and item names but not the server's address.
 
 ## What the words mean
 
 - **Seen by you** is what was really in a container when you last looked.
-- **Could be here** comes from the loot tables your game is running, mods and sandbox settings included. Common, Likely, Possible, Rare and Very rare are the chance per container of that kind, leaving out the small bonus for crowded areas. "Only in some" means it depends on the exact fixture or area, which is not known until you are there.
+- **Could be here** comes from the loot tables your game is running, mods and sandbox settings included. Common, Likely, Possible, Rare and Very rare are the chance per container of that kind, leaving out the small bonus for crowded areas. "Only in some" means it depends on the exact fixture or area, which is not known until you are there. They are never a promise that something is there now.
 - **May have restocked** means the game's own restock rule allows it. The refill is still a roll, and a multiplayer client is not told everything the rule needs.
-- Roads and junctions come from the game's street map. Blocked roads, wrecks and gates are not known. "Fewest zombies" uses the population baked into the map, not live zombies.
+- Roads and junctions come from the game's street map. Blocked roads, wrecks and gates are not known. The street map has no heights, so a road passing over another counts as a junction. "Fewest zombies" uses the population baked into the map, not live zombies. "Shorter order" goes by straight-line distances and is not a proven best.
 
 ## Developing
 

@@ -15,11 +15,12 @@ local Restock = {}
 local ZONES = { TownZone = true, TownZones = true, TrailerPark = true }
 Restock.zones = ZONES
 
--- rules = { interval, maxItems, seenHours, construction }
+-- rules = { interval, maxItems, seenHours, construction }; nil means not known
 -- c = { at = world age last seen, items = count left, looted = bool or nil, playerMade }
 -- place = { zone = type or nil, built, safehouse }
 function Restock.status(rules, c, place, now)
-    if not rules or (rules.interval or 0) <= 0 then return { state = "off" } end
+    if not rules or rules.interval == nil or rules.maxItems == nil then return { state = "unknown" } end
+    if rules.interval <= 0 then return { state = "off" } end
     if c.playerMade then return { state = "never", why = "playerMade" } end
     if not (place and place.zone and ZONES[place.zone]) then return { state = "never", why = "zone" } end
     if rules.construction and place.built then return { state = "never", why = "construction" } end
@@ -59,7 +60,8 @@ function Restock.rules()
         local o = options:getOptionByName(name)
         return o and o:getValue()
     end
-    return { interval = value("HoursForLootRespawn") or 0, maxItems = value("MaxItemsForLootRespawn") or 0,
+    -- A rule this game does not have stays nil: unknown, not zero.
+    return { interval = value("HoursForLootRespawn"), maxItems = value("MaxItemsForLootRespawn"),
         seenHours = value("SeenHoursPreventLootRespawn") or 0, construction = value("ConstructionPreventsLootRespawn") == true, safehouse = Restock.safehouseRule() }
 end
 

@@ -27,7 +27,7 @@ end
 local function menuActions()
     return {
         { id = "map", icon = "map_eye", label = t("openMap"), run = function() return Actions.openMap() end },
-        { id = "skip", label = t("skipStop"), when = function() return #Route.pending() > 1, "only one stop left" end, run = function() Route.setDone(Route.nextStop(), true) end },
+        { id = "skip", label = t("skipStop"), when = function() return #Route.pending() > 1, "only one stop left" end, run = function() Route.setDone(Route.nextStop(), true, true) end },
         { id = "pause", label = t("routePause"), run = function() Route.pause() end },
         { id = "voice", label = t("chime"), checked = function() return Options.get("voice") == true end, run = function() Options.toggle("voice") end },
         { id = "reset", label = t("hudReset"), when = function() return Options.hud ~= nil, "not moved" end, run = function() Options.hud = nil Route.dirty = true end },
@@ -64,7 +64,7 @@ end
 
 -- Announces each turn once, close enough to act on.
 function Hud:announce(view)
-    if not Options.get("voice") or not view.turn then return end
+    if not Options.get("voice") or not view.turn or view.waiting then return end
     local lead = Game.driving() and 70 or 20
     if view.turnIn <= lead and self.announced ~= view.turn then
         self.announced = view.turn
@@ -77,9 +77,14 @@ function Hud:lines(view)
     if view.off and not view.direct then return t("offRoute"), t("toStop", view.stop.name, Game.distance(view.remaining)) end
     local sub = t("toStop", view.stop.name, Game.distance(view.remaining)) .. "  -  " .. Util.duration(view.seconds)
     if view.more > 0 then sub = sub .. "  " .. t("moreStops", tostring(view.more)) end
-    if view.turn then return t("turnIn", t("turn_" .. view.turn.kind, view.turn.street), Game.distance(view.turnIn)), sub end
+    -- A street the player has not discovered is not named.
+    if view.turn then
+        local street = Game.known(view.turn.x, view.turn.y) and view.turn.street or t("theRoad")
+        return t("turnIn", t("turn_" .. view.turn.kind, street), Game.distance(view.turnIn)), sub
+    end
     if view.direct then return t("headFor", view.compass, Game.distance(view.remaining)), sub end
-    return t("continueOn", view.street or t("theRoad")), sub
+    local x, y = Game.position()
+    return t("continueOn", view.street and Game.known(x, y) and view.street or t("theRoad")), sub
 end
 
 function Hud:prerender()

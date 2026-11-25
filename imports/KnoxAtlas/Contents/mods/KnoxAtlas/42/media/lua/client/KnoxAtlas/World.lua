@@ -1,9 +1,9 @@
 -- Every building on the map and the rooms inside it, whether loaded or not.
 -- The engine keeps all of this in memory (IsoMetaGrid), so nothing is cached on
--- disk: about 10,000 buildings and 86,000 rooms index in roughly 100 ms.
+-- disk: about 10,000 buildings and 86,000 rooms index in under half a second.
 local Names = require "KnoxAtlas/Names"
 local Util = require "KnoxAtlas/Util"
-local World = { ready = false, buildings = {}, byRoom = {}, frequency = {}, count = 0, byId = {} }
+local World = { ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {} }
 
 local function nameOf(b)
     local best, bestDf = nil, nil
@@ -22,7 +22,7 @@ local function nameOf(b)
 end
 
 function World.reset()
-    World.ready, World.buildings, World.byRoom, World.frequency, World.count, World.byId = false, {}, {}, {}, 0, {}
+    World.ready, World.buildings, World.byRoom, World.rooms, World.frequency, World.count, World.byId = false, {}, {}, {}, {}, 0, {}
 end
 
 -- `list` behaves like a Java ArrayList of BuildingDef.
@@ -55,7 +55,11 @@ function World.builder(list)
             for name in pairs(rooms) do
                 World.frequency[name] = (World.frequency[name] or 0) + 1
                 local list2 = World.byRoom[name]
-                if not list2 then list2 = {} World.byRoom[name] = list2 end
+                if not list2 then
+                    list2 = {}
+                    World.byRoom[name] = list2
+                    World.rooms[#World.rooms + 1] = name
+                end
                 list2[#list2 + 1] = b.index
             end
         end
@@ -115,25 +119,48 @@ function World.nearest(rooms, x, y, accept)
     return best, bestD
 end
 
--- Buildings that contain any of the rooms, nearest first.
-function World.withRooms(rooms, x, y, limit, accept)
-    local seen, found = {}, {}
-    for _, room in ipairs(rooms) do
-        local list = World.byRoom[room]
-        if list then
-            for i = 1, #list do
-                local index = list[i]
-                if not seen[index] then
-                    seen[index] = true
-                    local b = World.buildings[index]
-                    if not accept or accept(b) then found[#found + 1] = { building = b, d = Util.dist(x, y, b.cx, b.cy) } end
+-- Buildings that contain any of the rooms, nearest first, as a job. Afterwards job.list
+-- holds the nearest `limit` that `accept` allows, job.total how many it allowed and
+-- job.hidden how many it did not.
+function World.withRoomsJob(rooms, x, y, limit, accept)
+    local job, seen = { list = {}, total = 0, hidden = 0 }, {}
+    local r, i = 1, 1
+    job.step = function()
+        local list = rooms[r] and World.byRoom[rooms[r]]
+        if not list then
+            if not rooms[r] then return true end
+            r, i = r + 1, 1
+            return false
+        end
+        for _ = 1, 40 do
+            local index = list[i]
+            if not index then
+                r, i = r + 1, 1
+                return false
+            end
+            i = i + 1
+            if not seen[index] then
+                seen[index] = true
+                local b = World.buildings[index]
+                if accept and not accept(b) then job.hidden = job.hidden + 1
+                else
+                    job.total = job.total + 1
+                    local d, found = Util.dist(x, y, b.cx, b.cy), job.list
+                    local n = #found
+                    if not limit or n < limit or d < found[n].d then
+                        local at = (not limit or n < limit) and n + 1 or n
+                        while at > 1 and found[at - 1].d > d do
+                            found[at] = found[at - 1]
+                            at = at - 1
+                        end
+                        found[at] = { building = b, d = d }
+                    end
                 end
             end
         end
+        return false
     end
-    Util.sortBy(found, function(f) return f.d end)
-    if limit then for i = #found, limit + 1, -1 do found[i] = nil end end
-    return found
+    return job
 end
 
 return World

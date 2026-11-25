@@ -73,13 +73,6 @@ tools/lab.py --root /tmp/lab shot out.png
 tools/lab.py --root /tmp/lab stop
 ```
 
-## What was left out of the specification
+## What is still to be built
 
-| PRD | Instead |
-|---|---|
-| Statistical restock inference (sections 10 and 11) | The engine's rule, which is short and exact. Guessing a rule the game states is worse at any level of sophistication |
-| Provider packs, external refresh and bundled snapshots (section 6) | Live game data covers items, places, loot and roads, for mod maps too. The bundled packs held a few hundred references of unknown age |
-| 117 settings (section 13) | Thirteen. Anything that belongs to one task is in that task's menu |
-| Query builder and expression editor (section 7) | The search field's own syntax |
-| Road-section intervals, recalculation scopes and edit previews (section 8) | Use or avoid a stretch, reorder, undo. A full recalculation takes a few milliseconds, so there is no scope to choose |
-| Remote observation quality grades, contamination models (section 9) | What you saw, when, and what differed next time |
+[prd-plan.md](prd-plan.md) lists what of the PRD is not built yet and the order it is being built in.

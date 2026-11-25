@@ -38,4 +38,4 @@ python3 tools/check.py --game ~/.local/share/Steam/steamapps/common/ProjectZombo
 python3 tools/build.py
 ```
 
-[docs/developing.md](docs/developing.md) covers how the mod is put together, the log, and driving a disposable game (including a private dedicated server) from the command line. [PRD.md](PRD.md) and [docs/approved-scope.md](docs/approved-scope.md) are the original specification and the decisions made on it; [docs/developing.md](docs/developing.md#what-was-left-out-of-the-specification) lists what 2.0 left out and why.
+[docs/developing.md](docs/developing.md) covers how the mod is put together, the log, and driving a disposable game (including a private dedicated server) from the command line. [PRD.md](PRD.md) and [docs/approved-scope.md](docs/approved-scope.md) are the original specification and the decisions made on it; [docs/prd-plan.md](docs/prd-plan.md) lists what is still to be built, in order. [AGENTS.md](AGENTS.md) holds the principles for changing the mod.

@@ -1,0 +1,440 @@
+-- One panel at the bottom left that shows either what is selected or the trip.
+-- It exists only while there is something to show.
+require "ISUI/ISPanelJoypad"
+require "ISUI/ISButton"
+local Theme = require "KnoxAtlas/ui/Theme"
+local Rows = require "KnoxAtlas/ui/Rows"
+local Menus = require "KnoxAtlas/ui/Menus"
+local Actions = require "KnoxAtlas/ui/Actions"
+local Select = require "KnoxAtlas/ui/Select"
+local Targets = require "KnoxAtlas/ui/Targets"
+local Route = require "KnoxAtlas/Route"
+local Trip = require "KnoxAtlas/Trip"
+local Memory = require "KnoxAtlas/Memory"
+local Vehicles = require "KnoxAtlas/Vehicles"
+local World = require "KnoxAtlas/World"
+local Names = require "KnoxAtlas/Names"
+local Items = require "KnoxAtlas/Items"
+local Loot = require "KnoxAtlas/Loot"
+local Options = require "KnoxAtlas/Options"
+local Game = require "KnoxAtlas/Game"
+local Util = require "KnoxAtlas/Util"
+local Log = require "KnoxAtlas/Log"
+
+local Dock = ISPanelJoypad:derive("KnoxAtlasDock")
+local t = Theme.t
+
+function Dock:new(map)
+    local o = ISPanelJoypad.new(self, 10, 0, 380, 200)
+    o.map = map
+    o.backgroundColor, o.borderColor = Theme.bg, Theme.line
+    o.mode, o.version = nil, nil
+    return o
+end
+
+function Dock:createChildren()
+    self.closeButton = ISButton:new(0, 0, 20, 20, "", self, Log.guarded("dock:close", function() self:dismiss("button") end))
+    self.closeButton:initialise()
+    self.closeButton:setImage(getTexture("media/ui/inventoryPanes/Button_Close.png"))
+    self.closeButton:setDisplayBackground(false)
+    self:addChild(self.closeButton)
+    self.list = Rows:new(1, 0, 100, 100)
+    self.list:initialise()
+    self.list.onBack = function() self:dismiss("controller") setJoypadFocus(0, self.map) end
+    self.list.onReorder = function(row, to)
+        -- Rows may start with a header, so translate back to stop positions.
+        local trace = Log.begin("stop.drag", { stop = row.stop.name, to = to })
+        local target = self.list.rows[to]
+        local at = target and target.stop and Route.indexOf(target.stop) or #Route.plan.stops
+        local ok = Route.moveStop(row.stop, at)
+        trace:finish(ok, ok and "moved" or "unchanged", { route = Route.summary() })
+    end
+    self:addChild(self.list)
+    self.buttons = {}
+    for i = 1, 3 do
+        local b = ISButton:new(0, 0, 80, Theme.button, "", self, function(_, button)
+            Log.guard("dock:button", function()
+                if button.action then Menus.run(button.action, button.ctx)
+                elseif button.open then button.open(button:getAbsoluteX(), button:getAbsoluteY() - 4) end
+            end)
+        end)
+        b:initialise()
+        b.borderColor = Theme.line
+        self:addChild(b)
+        self.buttons[i] = b
+    end
+end
+
+function Dock:onMouseDown() return true end
+function Dock:onMouseUp() return true end
+function Dock:onMouseMove() return true end
+function Dock:onRightMouseDown() return true end
+function Dock:onRightMouseUp() return true end
+function Dock:onMouseWheel(del) return self.list:onMouseWheel(del) end
+
+-- Closing a card returns to the trip if there is one; closing the trip only
+-- hides it, because clearing a route is a separate, deliberate action.
+function Dock:dismiss(how)
+    if Select.current then
+        Log.debug("dock", { what = "card closed", how = how, title = Select.current.title })
+        Select.clear()
+    else
+        Log.debug("dock", { what = "trip hidden", how = how })
+        self.hideTrip = true
+    end
+    self.version = nil
+end
+
+function Dock:showTrip()
+    self.hideTrip = false
+    if Select.current then Select.clear() end
+    self.version = nil
+end
+
+local function placeMenu(target)
+    return function(_, sx, sy, list)
+        Menus.open(Actions.place, { surface = "card", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+    end
+end
+
+local function placeRow(target, sub, right)
+    return { title = target.name, sub = sub, right = right, icon = target.icon, menu = placeMenu(target), run = function()
+        Actions.centerOn(target.x, target.y)
+        Log.debug("dock", { what = "row shown on map", target = Targets.summary(target) })
+    end }
+end
+
+local function moreRow(n)
+    return { title = t("unexploredMore", tostring(n)), icon = "map_eye", run = function()
+        local trace = Log.begin("show unexplored", { hidden = n })
+        Options.set("unexplored", true)
+        Select.refresh()
+        trace:finish(true, "shown")
+    end }
+end
+
+local function containerNames(containers)
+    local rows = {}
+    for id, chance in pairs(containers) do rows[#rows + 1] = { name = id == "other" and t("otherContainers") or Names.container(id), chance = chance } end
+    table.sort(rows, function(a, b)
+        if a.chance ~= b.chance then return a.chance > b.chance end
+        return a.name < b.name
+    end)
+    local out = {}
+    for i = 1, math.min(2, #rows) do out[i] = rows[i].name end
+    return table.concat(out, ", ")
+end
+
+local function itemView(sel)
+    local x, y = Game.position()
+    local w, rows = sel.where, {}
+    if #w.seen > 0 then
+        rows[#rows + 1] = { header = true, title = t("seenHeader") }
+        for i = 1, math.min(#w.seen, 30) do
+            local s = w.seen[i]
+            rows[#rows + 1] = placeRow(Targets.container(s.record), t("seenRow", tostring(s.count), Actions.ago(getGameTime():getWorldAgeHours() - s.record.at)), Game.distance(Util.dist(x, y, s.record.x, s.record.y)))
+        end
+    end
+    if #w.likely > 0 then
+        rows[#rows + 1] = { header = true, title = t("likelyHeader") }
+        for _, row in ipairs(w.likely) do
+            local b = row.building
+            local progress = Memory.progress(b)
+            local sub = t("likelyRow", row.special and t("someFixtures") or t("chance" .. Loot.word(row.top)), Names.room(row.room), containerNames(row.containers))
+            if progress == "done" then sub = t("alreadySearched") .. "  -  " .. sub end
+            local r = placeRow(Targets.building(b), sub, Game.distance(Util.dist(x, y, b.cx, b.cy)))
+            r.faded = progress == "done"
+            rows[#rows + 1] = r
+        end
+    end
+    if w.hidden > 0 then rows[#rows + 1] = moreRow(w.hidden) end
+    local other = {}
+    if not Util.isEmpty(w.sources.anywhere) then other[#other + 1] = t("anyRoom", containerNames(w.sources.anywhere)) end
+    if not Util.isEmpty(w.sources.zombies) then
+        local names = {}
+        for outfit in pairs(w.sources.zombies) do names[#names + 1] = outfit == "any" and t("anyZombie") or string.gsub(outfit, "_", " ") end
+        table.sort(names)
+        for i = #names, 5, -1 do names[i] = nil end
+        other[#other + 1] = t("onZombies", table.concat(names, ", "))
+    end
+    if not Util.isEmpty(w.sources.vehicles) then other[#other + 1] = t("inVehicles", tostring(Util.count(w.sources.vehicles))) end
+    if not Util.isEmpty(w.sources.bags) then
+        local names = {}
+        for bag in pairs(w.sources.bags) do names[#names + 1] = Items.name("Base." .. bag) end
+        table.sort(names)
+        for i = #names, 4, -1 do names[i] = nil end
+        other[#other + 1] = t("inBags", table.concat(names, ", "))
+    end
+    if #other > 0 then
+        rows[#rows + 1] = { header = true, title = t("otherHeader") }
+        for _, line in ipairs(other) do rows[#rows + 1] = { title = line } end
+    end
+    if #rows == 0 then rows[1] = { title = t("noSources") } end
+    return { title = sel.title, sub = Items.categoryName(sel.group), rows = rows, script = sel.group.script }
+end
+
+local function roomsView(sel)
+    local x, y = Game.position()
+    local rows = {}
+    for i = 1, math.min(#sel.list, 60) do
+        local b = sel.list[i].building
+        local progress = Memory.progress(b)
+        local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t("roomsCount", tostring(b.roomCount)), Game.distance(Util.dist(x, y, b.cx, b.cy)))
+        r.faded = progress == "done"
+        rows[#rows + 1] = r
+    end
+    if #sel.list == 0 then rows[1] = { title = t("noneKnown") } end
+    if sel.hidden > 0 then rows[#rows + 1] = moreRow(sel.hidden) end
+    return { title = sel.title, sub = t("placesKnown", tostring(#sel.list)), rows = rows, icon = sel.icon }
+end
+
+local function buildingRows(b, rows)
+    local records = Memory.inBuilding(b)
+    local totals = {}
+    for _, record in ipairs(records) do
+        if not record.ignored then for item, n in pairs(record.items) do totals[item] = (totals[item] or 0) + n end end
+    end
+    local _, list = Actions.contentLines(totals, 1)
+    if #list > 0 then
+        rows[#rows + 1] = { header = true, title = t("seenHere", tostring(#records)) }
+        for i = 1, math.min(#list, 40) do
+            local group = Items.byType[list[i].item]
+            rows[#rows + 1] = { title = list[i].name, right = "x" .. tostring(list[i].n), script = group and group.script, run = group and function() Select.item(group) end or nil }
+        end
+    end
+    local changed = 0
+    for _, record in ipairs(records) do if record.change then changed = changed + 1 end end
+    if changed > 0 then rows[#rows + 1] = { title = t("changedHere", tostring(changed)), color = Theme.accent } end
+    local seenRoom, possible = {}, {}
+    for room in pairs(b.rooms) do
+        for _, row in ipairs(Loot.inRoom(room, 40)) do
+            if not seenRoom[row.item] or row.chance > seenRoom[row.item] then seenRoom[row.item] = row.chance end
+        end
+    end
+    for item, chance in pairs(seenRoom) do if Items.byType[item] then possible[#possible + 1] = { item = item, chance = chance } end end
+    table.sort(possible, function(a, c)
+        if a.chance ~= c.chance then return a.chance > c.chance end
+        return a.item < c.item
+    end)
+    if #possible > 0 then
+        rows[#rows + 1] = { header = true, title = t("couldBeHere") }
+        local used = {}
+        for _, row in ipairs(possible) do
+            local group = Items.byType[row.item]
+            if not used[group.name] then
+                used[group.name] = true
+                rows[#rows + 1] = { title = group.name, right = t("chance" .. Loot.word(row.chance)), script = group.script, run = function() Select.item(group) end }
+                if Util.count(used) >= 40 then break end
+            end
+        end
+    end
+end
+
+local function targetView(sel)
+    local target, rows = sel.target, {}
+    local x, y = Game.position()
+    local sub = Game.distance(Util.dist(x, y, target.x, target.y)) .. " " .. Util.compass(x, y, target.x, target.y)
+    if target.kind == "building" then
+        local b = target.ref
+        local state = Memory.building(b.id)
+        local progress = Memory.progress(b)
+        if progress then sub = sub .. "  -  " .. ((state.known or 0) > 0 and not state.done and t("searchedOf", tostring(state.seen or 0), tostring(state.known)) or t("progress_" .. progress)) end
+        buildingRows(b, rows)
+        -- The rule is per container; show the most hopeful one.
+        for _, record in ipairs(Memory.inBuilding(b)) do
+            local text, status = Actions.restockText(record)
+            if text and status.state == "possible" then table.insert(rows, 1, { title = text, color = Theme.good }) break end
+        end
+    elseif target.kind == "container" then
+        local record = target.ref
+        sub = sub .. "  -  " .. Actions.ago(getGameTime():getWorldAgeHours() - record.at)
+        local change, restock = Actions.changeText(record), Actions.restockText(record)
+        if change then rows[#rows + 1] = { title = change, color = Theme.accent } end
+        if restock then rows[#rows + 1] = { title = restock } end
+        local _, list = Actions.contentLines(record.items, 1)
+        for _, item in ipairs(list) do
+            local group = Items.byType[item.item]
+            rows[#rows + 1] = { title = item.name, right = "x" .. tostring(item.n), script = group and group.script, run = group and function() Select.item(group) end or nil }
+        end
+        if #list == 0 then rows[#rows + 1] = { title = t("empty") } end
+    elseif target.kind == "vehicle" then
+        local v = target.ref
+        rows[#rows + 1] = { title = t("vehicleLeft", Actions.ago(getGameTime():getWorldAgeHours() - v.at)) }
+        if v.fuel and v.capacity and v.capacity > 0 then rows[#rows + 1] = { title = t("vehicleFuel", tostring(Util.round(v.fuel / v.capacity * 100))) } end
+        for _, record in pairs(v.cargo or {}) do
+            if record.count > 0 then
+                rows[#rows + 1] = { header = true, title = Targets.container(record).name }
+                local _, list = Actions.contentLines(record.items, 1)
+                for _, item in ipairs(list) do
+                    local group = Items.byType[item.item]
+                    rows[#rows + 1] = { title = item.name, right = "x" .. tostring(item.n), script = group and group.script, run = group and function() Select.item(group) end or nil }
+                end
+            end
+        end
+    end
+    return { title = target.name, sub = sub, rows = rows, icon = target.icon, target = target }
+end
+
+local function tripView()
+    local rows, number = {}, 0
+    local view, legs = Trip.view, {}
+    for _, leg in ipairs(Route.legs) do legs[leg.stop.id] = leg end
+    for _, stop in ipairs(Route.plan.stops) do
+        local target = Targets.stop(stop)
+        local leg, sub = legs[stop.id], nil
+        if not stop.done then number = number + 1 end
+        if stop.done then sub = t("stopReached")
+        elseif leg then
+            local d = leg.length + leg.startGap + leg.endGap
+            if view and view.stop.id == stop.id then d = view.remaining end
+            local via = {}
+            for _, r in ipairs(leg.roads) do if via[#via] ~= r.street.name then via[#via + 1] = r.street.name end end
+            sub = Game.distance(d) .. "  -  " .. Util.duration(Route.seconds(d))
+            if leg.direct then sub = sub .. "  -  " .. t("straightLine")
+            elseif #via > 0 then sub = sub .. "  -  " .. t("viaRoads", table.concat(via, ", ")) end
+        end
+        rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and "map_checkmark" or nil, faded = stop.done, stop = stop,
+            menu = placeMenu(target), run = function() Actions.centerOn(stop.x, stop.y) end }
+    end
+    local total = (view and view.total) or Route.length or 0
+    local sub = Game.distance(total) .. "  -  " .. Util.duration(Route.seconds(total))
+    local player = Game.player()
+    local range = player and Vehicles.range(player)
+    if range then
+        if range < total then rows[#rows + 1] = { title = t("fuelShort", Game.distance(total - range)), color = Theme.bad, icon = "map_fuel",
+            run = function() Actions.nearestFuel() end }
+        else sub = sub .. "  -  " .. t("fuelRange", Game.distance(range)) end
+    end
+    return { title = Route.plan.name or t("route"), sub = sub, rows = rows, icon = "map_arroweast", trip = true }
+end
+
+-- A value that changes whenever the contents should be rebuilt.
+local function stamp()
+    local sel = Select.current
+    if sel then return "c" .. tostring(sel) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
+    local v = Trip.view
+    return "r" .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. (v and tostring(Util.round(v.remaining / 10)) or "")
+end
+
+local function actionButton(b, action, ctx, label)
+    b.action, b.ctx, b.open = action, ctx, nil
+    b:setTitle(label)
+    b:setVisible(true)
+end
+
+local function menuButton(b, label, open)
+    b.action, b.ctx, b.open = nil, nil, open
+    b:setTitle(label)
+    b:setVisible(true)
+end
+
+function Dock:rebuild()
+    local sel = Select.current
+    local view
+    if sel then
+        if sel.kind == "item" then view = itemView(sel)
+        elseif sel.kind == "rooms" then view = roomsView(sel)
+        else view = targetView(sel) end
+    else
+        view = tripView()
+    end
+    local keep = self.view and self.view.title == view.title
+    self.view = view
+    self.list:setRows(view.rows, keep)
+    self.list.reorder = view.trip == true
+    for _, b in ipairs(self.buttons) do b:setVisible(false) end
+    local n = 0
+    local function add() n = n + 1 return self.buttons[n] end
+    if view.trip then
+        local ctx = { surface = "trip" }
+        if Route.plan.active then actionButton(add(), { id = "pause", run = function() Route.pause() end }, ctx, t("routePause"))
+        else actionButton(add(), { id = "start", run = function() Route.start() end }, ctx, #Route.pending() == 0 and t("routeRestart") or t("routeStart")) end
+        menuButton(add(), t("more"), function(x, y) Menus.open(Actions.routeChildren(), ctx, x, y, true) end)
+    elseif view.target then
+        local ctx = { surface = "card", target = view.target, x = view.target.x, y = view.target.y, focus = self.list }
+        if Game.ready and Game.loaded and view.target.kind ~= "stop" then
+            actionButton(add(), Actions.place[1], ctx, t("go"))
+            if Route.exists() then menuButton(add(), t("addStop"), function(x, y) Menus.open(Actions.place[2].children(ctx), ctx, x, y, true) end) end
+        end
+        menuButton(add(), t("more"), function(x, y) Menus.open(Actions.place, ctx, x, y, true) end)
+    end
+    self.buttonCount = n
+end
+
+function Dock:wanted()
+    if Select.current then return true end
+    return Route.exists() and not self.hideTrip
+end
+
+function Dock:layout()
+    local pad = Theme.pad
+    local w = math.min(400, self.map.width * 0.34)
+    local head = Theme.mediumH + Theme.smallH + pad * 2 + 2
+    local foot = self.buttonCount > 0 and Theme.button + pad * 2 or pad
+    local legend = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getBottom() + 10 or 60
+    local room = self.map.height - legend - 10
+    local h = math.min(head + self.list.total + foot, math.max(math.min(room, self.map.height * 0.55), head + foot + Theme.row * 2))
+    self:setWidth(w)
+    self:setHeight(h)
+    self:setX(10)
+    self:setY(self.map.height - h - 10)
+    self.list:setY(head)
+    self.list:setWidth(w - 2)
+    self.list:setHeight(h - head - foot)
+    self.list:clamp()
+    self.closeButton:setX(w - 26)
+    self.closeButton:setY(6)
+    local x = pad
+    for i = 1, self.buttonCount do
+        local b = self.buttons[i]
+        local bw = math.max(Theme.width(b.title) + 24, 84)
+        b:setX(x)
+        b:setY(h - pad - Theme.button)
+        b:setWidth(bw)
+        b:setHeight(Theme.button)
+        x = x + bw + 6
+    end
+    self.head = head
+end
+
+function Dock:update()
+    ISPanelJoypad.update(self)
+end
+
+-- Called by the map every frame; decides whether the dock exists at all.
+function Dock:sync()
+    if self.lastPlan ~= Route.plan then
+        self.lastPlan = Route.plan
+        self.hideTrip = false
+    end
+    local want = self:wanted() and not (self.view == nil and self.version ~= nil)
+    if want ~= self:isVisible() then self:setVisible(want) end
+    if not want then return end
+    local now = stamp()
+    if now ~= self.version then
+        self.version = now
+        Log.guard("dock:rebuild", self.rebuild, self)
+    end
+    if self.view then self:layout() end
+end
+
+function Dock:prerender()
+    ISPanelJoypad.prerender(self)
+    local view = self.view
+    if not view then return end
+    local x = Theme.pad
+    if view.script then
+        self:drawScriptItemIcon(view.script, x, Theme.pad, 1, 32, 32)
+        x = x + 40
+    elseif view.icon then
+        self:drawTextureScaledAspect(Theme.icon(view.icon), x, Theme.pad + 2, 26, 26, 1, Theme.accent[1], Theme.accent[2], Theme.accent[3])
+        x = x + 34
+    end
+    self:drawText(Theme.fit(view.title, self.width - x - 34, UIFont.Medium), x, Theme.pad - 2, 1, 1, 1, 1, UIFont.Medium)
+    if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10), x, Theme.pad + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, UIFont.Small) end
+    self:drawRect(1, self.head - 2, self.width - 2, 1, 0.25, 1, 1, 1)
+end
+
+Dock.prerender = Log.guarded("dock:draw", Dock.prerender)
+
+return Dock

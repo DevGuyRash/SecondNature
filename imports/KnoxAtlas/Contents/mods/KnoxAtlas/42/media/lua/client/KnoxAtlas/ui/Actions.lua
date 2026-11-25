@@ -1,0 +1,401 @@
+-- Every action in the mod and the conditions under which it makes sense.
+-- Menus, card buttons and the controller all use these, so an action that does
+-- not apply somewhere never appears there.
+local Menus = require "KnoxAtlas/ui/Menus"
+local Targets = require "KnoxAtlas/ui/Targets"
+local Select = require "KnoxAtlas/ui/Select"
+local Ask = require "KnoxAtlas/ui/Ask"
+local Theme = require "KnoxAtlas/ui/Theme"
+local Route = require "KnoxAtlas/Route"
+local Places = require "KnoxAtlas/Places"
+local Memory = require "KnoxAtlas/Memory"
+local Vehicles = require "KnoxAtlas/Vehicles"
+local Search = require "KnoxAtlas/Search"
+local Loot = require "KnoxAtlas/Loot"
+local Restock = require "KnoxAtlas/Restock"
+local World = require "KnoxAtlas/World"
+local Names = require "KnoxAtlas/Names"
+local Items = require "KnoxAtlas/Items"
+local Options = require "KnoxAtlas/Options"
+local Watch = require "KnoxAtlas/Watch"
+local Game = require "KnoxAtlas/Game"
+local Util = require "KnoxAtlas/Util"
+local Log = require "KnoxAtlas/Log"
+local Actions = {}
+local t = Theme.t
+
+local function ready() return Game.ready and Game.loaded end
+
+-- Going places -------------------------------------------------------------
+
+local goHere = { id = "go", icon = "map_arrowsoutheast", label = function(ctx) return t("go") end,
+    when = function(ctx)
+        if not ctx.target then return false, "no target" end
+        if not ready() then return false, "index not ready" end
+        if ctx.target.kind == "stop" then return false, "already a stop" end
+        return true
+    end,
+    run = function(ctx) Route.goTo(ctx.target) if Actions.showTrip then Actions.showTrip() end return "to " .. ctx.target.name end }
+
+local function addStop(where)
+    return { id = "stop." .. where, label = t("stop_" .. where), run = function(ctx) Route.addStop(ctx.target, where) if Actions.showTrip then Actions.showTrip() end return where end }
+end
+local addStops = { id = "addStop", icon = "map_target", label = function() return t("addStop") end,
+    when = function(ctx)
+        if not Route.exists() then return false, "no route" end
+        if not ctx.target or ctx.target.kind == "stop" then return false, "already a stop" end
+        return ready(), "index not ready"
+    end,
+    children = function() return { addStop("next"), addStop("best"), addStop("last") } end }
+
+-- Saved places -------------------------------------------------------------
+
+local savePlace = { id = "save", icon = "map_star", label = function() return t("savePlace") end,
+    when = function(ctx)
+        if not ctx.target then return false, "no target" end
+        if not Game.loaded then return false, "still loading" end
+        if ctx.target.kind == "saved" then return false, "already saved" end
+        return true
+    end,
+    run = function(ctx)
+        local target = ctx.target
+        Ask.text("place.save", t("savePlaceAsk"), target.kind ~= "point" and target.name or "", function(name)
+            Select.target(Targets.saved(Places.add(name, target.x, target.y, target.z, target.kind == "building" and target.icon or "map_star")))
+        end)
+        return "asked for a name"
+    end }
+
+local function placeChildren(ctx)
+    local place = ctx.target.ref
+    local icons, colors = {}, {}
+    for _, icon in ipairs(Places.icons) do
+        icons[#icons + 1] = { id = icon, icon = icon, label = t("icon_" .. icon), checked = function() return place.icon == icon end, run = function() Places.change(place, "icon", icon) Select.refresh() end }
+    end
+    for _, color in ipairs(Places.colors) do
+        colors[#colors + 1] = { id = color.id, label = t("color_" .. color.id), checked = function() return place.color == color.id end, run = function() Places.change(place, "color", color.id) end }
+    end
+    return {
+        { id = "rename", label = t("rename"), run = function()
+            Ask.text("place.rename", t("rename"), place.name, function(name) Places.change(place, "name", name) Select.target(Targets.saved(place)) end)
+        end },
+        { id = "icon", label = t("icon"), children = function() return icons end },
+        { id = "color", label = t("color"), children = function() return colors end },
+        { id = "remove", label = t("removePlace"), run = function() local ok = Places.remove(place) Select.clear() return ok end },
+    }
+end
+local editPlace = { id = "place", icon = function(ctx) return ctx.target.icon end, label = function(ctx) return ctx.target.name end,
+    when = function(ctx) return ctx.target ~= nil and ctx.target.kind == "saved", "not a saved place" end, children = placeChildren }
+
+-- Buildings ----------------------------------------------------------------
+
+local function buildingOf(ctx)
+    local id = ctx.target and ctx.target.building
+    return id and World.byId[id]
+end
+
+local function buildingChildren(ctx)
+    local b = buildingOf(ctx)
+    local state = Memory.building(b.id)
+    return {
+        { id = "open", label = t("openCard"), run = function() Select.target(Targets.building(b)) end },
+        { id = "done", label = t("markDone"), when = function() return not (state and state.done), "already marked" end,
+            run = function() Memory.markBuilding(b.id, "done", true) Select.refresh() return "marked" end },
+        { id = "undone", label = t("markNotDone"), when = function() return state ~= nil and state.done == true, "not marked" end,
+            run = function() Memory.markBuilding(b.id, "done", nil) Select.refresh() return "cleared" end },
+        savePlace,
+    }
+end
+local aboutBuilding = { id = "building", icon = function(ctx) return World.icon(buildingOf(ctx)) end, label = function(ctx) return World.title(buildingOf(ctx)) end,
+    when = function(ctx)
+        if not buildingOf(ctx) then return false, "not a building" end
+        if ctx.target.kind == "saved" or ctx.target.kind == "stop" then return false, "has its own menu" end
+        return true
+    end,
+    children = buildingChildren }
+
+-- Nearest ------------------------------------------------------------------
+
+local function nearestChildren(ctx)
+    local rows = {}
+    for _, category in ipairs(Names.categories) do
+        local found, distance = World.nearest(category.rooms, ctx.x, ctx.y, Game.knownBuilding)
+        rows[#rows + 1] = { id = category.id, icon = category.icon,
+            label = found and (t("cat_" .. category.id) .. "  -  " .. Game.distance(distance)) or t("cat_" .. category.id),
+            when = function() return found ~= nil, "none discovered" end,
+            run = function()
+                Select.rooms(t("cat_" .. category.id), category.rooms, category.icon)
+                if Actions.centerOn then Actions.centerOn(found.cx, found.cy) end
+                return World.title(found)
+            end }
+    end
+    return rows
+end
+local nearest = { id = "nearest", lazy = true, icon = "map_question", label = function() return t("nearest") end,
+    when = function(ctx)
+        if not ready() then return false, "index not ready" end
+        if ctx.target and ctx.target.kind ~= "point" and ctx.surface == "map" and ctx.target.kind ~= "building" then return false, "pointing at something" end
+        return ctx.x ~= nil
+    end,
+    children = nearestChildren }
+
+-- Roads --------------------------------------------------------------------
+
+local function roadChildren(ctx)
+    local edge = ctx.road
+    local choice = Route.roadChoice(edge)
+    local function option(id, value)
+        return { id = id, label = t("road_" .. id), checked = function() return choice == value end, run = function() return Route.chooseRoad(edge, value) and id end }
+    end
+    return { option("use", "use"), option("avoid", "avoid"), { id = "any", label = t("road_any"), when = function() return choice ~= nil, "no choice made" end, run = function() return Route.chooseRoad(edge, nil) and "any" end } }
+end
+local road = { id = "road", icon = "map_steeringwheel", label = function(ctx) return ctx.road.street.name end,
+    when = function(ctx)
+        if not ctx.road then return false, "not on a road" end
+        if not Route.exists() then return false, "no route" end
+        return true
+    end,
+    children = roadChildren }
+
+-- Stops --------------------------------------------------------------------
+
+local function stopChildren(ctx)
+    local stop = ctx.target.ref
+    local i, n = Route.indexOf(stop), Route.plan and #Route.plan.stops or 0
+    local first = Route.nextStop()
+    return {
+        { id = "first", label = t("stopFirst"), when = function() return not stop.done and first ~= nil and first.id ~= stop.id, "already next" end,
+            run = function() return Route.moveStop(stop, Route.indexOf(first)) end },
+        { id = "up", label = t("stopUp"), when = function() return i ~= nil and i > 1, "first" end, run = function() return Route.moveStop(stop, Route.indexOf(stop) - 1) end },
+        { id = "down", label = t("stopDown"), when = function() return i ~= nil and i < n, "last" end, run = function() return Route.moveStop(stop, Route.indexOf(stop) + 1) end },
+        { id = "done", label = t("stopDone"), when = function() return not stop.done, "already reached" end, run = function() return Route.setDone(stop, true) end },
+        { id = "reopen", label = t("stopReopen"), when = function() return stop.done == true, "not reached" end, run = function() return Route.setDone(stop, false) end },
+        { id = "remove", label = t("stopRemove"), run = function() return Route.removeStop(stop) end },
+    }
+end
+local stopMenu = { id = "stopMenu", icon = "map_target", label = function(ctx) return ctx.target.name end,
+    when = function(ctx) return ctx.target ~= nil and ctx.target.kind == "stop", "not a stop" end, children = stopChildren }
+
+-- The route ----------------------------------------------------------------
+
+local function objective(id)
+    return { id = id, label = t("obj_" .. id), checked = function() return (Route.plan and Route.plan.objective or Route.objective) == id end, run = function() Route.setObjective(id) return id end }
+end
+local function savedRoutes()
+    local rows = {}
+    for _, saved in ipairs(Places.routes) do
+        rows[#rows + 1] = { id = "saved." .. saved.name, label = saved.name .. "  (" .. tostring(#saved.stops) .. ")", children = function()
+            return {
+                { id = "load", label = t("routeLoad"), run = function() Route.load(saved) if Actions.showTrip then Actions.showTrip() end return saved.name end },
+                { id = "delete", label = t("routeDelete"), run = function() Places.removeRoute(saved.name) return saved.name end },
+            }
+        end }
+    end
+    return rows
+end
+local function pendingCount() return #Route.pending() end
+Actions.routeChildren = function()
+    return {
+        { id = "start", icon = "map_arrowsoutheast", label = function() return pendingCount() == 0 and t("routeRestart") or t("routeStart") end,
+            when = function() return Route.exists() and not Route.plan.active, "already following" end, run = function() return Route.start() end },
+        { id = "pause", label = t("routePause"), when = function() return Route.exists() and Route.plan.active, "not following" end, run = function() Route.pause() end },
+        { id = "prefer", label = t("routePrefer"), when = function() return Route.exists(), "no route" end, children = function()
+            return { objective("fast"), objective("short"), objective("quiet"),
+                { id = "highways", label = t("avoidHighways"), checked = function() return Route.plan and Route.plan.avoidHighways == true end, run = function() Route.setHighways(not (Route.plan and Route.plan.avoidHighways)) end } }
+        end },
+        { id = "order", label = t("routeOrder"), when = function() return pendingCount() >= 3, "fewer than three stops" end, run = function() return Route.optimise() and "improved" or false, "already the best order" end },
+        { id = "reverse", label = t("routeReverse"), when = function() return pendingCount() >= 2, "fewer than two stops" end, run = function() Route.reverse() end },
+        { id = "roads", label = t("roadsClear"), when = function() return Route.plan ~= nil and (#Route.plan.vias + #Route.plan.avoid) > 0, "no road choices" end, run = function() Route.clearRoads() end },
+        { id = "undo", label = t("undo"), when = function() return #Route.undo > 0, "nothing to undo" end, run = function() return Route.undoLast() end },
+        { id = "save", label = t("routeSave"), when = function() return Route.exists(), "no route" end, run = function()
+            Ask.text("route.save", t("routeSaveAsk"), Route.plan.name or "", function(name)
+                Places.saveRoute(name, Route.export())
+                Route.plan.name = name
+            end)
+            return "asked for a name"
+        end },
+        { id = "saved", label = t("routeSaved"), when = function() return #Places.routes > 0, "none saved" end, children = savedRoutes },
+        { id = "clear", label = t("routeClear"), when = function() return Route.exists(), "no route" end, run = function() Route.clear() end },
+    }
+end
+local routeMenu = { id = "route", icon = "map_arroweast", label = function() return t("route") end, children = Actions.routeChildren }
+
+-- What the map shows -------------------------------------------------------
+
+local function layer(id)
+    return { id = id, label = t("layer_" .. id), checked = function() return Options.get(id) == true end, run = function()
+        Options.toggle(id)
+        Select.refresh()
+        return tostring(Options.get(id))
+    end }
+end
+local layers = { id = "layers", icon = "map_eye", label = function() return t("layers") end,
+    when = function(ctx) return ctx.surface == "map" and ctx.target ~= nil and (ctx.target.kind == "point" or ctx.target.kind == "building"), "pointing at something" end,
+    children = function() return { layer("layerSaved"), layer("layerBuildings"), layer("unexplored") } end }
+
+-- Vehicles -----------------------------------------------------------------
+
+local forgetVehicle = { id = "forgetVehicle", label = function() return t("vehicleForget") end,
+    when = function(ctx) return ctx.target ~= nil and ctx.target.kind == "vehicle", "not a vehicle" end,
+    run = function(ctx) Memory.forgetVehicle(ctx.target.ref.key) Select.clear() end }
+
+local renameVehicle = { id = "renameVehicle", label = function() return t("rename") end,
+    when = function(ctx) return ctx.target ~= nil and ctx.target.kind == "vehicle", "not a vehicle" end,
+    run = function(ctx)
+        local v = ctx.target.ref
+        Ask.text("vehicle.rename", t("rename"), v.name, function(name) v.name = name Memory.dirty = true Log.step("vehicle renamed", { key = v.key, name = name }) Select.target(Targets.vehicle(v)) end)
+        return "asked for a name"
+    end }
+
+Actions.map = { goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
+    when = function(ctx)
+        if not ctx.target then return false, "no target" end
+        if not Game.loaded then return false, "still loading" end
+        if ctx.target.kind == "saved" or ctx.target.kind == "building" then return false, "in its own menu" end
+        return true
+    end, run = savePlace.run }, nearest, routeMenu, layers }
+
+-- A row or card for one place, anywhere in the UI.
+Actions.place = { goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, savePlace, { id = "center", label = function() return t("center") end,
+    when = function(ctx) return ctx.target ~= nil and ISWorldMap_instance ~= nil and ISWorldMap_instance:isVisible(), "map closed" end,
+    run = function(ctx) if Actions.centerOn then Actions.centerOn(ctx.target.x, ctx.target.y) end end } }
+
+-- Containers in the world ---------------------------------------------------
+
+local function ago(hours)
+    if hours < 1 then return t("justNow") end
+    if hours < 48 then return t("hoursAgo", tostring(math.floor(hours))) end
+    return t("daysAgo", tostring(math.floor(hours / 24)))
+end
+Actions.ago = ago
+
+-- Contents as short lines, most plentiful first.
+function Actions.contentLines(items, limit)
+    local rows = {}
+    for item, n in pairs(items) do rows[#rows + 1] = { name = Items.name(item), n = n, item = item } end
+    table.sort(rows, function(a, b)
+        if a.n ~= b.n then return a.n > b.n end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.item < b.item
+    end)
+    local out = {}
+    for i = 1, math.min(#rows, limit or 12) do out[i] = rows[i].name .. (rows[i].n > 1 and (" x" .. tostring(rows[i].n)) or "") end
+    if #rows > (limit or 12) then out[#out + 1] = t("andMore", tostring(#rows - (limit or 12))) end
+    return out, rows
+end
+
+function Actions.restockText(record)
+    if record.vehicle then return nil, { state = "off" } end
+    local status = Restock.status(Restock.rules(), { at = record.at, items = record.count, looted = record.looted, playerMade = record.playerMade }, Restock.place(record.x, record.y), getGameTime():getWorldAgeHours())
+    if status.state == "off" then return nil, status end
+    if status.state == "possible" then return t(status.unsure and "restock_maybe" or "restock_possible"), status end
+    if status.state == "never" then return t("restock_never_" .. status.why), status end
+    if status.state == "blocked" then return status.why == "full" and t("restock_full", tostring(status.limit)) or t("restock_untouched"), status end
+    return t("restock_tick", tostring(math.ceil(status.hours))), status
+end
+
+local function changeText(record)
+    if not record.change then return nil end
+    local parts = {}
+    local added, removed = 0, 0
+    for _, n in pairs(record.change.added) do added = added + n end
+    for _, n in pairs(record.change.removed) do removed = removed + n end
+    if added > 0 then parts[#parts + 1] = t("changeAdded", tostring(added)) end
+    if removed > 0 then parts[#parts + 1] = t("changeRemoved", tostring(removed)) end
+    return table.concat(parts, ", ")
+end
+Actions.changeText = changeText
+
+local function containerChildren(ctx)
+    local record = ctx.record
+    -- The loot window may replace the record while the menu is open.
+    local function live() return Memory.find(record.key, record.x, record.y) end
+    local function flag(name)
+        local now = live()
+        if not now then return false, "already forgotten" end
+        Memory.setFlag(now, name, not now[name])
+    end
+    return {
+        { id = "seen", info = true, label = function() return t("lastSeen", ago(getGameTime():getWorldAgeHours() - record.at), tostring(record.count)) end,
+            tip = function()
+                local lines = Actions.contentLines(record.items, 14)
+                if #lines == 0 then lines[1] = t("empty") end
+                local change, restock = changeText(record), Actions.restockText(record)
+                if change then lines[#lines + 1] = " " lines[#lines + 1] = change end
+                if restock then lines[#lines + 1] = restock end
+                return table.concat(lines, " <LINE> ")
+            end },
+        { id = "mine", label = t("containerMine"), checked = function() return record.mine == true end, run = function() return flag("mine") end },
+        { id = "ignore", label = t("containerIgnore"), checked = function() return record.ignored == true end, run = function() return flag("ignored") end },
+        { id = "map", label = t("showOnMap"), run = function() return Actions.openMap(record.x, record.y, function() Select.target(Targets.container(record)) end) end },
+        { id = "forget", label = t("containerForget"), run = function() local now = live() return now ~= nil and Memory.forget(now) end },
+    }
+end
+local function vehicleChildren(ctx)
+    local known = Vehicles.find(ctx.vehicle)
+    if known and not known.own then known = nil end
+    return {
+        { id = "remember", label = t("vehicleRemember"), when = function() return known == nil, "already remembered" end, run = function() Vehicles.remember(ctx.vehicle, "menu") end },
+        { id = "update", label = t("vehicleUpdate"), when = function() return known ~= nil and Util.dist(known.x, known.y, ctx.vehicle:getX(), ctx.vehicle:getY()) > 3, "where it was left" end,
+            run = function() Vehicles.remember(ctx.vehicle, "menu") end },
+        { id = "forget", label = t("vehicleForget"), when = function() return known ~= nil, "not remembered" end, run = function() Memory.forgetVehicle(known.key) end },
+    }
+end
+local function doorChildren(ctx)
+    local b = ctx.building
+    local state = Memory.building(b.id)
+    return {
+        { id = "status", info = true, label = function() return t("searchedOf", tostring((state and state.seen) or 0), tostring((state and state.known) or 0)) end,
+            when = function() return state ~= nil and (state.known or 0) > 0, "nothing counted yet" end },
+        { id = "done", label = t("markDone"), when = function() return not (state and state.done), "already marked" end, run = function() Memory.markBuilding(b.id, "done", true) end },
+        { id = "undone", label = t("markNotDone"), when = function() return state ~= nil and state.done == true, "not marked" end, run = function() Memory.markBuilding(b.id, "done", nil) end },
+        { id = "map", label = t("showOnMap"), run = function() return Actions.openMap(b.cx, b.cy, function() Select.target(Targets.building(b)) end) end },
+    }
+end
+
+-- One entry named after the thing pointed at, or nothing.
+Actions.world = {
+    { id = "container", icon = "map_lock", label = function(ctx) return t("remembered", ctx.record.name or Names.container(ctx.record.type)) end,
+        when = function(ctx) return ctx.record ~= nil, "not a remembered container" end, children = containerChildren },
+    { id = "vehicle", icon = "map_steeringwheel", label = function() return t("vehicleMenu") end, when = function(ctx) return ctx.vehicle ~= nil, "not a vehicle" end, children = vehicleChildren },
+    { id = "door", icon = "map_door", label = function(ctx) return World.title(ctx.building) end,
+        when = function(ctx) return ctx.building ~= nil, "not a building entrance" end, children = doorChildren },
+}
+
+-- Items --------------------------------------------------------------------
+
+local function findChildren(ctx)
+    local rows = {}
+    local x, y = Game.position()
+    local where = Search.where(ctx.group, x, y, Game.knownBuilding, 4)
+    for i = 1, math.min(4, #where.seen) do
+        local row = where.seen[i]
+        if row.d > 4 then
+            local target = Targets.container(row.record)
+            rows[#rows + 1] = { id = "seen" .. tostring(i), icon = "map_eye", label = t("findSeen", tostring(row.count), target.name, Game.distance(row.d)),
+                tip = function() return t("lastSeen", ago(getGameTime():getWorldAgeHours() - row.record.at), tostring(row.record.count)) end,
+                run = function() return Actions.openMap(target.x, target.y, function() Select.item(ctx.group) end) end }
+        end
+    end
+    for i, row in ipairs(where.likely) do
+        local target = Targets.building(row.building)
+        rows[#rows + 1] = { id = "likely" .. tostring(i), icon = target.icon, label = t("findLikely", target.name, row.special and t("someFixtures") or t("chance" .. Loot.word(row.top)), Game.distance(row.d)),
+            run = function() return Actions.openMap(target.x, target.y, function() Select.item(ctx.group) end) end }
+    end
+    rows[#rows + 1] = { id = "all", icon = "map_question", label = t("findAll"), run = function() return Actions.openMap(nil, nil, function() Select.item(ctx.group) end) end }
+    return rows
+end
+Actions.inventory = {
+    { id = "find", lazy = true, icon = "map_question", label = function(ctx) return t("find", ctx.group.name) end,
+        when = function(ctx)
+            if not ready() then return false, "index not ready" end
+            if not ctx.group then return false, "not one kind of item" end
+            if not ISWorldMap.IsAllowed() then return false, "map not allowed here" end
+            for _, item in ipairs(ctx.group.types) do
+                if Loot.byItem[item] or not Util.isEmpty(Memory.byItem[item] or {}) then return true end
+            end
+            return false, "spawns nowhere and seen nowhere"
+        end,
+        children = findChildren },
+}
+
+return Actions

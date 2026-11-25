@@ -1,0 +1,121 @@
+-- Small helpers with no game state. Safe to load outside the game.
+local Util = {}
+
+function Util.round(v) return math.floor(v + 0.5) end
+
+function Util.clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+function Util.dist(x1, y1, x2, y2)
+    local dx, dy = x1 - x2, y1 - y2
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+-- Closest point on segment a-b: returns distance, x, y and the 0..1 position.
+function Util.project(px, py, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    local t = 0
+    if len2 > 0 then t = Util.clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0, 1) end
+    local x, y = ax + t * dx, ay + t * dy
+    return Util.dist(px, py, x, y), x, y, t
+end
+
+-- Kahlua has no `next`.
+function Util.isEmpty(t)
+    for _ in pairs(t) do return false end
+    return true
+end
+
+function Util.count(t)
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    return n
+end
+
+function Util.sortedKeys(t)
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    return keys
+end
+
+function Util.trim(s)
+    return (string.gsub(string.gsub(s, "^%s+", ""), "%s+$", ""))
+end
+
+function Util.startsWith(s, prefix) return string.sub(s, 1, #prefix) == prefix end
+
+function Util.split(s, sep)
+    local out, from = {}, 1
+    while true do
+        local a, b = string.find(s, sep, from, true)
+        if not a then
+            out[#out + 1] = string.sub(s, from)
+            return out
+        end
+        out[#out + 1] = string.sub(s, from, a - 1)
+        from = b + 1
+    end
+end
+
+function Util.indexOf(list, value)
+    for i = 1, #list do if list[i] == value then return i end end
+    return nil
+end
+
+-- Moves list[from] so it ends up at index `to`.
+function Util.move(list, from, to)
+    if from < 1 or from > #list then return false end
+    to = Util.clamp(to, 1, #list)
+    if from == to then return false end
+    local value = table.remove(list, from)
+    table.insert(list, to, value)
+    return true
+end
+
+-- Sort order is total: ties fall back to the original position, because
+-- Kahlua's sort is not stable and throws on inconsistent comparators.
+function Util.sortBy(list, key)
+    local tagged = {}
+    for i = 1, #list do tagged[i] = { key(list[i]), i, list[i] } end
+    table.sort(tagged, function(a, b)
+        if a[1] ~= b[1] then return a[1] < b[1] end
+        return a[2] < b[2]
+    end)
+    for i = 1, #list do list[i] = tagged[i][3] end
+    return list
+end
+
+-- World axes: +x is east, +y is south.
+local COMPASS = { "E", "SE", "S", "SW", "W", "NW", "N", "NE" }
+function Util.compass(fromX, fromY, toX, toY)
+    local angle = math.atan2(toY - fromY, toX - fromX)
+    local slot = math.floor(angle / (math.pi / 4) + 0.5)
+    if slot < 0 then slot = slot + 8 end -- Kahlua's % keeps the sign
+    return COMPASS[(slot % 8) + 1]
+end
+
+-- One tile is one metre.
+function Util.distance(tiles, imperial)
+    if imperial then
+        local feet = tiles * 3.28084
+        if feet < 1000 then return tostring(Util.round(feet / 10) * 10) .. " ft" end
+        return string.format("%.1f mi", tiles / 1609.34)
+    end
+    if tiles < 1000 then return tostring(Util.round(tiles / 5) * 5) .. " m" end
+    return string.format("%.1f km", tiles / 1000)
+end
+
+function Util.duration(seconds)
+    local s = Util.round(seconds)
+    if s < 60 then return tostring(s) .. " s" end
+    local m = Util.round(s / 60)
+    if m < 60 then return tostring(m) .. " min" end
+    return string.format("%d h %02d min", math.floor(m / 60), m % 60)
+end
+
+return Util

@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Run a disposable Project Zomboid in a private X display and talk Lua to it.
+
+The game never touches the player's own Zomboid folder or desktop. Everything
+lives under --root, which can be deleted afterwards.
+
+  lab.py --root DIR start [--at X Y Z] [--size 1600x900] [--no-atlas] [--keep] [--server]
+  lab.py --root DIR lua 'return getPlayer():getX()'     (or '-' for stdin)
+  lab.py --root DIR shot out.png
+  lab.py --root DIR x click 100 200 [button] | move X Y | key Escape | type text | wheel X Y up|down
+  lab.py --root DIR log [pattern] | stop
+"""
+import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, time
+
+REPO = pathlib.Path(__file__).resolve().parents[1]
+GAME = pathlib.Path(os.environ.get("PZ_GAME", pathlib.Path.home() /
+    ".local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid"))
+
+OPTIONS = """version=8
+width={w}
+height={h}
+fullScreen=false
+borderless=false
+frameRate=30
+fontSize={font}
+termsOfServiceVersion=1
+tutorialDone=true
+musicVolume=0
+soundVolume=0
+seenNews=
+showFirstAnimalZoneInfo=false
+showFirstTimeSneakTutorial=false
+showFirstTimeSearchTutorial=false
+showFirstTimeVehicleTutorial=false
+showFirstTimeWeatherTutorial=false
+showSurvivalGuide=false
+"""
+
+
+class Lab:
+    def __init__(self, root):
+        self.root = pathlib.Path(root).resolve()
+        self.cache = self.root / "cache"
+        self.lua = self.cache / "Lua" / "atlaslab"
+        self.state_file = self.root / "lab.json"
+
+    @property
+    def state(self):
+        return json.loads(self.state_file.read_text())
+
+    def start(self, args):
+        if self.state_file.exists() and alive(self.state["java"]):
+            sys.exit("already running; stop it first")
+        if self.cache.exists() and not args.keep:
+            shutil.rmtree(self.cache)
+        mods = self.cache / "mods"
+        mods.mkdir(parents=True, exist_ok=True)
+        self.lua.mkdir(parents=True, exist_ok=True)
+        enabled = ["AtlasLab"]
+        link(mods / "AtlasLab", REPO / "lab/AtlasLab")
+        if not args.no_atlas:
+            link(mods / "KnoxAtlas", REPO / "Contents/mods/KnoxAtlas")
+            enabled.append("KnoxAtlas")
+        for extra in args.mod or []:
+            extra = pathlib.Path(extra).resolve()
+            link(mods / extra.name, extra)
+            enabled.append(extra.name)
+        (mods / "default.txt").write_text("VERSION = 1,\n\nmods\n{\n" + "".join(f"    mod = {m},\n" for m in enabled) + "}\n\nmaps\n{\n}\n")
+        (mods / "reset-mods-42_00.txt").write_text("If this file does not exist, default.txt will be reset to empty (no mods active).")
+        w, h = args.size.split("x")
+        if not (self.cache / "options.ini").exists() or not args.keep:
+            (self.cache / "options.ini").write_text(OPTIONS.format(w=w, h=h, font=args.font))
+        for stale in self.lua.glob("*.txt"):
+            stale.unlink()
+        server = self.serve(enabled, args.keep) if args.server else None
+        if server:
+            (self.lua / "connect.txt").write_text(f"lab\nlab-only-password\n{server['port']}\n")
+        elif args.continue_save:
+            (self.lua / "continue.txt").write_text("1\n")
+        else:
+            (self.lua / "start.txt").write_text("\n".join(map(str, args.at)) + "\n")
+        read, write = os.pipe()
+        xlog = open(self.root / "xvfb.log", "wb")
+        xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "-noreset"],
+                                pass_fds=[write], stdout=xlog, stderr=xlog, start_new_session=True)
+        os.close(write)
+        display = ":" + os.read(read, 16).decode().strip()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("WAYLAND") and k != "LD_PRELOAD"}
+        env.update(DISPLAY=display, LP_NUM_THREADS="6", XDG_SESSION_TYPE="x11", HOME=str(self.root / "home"))
+        (self.root / "home").mkdir(exist_ok=True)
+        env["LD_LIBRARY_PATH"] = f"{GAME}/natives:{GAME}:{GAME}/jre64/lib"
+        cmd = ["nice", "-n", "5", str(GAME / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC",
+               "--enable-native-access=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+               f"-Duser.home={self.root / 'home'}", "-Dzomboid.steam=0", "-Djava.library.path=.:natives",
+               "-cp", ".:projectzomboid.jar", "zombie.gameStates.MainScreenState",
+               f"-cachedir={self.cache}", "-nosteam", "-nosound", "-novoip", "-modfolders", "mods"]
+        if args.debug:
+            cmd.append("-debug")
+        log = open(self.root / "client.log", "wb")
+        java = subprocess.Popen(cmd, cwd=GAME, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        self.state_file.write_text(json.dumps({"xvfb": xvfb.pid, "java": java.pid, "display": display, "size": args.size, **({"server": server["pid"]} if server else {})}))
+        print(json.dumps(self.state))
+
+    def serve(self, enabled, keep):
+        """A private dedicated server on loopback, with checksums on as in real play."""
+        cache = self.root / "server"
+        if cache.exists() and not keep:
+            shutil.rmtree(cache)
+        (cache / "Server").mkdir(parents=True, exist_ok=True)
+        (cache / "mods").mkdir(exist_ok=True)
+        for name in enabled:
+            link(cache / "mods" / name, (self.cache / "mods" / name).resolve())
+        port = 42760
+        (cache / "Server/lab.ini").write_text(f"DefaultPort={port}\nUDPPort={port + 1}\nMods={';'.join(enabled)}\nWorkshopItems=\nDoLuaChecksum=true\nPublic=false\nUPnP=false\n"
+            "Open=true\nAutoCreateUserInWhiteList=true\nMaxPlayers=4\nPauseEmpty=true\nMap=Muldraugh, KY\n")
+        log_path = self.root / "server.log"
+        log = open(log_path, "wb")
+        env = dict(os.environ, LD_LIBRARY_PATH=f"{GAME}/natives:{GAME}:{GAME}/jre64/lib")
+        env.pop("LD_PRELOAD", None)
+        process = subprocess.Popen([str(GAME / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC", "-Djava.awt.headless=true", "--enable-native-access=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED", f"-Duser.home={self.root / 'home'}", "-Dzomboid.steam=0", "-Djava.library.path=.:natives", "-cp", ".:projectzomboid.jar",
+            "zombie.network.GameServer", f"-cachedir={cache}", "-nosteam", "-servername", "lab", "-ip", "127.0.0.1", "-port", str(port), "-udpport", str(port + 1),
+            "-adminusername", "labadmin", "-adminpassword", "lab-only-password"], cwd=GAME, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        for _ in range(240):
+            time.sleep(.5)
+            if "SERVER STARTED" in log_path.read_text(errors="replace") or not alive(process.pid):
+                break
+        return {"pid": process.pid, "port": port}
+
+    def run_lua(self, code, timeout):
+        if code == "-":
+            code = sys.stdin.read()
+        ident = str(time.time_ns())
+        tmp = self.lua / "cmd.tmp"
+        tmp.write_text(f"{ident}\n{code}\n--end--\n")
+        tmp.replace(self.lua / "cmd.txt")
+        out = self.lua / f"out-{ident}.txt"
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if out.exists():
+                text = out.read_text(errors="replace")
+                if text.rstrip().endswith("--end--"):
+                    out.unlink()
+                    return text.rstrip()[:-7].rstrip()
+            if not alive(self.state["java"]):
+                sys.exit("game is not running; see client.log")
+            time.sleep(0.05)
+        sys.exit("timed out waiting for the game")
+
+    def x(self, *argv):
+        env = dict(os.environ, DISPLAY=self.state["display"])
+        subprocess.run(["xdotool", *map(str, argv)], env=env, check=True)
+
+    def pointer(self, argv):
+        op, rest = argv[0], argv[1:]
+        if op == "move":
+            self.x("mousemove", *rest[:2])
+        elif op == "click":
+            self.x("mousemove", *rest[:2]); time.sleep(.35)
+            button = rest[2] if len(rest) > 2 else "1"
+            self.x("mousedown", button); time.sleep(.15); self.x("mouseup", button); time.sleep(.3)
+        elif op == "drag":
+            self.x("mousemove", *rest[:2]); time.sleep(.3); self.x("mousedown", "1"); time.sleep(.2)
+            x1, y1, x2, y2 = map(int, rest[:4])
+            for i in range(1, 9):
+                self.x("mousemove", x1 + (x2 - x1) * i // 8, y1 + (y2 - y1) * i // 8); time.sleep(.08)
+            time.sleep(.2); self.x("mouseup", "1"); time.sleep(.3)
+        elif op == "wheel":
+            self.x("mousemove", *rest[:2]); time.sleep(.2); self.x("click", "4" if rest[2] == "up" else "5")
+        elif op == "key":
+            for key in rest:
+                self.x("keydown", key); time.sleep(.15); self.x("keyup", key); time.sleep(.15)
+        elif op == "type":
+            self.x("type", "--delay", "90", " ".join(rest))
+
+    def stop(self):
+        state = self.state
+        names = [n for n in ("java", "server", "xvfb") if n in state]
+        for name in names:
+            if alive(state[name]):
+                os.killpg(os.getpgid(state[name]), signal.SIGTERM)
+        for _ in range(40):
+            if not any(alive(state[n]) for n in names):
+                break
+            time.sleep(.25)
+        for name in names:
+            if alive(state[name]):
+                os.killpg(os.getpgid(state[name]), signal.SIGKILL)
+        self.state_file.unlink()
+
+
+def alive(pid):
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    try:
+        return pathlib.Path(f"/proc/{pid}/stat").read_text().split(")")[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def link(path, target):
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    path.symlink_to(target)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", required=True)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("start")
+    p.add_argument("--at", nargs=3, type=int, default=[10835, 10144, 0])
+    p.add_argument("--size", default="1600x900")
+    p.add_argument("--font", type=int, default=2)
+    p.add_argument("--no-atlas", action="store_true")
+    p.add_argument("--keep", action="store_true", help="keep the existing cache")
+    p.add_argument("--continue-save", action="store_true")
+    p.add_argument("--debug", action="store_true")
+    p.add_argument("--server", action="store_true", help="also run a private dedicated server and join it")
+    p.add_argument("--mod", action="append")
+    p = sub.add_parser("lua"); p.add_argument("code"); p.add_argument("--timeout", type=float, default=60)
+    p = sub.add_parser("shot"); p.add_argument("path")
+    p = sub.add_parser("x"); p.add_argument("argv", nargs="+")
+    p = sub.add_parser("log"); p.add_argument("pattern", nargs="?")
+    sub.add_parser("stop")
+    args = parser.parse_args()
+    lab = Lab(args.root)
+    lab.root.mkdir(parents=True, exist_ok=True)
+    if args.cmd == "start":
+        lab.start(args)
+    elif args.cmd == "lua":
+        print(lab.run_lua(args.code, args.timeout))
+    elif args.cmd == "shot":
+        subprocess.run(["import", "-display", lab.state["display"], "-window", "root", args.path], check=True)
+    elif args.cmd == "x":
+        lab.pointer(args.argv)
+    elif args.cmd == "log":
+        for line in (lab.root / "client.log").read_text(errors="replace").splitlines():
+            if not args.pattern or re.search(args.pattern, line):
+                print(line)
+    elif args.cmd == "stop":
+        lab.stop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,565 @@
+-- The road network, built from the same street lines the game's map draws.
+--
+-- A street's line stops at the edge of the street it joins, so an end is a
+-- junction when it lies within half the other street's width (plus a little).
+-- Lines that cross are junctions too. Everything here is plain geometry and can
+-- be run outside the game.
+local Util = require "KnoxAtlas/Util"
+local Roads = { ready = false, nodes = {}, edges = {}, streets = {}, grid = {} }
+
+local CELL = 64
+local SLACK = 2.5
+local MERGE = 3
+
+local function key(cx, cy) return cx * 100000 + cy end
+
+local function cellsOf(x1, y1, x2, y2, pad, fn)
+    local ax, bx = math.floor((math.min(x1, x2) - pad) / CELL), math.floor((math.max(x1, x2) + pad) / CELL)
+    local ay, by = math.floor((math.min(y1, y2) - pad) / CELL), math.floor((math.max(y1, y2) + pad) / CELL)
+    for cx = ax, bx do for cy = ay, by do fn(key(cx, cy)) end end
+end
+
+-- The engine uses the same two names to leave railways out of its road zones.
+local RAIL = { "railroad", "branch line" }
+function Roads.isRail(name)
+    local lower = string.lower(name)
+    for i = 1, #RAIL do if string.find(lower, RAIL[i], 1, true) then return true end end
+    return false
+end
+
+function Roads.isHighway(street)
+    if street.width >= 13 then return true end
+    local n = street.name
+    return string.find(n, "Highway", 1, true) ~= nil or string.find(n, "Hwy", 1, true) ~= nil or string.find(n, "Interstate", 1, true) ~= nil
+        or string.find(n, "^KY%-%d") ~= nil or string.find(n, "^US%-%d") ~= nil or string.find(n, "^I%-%d") ~= nil
+end
+
+local function cross(ax, ay, bx, by, cx, cy, dx, dy)
+    local rx, ry, sx, sy = bx - ax, by - ay, dx - cx, dy - cy
+    local den = rx * sy - ry * sx
+    if math.abs(den) < 1e-9 then return nil end
+    local t = ((cx - ax) * sy - (cy - ay) * sx) / den
+    local u = ((cx - ax) * ry - (cy - ay) * rx) / den
+    if t < 0 or t > 1 or u < 0 or u > 1 then return nil end
+    return ax + t * rx, ay + t * ry, t, u
+end
+
+-- raw = { { name=, width=, pts = { x1, y1, x2, y2, ... } }, ... }
+-- Returns a step function: call until it returns true.
+function Roads.builder(raw)
+    local streets, segs, segGrid = {}, {}, {}
+    local nodes, nodeGrid = {}, {}
+    local edges, edgeGrid = {}, {}
+
+    local function addStreet(r)
+        if #r.pts < 4 or Roads.isRail(r.name) then return end
+        local s = { id = #streets + 1, name = r.name, width = math.max(r.width or 6, 2), pts = r.pts, cum = { 0 }, cuts = {} }
+        s.highway = Roads.isHighway(s)
+        streets[s.id] = s
+        for i = 1, #r.pts / 2 - 1 do
+            local o = (i - 1) * 2
+            local ax, ay, bx, by = r.pts[o + 1], r.pts[o + 2], r.pts[o + 3], r.pts[o + 4]
+            s.cum[i + 1] = s.cum[i] + Util.dist(ax, ay, bx, by)
+            local seg = { street = s, i = i, ax = ax, ay = ay, bx = bx, by = by }
+            segs[#segs + 1] = seg
+            cellsOf(ax, ay, bx, by, 12, function(k)
+                local list = segGrid[k]
+                if not list then list = {} segGrid[k] = list end
+                list[#list + 1] = seg
+            end)
+        end
+        s.length = s.cum[#s.cum]
+    end
+
+    local function node(x, y)
+        local cx, cy = math.floor(x / 8), math.floor(y / 8)
+        local best, bestD = nil, MERGE
+        for i = cx - 1, cx + 1 do
+            for j = cy - 1, cy + 1 do
+                local list = nodeGrid[key(i, j)]
+                if list then
+                    for n = 1, #list do
+                        local d = Util.dist(x, y, list[n].x, list[n].y)
+                        if d <= bestD then best, bestD = list[n], d end
+                    end
+                end
+            end
+        end
+        if best then return best end
+        local n = { id = #nodes + 1, x = x, y = y, edges = {} }
+        nodes[n.id] = n
+        local k = key(cx, cy)
+        nodeGrid[k] = nodeGrid[k] or {}
+        table.insert(nodeGrid[k], n)
+        return n
+    end
+
+    local function cut(s, at, n) s.cuts[#s.cuts + 1] = { at = at, node = n } end
+
+    local function crossings(sa)
+        local seen = {}
+        cellsOf(sa.ax, sa.ay, sa.bx, sa.by, 0, function(k)
+            for _, sb in ipairs(segGrid[k] or {}) do
+                if sb.street.id > sa.street.id and not seen[sb] then
+                    seen[sb] = true
+                    local x, y, t, u = cross(sa.ax, sa.ay, sa.bx, sa.by, sb.ax, sb.ay, sb.bx, sb.by)
+                    if x then
+                        local n = node(x, y)
+                        cut(sa.street, sa.street.cum[sa.i] + t * (sa.street.cum[sa.i + 1] - sa.street.cum[sa.i]), n)
+                        cut(sb.street, sb.street.cum[sb.i] + u * (sb.street.cum[sb.i + 1] - sb.street.cum[sb.i]), n)
+                    end
+                end
+            end
+        end)
+    end
+
+    local function ends(s)
+        local n = #s.pts
+        for e = 1, 2 do
+            local x, y = s.pts[1], s.pts[2]
+            if e == 2 then x, y = s.pts[n - 1], s.pts[n] end
+            local best, bx, by, bt, bseg = nil, nil, nil, nil, nil
+            for _, seg in ipairs(segGrid[key(math.floor(x / CELL), math.floor(y / CELL))] or {}) do
+                if seg.street ~= s then
+                    local d, px, py, t = Util.project(x, y, seg.ax, seg.ay, seg.bx, seg.by)
+                    if d <= seg.street.width / 2 + SLACK and (not best or d < best) then best, bx, by, bt, bseg = d, px, py, t, seg end
+                end
+            end
+            local joined
+            if bseg then
+                joined = node(bx, by)
+                local o = bseg.street
+                cut(o, o.cum[bseg.i] + bt * (o.cum[bseg.i + 1] - o.cum[bseg.i]), joined)
+            else
+                joined = node(x, y)
+            end
+            cut(s, e == 1 and 0 or s.length, joined)
+        end
+    end
+
+    local function addEdge(s, from, to, a, b)
+        local pts = { a.x, a.y }
+        for i = 2, #s.cum - 1 do
+            if s.cum[i] > from + 0.5 and s.cum[i] < to - 0.5 then
+                pts[#pts + 1] = s.pts[i * 2 - 1]
+                pts[#pts + 1] = s.pts[i * 2]
+            end
+        end
+        pts[#pts + 1] = b.x
+        pts[#pts + 1] = b.y
+        local cum = { 0 }
+        for i = 2, #pts / 2 do
+            cum[i] = cum[i - 1] + Util.dist(pts[i * 2 - 3], pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2])
+        end
+        local edge = { id = #edges + 1, a = a, b = b, street = s, pts = pts, cum = cum, length = cum[#cum] }
+        edges[edge.id] = edge
+        a.edges[#a.edges + 1] = edge
+        if b ~= a then b.edges[#b.edges + 1] = edge end
+        for i = 1, #pts / 2 - 1 do
+            local o = i * 2
+            cellsOf(pts[o - 1], pts[o], pts[o + 1], pts[o + 2], 0, function(k)
+                local list = edgeGrid[k]
+                if not list then list = {} edgeGrid[k] = list end
+                if list[#list] ~= edge then list[#list + 1] = edge end
+            end)
+        end
+    end
+
+    local function split(s)
+        Util.sortBy(s.cuts, function(c) return c.at end)
+        local last = nil
+        for _, c in ipairs(s.cuts) do
+            if last and c.node ~= last.node then
+                addEdge(s, last.at, c.at, last.node, c.node)
+                last = c
+            elseif last and c.at - last.at > 12 then
+                -- A street that loops back to the same junction.
+                local mid = (last.at + c.at) / 2
+                local mx, my = Roads.pointAlong(s.pts, s.cum, mid)
+                local m = node(mx, my)
+                if m ~= last.node then
+                    addEdge(s, last.at, mid, last.node, m)
+                    addEdge(s, mid, c.at, m, c.node)
+                end
+                last = c
+            elseif not last then
+                last = c
+            end
+        end
+        s.cuts = nil
+    end
+
+    -- Connected parts, so a destination never snaps only to an isolated track.
+    local function finish()
+        local part, size, biggest = 0, {}, nil
+        for _, n in ipairs(nodes) do
+            if not n.part then
+                part = part + 1
+                size[part] = 0
+                local stack = { n }
+                n.part = part
+                while #stack > 0 do
+                    local at = table.remove(stack)
+                    size[part] = size[part] + 1
+                    for _, e in ipairs(at.edges) do
+                        local o = e.a == at and e.b or e.a
+                        if not o.part then o.part = part stack[#stack + 1] = o end
+                    end
+                end
+                if not biggest or size[part] > size[biggest] then biggest = part end
+            end
+        end
+        Roads.nodes, Roads.edges, Roads.streets, Roads.grid, Roads.main, Roads.parts = nodes, edges, streets, edgeGrid, biggest, size
+        Roads.ready = true
+    end
+
+    local phases = { { raw, addStreet }, { segs, crossings }, { streets, ends }, { streets, split } }
+    local phase, i = 1, 1
+    return function()
+        local p = phases[phase]
+        if not p then
+            finish()
+            return true
+        end
+        if i > #p[1] then
+            phase, i = phase + 1, 1
+            return false
+        end
+        p[2](p[1][i])
+        i = i + 1
+        return false
+    end
+end
+
+function Roads.build(raw)
+    local step = Roads.builder(raw)
+    while not step() do end
+    return Roads
+end
+
+function Roads.pointAlong(pts, cum, at)
+    for i = 2, #cum do
+        if at <= cum[i] or i == #cum then
+            local span = cum[i] - cum[i - 1]
+            local t = span > 0 and Util.clamp((at - cum[i - 1]) / span, 0, 1) or 0
+            local o = i * 2
+            return pts[o - 3] + t * (pts[o - 1] - pts[o - 3]), pts[o - 2] + t * (pts[o] - pts[o - 2])
+        end
+    end
+    return pts[1], pts[2]
+end
+
+local function onEdge(edge, x, y)
+    local best, bx, by, at = nil, nil, nil, nil
+    for i = 1, #edge.pts / 2 - 1 do
+        local o = i * 2
+        local d, px, py, t = Util.project(x, y, edge.pts[o - 1], edge.pts[o], edge.pts[o + 1], edge.pts[o + 2])
+        if not best or d < best then best, bx, by, at = d, px, py, edge.cum[i] + t * (edge.cum[i + 1] - edge.cum[i]) end
+    end
+    return best, bx, by, at
+end
+
+-- Nearest places on the network: the closest few edges, always including one on
+-- the main network when it is within reach.
+function Roads.near(x, y, limit, reach)
+    limit, reach = limit or 3, reach or 1500
+    local cx, cy = math.floor(x / CELL), math.floor(y / CELL)
+    local seen, found, main = {}, {}, nil
+    local rings = math.ceil(reach / CELL)
+    for ring = 0, rings do
+        for i = cx - ring, cx + ring do
+            for j = cy - ring, cy + ring do
+                if math.max(math.abs(i - cx), math.abs(j - cy)) == ring then
+                    for _, edge in ipairs(Roads.grid[key(i, j)] or {}) do
+                        if not seen[edge.id] then
+                            seen[edge.id] = true
+                            local d, px, py, at = onEdge(edge, x, y)
+                            if d <= reach then
+                                local hit = { edge = edge, d = d, x = px, y = py, at = at }
+                                found[#found + 1] = hit
+                                if edge.a.part == Roads.main and (not main or d < main.d) then main = hit end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        -- Anything in a later ring is at least this far away.
+        if #found >= limit and main and ring * CELL > main.d then break end
+    end
+    Util.sortBy(found, function(h) return h.d end)
+    local out = {}
+    for i = 1, math.min(limit, #found) do
+        if i == 1 or found[i].d <= found[1].d + 12 then out[#out + 1] = found[i] end
+    end
+    if main and not Util.indexOf(out, main) then out[#out + 1] = main end
+    return out
+end
+
+-- Tiles per second a car keeps on each width, used to prefer faster roads before
+-- anything has been learned from real driving.
+function Roads.speed(street)
+    if street.width >= 13 then return 22 end
+    if street.width >= 8 then return 16 end
+    if street.width >= 5 then return 12 end
+    return 8
+end
+
+local function edgeCost(edge, opts)
+    if opts.avoid and opts.avoid[edge.id] then return nil end
+    local cost = edge.length
+    if opts.objective == "fast" then cost = edge.length * 22 / Roads.speed(edge.street) + 6
+    elseif opts.objective == "quiet" and opts.risk then
+        if edge.risk == nil then
+            local steps, sum = math.max(1, math.floor(edge.length / 60)), 0
+            for i = 0, steps do
+                local px, py = Roads.pointAlong(edge.pts, edge.cum, edge.length * i / steps)
+                sum = sum + opts.risk(px, py)
+            end
+            edge.risk = sum / (steps + 1)
+        end
+        cost = edge.length * (1 + 6 * edge.risk)
+    end
+    if opts.avoidHighways and edge.street.highway then cost = cost * 4 end
+    return cost
+end
+
+local function heapPush(heap, cost, node)
+    local i = #heap + 1
+    heap[i] = { cost, node }
+    while i > 1 do
+        local p = math.floor(i / 2)
+        if heap[p][1] <= heap[i][1] then break end
+        heap[p], heap[i] = heap[i], heap[p]
+        i = p
+    end
+end
+
+local function heapPop(heap)
+    local top, last = heap[1], #heap
+    heap[1] = heap[last]
+    heap[last] = nil
+    last = last - 1
+    local i = 1
+    while true do
+        local l, r, m = i * 2, i * 2 + 1, i
+        if l <= last and heap[l][1] < heap[m][1] then m = l end
+        if r <= last and heap[r][1] < heap[m][1] then m = r end
+        if m == i then return top end
+        heap[m], heap[i] = heap[i], heap[m]
+        i = m
+    end
+end
+
+-- A place on the network a search may start from or end at.
+--   point: somewhere on an edge, plus the off-road distance to reach it
+--   node:  exactly one junction (used when a road section must be driven)
+local OFFROAD = 3
+local function seedsFor(place, opts)
+    if place.node then return { { node = place.node, cost = 0 } } end
+    local seeds = {}
+    for _, hit in ipairs(place.hits) do
+        local base = edgeCost(hit.edge, opts)
+        if base then
+            local perTile = base / math.max(hit.edge.length, 0.01)
+            local off = hit.d * OFFROAD
+            seeds[#seeds + 1] = { node = hit.edge.a, cost = off + hit.at * perTile, hit = hit }
+            seeds[#seeds + 1] = { node = hit.edge.b, cost = off + (hit.edge.length - hit.at) * perTile, hit = hit }
+        end
+    end
+    return seeds
+end
+
+-- Dijkstra with a straight-line bound. The bound is scaled by the cheapest
+-- possible cost per tile, so it never overestimates.
+local function search(from, to, opts)
+    local starts, ends = seedsFor(from, opts), seedsFor(to, opts)
+    if #starts == 0 or #ends == 0 then return nil end
+    local goal, gx, gy, slack = {}, to.x or to.node.x, to.y or to.node.y, 0
+    for _, s in ipairs(ends) do
+        if not goal[s.node.id] or s.cost < goal[s.node.id].cost then goal[s.node.id] = s end
+        slack = math.max(slack, Util.dist(s.node.x, s.node.y, gx, gy) - s.cost)
+    end
+    local function bound(n) return math.max(0, Util.dist(n.x, n.y, gx, gy) - slack) end
+    local best, came, heap, closed = {}, {}, {}, {}
+    for _, s in ipairs(starts) do
+        if not best[s.node.id] or s.cost < best[s.node.id] then
+            best[s.node.id] = s.cost
+            came[s.node.id] = { seed = s }
+            heapPush(heap, s.cost + bound(s.node), s.node)
+        end
+    end
+    local finish, finishCost = nil, nil
+    -- Both ends on one stretch of road, with no junction in between.
+    local direct = nil
+    if from.hits and to.hits then
+        for _, h1 in ipairs(from.hits) do
+            for _, h2 in ipairs(to.hits) do
+                if h1.edge == h2.edge then
+                    local c = edgeCost(h1.edge, opts)
+                    if c then
+                        local cost = (h1.d + h2.d) * OFFROAD + math.abs(h1.at - h2.at) * c / math.max(h1.edge.length, 0.01)
+                        if not direct or cost < direct.cost then direct = { cost = cost, h1 = h1, h2 = h2 } end
+                    end
+                end
+            end
+        end
+    end
+    local visited = 0
+    while #heap > 0 do
+        local top = heapPop(heap)
+        local n = top[2]
+        if finishCost and top[1] >= finishCost then break end
+        if not closed[n.id] then
+            closed[n.id] = true
+            visited = visited + 1
+            local g = goal[n.id]
+            if g and (not finishCost or best[n.id] + g.cost < finishCost) then finish, finishCost = g, best[n.id] + g.cost end
+            for _, e in ipairs(n.edges) do
+                local o = e.a == n and e.b or e.a
+                if not closed[o.id] then
+                    local c = edgeCost(e, opts)
+                    if c then
+                        local cost = best[n.id] + c
+                        if not best[o.id] or cost < best[o.id] then
+                            best[o.id] = cost
+                            came[o.id] = { edge = e, from = n }
+                            heapPush(heap, cost + bound(o), o)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if direct and (not finishCost or direct.cost <= finishCost) then return { cost = direct.cost, direct = direct, visited = visited } end
+    if not finish then return nil, visited end
+    local chain, n = {}, finish.node
+    while came[n.id].edge do
+        table.insert(chain, 1, { edge = came[n.id].edge, from = came[n.id].from })
+        n = came[n.id].from
+    end
+    return { cost = finishCost, chain = chain, startSeed = came[n.id].seed, endSeed = finish, visited = visited }
+end
+
+local function emit(out, x, y)
+    local n = #out.pts
+    if n >= 2 and Util.dist(out.pts[n - 1], out.pts[n], x, y) < 0.01 then return end
+    if n >= 2 then out.length = out.length + Util.dist(out.pts[n - 1], out.pts[n], x, y) end
+    out.pts[n + 1], out.pts[n + 2] = x, y
+end
+
+-- Appends part of an edge between two positions measured from its `a` end.
+local function emitEdge(out, edge, from, to)
+    local index = #out.pts / 2 + 1
+    local x, y = Roads.pointAlong(edge.pts, edge.cum, from)
+    emit(out, x, y)
+    if from <= to then
+        for i = 1, #edge.cum do
+            if edge.cum[i] > from and edge.cum[i] < to then emit(out, edge.pts[i * 2 - 1], edge.pts[i * 2]) end
+        end
+    else
+        for i = #edge.cum, 1, -1 do
+            if edge.cum[i] < from and edge.cum[i] > to then emit(out, edge.pts[i * 2 - 1], edge.pts[i * 2]) end
+        end
+    end
+    x, y = Roads.pointAlong(edge.pts, edge.cum, to)
+    emit(out, x, y)
+    local last = out.roads[#out.roads]
+    if math.abs(from - to) > 0.01 then
+        if last and last.street == edge.street then last.to = #out.pts / 2
+        else out.roads[#out.roads + 1] = { street = edge.street, from = math.max(index - 1, 1), to = #out.pts / 2 } end
+        out.edges[edge.id] = true
+    end
+end
+
+local function trace(out, found, from, to)
+    if found.direct then
+        emitEdge(out, found.direct.h1.edge, found.direct.h1.at, found.direct.h2.at)
+        return
+    end
+    local s, e = found.startSeed, found.endSeed
+    if s.hit then emitEdge(out, s.hit.edge, s.hit.at, s.node == s.hit.edge.a and 0 or s.hit.edge.length) end
+    for _, step in ipairs(found.chain) do
+        if step.from == step.edge.a then emitEdge(out, step.edge, 0, step.edge.length)
+        else emitEdge(out, step.edge, step.edge.length, 0) end
+    end
+    if e.hit then emitEdge(out, e.hit.edge, e.node == e.hit.edge.a and 0 or e.hit.edge.length, e.hit.at) end
+end
+
+-- Drives from one point to another, through `vias` (edges, in order, either way).
+-- opts = { objective = "short"|"fast"|"quiet", avoidHighways, avoid = {[edgeId]=true}, risk = fn(x,y) }
+function Roads.route(x1, y1, x2, y2, opts, vias)
+    opts = opts or {}
+    local from = { x = x1, y = y1, hits = Roads.near(x1, y1) }
+    local to = { x = x2, y = y2, hits = Roads.near(x2, y2) }
+    if #from.hits == 0 or #to.hits == 0 then return nil, "no road nearby" end
+    -- states[i] = best way to be at each end of via i, having driven it.
+    local states = { { place = from, cost = 0, parts = {} } }
+    for _, edge in ipairs(vias or {}) do
+        local c = edgeCost(edge, { objective = opts.objective, risk = opts.risk })
+        local nextStates = {}
+        for dir = 1, 2 do
+            local enter, leave = edge.a, edge.b
+            if dir == 2 then enter, leave = edge.b, edge.a end
+            local best = nil
+            for _, st in ipairs(states) do
+                local found = search(st.place, { node = enter, x = enter.x, y = enter.y }, opts)
+                if found and (not best or st.cost + found.cost + c < best.cost) then
+                    local parts = {}
+                    for _, p in ipairs(st.parts) do parts[#parts + 1] = p end
+                    parts[#parts + 1] = { found = found }
+                    parts[#parts + 1] = { edge = edge, dir = dir }
+                    best = { place = { node = leave, x = leave.x, y = leave.y }, cost = st.cost + found.cost + c, parts = parts }
+                end
+            end
+            if best then nextStates[#nextStates + 1] = best end
+        end
+        states = nextStates
+        if #states == 0 then return nil, "the chosen road cannot be reached" end
+    end
+    local best = nil
+    for _, st in ipairs(states) do
+        local found, visited = search(st.place, to, opts)
+        if found and (not best or st.cost + found.cost < best.cost) then
+            best = { cost = st.cost + found.cost, parts = st.parts, last = found }
+        end
+    end
+    if not best then return nil, "no connected road" end
+    -- viaSpans[i] is where along the result the i-th chosen road starts and ends.
+    local out = { pts = {}, roads = {}, edges = {}, length = 0, cost = best.cost, viaSpans = {} }
+    for _, p in ipairs(best.parts) do
+        if p.found then trace(out, p.found)
+        else
+            local from = out.length
+            emitEdge(out, p.edge, p.dir == 1 and 0 or p.edge.length, p.dir == 1 and p.edge.length or 0)
+            out.viaSpans[#out.viaSpans + 1] = { from, out.length }
+        end
+    end
+    trace(out, best.last)
+    if #out.pts < 4 then return nil, "no road to follow" end
+    local n = #out.pts
+    out.startGap = Util.dist(x1, y1, out.pts[1], out.pts[2])
+    out.endGap = Util.dist(x2, y2, out.pts[n - 1], out.pts[n])
+    return out
+end
+
+-- The road under a point, for menus. Edges carry a key that survives a restart.
+function Roads.at(x, y, reach)
+    local hit = Roads.near(x, y, 1, reach or 30)[1]
+    if not hit or hit.d > (reach or 30) then return nil end
+    return hit.edge, hit
+end
+
+function Roads.keyOf(edge)
+    local x, y = Roads.pointAlong(edge.pts, edge.cum, edge.length / 2)
+    return { street = edge.street.name, x = Util.round(x), y = Util.round(y) }
+end
+
+function Roads.fromKey(k)
+    for _, hit in ipairs(Roads.near(k.x, k.y, 6, 40)) do
+        if hit.edge.street.name == k.street and hit.d < 12 then return hit.edge end
+    end
+    return nil
+end
+
+return Roads

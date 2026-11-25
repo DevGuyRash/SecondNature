@@ -1,4 +1,0 @@
-name=KnoxAtlas Read-only Verification
-id=AtlasVerify
-require=KnoxAtlas
-description=Developer-only observation of Atlas public state in a disposable client.

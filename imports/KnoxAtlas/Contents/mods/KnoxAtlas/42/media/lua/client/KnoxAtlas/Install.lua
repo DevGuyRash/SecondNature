@@ -1,0 +1,408 @@
+-- Connects the atlas to the game's own screens and events. Native behaviour is
+-- called through except where the atlas handles the input itself (Escape while a
+-- panel is open, a click on one of its pins, the controller's free A button on the
+-- map). Everything added is guarded so a fault cannot take the screen down with it.
+local Log = require "KnoxAtlas/Log"
+local Snap = require "KnoxAtlas/Snap"
+local Options = require "KnoxAtlas/Options"
+local Game = require "KnoxAtlas/Game"
+local Route = require "KnoxAtlas/Route"
+local Trip = require "KnoxAtlas/Trip"
+local Watch = require "KnoxAtlas/Watch"
+local Vehicles = require "KnoxAtlas/Vehicles"
+local Memory = require "KnoxAtlas/Memory"
+local ActionLog = require "KnoxAtlas/ActionLog"
+local Items = require "KnoxAtlas/Items"
+local World = require "KnoxAtlas/World"
+local Util = require "KnoxAtlas/Util"
+local Store = require "KnoxAtlas/Store"
+local Theme = require "KnoxAtlas/ui/Theme"
+local Menus = require "KnoxAtlas/ui/Menus"
+local Actions = require "KnoxAtlas/ui/Actions"
+local Select = require "KnoxAtlas/ui/Select"
+local MapLayer = require "KnoxAtlas/ui/MapLayer"
+local SearchBox = require "KnoxAtlas/ui/SearchBox"
+local Dock = require "KnoxAtlas/ui/Dock"
+local Hud = require "KnoxAtlas/ui/Hud"
+local Install = { done = false }
+
+-- Opening the map ------------------------------------------------------------
+
+-- Goes through the native toggle so light, sandbox and animation rules apply;
+-- `pending` is applied when the map really appears.
+local pending = nil
+
+local function settle(ok, result)
+    local p = pending
+    pending = nil
+    if p and p.trace then p.trace:finish(ok, result) end
+end
+
+-- The game may refuse (too dark, interrupted); say so rather than leave it open.
+function Install.expire()
+    if not pending then return end
+    -- Only time the player's character could have been opening it counts.
+    local now = getTimestampMs()
+    if not isGamePaused() then pending.waited = (pending.waited or 0) + (now - (pending.seen or now)) end
+    pending.seen = now
+    if pending.waited and pending.waited > 8000 then settle(false, "the map never opened") end
+end
+
+local function applyPending()
+    local p = pending
+    if not p then return end
+    Log.current = p.trace
+    if p.fn then p.fn() end
+    if p.x then Actions.centerOn(p.x, p.y) end
+    if p.search then
+        local box = ISWorldMap_instance.atlasSearch
+        if box then box:open() end
+    end
+    settle(true, "map open")
+end
+
+function Actions.openMap(x, y, fn, search)
+    if pending then settle(false, "replaced by another request") end
+    local trace = Log.begin("map.open", { x = x, y = y, search = search or nil, state = Snap.state() })
+    pending = { x = x, y = y, fn = fn, search = search, at = getTimestampMs(), trace = trace }
+    -- It finishes later, so it must not become the parent of whatever comes next.
+    Log.current = trace.parent
+    local map = ISWorldMap_instance
+    if map and map:isVisible() then applyPending() return "already open" end
+    if not ISWorldMap.IsAllowed() then
+        settle(false, "AllowWorldMap is off")
+        return false, "map not allowed"
+    end
+    ISWorldMap.ToggleWorldMap(0)
+    return "opening"
+end
+
+function Actions.centerOn(x, y)
+    local map = ISWorldMap_instance
+    if not (map and map:isVisible()) then return end
+    if map.mapAPI:getZoomF() < 16.5 then map.mapAPI:setZoom(16.5) end
+    map.mapAPI:centerOn(x, y)
+end
+
+function Actions.showTrip()
+    local map = ISWorldMap_instance
+    if map and map.atlasDock then map.atlasDock:showTrip() end
+end
+
+function Actions.nearestFuel()
+    local Names = require "KnoxAtlas/Names"
+    Select.rooms(Theme.t("cat_fuel"), Names.categories[1].rooms, Names.categories[1].icon)
+    local first = Select.current.list[1]
+    if first then Actions.centerOn(first.building.cx, first.building.cy) end
+end
+
+-- The world map --------------------------------------------------------------
+
+local function attach(map)
+    if map.atlasDock or not Options.get("search") then return end
+    map.atlasSearch = SearchBox:new(map)
+    map.atlasSearch:initialise()
+    map:addChild(map.atlasSearch)
+    map.atlasDock = Dock:new(map)
+    map.atlasDock:initialise()
+    map:addChild(map.atlasDock)
+    map.atlasDock:setVisible(false)
+    Log.debug("map", { what = "panels attached", width = map.width, height = map.height })
+end
+
+local function inGame() return MainScreen.instance and MainScreen.instance.inGame and Game.player() ~= nil end
+
+local function hookMap()
+    local show = ISWorldMap.ShowWorldMap
+    ISWorldMap.ShowWorldMap = function(...)
+        show(...)
+        if not inGame() or not (ISWorldMap_instance and ISWorldMap_instance:isVisible()) then return end
+        Log.guard("map:show", function()
+            attach(ISWorldMap_instance)
+            Log.info("map", { what = "opened", state = Snap.state() })
+            Select.refresh()
+            applyPending()
+        end)
+    end
+
+    local close = ISWorldMap.close
+    ISWorldMap.close = function(self)
+        Log.guard("map:close", function()
+            if self.atlasSearch then self.atlasSearch:close() end
+            if inGame() then Log.info("map", { what = "closed", ui = Snap.ui() }) end
+        end)
+        return close(self)
+    end
+
+    local prerender = ISWorldMap.prerender
+    ISWorldMap.prerender = function(self)
+        prerender(self)
+        if not inGame() then return end
+        Log.guard("map:attach", attach, self)
+        Log.guard("map:draw", MapLayer.draw, self)
+        local on = Options.get("search") == true
+        if self.atlasSearch and self.atlasSearch:isVisible() ~= on then
+            self.atlasSearch:close()
+            self.atlasSearch:setVisible(on)
+        end
+        if self.atlasDock then
+            if on then Log.guard("map:dock", self.atlasDock.sync, self.atlasDock) else self.atlasDock:setVisible(false) end
+        end
+    end
+
+    local rightUp = ISWorldMap.onRightMouseUp
+    ISWorldMap.onRightMouseUp = function(self, x, y)
+        local editing = self.symbolsUI and self.symbolsUI.currentTool ~= nil
+        local result = rightUp(self, x, y)
+        if editing or result == true and not (getDebug() or (isClient() and getAccessLevel() == "admin")) then return result end
+        if not inGame() or not Options.get("search") then return result end
+        Log.guard("map:menu", function()
+            local ctx = MapLayer.context(self, x, y)
+            -- Developers and admins already have a native menu here; add to it.
+            if getDebug() or (isClient() and getAccessLevel() == "admin") then Menus.fill(getPlayerContextMenu(0), Actions.map, ctx)
+            else Menus.open(Actions.map, ctx, x + self:getAbsoluteX(), y + self:getAbsoluteY()) end
+        end)
+        return true
+    end
+
+    local up = ISWorldMap.onMouseUp
+    ISWorldMap.onMouseUp = function(self, x, y)
+        local clicked = self.dragging and not self.dragMoved and not (self.symbolsUI and self.symbolsUI.currentTool) and not self.mouseOverPrintMedia and not self.mouseOverStashMap
+        local typing = self.atlasSearch and self.atlasSearch:isTyping()
+        if clicked and inGame() then
+            local handled = false
+            Log.guard("map:click", function()
+                if typing then self.atlasSearch.entry:unfocus() end
+                local target = MapLayer.hitTest(x, y)
+                if target then
+                    local trace = Log.begin("map.pin", { target = require("KnoxAtlas/ui/Targets").summary(target) })
+                    Select.target(target)
+                    trace:finish(true, "shown")
+                    handled = true
+                elseif Select.current and Select.current.kind == "target" then
+                    Select.clear()
+                end
+            end)
+            if handled then
+                self.dragging = false
+                return true
+            end
+        end
+        return up(self, x, y)
+    end
+
+    -- Escape steps back one level at a time; letters typed in the search field
+    -- must not trigger the map's own shortcuts.
+    local release = ISWorldMap.onKeyRelease
+    ISWorldMap.onKeyRelease = function(self, key)
+        local search, handled = self.atlasSearch, false
+        Log.guard("map:key", function()
+            if not self:isVisible() or not inGame() then return end
+            local menu = getPlayerContextMenu(0)
+            if key == Keyboard.KEY_ESCAPE and menu and menu:isAnyVisible() then
+                menu:hideAndChildren()
+                handled = true
+            elseif search and (search:isTyping() or search:isOpen()) then
+                if key == Keyboard.KEY_ESCAPE then search:close() end
+                handled = true
+            elseif key == Keyboard.KEY_ESCAPE and Select.current and not (self.symbolsUI and self.symbolsUI.currentTool) then
+                Select.clear()
+                handled = true
+            elseif key == Keyboard.KEY_F and isCtrlKeyDown() and search and Options.get("search") then
+                search:open()
+                handled = true
+            end
+        end)
+        if handled then return end
+        return release(self, key)
+    end
+
+    local joypad = ISWorldMap.onJoypadDown
+    ISWorldMap.onJoypadDown = function(self, button, joypadData)
+        local free = button == Joypad.AButton and not (self.symbolsUI and self.symbolsUI.currentTool) and not self.mouseOverPrintMedia and not self.mouseOverStashMap
+            and not (self.stashMapUI and self.stashMapUI:isVisible())
+        if free and inGame() and Options.get("search") then
+            Log.guard("map:joypad", function()
+                local x, y = self.width / 2, self.height / 2
+                Menus.open(Actions.map, MapLayer.context(self, x, y), x + self:getAbsoluteX(), y + self:getAbsoluteY())
+            end)
+            return
+        end
+        return joypad(self, button, joypadData)
+    end
+end
+
+-- The controller has no pointer to click the search field with.
+table.insert(Actions.map, 1, { id = "search", icon = "map_eye", label = function() return Theme.t("searchHint") end,
+    when = function(ctx) return JoypadState.players[1] ~= nil and not wasMouseActiveMoreRecentlyThanJoypad() and ISWorldMap_instance.atlasSearch ~= nil, "mouse in use" end,
+    run = function()
+        local box = ISWorldMap_instance.atlasSearch
+        box:open()
+        setJoypadFocus(0, box.list)
+        OnScreenKeyboard.Show(0, box.entry, JoypadState.players[1])
+    end })
+table.insert(Actions.map, 2, { id = "panel", icon = "map_target", label = function() return Theme.t("goToPanel") end,
+    when = function() return JoypadState.players[1] ~= nil and not wasMouseActiveMoreRecentlyThanJoypad() and ISWorldMap_instance.atlasDock ~= nil and ISWorldMap_instance.atlasDock:isVisible(), "mouse in use" end,
+    run = function() setJoypadFocus(0, ISWorldMap_instance.atlasDock.list) end })
+
+-- The minimap ----------------------------------------------------------------
+
+local function hookMiniMap()
+    if not ISMiniMapInner then return end
+    local prerender = ISMiniMapInner.prerender
+    ISMiniMapInner.prerender = function(self)
+        prerender(self)
+        if inGame() then Log.guard("mini:draw", MapLayer.drawMini, self) end
+    end
+    local rightUp = ISMiniMapInner.onRightMouseUp
+    ISMiniMapInner.onRightMouseUp = function(self, x, y)
+        local down = self.rightMouseDown
+        rightUp(self, x, y)
+        if not down or not inGame() or not Route.exists() then return end
+        Log.guard("mini:menu", function()
+            local ctx = { surface = "minimap" }
+            if getDebug() then Menus.fill(getPlayerContextMenu(0), Actions.routeChildren(), ctx)
+            else Menus.open(Actions.routeChildren(), ctx, x + self:getAbsoluteX(), y + self:getAbsoluteY()) end
+        end)
+    end
+end
+
+-- World and inventory menus --------------------------------------------------
+
+-- Only things the atlas has something to say about: a remembered container, a
+-- vehicle that is yours or could be, or the way into a building you have entered.
+local function worldContext(playerNum, objects)
+    local ctx = { surface = "world" }
+    local seen = {}
+    for _, o in ipairs(objects) do
+        local sq = o.getSquare and o:getSquare()
+        if sq and not seen[sq] then
+            seen[sq] = true
+            local list = sq:getObjects()
+            for i = 0, list:size() - 1 do
+                local object = list:get(i)
+                for c = 0, object:getContainerCount() - 1 do
+                    if not ctx.record then
+                        local container = object:getContainerByIndex(c)
+                        local record = Watch.record(container)
+                        if record then ctx.record, ctx.container, ctx.x, ctx.y = record, container, sq:getX(), sq:getY() end
+                    end
+                end
+            end
+        end
+        if not ctx.building and (instanceof(o, "IsoDoor") or (instanceof(o, "IsoThumpable") and o:isDoor())) then
+            local other = o:getOppositeSquare()
+            local building = (o:getSquare() and o:getSquare():getBuilding()) or (other and other:getBuilding())
+            local b = building and World.fromDef(building:getDef())
+            local exterior = other and o:getSquare() and o:getSquare():getBuilding() ~= other:getBuilding()
+            local state = b and Memory.building(b.id)
+            if b and exterior and state and state.entered then ctx.building = b end
+        end
+    end
+    local player = getSpecificPlayer(playerNum)
+    local vehicle = nil
+    if JoypadState.players[playerNum + 1] then
+        -- A controller points with squares; the mouse may be anywhere.
+        for sq in pairs(seen) do vehicle = vehicle or sq:getVehicleContainer() end
+    else
+        vehicle = IsoObjectPicker.Instance:PickVehicle(getMouseXScaled(), getMouseYScaled())
+    end
+    if vehicle then
+        local known = Vehicles.find(vehicle)
+        local usable = vehicle:isKeysInIgnition() or vehicle:isHotwired() or player:getInventory():haveThisKeyId(vehicle:getKeyId()) ~= nil
+        if (known and known.own) or usable then ctx.vehicle = vehicle end
+    end
+    return ctx
+end
+
+local function onWorldMenu(playerNum, context, objects, test)
+    if playerNum ~= 0 or not Options.get("world") then return end
+    local ctx = worldContext(playerNum, objects)
+    if not (ctx.record or ctx.vehicle or ctx.building) then return end
+    if test then return ISWorldObjectContextMenu.setTest() end
+    Menus.fill(context, Actions.world, ctx)
+end
+
+local function onInventoryMenu(playerNum, context, items)
+    if playerNum ~= 0 or not Options.get("inventory") or not Game.ready then return end
+    local group = nil
+    for _, entry in ipairs(items) do
+        local item = entry
+        if not instanceof(entry, "InventoryItem") then item = entry.items and entry.items[1] end
+        if not item then return end
+        local g = Items.byType[item:getFullType()]
+        if not g or (group and group ~= g) then return end
+        group = g
+    end
+    if group then Menus.fill(context, Actions.inventory, { surface = "inventory", group = group }) end
+end
+
+-- Lifecycle ------------------------------------------------------------------
+
+local function onStart()
+    Log.guard("start", function()
+        Options.applyLog()
+        Log.info("session", { version = KnoxAtlas.version, game = getCore():getVersion(), client = isClient(), map = getWorld():getMap(), world = getWorld():getWorld(),
+            screen = { getCore():getScreenWidth(), getCore():getScreenHeight() }, debug = getDebug(), mods = KnoxAtlas.activeMods() })
+        Game.start()
+        Watch.installTransfers()
+        ActionLog.install()
+    end)
+end
+
+local function onTick()
+    Log.guard("tick", Game.tick)
+    Log.guard("hud", Hud.sync)
+    Log.guard("map:expire", Install.expire)
+end
+
+Trip.onArrive = function(stop, following)
+    local player = Game.player()
+    if player then HaloTextHelper.addGoodText(player, following and Theme.t("arrivedNext", stop.name, following.name) or Theme.t("arrived", stop.name)) end
+end
+
+function Install.run()
+    if Install.done then return end
+    Install.done = true
+    hookMap()
+    hookMiniMap()
+    Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, objects, test)
+        local ok, result = Log.guard("world:menu", onWorldMenu, playerNum, context, objects, test)
+        return ok and result or nil
+    end)
+    Events.OnFillInventoryObjectContextMenu.Add(Log.guarded("inventory:menu", onInventoryMenu))
+    Events.OnNewGame.Add(function() Store.newGame = true end)
+    Events.OnGameStart.Add(onStart)
+    if Events.OnTickEvenPaused then Events.OnTickEvenPaused.Add(onTick) else Events.OnTick.Add(onTick) end
+    Events.OnSave.Add(Log.guarded("onSave", function() Game.save("game saved") end))
+    Events.OnDisconnect.Add(Log.guarded("onDisconnect", function() Game.save("disconnected") end))
+    Events.OnPlayerDeath.Add(Log.guarded("onDeath", function(player)
+        Log.info("player", { what = "died", state = Snap.state() })
+        Game.save("death")
+    end))
+    Events.OnEnterVehicle.Add(Log.guarded("onEnter", function(player)
+        if player ~= Game.player() then return end
+        Log.info("vehicle", { what = "entered", vehicle = Snap.vehicle(player:getVehicle()) })
+        if Route.exists() and Route.plan.active then Route.calculate("entered vehicle") end
+    end))
+    Events.OnExitVehicle.Add(Log.guarded("onExit", function(player)
+        if player ~= Game.player() then return end
+        -- The vehicle is gone from the player by now; it is the one just driven.
+        local last = Vehicles.sample
+        local v = last and last.v
+        Log.info("vehicle", { what = "left", drove = last and last.driving, vehicle = Snap.vehicle(v), player = Snap.player(player) })
+        -- A passenger's ride is not theirs; one already kept is kept up to date.
+        if v and Options.get("remember") and (last.driving or Vehicles.find(v)) then
+            if last.driving then Vehicles.remember(v, "left it here") else Memory.rememberVehicle(Vehicles.describe(v)) end
+        end
+        if Route.exists() and Route.plan.active then Route.calculate("left vehicle") end
+    end))
+    Events.OnKeyPressed.Add(Log.guarded("onKey", function(key)
+        local bound = Options.get("key")
+        if not bound or bound == 0 or key ~= bound or not inGame() or not Options.get("search") then return end
+        if getPlayer():isDead() or getPlayer():isAsleep() then return end
+        Actions.openMap(nil, nil, nil, true)
+    end))
+end
+
+return Install

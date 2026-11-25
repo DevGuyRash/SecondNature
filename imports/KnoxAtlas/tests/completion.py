@@ -24,6 +24,8 @@ class CompletionContract(unittest.TestCase):
             for path in sorted((ROOT / "Contents").rglob("*")):
                 if path.is_file():
                     archive.write(path, "KnoxAtlas/" + path.relative_to(ROOT).as_posix())
+            for name in ("workshop.txt", "preview.png"):
+                archive.write(ROOT / name, "KnoxAtlas/" + name)
         cls.package_hash = hashlib.sha256(cls.package.read_bytes()).hexdigest()
         cls.contract = json.loads((ROOT / "tests/acceptance/requirements-contract.json").read_text())
         spec = importlib.util.spec_from_file_location("completion_contract", ROOT / "tools/completion.py")
@@ -307,6 +309,22 @@ class CompletionContract(unittest.TestCase):
         result = self.run_command("--package", str(package))
         self.assertEqual(result.returncode, 2)
         self.assertIn("different runtime", result.stderr)
+
+    def test_bound_package_rejects_stale_workshop_metadata(self):
+        for filename in ("workshop.txt", "preview.png"):
+            for missing in (False, True):
+                with self.subTest(filename=filename, missing=missing):
+                    package = self.directory / "wrong-workshop.zip"
+                    with zipfile.ZipFile(self.package) as original, zipfile.ZipFile(package, "w") as changed:
+                        for name in original.namelist():
+                            if name == "KnoxAtlas/" + filename:
+                                if not missing:
+                                    changed.writestr(name, b"stale")
+                            else:
+                                changed.writestr(name, original.read(name))
+                    result = self.run_command("--package", str(package))
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(filename, result.stderr)
 
     def test_verified_evidence_needs_resource_observations(self):
         path, receipt = self.proof()

@@ -158,7 +158,7 @@ def main():
                   ("external-root-ownership", [sys.executable, str(ROOT / "tests/external_roots.py")], 120),
                   ("finite-scenario-controls", [sys.executable, str(ROOT / "tests/live/check_scenarios.py")], 180),
                   ("completion-register", [sys.executable, str(ROOT / "tools/completion.py"),
-                    "--output", str(evidence / "completion.json")], 30),
+                    "--package", str(archive), "--output", str(evidence / "completion.json")], 30),
                   ("completion-guard", [sys.executable, str(ROOT / "tests/completion.py")], 120)]
         checks.append(("native-global-guard", [sys.executable, str(ROOT / "tests/native_compatibility.py")], 30))
         checks.append(("controller-overlay-guards", [sys.executable, "-B", str(ROOT / "tests/live/check_vm_overlay.py")], 30))

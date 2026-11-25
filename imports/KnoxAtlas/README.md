@@ -10,7 +10,7 @@ Open the native map and choose **Atlas**, or press **Ctrl+F7**. Explore, Plan, N
 
 Multiplayer servers enable the `KnoxAtlas` mod ID through normal server configuration. The package has no executable server Lua. A client selection alone did not survive the tested join lifecycle when the server omitted the mod. Server opt-in uses native metadata activation.
 
-The repository contains the Workshop upload layout and a reproducible archive builder. No Workshop item has been published. Its item ID is blank and visibility is private. Steam authentication, upload, and a fresh subscription remain release checks.
+The repository contains the Workshop upload layout and a reproducible archive builder. The upload layout targets an existing private Workshop item. The recorded upload attempt did not complete. Steam upload verification and a fresh subscription remain release checks; building or validating the archive does not perform either.
 
 ## Evidence and private state
 

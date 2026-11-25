@@ -1033,16 +1033,20 @@ print(json.dumps({"denied": denied}))
             os.execv("/bin/sleep", ["sleep", "10"])
         try:
             deadline = time.monotonic() + 5
+            exe = str(Path("/bin/sleep").resolve())
+            argv = ["sleep", "10"]
             while True:
                 try:
                     actual = vm.identity(pid)
                 except vm.UnstableProcessIdentity:
                     actual = None
-                if actual is not None and actual["exe"] == str(Path("/bin/sleep").resolve()):
+                # exec can expose the new exe while cmdline is still empty.
+                # Observe the complete child identity rather than that transition.
+                if actual is not None and actual["exe"] == exe and actual["argv"] == argv:
                     break
                 if time.monotonic() >= deadline:
-                    self.fail("owned child did not exec")
-            self.assertEqual(actual["argv"], ["sleep", "10"])
+                    self.fail(f"owned child identity did not settle: {actual!r}")
+                time.sleep(0.01)
         finally:
             os.kill(pid, signal.SIGTERM)
             os.waitpid(pid, 0)

@@ -76,6 +76,10 @@ def package_identity(path):
         for name, expected_hash in expected.items():
             if hashlib.sha256(archive.read(name)).hexdigest() != expected_hash:
                 raise ValueError("The bound package contains different runtime files: " + name)
+        for filename in ("workshop.txt", "preview.png"):
+            name = "KnoxAtlas/" + filename
+            if name not in names or archive.read(name) != (ROOT / filename).read_bytes():
+                raise ValueError("The bound package must contain the current Workshop " + filename)
     return digest(path)
 
 
@@ -522,7 +526,7 @@ def main():
     parser.add_argument("--register", type=Path, default=REGISTER)
     parser.add_argument("--initialize", action="store_true")
     parser.add_argument("--evidence-root", type=Path)
-    parser.add_argument("--package", type=Path, help="exact tested Workshop archive, whose runtime must match current Contents")
+    parser.add_argument("--package", type=Path, help="exact tested Workshop archive matching current runtime, metadata, and preview")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--release", action="store_true", help="fail unless every fixed scenario, environment, requirement, and setting has current passing evidence")
     args = parser.parse_args()

@@ -58,7 +58,7 @@ Unchanged source interval checks now skip durable public-cache writes. Restored 
 
 Explored-only road and route visibility now checks the crossed native exploration cells for the complete line. Overlay publication shares a 512-cell budget and omits a whole line when it cannot prove coverage within the remaining budget. Such omissions set map.partial. Portable exact-rational comparisons and native WorldMapVisited contracts cover boundaries, negative coordinates, subnormal inputs, and reader ownership. This packet has no client presentation proof.
 
-Held native geometry readers now renew against the factory-owned source binding after complete graph adoption. Native contracts cover reader renewal, stale contexts, copied-source provenance, and bridge release. Passive private-cache admission remains disabled. The inherited list of distinct live compact source stores still has no cap, so bounded compatible-store reuse does not establish a complete soak-memory result.
+Held native geometry readers now renew against the factory-owned source binding after complete graph adoption. Native contracts cover reader renewal, stale contexts, copied-source provenance, and bridge release. Passive private-cache admission remains disabled. The pre-compilation cache retains at most four raw and compact sources combined. Evicted source views remain readable by existing consumers but cannot start a newly verified graph. A source that loses native authority during normalization is not published. These checks do not establish a complete soak-memory result.
 
 ## Current native gameplay evidence
 

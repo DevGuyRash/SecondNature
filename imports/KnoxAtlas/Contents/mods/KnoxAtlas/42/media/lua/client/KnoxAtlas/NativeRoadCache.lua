@@ -43,6 +43,13 @@ local function pruneReaderBindings()
         if not retained then binding.context=nil;readerBindings[binding]=nil end
     end
 end
+local function rememberSource(entry)
+    -- Both source paths retain complete geometry and (for columns) a writer.
+    -- Limit the shared compiler fallback; published graph leases are separate.
+    liveSources[#liveSources+1]=entry
+    if #liveSources>4 then table.remove(liveSources,1) end
+    pruneReaderBindings()
+end
 local function inputSignature(record,identity)return table.concat({record.signature,identity,Versions.source,Versions.graph},"|")end
 local function geometrySignature(reader,first,second,settings)
     return table.concat({reader.source().geometrySignature,Versions.graph,string.format("%08x%08x",first,second),
@@ -150,8 +157,7 @@ function Cache.sourceJob(bridge,mapUI,geometryOnly)
 end
 function Cache.rememberLive(bridge,result,record,identity)
     if not record or not record.complete or not Source.owns(record,identity) then return end
-    liveSources[#liveSources+1]={roads=result.roads,source=result,record=record,identity=identity,store=bridge.nativeRoadCacheStore,scheduler=bridge.nativeRoadCacheScheduler,owner=bridge.nativeRoadCacheOwner,bridge=bridge}
-    if #liveSources>4 then table.remove(liveSources,1) end
+    rememberSource({roads=result.roads,source=result,record=record,identity=identity,store=bridge.nativeRoadCacheStore,scheduler=bridge.nativeRoadCacheScheduler,owner=bridge.nativeRoadCacheOwner,bridge=bridge})
 end
 function Cache.compactSourceJob(bridge,result,record,identity)
     return Scheduler.job("native-source-columns",4,result.signature,function(pulse)
@@ -160,15 +166,15 @@ function Cache.compactSourceJob(bridge,result,record,identity)
         local value=writer.sourceColumns()
         local binding=readerBinding(record,identity,value)
         local reader=Data.open(value,{mapSignature=record.mapSignature,registeredZones=record.registeredZones,pulse=pulse,nativeKey=bindingKey,nativeBinding=binding})
-        readerBindings[binding]=true
         local compact=reader.source();compact.nativeIdentity=result.nativeIdentity;compact.revision=result.revision
         compact.unlabelledSuffix=result.unlabelledSuffix
         compact.geometrySignature=result.geometrySignature or compact.geometrySignature;compact.sourceState='verified_native_source';compact.labelsVerified=true
         compact.nativeInputSignature=inputSignature(record,identity)
         compact.recordSource=reader.recordSource(result.signature)
         writer.replaceSource(compact)
-        local entry={roads=compact.roads,source=compact,record=record,identity=identity,store=bridge.nativeRoadCacheStore,scheduler=bridge.nativeRoadCacheScheduler,owner=bridge.nativeRoadCacheOwner,writer=writer,reader=reader,bridge=bridge}
-        liveSources[#liveSources+1]=entry
+        check(Source.owns(record,identity) and allowed() and enabled,"Native source changed during column normalization")
+        readerBindings[binding]=true
+        rememberSource({roads=compact.roads,source=compact,record=record,identity=identity,store=bridge.nativeRoadCacheStore,scheduler=bridge.nativeRoadCacheScheduler,owner=bridge.nativeRoadCacheOwner,writer=writer,reader=reader,bridge=bridge})
         return compact
     end)
 end

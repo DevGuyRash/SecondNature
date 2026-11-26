@@ -1921,5 +1921,16 @@ test("review: the time interval uses t for 11 degrees; a new rules generation ca
     Travel.load({})
 end)
 
+test("explore seed 7: the way back stays last when it was reached and the order is shortened", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 300, y = 100 }) Route.addStop({ name = "B", x = 100, y = 100 }, "last") Route.addStop({ name = "C", x = 200, y = 100 }, "last")
+    Route.setReturn(true)
+    Route.setDone(stopNamed("Back"), true)
+    Route.optimise()
+    eq(Route.plan.stops[#Route.plan.stops].back, true, "still last")
+    Route.reverse()
+    eq(Route.plan.stops[#Route.plan.stops].back, true)
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

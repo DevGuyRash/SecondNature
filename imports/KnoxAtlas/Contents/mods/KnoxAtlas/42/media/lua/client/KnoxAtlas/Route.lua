@@ -300,6 +300,17 @@ local function remember()
 end
 
 local function changed(reason)
+    -- The way back means last, whatever else moved (reached stops go first in Shorter order).
+    local plan = Route.plan
+    if plan then
+        for i, s in ipairs(plan.stops) do
+            if s.back and i ~= #plan.stops then
+                table.remove(plan.stops, i)
+                plan.stops[#plan.stops + 1] = s
+                break
+            end
+        end
+    end
     if quiet then return end
     Route.dirty = true
     if Route.plan and #Route.plan.stops == 0 then Route.plan = nil end

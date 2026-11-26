@@ -73,6 +73,12 @@ tools/lab.py --root /tmp/lab shot out.png
 tools/lab.py --root /tmp/lab stop
 ```
 
+`lab/packs/` holds three test snapshot packs (good, a second provider sharing a key, one cut short); pass them with `--mod lab/packs/KAPackAlpha` and so on. `lab/explore.lua` runs a seeded random journey in the running game and checks after each action that order rules hold, the way back is last and no hook faulted; on a failure it prints the seed, the step and the actions, which replay it:
+
+```sh
+(echo "EXPLORE_SEED=7 EXPLORE_STEPS=400"; cat lab/explore.lua) | tools/lab.py --root /tmp/lab lua - --timeout 200
+```
+
 ## What is still to be built
 
 [prd-plan.md](prd-plan.md) lists what of the PRD is not built yet and the order it is being built in.

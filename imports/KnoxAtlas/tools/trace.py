@@ -128,7 +128,7 @@ S = {
     "REL-01": ("partly", "This report covers every requirement; most lack in-game behaviour tests."),
     "REL-02": ("partly", "Single player lab runs, and a private dedicated server with a non-admin client: Atlas runs, packs are read, sources are listed and undiscovered listed places stay hidden. Atlas was in the server's mod list (the user's choice)."),
     "REL-03": ("not built", "No oracle-separated suites."),
-    "REL-04": ("not built", "No exploratory agent harness."),
+    "REL-04": ("partly", "lab/explore.lua runs seeded random journeys (routes, rules, roads, areas, previews, undo, packs, reminders, searches) in the live game, checks invariants after each action and prints a replayable sequence; it found the way-back bug fixed in 2.2.0. No autonomous agent beyond it."),
     "REL-05": ("met", "This report marks blocked, changed and not built apart from met."),
     "REL-06": ("partly", "Atlas owns its code; no provenance audit."),
     "REL-07": ("partly", "Shipped folder excludes lab and tests; not built from a clean checkout this session."),

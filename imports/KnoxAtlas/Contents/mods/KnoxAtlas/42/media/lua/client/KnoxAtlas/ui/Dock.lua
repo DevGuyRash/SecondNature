@@ -127,6 +127,8 @@ local function placeRow(target, sub, right)
 end
 
 local function moreRow(n)
+    -- Where the server does not allow the whole map, the count is all there is.
+    if not Options.allowed("unexplored") then return { title = t("unexploredMore", tostring(n)), icon = "map_eye", info = true } end
     return { title = t("unexploredMore", tostring(n)), icon = "map_eye", run = function()
         local trace = Log.begin("show unexplored", { hidden = n })
         Options.set("unexplored", true)
@@ -378,11 +380,11 @@ local function memoryView(sel)
             run = function() Select.target(target) Actions.centerOn(target.x, target.y) end }
     end
     if #m.changed > 0 then
-        rows[#rows + 1] = { header = true, title = t("memoryChanged", tostring(#m.changed)) }
+        rows[#rows + 1] = { header = true, title = m.changedAll > #m.changed and t("memoryChangedSome", tostring(#m.changed), tostring(m.changedAll)) or t("memoryChanged", tostring(#m.changed)) }
         for _, row in ipairs(m.changed) do add(row, Actions.changeText(row.record)) end
     end
     if #m.restock > 0 then
-        rows[#rows + 1] = { header = true, title = t("memoryRestock", tostring(#m.restock)) }
+        rows[#rows + 1] = { header = true, title = t("memoryRestock", tostring(#m.restock), tostring(#m.nearest)) }
         for _, row in ipairs(m.restock) do add(row, row.restock) end
     end
     if #m.nearest > 0 then
@@ -437,9 +439,10 @@ end
 -- A value that changes whenever the contents should be rebuilt.
 local function stamp()
     local sel = Select.current
-    if sel then return "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
+    local look = tostring(Theme.version)
+    if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
     local v = Trip.view
-    return "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")
+    return look .. "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")
 end
 
 local function actionButton(b, action, ctx, label)

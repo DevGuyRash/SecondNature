@@ -289,7 +289,8 @@ local routeMenu = { id = "route", icon = "map_arroweast", label = function() ret
 -- What the map shows -------------------------------------------------------
 
 local function layer(id)
-    return { id = id, label = t("layer_" .. id), checked = function() return Options.get(id) == true end, run = function()
+    return { id = id, label = t("layer_" .. id), checked = function() return Options.get(id) == true end,
+        when = function() local ok, why = Options.allowed(id) return ok, why and ("not allowed: " .. why) end, run = function()
         Options.toggle(id)
         Select.refresh()
         return tostring(Options.get(id))
@@ -357,20 +358,19 @@ function Actions.settingMenu(id)
     elseif s.kind == "slider" then
         local steps = math.floor((s.max - s.min) / s.step)
         local every = math.max(1, math.ceil(steps / 10))
-        for k = 0, steps, every do rows[#rows + 1] = choice(s.min + k * s.step) end
-        if (steps % every) ~= 0 then rows[#rows + 1] = choice(s.max) end
+        local values, have = {}, {}
+        local function offer(v) if not have[v] then have[v] = true values[#values + 1] = v end end
+        for k = 0, steps, every do offer(s.min + k * s.step) end
+        offer(s.max) offer(s.default) offer(Options.get(id))
+        table.sort(values)
+        for _, v in ipairs(values) do rows[#rows + 1] = choice(v) end
     else rows[#rows + 1] = { id = "page", info = true, label = t("settingOnPage") } end
     rows[#rows + 1] = { id = "default", label = t("settingDefault", Options.text(id, s.default)), when = function() return Options.get(id) ~= s.default or scope ~= nil, "already the default" end,
         run = function() return Options.reset(id) end }
     if not s.everywhere then
         rows[#rows + 1] = { id = "world", label = t("settingWorld"), checked = function() return Options.source(id) == "world" end, when = function() return Game.loaded, "still loading" end,
             run = function()
-                if Options.source(id) == "world" then
-                    local value = Options.get(id)
-                    Options.world[id] = nil
-                    Options.saveWorld()
-                    return Options.set(id, value)
-                end
+                if Options.source(id) == "world" then return Options.unsetWorld(id) end
                 return Options.set(id, Options.get(id), "world")
             end }
     end

@@ -21,6 +21,7 @@ function Picked.entry(result)
     elseif kind == "building" then e.id = result.building.id
     elseif kind == "container" then e.id = result.record.key
     elseif kind == "fixture" then e.id = result.room .. "/" .. result.container
+    else return nil -- a setting, a saved search or a collection is not a thing to pick
     end
     e.key = kind .. ":" .. tostring(e.id)
     return e
@@ -97,7 +98,7 @@ end
 -- Of the picked ones, how many are not among `results` (left out by the search now shown).
 function Picked.hiddenBy(results)
     local shown = {}
-    for _, r in ipairs(results or {}) do shown[Picked.entry(r).key] = true end
+    for _, r in ipairs(results or {}) do local e = Picked.entry(r) if e then shown[e.key] = true end end
     local n = 0
     for _, e in ipairs(Picked.list) do if not shown[e.key] then n = n + 1 end end
     return n

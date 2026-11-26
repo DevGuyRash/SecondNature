@@ -139,7 +139,7 @@ local function hookMap()
     ISWorldMap.prerender = function(self)
         prerender(self)
         if not inGame() then return end
-        Log.guard("map:reveal", reveal)
+        Log.guard("map:reveal", Install.revealCheck)
         Log.guard("map:attach", attach, self)
         Log.guard("map:draw", MapLayer.draw, self)
         local on = Options.get("search") == true
@@ -372,19 +372,26 @@ require("KnoxAtlas/Picked").onChange = function()
 end
 
 -- Settings that change things outside the mod's own panels, followed as they change.
-local revealed = nil
+local revealed, revealedMap, revealedMini = nil, nil, nil
 local function reveal()
-    -- The map's own switch, set only when the setting changes: a reversible way of
-    -- showing what the map would hide, which leaves what has been explored as it was.
+    -- The map's own switch, set when the setting changes or a map is made: a reversible
+    -- way of showing what the map would hide, which leaves what has been explored as it
+    -- was. The game makes its map with the switch on, so a new map is set again.
     local on = Options.get("unexplored") == true
-    if on == revealed then return end
-    revealed = on
     local map = ISWorldMap_instance
-    if map and map.mapAPI then map.mapAPI:setBoolean("HideUnvisited", not on) end
     local mini = getPlayerMiniMap and getPlayerMiniMap(0)
+    if on == revealed and map == revealedMap and mini == revealedMini then return end
+    revealed, revealedMap, revealedMini = on, map, mini
+    if map and map.mapAPI then map.mapAPI:setBoolean("HideUnvisited", not on) end
     if mini and mini.inner and mini.inner.mapAPI then mini.inner.mapAPI:setBoolean("HideUnvisited", not on) end
 end
-Install.reveal = function() revealed = nil reveal() end
+Install.revealCheck = reveal
+Install.reveal = function()
+    revealed = nil
+    reveal()
+    -- Pins of places the player has not found go or come back with it.
+    if Select.current then Select.refresh() end
+end
 table.insert(Options.watchers, function(id)
     if id == "unexplored" then Install.reveal() end
     if id == "size" or id == "contrast" then Theme.apply(Options.get("size") == 2, Options.get("contrast") == 2) end

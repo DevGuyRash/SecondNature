@@ -11,7 +11,9 @@ local HIGH = { bg = { 0, 0, 0, 0.98 }, line = { 0.85, 0.85, 0.85 }, text = { 1, 
 Theme.bg, Theme.line = { r = 0, g = 0, b = 0, a = 1 }, { r = 0, g = 0, b = 0, a = 1 }
 Theme.text, Theme.dim, Theme.accent, Theme.route, Theme.good, Theme.bad = {}, {}, {}, {}, {}, {}
 
+Theme.version = 0
 function Theme.apply(large, high)
+    Theme.version = Theme.version + 1
     Theme.small = large and UIFont.Medium or UIFont.Small
     Theme.medium = large and UIFont.Large or UIFont.Medium
     Theme.smallH = getTextManager():getFontHeight(Theme.small)

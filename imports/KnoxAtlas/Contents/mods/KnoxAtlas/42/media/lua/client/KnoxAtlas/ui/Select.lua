@@ -81,7 +81,7 @@ local function next2(t) return not Util.isEmpty(t) end
 -- between visits, and those that may have restocked, with counts of everything.
 local NEAREST = 80
 local function memoryJob(x, y)
-    local out = { nearest = {}, changed = {}, restock = {}, containers = 0, entered = 0, searched = 0 }
+    local out = { nearest = {}, changed = {}, changedAll = 0, restock = {}, containers = 0, entered = 0, searched = 0 }
     local keys, k, cell, records, r = {}, 1, nil, nil, 1
     for key in pairs(Memory.cells) do keys[#keys + 1] = key end
     local function keep(list, row, most)
@@ -94,17 +94,24 @@ local function memoryJob(x, y)
         end
         list[at] = row
     end
-    local stage, s = "cells", 1
+    local stage, s, bi = "cells", 1, 1
     return function()
         if stage == "cells" then
             if not records then
                 local key = keys[k]
                 if not key then
-                    for _, state in pairs(Memory.buildings) do
-                        if state.entered then out.entered = out.entered + 1 end
-                        if state.done or (state.whole and (state.known or 0) > 0 and Memory.looked(state) >= state.known) then out.searched = out.searched + 1 end
+                    -- A few thousand buildings a step, in the order they were first seen.
+                    local list = Memory.buildingList
+                    for _ = 1, 2000 do
+                        local id = list[bi]
+                        if not id then stage = "restock" return false end
+                        bi = bi + 1
+                        local state = Memory.buildings[id]
+                        if state then
+                            if state.entered then out.entered = out.entered + 1 end
+                            if state.done or (state.whole and (state.known or 0) > 0 and Memory.looked(state) >= state.known) then out.searched = out.searched + 1 end
+                        end
                     end
-                    stage = "restock"
                     return false
                 end
                 k = k + 1
@@ -119,7 +126,7 @@ local function memoryJob(x, y)
                 out.containers = out.containers + 1
                 local row = { record = record, d = Util.dist(x, y, record.x, record.y) }
                 keep(out.nearest, row, NEAREST)
-                if record.change then keep(out.changed, row, 40) end
+                if record.change then out.changedAll = out.changedAll + 1 keep(out.changed, row, 40) end
             end
             return false
         end
@@ -297,7 +304,11 @@ function Select.compare() Select.set({ kind = "compare", title = Theme.t("compar
 function Select.target(target) Select.set({ kind = "target", title = target.name, target = target }, "target") end
 -- What a panel that has nothing to show yet says.
 function Select.waitText(sel) return Theme.t(sel.failed and "searchFailed" or "working") end
-function Select.clear() if Select.current then Select.set(nil, "cleared") end end
+-- What is cleared is not gone back to either.
+function Select.clear()
+    Select.last = nil
+    if Select.current then Select.set(nil, "cleared") end
+end
 function Select.refresh() if Select.current then Select.set(Select.current, "refreshed") end end
 
 Snap.extra.selection = function()

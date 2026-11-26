@@ -1738,5 +1738,40 @@ test("a reminder is told once when it comes due, and can be dismissed", function
     Journal.reset()
 end)
 
+-- Revisits ---------------------------------------------------------------------------------
+local Revisit = require "KnoxAtlas/Revisit"
+test("revisit groups: a Beta(1,1) mean, one outcome per building and window, rules generations apart", function()
+    Revisit.reset()
+    local key = Revisit.groupKey(Revisit.generation({ interval = 0, maxItems = 5, seenHours = 0 }), false, "kitchen", 30)
+    eq(Revisit.estimate(key), 0.5, "no evidence: the prior's half")
+    eq(Revisit.observe(key, "b1", 100, true), "counted")
+    eq(Revisit.observe(key, "b1", 110, true), "correlated", "the same building in the same day is the same evidence")
+    eq(Revisit.observe(key, "b1", 130, false), "counted", "the next day is another window")
+    local p, n = Revisit.estimate(key)
+    near(p, 2 / 4, 1e-9, "(1 + 1) / (2 + 2)") eq(n, 2)
+    local other = Revisit.groupKey(Revisit.generation({ interval = 24, maxItems = 5, seenHours = 0 }), false, "kitchen", 30)
+    eq(other ~= key, true) eq(select(2, Revisit.estimate(other)), 0, "a new rules generation starts with nothing")
+    eq(Revisit.groupKey("g", false, "kitchen", 30) ~= Revisit.groupKey("g", true, "kitchen", 30), true, "single player and multiplayer apart")
+    eq(Revisit.bucket(23), 1) eq(Revisit.bucket(24), 2) eq(Revisit.bucket(5000), 5)
+end)
+test("revisit advice is words until enough outcomes, buildings and windows, and forecasts beating a half", function()
+    Revisit.reset()
+    local key = "g|sp|kitchen|2"
+    eq(Revisit.advice(key).text, "revisit_sparse")
+    -- 120 outcomes, 30 buildings, 12 windows, new contents 4 times in 5: forecasts learn it.
+    for i = 1, 120 do Revisit.observe(key, "b" .. (i % 30), i * 24, i % 5 ~= 0) end
+    local a = Revisit.advice(key)
+    eq(a.text, "revisit_likely") eq(Revisit.calibrated(), true)
+    near(a.p, 80, 1, "about 4 in 5, as a percentage now")
+    near(Revisit.score.brier / Revisit.score.n < Revisit.score.base / Revisit.score.n and 1 or 0, 1, 0)
+    Revisit.reset()
+    for i = 1, 120 do Revisit.observe(key, "only", i * 24, i % 5 ~= 0) end
+    eq(Revisit.calibrated(), false, "one building is not enough, however many visits") eq(Revisit.advice(key).p, nil)
+    local rows = Revisit.rows()
+    Revisit.load(rows)
+    eq(select(2, Revisit.estimate(key)), 120, "kept") eq(Revisit.nb, 1)
+    Revisit.reset()
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -632,6 +632,19 @@ function Actions.restockText(record)
     return t("restock_tick", tostring(math.ceil(status.hours))), status
 end
 
+-- What comparable revisits say about coming back to this container now: words until the
+-- evidence passes the gate, and a percentage only after; never a claim about its stock.
+function Actions.revisitText(record)
+    if record.vehicle or record.mine or record.playerMade or record.looted == false then return nil end
+    local Revisit = require "KnoxAtlas/Revisit"
+    local cat = record.room and Names.category(record.room)
+    local hours = getGameTime():getWorldAgeHours() - record.at
+    local a = Revisit.advice(Revisit.groupKey(Revisit.generation(Restock.rules()), isClient(), cat and cat.id, hours))
+    local text = t(a.text, tostring(a.n))
+    if a.p then text = text .. "  -  " .. t("revisitPercent", tostring(a.p)) end
+    return text
+end
+
 local function changeText(record)
     if not record.change then return nil end
     local parts = {}

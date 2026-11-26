@@ -191,6 +191,7 @@ local function loader()
             local Journal = require "KnoxAtlas/Journal"
             Journal.load(Store.load("journal"))
             Journal.prune(getGameTime():getWorldAgeHours(), Options.get("journal"))
+            require("KnoxAtlas/Revisit").load(Store.load("revisit"))
             stage, step = 2, Memory.loadJob()
         elseif stage == 2 then
             if step() then stage, step = 3, Game.packsJob() end
@@ -282,6 +283,8 @@ function Game.save(why)
     savePrefs()
     local Journal = require "KnoxAtlas/Journal"
     if Journal.dirty and Store.save("journal", Journal.rows()) then Journal.dirty = false end
+    local Revisit = require "KnoxAtlas/Revisit"
+    if Revisit.dirty and Store.save("revisit", Revisit.rows()) then Revisit.dirty = false end
     Store.stamp(getGameTime():getWorldAgeHours())
     Log.debug("save", { why = why, cells = cells, ms = getTimestampMs() - began })
 end
@@ -398,6 +401,7 @@ function Game.startOver()
     for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave" }) do Work.cancel(key) end
     if Game.onStartOver then Game.onStartOver() end
     require("KnoxAtlas/Journal").reset()
+    require("KnoxAtlas/Revisit").reset()
     Watch.reset()
     Route.clear()
     Route.undo = {}

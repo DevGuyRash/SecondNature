@@ -275,6 +275,8 @@ local function targetView(sel)
         local change, restock = Actions.changeText(record), Actions.restockText(record)
         if change then rows[#rows + 1] = { title = change, color = Theme.accent } end
         if restock then rows[#rows + 1] = { title = restock } end
+        local revisit = Actions.revisitText(record)
+        if revisit then rows[#rows + 1] = { title = revisit, color = Theme.dim } end
         local _, list = Actions.contentLines(record.items, 1)
         for _, item in ipairs(list) do
             local group = Items.byType[item.item]

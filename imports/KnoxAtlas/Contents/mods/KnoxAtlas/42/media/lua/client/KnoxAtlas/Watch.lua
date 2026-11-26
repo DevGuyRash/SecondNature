@@ -180,6 +180,17 @@ local function see(container, why, fresh)
         local Options = require "KnoxAtlas/Options"
         require("KnoxAtlas/Journal").add(record, change, getGameTime():getWorldAgeHours(), Options.get("journal"))
     end
+    -- A revisit of loot that was taken from: evidence for the revisit model, whatever it found.
+    if fresh and old and old.looted ~= false and not record.mine and not record.playerMade and not old.gone then
+        local Revisit = require "KnoxAtlas/Revisit"
+        local Restock = require "KnoxAtlas/Restock"
+        local Names = require "KnoxAtlas/Names"
+        local cat = record.room and Names.category(record.room)
+        local found = change ~= nil and not Util.isEmpty(change.added)
+        local key = Revisit.groupKey(Revisit.generation(Restock.rules()), isClient(), cat and cat.id, record.at - old.at)
+        local outcome = Revisit.observe(key, record.building, record.at, found)
+        Log.debug("revisit", { key = key, found = found, outcome = outcome, hours = Util.round(record.at - old.at), container = record.key })
+    end
     local sameAsBefore = old and old.count == record.count and not change and Util.isEmpty((Memory.diff(old.items, record.items)))
     if fresh or not sameAsBefore then
         Log.write(change and "I" or "D", "seen", { why = why, key = key, fresh = fresh, container = Snap.container(container), room = record.room, building = record.building,

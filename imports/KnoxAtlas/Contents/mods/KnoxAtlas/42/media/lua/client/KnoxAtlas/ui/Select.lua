@@ -33,6 +33,10 @@ function Select.resolve(e)
     elseif kind == "container" then
         local record = e.x and Memory.find(e.id, e.x, e.y)
         return record and Targets.container(record)
+    elseif kind == "listed" then
+        -- Gone when its provider is off or no longer lists it.
+        local v = require("KnoxAtlas/Packs").find(e.id)
+        return v and Targets.listed(v)
     elseif kind == "street" and e.x then
         return { kind = "point", name = e.title, x = e.x, y = e.y, z = 0, icon = "map_arroweast" }
     end

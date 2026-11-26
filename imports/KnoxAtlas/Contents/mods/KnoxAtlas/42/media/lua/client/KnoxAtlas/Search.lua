@@ -328,6 +328,36 @@ function Search.job(text, x, y, limit, env)
             return false
         end
     end
+    if looks("listed") then
+        -- Places from snapshot packs, a provider at a time and a batch of places a step.
+        -- One place several providers list is offered once.
+        local Packs = require "KnoxAtlas/Packs"
+        local p, i, taken = 1, 1, {}
+        phases[#phases + 1] = function()
+            for _ = 1, batch * 5 do
+                local id = Packs.list[p]
+                if not id then return true end
+                local c = Packs.usable(id) and Packs.providers[id].cols
+                if not c or i > c.n then
+                    p, i = p + 1, 1
+                else
+                    local at = i
+                    i = i + 1
+                    local key = c.key[at]
+                    if not (key and taken[key]) then
+                        local ok, score, why = Query.eval(tree, otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { id } }))
+                        if ok == true and key then taken[key] = true end
+                        local d = Util.dist(x, y, c.x[at], c.y[at])
+                        take("listed", ok, (score or 5) + 0.3 + d / 100000, why, function()
+                            local v = Packs.view(id, at)
+                            return { title = v.name, listed = v, x = v.x, y = v.y, z = v.z, d = Util.dist(x, y, v.x, v.y) }
+                        end)
+                    end
+                end
+            end
+            return false
+        end
+    end
     phases[#phases + 1] = function()
         local function near(kind, bonus, text, row, extra, more)
             local ok, score, why = Query.eval(tree, otherRecord(kind, string.lower(text), extra, nil, nil, more))
@@ -356,6 +386,15 @@ function Search.job(text, x, y, limit, env)
         end
         if looks("setting") then
             for _, s in ipairs(env.settings or {}) do near("setting", 0.5, s.name, { title = s.name, setting = s.id }, nil, { { string.lower(s.tip), "explanation" } }) end
+        end
+        if looks("source") then
+            local Packs = require "KnoxAtlas/Packs"
+            for _, id in ipairs(Packs.list) do
+                local pr = Packs.providers[id]
+                local m = pr.manifest
+                near("source", 0.3, m and m.name or id, { title = m and m.name or id, source = id }, { source = { id } },
+                    m and { { string.lower(m.attribution), "explanation" }, { string.lower(id), "explanation" } } or nil)
+            end
         end
         if looks("collection") then
             for _, c in ipairs(Places.collections) do near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }) end

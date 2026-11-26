@@ -21,6 +21,7 @@ function Picked.entry(result)
     elseif kind == "building" then e.id = result.building.id
     elseif kind == "container" then e.id = result.record.key
     elseif kind == "fixture" then e.id = result.room .. "/" .. result.container
+    elseif kind == "listed" then e.id = result.listed.key
     else return nil -- a setting, a saved search or a collection is not a thing to pick
     end
     e.key = kind .. ":" .. tostring(e.id)

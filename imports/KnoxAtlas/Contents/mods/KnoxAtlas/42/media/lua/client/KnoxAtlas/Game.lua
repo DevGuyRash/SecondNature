@@ -167,7 +167,9 @@ local function loader()
             Places.load()
             stage, step = 2, Memory.loadJob()
         elseif stage == 2 then
-            if step() then stage = 3 end
+            if step() then stage, step = 3, Game.packsJob() end
+        elseif stage == 3 then
+            if step() then stage = 4 end
         else
             local prefs = (Store.load("prefs") or {})[1] or {}
             if prefs.drive then Route.pace.drive = prefs.drive end
@@ -304,12 +306,61 @@ function Game.importPlaces()
 end
 
 -- Puts the history of this world away and begins an empty one.
+-- Snapshot packs among the active mods, with the copies kept of them and the player's
+-- choices about them, as a job. A newer good pack is kept as the new copy.
+function Game.packsJob()
+    local Packs = require "KnoxAtlas/Packs"
+    Packs.reset()
+    Packs.applySettings(Store.load("sources"))
+    local maps = {}
+    for name in string.gmatch(tostring(getWorld():getMap()), "[^;]+") do maps[#maps + 1] = name end
+    local mods = {}
+    for _, id in ipairs(KnoxAtlas.activeMods()) do if id ~= "KnoxAtlas" then mods[#mods + 1] = id end end
+    local inner = Packs.loadJob({
+        mods = mods, maps = maps, build = string.match(tostring(getCore():getVersion()), "^[%d%.]+") or "?",
+        open = function(mod)
+            local ok, reader = pcall(getModFileReader, mod, Packs.FILE, false)
+            return ok and reader or nil
+        end,
+        load = function(id) return Store.loadJob("pack-" .. id) end,
+    })
+    return function()
+        if not inner() then return false end
+        for _, id in ipairs(Packs.list) do
+            local p = Packs.providers[id]
+            if p.save then
+                p.save = nil
+                local rows, encode = Packs.cacheRows(p)
+                local step, out = Store.saveJob("pack-" .. id, rows, encode)
+                Work.add("packSave", step, function() Log.info("packs", { what = "kept", provider = id, version = p.manifest.version, places = p.cols.n, ok = out.ok }) end)
+            end
+        end
+        Game.saveSources()
+        return true
+    end
+end
+
+function Game.saveSources()
+    local Packs = require "KnoxAtlas/Packs"
+    return Store.save("sources", Packs.settingsRows())
+end
+
+-- Reads every pack again, as if the world had just been loaded.
+function Game.reloadPacks()
+    if not Game.loaded then return false end
+    Work.add("packs", Game.packsJob(), function()
+        local Packs = require "KnoxAtlas/Packs"
+        Game.told("sourcesReloaded", tostring(#Packs.list))
+    end)
+    return true
+end
+
 function Game.startOver()
     if not Game.loaded then return false end
     Game.save("starting over")
     if not Store.startOver(getGameTime():getWorldAgeHours()) then return false end
     -- Nothing begun in the old history may end in the new one.
-    for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll" }) do Work.cancel(key) end
+    for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave" }) do Work.cancel(key) end
     if Game.onStartOver then Game.onStartOver() end
     Watch.reset()
     Route.clear()

@@ -4,6 +4,7 @@
 local Menus = require "KnoxAtlas/ui/Menus"
 local Targets = require "KnoxAtlas/ui/Targets"
 local Select = require "KnoxAtlas/ui/Select"
+local Work = require "KnoxAtlas/Work"
 local Ask = require "KnoxAtlas/ui/Ask"
 local Theme = require "KnoxAtlas/ui/Theme"
 local Route = require "KnoxAtlas/Route"
@@ -589,6 +590,51 @@ function Actions.savedSearch(saved)
         return "asked"
     end } }
 end
+-- A snapshot pack's provider: what it gives and why, and the player's choices about it.
+function Actions.sourceState(id)
+    local Packs = require "KnoxAtlas/Packs"
+    local p = Packs.providers[id]
+    if not p then return "" end
+    if Packs.settings.off[id] and p.cols then return t("source_off") end
+    local version = p.manifest and tostring(p.manifest.version) or "?"
+    if p.state == "ok" then return t("source_ok", tostring(p.cols.n), version) end
+    if p.state == "stale" or p.state == "older" then return t("source_" .. p.state, p.why or "", version) end
+    if p.state == "quarantined" then return t("source_quarantined", p.why or "") end
+    if p.state == "absent" then return t("source_absent") end
+    return t("source_error", p.why or "")
+end
+
+function Actions.sourceMenu(id)
+    local Packs = require "KnoxAtlas/Packs"
+    local p = Packs.providers[id]
+    local rows = {}
+    if not p then return rows end
+    local m = p.manifest
+    local function changed(what)
+        if not Game.saveSources() then Game.tell("saveFailed") end
+        Select.refresh()
+        return what
+    end
+    rows[#rows + 1] = { id = "state", info = true, label = Actions.sourceState(id) }
+    if m then
+        rows[#rows + 1] = { id = "by", info = true, label = t("source_by", m.attribution) }
+        rows[#rows + 1] = { id = "license", info = true, label = t("source_license", m.license) }
+        rows[#rows + 1] = { id = "lineage", info = true, label = t("source_lineage", m.lineage) }
+        if #m.unsupported > 0 then rows[#rows + 1] = { id = "unsupported", info = true, label = t("source_unsupported", table.concat(m.unsupported, ", ")) } end
+    end
+    rows[#rows + 1] = { id = "use", label = t("source_use"), checked = function() return not Packs.settings.off[id] end,
+        when = function() return p.cols ~= nil, "nothing to use" end,
+        run = function() Packs.setOn(id, Packs.settings.off[id] == true) return changed(Packs.settings.off[id] and "off" or "on") end }
+    for _, field in ipairs(Packs.FIELDS) do
+        rows[#rows + 1] = { id = "first_" .. field, label = t("source_first_" .. field), checked = function() return Packs.order(field)[1] == id end,
+            when = function() return Packs.usable(id), "not in use" end,
+            run = function() Packs.prefer(id, field) return changed(field) end }
+    end
+    rows[#rows + 1] = { id = "reload", label = t("source_reload"), when = function() return Game.loaded and not Work.busy("packs"), "busy" end,
+        run = function() return Game.reloadPacks() and "reading" end }
+    return rows
+end
+
 function Actions.savedCollection(collection)
     return {
         { id = "open", label = t("showOnMap"), run = function() Actions.openCollection(collection) end },

@@ -105,7 +105,7 @@ function SearchBox:close()
     if self.list.joyfocus then setJoypadFocus(0, self.map) end
 end
 
-local KIND_ICON = { setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target" }
+local KIND_ICON = { setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target", listed = "map_flag", source = "map_book" }
 
 function SearchBox:pick(result, how)
     local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
@@ -149,6 +149,13 @@ function SearchBox:pick(result, how)
         -- A setting is changed from its own menu, opened where the result was.
         local list = self.list
         Menus.open(Actions.settingMenu(result.setting), { surface = "results", focus = list }, getMouseX(), getMouseY())
+        trace:finish(true, "menu")
+        return
+    elseif result.kind == "listed" then
+        Select.target(Targets.listed(result.listed))
+        Actions.centerOn(result.x, result.y)
+    elseif result.kind == "source" then
+        Menus.open(Actions.sourceMenu(result.source), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
         trace:finish(true, "menu")
         return
     elseif result.kind == "route" and Game.loaded then
@@ -320,8 +327,8 @@ function SearchBox:show(text, job, began)
     for _, result in ipairs(results) do
         local row = { title = result.title, result = result, run = function() self:pick(result, "mouse") end }
         -- A saved search or collection is opened, not picked.
-        if result.kind ~= "search" and result.kind ~= "collection" and result.kind ~= "setting" then
-            local entry = Picked.entry(result)
+        local entry = Picked.entry(result)
+        if entry then
             row.tick = { on = function() return Picked.has(entry.key) end, flip = function() Picked.toggle(entry) end }
         end
         if result.kind == "item" then
@@ -361,6 +368,25 @@ function SearchBox:show(text, job, began)
                 row.sub = t("kind_setting") .. "  -  " .. t("opt_group_" .. Options.byId[id].group) .. (Options.source(id) == "world" and ("  -  " .. t("settingThisWorld")) or "")
                 row.right = Options.text(id)
                 row.menu = function(_, sx, sy, list) Menus.open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
+            elseif result.kind == "listed" then
+                local v = result.listed
+                local Packs = require "KnoxAtlas/Packs"
+                local function name(id) local p = Packs.providers[id] return p and p.manifest and p.manifest.name or id end
+                local parts = { t("kind_listed") }
+                if v.cat then parts[#parts + 1] = v.cat end
+                parts[#parts + 1] = #v.sources > 1 and t("listedMore", name(v.nameFrom or v.sources[1]), tostring(#v.sources - 1)) or t("listedFrom", name(v.sources[1]))
+                if v.independent > 1 then parts[#parts + 1] = t("listedAgree", tostring(v.independent)) end
+                for _, o in ipairs(v.others) do if o.field == "name" then parts[#parts + 1] = t("listedOther", name(o.from), o.value) end end
+                if v.z == nil then parts[#parts + 1] = t("listedNoFloor") end
+                row.sub = table.concat(parts, "  -  ")
+                row.right = Game.distance(result.d)
+                row.menu = function(_, sx, sy, list)
+                    local target = Targets.listed(v)
+                    Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+                end
+            elseif result.kind == "source" then
+                row.sub = t("kind_source") .. "  -  " .. Actions.sourceState(result.source)
+                row.menu = function(_, sx, sy, list) Menus.open(Actions.sourceMenu(result.source), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "collection" then
                 row.right = t("membersCount", tostring(#result.collection.members))
                 row.menu = function(_, sx, sy, list) Menus.open(Actions.savedCollection(result.collection), { surface = "results", focus = list }, sx, sy) end
@@ -375,11 +401,12 @@ function SearchBox:show(text, job, began)
         end
         rows[#rows + 1] = row
     end
-    if not problem and #results > 1 then
-        table.insert(rows, 1, { title = t("pickShown", tostring(#results)), icon = "map_checkmark", run = function()
-            local entries = {}
-            for _, r in ipairs(results) do if r.kind ~= "search" and r.kind ~= "collection" then entries[#entries + 1] = Picked.entry(r) end end
-            Picked.addAll(entries, total == #results and { query = text, total = total } or nil)
+    -- Only what can be picked is counted: sources, settings and saved searches are not.
+    local pickable = {}
+    for _, r in ipairs(results) do local e = Picked.entry(r) if e then pickable[#pickable + 1] = e end end
+    if not problem and #pickable > 1 then
+        table.insert(rows, 1, { title = t("pickShown", tostring(#pickable)), icon = "map_checkmark", run = function()
+            Picked.addAll(pickable, total == #results and #pickable == #results and { query = text, total = total } or nil)
         end })
         if total > #results then
             table.insert(rows, 2, { title = t("pickAll", tostring(total)), icon = "map_checkmark", run = function() self:pickAll(text, total) end })
@@ -390,6 +417,15 @@ function SearchBox:show(text, job, began)
     -- Unknown is not no: say how many were left out for want of a value.
     if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t("searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
     if job.hidden and job.hidden > 0 then rows[#rows + 1] = { title = t("unexploredMore", tostring(job.hidden)) } end
+    -- Listed places come only from the sources in use: say which are not.
+    local Packs = require "KnoxAtlas/Packs"
+    local missing = #Packs.problems()
+    if missing > 0 and job.facets and job.facets.kind and job.facets.kind.listed then
+        rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()
+            -- The field searches again by itself once its text changes.
+            self.entry:setText("kind:source")
+        end }
+    end
     self.list:setRows(rows)
     local top = {}
     for i = 1, math.min(5, #results) do top[i] = results[i].kind .. ":" .. results[i].title end

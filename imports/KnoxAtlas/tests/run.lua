@@ -5,7 +5,7 @@ package.path = "Contents/mods/KnoxAtlas/42/media/lua/client/?.lua;" .. package.p
 local failed, passed, current = 0, 0, ""
 local function test(name, fn)
     current = name
-    local ok, why = pcall(fn)
+    local ok, why = xpcall(fn, debug.traceback)
     if ok then passed = passed + 1 else failed = failed + 1 io.write("FAIL " .. name .. "\n     " .. tostring(why) .. "\n") end
 end
 local function eq(got, want, what)
@@ -1194,6 +1194,130 @@ if media then
         end
     end)
 end
+
+-- Snapshot packs ---------------------------------------------------------------------------
+local Packs = require "KnoxAtlas/Packs"
+local function lines(list)
+    local i = 0
+    return { readLine = function() i = i + 1 return list[i] end, close = function() end }
+end
+local function manifestLine(id, lineage, version, extra)
+    local m = { pack = 1, providerId = id, lineageId = lineage, version = version, license = "CC-BY-4.0", attribution = "Mapped by " .. id,
+        domains = { "places" }, builds = { "42" }, maps = { "Muldraugh, KY" } }
+    for k, v in pairs(extra or {}) do m[k] = v end
+    return Json.encode(m)
+end
+local function readAll(list)
+    local step, out = Packs.readJob(lines(list))
+    for _ = 1, 1000 do if step() then break end end
+    return out
+end
+test("a pack is taken whole, or refused with the reason and the line", function()
+    local good = { manifestLine("a", "la", 1), '{"id":"p1","name":"Gas station","x":10650,"y":9800,"z":0,"cat":"Fuel"}', '{"id":"p2","name":"Pond","x":10700,"y":9850}', '{"end":2}' }
+    local out = readAll(good)
+    eq(out.problem, nil) eq(out.cols.n, 2) eq(out.cols.cat[1], "fuel", "categories are compared in lower case")
+    eq(out.cols.z[2], false, "no floor given is not the ground floor")
+    local function refused(list, why, line)
+        local o = readAll(list)
+        eq(o.cols, nil, why) eq(o.problem, why) if line then eq(o.line, line, why) end
+    end
+    refused({ good[1], good[2], good[3] }, "cut short", 4)
+    refused({ good[1], good[2], '{"end":2}' }, "count")
+    refused({ good[1], '{"end":0}' }, "empty")
+    refused({ manifestLine("a", "la", 1, { license = "" }), good[2], '{"end":1}' }, "manifest: license", 1)
+    refused({ good[1], '{"id":"p1","name":"X","x":10.5,"y":3}', '{"end":1}' }, "place: position", 2)
+    refused({ good[1], good[2], good[2], '{"end":2}' }, "place: same id twice", 3)
+    refused({ good[1], '{"id":"p1","name":"' .. string.rep("x", 2100) .. '","x":1,"y":1}', '{"end":1}' }, "line too long")
+    refused({ good[1], 'print("hi")', '{"end":1}' }, "not JSON")
+end)
+test("a pack is for a build and maps; one for another is not used", function()
+    local m = Packs.manifest(Json.decode(manifestLine("a", "la", 1)))
+    eq(Packs.misfit(m, "42.22.2", { "Muldraugh, KY" }), nil)
+    eq(Packs.misfit(m, "41.78", { "Muldraugh, KY" }), "build")
+    eq(Packs.misfit(m, "420.1", { "Muldraugh, KY" }), "build", "42 is not the start of 420")
+    eq(Packs.misfit(m, "42.22.2", { "Other" }), "map")
+    local any = Packs.manifest(Json.decode(manifestLine("b", "lb", 1, { maps = { "*" }, domains = { "places", "loot" } })))
+    eq(Packs.misfit(any, "42.1", { "Other" }), nil) eq(any.unsupported[1], "loot", "a domain this version cannot read is named")
+end)
+test("a newer good pack replaces the kept copy; a bad, older or missing one does not", function()
+    local function fresh(v) return { manifest = { version = v }, cols = { n = 1 } } end
+    local kept = { manifest = { version = 2 }, cols = { n = 1 } }
+    eq(Packs.decide(fresh(3), kept), "pack")
+    local use, state = Packs.decide(fresh(1), kept) eq(use, "cache") eq(state, "older")
+    use, state = Packs.decide({ problem = "count", line = 9 }, kept) eq(use, "cache") eq(state, "stale")
+    use, state = Packs.decide({ problem = "count", line = 9 }, nil) eq(use, nil) eq(state, "error")
+    use, state = Packs.decide(nil, kept) eq(use, nil, "an uninstalled pack gives nothing") eq(state, "absent")
+end)
+local function loadPacks(packs, kept, known)
+    Packs.reset()
+    Packs.applySettings(known)
+    local mods = {}
+    for mod in pairs(packs) do mods[#mods + 1] = mod end
+    table.sort(mods)
+    local step = Packs.loadJob({ mods = mods, build = "42.22.2", maps = { "Muldraugh, KY" },
+        open = function(mod) return packs[mod] and lines(packs[mod]) end,
+        load = function(id)
+            local out = { rows = kept[id] }
+            return function() return true end, out
+        end })
+    for _ = 1, 10000 do if step() then break end end
+end
+test("places several providers list are one; each field from the provider first for it; mirrors are not corroboration", function()
+    loadPacks({
+        A = { manifestLine("alpha", "up-a", 1), '{"id":"1","name":"Knox Gas","x":100,"y":200,"cat":"fuel","key":"g1"}', '{"end":1}' },
+        B = { manifestLine("beta", "up-b", 1), '{"id":"9","name":"Gas Station","x":104,"y":200,"cat":"fuel","key":"g1"}', '{"end":1}' },
+        C = { manifestLine("mirror", "up-a", 1), '{"id":"1","name":"Knox Gas","x":100,"y":200,"key":"g1"}', '{"end":1}' },
+    }, {}, {})
+    eq(#Packs.list, 3)
+    local v = Packs.view("alpha", 1)
+    eq(v.name, "Knox Gas", "the first provider found comes first") eq(v.x, 100) eq(#v.sources, 3)
+    eq(v.independent, 1, "alpha and its mirror are one upstream")
+    local other = nil
+    for _, o in ipairs(v.others) do if o.field == "name" then other = o end end
+    eq(other.value, "Gas Station", "a disagreement is kept") eq(other.from, "beta")
+    Packs.prefer("beta", "name")
+    v = Packs.view("alpha", 1) eq(v.name, "Gas Station") eq(v.x, 100, "the position still comes from the first for positions")
+    Packs.setOn("beta", false)
+    v = Packs.view("alpha", 1) eq(v.name, "Knox Gas", "turning a source off takes away only what it gave") eq(#v.sources, 2)
+    eq(Packs.find(v.key).name, "Knox Gas", "found again by its key")
+    Packs.setOn("beta", true)
+end)
+test("a bad pack keeps the copy kept of it; one for another map or no longer installed is listed but not used", function()
+    local keptRows = { Json.decode(manifestLine("alpha", "up-a", 1, { n = 1 })), { "1", "Kept", 5, 6, false, false, false } }
+    loadPacks({
+        A = { manifestLine("alpha", "up-a", 2), '{"id":"1","name":"New","x":1,"y":1}', '{"end":5}' },
+        M = { manifestLine("elsewhere", "up-e", 1, { maps = { "Other Map" } }), '{"id":"1","name":"Far","x":1,"y":1}', '{"end":1}' },
+    }, { alpha = keptRows }, { { id = "gone" } })
+    local a = Packs.providers.alpha
+    eq(a.state, "stale") eq(a.from, "cache") eq(a.cols.name[1], "Kept") eq(a.why, "count at line 3")
+    eq(Packs.providers.elsewhere.state, "quarantined") eq(Packs.providers.elsewhere.cols, nil)
+    eq(Packs.providers.gone.state, "absent")
+    eq(#Packs.problems(), 3, "every source not giving what it has is reported")
+end)
+test("the copy kept of a pack reads back as it was", function()
+    loadPacks({ A = { manifestLine("alpha", "up-a", 4), '{"id":"1","name":"Shop","x":7,"y":8,"z":1,"cat":"food","key":"k"}', '{"id":"2","name":"Hut","x":9,"y":9}', '{"end":2}' } }, {}, {})
+    local p = Packs.providers.alpha
+    eq(p.save, true, "a pack not kept before is kept")
+    local rows, encode = Packs.cacheRows(p)
+    local decoded = {}
+    for i, r in ipairs(rows) do decoded[i] = Json.decode(Json.encode(encode(r))) end
+    local m, c = Packs.fromCache(decoded)
+    eq(m.version, 4) eq(c.n, 2) eq(c.z[1], 1) eq(c.z[2], false) eq(c.cat[1], "food") eq(c.key[2], false)
+    decoded[3] = nil
+    eq(Packs.fromCache(decoded), nil, "a kept copy missing a place is not used")
+end)
+test("listed places are found by name and by source; sources by name", function()
+    index()
+    loadPacks({ A = { manifestLine("alpha", "up-a", 1, { name = "Alpha Atlas" }), '{"id":"1","name":"Knox Gas","x":100,"y":200,"cat":"fuel"}', '{"end":1}' } }, {}, {})
+    local rows = Search.run("knox gas", 0, 0, 10, {})
+    local found = nil
+    for _, r in ipairs(rows) do if r.kind == "listed" then found = r end end
+    eq(found and found.title, "Knox Gas") eq(found.x, 100)
+    rows = Search.run("kind:listed source:alpha", 0, 0, 10, {}) eq(#rows, 1)
+    rows = Search.run("kind:listed source:beta", 0, 0, 10, {}) eq(#rows, 0)
+    rows = Search.run("kind:source atlas", 0, 0, 10, {}) eq(rows[1] and rows[1].source, "alpha")
+    Packs.reset()
+end)
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

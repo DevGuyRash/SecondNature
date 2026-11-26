@@ -22,6 +22,11 @@ function Targets.point(x, y)
     return { kind = "point", name = name, x = x, y = y, z = 0, icon = "map_target" }
 end
 
+-- A place from a snapshot pack. Its floor may not be known.
+function Targets.listed(v)
+    return { kind = "point", name = v.name, x = v.x, y = v.y, z = v.z or 0, floorKnown = v.z ~= nil, listed = v, icon = "map_flag" }
+end
+
 function Targets.saved(place)
     return { kind = "saved", name = place.name, x = place.x, y = place.y, z = place.z or 0, ref = place, icon = place.icon or "map_star" }
 end

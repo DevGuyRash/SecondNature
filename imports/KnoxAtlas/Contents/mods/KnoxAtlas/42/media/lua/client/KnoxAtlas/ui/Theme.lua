@@ -45,6 +45,21 @@ function Theme.fit(text, width, font)
     return string.sub(text, 1, lo) .. "..."
 end
 
+-- Text broken into lines that fit a width, at spaces where it can be.
+function Theme.wrap(text, width, font)
+    local lines, line = {}, ""
+    for word in string.gmatch(text, "%S+") do
+        local try = line == "" and word or (line .. " " .. word)
+        if Theme.width(try, font) <= width or line == "" then line = try
+        else
+            lines[#lines + 1] = line
+            line = word
+        end
+    end
+    if line ~= "" then lines[#lines + 1] = Theme.fit(line, width, font) end
+    return lines
+end
+
 -- A label readable on the light map paper.
 function Theme.chip(ui, text, x, y, c, centred)
     local w = Theme.width(text) + 8

@@ -10,6 +10,7 @@ Everything starts from things you already do.
 |---|---|
 | Open the map and type in the field at the top (or Ctrl+F) | Items, kinds of places, streets, saved places, your vehicles. Pick an item to see where you have seen one, and where one could be, nearest and likeliest first |
 | Right-click the map | Only what applies to the thing under the cursor: go there, add a stop, what could be in that building, road choices while you have a route, the nearest of sixteen kinds of place, saved routes, map layers |
+| Right-click a saved place | Rename, a note, tags, a folder, its floor, hiding it from the map, its icon and colour. Search finds saved places by `tag:`, `folder:` and words in the note. Options > Mods exports them (with routes and collections) to `Zomboid/Lua/KnoxAtlas/export.txt` and imports `import.txt` |
 | Right-click an item | **Find more**: the nearest ones you have seen, the likeliest places, or all of them on the map |
 | Right-click a container you have looked into | What was in it and when, what changed since the last visit, and when it can restock. Marking it as yours stops treating it as loot |
 | Right-click the door of a building you have entered | How much of it is searched, and marking it done. "Of at least" means not all of it was loaded when it was counted |

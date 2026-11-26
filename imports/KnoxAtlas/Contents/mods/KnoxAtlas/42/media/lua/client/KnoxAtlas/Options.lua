@@ -48,6 +48,15 @@ function Options.register()
         if not Game.loaded then return end
         require("KnoxAtlas/ui/Ask").confirm("history.startOver", getText("UI_KnoxAtlas_startOverAsk"), function() return Game.startOver() end)
     end)
+    -- What the player made, in a file they can keep or take to another world.
+    handle:addButton("export", "UI_KnoxAtlas_opt_export", "UI_KnoxAtlas_opt_export_tip", function()
+        local Game = require "KnoxAtlas/Game"
+        if Game.loaded then Game.exportPlaces() end
+    end)
+    handle:addButton("import", "UI_KnoxAtlas_opt_import", "UI_KnoxAtlas_opt_import_tip", function()
+        local Game = require "KnoxAtlas/Game"
+        if Game.loaded then Game.importPlaces() end
+    end)
     local log = handle:addComboBox("log", "UI_KnoxAtlas_opt_log", "UI_KnoxAtlas_opt_log_tip")
     log:addItem("UI_KnoxAtlas_opt_log_off", false)
     log:addItem("UI_KnoxAtlas_opt_log_normal", false)

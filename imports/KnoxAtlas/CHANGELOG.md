@@ -4,6 +4,7 @@
 
 - Search has one query model behind the field and the filter chips under it: brackets, AND/OR/NOT, fields (`kind:`, `cat:`, `mod:`, `in:`, `is:`, `seen`, `age`, `weight`, `count`), item IDs, and `ALL_OF(...) WITHIN building | container`. Values that are not known count as neither yes nor no, and the results say how many were left out. Results say why they matched when it is not their name. Quoted words no longer allow close spellings.
 - Results have tick boxes. Picks stay while you search for other things; one chip under the field says how many there are and how many the results on show leave out, and opens the list. "Pick these" and "Pick all that match" (the whole result, worked out again; nothing is picked if it changed meanwhile). From the list or the map's menu: show them on the map, make a route of them or add them to the route (planned, not started, one undo), save them as a collection, compare items, clear (with a minute to bring them back).
+- Saved places have notes, tags, a folder and a floor, and can be hidden from the map; folders can be hidden from **Show on map > Folders**. Search finds them by `tag:`, `folder:` and words in their notes. Picked saved places can be tagged together. Options > Mods exports saved places, routes and collections to a file and imports one, saying first what will be written or added.
 - Searches can be saved and found again by name; one saved with other mods, another version or language says so.
 
 ## 2.1.0

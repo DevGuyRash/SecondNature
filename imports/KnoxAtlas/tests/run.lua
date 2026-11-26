@@ -6,7 +6,7 @@ local failed, passed, current = 0, 0, ""
 local function test(name, fn)
     current = name
     local ok, why = pcall(fn)
-    if ok then passed = passed + 1 else failed = failed + 1 print("FAIL " .. name .. "\n     " .. tostring(why)) end
+    if ok then passed = passed + 1 else failed = failed + 1 io.write("FAIL " .. name .. "\n     " .. tostring(why) .. "\n") end
 end
 local function eq(got, want, what)
     if got ~= want then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
@@ -1017,6 +1017,73 @@ test("a picked item is kept by its ID, not its name, which changes with the lang
     index() eq(Picked.entry(Search.run("sledgehammer", 0, 0, 5)[1]).key, "item:Base.Sledge")
 end)
 
+-- Saved places ---------------------------------------------------------------------------
+test("saved places keep notes, tags, folders and floors, and are found by them", function()
+    index() files = {} Store.open(1) Places.load()
+    local p = Places.add("Main base", 10, 10, 0)
+    Places.change(p, "note", "Generator in the shed") Places.change(p, "tags", Places.tagsFrom(" Base, food ,base,  ")) Places.change(p, "folder", "Homes") Places.change(p, "z", 1)
+    eq(table.concat(p.tags, ","), "base,food", "lower case, trimmed, each once")
+    Places.load() local q = Places.list[1]
+    eq(q.note, "Generator in the shed") eq(q.folder, "Homes") eq(q.z, 1) eq(#q.tags, 2)
+    eq(titles("tag:food")[1], "Main base") eq(titles("folder:homes")[1], "Main base") eq(titles("generator")[1], "Main base")
+    eq(Search.run("generator", 0, 0, 5)[1].why[1], "note")
+    Places.setFolderShown("Homes", false) eq(Places.shown(q), false) Places.load() eq(Places.shown(Places.list[1]), false, "remembered")
+    Places.setFolderShown("Homes", true) Places.change(Places.list[1], "hidden", true) eq(Places.shown(Places.list[1]), false)
+    Places.setFolderShown("Homes", false) Places.change(Places.list[1], "folder", nil)
+    eq(Places.hiddenFolders.Homes, nil, "an emptied folder is not kept hidden for the next one of that name")
+end)
+test("a saved place that makes no sense is left out; one with a bad extra keeps the rest", function()
+    eq(Places.aPlace({ name = "x" }), nil) eq(Places.aPlace({ name = "", x = 1, y = 1 }), nil) eq(Places.aPlace({ name = "x", x = -5, y = 1 }), nil)
+    local p = Places.aPlace({ name = string.rep("n", 300), x = 1, y = 2, z = 99, tags = { "a", 7, "b" }, note = 5, folder = "" })
+    eq(#p.name, 200) eq(p.z, 0) eq(table.concat(p.tags, ","), "a,b") eq(p.note, nil) eq(p.folder, nil)
+    local q = Places.aPlace({ name = "x", x = 1, y = 1, z = 4.5, tags = { "Food", " " }, icon = "../../../../x", extra = string.rep("y", 1000) })
+    eq(q.z, 4) eq(table.concat(q.tags, ","), "food") eq(q.icon, "map_star") eq(q.extra, nil, "nothing that a saved place does not have")
+    local r = Places.aRoute({ name = "R", stops = { { id = 3, name = "s", x = 1, y = 1 } } })
+    eq(r.objective, "fast") eq(r.nextId, 4) eq(#r.vias, 0)
+end)
+test("an export can be imported elsewhere, says what it adds, and adds nothing twice", function()
+    index() files = {} Store.open(1) Places.load()
+    Places.add("Stash", 10, 10, 0) Places.saveRoute("Run", { stops = { { id = 1, name = "Stash", x = 10, y = 10 } }, vias = {}, avoid = {} })
+    Places.saveCollection("Tools", { { key = "item:Hammer", kind = "item", id = "Hammer", title = "Hammer" } })
+    eq(Store.writeFile("export.txt", Places.exportRows()), true)
+    worldName = "Other" files["KnoxAtlas/import.txt"] = string.gsub(files["KnoxAtlas/export.txt"], "#end$", '{"t":"place","name":"broken"}\n#end')
+    Store.open(1) Places.load() eq(#Places.list, 0)
+    local plan = Places.importPlan((Store.readFile("import.txt")))
+    eq(#plan.places, 1) eq(#plan.routes, 1) eq(#plan.collections, 1) eq(plan.bad, 1)
+    eq(Store.writeFile("export.txt", {}), false, "an export is never written over")
+    Places.importApply(plan) Places.load()
+    eq(#Places.list, 1) eq(#Places.routes, 1) eq(#Places.collections, 1)
+    plan = Places.importPlan((Store.readFile("import.txt"))) eq(plan.already, 3) eq(#plan.places, 0, "nothing twice")
+    eq(Places.importPlan({ { name = "x" } }).notOurs, true) eq(Places.importPlan({ { t = "knoxatlas", format = 2 } }).newer, true)
+    files["KnoxAtlas/cut.txt"] = '{"t":"knoxatlas","format":1}\n{"t":"place","name":"a","x":1,"y":1}'
+    eq(select(2, Store.readFile("cut.txt")), "cut short", "a file without its end is not used")
+    worldName = "Test"
+end)
+test("an imported collection points at the imported places, under their new ids", function()
+    index() files = {} worldName = "One" Store.open(1) Places.load()
+    local p = Places.add("Stash", 10, 10, 0)
+    Places.saveCollection("Mine", { Picked.entry({ kind = "saved", title = "Stash", place = p, x = 10, y = 10 }) })
+    Store.writeFile("export.txt", Places.exportRows(true))
+    worldName = "Two" Store.open(1) Places.load()
+    Places.add("Other", 50, 50, 0) Places.add("Another", 60, 60, 0)
+    files["KnoxAtlas/import.txt"] = files["KnoxAtlas/export.txt"]
+    Places.importApply(Places.importPlan((Store.readFile("import.txt"))))
+    local member = Places.collections[1].members[1]
+    local stash = Places.list[3]
+    eq(stash.name, "Stash") eq(member.id, stash.id) eq(member.key, "saved:" .. tostring(stash.id))
+    worldName = "Test"
+end)
+test("a plain export leaves out notes, tags, folders, hidden places and searches", function()
+    index() files = {} Store.open(1) Places.load()
+    local a = Places.add("Open", 1, 1) Places.change(a, "note", "secret") Places.change(a, "tags", { "x" })
+    local b = Places.add("Hidden", 2, 2) Places.change(b, "hidden", true)
+    Places.saveCollection("C", { Picked.entry({ kind = "saved", title = "Hidden", place = b, x = 2, y = 2 }) }, "secret query")
+    local rows = Places.exportRows(false)
+    local text = require("KnoxAtlas/Json").encode(rows)
+    eq(string.find(text, "secret", 1, true), nil) eq(string.find(text, "Hidden", 1, true), nil, "neither the place nor its pick")
+    assert(string.find(require("KnoxAtlas/Json").encode(Places.exportRows(true)), "secret", 1, true), "everything means everything")
+end)
+
 -- Log ----------------------------------------------------------------------------------
 test("an interaction is logged from intent to outcome with one id", function()
     local lines = {}
@@ -1091,5 +1158,5 @@ if media then
     end)
 end
 
-print(string.format("%d passed, %d failed", passed, failed))
+io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -342,10 +342,14 @@ function MapLayer.draw(map)
 
     if Options.get("layerSaved") then
         for _, place in ipairs(Places.list) do
-            local x, y = to(place.x, place.y)
+            local x, y = -1000, -1000
+            if Places.shown(place) then x, y = to(place.x, place.y) end
             local rect = pin(map, x, y, place.icon, Places.color(place), SIZE)
             if rect then
-                if scale > 0.5 then Theme.chip(map, place.name, x, rect.y2 + 2, Theme.text, true) end
+                -- The map is flat: a place on another floor says which.
+                local z = place.z or 0
+                local label = z == 0 and place.name or (place.name .. "  (" .. (z < 0 and Theme.t("floorBelowN", tostring(-z)) or Theme.t("floorUp", tostring(z))) .. ")")
+                if scale > 0.5 then Theme.chip(map, label, x, rect.y2 + 2, Theme.text, true) end
                 hit(rect, Targets.saved(place))
             end
         end

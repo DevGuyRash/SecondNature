@@ -188,6 +188,12 @@ local function loader()
 end
 
 -- Something the player needs to know about, above their head.
+-- Good news, above the player's head.
+function Game.told(key, ...)
+    local player = Game.player()
+    if player then HaloTextHelper.addGoodText(player, getText("UI_KnoxAtlas_" .. key, ...)) end
+end
+
 function Game.tell(key, ...)
     local player = Game.player()
     if player then HaloTextHelper.addBadText(player, getText("UI_KnoxAtlas_" .. key, ...)) end
@@ -247,6 +253,53 @@ function Game.save(why)
     savePrefs()
     Store.stamp(getGameTime():getWorldAgeHours())
     Log.debug("save", { why = why, cells = cells, ms = getTimestampMs() - began })
+end
+
+-- Writes what the player made to a new file, after asking what to put in: names and
+-- positions always; notes, tags, folders, hidden places and the searches behind
+-- collections only if they say so, since a file can be passed on.
+local IMPORT = "import.txt"
+function Game.exportPlaces()
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local name = string.format("export-%d.txt", getTimestamp())
+    local function count(rows)
+        local places, routes, collections = 0, 0, 0
+        for _, r in ipairs(rows) do
+            if r.t == "place" then places = places + 1 elseif r.t == "route" then routes = routes + 1 elseif r.t == "collection" then collections = collections + 1 end
+        end
+        return places, routes, collections
+    end
+    local function write(full)
+        local rows = Places.exportRows(full)
+        local ok = Store.writeFile(name, rows)
+        Log.info("store", { what = "exported", ok = ok, rows = #rows, full = full })
+        if ok then Game.told("exported", "Zomboid/Lua/KnoxAtlas/" .. name) else Game.tell("exportFailed") end
+        return ok
+    end
+    local places, routes, collections = count(Places.exportRows(false))
+    local all = count(Places.exportRows(true))
+    Ask.choose("places.export", getText("UI_KnoxAtlas_exportAsk", tostring(places), tostring(routes), tostring(collections), tostring(all - places)),
+        getText("UI_KnoxAtlas_exportPlain"), function() return write(false) end, getText("UI_KnoxAtlas_exportFull"), function() return write(true) end)
+end
+
+-- Reads Zomboid/Lua/KnoxAtlas/import.txt, says what it would add, and adds it on yes.
+function Game.importPlaces()
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local rows, why, unreadable = Store.readFile(IMPORT, 20000)
+    local where = "Zomboid/Lua/KnoxAtlas/" .. IMPORT
+    if not rows then
+        local key = why == "missing" and "UI_KnoxAtlas_importMissing" or (why == "cut short" and "UI_KnoxAtlas_importCut" or "UI_KnoxAtlas_importTooLong")
+        Ask.tell("places.import", getText(key, where))
+        return
+    end
+    local plan = Places.importPlan(rows, unreadable)
+    if plan.notOurs then Ask.tell("places.import", getText("UI_KnoxAtlas_importNotOurs")) return end
+    if plan.newer then Ask.tell("places.import", getText("UI_KnoxAtlas_importNewer")) return end
+    Ask.confirm("places.import", getText("UI_KnoxAtlas_importAsk", tostring(#plan.places), tostring(#plan.routes), tostring(#plan.collections), tostring(plan.already), tostring(plan.bad)), function()
+        local ok = Places.importApply(plan)
+        if not ok then Game.tell("saveFailed") end
+        return ok
+    end)
 end
 
 -- Puts the history of this world away and begins an empty one.

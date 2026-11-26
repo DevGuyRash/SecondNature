@@ -79,6 +79,36 @@ local function placeChildren(ctx)
         { id = "rename", label = t("rename"), run = function()
             Ask.text("place.rename", t("rename"), place.name, function(name) Places.change(place, "name", name) Select.target(Targets.saved(place)) end)
         end },
+        { id = "note", label = t("placeNote"), run = function()
+            Ask.text("place.note", t("placeNote"), place.note or "", function(text) Places.change(place, "note", text) Select.target(Targets.saved(place)) end, true, 1000)
+        end },
+        { id = "tags", label = t("placeTags"), run = function()
+            Ask.text("place.tags", t("placeTagsAsk"), table.concat(place.tags or {}, ", "), function(text)
+                local tags = Places.tagsFrom(text)
+                Places.change(place, "tags", #tags > 0 and tags or nil)
+                Select.refresh()
+            end, true)
+        end },
+        { id = "folder", label = t("placeFolder"), children = function()
+            local rows = {}
+            for _, folder in ipairs(Places.folders()) do
+                rows[#rows + 1] = { id = "folder." .. folder, label = folder, checked = function() return place.folder == folder end, run = function() Places.change(place, "folder", folder) Select.refresh() end }
+            end
+            rows[#rows + 1] = { id = "newFolder", label = t("placeNewFolder"), run = function()
+                Ask.text("place.folder", t("placeNewFolder"), "", function(name) Places.change(place, "folder", name) Select.refresh() end)
+            end }
+            rows[#rows + 1] = { id = "noFolder", label = t("placeNoFolder"), when = function() return place.folder ~= nil, "in no folder" end, run = function() Places.change(place, "folder", nil) Select.refresh() end }
+            return rows
+        end },
+        { id = "floor", label = t("placeFloor"), children = function()
+            local rows = {}
+            for z = -2, 6 do
+                local label = z < 0 and t("floorBelowN", tostring(-z)) or (z == 0 and t("floor0") or t("floorUp", tostring(z)))
+                rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return (place.z or 0) == z end, run = function() Places.change(place, "z", z) Select.target(Targets.saved(place)) end }
+            end
+            return rows
+        end },
+        { id = "hide", label = t("placeHide"), checked = function() return place.hidden == true end, run = function() Places.change(place, "hidden", not place.hidden or nil) end },
         { id = "icon", label = t("icon"), children = function() return icons end },
         { id = "color", label = t("color"), children = function() return colors end },
         { id = "remove", label = t("removePlace"), run = function()
@@ -267,7 +297,19 @@ local function layer(id)
 end
 local layers = { id = "layers", icon = "map_eye", label = function() return t("layers") end,
     when = function(ctx) return ctx.surface == "map" and ctx.target ~= nil and (ctx.target.kind == "point" or ctx.target.kind == "building"), "pointing at something" end,
-    children = function() return { layer("layerSaved"), layer("layerBuildings"), layer("unexplored") } end }
+    children = function()
+        local rows = { layer("layerSaved"), layer("layerBuildings"), layer("unexplored") }
+        local folders = Places.folders()
+        if #folders > 0 then
+            local inner = {}
+            for _, folder in ipairs(folders) do
+                inner[#inner + 1] = { id = "folder." .. folder, label = folder, checked = function() return not Places.hiddenFolders[folder] end,
+                    run = function() Places.setFolderShown(folder, Places.hiddenFolders[folder] == true) end }
+            end
+            rows[#rows + 1] = { id = "folders", label = t("folders"), children = function() return inner end }
+        end
+        return rows
+    end }
 
 -- Vehicles -----------------------------------------------------------------
 
@@ -451,6 +493,30 @@ Actions.picked = {
             if Places.find(Places.collections, name) then Ask.confirm("collection.replace", t("replaceAsk", name), save) else save() end
         end)
         return "asked for a name"
+    end },
+    { id = "tag", label = function() return t("tagPicked") end, when = function()
+        for _, e in ipairs(Picked.list) do if e.kind == "saved" then return Game.loaded, "still loading" end end
+        return false, "no saved place picked"
+    end, run = function()
+        Ask.text("picked.tag", t("placeTagsAsk"), "", function(text)
+            local add, full = Places.tagsFrom(text), 0
+            for _, e in ipairs(Picked.list) do
+                local target = e.kind == "saved" and Select.resolve(e)
+                local place = target and target.ref
+                if place then
+                    local tags = Places.tagsFrom(table.concat(place.tags or {}, ",") .. "," .. table.concat(add, ","))
+                    if #tags < #(place.tags or {}) + #add then full = full + 1 end
+                    Places.change(place, "tags", tags, true)
+                end
+            end
+            -- One write for all of them.
+            if not Places.save() then Game.tell("saveFailed") end
+            local skipped = 0
+            for _, e in ipairs(Picked.list) do if e.kind ~= "saved" then skipped = skipped + 1 end end
+            if skipped > 0 then Game.tell("tagsOnlyPlaces", tostring(skipped)) end
+            if full > 0 then Game.tell("tagsFull", tostring(full)) end
+        end)
+        return "asked for tags"
     end },
     { id = "compare", label = function() return t("compare") end, when = function()
         local items = 0

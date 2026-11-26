@@ -132,6 +132,33 @@ local function setAside(name, lines)
     return ok
 end
 
+-- A file outside any world's folder (exports and imports), as JSON lines: the rows, or
+-- nil and why. Rows that cannot be read are counted, not guessed.
+-- A file outside any world's folder (exports and imports), as JSON lines: the rows, or
+-- nil and why ("missing", "too long", "cut short"). A file without its end marker was
+-- not written to the end and is not used; lines that cannot be read are counted.
+local LONGEST_LINE = 20000
+function Store.readFile(name, most)
+    local file = readAll(Store.root .. name)
+    if not file.lines then return nil, "missing" end
+    if #file.lines > (most or 10000) then return nil, "too long" end
+    if not file.whole then return nil, "cut short" end
+    local rows, bad = {}, 0
+    for _, line in ipairs(file.lines) do
+        local value = #line <= LONGEST_LINE and Json.decode(line) or nil
+        if type(value) == "table" then rows[#rows + 1] = value else bad = bad + 1 end
+    end
+    return rows, nil, bad
+end
+
+-- Writes a new file; never over one that is there. Returns whether it was written.
+function Store.writeFile(name, rows)
+    if readAll(Store.root .. name).lines then return false end
+    local lines = {}
+    for i, row in ipairs(rows) do lines[i] = Json.encode(row) end
+    return writeChecked(Store.root .. name, lines)
+end
+
 function Store.exists(name)
     return readAll(path(name)).lines ~= nil or readAll(path(name .. ".new")).lines ~= nil
 end

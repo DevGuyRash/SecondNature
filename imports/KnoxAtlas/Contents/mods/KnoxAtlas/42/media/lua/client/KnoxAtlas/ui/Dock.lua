@@ -21,6 +21,7 @@ local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
 local Picked = require "KnoxAtlas/Picked"
+local Places = require "KnoxAtlas/Places"
 
 local Dock = ISPanelJoypad:derive("KnoxAtlasDock")
 local t = Theme.t
@@ -258,6 +259,17 @@ local function targetView(sel)
             rows[#rows + 1] = { title = item.name, right = "x" .. tostring(item.n), script = group and group.script, run = group and function() Select.item(group) end or nil }
         end
         if #list == 0 then rows[#rows + 1] = { title = t("empty") } end
+    elseif target.kind == "saved" then
+        local place = target.ref
+        -- A long note on as many lines as it takes.
+        for _, line in ipairs(Theme.wrap(place.note or "", self and self.width or 360)) do rows[#rows + 1] = { title = line, color = Theme.text } end
+        local facts = {}
+        if place.folder then facts[#facts + 1] = t("inFolder", place.folder) end
+        if place.tags then facts[#facts + 1] = table.concat(place.tags, ", ") end
+        local z = place.z or 0
+        if z < 0 then facts[#facts + 1] = t("floorBelowN", tostring(-z)) elseif z > 0 then facts[#facts + 1] = t("floorUp", tostring(z)) end
+        if not Places.shown(place) then facts[#facts + 1] = t("notOnMap") end
+        if #facts > 0 then rows[#rows + 1] = { title = table.concat(facts, "  -  "), color = Theme.dim } end
     elseif target.kind == "vehicle" then
         local v = target.ref
         rows[#rows + 1] = { title = t("vehicleLeft", Actions.ago(getGameTime():getWorldAgeHours() - v.at)) }

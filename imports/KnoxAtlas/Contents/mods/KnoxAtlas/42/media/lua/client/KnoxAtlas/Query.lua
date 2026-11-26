@@ -21,7 +21,7 @@ local Query = {}
 -- Fields, what kind of value they hold, and their unit where there is one.
 Query.FIELDS = {
     kind = { text = true },
-    name = { text = true }, cat = { text = true }, mod = { text = true }, id = { text = true },
+    name = { text = true }, cat = { text = true }, mod = { text = true }, id = { text = true }, tag = { text = true }, folder = { text = true },
     -- Worked out for the values asked about, so "has:in" or "in:?" would mean nothing.
     ["in"] = { text = true, relation = true },
     is = { text = true, values = { seen = true, saved = true } },
@@ -501,6 +501,11 @@ function Query.eval(tree, record, memo)
         for _, id in ipairs(record.ids or {}) do
             s = wordScore(id, tree.word)
             if s then return true, s + 3, "id" end
+        end
+        -- Other text that belongs to it (a note), with the word for why.
+        for _, more in ipairs(record.more or {}) do
+            s = wordScore(more[1], tree.word)
+            if s then return true, s + 4, more[2] end
         end
         if memo and not tree.quoted then
             s = fuzzy(record.text, tree.word, memo)

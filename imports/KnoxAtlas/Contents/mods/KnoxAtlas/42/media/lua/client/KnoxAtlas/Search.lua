@@ -107,8 +107,8 @@ local SAVED = { saved = true, route = true, search = true, collection = true }
 
 -- Anything else: a few fields; the rest do not apply. Fields in `pending` are not known
 -- yet (worked out only if the rest could match).
-local function otherRecord(kind, text, extra, ids, pending)
-    local record = { text = text, ids = ids }
+local function otherRecord(kind, text, extra, ids, pending, more)
+    local record = { text = text, ids = ids, more = more }
     record.field = function(name)
         if name == "kind" then return kind end
         if name == "name" then return text end
@@ -329,8 +329,8 @@ function Search.job(text, x, y, limit, env)
         end
     end
     phases[#phases + 1] = function()
-        local function near(kind, bonus, text, row, extra)
-            local ok, score, why = Query.eval(tree, otherRecord(kind, string.lower(text), extra))
+        local function near(kind, bonus, text, row, extra, more)
+            local ok, score, why = Query.eval(tree, otherRecord(kind, string.lower(text), extra, nil, nil, more))
             if row.x then row.d = Util.dist(x, y, row.x, row.y) end
             take(kind, ok, (score or 5) + bonus + (row.d or 0) / 100000, why, function() return row end)
         end
@@ -340,7 +340,13 @@ function Search.job(text, x, y, limit, env)
             end
         end
         if looks("saved") then
-            for _, place in ipairs(Places.list) do near("saved", -0.8, place.name, { title = place.name, place = place, x = place.x, y = place.y }) end
+            for _, place in ipairs(Places.list) do
+                local tags = {}
+                for i, tag in ipairs(place.tags or {}) do tags[i] = tag end
+                near("saved", -0.8, place.name, { title = place.name, place = place, x = place.x, y = place.y },
+                    { tag = place.tags and tags or nil, folder = place.folder and string.lower(place.folder) or nil },
+                    place.note and { { string.lower(place.note), "note" } } or nil)
+            end
         end
         if looks("route") then
             for _, route in ipairs(Places.routes) do near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops }) end

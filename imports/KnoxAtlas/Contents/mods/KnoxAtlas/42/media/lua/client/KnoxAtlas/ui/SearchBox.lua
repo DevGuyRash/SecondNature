@@ -186,6 +186,7 @@ local WHY_TEXT = {
     id = function() return t("why_id") end,
     typo = function() return t("why_typo") end,
     pattern = function() return t("why_pattern") end,
+    note = function() return t("why_note") end,
     weight = function(result) return result.group.weight and t("why_weight", string.format("%.2f", result.group.weight)) end,
 }
 

@@ -20,20 +20,26 @@ function Hypotheses.new()
     return { w = w, n = 0 }
 end
 
--- One revisit after `hours`; `found` is whether new contents were seen.
+-- One revisit after `hours`; `found` is whether new contents were seen. Checks fall on
+-- multiples of the interval by the world's clock (zombie.LootRespawn), so a gap shorter
+-- than the interval still holds one with a chance of gap / interval.
 function Hypotheses.observe(h, hours, found)
     local c = Hypotheses.CANDIDATES
     local total = 0
     for i = 1, #c + 1 do
         local p
         if i > #c then p = Hypotheses.OTHER
-        elseif c[i] <= hours then p = Hypotheses.ROLL
-        else p = Hypotheses.STRAY end
+        else
+            local tick = math.min(1, math.max(0, hours) / c[i])
+            p = Hypotheses.ROLL * tick + Hypotheses.STRAY * (1 - tick)
+        end
         h.w[i] = h.w[i] * (found and p or (1 - p))
         total = total + h.w[i]
     end
-    -- Kept as shares that add up to one, so long histories do not underflow.
-    for i = 1, #c + 1 do h.w[i] = h.w[i] / total end
+    -- Kept as shares that add up to one, never quite zero, so a long history neither
+    -- underflows nor rules anything out for good.
+    if total <= 0 then total = 1 end
+    for i = 1, #c + 1 do h.w[i] = math.max(h.w[i] / total, 1e-9) end
     h.n = h.n + 1
     return h
 end
@@ -45,11 +51,13 @@ function Hypotheses.range(h, mass, least)
     if h.n < (least or 10) then return nil, "sparse" end
     local c = Hypotheses.CANDIDATES
     if h.w[#c + 1] >= 1 / 3 then return nil, "other" end
+    -- Of the belief in the intervals themselves ("something else" set aside).
+    local inside = 1 - h.w[#c + 1]
     local best = nil
     for a = 1, #c do
         local sum = 0
         for b = a, #c do
-            sum = sum + h.w[b]
+            sum = sum + h.w[b] / inside
             if sum >= (mass or 0.8) then
                 if not best or (b - a) < (best[2] - best[1]) then best = { a, b } end
                 break

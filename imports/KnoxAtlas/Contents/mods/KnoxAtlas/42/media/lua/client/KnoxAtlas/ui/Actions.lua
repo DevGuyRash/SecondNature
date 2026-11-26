@@ -359,7 +359,10 @@ local function savedRoutes()
 end
 -- A saved route: trips on it, and keeping it.
 function Actions.savedRouteMenu(saved)
-    local function show() if Actions.showTrip then Actions.showTrip() end end
+    local function show()
+        if (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
+        if Actions.showTrip then Actions.showTrip() end
+    end
     local progress = Places.progress[saved.name]
     local reached = 0
     if progress then reached = #progress.done + #progress.skipped end

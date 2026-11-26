@@ -19,8 +19,9 @@ Restock.zones = ZONES
 -- c = { at = world age last seen, items = count left, looted = bool or nil, playerMade }
 -- place = { zone = type or nil, built, safehouse }
 function Restock.status(rules, c, place, now)
+    -- Off is off, whatever else cannot be read.
+    if rules and rules.interval ~= nil and rules.interval <= 0 then return { state = "off" } end
     if not rules or rules.interval == nil or rules.maxItems == nil then return { state = "unknown" } end
-    if rules.interval <= 0 then return { state = "off" } end
     if c.playerMade then return { state = "never", why = "playerMade" } end
     if not (place and place.zone and ZONES[place.zone]) then return { state = "never", why = "zone" } end
     if rules.construction and place.built then return { state = "never", why = "construction" } end

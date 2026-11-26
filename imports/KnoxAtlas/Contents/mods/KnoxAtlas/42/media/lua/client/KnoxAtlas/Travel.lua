@@ -79,6 +79,8 @@ end
 -- Kept as the log of their ratio, so too slow and too fast weigh alike.
 function Travel.addLeg(expected, actual)
     if expected <= 0 or actual <= 0 then return nil end
+    -- A leg 150 times longer or shorter than expected is not a reading (as on loading).
+    if math.abs(math.log(actual / expected)) > 5 then return nil end
     Travel.eta = Travel.eta or Travel.new()
     Travel.add(Travel.eta, math.log(actual / expected))
     Travel.dirty = true

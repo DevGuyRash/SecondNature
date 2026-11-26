@@ -502,8 +502,10 @@ test("a vehicle goes to where it is left for a stop; on foot the leg goes to the
     driving = true
 end)
 test("saved routes keep the stop rules, and refuse ones that make no sense", function()
-    local row = { stops = { { id = 1, name = "A", x = 1, y = 2, locked = true, optional = true, after = 2, z = 2, approach = { x = 3, y = 4 } }, { id = 2, name = "B", x = 5, y = 6, back = true } } }
-    local ok = Places.aRoute(row) eq(ok ~= nil, true) eq(ok.stops[1].approach.x, 3)
+    local row = { stops = { { id = 2, name = "C", x = 7, y = 8 }, { id = 1, name = "A", x = 1, y = 2, locked = true, optional = true, after = 2, z = 2, approach = { x = 3, y = 4 } }, { id = 3, name = "B", x = 5, y = 6, back = true } } }
+    local ok = Places.aRoute(row) eq(ok ~= nil, true) eq(ok.stops[2].approach.x, 3)
+    eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, after = 2 }, { id = 2, name = "B", x = 5, y = 6, back = true } } }), nil, "nothing comes after the way back")
+    eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, after = 2 }, { id = 2, name = "B", x = 5, y = 6, after = 1 } } }), nil, "no loop of rules")
     eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, locked = "yes" } } }), nil)
     eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, z = 1.5 } } }), nil)
     eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, approach = { x = -1, y = 2 } } } }), nil)
@@ -1930,6 +1932,38 @@ test("explore seed 7: the way back stays last when it was reached and the order 
     eq(Route.plan.stops[#Route.plan.stops].back, true, "still last")
     Route.reverse()
     eq(Route.plan.stops[#Route.plan.stops].back, true)
+end)
+
+test("explore seed 3: a saved route whose order held only because a stop was reached is put right on load", function()
+    files = {} Store.open(1) Places.load()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 200, y = 100 }, "last")
+    Route.setRule(stopNamed("B"), "after", stopNamed("A").id)
+    Route.setDone(stopNamed("A"), true) Route.moveStop(stopNamed("B"), 1)
+    eq(names(), "B,A", "allowed while A is reached")
+    Places.saveRoute("Loop", Route.export())
+    Route.load(Places.findRoute("Loop"))
+    eq(Route.orderProblem(Route.plan.stops), nil, "the rule holds on the new trip") eq(names(), "A,B") eq(Route.lastRepair, 1)
+end)
+
+test("explore seed 11: two stops cannot each come after the other, even while one is reached", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 200, y = 100 }, "last")
+    Route.setDone(stopNamed("B"), true)
+    eq(Route.setRule(stopNamed("A"), "after", stopNamed("B").id), true, "allowed: B is reached")
+    local ok, why = Route.setRule(stopNamed("B"), "after", stopNamed("A").id)
+    eq(ok, false, "a loop is refused") eq(why, "after")
+    Route.setReturn(true)
+    ok = Route.setRule(stopNamed("A"), "after", stopNamed("Back").id) eq(ok, false, "nothing comes after the way back")
+end)
+test("review: the interval model counts a tick inside a gap shorter than the interval", function()
+    local h = Hypotheses.new()
+    -- Revisits every 30 hours under a 72-hour rule: 30/72 of them straddle a tick and half
+    -- of those refill, about 1 in 4 (7 of 30 here). Worked by hand from the likelihoods,
+    -- the shortest range holding 80% of the belief in intervals is 2 to 7 days.
+    for k = 1, 30 do Hypotheses.observe(h, 30, k % 4 == 0) end
+    local r = Hypotheses.range(h, 0.8, 10)
+    eq(r and r[1], 48) eq(r and r[2], 168, "the real interval, 72, is inside")
 end)
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))

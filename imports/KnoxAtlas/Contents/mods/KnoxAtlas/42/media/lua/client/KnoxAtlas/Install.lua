@@ -380,7 +380,7 @@ end
 -- zooms the map and the minimap out as the vehicle goes faster, a step at a time, and
 -- the minimap goes back to the player's own zoom when the trip ends.
 local ZOOM = { { 0, nil }, { 9, 17.5 }, { 17, 16.5 } } -- tiles a second, zoom (nil: the player's)
-local band, ownMini = nil, nil
+local band, mapBand, ownMini = nil, nil, nil -- the minimap's and the world map's steps apart
 local function zoomFor(speed)
     local z = nil
     for _, b in ipairs(ZOOM) do if speed >= b[1] then z = b[2] end end
@@ -397,8 +397,8 @@ function Install.follow(map)
         if ownMini then
             local mini = getPlayerMiniMap and getPlayerMiniMap(0)
             if mini and mini.inner then mini.inner.mapAPI:setZoom(ownMini) end
-            ownMini, band = nil, nil
         end
+        ownMini, band, mapBand = nil, nil, nil
         return
     end
     if Trip.follow == nil then Trip.follow = true end
@@ -419,7 +419,12 @@ function Install.follow(map)
             ownMini = ownMini or mini.inner.mapAPI:getZoomF()
             mini.inner.mapAPI:setZoom(z or ownMini)
         end
-        if Trip.follow and map and map.mapAPI and z then map.mapAPI:setZoom(z) end
+    end
+    -- The world map takes the step when it is open and following, even if the minimap
+    -- took it while the map was closed.
+    if map and Trip.follow and map.mapAPI and z ~= mapBand then
+        mapBand = z
+        if z then map.mapAPI:setZoom(z) end
     end
 end
 

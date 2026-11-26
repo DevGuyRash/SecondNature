@@ -89,6 +89,7 @@
   "UI_KnoxAtlas_routeTagsAsk": "Tags, separated by commas",
   "UI_KnoxAtlas_nameTaken": "That name is already used",
   "UI_KnoxAtlas_redo": "Redo",
+  "UI_KnoxAtlas_orderRepaired": "Some stops were moved after the stops they come after",
   "UI_KnoxAtlas_restockRange": "Restock rule not readable here; revisits fit an interval of %1 to %2",
   "UI_KnoxAtlas_restockOther": "Restock rule not readable here; revisits do not fit a plain interval",
   "UI_KnoxAtlas_restockUnknown": "Restock rule not readable here; not enough revisits to say",

@@ -90,8 +90,18 @@ function Places.aRoute(row)
         if ids[stop.id] then return nil end
         ids[stop.id] = true
     end
+    local byId = {}
+    for _, stop in ipairs(row.stops) do byId[stop.id] = stop end
     for _, stop in ipairs(row.stops) do
         if stop.after ~= nil and not ids[stop.after] then return nil end
+        -- Nothing after the way back, and no loop of rules: no order could keep them.
+        if stop.after ~= nil and byId[stop.after].back then return nil end
+        local at, seen = stop.after, {}
+        while at and not seen[at] do
+            if at == stop.id then return nil end
+            seen[at] = true
+            at = byId[at] and byId[at].after
+        end
         if stop.back then stop.locked = true end
     end
     for _, v in ipairs(row.vias or {}) do if type(v) == "table" and v.stop ~= nil and not ids[v.stop] then return nil end end
@@ -143,7 +153,14 @@ function Places.load()
     end) or {}
     Places.progress = {}
     for _, row in ipairs(Store.load("trips", function(row) return type(row.name) == "string" and type(row.done) == "table" and type(row.skipped) == "table" and row or nil end) or {}) do
-        Places.progress[row.name] = { done = row.done, skipped = row.skipped, passed = type(row.passed) == "table" and row.passed or nil }
+        local passed = nil
+        if type(row.passed) == "table" then
+            passed = {}
+            for _, p in ipairs(row.passed) do
+                if type(p) == "table" and type(p.stop) == "number" and type(p.x) == "number" and type(p.y) == "number" then passed[#passed + 1] = p end
+            end
+        end
+        Places.progress[row.name] = { done = row.done, skipped = row.skipped, passed = passed }
     end
     Places.searches = Store.load("searches", function(row) return type(row.name) == "string" and type(row.query) == "string" and row or nil end) or {}
     Places.hiddenFolders = {}
@@ -465,6 +482,7 @@ function Places.duplicateRoute(name)
     until not Places.findRoute(newName)
     local c = copy(r)
     c.name = newName
+    c.rid = newRid() -- a copy is another route: no trip on the original is its
     Places.routes[#Places.routes + 1] = c
     Util.sortBy(Places.routes, function(x) return string.lower(x.name) end)
     Log.step("route duplicated", { from = name, to = newName })

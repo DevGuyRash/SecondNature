@@ -69,13 +69,17 @@ local function faults()
     return n
 end
 
+-- Every journey starts from no route, so one journey's end is not the next one's start.
+Route.clear()
+Route.undo, Route.redo = {}, {}
 local done, before = {}, faults()
 for i = 1, steps do
     local a = actions[rand(#actions)]
     done[#done + 1] = a[1]
     local ok, err = pcall(a[2])
     -- Calculations queued as jobs are finished here, so their results are checked too.
-    for _ = 1, 2000 do if not (Route.busy) then break end require("KnoxAtlas/Work").tick(50, 50) end
+    local Work = require "KnoxAtlas/Work"
+    for _ = 1, 2000 do if not (Route.busy or Work.busy("routePreview") or Work.busy("route")) then break end Work.tick(50, 50) end
     local problem = nil
     if not ok then problem = "error: " .. tostring(err) end
     if not problem and Route.plan then

@@ -291,6 +291,39 @@ end
 -- While a change is tried out on a copy for a preview, nothing is remembered or worked out.
 local quiet = false
 
+-- Whether making stop `id` come after stop `after` closes a loop of order rules.
+function Route.wouldCycle(stops, id, after)
+    local byId = {}
+    for _, s in ipairs(stops) do byId[s.id] = s end
+    local at, seen = after, {}
+    while at and not seen[at] do
+        if at == id then return true end
+        seen[at] = true
+        at = byId[at] and byId[at].after
+    end
+    return false
+end
+
+-- Puts each stop that comes before one it has to come after just after it, until the
+-- rules hold. Returns how many moves it took. Used when a saved route's order only held
+-- because a stop had been reached on the trip it was saved from.
+function Route.repairOrder(stops)
+    local moves = 0
+    for _ = 1, #stops * #stops do
+        local bad, need = Route.orderProblem(stops)
+        if not bad then break end
+        local i, j = nil, nil
+        for k, s in ipairs(stops) do
+            if s == bad then i = k end
+            if s == need then j = k end
+        end
+        table.remove(stops, i)
+        table.insert(stops, j, bad) -- j moved down by one when bad left, so this is just after need
+        moves = moves + 1
+    end
+    return moves
+end
+
 local function remember()
     if quiet then return end
     Route.undo[#Route.undo + 1] = Route.plan and copy(Route.plan) or false
@@ -386,9 +419,9 @@ function Route.preview(change, done)
     if not result then return false, why end
     -- The route as it is, from the same position, for comparing: legs that match are
     -- reused, the rest worked out with the copy's.
-    local base = {}
+    local base, bopts = {}, nil
     do
-        local bopts = options()
+        bopts = options()
         local x, y = Route.env.position()
         for _, stop in ipairs(saved.stops) do
             if not stop.done then
@@ -416,7 +449,8 @@ function Route.preview(change, done)
                 b = b + 1
                 return false
             end
-            if not bstep then bstep, bout = legJob(binput, opts) end
+            -- The route as it is, with its own rules, not the copy's.
+            if not bstep then bstep, bout = legJob(binput, bopts) end
             if bstep() then
                 p.before = p.before + bout.leg.length + bout.leg.startGap + bout.leg.endGap
                 same[binput.sig] = bout.leg
@@ -621,6 +655,10 @@ function Route.setRule(stop, rule, value)
         local other = nil
         for _, s in ipairs(Route.plan.stops) do if s.id == value then other = s end end
         if not other or other.id == stop.id then return false, "no such stop" end
+        -- Nothing comes after the way back, and two stops cannot each come after the other
+        -- (directly or through others): no order could keep such rules.
+        if other.back then return false, "after" end
+        if Route.wouldCycle(Route.plan.stops, stop.id, value) then return false, "after" end
         -- A rule the order already breaks is not taken; the player moves one first.
         local trial = {}
         for k, s in ipairs(Route.plan.stops) do trial[k] = s end
@@ -1029,6 +1067,9 @@ function Route.load(plan, how)
             end
         end
     end
+    -- The order the route was saved in may have held only because a stop was reached.
+    Route.lastRepair = Route.repairOrder(Route.plan.stops)
+    if Route.lastRepair > 0 then Log.step("order repaired on load", { moves = Route.lastRepair, why = "a stop came before one it has to come after once nothing was reached" }) end
     changed(how and how.from and "load from a stop" or (how and how.resume and "resume") or "load")
 end
 
@@ -1037,17 +1078,14 @@ function Route.export() return copy(Route.plan) end
 -- The line of the legs still to go, for asking how far a place is from the route; every
 -- corner is kept (thinning by distance cuts corners). Rebuilt when the legs change.
 local corridor = { version = nil, pts = {} }
-local function corridorPts()
-    -- Legs are replaced one by one while they are worked out: the length tells.
-    local stamp = tostring(Route.version) .. ":" .. tostring(Route.legSerial) .. ":" .. #Route.legs
-    if corridor.version == stamp then return corridor.pts end
-    local raw = {}
-    for _, l in ipairs(Route.legs) do
-        for i = 1, #l.pts do raw[#raw + 1] = l.pts[i] end
-    end
-    -- Thinned so no kept line is more than 10 tiles from the route (Douglas-Peucker, with
-    -- a stack rather than recursion): a long route is a few hundred points, not thousands.
+-- One leg's line thinned so no kept line is more than 10 tiles from it (Douglas-Peucker,
+-- with a stack rather than recursion). Kept with the leg: a leg is never changed, only
+-- replaced, so each is thinned once.
+local function thin(l)
+    if l.thin then return l.thin end
+    local raw = l.pts
     local n = #raw / 2
+    if n < 3 then l.thin = raw return raw end
     local keep = { [1] = true, [n] = true }
     local stack = { 1, n }
     while #stack > 0 do
@@ -1066,6 +1104,18 @@ local function corridorPts()
     end
     local pts = {}
     for i = 1, n do if keep[i] then pts[#pts + 1], pts[#pts + 2] = raw[i * 2 - 1], raw[i * 2] end end
+    l.thin = pts
+    return pts
+end
+
+local function corridorPts()
+    -- Rebuilt when a leg is replaced; each leg's thinned line is reused.
+    local stamp = tostring(Route.version) .. ":" .. tostring(Route.legSerial) .. ":" .. #Route.legs
+    if corridor.version == stamp then return corridor.pts end
+    local pts = {}
+    for _, l in ipairs(Route.legs) do
+        for _, v in ipairs(thin(l)) do pts[#pts + 1] = v end
+    end
     corridor.version, corridor.pts = stamp, pts
     return pts
 end

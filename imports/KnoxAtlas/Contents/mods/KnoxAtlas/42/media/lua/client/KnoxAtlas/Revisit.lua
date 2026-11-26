@@ -163,7 +163,12 @@ function Revisit.accept(row)
     if row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) then return row end
     if row.t == "seen" and type(row.id) == "string" then return row end
     if row.t == "hypo" and type(row.w) == "table" and #row.w == #Hypotheses.CANDIDATES + 1 and num(row.n) then
-        for _, w in ipairs(row.w) do if not num(w) then return nil end end
+        local sum = 0
+        for _, w in ipairs(row.w) do
+            if not num(w) then return nil end
+            sum = sum + w
+        end
+        if sum <= 0 then return nil end
         return row
     end
     return nil

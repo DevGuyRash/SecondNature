@@ -139,6 +139,7 @@ function Trip.update(x, y)
         if now - Trip.offSince > (Trip.env.offMs and Trip.env.offMs() or 2500) and now - (Trip.rerouted or -1e9) > REROUTE_MS then
             Trip.rerouted, Trip.offSince = now, nil
             local trace = Log.begin("trip.reroute", { off = Util.round(off), from = { math.floor(x), math.floor(y) }, stop = stop.name })
+            require("KnoxAtlas/Travel").leftRoute(x, y)
             Route.calculate("left the route")
             trace:finish(true, "rerouted", { length = Util.round(Route.length) })
             leg = Route.legs[1]

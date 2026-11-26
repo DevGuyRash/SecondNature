@@ -49,6 +49,32 @@ function Game.steadySpeed()
     return mean
 end
 
+-- Active time (not paused) and how long each driven leg took against what was expected
+-- when it began, for the travel statistics.
+Game.activeMs = 0
+local lastTick, legWatch = nil, nil
+function Game.timeLegs(player, now)
+    if lastTick and not isGamePaused() then Game.activeMs = Game.activeMs + math.min(now - lastTick, 1000) * getGameSpeed() end
+    lastTick = now
+    local v = Trip.view
+    local stopId = v and v.stop.id or nil
+    if legWatch and legWatch.stop ~= stopId then
+        local finished = Route.plan and Route.plan.stops[Route.indexOf({ id = legWatch.stop }) or 0]
+        if finished and finished.done and not finished.skipped and legWatch.driven then
+            local actual = (Game.activeMs - legWatch.start) / 1000
+            local s = require("KnoxAtlas/Travel").addLeg(legWatch.expected, actual)
+            Log.info("leg timed", { stop = finished.name, expected = Util.round(legWatch.expected), actual = Util.round(actual), samples = s and s.n })
+        end
+        legWatch = nil
+    end
+    if v and not legWatch and player:getVehicle() then
+        local turns = #(Trip.turns or {})
+        legWatch = { stop = stopId, start = Game.activeMs, expected = (Route.estimates(v.remaining, turns, nil)), driven = true }
+    end
+    -- A leg partly walked is not a driving time.
+    if legWatch and not player:getVehicle() then legWatch.driven = false end
+end
+
 function Game.driving()
     local p = Game.player()
     return p ~= nil and p:getVehicle() ~= nil
@@ -192,6 +218,7 @@ local function loader()
             Journal.load(Store.load("journal"))
             Journal.prune(getGameTime():getWorldAgeHours(), Options.get("journal"))
             require("KnoxAtlas/Revisit").load(Store.load("revisit"))
+            require("KnoxAtlas/Travel").load(Store.load("travel"))
             stage, step = 2, Memory.loadJob()
         elseif stage == 2 then
             if step() then stage, step = 3, Game.packsJob() end
@@ -285,6 +312,8 @@ function Game.save(why)
     if Journal.dirty and Store.save("journal", Journal.rows()) then Journal.dirty = false end
     local Revisit = require "KnoxAtlas/Revisit"
     if Revisit.dirty and Store.save("revisit", Revisit.rows()) then Revisit.dirty = false end
+    local Travel = require "KnoxAtlas/Travel"
+    if Travel.dirty and Store.save("travel", Travel.rows()) then Travel.dirty = false end
     Store.stamp(getGameTime():getWorldAgeHours())
     Log.debug("save", { why = why, cells = cells, ms = getTimestampMs() - began })
 end
@@ -402,6 +431,7 @@ function Game.startOver()
     if Game.onStartOver then Game.onStartOver() end
     require("KnoxAtlas/Journal").reset()
     require("KnoxAtlas/Revisit").reset()
+    require("KnoxAtlas/Travel").load({})
     Watch.reset()
     Route.clear()
     Route.undo = {}
@@ -457,6 +487,7 @@ function Game.tick()
         fast = now
         Log.guard("trip", Trip.update, player:getX(), player:getY())
         Log.guard("speed", Game.sampleSpeed, player, now)
+        Log.guard("legs", Game.timeLegs, player, now)
         if not isGamePaused() then
             Log.guard("watch", Watch.tick, player)
             Log.guard("rechecks", Watch.rechecks)

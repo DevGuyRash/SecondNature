@@ -1773,5 +1773,48 @@ test("revisit advice is words until enough outcomes, buildings and windows, and 
     Revisit.reset()
 end)
 
+-- Travel statistics ------------------------------------------------------------------------
+local Travel = require "KnoxAtlas/Travel"
+test("running mean and spread match the plain formulas, and forget past the cap", function()
+    local s = Travel.new()
+    for _, x in ipairs({ 2, 4, 4, 4, 5, 5, 7, 9 }) do Travel.add(s, x) end
+    -- Mean 5; sample variance 32 / 7.
+    near(s.mean, 5, 1e-9) near(Travel.sd(s), math.sqrt(32 / 7), 1e-9)
+    local c = Travel.new()
+    for _ = 1, Travel.CAP do Travel.add(c, 1) end
+    Travel.add(c, 1 + Travel.CAP)
+    eq(c.n, Travel.CAP, "the count stops at the cap") near(c.mean, 2, 1e-9, "a new sample weighs 1/CAP: 1 + 50/50")
+end)
+test("fuel is learned per context and falls back to the vehicle; the range has two ends", function()
+    Travel.load({})
+    eq(Travel.context("Car", true, 150), "Car|tow|heavy") eq(Travel.context("Car", false, 10), "Car")
+    Travel.addFuel("Car", 0.002)
+    local s, from = Travel.fuelFor("Car", true, 0) eq(from, "vehicle", "nothing towing yet: the vehicle alone") near(s.mean, 0.002, 1e-12)
+    for _, per in ipairs({ 0.004, 0.005, 0.006 }) do Travel.addFuel("Car|tow", per) end
+    s, from = Travel.fuelFor("Car", true, 0) eq(from, "context") near(s.mean, 0.005, 1e-12)
+    local est, lo, hi = Travel.range(10, s)
+    near(est, 2000, 1e-6) near(lo, 10 / 0.006, 1e-6, "one spread (0.001) dearer") near(hi, 10 / 0.004, 1e-6)
+    Travel.load(Travel.rows())
+    eq(Travel.fuel["Car|tow"].n, 3, "kept")
+end)
+test("legs timed make an interval around the expected time only after five", function()
+    Travel.load({})
+    for _ = 1, 4 do Travel.addLeg(100, 120) end
+    eq(Travel.interval(100), nil, "four legs say nothing yet")
+    Travel.addLeg(100, 120)
+    local lo, hi = Travel.interval(100)
+    near(lo, 120, 1e-6, "every leg took a fifth longer: no spread") near(hi, 120, 1e-6)
+end)
+test("leaving the planned way three times near one place becomes a proposal, never a change", function()
+    Travel.load({})
+    Travel.leftRoute(105, 205) Travel.leftRoute(110, 210)
+    eq(#Travel.proposals(), 0)
+    Travel.leftRoute(100, 230)
+    local p = Travel.proposals()
+    eq(#p, 1) eq(p[1].n, 3)
+    eq(Travel.dismiss(p[1].key), true) eq(#Travel.proposals(), 0, "dismissed stays dismissed")
+    Travel.load({})
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

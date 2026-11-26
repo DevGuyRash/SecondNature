@@ -4,6 +4,7 @@ local Route = require "KnoxAtlas/Route"
 local Log = require "KnoxAtlas/Log"
 local Snap = require "KnoxAtlas/Snap"
 local Util = require "KnoxAtlas/Util"
+local Travel = require "KnoxAtlas/Travel"
 local Vehicles = { fuel = {}, sample = nil }
 
 local function title(v)
@@ -16,6 +17,38 @@ local function tank(v)
     local part = v:getPartById("GasTank")
     if not part then return nil end
     return part:getContainerContentAmount(), part:getContainerCapacity()
+end
+
+-- What can be read of a vehicle now (PRD 13): the engine's and the worst tire's
+-- condition, whether it tows, and the weight it carries. A part the vehicle does not have,
+-- or a value that cannot be read, is nil: not known, not zero.
+local cached = { v = nil, at = 0, state = nil }
+-- Read at most every ten seconds per vehicle: walking its parts is not free.
+function Vehicles.state(v)
+    local now = getTimestampMs()
+    if cached.v == v and now - cached.at < 10000 then return cached.state end
+    local s = Vehicles.read(v)
+    cached.v, cached.at, cached.state = v, now, s
+    return s
+end
+
+function Vehicles.read(v)
+    local out = { towing = v:getVehicleTowing() ~= nil, towed = v:getVehicleTowedBy() ~= nil }
+    local engine = v:getPartById("Engine")
+    out.engine = engine and engine:getCondition() or nil
+    for _, id in ipairs({ "TireFrontLeft", "TireFrontRight", "TireRearLeft", "TireRearRight" }) do
+        local tire = v:getPartById(id)
+        local c = tire and tire:getInventoryItem() and tire:getCondition() or nil
+        if c and (not out.tire or c < out.tire) then out.tire = c end
+    end
+    local load, read = 0, false
+    for i = 0, v:getPartCount() - 1 do
+        local part = v:getPartByIndex(i)
+        local box = part and part:getItemContainer()
+        if box then load, read = load + box:getContentsWeight(), true end
+    end
+    out.load = read and load or nil
+    return out
 end
 
 -- The key number is the one identity that is saved, synced and unique per car.
@@ -60,30 +93,51 @@ function Vehicles.tick(player, now)
     local fuel = tank(v)
     if not fuel then return end
     local run = Vehicles.run
-    if not run or run.v ~= v or fuel > run.fuel + 0.01 then
-        Vehicles.run = { v = v, fuel = fuel, d = 0 }
+    -- Only fuel burnt by driving is learned from: a refill, a change of vehicle or of what
+    -- it tows, or fuel gone while standing still (a leak, a siphon) starts over.
+    local state = Vehicles.state(v)
+    local context = Travel.context(v:getScriptName(), state.towing, state.load)
+    if not run or run.v ~= v or fuel > run.fuel + 0.01 or run.context ~= context then
+        Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
         return
     end
+    if moved < 0.2 then
+        run.still = run.still + dt
+        if run.fuel - fuel > 0.02 and run.d < 5 then
+            Log.info("vehicle", { what = "fuel gone standing still", used = run.fuel - fuel, why = "not learned: a leak or siphon is not driving" })
+            Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
+            return
+        end
+    end
     run.d = run.d + moved
+    -- Enough distance and fuel that the gauge's steps do not decide the answer.
     if run.d >= 250 and run.fuel - fuel > 0.05 then
         local per = (run.fuel - fuel) / run.d
-        local script = v:getScriptName()
-        local known = Vehicles.fuel[script]
-        Vehicles.fuel[script] = known and (known * 0.7 + per * 0.3) or per
-        Log.info("vehicle", { what = "fuel learned", script = script, tiles = Util.round(run.d), used = run.fuel - fuel, perTile = Vehicles.fuel[script] })
-        Vehicles.run = { v = v, fuel = fuel, d = 0 }
+        local s = Travel.addFuel(context, per)
+        if context ~= v:getScriptName() then Travel.addFuel(v:getScriptName(), per) end
+        Log.info("vehicle", { what = "fuel learned", context = context, tiles = Util.round(run.d), used = run.fuel - fuel, perTile = per, samples = s and s.n, mean = s and s.mean })
+        Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
         Route.paceDirty = true
     end
 end
 
--- Tiles the current vehicle can still cover, or nil when nothing is known yet.
+-- Tiles the current vehicle can still cover, or nil when nothing is known yet; with
+-- enough drives also a low and high end, from the spread of what was learned.
 function Vehicles.range(player)
     local v = player:getVehicle()
     if not v then return nil end
     local fuel = tank(v)
-    local per = Vehicles.fuel[v:getScriptName()]
-    if not fuel or not per or per <= 0 then return nil end
-    return fuel / per, fuel
+    if not fuel then return nil end
+    local state = Vehicles.state(v)
+    local s = Travel.fuelFor(v:getScriptName(), state.towing, state.load)
+    if not s then
+        -- From before the statistics were kept: one figure, no spread.
+        local per = Vehicles.fuel[v:getScriptName()]
+        if not per or per <= 0 then return nil end
+        return fuel / per, fuel
+    end
+    local est, lo, hi = Travel.range(fuel, s)
+    return est, fuel, lo, hi
 end
 
 return Vehicles

@@ -474,6 +474,18 @@ local function tripView()
         rows[#rows + 1] = { title = t("areaRow", Game.distance(a.r * 2)), sub = a.hard and t("areaRowHard") or t("areaRowSoft"), icon = "map_x", run = function() Actions.centerOn(a.x, a.y) end,
             menu = function(_, sx, sy, list) Menus.open({ { id = "remove", label = t("areaRemove"), run = function() return Route.removeArea(a) end } }, { surface = "trip", focus = list }, sx, sy) end }
     end
+    -- Where the player keeps leaving the planned way: a proposal, never applied by itself.
+    for _, p in ipairs(require("KnoxAtlas/Travel").proposals()) do
+        local Roads = require "KnoxAtlas/Roads"
+        rows[#rows + 1] = { title = t("offProposal", tostring(p.n)), sub = t("offProposalHelp"), icon = "map_question", run = function() Actions.centerOn(p.x, p.y) end,
+            menu = function(_, sx, sy, list)
+                Menus.open({
+                    { id = "soft", label = t("road_soft"), when = function() return Roads.ready and Roads.at(p.x, p.y, 30) ~= nil, "no road here" end,
+                        run = function() return Route.chooseRoad(Roads.at(p.x, p.y, 30), "soft") and require("KnoxAtlas/Travel").dismiss(p.key) end },
+                    { id = "dismiss", label = t("offDismiss"), run = function() return require("KnoxAtlas/Travel").dismiss(p.key) end },
+                }, { surface = "trip", focus = list }, sx, sy)
+            end }
+    end
     for _, key in ipairs(Route.lostRoads()) do
         rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,
             menu = function(_, sx, sy, list) Menus.open(Actions.lostRoads(), { surface = "trip", focus = list }, sx, sy) end }
@@ -484,13 +496,20 @@ local function tripView()
     for _, l in ipairs(Route.legs) do turns = turns + #(l.roads or {}) end
     local expected, steady = Route.estimates(total, turns, Game.steadySpeed())
     local sub = Game.distance(total) .. "  -  " .. t("etaExpected", Util.duration(expected))
+    -- With five or more legs timed, how far off such estimates have been.
+    local lo, hi = require("KnoxAtlas/Travel").interval(expected)
+    if lo then sub = sub .. " " .. t("etaRange", Util.duration(lo), Util.duration(hi)) end
     if steady then sub = sub .. "  -  " .. t("etaSteady", Util.duration(steady)) end
     local player = Game.player()
-    local range = player and Vehicles.range(player)
+    local range, _, rangeLo, rangeHi = nil, nil, nil, nil
+    if player then range, _, rangeLo, rangeHi = Vehicles.range(player) end
     if range then
-        if range < total then rows[#rows + 1] = { title = t("fuelShort", Game.distance(total - range)), color = Theme.bad, icon = "map_fuel",
+        -- Short of fuel is said when even the hopeful end falls short; may be, when only the low end does.
+        if (rangeHi or range) < total then rows[#rows + 1] = { title = t("fuelShort", Game.distance(total - range)), color = Theme.bad, icon = "map_fuel",
             run = function() Actions.nearestFuel() end }
-        else sub = sub .. "  -  " .. t("fuelRange", Game.distance(range)) end
+        elseif rangeLo and rangeLo < total then rows[#rows + 1] = { title = t("fuelMaybeShort", Game.distance(rangeLo), Game.distance(rangeHi)), color = Theme.accent, icon = "map_fuel",
+            run = function() Actions.nearestFuel() end }
+        else sub = sub .. "  -  " .. (rangeLo and t("fuelRangeBetween", Game.distance(rangeLo), Game.distance(rangeHi)) or t("fuelRange", Game.distance(range))) end
     end
     return { title = Route.plan.name or t("route"), sub = sub, rows = rows, icon = "map_arroweast", trip = true }
 end

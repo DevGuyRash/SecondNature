@@ -263,7 +263,10 @@ function Route.calculate(reason, scope)
     Route.busy = #todo > 0
     local function failed()
         if run ~= Route.version then return end
-        for k = i, #todo do Route.legs[todo[k].n] = direct(todo[k].input, "failed") end
+        for k = i, #todo do
+            Route.legs[todo[k].n] = direct(todo[k].input, "failed")
+            Route.legs[todo[k].n].missing = todo[k].input.missing
+        end
         Route.legSerial = (Route.legSerial or 0) + 1
         Route.busy = false
         measure()
@@ -361,6 +364,8 @@ end
 local function keepProgress(restored, live)
     -- Only within one trip: another route's stop 1 is not this one's.
     if not restored or not live or restored.trip == nil or restored.trip ~= live.trip then return end
+    -- The name it is saved under now, if it was renamed since.
+    restored.name, restored.from = live.name, live.from
     local reached, passed = {}, {}
     for _, s in ipairs(live.stops) do if s.done then reached[s.id] = s end end
     for _, v in ipairs(live.vias or {}) do if v.passed then passed[v.stop .. ":" .. v.key.x .. "," .. v.key.y] = true end end

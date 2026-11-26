@@ -88,7 +88,7 @@ Totals: 24 met, 83 partly, 2 not built, 1 blocked, 4 changed, of 114.
 | RSP-04 | Interval-aware timing | partly | Tick windows from the interval; unknown phase in MP said as unsure. |
 | RSP-05 | Contamination | partly | Multiplayer evidence kept apart from single player; no other-player detection. |
 | RSP-06 | Correlation control | met | One outcome per building per day; unit tests. |
-| RSP-07 | Bounded hypotheses | partly | Where the loot rules cannot be read, a fixed set of intervals plus 'something else' is weighed by revisits and said as a range, never the largest candidate by default; unit tests. Not visible in single player, where the rules are read. |
+| RSP-07 | Bounded hypotheses | partly | Where the loot rules cannot be read, a fixed set of intervals, 'no respawn' and 'something else' are weighed by revisits and said as a range, never the largest candidate by default; unit tests. Not visible in single player, where the rules are read. |
 | RSP-08 | Revisit model | partly | Revisit model on new contents seen, worded as revisits, not restock; unit tests. |
 | RSP-09 | Scoped pooling | partly | Groups by rules generation, mode, room kind and time; no pooling across groups. |
 | RSP-10 | Prospective calibration | partly | Prequential Brier against a constant baseline; no reliability bins. |

@@ -1970,5 +1970,29 @@ test("review: the interval model counts a tick inside a gap shorter than the int
     eq(r and r[1], 48) eq(r and r[2], 168, "the real interval, 72, is inside")
 end)
 
+test("repairing a loaded order never moves a locked stop, and says when a rule is left broken", function()
+    local A = { id = 1, name = "A" }
+    local B = { id = 2, name = "B", after = 1 }
+    local L = { id = 3, name = "L", locked = true }
+    local stops = { B, L, A }
+    local moves, kept = Route.repairOrder(stops)
+    eq(moves, 0) eq(kept, false, "B would have to cross L") eq(stops[2], L, "L where it was")
+    stops = { B, A, L }
+    moves, kept = Route.repairOrder(stops)
+    eq(moves, 1) eq(kept, true) eq(stops[1], A) eq(stops[3], L)
+end)
+test("renaming a saved route renames the trip being followed on it, for saving and undo", function()
+    files = {} Store.open(1) Places.load()
+    town2() px, py = 0, 100
+    Places.saveRoute("Run", { stops = { { id = 1, name = "Q", x = 100, y = 100 }, { id = 2, name = "R", x = 200, y = 100 } }, vias = {}, avoid = {} })
+    Route.load(Places.findRoute("Run"))
+    Route.moveStop(Route.plan.stops[2], 1)
+    Route.dirty = false
+    Places.renameRoute("Run", "Jog")
+    eq(Route.plan.name, "Jog") eq(Route.dirty, true, "saved with the new name")
+    Route.undoLast()
+    eq(Route.plan.name, "Jog", "undo keeps the name it has now")
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

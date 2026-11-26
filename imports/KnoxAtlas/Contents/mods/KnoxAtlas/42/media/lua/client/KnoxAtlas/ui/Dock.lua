@@ -454,6 +454,13 @@ local function tripView()
         rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
             menu = placeMenu(target), run = function() Actions.centerOn(stop.x, stop.y) end }
     end
+    -- An order rule the stops break (a saved route that could not be put right): kept,
+    -- and said for as long as it lasts.
+    local bad, need = Route.orderProblem(Route.plan.stops)
+    if bad then
+        rows[#rows + 1] = { title = t("orderBroken", bad.name, need.name), sub = t("orderBrokenHelp"), color = Theme.bad, icon = "map_exclamation",
+            run = function() Actions.centerOn(bad.x, bad.y) end }
+    end
     -- A chosen road that the roads never driven keep out of reach: shown with the ways
     -- out, for the player to pick; nothing gives way by itself.
     for _, leg in ipairs(Route.legs) do

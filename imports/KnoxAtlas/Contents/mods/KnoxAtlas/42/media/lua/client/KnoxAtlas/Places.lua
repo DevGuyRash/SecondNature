@@ -464,7 +464,10 @@ function Places.renameRoute(name, newName)
     r.name = newName
     -- The trip being followed on it keeps up with the new name.
     local live = require("KnoxAtlas/Route").plan
-    if live and live.name == name and live.from == r.rid then live.name = newName end
+    if live and live.name == name and live.from == r.rid then
+        live.name = newName
+        require("KnoxAtlas/Route").dirty = true
+    end
     if Places.progress[name] then
         Places.progress[newName], Places.progress[name] = Places.progress[name], nil
         Store.save("trips", Places.progressRows())

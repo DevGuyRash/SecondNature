@@ -360,8 +360,9 @@ end
 -- A saved route: trips on it, and keeping it.
 function Actions.savedRouteMenu(saved)
     local function show()
-        if Route.lastRepairKept == false then Game.tell("orderNotKept")
-        elseif (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
+        -- Both, when some stops were moved before a lock stopped the rest.
+        if (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
+        if Route.lastRepairKept == false then Game.tell("orderNotKept") end
         if Actions.showTrip then Actions.showTrip() end
     end
     local progress = Places.progress[saved.name]

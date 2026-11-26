@@ -72,7 +72,9 @@ end
 -- Every journey starts from no route, so one journey's end is not the next one's start.
 Route.clear()
 Route.undo, Route.redo = {}, {}
+for k = 1, 3 do Places.removeRoute("explore" .. k) end
 local done, before = {}, faults()
+local flaggedTrip = nil
 for i = 1, steps do
     local a = actions[rand(#actions)]
     done[#done + 1] = a[1]
@@ -84,7 +86,9 @@ for i = 1, steps do
     if not ok then problem = "error: " .. tostring(err) end
     if not problem and Route.plan then
         local bad, need = Route.orderProblem(Route.plan.stops)
-        if bad then problem = "order rule broken: " .. bad.name .. " before " .. need.name end
+        -- A loaded route whose rule could not be put right is flagged, not broken by us.
+        if Route.lastRepairKept == false and a[1] == "load route" then flaggedTrip = Route.plan.trip end
+        if bad and Route.plan.trip ~= flaggedTrip then problem = "order rule broken: " .. bad.name .. " before " .. need.name end
         local backs = 0
         for k, s in ipairs(Route.plan.stops) do
             if s.back then

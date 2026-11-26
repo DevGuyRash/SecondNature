@@ -101,7 +101,7 @@ S = {
     "RSP-04": ("partly", "Tick windows from the interval; unknown phase in MP said as unsure."),
     "RSP-05": ("partly", "Multiplayer evidence kept apart from single player; no other-player detection."),
     "RSP-06": ("met", "One outcome per building per day; " + UT + "."),
-    "RSP-07": ("partly", "Where the loot rules cannot be read, a fixed set of intervals plus 'something else' is weighed by revisits and said as a range, never the largest candidate by default; " + UT + ". Not visible in single player, where the rules are read."),
+    "RSP-07": ("partly", "Where the loot rules cannot be read, a fixed set of intervals, 'no respawn' and 'something else' are weighed by revisits and said as a range, never the largest candidate by default; " + UT + ". Not visible in single player, where the rules are read."),
     "RSP-08": ("partly", "Revisit model on new contents seen, worded as revisits, not restock; " + UT + "."),
     "RSP-09": ("partly", "Groups by rules generation, mode, room kind and time; no pooling across groups."),
     "RSP-10": ("partly", "Prequential Brier against a constant baseline; no reliability bins."),

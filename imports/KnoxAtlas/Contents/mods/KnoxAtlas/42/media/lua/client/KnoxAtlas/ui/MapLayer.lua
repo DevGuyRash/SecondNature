@@ -348,8 +348,8 @@ function MapLayer.draw(map)
             local rect = pin(map, x, y, place.icon, Places.color(place), SIZE)
             if rect then
                 -- The map is flat: a place on another floor says which.
-                local z = place.z or 0
-                local label = z == 0 and place.name or (place.name .. "  (" .. (z < 0 and Theme.t("floorBelowN", tostring(-z)) or Theme.t("floorUp", tostring(z))) .. ")")
+                local floor = Theme.floor(place.z)
+                local label = floor and (place.name .. "  (" .. floor .. ")") or place.name
                 if scale > 0.5 and labels then Theme.chip(map, label, x, rect.y2 + 2, Theme.text, true) end
                 hit(rect, Targets.saved(place))
             end

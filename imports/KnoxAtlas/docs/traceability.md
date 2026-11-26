@@ -2,7 +2,7 @@
 
 Every requirement in PRD section 21, its status in this build, and the evidence. Written by `tools/trace.py`; `tools/check.py` fails when a requirement has no entry. Statuses: met (built, unit tests and an in-game check), partly (built in part or without all the evidence asked for), not built, blocked (with the reason), changed (by the user's choice in docs/approved-scope.md). Blocked, changed and not built are never counted as met.
 
-Totals: 24 met, 83 partly, 2 not built, 1 blocked, 4 changed, of 114.
+Totals: 24 met, 85 partly, 0 not built, 1 blocked, 4 changed, of 114.
 
 | ID | Requirement | Status | Evidence |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Totals: 24 met, 83 partly, 2 not built, 1 blocked, 4 changed, of 114.
 | DAT-02 | Active configuration | partly | Active mods, sandbox loot rules and map are read; changes mid-session are not followed. |
 | DAT-03 | Universal catalog | partly | Items, places, streets, saved places, routes, vehicles, settings, listed places and sources in one search; recipes not indexed. |
 | DAT-04 | Safe discovery | met | No server scripts are run; packs are data only (Packs.lua); unit tests. |
-| DAT-05 | Incremental invalidation | not built | The index is rebuilt each session; no partition manifest. |
+| DAT-05 | Incremental invalidation | partly | A manifest of game version, KnoxAtlas version and active mods is compared on each load; changes are logged and said. The index itself is rebuilt each session in the background, not by partition. |
 | DAT-06 | Evidence separation | partly | Seen, likely (loot tables) and listed (packs) are separate kinds; no general evidence model. |
 | DAT-07 | Identity and coordinates | partly | Containers by square and index, vehicles by key id, buildings by game id; pack places by provider key. |
 | DAT-08 | Compact relations | partly | Items and memory kept as text and columns; not measured against a budget. |
@@ -114,7 +114,7 @@ Totals: 24 met, 83 partly, 2 not built, 1 blocked, 4 changed, of 114.
 | SYS-10 | Failure isolation | partly | Hooks rest after repeated faults and the map keeps working; a broken pack does not stop the rest. |
 | REL-01 | Full traceability | partly | This report covers every requirement; most lack in-game behaviour tests. |
 | REL-02 | Real SP and MP testing | partly | Single player lab runs, and a private dedicated server with a non-admin client: Atlas runs, packs are read, sources are listed and undiscovered listed places stay hidden. Atlas was in the server's mod list (the user's choice). |
-| REL-03 | Blind ground truth | not built | No oracle-separated suites. |
+| REL-03 | Blind ground truth | partly | tools/check.py (CI) fails if shipped Lua refers to the lab REPL, the explorer or the test packs; the lab and tests are outside the shipped folder. No oracle-separated live suites. |
 | REL-04 | Exploratory autonomy | partly | lab/explore.lua runs seeded random journeys (routes, rules, roads, areas, previews, undo, packs, reminders, searches) in the live game, checks invariants after each action and prints a replayable sequence; it found three bugs fixed in 2.2.0 (the way back moved first, a saved order that broke its rule on a new trip, a loop of order rules). No autonomous agent beyond it. |
 | REL-05 | Honest reporting | met | This report marks blocked, changed and not built apart from met. |
 | REL-06 | Original features and provenance | partly | Atlas owns its code; no provenance audit. |

@@ -67,6 +67,29 @@ function Revisit.estimate(key)
     return (1 + s) / (2 + s + f), s + f
 end
 
+-- Building and window pairs already counted, in the order counted: past the most kept the
+-- first counted go first (in practice the oldest windows), except pairs of the window
+-- being counted now. One step each, not a scan.
+function Revisit.remember(pair, window)
+    Revisit.seen[pair] = true
+    Revisit.order = Revisit.order or {}
+    Revisit.head = Revisit.head or 1
+    -- An explicit end: the list has a gap at its start once pairs are let go, where # is
+    -- not to be trusted.
+    Revisit.tail = (Revisit.tail or 0) + 1
+    Revisit.order[Revisit.tail] = pair
+    Revisit.seenCount = (Revisit.seenCount or 0) + 1
+    while Revisit.seenCount > Revisit.MOST_SEEN do
+        local old = Revisit.order[Revisit.head]
+        if not old then break end
+        local w = tonumber(string.match(old, "@(%-?%d+)$"))
+        if w and w >= window then break end
+        Revisit.order[Revisit.head] = nil
+        Revisit.head = Revisit.head + 1
+        if Revisit.seen[old] then Revisit.seen[old] = nil Revisit.seenCount = Revisit.seenCount - 1 end
+    end
+end
+
 -- When the loot rules cannot be read, each counted revisit also weighs what the respawn
 -- interval could be (Hypotheses). `hours` is the time since the visit before.
 function Revisit.weigh(hours, found)
@@ -82,20 +105,7 @@ function Revisit.observe(key, building, at, found)
     -- or time bucket the containers fall in.
     local pair = tostring(building or "?") .. "@" .. window
     if Revisit.seen[pair] then return "correlated" end
-    Revisit.seen[pair] = true
-    Revisit.seenCount = (Revisit.seenCount or 0) + 1
-    -- Past the most remembered, the oldest windows go first, not all at once.
-    if Revisit.seenCount > Revisit.MOST_SEEN then
-        local oldest = nil
-        -- The window being counted now is never the one let go.
-        for p in pairs(Revisit.seen) do
-            local w = tonumber(string.match(p, "@(%-?%d+)$"))
-            if w and w < window and (not oldest or w < oldest) then oldest = w end
-        end
-        for p in pairs(Revisit.seen) do
-            if tonumber(string.match(p, "@(%-?%d+)$")) == oldest then Revisit.seen[p] = nil Revisit.seenCount = Revisit.seenCount - 1 end
-        end
-    end
+    Revisit.remember(pair, window)
     -- Scored before it is learned from: the forecast came from earlier outcomes only.
     local p = Revisit.estimate(key)
     local y = found and 1 or 0
@@ -157,12 +167,15 @@ function Revisit.rows()
     end
     for key, g in pairs(Revisit.groups) do rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f } end
     -- Building and window pairs already counted, so a reload does not count them again.
-    for pair in pairs(Revisit.seen) do rows[#rows + 1] = { t = "seen", id = pair } end
+    for i = Revisit.head or 1, Revisit.tail or 0 do
+        local pair = Revisit.order[i]
+        if pair and Revisit.seen[pair] then rows[#rows + 1] = { t = "seen", id = pair } end
+    end
     rows[#rows + 1] = { t = "hypo", w = Revisit.hypo.w, n = Revisit.hypo.n }
     return rows
 end
 
-local function num(v) return type(v) == "number" and v == v and v >= 0 and v < 1e12 end
+local function num(v) return require("KnoxAtlas/Util").num(v, 0) end
 -- For Store.load: a row that makes no sense is set aside, not dropped.
 function Revisit.accept(row)
     if row.t == "scope" and type(row.id) == "string" and num(row.n) and num(row.brier) and num(row.base) and type(row.buildings) == "table" and type(row.windows) == "table" then return row end
@@ -193,8 +206,10 @@ function Revisit.load(rows)
             groups = groups + 1
         elseif row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
             Revisit.hypo = { w = row.w, n = row.n }
-        elseif row.t == "seen" and type(row.id) == "string" and (Revisit.seenCount or 0) < Revisit.MOST_SEEN then
+        elseif row.t == "seen" and type(row.id) == "string" and not Revisit.seen[row.id] and (Revisit.seenCount or 0) < Revisit.MOST_SEEN then
             Revisit.seen[row.id] = true
+            Revisit.tail = (Revisit.tail or 0) + 1
+            Revisit.order[Revisit.tail] = row.id
             Revisit.seenCount = (Revisit.seenCount or 0) + 1
         end
     end
@@ -203,7 +218,7 @@ end
 
 function Revisit.reset()
     Revisit.groups, Revisit.scores, Revisit.hypo = {}, {}, Hypotheses.new()
-    Revisit.seen, Revisit.seenCount, Revisit.dirty = {}, 0, false
+    Revisit.seen, Revisit.seenCount, Revisit.dirty, Revisit.order, Revisit.head, Revisit.tail = {}, 0, false, {}, 1, 0
     Revisit.version = Revisit.version + 1
 end
 

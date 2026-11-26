@@ -4,12 +4,23 @@ local Log = require "KnoxAtlas/Log"
 local Util = require "KnoxAtlas/Util"
 local Places = { list = {}, routes = {}, collections = {}, searches = {}, nextId = 1, dirty = false, hiddenFolders = {} }
 
+-- Nothing is written while the files are still being read: a half-loaded list written
+-- back would lose what had not been read yet.
+local function write(name, rows)
+    if Places.loading then
+        Log.warn("places", { what = "not saved", file = name, why = "still loading" })
+        return false
+    end
+    return Store.save(name, rows)
+end
+
+
 -- How long a name, note or tag may be, and how many tags a place has.
 local LONGEST, TAGS = 200, 12
 local NOTE = LONGEST * 5
 
 -- A number that is a real place on the map.
-local function coordinate(v) return type(v) == "number" and v == v and v >= 0 and v <= 100000 end
+local function coordinate(v) return Util.num(v, 0, 100000) end
 
 Places.icons = { "map_star", "map_house", "map_lock", "map_apple", "map_medcross", "map_gun", "map_hammer", "map_fuel", "map_wrench", "map_book", "map_skull", "map_question", "map_x" }
 Places.colors = { { id = "white", 1, 1, 1 }, { id = "yellow", 1, 0.82, 0.25 }, { id = "green", 0.45, 0.85, 0.45 }, { id = "blue", 0.45, 0.7, 1 }, { id = "red", 1, 0.42, 0.38 } }
@@ -70,7 +81,7 @@ function Places.setFolderShown(folder, shown)
     if folder ~= "" then Places.hiddenFolders[folder] = not shown or nil end
     local rows = {}
     for name in pairs(Places.hiddenFolders) do rows[#rows + 1] = { folder = name } end
-    Store.save("folders", rows)
+    write("folders", rows)
 end
 
 function Places.aRoute(row)
@@ -84,27 +95,16 @@ function Places.aRoute(row)
         if stop.z ~= nil and (type(stop.z) ~= "number" or stop.z ~= math.floor(stop.z) or stop.z < -32 or stop.z > 31) then return nil end
         if stop.approach ~= nil and (type(stop.approach) ~= "table" or not coordinate(stop.approach.x) or not coordinate(stop.approach.y)) then return nil end
     end
-    -- Ids are unique, and every rule points at a stop that is there.
-    local ids = {}
-    for _, stop in ipairs(row.stops) do
-        if ids[stop.id] then return nil end
-        ids[stop.id] = true
-    end
-    local byId = {}
-    for _, stop in ipairs(row.stops) do byId[stop.id] = stop end
-    for _, stop in ipairs(row.stops) do
-        if stop.after ~= nil and not ids[stop.after] then return nil end
-        -- Nothing after the way back, and no loop of rules: no order could keep them.
-        if stop.after ~= nil and byId[stop.after].back then return nil end
-        local at, seen = stop.after, {}
-        while at and not seen[at] do
-            if at == stop.id then return nil end
-            seen[at] = true
-            at = byId[at] and byId[at].after
+    -- Unique ids, and rules that point at a stop that is there and could be kept.
+    if not require("KnoxAtlas/Order").valid(row.stops) then return nil end
+    for _, stop in ipairs(row.stops) do if stop.back then stop.locked = true end end
+    for _, v in ipairs(row.vias or {}) do
+        if type(v) == "table" and v.stop ~= nil then
+            local found = false
+            for _, stop in ipairs(row.stops) do if stop.id == v.stop then found = true end end
+            if not found then return nil end
         end
-        if stop.back then stop.locked = true end
     end
-    for _, v in ipairs(row.vias or {}) do if type(v) == "table" and v.stop ~= nil and not ids[v.stop] then return nil end end
     local HEADINGS = { N = true, NE = true, E = true, SE = true, S = true, SW = true, W = true, NW = true }
     if row.prefer ~= nil and type(row.prefer) ~= "table" then return nil end
     for _, v in ipairs(row.vias or {}) do
@@ -135,46 +135,78 @@ function Places.aRoute(row)
     return row
 end
 
-function Places.load()
-    Places.list, Places.routes, Places.nextId = {}, {}, 1
-    for _, row in ipairs(Store.load("places", aPlace) or {}) do
-        Places.list[#Places.list + 1] = row
-        if row.id and row.id >= Places.nextId then Places.nextId = row.id + 1 end
-    end
-    -- An id is never given twice, even after the place that had it is gone: a collection
-    -- may still point at it.
-    local kept = (Store.load("ids") or {})[1]
-    if kept and type(kept.next) == "number" and kept.next > Places.nextId then Places.nextId = kept.next end
-    Places.routes = Store.load("routes", function(row) return type(row.name) == "string" and Places.aRoute(row) or nil end) or {}
-    Places.collections = Store.load("collections", function(row)
-        if type(row.name) ~= "string" or type(row.members) ~= "table" then return nil end
-        for _, m in ipairs(row.members) do if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" then return nil end end
-        return row
-    end) or {}
-    Places.progress = {}
-    for _, row in ipairs(Store.load("trips", function(row) return type(row.name) == "string" and type(row.done) == "table" and type(row.skipped) == "table" and row or nil end) or {}) do
-        local passed = nil
-        if type(row.passed) == "table" then
-            passed = {}
-            for _, p in ipairs(row.passed) do
-                if type(p) == "table" and type(p.stop) == "number" and type(p.x) == "number" and type(p.y) == "number" then passed[#passed + 1] = p end
+-- The files saved places are kept in, each with what makes a row usable and what to do
+-- with the rows once read.
+local function files()
+    return {
+        { "places", aPlace, function(rows)
+            Places.list, Places.nextId = {}, 1
+            for _, row in ipairs(rows) do
+                Places.list[#Places.list + 1] = row
+                if row.id and row.id >= Places.nextId then Places.nextId = row.id + 1 end
             end
+        end },
+        -- An id is never given twice, even after the place that had it is gone: a
+        -- collection may still point at it.
+        { "ids", nil, function(rows)
+            local kept = rows[1]
+            if kept and type(kept.next) == "number" and kept.next > Places.nextId then Places.nextId = kept.next end
+        end },
+        { "routes", function(row) return type(row.name) == "string" and Places.aRoute(row) or nil end, function(rows) Places.routes = rows end },
+        { "collections", function(row)
+            if type(row.name) ~= "string" or type(row.members) ~= "table" then return nil end
+            for _, m in ipairs(row.members) do if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" then return nil end end
+            return row
+        end, function(rows) Places.collections = rows end },
+        { "trips", function(row) return type(row.name) == "string" and type(row.done) == "table" and type(row.skipped) == "table" and row or nil end, function(rows)
+            Places.progress = {}
+            for _, row in ipairs(rows) do
+                local passed = nil
+                if type(row.passed) == "table" then
+                    passed = {}
+                    for _, p in ipairs(row.passed) do
+                        if type(p) == "table" and type(p.stop) == "number" and type(p.x) == "number" and type(p.y) == "number" then passed[#passed + 1] = p end
+                    end
+                end
+                Places.progress[row.name] = { done = row.done, skipped = row.skipped, passed = passed }
+            end
+        end },
+        { "searches", function(row) return type(row.name) == "string" and type(row.query) == "string" and row or nil end, function(rows) Places.searches = rows end },
+        { "folders", function(row) return type(row.folder) == "string" and row or nil end, function(rows)
+            Places.hiddenFolders = {}
+            for _, row in ipairs(rows) do Places.hiddenFolders[row.folder] = true end
+        end },
+    }
+end
+
+-- Everything saved, as a job: one file after another, a line a step.
+function Places.loadJob()
+    local list, f, step, out = files(), 1, nil, nil
+    Places.list, Places.routes, Places.collections, Places.searches, Places.progress, Places.hiddenFolders, Places.nextId = {}, {}, {}, {}, {}, {}, 1
+    Places.loading = true
+    return function()
+        local file = list[f]
+        if not file then
+            Places.loading = false
+            return true
         end
-        Places.progress[row.name] = { done = row.done, skipped = row.skipped, passed = passed }
+        if not step then step, out = Store.loadJob(file[1], file[2]) end
+        if step() then
+            file[3](out.rows or {})
+            f, step = f + 1, nil
+        end
+        return false
     end
-    Places.searches = Store.load("searches", function(row) return type(row.name) == "string" and type(row.query) == "string" and row or nil end) or {}
-    Places.hiddenFolders = {}
-    for _, row in ipairs(Store.load("folders", function(row) return type(row.folder) == "string" and row or nil end) or {}) do Places.hiddenFolders[row.folder] = true end
+end
+
+function Places.load()
+    local step = Places.loadJob()
+    while not step() do end
 end
 
 -- Export and import ------------------------------------------------------------------
 
-local function copy(v)
-    if type(v) ~= "table" then return v end
-    local out = {}
-    for k, inner in pairs(v) do out[k] = copy(inner) end
-    return out
-end
+local copy = Util.copy
 
 -- Everything the player made, as rows to write: { t = "place" | "route" | "collection" |
 -- "folder", ... }. `full` false leaves out notes, tags, folders, places hidden from the
@@ -299,11 +331,11 @@ function Places.importApply(plan)
     for _, p in ipairs(list) do p.from = nil end
     Util.sortBy(routes, function(r) return string.lower(r.name) end)
     Util.sortBy(collections, function(r) return string.lower(r.name) end)
-    local ok = Store.save("ids", { { next = nextId } }) and Store.save("places", list) and Store.save("routes", routes) and Store.save("collections", collections)
+    local ok = write("ids", { { next = nextId } }) and write("places", list) and write("routes", routes) and write("collections", collections)
     if not ok then
         -- Some files may be written: put back what was there.
         Places.save()
-        Store.save("collections", Places.collections)
+        write("collections", Places.collections)
         Log.error("store", { what = "import not saved" })
         return false
     end
@@ -327,7 +359,7 @@ local function keep(list, file, row, what)
         copy[#copy + 1] = row
         Util.sortBy(copy, function(r) return string.lower(r.name) end)
     end
-    if not Store.save(file, copy) then return nil end
+    if not write(file, copy) then return nil end
     for i = #list, 1, -1 do list[i] = nil end
     for i, r in ipairs(copy) do list[i] = r end
     Log.step(what .. (replaced and " replaced" or " saved"), { name = row.name })
@@ -339,7 +371,7 @@ local function drop(list, file, name, what)
         if r.name == name then
             local copy = {}
             for k, other in ipairs(list) do if k ~= i then copy[#copy + 1] = other end end
-            if not Store.save(file, copy) then return false end
+            if not write(file, copy) then return false end
             table.remove(list, i)
             Log.step(what .. " deleted", { name = name })
             return true
@@ -374,9 +406,9 @@ function Places.save()
     local pruned = false
     for folder in pairs(Places.hiddenFolders) do if not used[folder] then Places.hiddenFolders[folder] = nil pruned = true end end
     if pruned then Places.setFolderShown("", true) end
-    Store.save("ids", { { next = Places.nextId } })
-    local ok = Store.save("places", Places.list)
-    return Store.save("routes", Places.routes) and ok
+    write("ids", { { next = Places.nextId } })
+    local ok = write("places", Places.list)
+    return write("routes", Places.routes) and ok
 end
 
 function Places.add(name, x, y, z, icon)
@@ -434,7 +466,7 @@ Places.template = template
 
 -- Each saving of a route under a name is that route; one deleted and saved again under
 -- the same name is another (`rid`), so a trip on the old one is not taken up by it.
-local function newRid() return tostring(getTimestampMs and getTimestampMs() or 0) .. "-" .. tostring(ZombRand and ZombRand(1000000) or math.random(1000000)) end
+local newRid = Util.uid
 
 function Places.saveRoute(name, plan)
     plan = template(plan)
@@ -470,7 +502,7 @@ function Places.renameRoute(name, newName)
     end
     if Places.progress[name] then
         Places.progress[newName], Places.progress[name] = Places.progress[name], nil
-        Store.save("trips", Places.progressRows())
+        write("trips", Places.progressRows())
     end
     Util.sortBy(Places.routes, function(x) return string.lower(x.name) end)
     Log.step("route renamed", { from = name, to = newName })
@@ -520,7 +552,7 @@ function Places.keepProgress(plan)
     for _, v in ipairs(plan.vias or {}) do if v.passed then passed[#passed + 1] = { stop = v.stop, x = v.key.x, y = v.key.y } end end
     if #done + #skipped + #passed == 0 then Places.progress[plan.name] = nil
     else Places.progress[plan.name] = { done = done, skipped = skipped, passed = passed } end
-    Store.save("trips", Places.progressRows())
+    write("trips", Places.progressRows())
 end
 
 function Places.progressRows()
@@ -539,7 +571,7 @@ function Places.removeRoute(name)
             -- A trip on a route that is gone is not taken up by a new route of that name.
             if Places.progress[name] then
                 Places.progress[name] = nil
-                Store.save("trips", Places.progressRows())
+                write("trips", Places.progressRows())
             end
             Places.save()
             Log.step("route deleted", { name = name })

@@ -142,6 +142,8 @@ function Travel.dismiss(key)
     return true
 end
 
+function Travel.reset() Travel.load({}) end
+
 function Travel.rows()
     local rows = {}
     for key, o in pairs(Travel.offs) do rows[#rows + 1] = { t = "off", key = key, n = o.n, x = o.x, y = o.y, dismissed = o.dismissed } end
@@ -150,7 +152,7 @@ function Travel.rows()
     return rows
 end
 
-local function finite(v) return type(v) == "number" and v == v and v > -1e12 and v < 1e12 end
+local function finite(v) return require("KnoxAtlas/Util").num(v) end
 local function ok(row) return type(row.n) == "number" and row.n == math.floor(row.n) and row.n >= 0 and row.n <= Travel.CAP and finite(row.mean) and finite(row.m2) and row.m2 >= 0 end
 -- For Store.load: a row that makes no sense is set aside, not dropped.
 function Travel.accept(row)

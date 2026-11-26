@@ -105,7 +105,7 @@ local function placeChildren(ctx)
         { id = "floor", label = t("placeFloor"), children = function()
             local rows = {}
             for z = -2, 6 do
-                local label = z < 0 and t("floorBelowN", tostring(-z)) or (z == 0 and t("floor0") or t("floorUp", tostring(z)))
+                local label = Theme.floor(z, true)
                 rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return (place.z or 0) == z end, run = function() Places.change(place, "z", z) Select.target(Targets.saved(place)) end }
             end
             return rows
@@ -253,7 +253,7 @@ local function stopChildren(ctx)
         { id = "floor", label = t("stopFloor"), children = function()
             local rows = {}
             for z = -2, 6 do
-                local label = z < 0 and t("floorBelowN", tostring(-z)) or (z == 0 and t("floor0") or t("floorUp", tostring(z)))
+                local label = Theme.floor(z, true)
                 rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return (stop.z or 0) == z end, run = function() return Route.setRule(stop, "z", z) end }
             end
             return rows
@@ -357,12 +357,16 @@ local function savedRoutes()
     end
     return rows
 end
+-- What loading a route did to its order, said once: moved stops, a rule left broken.
+function Actions.tellRepair()
+    if (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
+    if Route.lastRepairKept == false then Game.tell("orderNotKept") end
+end
+
 -- A saved route: trips on it, and keeping it.
 function Actions.savedRouteMenu(saved)
     local function show()
-        -- Both, when some stops were moved before a lock stopped the rest.
-        if (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
-        if Route.lastRepairKept == false then Game.tell("orderNotKept") end
+        Actions.tellRepair()
         if Actions.showTrip then Actions.showTrip() end
     end
     local progress = Places.progress[saved.name]

@@ -89,6 +89,7 @@
   "UI_KnoxAtlas_routeTagsAsk": "Tags, separated by commas",
   "UI_KnoxAtlas_nameTaken": "That name is already used",
   "UI_KnoxAtlas_redo": "Redo",
+  "UI_KnoxAtlas_indexChanged": "The game or its mods changed since last time: saved searches may find other things",
   "UI_KnoxAtlas_orderNotKept": "A stop comes before one it has to come after and a locked stop is in the way: unlock it or drop the rule from the stop's menu",
   "UI_KnoxAtlas_orderBroken": "%1 is before %2, which it has to come after",
   "UI_KnoxAtlas_orderBrokenHelp": "A locked stop is in the way. Unlock it or change the rule from the stop's menu.",

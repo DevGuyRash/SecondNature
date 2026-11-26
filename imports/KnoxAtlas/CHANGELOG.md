@@ -20,6 +20,7 @@
 - Vehicles: fuel per tile is learned per vehicle, trailer and heavy load, only from driving (refills and fuel gone while parked are left out), with a low and high end for the range. Places where you keep leaving the planned way are offered as roads to avoid; nothing changes by itself.
 - Order rules are kept everywhere: the way back stays last, a saved route whose order only held because a stop was reached is put right when started (and says so), and two stops can no longer each come after the other. Found by seeded random journeys in the game (lab/explore.lua).
 - Fixed: the full atlas did not apply to a map opened after turning it on, and its pins did not go when it was turned off; a hand-edited Mod Options file could stop background work; resetting a world's setting changed every world.
+- Speed: saved places and the journal, revisits and travel statistics load in steps; search looks at saved places and the rest a few dozen at a time; the loot index is built in smaller steps; remembered revisit pairs past the limit are let go oldest first, a pair at a time.
 - docs/traceability.md gives every PRD requirement a status and its evidence; docs/capabilities.json records the feasibility gates.
 
 ## 2.1.0

@@ -381,6 +381,7 @@ function Search.job(text, x, y, limit, env)
             return false
         end
     end
+    local sources, si, sj = nil, 1, 1
     phases[#phases + 1] = function()
         local function near(kind, bonus, text, row, extra, more)
             if row.x and env.along and fields.along then
@@ -391,42 +392,49 @@ function Search.job(text, x, y, limit, env)
             if row.x then row.d = Util.dist(x, y, row.x, row.y) end
             take(kind, ok, (score or 5) + bonus + (row.d or 0) / 100000, why, function() return row end)
         end
-        if looks("vehicle") then
-            for _, v in pairs(Memory.vehicles) do
-                if v.own then near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y }) end
+        -- The rest, a few at a time: each source is a list and what to do with one of it.
+        if not sources then
+            sources = {}
+            -- Each list as it is now: one changed during the search does not skip or repeat.
+            local function add(kind, list, fn)
+                if not looks(kind) then return end
+                local copy = {}
+                for i, v in ipairs(list) do copy[i] = v end
+                sources[#sources + 1] = { list = copy, fn = fn }
             end
-        end
-        if looks("saved") then
-            for _, place in ipairs(Places.list) do
+            local vehicles = {}
+            if looks("vehicle") then for _, v in pairs(Memory.vehicles) do if v.own then vehicles[#vehicles + 1] = v end end end
+            add("vehicle", vehicles, function(v) near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y }) end)
+            add("saved", Places.list, function(place)
                 local tags = {}
                 for i, tag in ipairs(place.tags or {}) do tags[i] = tag end
                 near("saved", -0.8, place.name, { title = place.name, place = place, x = place.x, y = place.y },
                     { tag = place.tags and tags or nil, folder = place.folder and string.lower(place.folder) or nil },
                     place.note and { { string.lower(place.note), "note" } } or nil)
-            end
-        end
-        if looks("route") then
-            for _, route in ipairs(Places.routes) do near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops, tag = route.tags }) end
-        end
-        if looks("search") then
-            for _, saved in ipairs(Places.searches) do near("search", -0.5, saved.name, { title = saved.name, search = saved }) end
-        end
-        if looks("setting") then
-            for _, s in ipairs(env.settings or {}) do near("setting", 0.5, s.name, { title = s.name, setting = s.id }, nil, { { string.lower(s.tip), "explanation" } }) end
-        end
-        if looks("source") then
+            end)
+            add("route", Places.routes, function(route) near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops, tag = route.tags }) end)
+            add("search", Places.searches, function(saved) near("search", -0.5, saved.name, { title = saved.name, search = saved }) end)
+            add("setting", env.settings or {}, function(st) near("setting", 0.5, st.name, { title = st.name, setting = st.id }, nil, { { string.lower(st.tip), "explanation" } }) end)
             local Packs = require "KnoxAtlas/Packs"
-            for _, id in ipairs(Packs.list) do
-                local pr = Packs.providers[id]
-                local m = pr.manifest
+            add("source", Packs.list, function(id)
+                local m = Packs.providers[id] and Packs.providers[id].manifest
                 near("source", 0.3, m and m.name or id, { title = m and m.name or id, source = id }, { source = { id } },
                     m and { { string.lower(m.attribution), "explanation" }, { string.lower(id), "explanation" } } or nil)
+            end)
+            add("collection", Places.collections, function(c) near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }) end)
+            si, sj = 1, 1
+        end
+        for _ = 1, batch * 2 do
+            local src = sources[si]
+            if not src then return true end
+            local item = src.list[sj]
+            if item == nil then si, sj = si + 1, 1
+            else
+                sj = sj + 1
+                src.fn(item)
             end
         end
-        if looks("collection") then
-            for _, c in ipairs(Places.collections) do near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }) end
-        end
-        return true
+        return false
     end
     if looks("item") and env.typos ~= false then
         -- Typo matching only when nothing at all matched as typed.

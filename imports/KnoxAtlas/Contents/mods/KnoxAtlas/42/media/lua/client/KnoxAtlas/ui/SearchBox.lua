@@ -160,9 +160,7 @@ function SearchBox:pick(result, how)
         return
     elseif result.kind == "route" and Game.loaded then
         Route.load(result.route)
-        -- Both, when some stops were moved before a lock stopped the rest.
-        if (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
-        if Route.lastRepairKept == false then Game.tell("orderNotKept") end
+        Actions.tellRepair()
         Actions.showTrip()
     end
     self:close()
@@ -275,7 +273,7 @@ function SearchBox:pickAll(text, total)
         for _ = 1, 50 do
             local r = job.results[i]
             if not r then return true end
-            if r.kind ~= "search" and r.kind ~= "collection" then entries[#entries + 1] = Picked.entry(r) end
+            entries[#entries + 1] = Picked.entry(r) -- nil, and so nothing, for what cannot be picked
             i = i + 1
         end
         return false

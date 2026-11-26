@@ -290,8 +290,8 @@ local function targetView(sel)
         local facts = {}
         if place.folder then facts[#facts + 1] = t("inFolder", place.folder) end
         if place.tags then facts[#facts + 1] = table.concat(place.tags, ", ") end
-        local z = place.z or 0
-        if z < 0 then facts[#facts + 1] = t("floorBelowN", tostring(-z)) elseif z > 0 then facts[#facts + 1] = t("floorUp", tostring(z)) end
+        local floor = Theme.floor(place.z)
+        if floor then facts[#facts + 1] = floor end
         if not Places.shown(place) then facts[#facts + 1] = t("notOnMap") end
         if #facts > 0 then rows[#rows + 1] = { title = table.concat(facts, "  -  "), color = Theme.dim } end
     elseif target.kind == "vehicle" then
@@ -448,7 +448,8 @@ local function tripView()
         if stop.after then
             for _, other in ipairs(Route.plan.stops) do if other.id == stop.after then rules[#rules + 1] = t("ruleAfter", other.name) end end
         end
-        if (stop.z or 0) ~= 0 then rules[#rules + 1] = stop.z < 0 and t("floorBelowN", tostring(-stop.z)) or t("floorUp", tostring(stop.z)) end
+        local floor = Theme.floor(stop.z)
+        if floor then rules[#rules + 1] = floor end
         if stop.approach then rules[#rules + 1] = t("ruleApproach", Game.distance(Util.dist(stop.x, stop.y, stop.approach.x, stop.approach.y))) end
         if #rules > 0 then sub = table.concat(rules, ", ") .. ((sub and sub ~= "") and ("  -  " .. sub) or "") end
         rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,

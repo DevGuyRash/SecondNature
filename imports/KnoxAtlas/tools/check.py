@@ -134,6 +134,13 @@ def main():
     if args.game:
         check_game(args.game.expanduser())
     check_tests(args.game.expanduser() if args.game else None)
+    # Test-only data stays out of what ships: no shipped Lua may reach the lab's REPL,
+    # its explorer or its test packs (REL-03).
+    for path in (MOD / "42/media/lua").rglob("*.lua"):
+        text = path.read_text(errors="replace")
+        for marker in ("AtlasLab", "explore.lua", "KAPack", "EXPLORE_SEED", "lab/"):
+            if marker in text:
+                problem(f"{path.relative_to(ROOT)}: refers to test-only {marker}")
     # Every PRD requirement has a status and the report is current.
     trace = subprocess.run([sys.executable, str(ROOT / "tools/trace.py"), "--check"], capture_output=True, text=True)
     if trace.returncode != 0:

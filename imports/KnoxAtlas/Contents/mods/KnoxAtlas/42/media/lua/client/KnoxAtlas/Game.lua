@@ -218,34 +218,43 @@ end
 
 -- What was kept for this world, as a job. Nothing is recorded or saved until it is all
 -- back: half a history must not be written over a whole one.
+-- Data kept with the world by modules of their own, each read and written the same way:
+-- the file name and the module, which has accept(row), load(rows), rows(), dirty and
+-- reset(). `after` runs once its rows are in. Add a module here and it is loaded in
+-- steps, saved when dirty and cleared when the player starts over.
+Game.KEPT = {
+    { name = "journal", module = require "KnoxAtlas/Journal",
+        after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("journal")) end },
+    { name = "revisit", module = require "KnoxAtlas/Revisit" },
+    { name = "travel", module = require "KnoxAtlas/Travel" },
+}
+
 local function loader()
     local stage, step = 1, nil
     -- The journal, revisits and travel statistics, each read a line a step, one after the
     -- other: read all at once they held up a frame on load.
-    local Journal, Revisit, Travel = require "KnoxAtlas/Journal", require "KnoxAtlas/Revisit", require "KnoxAtlas/Travel"
-    local files = {
-        { "journal", Journal.accept, function(rows) Journal.load(rows) Journal.prune(getGameTime():getWorldAgeHours(), Options.get("journal")) end },
-        { "revisit", Revisit.accept, function(rows) Revisit.load(rows) end },
-        { "travel", Travel.accept, function(rows) Travel.load(rows) end },
-    }
+    local files = Game.KEPT
     local f, fileStep, fileOut = 1, nil, nil
     return function()
         if stage == 1 then
             Store.open(getGameTime():getWorldAgeHours())
             Options.loadWorld()
+            Game.checkManifest()
             stage = 1.5
         elseif stage == 1.5 then
-            Places.load()
-            stage = 1.7
+            -- Saved places, a line a step.
+            step = step or Places.loadJob()
+            if step() then stage, step = 1.7, nil end
         elseif stage == 1.7 then
             local file = files[f]
             if not file then
                 stage, step = 2, Memory.loadJob()
                 return false
             end
-            if not fileStep then fileStep, fileOut = Store.loadJob(file[1], file[2]) end
+            if not fileStep then fileStep, fileOut = Store.loadJob(file.name, file.module.accept) end
             if fileStep() then
-                file[3](fileOut.rows or {})
+                file.module.load(fileOut.rows or {})
+                if file.after then file.after(file.module) end
                 f, fileStep = f + 1, nil
             end
         elseif stage == 2 then
@@ -338,12 +347,9 @@ function Game.save(why)
     stopSaving()
     local cells = Memory.save()
     savePrefs()
-    local Journal = require "KnoxAtlas/Journal"
-    if Journal.dirty and Store.save("journal", Journal.rows()) then Journal.dirty = false end
-    local Revisit = require "KnoxAtlas/Revisit"
-    if Revisit.dirty and Store.save("revisit", Revisit.rows()) then Revisit.dirty = false end
-    local Travel = require "KnoxAtlas/Travel"
-    if Travel.dirty and Store.save("travel", Travel.rows()) then Travel.dirty = false end
+    for _, k in ipairs(Game.KEPT) do
+        if k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
+    end
     Store.stamp(getGameTime():getWorldAgeHours())
     Log.debug("save", { why = why, cells = cells, ms = getTimestampMs() - began })
 end
@@ -437,6 +443,30 @@ function Game.packsJob(again)
     end
 end
 
+-- What the index was built from: the game's version, KnoxAtlas's, and the active mods in
+-- order. Compared with the last session's on load; what changed is logged and the player
+-- told once, since saved searches and remembered "could be here" may mean other things.
+function Game.manifest()
+    return { game = tostring(getCore():getVersion()), atlas = KnoxAtlas.version, mods = table.concat(KnoxAtlas.activeMods(), ";") }
+end
+
+function Game.checkManifest()
+    local now = Game.manifest()
+    local before = (Store.load("manifest", function(row)
+        return type(row.game) == "string" and type(row.atlas) == "string" and type(row.mods) == "string" and row or nil
+    end) or {})[1]
+    local changed = {}
+    if before then
+        for _, k in ipairs({ "game", "atlas", "mods" }) do if before[k] ~= now[k] then changed[#changed + 1] = k end end
+    end
+    if #changed > 0 then
+        Log.info("manifest", { what = "changed since last session", changed = changed, before = before, now = now })
+        if before.game ~= now.game or before.mods ~= now.mods then Game.tell("indexChanged") end
+    end
+    if not before or #changed > 0 then Store.save("manifest", { now }) end
+    return changed
+end
+
 function Game.saveSources()
     local Packs = require "KnoxAtlas/Packs"
     return Store.save("sources", Packs.settingsRows())
@@ -459,9 +489,7 @@ function Game.startOver()
     -- Nothing begun in the old history may end in the new one.
     for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave" }) do Work.cancel(key) end
     if Game.onStartOver then Game.onStartOver() end
-    require("KnoxAtlas/Journal").reset()
-    require("KnoxAtlas/Revisit").reset()
-    require("KnoxAtlas/Travel").load({})
+    for _, k in ipairs(Game.KEPT) do k.module.reset() end
     Watch.reset()
     Route.clear()
     Route.undo = {}

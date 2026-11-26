@@ -52,7 +52,7 @@ local function strings(v, most)
     return out
 end
 
-local function whole(v, lo, hi) return type(v) == "number" and v == math.floor(v) and v >= lo and v <= hi end
+local whole = require("KnoxAtlas/Util").whole
 
 -- The manifest, checked: nil and why when it cannot be used.
 function Packs.manifest(t)

@@ -24,6 +24,32 @@ function Util.project(px, py, ax, ay, bx, by)
     return Util.dist(px, py, x, y), x, y, t
 end
 
+-- A deep copy of plain data (no cycles).
+function Util.copy(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, inner in pairs(v) do out[k] = Util.copy(inner) end
+    return out
+end
+
+-- A number that is not NaN, within lo..hi (by default anything short of 1e12 either way).
+-- What saved data is checked with: an infinite or absurd value is not a reading.
+function Util.num(v, lo, hi)
+    return type(v) == "number" and v == v and v >= (lo or -1e12) and v <= (hi or 1e12)
+end
+
+-- A whole number within lo..hi.
+function Util.whole(v, lo, hi) return Util.num(v, lo, hi) and v == math.floor(v) end
+
+-- An identifier unlikely to be given twice: the clock and a counter.
+local uids = 0
+function Util.uid()
+    uids = uids + 1
+    local now = getTimestampMs and getTimestampMs() or os.time() * 1000
+    local r = ZombRand and ZombRand(1000000) or math.random(1000000)
+    return tostring(now) .. "-" .. uids .. "-" .. r
+end
+
 -- Kahlua has no `next`.
 function Util.isEmpty(t)
     for _ in pairs(t) do return false end

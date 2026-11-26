@@ -4,6 +4,7 @@
 local Util = require "KnoxAtlas/Util"
 local Roads = require "KnoxAtlas/Roads"
 local Log = require "KnoxAtlas/Log"
+local Order = require "KnoxAtlas/Order"
 local Route = { plan = nil, legs = {}, undo = {}, redo = {}, pace = { drive = 11, walk = 1.6 }, version = 0 }
 
 -- Supplied by the game glue: where the player is, whether they drive, and how
@@ -14,12 +15,7 @@ Route.env = { position = function() return 0, 0 end, driving = function() return
 
 Route.DIRECT = 140 -- on foot, closer than this is a straight line
 
-local function copy(v)
-    if type(v) ~= "table" then return v end
-    local out = {}
-    for k, inner in pairs(v) do out[k] = copy(inner) end
-    return out
-end
+local copy = Util.copy
 
 function Route.exists() return Route.plan ~= nil and #Route.plan.stops > 0 end
 
@@ -278,59 +274,11 @@ function Route.calculate(reason, scope)
     end
 end
 
--- What keeps an order from being right: a stop before one it has to come after.
--- nil when the order is fine, else the stop and the one it needs first.
-function Route.orderProblem(stops)
-    local at = {}
-    for i, s in ipairs(stops) do at[s.id] = i end
-    for i, s in ipairs(stops) do
-        if s.after and not s.done then
-            local j = at[s.after]
-            if j and j > i and not stops[j].done then return s, stops[j] end
-        end
-    end
-    return nil
-end
+-- The order rules live in Order; these names stay for the callers.
+Route.orderProblem, Route.wouldCycle, Route.repairOrder = Order.problem, Order.wouldCycle, Order.repair
 
 -- While a change is tried out on a copy for a preview, nothing is remembered or worked out.
 local quiet = false
-
--- Whether making stop `id` come after stop `after` closes a loop of order rules.
-function Route.wouldCycle(stops, id, after)
-    local byId = {}
-    for _, s in ipairs(stops) do byId[s.id] = s end
-    local at, seen = after, {}
-    while at and not seen[at] do
-        if at == id then return true end
-        seen[at] = true
-        at = byId[at] and byId[at].after
-    end
-    return false
-end
-
--- Puts each stop that comes before one it has to come after just after it, until the
--- rules hold. Returns how many moves it took. Used when a saved route's order only held
--- because a stop had been reached on the trip it was saved from.
-function Route.repairOrder(stops)
-    local moves = 0
-    for _ = 1, #stops * #stops do
-        local bad, need = Route.orderProblem(stops)
-        if not bad then break end
-        local i, j = nil, nil
-        for k, s in ipairs(stops) do
-            if s == bad then i = k end
-            if s == need then j = k end
-        end
-        -- A locked stop is not moved, nor is anything moved across one.
-        local crosses = bad.locked
-        for k = i + 1, j do if stops[k].locked then crosses = true end end
-        if crosses then return moves, false end
-        table.remove(stops, i)
-        table.insert(stops, j, bad) -- j moved down by one when bad left, so this is just after need
-        moves = moves + 1
-    end
-    return moves, Route.orderProblem(stops) == nil
-end
 
 local function remember()
     if quiet then return end
@@ -342,16 +290,7 @@ end
 
 local function changed(reason)
     -- The way back means last, whatever else moved (reached stops go first in Shorter order).
-    local plan = Route.plan
-    if plan then
-        for i, s in ipairs(plan.stops) do
-            if s.back and i ~= #plan.stops then
-                table.remove(plan.stops, i)
-                plan.stops[#plan.stops + 1] = s
-                break
-            end
-        end
-    end
+    if Route.plan then Order.backLast(Route.plan.stops) end
     if quiet then return end
     Route.dirty = true
     if Route.plan and #Route.plan.stops == 0 then Route.plan = nil end
@@ -540,10 +479,7 @@ function Route.recalculate(stop, onward)
 end
 
 -- Each trip gets its own mark, so progress and timings are never carried to another.
-function Route.newTrip()
-    Route.trips = (Route.trips or 0) + 1
-    return tostring(getTimestampMs and getTimestampMs() or 0) .. "-" .. Route.trips
-end
+function Route.newTrip() return Util.uid() end
 
 local function ensure()
     if not Route.plan then
@@ -667,8 +603,7 @@ function Route.setRule(stop, rule, value)
         if not other or other.id == stop.id then return false, "no such stop" end
         -- Nothing comes after the way back, and two stops cannot each come after the other
         -- (directly or through others): no order could keep such rules.
-        if other.back then return false, "after" end
-        if Route.wouldCycle(Route.plan.stops, stop.id, value) then return false, "after" end
+        if not Order.allowed(Route.plan.stops, stop.id, value) then return false, "after" end
         -- A rule the order already breaks is not taken; the player moves one first.
         local trial = {}
         for k, s in ipairs(Route.plan.stops) do trial[k] = s end

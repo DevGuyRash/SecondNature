@@ -35,6 +35,15 @@ function Theme.t(id, ...)
     return getText("UI_KnoxAtlas_" .. id, ...)
 end
 
+-- A floor in words: "2 up", "1 below ground", and the ground floor named only when
+-- `ground` asks for it (nil otherwise). An unknown floor is nil.
+function Theme.floor(z, ground)
+    if z == nil then return nil end
+    if z < 0 then return Theme.t("floorBelowN", tostring(-z)) end
+    if z > 0 then return Theme.t("floorUp", tostring(z)) end
+    return ground and Theme.t("floor0") or nil
+end
+
 local icons = {}
 function Theme.icon(name)
     local icon = icons[name]

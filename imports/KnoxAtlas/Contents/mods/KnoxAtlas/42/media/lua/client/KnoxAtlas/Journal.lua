@@ -96,7 +96,8 @@ function Journal.rows()
     return rows
 end
 
-local function num(v) return type(v) == "number" and v == v end
+local Util = require "KnoxAtlas/Util"
+local function num(v) return Util.num(v) end
 local function items(v)
     if type(v) ~= "table" then return nil end
     for k, n in pairs(v) do if type(k) ~= "string" or not num(n) or n < 0 then return nil end end

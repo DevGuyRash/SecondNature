@@ -204,7 +204,8 @@ function Loot.builder(env)
         if at == 1 then list.uses = table.concat(list.uses) end
         if list.uses ~= "" then
             local id = tostring(k) .. ","
-            at = Loot.some(list, at, 100, function(item) Loot.byItem[item] = (Loot.byItem[item] or "") .. id end)
+            -- A few dozen items a step: a frame's slice measured up to 19 ms with 100.
+            at = Loot.some(list, at, 25, function(item) Loot.byItem[item] = (Loot.byItem[item] or "") .. id end)
         else at = nil end
         if not at then k, at = k + 1, 1 end
         return false

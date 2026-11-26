@@ -1994,5 +1994,54 @@ test("renaming a saved route renames the trip being followed on it, for saving a
     eq(Route.plan.name, "Jog", "undo keeps the name it has now")
 end)
 
+test("revisit pairs past the most kept: the first counted go first, never the window being counted", function()
+    Revisit.reset()
+    local saved = Revisit.MOST_SEEN
+    Revisit.MOST_SEEN = 3
+    Revisit.observe("g|sp|k|1", "a", 0, true) Revisit.observe("g|sp|k|1", "b", 24, true) Revisit.observe("g|sp|k|1", "c", 48, true)
+    Revisit.observe("g|sp|k|1", "d", 72, true)
+    eq(Revisit.seenCount, 3, "kept to the most") eq(Revisit.seen["a@0"], nil, "the first counted went") eq(Revisit.seen["d@3"], true)
+    for _, b in ipairs({ "e", "f", "g" }) do Revisit.observe("g|sp|k|1", b, 72, true) end
+    eq(Revisit.observe("g|sp|k|1", "e", 73, true), "correlated", "pairs of the window being counted are kept, past the most if need be")
+    Revisit.MOST_SEEN = saved
+    Revisit.reset()
+end)
+
+test("nothing is saved while saved places are still being read", function()
+    files = {} Store.open(1) Places.load()
+    Places.saveRoute("Jog", { stops = { { id = 1, name = "Q", x = 1, y = 1 } }, vias = {}, avoid = {} })
+    local step = Places.loadJob()
+    step() -- part way
+    eq(Places.loading, true)
+    Places.add("Mid-load", 5, 5, 0, "map_star")
+    while not step() do end
+    eq(Places.findRoute("Jog") ~= nil, true, "the route not yet read was not written over")
+    eq(Places.loading, false)
+end)
+test("revisit pairs survive many windows past the most kept and read back", function()
+    Revisit.reset()
+    local saved = Revisit.MOST_SEEN
+    Revisit.MOST_SEEN = 5
+    for w = 0, 30 do Revisit.observe("g|sp|k|1", "b", w * 24, true) end
+    eq(Revisit.seenCount, 5)
+    local seen = 0
+    for _, r in ipairs(Revisit.rows()) do if r.t == "seen" then seen = seen + 1 end end
+    eq(seen, 5, "all kept pairs are written")
+    Revisit.load(Revisit.rows())
+    eq(Revisit.observe("g|sp|k|1", "b", 30 * 24, true), "correlated", "and read back")
+    Revisit.MOST_SEEN = saved
+    Revisit.reset()
+end)
+
+test("revisit pairs at the real limit: more than three times over, all kept pairs are saved and eviction keeps going", function()
+    Revisit.reset()
+    for k = 0, 6499 do Revisit.observe("g|sp|k|1", "b" .. (k % 50), math.floor(k / 50) * 24, true) end
+    eq(Revisit.seenCount <= Revisit.MOST_SEEN + 50, true, "bounded")
+    local seen = 0
+    for _, r in ipairs(Revisit.rows()) do if r.t == "seen" then seen = seen + 1 end end
+    eq(seen, Revisit.seenCount, "every kept pair is written")
+    Revisit.reset()
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

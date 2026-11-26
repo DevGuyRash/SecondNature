@@ -90,9 +90,16 @@ end
 function Travel.interval(expected)
     local s = Travel.eta
     if not s or s.n < 5 then return nil end
-    -- At least a tenth either way: five legs that agreed say little about the next.
+    -- A prediction interval for the next leg: Student's t for the few legs there are, and
+    -- the uncertainty of the mean itself; at least a tenth either way, since legs that
+    -- agreed say little about the next. Legs of one trip are not independent: the
+    -- interval is a guide, not a promise.
     local sd = math.max(Travel.sd(s) or 0, 0.1)
-    return expected * math.exp(s.mean - 1.645 * sd), expected * math.exp(s.mean + 1.645 * sd)
+    local df = s.n - 1
+    local T = { [4] = 2.132, [5] = 2.015, [6] = 1.943, [7] = 1.895, [8] = 1.860, [9] = 1.833, [10] = 1.812 }
+    local tq = T[df] or (df <= 15 and 1.753) or (df <= 20 and 1.725) or (df <= 30 and 1.697) or 1.645
+    local w = tq * sd * math.sqrt(1 + 1 / s.n)
+    return expected * math.exp(s.mean - w), expected * math.exp(s.mean + w)
 end
 
 -- Places where the player keeps leaving the planned way: after three times in about the
@@ -139,7 +146,15 @@ function Travel.rows()
     return rows
 end
 
-local function ok(row) return type(row.n) == "number" and row.n == math.floor(row.n) and row.n >= 0 and row.n <= Travel.CAP and type(row.mean) == "number" and row.mean == row.mean and type(row.m2) == "number" and row.m2 >= 0 end
+local function finite(v) return type(v) == "number" and v == v and v > -1e12 and v < 1e12 end
+local function ok(row) return type(row.n) == "number" and row.n == math.floor(row.n) and row.n >= 0 and row.n <= Travel.CAP and finite(row.mean) and finite(row.m2) and row.m2 >= 0 end
+-- For Store.load: a row that makes no sense is set aside, not dropped.
+function Travel.accept(row)
+    if row.t == "fuel" and type(row.key) == "string" and ok(row) then return row end
+    if row.t == "eta" and ok(row) then return row end
+    if row.t == "off" and type(row.key) == "string" and finite(row.n) and finite(row.x) and finite(row.y) then return row end
+    return nil
+end
 function Travel.load(rows)
     Travel.fuel, Travel.eta, Travel.offs = {}, nil, {}
     local contexts = 0

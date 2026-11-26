@@ -377,7 +377,13 @@ function Route.preview(change, done)
     -- When legs were still being worked out, the length now is only rough.
     local unsure = Route.busy or false
     for _, l in ipairs(Route.legs) do if l.pending or l.waiting then unsure = true end end
-    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = Route.length or 0, unsure = unsure }
+    -- Compared with what is left from where the player is now, as the copy is measured.
+    local before = Route.length or 0
+    if Route.remaining then
+        local left = Route.remaining()
+        if left then before = left end
+    end
+    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = before, unsure = unsure }
     local i, step, out = 1, nil, nil
     local function advance()
         local input = list[i]
@@ -673,7 +679,19 @@ function Route.optimise()
     if #rest < 3 then return false end
     local px, py = Route.env.position()
     local here = { x = px, y = py }
-    local function between(a, b) return Util.dist(a.x, a.y, b.x, b.y) end
+    -- Distances worked out once each: the 2-opt passes ask for the same pairs many times.
+    local sqrt, memo = math.sqrt, {}
+    local function between(a, b)
+        local row = memo[a]
+        if not row then row = {} memo[a] = row end
+        local d = row[b]
+        if not d then
+            local dx, dy = a.x - b.x, a.y - b.y
+            d = sqrt(dx * dx + dy * dy)
+            row[b] = d
+        end
+        return d
+    end
     local function total(list)
         local at, sum = here, 0
         for _, s in ipairs(list) do
@@ -711,6 +729,13 @@ function Route.optimise()
     end
     -- Turning a stretch round only changes the two joins at its ends.
     local improved, passes, n = true, 0, #order
+    -- Locked stops never move, so how many lie before each slot is fixed: a stretch holds
+    -- one when the counts at its ends differ. Order rules are checked only if there are any.
+    local locksBefore, rules = { [0] = 0 }, false
+    for k = 1, n do
+        locksBefore[k] = locksBefore[k - 1] + (order[k].locked and 1 or 0)
+        if order[k].after then rules = true end
+    end
     while improved and passes < 12 do
         improved, passes = false, passes + 1
         for i = 1, n - 1 do
@@ -718,8 +743,7 @@ function Route.optimise()
                 local a, b, c, d = order[i - 1] or here, order[i], order[j], order[j + 1]
                 local gain = between(a, b) - between(a, c)
                 if d then gain = gain + between(c, d) - between(b, d) end
-                local spansLock = false
-                for k = i, j do if order[k].locked then spansLock = true end end
+                local spansLock = locksBefore[j] - locksBefore[i - 1] > 0
                 if gain > 0.5 and not spansLock then
                     local lo, hi = i, j
                     while lo < hi do
@@ -727,10 +751,14 @@ function Route.optimise()
                         lo, hi = lo + 1, hi - 1
                     end
                     -- A turn that breaks an order the player set is turned back.
-                    local whole = {}
-                    for _, s in ipairs(done) do whole[#whole + 1] = s end
-                    for _, s in ipairs(order) do whole[#whole + 1] = s end
-                    if valid(whole) then improved = true
+                    local ok = true
+                    if rules then
+                        local whole = {}
+                        for _, s in ipairs(done) do whole[#whole + 1] = s end
+                        for _, s in ipairs(order) do whole[#whole + 1] = s end
+                        ok = valid(whole)
+                    end
+                    if ok then improved = true
                     else
                         lo, hi = i, j
                         while lo < hi do
@@ -973,15 +1001,38 @@ local function corridorPts()
     -- Legs are replaced one by one while they are worked out: the length tells.
     local stamp = tostring(Route.version) .. ":" .. tostring(Route.length) .. ":" .. #Route.legs
     if corridor.version == stamp then return corridor.pts end
-    local pts = {}
+    local raw = {}
     for _, l in ipairs(Route.legs) do
-        for i = 1, #l.pts do pts[#pts + 1] = l.pts[i] end
+        for i = 1, #l.pts do raw[#raw + 1] = l.pts[i] end
     end
+    -- Thinned so no kept line is more than 10 tiles from the route (Douglas-Peucker, with
+    -- a stack rather than recursion): a long route is a few hundred points, not thousands.
+    local n = #raw / 2
+    local keep = { [1] = true, [n] = true }
+    local stack = { 1, n }
+    while #stack > 0 do
+        local b = table.remove(stack)
+        local a = table.remove(stack)
+        local far, at = 0, nil
+        for i = a + 1, b - 1 do
+            local d = Util.project(raw[i * 2 - 1], raw[i * 2], raw[a * 2 - 1], raw[a * 2], raw[b * 2 - 1], raw[b * 2])
+            if d > far then far, at = d, i end
+        end
+        if at and far > Route.ALONG_TOLERANCE then
+            keep[at] = true
+            stack[#stack + 1], stack[#stack + 2] = a, at
+            stack[#stack + 1], stack[#stack + 2] = at, b
+        end
+    end
+    local pts = {}
+    for i = 1, n do if keep[i] then pts[#pts + 1], pts[#pts + 2] = raw[i * 2 - 1], raw[i * 2] end end
     corridor.version, corridor.pts = stamp, pts
     return pts
 end
 
--- How far a point is from the route still to go, or nil when there is none.
+Route.ALONG_TOLERANCE = 10
+
+-- How far a point is from the route still to go (to within 10 tiles), or nil when there is none.
 function Route.along(x, y)
     if not Route.exists() or #Route.legs == 0 then return nil end
     local pts = corridorPts()

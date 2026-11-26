@@ -174,4 +174,7 @@ function Trip.update(x, y)
     return Trip.view
 end
 
+-- What is left of the route from where the player is, while following it; nil otherwise.
+Route.remaining = function() return Trip.view and Trip.view.total or nil end
+
 return Trip

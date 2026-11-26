@@ -80,6 +80,8 @@ end
 function Actions.centerOn(x, y)
     local map = ISWorldMap_instance
     if not (map and map:isVisible()) then return end
+    -- Looking at something else is browsing: the map stops following until asked again.
+    if Trip.follow then Trip.follow = false end
     if map.mapAPI:getZoomF() < 16.5 then map.mapAPI:setZoom(16.5) end
     map.mapAPI:centerOn(x, y)
 end

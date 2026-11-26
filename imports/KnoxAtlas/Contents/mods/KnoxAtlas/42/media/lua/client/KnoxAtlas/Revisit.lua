@@ -20,6 +20,7 @@ Revisit.WINDOW = 24 -- hours: revisits in one building within one window are one
 Revisit.GATE = { outcomes = 100, buildings = 20, windows = 5 }
 Revisit.MOST_GROUPS = 400
 Revisit.MOST_SEEN = 2000 -- building/window pairs remembered for the correlation rule
+Revisit.MOST_COVER = 300 -- buildings and windows counted towards the gate, each
 
 function Revisit.bucket(hours)
     for i, h in ipairs(Revisit.BUCKETS) do if hours < h then return i end end
@@ -39,6 +40,10 @@ end
 local function group(key)
     local g = Revisit.groups[key]
     if not g then
+        -- Past the most groups, new ones are not started (their outcomes still score).
+        local n = 0
+        for _ in pairs(Revisit.groups) do n = n + 1 end
+        if n >= Revisit.MOST_GROUPS then return { s = 0, f = 0 } end
         g = { s = 0, f = 0 }
         Revisit.groups[key] = g
     end
@@ -62,7 +67,17 @@ function Revisit.observe(key, building, at, found)
     if Revisit.seen[pair] then return "correlated" end
     Revisit.seen[pair] = true
     Revisit.seenCount = (Revisit.seenCount or 0) + 1
-    if Revisit.seenCount > Revisit.MOST_SEEN then Revisit.seen, Revisit.seenCount = { [pair] = true }, 1 end
+    -- Past the most remembered, the oldest windows go first, not all at once.
+    if Revisit.seenCount > Revisit.MOST_SEEN then
+        local oldest = nil
+        for p in pairs(Revisit.seen) do
+            local w = tonumber(string.match(p, "@(%-?%d+)$"))
+            if w and (not oldest or w < oldest) then oldest = w end
+        end
+        for p in pairs(Revisit.seen) do
+            if tonumber(string.match(p, "@(%-?%d+)$")) == oldest then Revisit.seen[p] = nil Revisit.seenCount = Revisit.seenCount - 1 end
+        end
+    end
     -- Scored before it is learned from: the forecast came from earlier outcomes only.
     local p = Revisit.estimate(key)
     local y = found and 1 or 0
@@ -73,8 +88,9 @@ function Revisit.observe(key, building, at, found)
     local g = group(key)
     if found then g.s = g.s + 1 else g.f = g.f + 1 end
     local b = tostring(building or "?")
-    if not sc.buildings[b] then sc.buildings[b] = true sc.nb = sc.nb + 1 end
-    if not sc.windows[window] then sc.windows[window] = true sc.nw = sc.nw + 1 end
+    -- Counted up to a few hundred each: the gate needs far fewer, and memory is a budget.
+    if not sc.buildings[b] and sc.nb < Revisit.MOST_COVER then sc.buildings[b] = true sc.nb = sc.nb + 1 end
+    if not sc.windows[window] and sc.nw < Revisit.MOST_COVER then sc.windows[window] = true sc.nw = sc.nw + 1 end
     Revisit.dirty = true
     Revisit.version = Revisit.version + 1
     return "counted"
@@ -127,7 +143,14 @@ function Revisit.rows()
     return rows
 end
 
-local function num(v) return type(v) == "number" and v == v and v >= 0 end
+local function num(v) return type(v) == "number" and v == v and v >= 0 and v < 1e12 end
+-- For Store.load: a row that makes no sense is set aside, not dropped.
+function Revisit.accept(row)
+    if row.t == "scope" and type(row.id) == "string" and num(row.n) and num(row.brier) and num(row.base) and type(row.buildings) == "table" and type(row.windows) == "table" then return row end
+    if row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) then return row end
+    if row.t == "seen" and type(row.id) == "string" then return row end
+    return nil
+end
 function Revisit.load(rows)
     Revisit.reset()
     local groups = 0

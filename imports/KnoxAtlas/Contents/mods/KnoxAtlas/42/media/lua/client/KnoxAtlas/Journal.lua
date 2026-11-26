@@ -34,7 +34,8 @@ end
 -- A change found on a visit. `record` is the container as now seen, `change` what
 -- Memory.observe found (added, removed, since, at).
 function Journal.add(record, change, now, days)
-    local e = { at = change.at, since = change.since, key = record.key, x = record.x, y = record.y, z = record.z, name = record.name,
+    -- Most containers have no name of their own: their kind stands in.
+    local e = { at = change.at, since = change.since, key = record.key, x = record.x, y = record.y, z = record.z, name = record.name or record.type or "?",
         added = change.added, removed = change.removed, gained = count(change.added), lost = count(change.removed) }
     Journal.entries[#Journal.entries + 1] = e
     Journal.dirty = true
@@ -100,6 +101,13 @@ local function items(v)
     if type(v) ~= "table" then return nil end
     for k, n in pairs(v) do if type(k) ~= "string" or not num(n) or n < 0 then return nil end end
     return v
+end
+
+-- For Store.load: a row that makes no sense is set aside, not dropped.
+function Journal.accept(row)
+    if row.t == "change" and num(row.at) and num(row.since) and row.since <= row.at and type(row.key) == "string" and num(row.x) and num(row.y) and items(row.added) and items(row.removed) then return row end
+    if row.t == "remind" and num(row.id) and num(row.x) and num(row.y) and num(row.due) and type(row.name) == "string" then return row end
+    return nil
 end
 
 function Journal.load(rows)

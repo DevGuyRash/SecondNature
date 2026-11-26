@@ -76,7 +76,8 @@ function Game.timeLegs(player, now)
         legWatch = nil
     end
     if v and not legWatch and player:getVehicle() then
-        local turns = #(Trip.turns or {})
+        -- Turns counted as the route panel counts them: the roads on the leg.
+        local turns = #((Route.legs[1] and Route.legs[1].roads) or {})
         legWatch = { stop = stopId, start = Game.activeMs, expected = (Route.estimates(v.remaining, turns, nil)), driven = true }
     end
     -- A leg partly walked is not a driving time.
@@ -223,10 +224,11 @@ local function loader()
             Options.loadWorld()
             Places.load()
             local Journal = require "KnoxAtlas/Journal"
-            Journal.load(Store.load("journal"))
+            Journal.load(Store.load("journal", Journal.accept))
             Journal.prune(getGameTime():getWorldAgeHours(), Options.get("journal"))
-            require("KnoxAtlas/Revisit").load(Store.load("revisit"))
-            require("KnoxAtlas/Travel").load(Store.load("travel"))
+            local Revisit, Travel = require "KnoxAtlas/Revisit", require "KnoxAtlas/Travel"
+            Revisit.load(Store.load("revisit", Revisit.accept))
+            Travel.load(Store.load("travel", Travel.accept))
             stage, step = 2, Memory.loadJob()
         elseif stage == 2 then
             if step() then stage, step = 3, Game.packsJob() end

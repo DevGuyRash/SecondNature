@@ -439,7 +439,10 @@ function Places.renameRoute(name, newName)
     local r = Places.findRoute(name)
     if not r then return false, "gone" end
     r.name = newName
-    if Places.progress[name] then Places.progress[newName], Places.progress[name] = Places.progress[name], nil end
+    if Places.progress[name] then
+        Places.progress[newName], Places.progress[name] = Places.progress[name], nil
+        Store.save("trips", Places.progressRows())
+    end
     Util.sortBy(Places.routes, function(x) return string.lower(x.name) end)
     Log.step("route renamed", { from = name, to = newName })
     return Places.save()
@@ -500,6 +503,11 @@ function Places.removeRoute(name)
     for i, r in ipairs(Places.routes) do
         if r.name == name then
             table.remove(Places.routes, i)
+            -- A trip on a route that is gone is not taken up by a new route of that name.
+            if Places.progress[name] then
+                Places.progress[name] = nil
+                Store.save("trips", Places.progressRows())
+            end
             Places.save()
             Log.step("route deleted", { name = name })
             return

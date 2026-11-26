@@ -1866,5 +1866,24 @@ test("review: a journal entry for a container without a name of its own is named
     Journal.reset()
 end)
 
+-- Respawn interval hypotheses -------------------------------------------------------------------
+local Hypotheses = require "KnoxAtlas/Hypotheses"
+test("hypotheses: revisits narrow the interval to a range; beyond every candidate is something else, not the largest", function()
+    local h = Hypotheses.new()
+    eq(Hypotheses.range(h), nil, "no revisits, nothing to say")
+    -- True interval two days: nothing new after a day, something new after three days.
+    for _ = 1, 8 do Hypotheses.observe(h, 30, false) Hypotheses.observe(h, 80, true) end
+    local r = Hypotheses.range(h, 0.8, 10)
+    eq(r[1], 48) eq(r[2], 72, "two to three days")
+    -- True interval past every candidate: nothing new even after six weeks.
+    local g = Hypotheses.new()
+    for _ = 1, 12 do Hypotheses.observe(g, 1000, false) end
+    local none, why = Hypotheses.range(g, 0.8, 10)
+    eq(none, nil) eq(why, "other", "the largest candidate is not offered as the answer")
+    local sum = 0
+    for _, w in ipairs(g.w) do sum = sum + w end
+    near(sum, 1, 1e-9, "shares add up to one")
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

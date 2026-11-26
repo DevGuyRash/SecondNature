@@ -13,7 +13,8 @@
 -- is a constant 0.5 baseline: percentages are shown only once there are enough outcomes
 -- across enough buildings and windows, and the forecasts beat the baseline. Until then
 -- the answer is words, or no answer at all.
-local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 0 }
+local Hypotheses = require "KnoxAtlas/Hypotheses"
+local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 0, hypo = Hypotheses.new() }
 
 Revisit.BUCKETS = { 24, 72, 168, 720 } -- hours: under a day, three days, a week, a month, more
 Revisit.WINDOW = 24 -- hours: revisits in one building within one window are one outcome
@@ -55,6 +56,13 @@ function Revisit.estimate(key)
     local g = Revisit.groups[key]
     local s, f = g and g.s or 0, g and g.f or 0
     return (1 + s) / (2 + s + f), s + f
+end
+
+-- When the loot rules cannot be read, each counted revisit also weighs what the respawn
+-- interval could be (Hypotheses). `hours` is the time since the visit before.
+function Revisit.weigh(hours, found)
+    Hypotheses.observe(Revisit.hypo, hours, found)
+    Revisit.dirty = true
 end
 
 -- One revisit. `found` is whether new contents were seen. Returns what was done: "counted",
@@ -140,6 +148,7 @@ function Revisit.rows()
     for key, g in pairs(Revisit.groups) do rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f } end
     -- Building and window pairs already counted, so a reload does not count them again.
     for pair in pairs(Revisit.seen) do rows[#rows + 1] = { t = "seen", id = pair } end
+    rows[#rows + 1] = { t = "hypo", w = Revisit.hypo.w, n = Revisit.hypo.n }
     return rows
 end
 
@@ -149,6 +158,10 @@ function Revisit.accept(row)
     if row.t == "scope" and type(row.id) == "string" and num(row.n) and num(row.brier) and num(row.base) and type(row.buildings) == "table" and type(row.windows) == "table" then return row end
     if row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) then return row end
     if row.t == "seen" and type(row.id) == "string" then return row end
+    if row.t == "hypo" and type(row.w) == "table" and #row.w == #Hypotheses.CANDIDATES + 1 and num(row.n) then
+        for _, w in ipairs(row.w) do if not num(w) then return nil end end
+        return row
+    end
     return nil
 end
 function Revisit.load(rows)
@@ -163,6 +176,8 @@ function Revisit.load(rows)
         elseif row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) and groups < Revisit.MOST_GROUPS then
             Revisit.groups[row.key] = { s = row.s, f = row.f }
             groups = groups + 1
+        elseif row.t == "hypo" and type(row.w) == "table" and #row.w == #Hypotheses.CANDIDATES + 1 and num(row.n) then
+            Revisit.hypo = { w = row.w, n = row.n }
         elseif row.t == "seen" and type(row.id) == "string" and (Revisit.seenCount or 0) < Revisit.MOST_SEEN then
             Revisit.seen[row.id] = true
             Revisit.seenCount = (Revisit.seenCount or 0) + 1
@@ -172,7 +187,7 @@ function Revisit.load(rows)
 end
 
 function Revisit.reset()
-    Revisit.groups, Revisit.scores = {}, {}
+    Revisit.groups, Revisit.scores, Revisit.hypo = {}, {}, Hypotheses.new()
     Revisit.seen, Revisit.seenCount, Revisit.dirty = {}, 0, false
     Revisit.version = Revisit.version + 1
 end

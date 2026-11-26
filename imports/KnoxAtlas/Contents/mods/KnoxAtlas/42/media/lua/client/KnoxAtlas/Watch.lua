@@ -191,6 +191,9 @@ local function see(container, why, fresh)
         local found = change ~= nil and not Util.isEmpty(change.added)
         local key = Revisit.groupKey(Revisit.generation(Restock.rules()), isClient(), cat and cat.id, record.at - old.at)
         local outcome = Revisit.observe(key, record.building, record.at, found)
+        -- Only where the rules cannot be read is the interval guessed at.
+        local rules = Restock.rules()
+        if outcome == "counted" and (not rules or rules.interval == nil) then Revisit.weigh(record.at - old.at, found) end
         Log.debug("revisit", { key = key, found = found, outcome = outcome, hours = Util.round(record.at - old.at), container = record.key })
     end
     local sameAsBefore = old and old.count == record.count and not change and Util.isEmpty((Memory.diff(old.items, record.items)))

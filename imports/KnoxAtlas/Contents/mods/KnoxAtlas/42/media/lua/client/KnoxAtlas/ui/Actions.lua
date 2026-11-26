@@ -629,7 +629,16 @@ function Actions.restockText(record)
     -- The player's own storage is not loot.
     if record.vehicle or record.mine then return nil, { state = "off" } end
     local status = Restock.status(Restock.rules(), { at = record.at, items = record.count, looted = record.looted, playerMade = record.playerMade }, Restock.place(record.x, record.y), getGameTime():getWorldAgeHours())
-    if status.state == "off" or status.state == "unknown" then return nil, status end
+    if status.state == "unknown" then
+        -- The rules cannot be read: what revisits say about the interval, as a range in
+        -- words, or that they do not say enough.
+        local Hyp = require "KnoxAtlas/Hypotheses"
+        local range, why = Hyp.range(require("KnoxAtlas/Revisit").hypo, 0.8, 10)
+        if range then return t("restockRange", Actions.span(range[1]), Actions.span(range[2])), status end
+        if why == "other" then return t("restockOther"), status end
+        return t("restockUnknown"), status
+    end
+    if status.state == "off" then return nil, status end
     if status.state == "possible" then return t(status.unsure and "restock_maybe" or "restock_possible"), status end
     if status.state == "never" then return t("restock_never_" .. status.why), status end
     if status.state == "blocked" then return status.why == "full" and t("restock_full", tostring(status.limit)) or t("restock_untouched"), status end
@@ -647,6 +656,12 @@ function Actions.revisitText(record)
     local text = t(a.text, tostring(a.n))
     if a.p then text = text .. "  -  " .. t("revisitPercent", tostring(a.p)) end
     return text
+end
+
+-- A length of time: hours under two days, else days.
+function Actions.span(hours)
+    if hours < 48 then return t("spanHours", tostring(math.floor(hours))) end
+    return t("spanDays", tostring(math.floor(hours / 24)))
 end
 
 local function changeText(record)

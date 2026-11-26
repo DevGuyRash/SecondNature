@@ -218,18 +218,34 @@ end
 -- back: half a history must not be written over a whole one.
 local function loader()
     local stage, step = 1, nil
+    -- The journal, revisits and travel statistics, each read a line a step, one after the
+    -- other: read all at once they held up a frame on load.
+    local Journal, Revisit, Travel = require "KnoxAtlas/Journal", require "KnoxAtlas/Revisit", require "KnoxAtlas/Travel"
+    local files = {
+        { "journal", Journal.accept, function(rows) Journal.load(rows) Journal.prune(getGameTime():getWorldAgeHours(), Options.get("journal")) end },
+        { "revisit", Revisit.accept, function(rows) Revisit.load(rows) end },
+        { "travel", Travel.accept, function(rows) Travel.load(rows) end },
+    }
+    local f, fileStep, fileOut = 1, nil, nil
     return function()
         if stage == 1 then
             Store.open(getGameTime():getWorldAgeHours())
             Options.loadWorld()
+            stage = 1.5
+        elseif stage == 1.5 then
             Places.load()
-            local Journal = require "KnoxAtlas/Journal"
-            Journal.load(Store.load("journal", Journal.accept))
-            Journal.prune(getGameTime():getWorldAgeHours(), Options.get("journal"))
-            local Revisit, Travel = require "KnoxAtlas/Revisit", require "KnoxAtlas/Travel"
-            Revisit.load(Store.load("revisit", Revisit.accept))
-            Travel.load(Store.load("travel", Travel.accept))
-            stage, step = 2, Memory.loadJob()
+            stage = 1.7
+        elseif stage == 1.7 then
+            local file = files[f]
+            if not file then
+                stage, step = 2, Memory.loadJob()
+                return false
+            end
+            if not fileStep then fileStep, fileOut = Store.loadJob(file[1], file[2]) end
+            if fileStep() then
+                file[3](fileOut.rows or {})
+                f, fileStep = f + 1, nil
+            end
         elseif stage == 2 then
             if step() then stage, step = 3, Game.packsJob() end
         elseif stage == 3 then

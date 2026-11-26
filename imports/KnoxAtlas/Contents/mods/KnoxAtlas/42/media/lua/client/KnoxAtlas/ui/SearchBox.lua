@@ -21,11 +21,11 @@ local Loot = require "KnoxAtlas/Loot"
 local Work = require "KnoxAtlas/Work"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
+local Options = require "KnoxAtlas/Options"
 local Log = require "KnoxAtlas/Log"
 
 local SearchBox = ISPanelJoypad:derive("KnoxAtlasSearch")
 local t = Theme.t
-local DELAY = 120
 
 function SearchBox:new(map)
     local o = ISPanelJoypad.new(self, 0, 0, 260, Theme.button + 8)
@@ -105,7 +105,7 @@ function SearchBox:close()
     if self.list.joyfocus then setJoypadFocus(0, self.map) end
 end
 
-local KIND_ICON = { search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target" }
+local KIND_ICON = { setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target" }
 
 function SearchBox:pick(result, how)
     local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
@@ -145,6 +145,12 @@ function SearchBox:pick(result, how)
         return
     elseif result.kind == "collection" then
         Actions.openCollection(result.collection)
+    elseif result.kind == "setting" then
+        -- A setting is changed from its own menu, opened where the result was.
+        local list = self.list
+        Menus.open(Actions.settingMenu(result.setting), { surface = "results", focus = list }, getMouseX(), getMouseY())
+        trace:finish(true, "menu")
+        return
     elseif result.kind == "route" and Game.loaded then
         Route.load(result.route)
         Actions.showTrip()
@@ -169,11 +175,18 @@ function SearchBox:choose(i)
     elseif row and row.run then Log.guard("search:command", row.run, row) end
 end
 
+-- Every setting with its name and the words of its explanation, for search.
+local function settingNames()
+    local out = {}
+    for _, s in ipairs(Options.schema) do out[#out + 1] = { id = s.id, name = getText("UI_KnoxAtlas_opt_" .. s.id), tip = getText("UI_KnoxAtlas_opt_" .. s.id .. "_tip") } end
+    return out
+end
+
 -- Searches over the next frames; what was found before stays until then.
 function SearchBox:runSearch(text)
     local began = getTimestampMs()
     local x, y = Game.position()
-    local job = Search.job(text, x, y, 60, { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours() })
+    local job = Search.job(text, x, y, Options.get("results"), { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), typos = Options.get("typos"), settings = settingNames() })
     -- Set first: an answer that comes at once replaces it.
     if #self.list.rows == 0 then self.list:setRows({ { title = t("working") } }) end
     Work.now("search", job.step, function() if self.lastText == text then self:show(text, job, began) end end,
@@ -187,6 +200,7 @@ local WHY_TEXT = {
     typo = function() return t("why_typo") end,
     pattern = function() return t("why_pattern") end,
     note = function() return t("why_note") end,
+    explanation = function() return t("why_explanation") end,
     weight = function(result) return result.group.weight and t("why_weight", string.format("%.2f", result.group.weight)) end,
 }
 
@@ -306,7 +320,7 @@ function SearchBox:show(text, job, began)
     for _, result in ipairs(results) do
         local row = { title = result.title, result = result, run = function() self:pick(result, "mouse") end }
         -- A saved search or collection is opened, not picked.
-        if result.kind ~= "search" and result.kind ~= "collection" then
+        if result.kind ~= "search" and result.kind ~= "collection" and result.kind ~= "setting" then
             local entry = Picked.entry(result)
             row.tick = { on = function() return Picked.has(entry.key) end, flip = function() Picked.toggle(entry) end }
         end
@@ -342,6 +356,11 @@ function SearchBox:show(text, job, began)
                 -- Made with other mods, another version or language, the same words may mean other things.
                 if not Actions.sameMade(result.search.made) then row.right = t("otherMods") end
                 row.menu = function(_, sx, sy, list) Menus.open(Actions.savedSearch(result.search), { surface = "results", focus = list }, sx, sy) end
+            elseif result.kind == "setting" then
+                local id = result.setting
+                row.sub = t("kind_setting") .. "  -  " .. t("opt_group_" .. Options.byId[id].group) .. (Options.source(id) == "world" and ("  -  " .. t("settingThisWorld")) or "")
+                row.right = Options.text(id)
+                row.menu = function(_, sx, sy, list) Menus.open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "collection" then
                 row.right = t("membersCount", tostring(#result.collection.members))
                 row.menu = function(_, sx, sy, list) Menus.open(Actions.savedCollection(result.collection), { surface = "results", focus = list }, sx, sy) end
@@ -390,6 +409,9 @@ function SearchBox:prerender()
     self:setWidth(w)
     self:setX(math.floor((left + right - w) / 2))
     self:setY(10)
+    -- Text size can change while the map is open.
+    self:setHeight(Theme.button + 8)
+    self.entry:setHeight(Theme.button)
     self.entry:setWidth(w - 32)
     self.backgroundColor.a = (active or self:isMouseOver()) and 0.92 or 0.75
     ISPanelJoypad.prerender(self)
@@ -406,7 +428,7 @@ function SearchBox:prerender()
             self.lastText = text
             self.list:setRows({ { title = t("gettingReady") } })
         end
-    elseif text ~= self.lastText and now - self.pendingAt >= DELAY or self.waiting then
+    elseif text ~= self.lastText and now - self.pendingAt >= Options.get("delay") or self.waiting then
         self.waiting = false
         self.lastText = text
         if Util.trim(text) == "" then self.list:setRows({})

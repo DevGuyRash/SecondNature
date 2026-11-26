@@ -65,7 +65,7 @@ end
 
 function Rows:drawRow(i, row, y)
     if row.header then
-        self:drawText(row.title, Theme.pad, y + 6, Theme.accent[1], Theme.accent[2], Theme.accent[3], 1, UIFont.Small)
+        self:drawText(row.title, Theme.pad, y + 6, Theme.accent[1], Theme.accent[2], Theme.accent[3], 1, Theme.small)
         return
     end
     local active = (i == self.hover and not ISContextMenu.instance) or i == self.index or (i == self.hover)
@@ -84,22 +84,22 @@ function Rows:drawRow(i, row, y)
     end
     if row.script or row.icon then x = x + size + 6 end
     if row.number then
-        self:drawTextCentre(row.number, x + 8, y + (row.height - Theme.smallH) / 2, 1, 1, 1, 1, UIFont.Small)
+        self:drawTextCentre(row.number, x + 8, y + (row.height - Theme.smallH) / 2, 1, 1, 1, 1, Theme.small)
         x = x + 24
     end
     local right = self.width - Theme.pad - 4
     if row.right then
-        self:drawTextRight(row.right, right, y + (row.sub and 4 or (row.height - Theme.smallH) / 2), Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, UIFont.Small)
+        self:drawTextRight(row.right, right, y + (row.sub and 4 or (row.height - Theme.smallH) / 2), Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small)
         right = right - Theme.width(row.right) - 8
     end
     local c = row.color or Theme.text
     local fade = row.faded and 0.5 or 1
     if row.sub then
-        self:drawText(Theme.fit(row.title, right - x), x, y + 4, c[1], c[2], c[3], fade, UIFont.Small)
+        self:drawText(Theme.fit(row.title, right - x), x, y + 4, c[1], c[2], c[3], fade, Theme.small)
         local subRight = self.width - Theme.pad - 4
-        self:drawText(Theme.fit(row.sub, subRight - x), x, y + 4 + Theme.smallH, Theme.dim[1], Theme.dim[2], Theme.dim[3], fade, UIFont.Small)
+        self:drawText(Theme.fit(row.sub, subRight - x), x, y + 4 + Theme.smallH, Theme.dim[1], Theme.dim[2], Theme.dim[3], fade, Theme.small)
     else
-        self:drawText(Theme.fit(row.title, right - x), x, y + (row.height - Theme.smallH) / 2, c[1], c[2], c[3], fade, UIFont.Small)
+        self:drawText(Theme.fit(row.title, right - x), x, y + (row.height - Theme.smallH) / 2, c[1], c[2], c[3], fade, Theme.small)
     end
     self:drawRect(Theme.pad, y + row.height - 1, self.width - Theme.pad * 2, 1, 0.15, 1, 1, 1)
 end

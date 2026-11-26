@@ -1,6 +1,7 @@
 -- One-line text prompt using the game's own dialog. The interaction is logged to
 -- its real end: what was entered, or that it was cancelled.
 local Log = require "KnoxAtlas/Log"
+local Theme = require "KnoxAtlas/ui/Theme"
 local Ask = {}
 
 -- `empty` allows an empty answer (clearing a note); `longest` limits what can be typed.
@@ -51,7 +52,7 @@ function Ask.choose(intent, text, firstLabel, first, secondLabel, second)
     Log.current = trace.parent
     local lines = {}
     for line in string.gmatch(string.gsub(text, "\\n", "\n") .. "\n", "(.-)\n") do lines[#lines + 1] = line end
-    local font = UIFont.Small
+    local font = Theme.small
     local tm = getTextManager()
     local w = 0
     for _, line in ipairs(lines) do w = math.max(w, tm:MeasureStringX(font, line)) end

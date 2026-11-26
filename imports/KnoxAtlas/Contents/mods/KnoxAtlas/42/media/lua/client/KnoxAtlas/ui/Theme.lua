@@ -1,22 +1,33 @@
 -- Shared look: the game's own dark panels, fonts and map symbols.
 local Theme = {}
 
-Theme.small = UIFont.Small
-Theme.medium = UIFont.Medium
-Theme.smallH = getTextManager():getFontHeight(UIFont.Small)
-Theme.mediumH = getTextManager():getFontHeight(UIFont.Medium)
-Theme.pad = 8
-Theme.row = math.max(Theme.smallH * 2 + 8, 38)
-Theme.button = Theme.smallH + 8
+-- Text size and contrast follow two settings. Colours are changed in place, so panels
+-- holding them see the change at once; sizes are read again when panels lay out.
+local NORMAL = { bg = { 0.05, 0.05, 0.06, 0.92 }, line = { 0.38, 0.38, 0.4 }, text = { 0.95, 0.95, 0.95 }, dim = { 0.66, 0.66, 0.68 }, accent = { 1, 0.82, 0.25 },
+    route = { 0.16, 0.45, 0.95 }, good = { 0.45, 0.85, 0.45 }, bad = { 1, 0.42, 0.38 } }
+local HIGH = { bg = { 0, 0, 0, 0.98 }, line = { 0.85, 0.85, 0.85 }, text = { 1, 1, 1 }, dim = { 0.88, 0.88, 0.88 }, accent = { 1, 0.9, 0.1 },
+    route = { 0.1, 0.55, 1 }, good = { 0.35, 1, 0.35 }, bad = { 1, 0.3, 0.25 } }
 
-Theme.bg = { r = 0.05, g = 0.05, b = 0.06, a = 0.92 }
-Theme.line = { r = 0.38, g = 0.38, b = 0.4, a = 1 }
-Theme.text = { 0.95, 0.95, 0.95 }
-Theme.dim = { 0.66, 0.66, 0.68 }
-Theme.accent = { 1, 0.82, 0.25 }
-Theme.route = { 0.16, 0.45, 0.95 }
-Theme.good = { 0.45, 0.85, 0.45 }
-Theme.bad = { 1, 0.42, 0.38 }
+Theme.bg, Theme.line = { r = 0, g = 0, b = 0, a = 1 }, { r = 0, g = 0, b = 0, a = 1 }
+Theme.text, Theme.dim, Theme.accent, Theme.route, Theme.good, Theme.bad = {}, {}, {}, {}, {}, {}
+
+function Theme.apply(large, high)
+    Theme.small = large and UIFont.Medium or UIFont.Small
+    Theme.medium = large and UIFont.Large or UIFont.Medium
+    Theme.smallH = getTextManager():getFontHeight(Theme.small)
+    Theme.mediumH = getTextManager():getFontHeight(Theme.medium)
+    Theme.pad = large and 10 or 8
+    Theme.row = math.max(Theme.smallH * 2 + 8, 38)
+    Theme.button = Theme.smallH + 8
+    local c = high and HIGH or NORMAL
+    Theme.bg.r, Theme.bg.g, Theme.bg.b, Theme.bg.a = c.bg[1], c.bg[2], c.bg[3], c.bg[4]
+    Theme.line.r, Theme.line.g, Theme.line.b = c.line[1], c.line[2], c.line[3]
+    for _, name in ipairs({ "text", "dim", "accent", "route", "good", "bad" }) do
+        for i = 1, 3 do Theme[name][i] = c[name][i] end
+    end
+end
+
+Theme.apply(false, false)
 
 function Theme.t(id, ...)
     return getText("UI_KnoxAtlas_" .. id, ...)
@@ -32,7 +43,7 @@ function Theme.icon(name)
     return icon
 end
 
-function Theme.width(text, font) return getTextManager():MeasureStringX(font or UIFont.Small, text) end
+function Theme.width(text, font) return getTextManager():MeasureStringX(font or Theme.small, text) end
 
 -- Shortens text to fit, measuring rather than guessing by character count.
 function Theme.fit(text, width, font)
@@ -66,7 +77,7 @@ function Theme.chip(ui, text, x, y, c, centred)
     if centred then x = x - w / 2 end
     ui:drawRect(x, y, w, Theme.smallH + 2, 0.78, 0.05, 0.05, 0.06)
     c = c or Theme.text
-    ui:drawText(text, x + 4, y + 1, c[1], c[2], c[3], 1, UIFont.Small)
+    ui:drawText(text, x + 4, y + 1, c[1], c[2], c[3], 1, Theme.small)
     return w
 end
 

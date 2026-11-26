@@ -14,6 +14,7 @@ local Picked = require "KnoxAtlas/Picked"
 local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
 local Util = require "KnoxAtlas/Util"
+local Options = require "KnoxAtlas/Options"
 local Select = { current = nil, pins = {} }
 
 -- The place a picked entry stands for, or nil for things that are not in one place
@@ -76,6 +77,63 @@ end
 
 local function next2(t) return not Util.isEmpty(t) end
 
+-- What is remembered, around the player: the nearest containers, those that changed
+-- between visits, and those that may have restocked, with counts of everything.
+local NEAREST = 80
+local function memoryJob(x, y)
+    local out = { nearest = {}, changed = {}, restock = {}, containers = 0, entered = 0, searched = 0 }
+    local keys, k, cell, records, r = {}, 1, nil, nil, 1
+    for key in pairs(Memory.cells) do keys[#keys + 1] = key end
+    local function keep(list, row, most)
+        local n = #list
+        if n >= most and row.d >= list[n].d then return end
+        local at = n < most and n + 1 or n
+        while at > 1 and list[at - 1].d > row.d do
+            list[at] = list[at - 1]
+            at = at - 1
+        end
+        list[at] = row
+    end
+    local stage, s = "cells", 1
+    return function()
+        if stage == "cells" then
+            if not records then
+                local key = keys[k]
+                if not key then
+                    for _, state in pairs(Memory.buildings) do
+                        if state.entered then out.entered = out.entered + 1 end
+                        if state.done or (state.whole and (state.known or 0) > 0 and Memory.looked(state) >= state.known) then out.searched = out.searched + 1 end
+                    end
+                    stage = "restock"
+                    return false
+                end
+                k = k + 1
+                records, r = {}, 1
+                for _, record in pairs(Memory.cells[key]) do if not record.gone then records[#records + 1] = record end end
+                return false
+            end
+            for _ = 1, 40 do
+                local record = records[r]
+                if not record then records = nil return false end
+                r = r + 1
+                out.containers = out.containers + 1
+                local row = { record = record, d = Util.dist(x, y, record.x, record.y) }
+                keep(out.nearest, row, NEAREST)
+                if record.change then keep(out.changed, row, 40) end
+            end
+            return false
+        end
+        -- The restock rule needs the zone of each, so only the nearest are asked about.
+        local row = out.nearest[s]
+        if not row then return true end
+        s = s + 1
+        local Actions = require "KnoxAtlas/ui/Actions"
+        local text, status = Actions.restockText(row.record)
+        if text and status.state == "possible" then row.restock = text out.restock[#out.restock + 1] = row end
+        return false
+    end, out
+end
+
 -- Items side by side: weight, category, how many seen, and where each is likeliest.
 local function compareJob(entries)
     local out, i, step, sources = {}, 1, nil, nil
@@ -117,16 +175,17 @@ local MOST_PINS = 120
 local function pinsFor(sel)
     local pins = {}
     if sel.kind == "item" and sel.where then
+        local most = Options.get("pins")
         for i, row in ipairs(sel.where.seen) do
-            if i > SHOWN then break end
+            if i > most then break end
             pins[#pins + 1] = { target = Targets.container(row.record), color = Theme.good, label = "x" .. tostring(row.count), seen = true }
         end
         for i, row in ipairs(sel.where.likely) do
-            if i > 25 then break end
+            if #pins >= most then break end
             pins[#pins + 1] = { target = Targets.building(row.building), color = Theme.accent, row = row }
         end
     elseif sel.kind == "rooms" and sel.list then
-        for i = 1, #sel.list do pins[#pins + 1] = { target = Targets.building(sel.list[i].building), color = Theme.accent } end
+        for i = 1, math.min(#sel.list, Options.get("pins")) do pins[#pins + 1] = { target = Targets.building(sel.list[i].building), color = Theme.accent } end
     elseif sel.kind == "picked" and sel.found then
         for _, found in ipairs(sel.found) do
             for _, p in ipairs(found.pins) do
@@ -190,6 +249,9 @@ local function build(sel, done)
     elseif sel.kind == "compare" then
         local inner, out = compareJob(Picked.copy())
         step, finish = inner, function() sel.compare = out end
+    elseif sel.kind == "memory" then
+        local inner, out = memoryJob(x, y)
+        step, finish = inner, function() sel.memory = out end
     elseif sel.target.kind == "building" then
         local inner, out = contentsJob(sel.target.ref)
         step, finish = inner, function() sel.contents = out end
@@ -218,6 +280,8 @@ end
 
 -- `done(sel)` runs once the answer is there, if it is still wanted.
 function Select.set(sel, why, done)
+    -- The last thing looked at, for going back to it from another view.
+    if sel and sel.kind ~= "memory" then Select.last = sel end
     Select.current = sel
     Select.pins = sel and pinsFor(sel) or {}
     Log.step("selected", { why = why, kind = sel and sel.kind, title = sel and sel.title })
@@ -227,6 +291,7 @@ end
 
 function Select.item(group, done) Select.set({ kind = "item", title = group.name, group = group }, "item", done) end
 function Select.rooms(title, rooms, icon, done) Select.set({ kind = "rooms", title = title, rooms = rooms, icon = icon }, "rooms", done) end
+function Select.memory() Select.set({ kind = "memory", title = Theme.t("memory") }, "memory") end
 function Select.picked() Select.set({ kind = "picked", title = Theme.t("picked") }, "picked") end
 function Select.compare() Select.set({ kind = "compare", title = Theme.t("compare") }, "compare") end
 function Select.target(target) Select.set({ kind = "target", title = target.name, target = target }, "target") end

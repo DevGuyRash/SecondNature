@@ -5,9 +5,10 @@ local Route = require "KnoxAtlas/Route"
 local Log = require "KnoxAtlas/Log"
 local Trip = { view = nil, version = -1 }
 
-Trip.env = { now = function() return 0 end, arrive = function() return 15 end }
+-- offMs: how long off the route before a new way is worked out.
+Trip.env = { now = function() return 0 end, arrive = function() return 15 end, offMs = function() return 2500 end }
 
-local OFF_DRIVE, OFF_WALK, OFF_MS, REROUTE_MS = 28, 45, 2500, 5000
+local OFF_DRIVE, OFF_WALK, REROUTE_MS = 28, 45, 5000
 
 local function bearing(pts, i, j)
     return math.atan2(pts[j * 2] - pts[i * 2], pts[j * 2 - 1] - pts[i * 2 - 1])
@@ -135,7 +136,7 @@ function Trip.update(x, y)
     if leg.waiting then isOff = false end
     if isOff then
         Trip.offSince = Trip.offSince or now
-        if now - Trip.offSince > OFF_MS and now - (Trip.rerouted or -1e9) > REROUTE_MS then
+        if now - Trip.offSince > (Trip.env.offMs and Trip.env.offMs() or 2500) and now - (Trip.rerouted or -1e9) > REROUTE_MS then
             Trip.rerouted, Trip.offSince = now, nil
             local trace = Log.begin("trip.reroute", { off = Util.round(off), from = { math.floor(x), math.floor(y) }, stop = stop.name })
             Route.calculate("left the route")

@@ -330,13 +330,60 @@ local pickedMenu = { id = "picked", icon = "map_checkmark", label = function() r
     when = function() return Picked.count() > 0, "nothing picked" end,
     children = function() return { { id = "list", label = t("pickedList"), run = function() Select.picked() end }, unpack(Actions.picked) } end }
 
+local memoryMenu = { id = "memory", icon = "map_eye", label = function() return t("memoryOpen") end,
+    when = function(ctx)
+        if not Game.loaded then return false, "still loading" end
+        return ctx.target ~= nil and (ctx.target.kind == "point" or ctx.target.kind == "building"), "pointing at something"
+    end,
+    run = function() Select.memory() end }
+
+-- A setting found by search: its choices, back to the default, and whether it is kept
+-- for this world only.
+function Actions.settingMenu(id)
+    local s = Options.byId[id]
+    local rows = {}
+    local ok, why = Options.allowed(id)
+    if not ok then
+        rows[1] = { id = "why", info = true, label = t("settingNotHere_" .. why) }
+        return rows
+    end
+    local scope = Options.source(id) == "world" and "world" or nil
+    local function choice(value)
+        return { id = "v" .. tostring(value), label = Options.text(id, value), checked = function() return Options.get(id) == value end,
+            run = function() return Options.set(id, value, scope) and Options.text(id, value) end }
+    end
+    if s.kind == "tick" then rows[#rows + 1] = choice(true) rows[#rows + 1] = choice(false)
+    elseif s.kind == "combo" then for i = 1, #s.items do rows[#rows + 1] = choice(i) end
+    elseif s.kind == "slider" then
+        local steps = math.floor((s.max - s.min) / s.step)
+        local every = math.max(1, math.ceil(steps / 10))
+        for k = 0, steps, every do rows[#rows + 1] = choice(s.min + k * s.step) end
+        if (steps % every) ~= 0 then rows[#rows + 1] = choice(s.max) end
+    else rows[#rows + 1] = { id = "page", info = true, label = t("settingOnPage") } end
+    rows[#rows + 1] = { id = "default", label = t("settingDefault", Options.text(id, s.default)), when = function() return Options.get(id) ~= s.default or scope ~= nil, "already the default" end,
+        run = function() return Options.reset(id) end }
+    if not s.everywhere then
+        rows[#rows + 1] = { id = "world", label = t("settingWorld"), checked = function() return Options.source(id) == "world" end, when = function() return Game.loaded, "still loading" end,
+            run = function()
+                if Options.source(id) == "world" then
+                    local value = Options.get(id)
+                    Options.world[id] = nil
+                    Options.saveWorld()
+                    return Options.set(id, value)
+                end
+                return Options.set(id, Options.get(id), "world")
+            end }
+    end
+    return rows
+end
+
 Actions.map = { pickedMenu, goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
     when = function(ctx)
         if not ctx.target then return false, "no target" end
         if not Game.loaded then return false, "still loading" end
         if ctx.target.kind == "saved" or ctx.target.kind == "building" then return false, "in its own menu" end
         return true
-    end, run = savePlace.run }, nearest, routeMenu, layers }
+    end, run = savePlace.run }, nearest, routeMenu, memoryMenu, layers }
 
 -- A row or card for one place, anywhere in the UI.
 Actions.place = { goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, savePlace, { id = "center", label = function() return t("center") end,

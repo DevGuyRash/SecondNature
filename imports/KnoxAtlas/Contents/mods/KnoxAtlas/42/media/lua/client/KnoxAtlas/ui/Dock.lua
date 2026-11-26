@@ -20,6 +20,7 @@ local Options = require "KnoxAtlas/Options"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
+local Chips = require "KnoxAtlas/ui/Chips"
 local Picked = require "KnoxAtlas/Picked"
 local Places = require "KnoxAtlas/Places"
 
@@ -34,7 +35,26 @@ function Dock:new(map)
     return o
 end
 
+-- Explore, Plan and Memory: three views of the same things, one at a time.
+function Dock:tabs()
+    local sel = Select.current
+    local here = sel and (sel.kind == "memory" and "memory" or "explore") or "plan"
+    local chips = {}
+    local last = Select.last
+    if Picked.count() > 0 or last then
+        chips[#chips + 1] = { text = t("tabExplore"), strong = here == "explore", run = function()
+            if Picked.count() > 0 and not last then Select.picked() elseif last then Select.set(last, "back") end
+        end }
+    end
+    if Route.exists() then chips[#chips + 1] = { text = t("tabPlan"), strong = here == "plan", run = function() Select.clear() self:showTrip() end } end
+    chips[#chips + 1] = { text = t("tabMemory"), strong = here == "memory", run = function() Select.memory() end }
+    self.tabStrip:setChips(chips)
+end
+
 function Dock:createChildren()
+    self.tabStrip = Chips:new(0, 2, 200)
+    self.tabStrip:initialise()
+    self:addChild(self.tabStrip)
     self.closeButton = ISButton:new(0, 0, 20, 20, "", self, Log.guarded("dock:close", function() self:dismiss("button") end))
     self.closeButton:initialise()
     self.closeButton:setImage(getTexture("media/ui/inventoryPanes/Button_Close.png"))
@@ -344,6 +364,34 @@ local function compareView(sel)
     return { title = t("compare"), sub = t("pickedCount", tostring(#rows)), rows = rows, icon = "map_checkmark" }
 end
 
+-- What is remembered: changes first, then what may have restocked, then the nearest.
+local function memoryView(sel)
+    local m = sel.memory
+    if not m then return { title = t("memory"), rows = { { title = Select.waitText(sel) } }, icon = "map_eye" } end
+    local rows, now = {}, getGameTime():getWorldAgeHours()
+    local function add(row, extra)
+        local r = row.record
+        local target = Targets.container(r)
+        local sub = Actions.ago(now - r.at) .. "  -  " .. t("itemsCount", tostring(r.count))
+        if extra then sub = extra .. "  -  " .. sub end
+        rows[#rows + 1] = { title = target.name, sub = sub, icon = r.mine and "map_house" or "map_lock", right = Game.distance(row.d), menu = placeMenu(target),
+            run = function() Select.target(target) Actions.centerOn(target.x, target.y) end }
+    end
+    if #m.changed > 0 then
+        rows[#rows + 1] = { header = true, title = t("memoryChanged", tostring(#m.changed)) }
+        for _, row in ipairs(m.changed) do add(row, Actions.changeText(row.record)) end
+    end
+    if #m.restock > 0 then
+        rows[#rows + 1] = { header = true, title = t("memoryRestock", tostring(#m.restock)) }
+        for _, row in ipairs(m.restock) do add(row, row.restock) end
+    end
+    if #m.nearest > 0 then
+        rows[#rows + 1] = { header = true, title = t("memoryNearest") }
+        for _, row in ipairs(m.nearest) do add(row) end
+    else for _, line in ipairs(Theme.wrap(t("memoryNothing"), 360)) do rows[#rows + 1] = { title = line } end end
+    return { title = t("memory"), sub = t("memorySummary", tostring(m.containers), tostring(m.entered), tostring(m.searched)), rows = rows, icon = "map_eye" }
+end
+
 local function tripView()
     local rows, number = {}, 0
     local view, legs = Trip.view, {}
@@ -389,9 +437,9 @@ end
 -- A value that changes whenever the contents should be rebuilt.
 local function stamp()
     local sel = Select.current
-    if sel then return "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
+    if sel then return "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
     local v = Trip.view
-    return "r" .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")
+    return "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")
 end
 
 local function actionButton(b, action, ctx, label)
@@ -414,6 +462,7 @@ function Dock:rebuild()
         elseif sel.kind == "rooms" then view = roomsView(sel)
         elseif sel.kind == "picked" then view = pickedView(sel)
         elseif sel.kind == "compare" then view = compareView(sel)
+        elseif sel.kind == "memory" then view = memoryView(sel)
         else view = targetView(sel) end
     else
         view = tripView()
@@ -455,7 +504,10 @@ end
 function Dock:layout()
     local pad = Theme.pad
     local w = math.min(400, self.map.width * 0.34)
-    local head = Theme.mediumH + Theme.smallH + pad * 2 + 2
+    self.tabStrip:setWidth(w - 30)
+    local top = self.tabStrip.height
+    self.top = top
+    local head = top + Theme.mediumH + Theme.smallH + pad * 2 + 2
     local foot = self.buttonCount > 0 and Theme.button + pad * 2 or pad
     local legend = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getBottom() + 10 or 60
     local room = self.map.height - legend - 10
@@ -500,6 +552,7 @@ function Dock:sync()
     if now ~= self.version then
         self.version = now
         Log.guard("dock:rebuild", self.rebuild, self)
+        Log.guard("dock:tabs", self.tabs, self)
     end
     if self.view then self:layout() end
 end
@@ -508,16 +561,16 @@ function Dock:prerender()
     ISPanelJoypad.prerender(self)
     local view = self.view
     if not view then return end
-    local x = Theme.pad
+    local x, top = Theme.pad, (self.top or 0) + Theme.pad
     if view.script then
-        self:drawScriptItemIcon(view.script, x, Theme.pad, 1, 32, 32)
+        self:drawScriptItemIcon(view.script, x, top, 1, 32, 32)
         x = x + 40
     elseif view.icon then
-        self:drawTextureScaledAspect(Theme.icon(view.icon), x, Theme.pad + 2, 26, 26, 1, Theme.accent[1], Theme.accent[2], Theme.accent[3])
+        self:drawTextureScaledAspect(Theme.icon(view.icon), x, top + 2, 26, 26, 1, Theme.accent[1], Theme.accent[2], Theme.accent[3])
         x = x + 34
     end
-    self:drawText(Theme.fit(view.title, self.width - x - 34, UIFont.Medium), x, Theme.pad - 2, 1, 1, 1, 1, UIFont.Medium)
-    if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10), x, Theme.pad + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, UIFont.Small) end
+    self:drawText(Theme.fit(view.title, self.width - x - 34, Theme.medium), x, top - 2, Theme.text[1], Theme.text[2], Theme.text[3], 1, Theme.medium)
+    if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10), x, top + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small) end
     self:drawRect(1, self.head - 2, self.width - 2, 1, 0.25, 1, 1, 1)
 end
 

@@ -1084,6 +1084,28 @@ test("a plain export leaves out notes, tags, folders, hidden places and searches
     assert(string.find(require("KnoxAtlas/Json").encode(Places.exportRows(true)), "secret", 1, true), "everything means everything")
 end)
 
+-- Settings ---------------------------------------------------------------------------------
+local Options = require "KnoxAtlas/Options"
+test("a setting is this world's value, else the page's, else its default; bad values are refused", function()
+    files = {} Store.open(1) Options.world = {} Options.worldLoaded = true
+    eq(Options.get("arrive"), 15) eq(Options.source("arrive"), "default")
+    eq(Options.set("arrive", 30, "world"), true) eq(Options.get("arrive"), 30) eq(Options.source("arrive"), "world")
+    eq(Options.set("arrive", 31, "world"), false, "between the steps") eq(Options.set("arrive", 99, "world"), false, "past the end")
+    eq(Options.set("delay", 200, "world"), true) eq(Options.world.delay, nil, "a setting for every world is never kept for one")
+    Options.loadWorld() eq(Options.get("arrive"), 30, "kept with the world")
+    files["KnoxAtlas/" .. Store.world .. "/settings.txt"] = '{"id":"arrive","value":"x"}\n{"id":"nope","value":1}\n{"id":"voice","value":false}\n#end'
+    Options.loadWorld() eq(Options.get("arrive"), 15, "a bad value is ignored") eq(Options.get("voice"), false)
+    Options.reset("voice") eq(Options.get("voice"), true) eq(Options.source("voice"), "default")
+    Options.world = {}
+end)
+test("settings are found by their names and the words that explain them", function()
+    index()
+    local env = { settings = { { id = "voice", name = "Chime before turns", tip = "A short sound when a turn is coming up." }, { id = "arrive", name = "Arrival distance", tip = "How close counts as arriving." } } }
+    local rows = Search.run("chime", 0, 0, 10, env) eq(rows[1].kind, "setting") eq(rows[1].setting, "voice")
+    rows = Search.run("sound", 0, 0, 10, env) eq(rows[1].setting, "voice") eq(rows[1].why[1], "explanation")
+    eq(#Search.run("kind:setting", 0, 0, 10, env), 2)
+end)
+
 -- Log ----------------------------------------------------------------------------------
 test("an interaction is logged from intent to outcome with one id", function()
     local lines = {}

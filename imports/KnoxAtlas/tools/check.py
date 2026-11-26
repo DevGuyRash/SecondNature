@@ -62,7 +62,7 @@ def check_requires():
 DYNAMIC = {
     "cat_": r'id = "(\w+)", icon = "map_\w+", rooms',
     "chance": None, "color_": None, "icon_": None, "kind_": None, "layer_": None, "obj_": None, "opt_": None,
-    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None, "why": None, "found_": None, "floor": None,
+    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None, "why": None, "found_": None, "floor": None, "opt_group_": None, "settingNotHere_": None,
 }
 
 
@@ -82,6 +82,19 @@ def check_text():
     for value in re.findall(DYNAMIC["cat_"], text):
         if "UI_KnoxAtlas_cat_" + value not in table:
             problem(f"text cat_{value} is missing")
+    # Every setting needs a name, a tooltip, and a name for each of its choices.
+    options = (LUA / "client/KnoxAtlas/Options.lua").read_text()
+    for sid, body in re.findall(r'\{ id = "(\w+)", kind = "\w+"(.*?)\},?\n', options):
+        need = [f"opt_{sid}", f"opt_{sid}_tip"]
+        items = re.search(r'items = \{(.*?)\}', body)
+        if items:
+            need += [f"opt_{sid}_{i}" for i in re.findall(r'"(\w+)"', items.group(1))]
+        for key in need:
+            if "UI_KnoxAtlas_" + key not in table:
+                problem(f"text {key} is missing")
+        group = re.search(r'group = "(\w+)"', body)
+        if group and "UI_KnoxAtlas_opt_group_" + group.group(1) not in table:
+            problem(f"text opt_group_{group.group(1)} is missing")
     icons = re.search(r"Places\.icons = \{(.*?)\}", text).group(1)
     for value in re.findall(r'"(\w+)"', icons):
         if "UI_KnoxAtlas_icon_" + value not in table:

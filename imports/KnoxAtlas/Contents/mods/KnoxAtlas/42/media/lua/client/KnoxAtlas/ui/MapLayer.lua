@@ -240,7 +240,7 @@ local function pin(map, x, y, icon, c, size, label)
     map:drawRect(x - half, y - half, size, size, 0.9, 0.06, 0.06, 0.07)
     map:drawRectBorder(x - half, y - half, size, size, 1, c[1], c[2], c[3])
     if icon then map:drawTextureScaledAspect(Theme.icon(icon), x - half + 3, y - half + 3, size - 6, size - 6, 1, c[1], c[2], c[3])
-    elseif label then map:drawTextCentre(label, x, y - Theme.smallH / 2, 1, 1, 1, 1, UIFont.Small) end
+    elseif label then map:drawTextCentre(label, x, y - Theme.smallH / 2, 1, 1, 1, 1, Theme.small) end
     return { x1 = x - half, y1 = y - half, x2 = x + half, y2 = y + half }
 end
 
@@ -311,6 +311,7 @@ function MapLayer.draw(map)
     local scale = map.mapAPI:getWorldScale()
     local to = projector(map)
     local function hit(rect, target) if rect then rect.target = target hits[#hits + 1] = rect end end
+    local labels = Options.get("labels")
 
     if Options.get("layerBuildings") then
         index()
@@ -349,7 +350,7 @@ function MapLayer.draw(map)
                 -- The map is flat: a place on another floor says which.
                 local z = place.z or 0
                 local label = z == 0 and place.name or (place.name .. "  (" .. (z < 0 and Theme.t("floorBelowN", tostring(-z)) or Theme.t("floorUp", tostring(z))) .. ")")
-                if scale > 0.5 then Theme.chip(map, label, x, rect.y2 + 2, Theme.text, true) end
+                if scale > 0.5 and labels then Theme.chip(map, label, x, rect.y2 + 2, Theme.text, true) end
                 hit(rect, Targets.saved(place))
             end
         end
@@ -369,7 +370,7 @@ function MapLayer.draw(map)
             local x, y = to(stop.x, stop.y)
             local rect = pin(map, x, y, stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, stop.done and Theme.dim or { 0.55, 0.75, 1 }, SIZE, not stop.done and tostring(number) or nil)
             if rect then
-                if not stop.done and scale > 0.3 then Theme.chip(map, stop.name, x, rect.y2 + 2, Theme.text, true) end
+                if not stop.done and scale > 0.3 and labels then Theme.chip(map, stop.name, x, rect.y2 + 2, Theme.text, true) end
                 hit(rect, Targets.stop(stop))
             end
         end

@@ -163,6 +163,7 @@ local function loader()
     return function()
         if stage == 1 then
             Store.open(getGameTime():getWorldAgeHours())
+            Options.loadWorld()
             Places.load()
             stage, step = 2, Memory.loadJob()
         elseif stage == 2 then
@@ -318,7 +319,7 @@ function Game.startOver()
 end
 
 Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, later = function(step, done, failed) Work.now("route", step, done, failed) end }
-Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end }
+Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end, offMs = function() return Options.get("reroute") * 1000 end }
 
 Snap.extra.route = function() return Route.summary() end
 Snap.extra.trip = function()
@@ -341,10 +342,11 @@ end
 -- How many milliseconds of a frame jobs may use: about a fifth of however long frames
 -- already take for something the player asked for (3 at 60 frames a second), and about
 -- a twelfth for the rest (1).
+local SHARE = { 24, 12, 6 } -- of a frame, for the background: low, normal, high
 local function budgets()
     if Game.hurry and getTimestampMs() - Game.hurry < 500 then return 8, 8 end
     local frame = 1000 / math.max(getAverageFPS(), 1)
-    return Util.clamp(math.floor(frame / 5), 3, 15), Util.clamp(math.floor(frame / 12), 1, 4)
+    return Util.clamp(math.floor(frame / 5), 3, 15), Util.clamp(math.floor(frame / SHARE[Options.get("budget")]), 1, 6)
 end
 
 local fast, slow, minute, autosave = 0, 0, 0, 0

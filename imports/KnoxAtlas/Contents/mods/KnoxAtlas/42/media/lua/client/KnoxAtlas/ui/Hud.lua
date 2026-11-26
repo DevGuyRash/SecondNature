@@ -95,7 +95,7 @@ function Hud:prerender()
     local player = Game.player()
     local range = player and Vehicles.range(player)
     local warn = range and range < view.total and t("fuelShort", Game.distance(view.total - range)) or nil
-    local w = math.max(Theme.width(main, UIFont.Medium), Theme.width(sub), warn and Theme.width(warn) or 0) + 72
+    local w = math.max(Theme.width(main, Theme.medium), Theme.width(sub), warn and Theme.width(warn) or 0) + 72
     w = Util.clamp(w, 260, getCore():getScreenWidth() * 0.5)
     local h = Theme.mediumH + Theme.smallH * (warn and 2 or 1) + 14
     if math.abs(w - self.width) > 12 or h ~= self.height then
@@ -124,9 +124,9 @@ function Hud:prerender()
     end
     if self.arrow then self:DrawTextureAngle(self.arrow, 32, self.height / 2, angle) end
     local c = view.off and Theme.bad or Theme.text
-    self:drawText(Theme.fit(main, self.width - 68, UIFont.Medium), 60, 5, c[1], c[2], c[3], 1, UIFont.Medium)
-    self:drawText(Theme.fit(sub, self.width - 68), 60, 6 + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, UIFont.Small)
-    if warn then self:drawText(warn, 60, 6 + Theme.mediumH + Theme.smallH, Theme.bad[1], Theme.bad[2], Theme.bad[3], 1, UIFont.Small) end
+    self:drawText(Theme.fit(main, self.width - 68, Theme.medium), 60, 5, c[1], c[2], c[3], 1, Theme.medium)
+    self:drawText(Theme.fit(sub, self.width - 68), 60, 6 + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small)
+    if warn then self:drawText(warn, 60, 6 + Theme.mediumH + Theme.smallH, Theme.bad[1], Theme.bad[2], Theme.bad[3], 1, Theme.small) end
 end
 
 Hud.prerender = Log.guarded("hud:draw", Hud.prerender)

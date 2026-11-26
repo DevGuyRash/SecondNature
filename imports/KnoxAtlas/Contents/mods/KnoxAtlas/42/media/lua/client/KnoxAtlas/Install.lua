@@ -139,6 +139,7 @@ local function hookMap()
     ISWorldMap.prerender = function(self)
         prerender(self)
         if not inGame() then return end
+        Log.guard("map:reveal", reveal)
         Log.guard("map:attach", attach, self)
         Log.guard("map:draw", MapLayer.draw, self)
         local on = Options.get("search") == true
@@ -370,6 +371,26 @@ require("KnoxAtlas/Picked").onChange = function()
     if sel and (sel.kind == "picked" or sel.kind == "compare") then Select.refresh() end
 end
 
+-- Settings that change things outside the mod's own panels, followed as they change.
+local revealed = nil
+local function reveal()
+    -- The map's own switch, set only when the setting changes: a reversible way of
+    -- showing what the map would hide, which leaves what has been explored as it was.
+    local on = Options.get("unexplored") == true
+    if on == revealed then return end
+    revealed = on
+    local map = ISWorldMap_instance
+    if map and map.mapAPI then map.mapAPI:setBoolean("HideUnvisited", not on) end
+    local mini = getPlayerMiniMap and getPlayerMiniMap(0)
+    if mini and mini.inner and mini.inner.mapAPI then mini.inner.mapAPI:setBoolean("HideUnvisited", not on) end
+end
+Install.reveal = function() revealed = nil reveal() end
+table.insert(Options.watchers, function(id)
+    if id == "unexplored" then Install.reveal() end
+    if id == "size" or id == "contrast" then Theme.apply(Options.get("size") == 2, Options.get("contrast") == 2) end
+    if id == "containers" then Memory.LIMIT = Options.get("containers") end
+end)
+
 -- A part of the mod that keeps failing rests for a minute; the player is told once.
 Log.onRest = function(name)
     Game.tell("resting")
@@ -411,7 +432,7 @@ function Install.run()
         local v = last and last.v
         Log.info("vehicle", { what = "left", drove = last and last.driving, vehicle = Snap.vehicle(v), player = Snap.player(player) })
         -- A passenger's ride is not theirs; one already kept is kept up to date.
-        if v and Game.loaded and Options.get("remember") and (last.driving or Vehicles.find(v)) then
+        if v and Game.loaded and Options.get("remember") and Options.get("vehicles") and (last.driving or Vehicles.find(v)) then
             if last.driving then Vehicles.remember(v, "left it here") else Memory.rememberVehicle(Vehicles.describe(v)) end
         end
         if Route.exists() and Route.plan.active then Route.calculate("left vehicle") end

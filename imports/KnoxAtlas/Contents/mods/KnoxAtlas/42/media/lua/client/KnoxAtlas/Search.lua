@@ -354,12 +354,15 @@ function Search.job(text, x, y, limit, env)
         if looks("search") then
             for _, saved in ipairs(Places.searches) do near("search", -0.5, saved.name, { title = saved.name, search = saved }) end
         end
+        if looks("setting") then
+            for _, s in ipairs(env.settings or {}) do near("setting", 0.5, s.name, { title = s.name, setting = s.id }, nil, { { string.lower(s.tip), "explanation" } }) end
+        end
         if looks("collection") then
             for _, c in ipairs(Places.collections) do near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }) end
         end
         return true
     end
-    if looks("item") then
+    if looks("item") and env.typos ~= false then
         -- Typo matching only when nothing at all matched as typed.
         local memo, scan = {}, nil
         phases[#phases + 1] = function()

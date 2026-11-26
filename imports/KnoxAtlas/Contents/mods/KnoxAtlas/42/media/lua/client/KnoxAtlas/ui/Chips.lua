@@ -71,7 +71,7 @@ function Chips:prerender()
         local c = lit and Theme.accent or Theme.dim
         self:drawRect(b.x, b.y, b.w, b.h, i == hover and 0.5 or 0.3, 0.3, 0.3, 0.32)
         self:drawRectBorder(b.x, b.y, b.w, b.h, 0.8, c[1], c[2], c[3])
-        self:drawText(self:chipText(chip), b.x + PAD, b.y + 2, lit and c[1] or Theme.text[1], lit and c[2] or Theme.text[2], lit and c[3] or Theme.text[3], 1, UIFont.Small)
+        self:drawText(self:chipText(chip), b.x + PAD, b.y + 2, lit and c[1] or Theme.text[1], lit and c[2] or Theme.text[2], lit and c[3] or Theme.text[3], 1, Theme.small)
     end
 end
 

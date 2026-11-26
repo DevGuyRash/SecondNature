@@ -311,10 +311,35 @@ end
 local UNKNOWN_RISK = 0.5
 local samples = 0
 
+-- How an edge stands with the player's no-go areas: "hard" when it passes through one
+-- never to be entered, "soft" through one to avoid if possible, false otherwise.
+-- Worked out once for each edge and each calculation (opts.areaMemo).
+function Roads.inArea(edge, areas, memo)
+    local known = memo and memo[edge.id]
+    if known ~= nil then return known end
+    local found = false
+    for _, a in ipairs(areas) do
+        for i = 1, #edge.pts / 2 - 1 do
+            local o = i * 2
+            if Util.project(a.x, a.y, edge.pts[o - 1], edge.pts[o], edge.pts[o + 1], edge.pts[o + 2]) <= a.r then
+                if a.hard then found = "hard" break end
+                found = "soft"
+            end
+        end
+        if found == "hard" then break end
+    end
+    if memo then memo[edge.id] = found end
+    return found
+end
+
 local function edgeCost(edge, opts)
     if opts.avoid and opts.avoid[edge.id] then return nil end
+    local area = opts.areas and #opts.areas > 0 and Roads.inArea(edge, opts.areas, opts.areaMemo)
+    if area == "hard" then return nil end
     local cost = edge.length
     if opts.objective == "fast" then cost = edge.length * 22 / Roads.speed(edge.street) + 6
+    -- Half the time it takes and half the distance.
+    elseif opts.objective == "balanced" then cost = (edge.length * 22 / Roads.speed(edge.street) + 6 + edge.length) / 2
     elseif opts.objective == "quiet" and opts.risk then
         if edge.risk == nil then
             local steps, sum = math.max(1, math.floor(edge.length / 60)), 0
@@ -330,6 +355,7 @@ local function edgeCost(edge, opts)
     if opts.avoidHighways and edge.street.highway then cost = cost * 4 end
     -- The player's own word on a road: costs, never rules (those are opts.avoid).
     if opts.soft and opts.soft[edge.id] then cost = cost * 4 end
+    if area == "soft" then cost = cost * 4 end
     if opts.prefer and opts.prefer[edge.id] then cost = cost * 0.5 end
     return cost
 end

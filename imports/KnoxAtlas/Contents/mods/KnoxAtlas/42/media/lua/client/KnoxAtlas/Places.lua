@@ -96,7 +96,14 @@ function Places.aRoute(row)
     end
     for _, k in ipairs(row.prefer or {}) do if type(k) ~= "table" or not coordinate(k.x) or not coordinate(k.y) then return nil end end
     -- What a route needs to be used, from what it has.
-    if row.objective ~= "fast" and row.objective ~= "short" and row.objective ~= "quiet" then row.objective = "fast" end
+    if row.areas ~= nil and type(row.areas) ~= "table" then return nil end
+    for _, a in ipairs(row.areas or {}) do
+        if type(a) ~= "table" or not coordinate(a.x) or not coordinate(a.y) or type(a.r) ~= "number" or a.r <= 0 or a.r > 2000 then return nil end
+        if a.hard ~= nil and a.hard ~= true then return nil end
+    end
+    row.areas = row.areas or {}
+    local OBJECTIVES = { fast = true, short = true, quiet = true, fuel = true, balanced = true }
+    if not OBJECTIVES[row.objective] then row.objective = "fast" end
     row.avoidHighways = row.avoidHighways == true
     local next = 1
     for _, stop in ipairs(row.stops) do if stop.id >= next then next = stop.id + 1 end end

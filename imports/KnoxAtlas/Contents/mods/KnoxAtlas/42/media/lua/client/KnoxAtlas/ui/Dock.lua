@@ -311,7 +311,7 @@ local function targetView(sel)
 end
 
 -- Why a leg is a straight line, where the player can do something about it.
-local WHY = { ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen" }
+local WHY = { ["inside a no-go area"] = "whyArea", ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen" }
 
 local KIND_ICON = { item = "map_question", place = "map_skyscraper", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target",
     building = "map_skyscraper", container = "map_lock", fixture = "map_lock", search = "map_question", collection = "map_star" }
@@ -446,6 +446,10 @@ local function tripView()
                     Menus.open(choices, { surface = "trip", focus = list }, sx, sy)
                 end }
         end
+    end
+    for _, a in ipairs(Route.plan.areas or {}) do
+        rows[#rows + 1] = { title = t("areaRow", Game.distance(a.r * 2)), sub = a.hard and t("areaRowHard") or t("areaRowSoft"), icon = "map_x", run = function() Actions.centerOn(a.x, a.y) end,
+            menu = function(_, sx, sy, list) Menus.open({ { id = "remove", label = t("areaRemove"), run = function() return Route.removeArea(a) end } }, { surface = "trip", focus = list }, sx, sy) end }
     end
     for _, key in ipairs(Route.lostRoads()) do
         rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,

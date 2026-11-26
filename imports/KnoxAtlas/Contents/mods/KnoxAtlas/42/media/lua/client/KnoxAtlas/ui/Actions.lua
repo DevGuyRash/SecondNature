@@ -266,6 +266,32 @@ function Actions.moveStop(stop, to)
     return ok, why
 end
 
+-- On the map: circles to keep out of, never or if possible, and taking them away.
+local function areaChildren(hard)
+    return function(ctx)
+        local rows = {}
+        for _, r in ipairs({ 25, 50, 100, 200 }) do
+            rows[#rows + 1] = { id = "r" .. r, label = t("areaRadius", Game.distance(r)), run = function() return Route.addArea(ctx.target.x, ctx.target.y, r, hard) end }
+        end
+        return rows
+    end
+end
+local function areaWhen(ctx)
+    if not ctx.target or ctx.target.kind ~= "point" then return false, "not a point" end
+    if not Route.exists() then return false, "no route" end
+    return true
+end
+local areaSoft = { id = "areaSoft", icon = "map_x", label = function() return t("areaSoft") end, when = areaWhen, children = areaChildren(false) }
+local areaHard = { id = "areaHard", icon = "map_x", label = function() return t("areaHard") end, when = areaWhen, children = areaChildren(true) }
+local areaRemove = { id = "areaRemove", icon = "map_x", label = function() return t("areaRemove") end,
+    when = function(ctx) return ctx.x ~= nil and #Route.areasAt(ctx.x, ctx.y) > 0, "no area here" end,
+    run = function(ctx)
+        local n = 0
+        for _, a in ipairs(Route.areasAt(ctx.x, ctx.y)) do if Route.removeArea(a) then n = n + 1 end end
+        return n > 0
+    end }
+Actions.areaRemove = areaRemove
+
 -- On the map: where a vehicle should be left for one of the stops.
 local approach = { id = "approach", icon = "map_steeringwheel", label = function() return t("stopApproach") end,
     when = function(ctx)
@@ -322,7 +348,8 @@ Actions.routeChildren = function()
             when = function() return Route.exists() and not Route.plan.active, "already following" end, run = function() return Route.start() end },
         { id = "pause", label = t("routePause"), when = function() return Route.exists() and Route.plan.active, "not following" end, run = function() Route.pause() end },
         { id = "prefer", label = t("routePrefer"), when = function() return Route.exists(), "no route" end, children = function()
-            return { objective("fast"), objective("short"), objective("quiet"),
+            return { objective("fast"), objective("short"), objective("balanced"), objective("fuel"), objective("quiet"),
+                { id = "surfaces", info = true, label = t("surfacesUnknown") },
                 { id = "highways", label = t("avoidHighways"), checked = function() return Route.plan and Route.plan.avoidHighways == true end, run = function() Route.setHighways(not (Route.plan and Route.plan.avoidHighways)) end } }
         end },
         { id = "order", label = t("routeOrder"), when = function() return pendingCount() >= 3, "fewer than three stops" end, run = function() return Route.optimise() and "improved" or false, "already the best order" end },
@@ -457,7 +484,7 @@ function Actions.settingMenu(id)
     return rows
 end
 
-Actions.map = { pickedMenu, goHere, addStops, stopMenu, approach, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
+Actions.map = { pickedMenu, goHere, addStops, stopMenu, approach, areaSoft, areaHard, areaRemove, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
     when = function(ctx)
         if not ctx.target then return false, "no target" end
         if not Game.loaded then return false, "still loading" end

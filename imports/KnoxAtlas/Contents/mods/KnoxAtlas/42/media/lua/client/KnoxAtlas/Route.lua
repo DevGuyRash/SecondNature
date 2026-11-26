@@ -75,7 +75,18 @@ local function options()
     table.sort(list)
     local hard = false
     for _ in pairs(avoid) do hard = true end
-    return { objective = plan.objective, avoidHighways = plan.avoidHighways, avoid = avoid, soft = soft, prefer = prefer, avoiding = hard, risk = Route.env.risk,
+    local areas = {}
+    for _, a in ipairs(plan.areas or {}) do
+        areas[#areas + 1] = a
+        list[#list + 1] = (a.hard and "H" or "S") .. a.x .. "," .. a.y .. "," .. a.r
+    end
+    -- A road shut by an area never entered is as much the player's doing as one never driven.
+    for _, a in ipairs(areas) do if a.hard then hard = true end end
+    -- Least fuel: the only thing measured is fuel per tile for each vehicle, so it is the
+    -- shortest way; said as such, not dressed up as more.
+    local objective = plan.objective == "fuel" and "short" or plan.objective
+    return { objective = objective, avoidHighways = plan.avoidHighways, avoid = avoid, soft = soft, prefer = prefer, avoiding = hard, risk = Route.env.risk,
+        areas = areas, areaMemo = {},
         key = plan.objective .. tostring(plan.avoidHighways) .. table.concat(list, ",") .. tostring(Route.env.driving()) }
 end
 
@@ -128,6 +139,10 @@ local function legJob(input, opts)
     end
     if onFoot and straight < Route.DIRECT then return only("close") end
     if not Roads.ready then return only("roads not ready") end
+    -- An end inside an area never to be entered cannot be reached by road; said so.
+    for _, a in ipairs(opts.areas or {}) do
+        if a.hard and (Util.dist(a.x, a.y, input.tx, input.ty) <= a.r or Util.dist(a.x, a.y, input.x, input.y) <= a.r) then return only("inside a no-go area") end
+    end
     local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, opts, input.vias, input.dirs)
     return function()
         if not step() then return false end
@@ -269,7 +284,7 @@ end
 
 local function ensure()
     if not Route.plan then
-        Route.plan = { stops = {}, vias = {}, avoid = {}, prefer = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false }
+        Route.plan = { stops = {}, vias = {}, avoid = {}, prefer = {}, areas = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false }
     end
     return Route.plan
 end
@@ -542,6 +557,39 @@ function Route.optimise()
     plan.stops = done
     changed("optimise")
     return true
+end
+
+-- A circle on the map to keep out of: `hard` never entered, else avoided if possible.
+Route.AREAS = 30
+function Route.addArea(x, y, r, hard)
+    if not Route.exists() then return false end
+    local plan = Route.plan
+    plan.areas = plan.areas or {}
+    if #plan.areas >= Route.AREAS then return false, "too many" end
+    remember()
+    plan.areas[#plan.areas + 1] = { x = math.floor(x), y = math.floor(y), r = r, hard = hard or nil }
+    changed("area added")
+    return true
+end
+
+function Route.removeArea(area)
+    local plan = Route.plan
+    for i, a in ipairs(plan and plan.areas or {}) do
+        if a == area then
+            remember()
+            table.remove(plan.areas, i)
+            changed("area removed")
+            return true
+        end
+    end
+    return false
+end
+
+-- The areas a point is in.
+function Route.areasAt(x, y)
+    local out = {}
+    for _, a in ipairs(Route.plan and Route.plan.areas or {}) do if Util.dist(a.x, a.y, x, y) <= a.r then out[#out + 1] = a end end
+    return out
 end
 
 function Route.setObjective(objective)

@@ -186,13 +186,25 @@ local nearest = { id = "nearest", job = nearestJob, icon = "map_question", label
 
 -- Roads --------------------------------------------------------------------
 
+-- Must use (either way, or heading one way), prefer, avoid if possible, never, or no
+-- preference. Each replaces whatever was chosen for the stretch before.
 local function roadChildren(ctx)
     local edge = ctx.road
-    local choice = Route.roadChoice(edge)
+    local choice, heading = Route.roadChoice(edge)
     local function option(id, value)
-        return { id = id, label = t("road_" .. id), checked = function() return choice == value end, run = function() return Route.chooseRoad(edge, value) and id end }
+        return { id = id, label = t("road_" .. id), checked = function() return choice == value and heading == nil end, run = function() return Route.chooseRoad(edge, value) and id end }
     end
-    return { option("use", "use"), option("avoid", "avoid"), { id = "any", label = t("road_any"), when = function() return choice ~= nil, "no choice made" end, run = function() return Route.chooseRoad(edge, nil) and "any" end } }
+    local rows = { option("use", "use") }
+    local h1, h2 = Route.headings(edge)
+    for _, h in ipairs(h1 ~= h2 and { h1, h2 } or {}) do
+        rows[#rows + 1] = { id = "use" .. h, label = t("road_heading", h), checked = function() return choice == "use" and heading == h end,
+            run = function() return Route.chooseRoad(edge, "use", h) and ("use " .. h) end }
+    end
+    rows[#rows + 1] = option("prefer", "prefer")
+    rows[#rows + 1] = option("soft", "soft")
+    rows[#rows + 1] = option("avoid", "avoid")
+    rows[#rows + 1] = { id = "any", label = t("road_any"), when = function() return choice ~= nil, "no choice made" end, run = function() return Route.chooseRoad(edge, nil) and "any" end }
+    return rows
 end
 local road = { id = "road", icon = "map_steeringwheel", label = function(ctx) return ctx.road.street.name end,
     when = function(ctx)

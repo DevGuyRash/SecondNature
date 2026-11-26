@@ -52,29 +52,36 @@ function Route.lostRoads()
     if Route.plan and Roads.ready then
         for _, v in ipairs(Route.plan.vias) do if v.lost then out[#out + 1] = v.key end end
         for _, k in ipairs(Route.plan.avoid) do if k.lost then out[#out + 1] = k end end
+        for _, k in ipairs(Route.plan.prefer or {}) do if k.lost then out[#out + 1] = k end end
     end
     return out
 end
 
+-- Roads the player said something about, by edge: never (a hard rule), avoid if
+-- possible and prefer (costs). A choice that matches no road is kept and marked lost.
 local function options()
     local plan = Route.plan
-    local avoid, list = {}, {}
-    for _, k in ipairs(Roads.ready and plan.avoid or {}) do
+    local avoid, soft, prefer, list = {}, {}, {}, {}
+    local function bind(k, into, mark)
         local edge = Roads.fromKey(k)
         k.lost = edge == nil or nil
         if edge then
-            avoid[edge.id] = true
-            list[#list + 1] = edge.id
-        else Log.step("avoided road missing", { road = k }) end
+            into[edge.id] = true
+            list[#list + 1] = mark .. edge.id
+        else Log.step("road choice missing", { road = k, kind = mark }) end
     end
+    for _, k in ipairs(Roads.ready and plan.avoid or {}) do bind(k, k.soft and soft or avoid, k.soft and "s" or "a") end
+    for _, k in ipairs(Roads.ready and plan.prefer or {}) do bind(k, prefer, "p") end
     table.sort(list)
-    return { objective = plan.objective, avoidHighways = plan.avoidHighways, avoid = avoid, avoiding = #list > 0, risk = Route.env.risk,
+    local hard = false
+    for _ in pairs(avoid) do hard = true end
+    return { objective = plan.objective, avoidHighways = plan.avoidHighways, avoid = avoid, soft = soft, prefer = prefer, avoiding = hard, risk = Route.env.risk,
         key = plan.objective .. tostring(plan.avoidHighways) .. table.concat(list, ",") .. tostring(Route.env.driving()) }
 end
 
 -- What a leg depends on. An earlier leg with the same signature is still right.
 local function inputs(x, y, stop, opts)
-    local vias, choices, ids, missing = {}, {}, {}, false
+    local vias, choices, ids, dirs, missing = {}, {}, {}, {}, false
     for _, v in ipairs(Roads.ready and Route.plan.vias or {}) do
         -- A chosen road counts once; going back to it later would be wrong.
         if v.stop == stop.id and not v.passed then
@@ -83,7 +90,10 @@ local function inputs(x, y, stop, opts)
             if edge then
                 vias[#vias + 1] = edge
                 choices[#choices + 1] = v
-                ids[#ids + 1] = edge.id
+                -- A direction is kept as the compass heading it was chosen with, so it
+                -- means the same if the road's ends are numbered the other way next time.
+                dirs[#vias] = v.heading and Route.dirOf(edge, v.heading) or false
+                ids[#ids + 1] = edge.id .. (dirs[#vias] and ("/" .. dirs[#vias]) or "")
             else
                 missing = true
                 Log.step("chosen road missing", { road = v.key })
@@ -94,7 +104,7 @@ local function inputs(x, y, stop, opts)
     -- is on foot. A stop indoors or upstairs never gets a road of its own.
     local tx, ty = Route.target(stop)
     local sig = table.concat({ tostring(x), tostring(y), tostring(tx), tostring(ty), opts.key, table.concat(ids, ","), tostring(Roads.ready) }, "|")
-    return { x = x, y = y, tx = tx, ty = ty, stop = stop, vias = vias, choices = choices, missing = missing, sig = sig }
+    return { x = x, y = y, tx = tx, ty = ty, stop = stop, vias = vias, dirs = dirs, choices = choices, missing = missing, sig = sig }
 end
 
 -- Where a leg to a stop ends: its approach when driving, else the stop.
@@ -118,7 +128,7 @@ local function legJob(input, opts)
     end
     if onFoot and straight < Route.DIRECT then return only("close") end
     if not Roads.ready then return only("roads not ready") end
-    local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, opts, input.vias)
+    local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, opts, input.vias, input.dirs)
     return function()
         if not step() then return false end
         local found = result.route
@@ -259,7 +269,7 @@ end
 
 local function ensure()
     if not Route.plan then
-        Route.plan = { stops = {}, vias = {}, avoid = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false }
+        Route.plan = { stops = {}, vias = {}, avoid = {}, prefer = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false }
     end
     return Route.plan
 end
@@ -555,20 +565,40 @@ end
 local function sameRoad(a, b) return a.street == b.street and Util.dist(a.x, a.y, b.x, b.y) < 3 end
 
 -- What the player has decided about a stretch of road: nil, "use" or "avoid".
-function Route.roadChoice(edge)
-    if not Route.plan then return nil end
-    local k = Roads.keyOf(edge)
-    for _, v in ipairs(Route.plan.vias) do if sameRoad(v.key, k) then return "use" end end
-    for _, v in ipairs(Route.plan.avoid) do if sameRoad(v, k) then return "avoid" end end
+-- Which way along an edge a compass heading means: 1 from its first end to its last,
+-- 2 the other way. The heading is the one from end to end, so a bend does not matter.
+function Route.dirOf(edge, heading)
+    if Util.compass(edge.a.x, edge.a.y, edge.b.x, edge.b.y) == heading then return 1 end
+    if Util.compass(edge.b.x, edge.b.y, edge.a.x, edge.a.y) == heading then return 2 end
     return nil
 end
 
-function Route.chooseRoad(edge, choice)
+-- The headings an edge can be driven in, from end to end.
+function Route.headings(edge)
+    return Util.compass(edge.a.x, edge.a.y, edge.b.x, edge.b.y), Util.compass(edge.b.x, edge.b.y, edge.a.x, edge.a.y)
+end
+
+-- What the player chose for a road: "use" (and the heading, if one), "prefer", "soft"
+-- (avoid if possible), "avoid" (never), or nil.
+function Route.roadChoice(edge)
+    if not Route.plan then return nil end
+    local k = Roads.keyOf(edge)
+    for _, v in ipairs(Route.plan.vias) do if sameRoad(v.key, k) then return "use", v.heading end end
+    for _, v in ipairs(Route.plan.prefer or {}) do if sameRoad(v, k) then return "prefer" end end
+    for _, v in ipairs(Route.plan.avoid) do if sameRoad(v, k) then return v.soft and "soft" or "avoid" end end
+    return nil
+end
+
+-- `heading`, with "use", is the compass heading it has to be driven in.
+function Route.chooseRoad(edge, choice, heading)
     if not Route.exists() then return false end
     remember()
     local k = Roads.keyOf(edge)
-    for i = #Route.plan.vias, 1, -1 do if sameRoad(Route.plan.vias[i].key, k) then table.remove(Route.plan.vias, i) end end
-    for i = #Route.plan.avoid, 1, -1 do if sameRoad(Route.plan.avoid[i], k) then table.remove(Route.plan.avoid, i) end end
+    local plan = Route.plan
+    plan.prefer = plan.prefer or {}
+    for i = #plan.vias, 1, -1 do if sameRoad(plan.vias[i].key, k) then table.remove(plan.vias, i) end end
+    for i = #plan.avoid, 1, -1 do if sameRoad(plan.avoid[i], k) then table.remove(plan.avoid, i) end end
+    for i = #plan.prefer, 1, -1 do if sameRoad(plan.prefer[i], k) then table.remove(plan.prefer, i) end end
     if choice == "use" then
         -- The leg that passes closest to the road is the one it belongs to.
         local best, bestD = Route.nextStop(), nil
@@ -580,11 +610,26 @@ function Route.chooseRoad(edge, choice)
             end
         end
         if not best then table.remove(Route.undo) return false end
-        Route.plan.vias[#Route.plan.vias + 1] = { key = k, stop = best.id }
-    elseif choice == "avoid" then
-        Route.plan.avoid[#Route.plan.avoid + 1] = k
+        plan.vias[#plan.vias + 1] = { key = k, stop = best.id, heading = heading }
+    elseif choice == "avoid" or choice == "soft" then
+        k.soft = choice == "soft" or nil
+        plan.avoid[#plan.avoid + 1] = k
+    elseif choice == "prefer" then
+        plan.prefer[#plan.prefer + 1] = k
     end
-    changed("road " .. tostring(choice))
+    changed("road " .. tostring(choice) .. (heading and (" " .. heading) or ""))
+    return true
+end
+
+-- Every road the player said never to use becomes one to avoid if possible: the way to
+-- let a chosen road be reached, when the player says so.
+function Route.softenAvoided()
+    local hard = 0
+    for _, k in ipairs(Route.plan and Route.plan.avoid or {}) do if not k.soft then hard = hard + 1 end end
+    if hard == 0 then return false end
+    remember()
+    for _, k in ipairs(Route.plan.avoid) do k.soft = true end
+    changed("avoided roads softened")
     return true
 end
 
@@ -595,6 +640,7 @@ function Route.dropRoad(key)
     local removed = false
     for i = #Route.plan.vias, 1, -1 do if sameRoad(Route.plan.vias[i].key, key) then table.remove(Route.plan.vias, i) removed = true end end
     for i = #Route.plan.avoid, 1, -1 do if sameRoad(Route.plan.avoid[i], key) then table.remove(Route.plan.avoid, i) removed = true end end
+    for i = #(Route.plan.prefer or {}), 1, -1 do if sameRoad(Route.plan.prefer[i], key) then table.remove(Route.plan.prefer, i) removed = true end end
     if not removed then table.remove(Route.undo) return false end
     changed("road choice removed")
     return true
@@ -602,7 +648,7 @@ end
 
 function Route.clearRoads()
     remember()
-    Route.plan.vias, Route.plan.avoid = {}, {}
+    Route.plan.vias, Route.plan.avoid, Route.plan.prefer = {}, {}, {}
     changed("roads cleared")
 end
 

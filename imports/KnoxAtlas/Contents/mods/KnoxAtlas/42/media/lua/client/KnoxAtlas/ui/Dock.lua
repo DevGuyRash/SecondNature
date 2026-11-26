@@ -430,6 +430,23 @@ local function tripView()
         rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
             menu = placeMenu(target), run = function() Actions.centerOn(stop.x, stop.y) end }
     end
+    -- A chosen road that the roads never driven keep out of reach: shown with the ways
+    -- out, for the player to pick; nothing gives way by itself.
+    for _, leg in ipairs(Route.legs) do
+        if leg.direct and leg.why == "the chosen road cannot be reached" then
+            local stop = leg.stop
+            rows[#rows + 1] = { title = t("conflict"), sub = t("conflictHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
+                menu = function(_, sx, sy, list)
+                    local choices = { { id = "soften", label = t("conflictSoften"), when = function() return Route.plan ~= nil and #Route.plan.avoid > 0, "nothing avoided" end, run = function() return Route.softenAvoided() end } }
+                    for _, v in ipairs(Route.plan.vias) do
+                        if v.stop == stop.id then
+                            choices[#choices + 1] = { id = "drop" .. #choices, label = t("conflictDrop", Actions.roadName(v.key)), run = function() return Route.dropRoad(v.key) end }
+                        end
+                    end
+                    Menus.open(choices, { surface = "trip", focus = list }, sx, sy)
+                end }
+        end
+    end
     for _, key in ipairs(Route.lostRoads()) do
         rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,
             menu = function(_, sx, sy, list) Menus.open(Actions.lostRoads(), { surface = "trip", focus = list }, sx, sy) end }

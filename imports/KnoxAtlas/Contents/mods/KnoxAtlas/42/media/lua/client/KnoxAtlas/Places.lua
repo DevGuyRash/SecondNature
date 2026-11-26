@@ -84,15 +84,24 @@ function Places.aRoute(row)
         if stop.z ~= nil and (type(stop.z) ~= "number" or stop.z ~= math.floor(stop.z) or stop.z < -32 or stop.z > 31) then return nil end
         if stop.approach ~= nil and (type(stop.approach) ~= "table" or not coordinate(stop.approach.x) or not coordinate(stop.approach.y)) then return nil end
     end
-    for _, v in ipairs(row.vias or {}) do if type(v) ~= "table" or type(v.key) ~= "table" or not coordinate(v.key.x) or not coordinate(v.key.y) then return nil end end
-    for _, k in ipairs(row.avoid or {}) do if type(k) ~= "table" or not coordinate(k.x) or not coordinate(k.y) then return nil end end
+    local HEADINGS = { N = true, NE = true, E = true, SE = true, S = true, SW = true, W = true, NW = true }
+    if row.prefer ~= nil and type(row.prefer) ~= "table" then return nil end
+    for _, v in ipairs(row.vias or {}) do
+        if type(v) ~= "table" or type(v.key) ~= "table" or not coordinate(v.key.x) or not coordinate(v.key.y) then return nil end
+        if v.heading ~= nil and not HEADINGS[v.heading] then return nil end
+    end
+    for _, k in ipairs(row.avoid or {}) do
+        if type(k) ~= "table" or not coordinate(k.x) or not coordinate(k.y) then return nil end
+        if k.soft ~= nil and k.soft ~= true then return nil end
+    end
+    for _, k in ipairs(row.prefer or {}) do if type(k) ~= "table" or not coordinate(k.x) or not coordinate(k.y) then return nil end end
     -- What a route needs to be used, from what it has.
     if row.objective ~= "fast" and row.objective ~= "short" and row.objective ~= "quiet" then row.objective = "fast" end
     row.avoidHighways = row.avoidHighways == true
     local next = 1
     for _, stop in ipairs(row.stops) do if stop.id >= next then next = stop.id + 1 end end
     if type(row.nextId) ~= "number" or row.nextId < next then row.nextId = next end
-    row.vias, row.avoid = row.vias or {}, row.avoid or {}
+    row.vias, row.avoid, row.prefer = row.vias or {}, row.avoid or {}, row.prefer or {}
     return row
 end
 

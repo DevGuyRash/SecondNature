@@ -328,6 +328,9 @@ local function edgeCost(edge, opts)
         cost = edge.length * (1 + 6 * edge.risk)
     end
     if opts.avoidHighways and edge.street.highway then cost = cost * 4 end
+    -- The player's own word on a road: costs, never rules (those are opts.avoid).
+    if opts.soft and opts.soft[edge.id] then cost = cost * 4 end
+    if opts.prefer and opts.prefer[edge.id] then cost = cost * 0.5 end
     return cost
 end
 
@@ -389,7 +392,11 @@ local function searcher(from, to, opts)
         if not goal[s.node.id] or s.cost < goal[s.node.id].cost then goal[s.node.id] = s end
         slack = math.max(slack, Util.dist(s.node.x, s.node.y, gx, gy) - s.cost)
     end
-    local function bound(n) return math.max(0, Util.dist(n.x, n.y, gx, gy) - slack) end
+    -- Every cost is at least a tile a tile, except on a road the player prefers, which
+    -- costs half: the bound shrinks with it, or it would skip the preferred way.
+    local floor = 1
+    if opts.prefer then for _ in pairs(opts.prefer) do floor = 0.5 break end end
+    local function bound(n) return math.max(0, Util.dist(n.x, n.y, gx, gy) - slack) * floor end
     local best, came, heap, closed = {}, {}, {}, {}
     for _, s in ipairs(starts) do
         if not best[s.node.id] or s.cost < best[s.node.id] then
@@ -511,9 +518,11 @@ end
 -- Drives from one point to another, through `vias` (edges, in order, either way).
 -- opts = { objective = "short"|"fast"|"quiet", avoidHighways, avoid = {[edgeId]=true}, risk = fn(x,y) }
 -- Returns step and a table; once step returns true it holds `route`, or `why` there is none.
-function Roads.routeJob(x1, y1, x2, y2, opts, vias)
+-- dirs[i], when set, is the only way the i-th via may be driven: 1 from its end a to
+-- b, 2 from b to a.
+function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs)
     local out = {}
-    opts, vias = opts or {}, vias or {}
+    opts, vias, dirs = opts or {}, vias or {}, dirs or {}
     local from, to, states, stage, dir, s = nil, nil, nil, 1, 1, 0
     local nextStates, best, running, result, cost = nil, nil, nil, nil, 0
 
@@ -567,6 +576,8 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias)
             return true
         end
         local target = to
+        -- A via that has to be driven one way is not entered from its other end.
+        if via and dirs[stage] and dirs[stage] ~= dir then return false end
         if via then
             local enter = dir == 1 and via.a or via.b
             target = { node = enter, x = enter.x, y = enter.y }

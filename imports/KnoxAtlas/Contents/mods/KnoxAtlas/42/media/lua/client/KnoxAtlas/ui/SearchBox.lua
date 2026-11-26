@@ -192,6 +192,7 @@ end
 -- Searches over the next frames; what was found before stays until then.
 function SearchBox:runSearch(text)
     local began = getTimestampMs()
+    self.packsSeen = require("KnoxAtlas/Packs").version
     local x, y = Game.position()
     local job = Search.job(text, x, y, Options.get("results"), { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), typos = Options.get("typos"), settings = settingNames() })
     -- Set first: an answer that comes at once replaces it.
@@ -420,7 +421,9 @@ function SearchBox:show(text, job, began)
     -- Listed places come only from the sources in use: say which are not.
     local Packs = require "KnoxAtlas/Packs"
     local missing = #Packs.problems()
-    if missing > 0 and job.facets and job.facets.kind and job.facets.kind.listed then
+    if job.packsBusy then rows[#rows + 1] = { title = t("sourcesBusy"), icon = "map_book" } end
+    -- Shown when listed places were found, and when nothing was: either may be missing some.
+    if missing > 0 and (#results == 0 or (job.facets and job.facets.kind and job.facets.kind.listed)) then
         rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()
             -- The field searches again by itself once its text changes.
             self.entry:setText("kind:source")
@@ -464,6 +467,10 @@ function SearchBox:prerender()
             self.lastText = text
             self.list:setRows({ { title = t("gettingReady") } })
         end
+    elseif self.packsSeen and self.packsSeen ~= require("KnoxAtlas/Packs").version and Util.trim(text) ~= "" and text == self.lastText then
+        -- A source was turned off, put first or read again: what it gave is not shown as it was.
+        self.packsSeen = nil
+        Log.guard("search:run", self.runSearch, self, text)
     elseif text ~= self.lastText and now - self.pendingAt >= Options.get("delay") or self.waiting then
         self.waiting = false
         self.lastText = text

@@ -30,7 +30,7 @@ Packs.MOST = 20000 -- places in one pack
 Packs.LONGEST = 2000 -- characters in one line
 Packs.DOMAINS = { places = true } -- what this version can use
 Packs.FIELDS = { "name", "cat", "place" } -- the ones whose provider the player can choose
-Packs.LINES = 100 -- lines read in one step
+Packs.LINES = 25 -- lines read in one step: about half a millisecond in plain Lua 5.1
 
 local function text(v, most)
     if type(v) ~= "string" then return nil end
@@ -134,11 +134,20 @@ local function put(cols, r)
     cols.cat[i], cols.key[i] = r.cat or false, r.key or false
 end
 
+-- A cheap fingerprint of the lines, to tell a changed pack from the kept copy when its
+-- author forgot to raise the version.
+local function mix(sum, line)
+    local n = #line
+    local b = n > 0 and string.byte(line, math.floor(n / 2) + 1) or 0
+    local e = n > 0 and string.byte(line, n) or 0
+    return (sum * 31 + n * 7 + b * 3 + e) % 2147483647
+end
+
 -- Reads a pack as a job from anything with readLine(). The table it fills holds the
 -- `manifest` and `cols` once the whole file was good, or `problem` and the `line` it is on.
 function Packs.readJob(reader)
-    local out = { line = 0 }
-    local cols, ids, manifest = columns(), {}, nil
+    local out = { line = 0, sum = 0 }
+    local cols, ids, keys, manifest, ended = columns(), {}, {}, nil, false
     local function fail(why)
         out.problem, out.cols = why, nil
         return true
@@ -147,28 +156,40 @@ function Packs.readJob(reader)
         for _ = 1, Packs.LINES do
             local ok, line = pcall(reader.readLine, reader)
             if not ok then return fail("unreadable") end
-            if line == nil then out.line = out.line + 1 return fail("cut short") end
             out.line = out.line + 1
-            if #line > Packs.LONGEST then return fail("line too long") end
-            local value = Json.decode(line)
-            if type(value) ~= "table" then return fail("not JSON") end
-            if not manifest then
-                local why
-                manifest, why = Packs.manifest(value)
-                if not manifest then return fail("manifest: " .. why) end
-                out.manifest = manifest
-            elseif value["end"] ~= nil then
-                if value["end"] ~= cols.n then return fail("count") end
-                if cols.n == 0 then return fail("empty") end
-                out.cols = cols
-                return true
+            if ended then
+                -- Nothing but blank lines after the end.
+                if line == nil then
+                    out.cols = cols
+                    return true
+                end
+                if string.find(line, "%S") then return fail("text after the end") end
             else
-                if cols.n >= Packs.MOST then return fail("too many") end
-                local r, why = Packs.record(value)
-                if not r then return fail("place: " .. why) end
-                if ids[r.id] then return fail("place: same id twice") end
-                ids[r.id] = true
-                put(cols, r)
+                if line == nil then return fail("cut short") end
+                if #line > Packs.LONGEST then return fail("line too long") end
+                out.sum = mix(out.sum, line)
+                local value = Json.decode(line)
+                if type(value) ~= "table" then return fail("not JSON") end
+                if not manifest then
+                    local why
+                    manifest, why = Packs.manifest(value)
+                    if not manifest then return fail("manifest: " .. why) end
+                    out.manifest = manifest
+                elseif value["end"] ~= nil then
+                    if value["end"] ~= cols.n then return fail("count") end
+                    if cols.n == 0 then return fail("empty") end
+                    ended = true
+                else
+                    if cols.n >= Packs.MOST then return fail("too many") end
+                    local r, why = Packs.record(value)
+                    if not r then return fail("place: " .. why) end
+                    if ids[r.id] then return fail("place: same id twice") end
+                    -- A key names one place; within a pack it cannot name two.
+                    if r.key and keys[r.key] then return fail("place: same key twice") end
+                    ids[r.id] = true
+                    if r.key then keys[r.key] = true end
+                    put(cols, r)
+                end
             end
         end
         return false
@@ -184,44 +205,63 @@ function Packs.cacheRows(p)
     return rows, function(i)
         if i == 0 then
             return { pack = Packs.FORMAT, providerId = m.id, lineageId = m.lineage, version = m.version, license = m.license, attribution = m.attribution,
-                domains = m.domains, builds = m.builds, maps = m.maps, updated = m.updated, name = m.name, n = c.n }
+                domains = m.domains, builds = m.builds, maps = m.maps, updated = m.updated, name = m.name, n = c.n, sum = p.sum }
         end
         -- false where there is no value, so the list keeps its length.
         return { c.id[i], c.name[i], c.x[i], c.y[i], c.z[i], c.cat[i], c.key[i] }
     end
 end
 
--- The kept copy back: manifest and columns, or nil when it does not hold together.
-function Packs.fromCache(rows)
-    if not rows or #rows < 2 then return nil end
+-- The kept copy back, as a job: fills `manifest`, `cols` and `sum`, or leaves them nil
+-- when the copy does not hold together.
+function Packs.fromCacheJob(rows)
+    local out = {}
+    if not rows or #rows < 2 then return function() return true end, out end
     local m = Packs.manifest(rows[1])
-    if not m or rows[1].n ~= #rows - 1 then return nil end
-    local cols = columns()
-    for i = 2, #rows do
-        local row = rows[i]
-        local function v(k) if row[k] == false then return nil end return row[k] end
-        local r = type(row) == "table" and Packs.record({ id = v(1), name = v(2), x = v(3), y = v(4), z = v(5), cat = v(6), key = v(7) })
-        if not r then return nil end
-        put(cols, r)
-    end
-    return m, cols
+    if not m or rows[1].n ~= #rows - 1 then return function() return true end, out end
+    local cols, ids, i = columns(), {}, 2
+    return function()
+        for _ = 1, 60 do
+            local row = rows[i]
+            if not row then
+                out.manifest, out.cols, out.sum = m, cols, rows[1].sum
+                return true
+            end
+            i = i + 1
+            local function v(k) if row[k] == false then return nil end return row[k] end
+            local r = type(row) == "table" and Packs.record({ id = v(1), name = v(2), x = v(3), y = v(4), z = v(5), cat = v(6), key = v(7) })
+            if not r or ids[r.id] then return true end
+            ids[r.id] = true
+            put(cols, r)
+        end
+        return false
+    end, out
 end
 
 -- Which of a fresh read and a kept copy to use, and why. `fresh` is a finished
--- readJob's table or nil (no pack); `kept` is { manifest, cols } or nil.
---   use = "pack" | "cache" | nil; state = ok | stale | older | error | absent
-function Packs.decide(fresh, kept)
+-- readJob's table or nil (no pack); `kept` is { manifest, cols } or nil; `misfit(m)`
+-- says why a manifest is not for this game, or nil.
+--   use = "pack" | "cache" | nil; state = ok | stale | older | quarantined | error | absent
+function Packs.decide(fresh, kept, misfit)
+    misfit = misfit or function() return nil end
+    local keptFits = kept and not misfit(kept.manifest)
     if fresh and fresh.cols then
+        local wrong = misfit(fresh.manifest)
+        if wrong then
+            -- A pack for another build or map does not replace a copy that was for this one.
+            if keptFits then return "cache", "stale", "the pack is for another " .. wrong end
+            return nil, "quarantined", wrong
+        end
         if kept and kept.manifest.version > fresh.manifest.version then
             -- A pack older than one already seen is still old data.
-            return "cache", "older", "version " .. fresh.manifest.version .. " is older than " .. kept.manifest.version
+            if keptFits then return "cache", "older", "version " .. fresh.manifest.version .. " is older than " .. kept.manifest.version end
         end
         return "pack", "ok", nil
     end
     -- A pack no longer installed gives nothing; its kept copy stays in case it comes back.
     if not fresh then return nil, "absent", "not installed" end
     local why = fresh.problem .. " at line " .. fresh.line
-    if kept then return "cache", "stale", why end
+    if keptFits then return "cache", "stale", why end
     return nil, "error", why
 end
 
@@ -234,6 +274,12 @@ function Packs.order(field)
     end
     for _, id in ipairs(Packs.list) do if not seen[id] then out[#out + 1] = id seen[id] = true end end
     return out
+end
+
+-- The provider in use that comes first for a field.
+function Packs.first(field)
+    for _, id in ipairs(Packs.order(field)) do if Packs.usable(id) then return id end end
+    return nil
 end
 
 function Packs.usable(id)
@@ -249,39 +295,78 @@ function Packs.prefer(id, field)
     Packs.version = Packs.version + 1
 end
 
+-- Turns a provider on or off. Returns the job that rebuilds the shared keys.
 function Packs.setOn(id, on)
     Packs.settings.off[id] = (not on) or nil
-    Packs.reindex()
+    Packs.version = Packs.version + 1
+    return Packs.reindexJob()
 end
 
--- Shared keys, from the providers in use. Run whenever a provider comes or goes.
-function Packs.reindex()
-    local byKey = {}
-    for _, id in ipairs(Packs.list) do
-        if Packs.usable(id) then
-            local c = Packs.providers[id].cols
-            for i = 1, c.n do
+-- More records than this under one key is not one place listed by several providers.
+Packs.SHARED = 16
+
+-- Shared keys, from the providers in use, as a job. A key held by one record is a
+-- string "id\ti"; by several, a list of them. Until it is done, Packs.indexing is set
+-- and listed places are not searched.
+function Packs.reindexJob()
+    local byKey, p, i = {}, 1, 1
+    Packs.indexing = (Packs.indexing or 0) + 1
+    local mine = Packs.indexing
+    local crowded = 0
+    return function()
+        if Packs.indexing ~= mine then return true end -- a newer one took over
+        for _ = 1, 200 do
+            local id = Packs.list[p]
+            if not id then
+                Packs.byKey, Packs.indexing = byKey, nil
+                Packs.version = Packs.version + 1
+                if crowded > 0 then Log.warn("packs", { what = "keys shared by too many places", ignored = crowded, most = Packs.SHARED }) end
+                return true
+            end
+            local c = Packs.usable(id) and Packs.providers[id].cols
+            if not c or i > c.n then
+                p, i = p + 1, 1
+            else
                 local key = c.key[i]
-                if key then byKey[key] = (byKey[key] and (byKey[key] .. ";") or "") .. id .. "\t" .. i end
+                if key then
+                    local entry, here = byKey[key], id .. "\t" .. i
+                    if entry == nil then byKey[key] = here
+                    elseif type(entry) == "string" then byKey[key] = { entry, here }
+                    elseif #entry < Packs.SHARED then entry[#entry + 1] = here
+                    else crowded = crowded + 1 end
+                end
+                i = i + 1
             end
         end
+        return false
     end
-    Packs.byKey = byKey
-    Packs.version = Packs.version + 1
 end
 
--- Every provider's record of the place that record (id, i) is part of.
+function Packs.reindex()
+    local step = Packs.reindexJob()
+    while not step() do end
+end
+
+local function split(part)
+    local pid, at = string.match(part, "^(.-)\t(%d+)$")
+    return pid, tonumber(at)
+end
+
+-- Every provider's record of the place that record (id, i) is part of, and the key the
+-- place is known by: "k:" and the shared key, or "p:" provider ":" record id. Provider
+-- ids hold no ":", so the two cannot be mistaken for each other.
 function Packs.members(id, i)
     local c = Packs.providers[id].cols
     local key = c.key[i]
-    local joined = key and Packs.byKey[key]
-    if not joined then return { { id = id, i = i } }, id .. ":" .. c.id[i] end
+    local entry = key and Packs.byKey[key]
+    if not entry then return { { id = id, i = i } }, "p:" .. id .. ":" .. c.id[i] end
     local out = {}
-    for part in string.gmatch(joined, "[^;]+") do
-        local pid, at = string.match(part, "^(.-)\t(%d+)$")
-        out[#out + 1] = { id = pid, i = tonumber(at) }
+    if type(entry) == "string" then entry = { entry } end
+    for _, part in ipairs(entry) do
+        local pid, at = split(part)
+        out[#out + 1] = { id = pid, i = at }
     end
-    return out, "key:" .. key
+    return out, "k:" .. key
 end
 
 -- A place as shown: each field from the provider first for it, the others' values that
@@ -290,7 +375,7 @@ function Packs.view(id, i)
     local members, key = Packs.members(id, i)
     local by = {}
     for _, m in ipairs(members) do by[m.id] = m.i end
-    local v = { key = key, sources = {}, others = {} }
+    local v = { key = key, sources = {}, others = {}, names = {} }
     local function pick(field, get)
         for _, pid in ipairs(Packs.order(field)) do
             local at = by[pid]
@@ -303,17 +388,24 @@ function Packs.view(id, i)
     end
     v.name, v.nameFrom = pick("name", function(c, at) return c.name[at] end)
     v.cat, v.catFrom = pick("cat", function(c, at) return c.cat[at] end)
-    local where, from = pick("place", function(c, at) return { c.x[at], c.y[at], c.z[at] or nil } end)
+    local where, from = pick("place", function(c, at) return { c.x[at], c.y[at], c.z[at] } end)
     v.placeFrom = from
-    if where then v.x, v.y, v.z = where[1], where[2], where[3] end
+    if where then
+        v.x, v.y = where[1], where[2]
+        if where[3] ~= false then v.z = where[3] end
+    end
     local agree = {}
     for _, m in ipairs(members) do
         if Packs.usable(m.id) then
             local p, c = Packs.providers[m.id], Packs.providers[m.id].cols
             v.sources[#v.sources + 1] = m.id
+            v.names[#v.names + 1] = c.lower[m.i]
             if c.name[m.i] ~= v.name then v.others[#v.others + 1] = { field = "name", value = c.name[m.i], from = m.id } else agree[p.manifest.lineage] = true end
             if c.cat[m.i] and c.cat[m.i] ~= v.cat then v.others[#v.others + 1] = { field = "cat", value = c.cat[m.i], from = m.id } end
-            if c.x[m.i] ~= v.x or c.y[m.i] ~= v.y then v.others[#v.others + 1] = { field = "place", value = c.x[m.i] .. ", " .. c.y[m.i], from = m.id } end
+            local z = c.z[m.i] ~= false and c.z[m.i] or nil
+            if c.x[m.i] ~= v.x or c.y[m.i] ~= v.y or (z ~= nil and z ~= v.z) then
+                v.others[#v.others + 1] = { field = "place", value = c.x[m.i] .. ", " .. c.y[m.i] .. (z and (" z" .. z) or ""), from = m.id }
+            end
         end
     end
     v.independent = 0
@@ -321,20 +413,26 @@ function Packs.view(id, i)
     return v
 end
 
--- A place by the key a view gave it, for picks kept from an earlier session.
+-- A place by the key a view gave it, for picks kept from an earlier session. nil when
+-- no provider in use lists it now.
 function Packs.find(key)
-    local shared = string.match(key, "^key:(.+)$")
+    local shared = string.match(key, "^k:(.+)$")
     if shared then
-        local joined = Packs.byKey[shared]
-        if not joined then return nil end
-        local pid, at = string.match(joined, "^(.-)\t(%d+)")
-        return Packs.view(pid, tonumber(at))
+        local entry = Packs.byKey[shared]
+        if not entry then return nil end
+        local pid, at = split(type(entry) == "string" and entry or entry[1])
+        return Packs.view(pid, at)
     end
-    local pid, rid = string.match(key, "^(.-):(.+)$")
+    local pid, rid = string.match(key, "^p:([^:]+):(.+)$")
     local p = pid and Packs.usable(pid) and Packs.providers[pid]
     if not p then return nil end
-    for i = 1, p.cols.n do if p.cols.id[i] == rid then return Packs.view(pid, i) end end
-    return nil
+    -- The record ids of a provider are looked up once and kept with it.
+    if not p.ids then
+        p.ids = {}
+        for i = 1, p.cols.n do p.ids[p.cols.id[i]] = i end
+    end
+    local i = p.ids[rid]
+    return i and Packs.view(pid, i) or nil
 end
 
 -- Providers that are not giving what they have: for saying what may be missing.
@@ -342,17 +440,18 @@ function Packs.problems()
     local out = {}
     for _, id in ipairs(Packs.list) do
         local p = Packs.providers[id]
-        if p.state ~= "ok" or Packs.settings.off[id] then out[#out + 1] = p end
+        if p.state ~= "ok" or Packs.settings.off[id] or p.keptFailed then out[#out + 1] = p end
     end
     return out
 end
 
--- Settings kept with the world: which are off and which come first for each field.
+-- Settings kept with the world: which are off, which mod each came from, and which come
+-- first for each field.
 function Packs.settingsRows()
     local rows = {}
     for _, id in ipairs(Packs.list) do
         local p = Packs.providers[id]
-        rows[#rows + 1] = { id = id, off = Packs.settings.off[id] or nil, mod = p.mod, version = p.manifest and p.manifest.version }
+        if p.manifest then rows[#rows + 1] = { id = id, off = Packs.settings.off[id] or nil, mod = p.mod, version = p.manifest.version } end
     end
     for field, list in pairs(Packs.settings.first) do if #list > 0 then rows[#rows + 1] = { first = field, ids = list } end end
     return rows
@@ -360,106 +459,116 @@ end
 
 function Packs.applySettings(rows)
     Packs.settings = { off = {}, first = { name = {}, cat = {}, place = {} } }
-    Packs.known = {}
+    Packs.known, Packs.modOf = {}, {}
     for _, row in ipairs(rows or {}) do
         if type(row.id) == "string" then
             if row.off == true then Packs.settings.off[row.id] = true end
             Packs.known[#Packs.known + 1] = row.id
+            if type(row.mod) == "string" then Packs.modOf[row.mod] = row.id end
         elseif type(row.first) == "string" and Packs.settings.first[row.first] and type(row.ids) == "table" then
             for _, id in ipairs(row.ids) do if type(id) == "string" then table.insert(Packs.settings.first[row.first], id) end end
         end
     end
 end
 
--- Finds and reads every pack among the active mods, as a job. `env` gives what the
--- game holds: mods (ids), build, maps, open(mod) -> reader or nil, and
--- load(id) / save(id, rows) for the kept copies.
+-- Finds and reads every pack among the active mods, as a job, one pack at a time: read
+-- it, load its kept copy, decide which to use. `env` gives what the game holds: mods
+-- (ids), build, maps, open(mod) -> reader or nil, and load(id) -> a Store.loadJob.
 function Packs.loadJob(env)
-    local m, reader, step, fresh, stage = 1, nil, nil, nil, "find"
-    local kept, keptStep, keptOut = nil, nil, nil
-    local found, seen = {}, {}
-    local function finishOne(mod)
-        local id = fresh and fresh.manifest and fresh.manifest.id
-        if id and seen[id] then
-            Log.warn("packs", { what = "same provider twice", provider = id, mod = mod, first = seen[id] })
-            return
+    local m, stage = 1, "next"
+    local mod, reader, step, fresh, id = nil, nil, nil, nil, nil
+    local keptStep, keptOut, fromStep, fromOut = nil, nil, nil, nil
+    local seen, absent, index = {}, nil, nil
+    -- Built aside and put in place whole, so what was there stays usable meanwhile.
+    local providers, list = {}, {}
+    local function misfit(manifest) return Packs.misfit(manifest, env.build, env.maps) end
+    local function commit()
+        local kept = fromOut and fromOut.cols and { manifest = fromOut.manifest, cols = fromOut.cols, sum = fromOut.sum } or nil
+        local use, state, why = Packs.decide(fresh, kept, misfit)
+        local p = { id = id, mod = mod, state = state, why = why }
+        if use == "pack" then
+            p.manifest, p.cols, p.from, p.sum = fresh.manifest, fresh.cols, "pack", fresh.sum
+            if not kept or kept.manifest.version ~= p.manifest.version or kept.sum ~= p.sum then p.save = true end
+        elseif use == "cache" then
+            p.manifest, p.cols, p.from, p.sum = kept.manifest, kept.cols, "cache", kept.sum
+        else
+            p.manifest = (fresh and fresh.manifest) or (kept and kept.manifest)
         end
-        if id then seen[id] = mod end
-        found[#found + 1] = { mod = mod, fresh = fresh, id = id }
+        providers[id] = p
+        list[#list + 1] = id
+        Log.info("packs", { what = "provider", provider = id, mod = mod, state = p.state, why = p.why, from = p.from, kept = kept ~= nil,
+            version = p.manifest and p.manifest.version, places = p.cols and p.cols.n or 0, unsupported = p.manifest and #p.manifest.unsupported or nil })
     end
     return function()
-        if stage == "find" then
-            if step then
-                if not step() then return false end
-                pcall(reader.close, reader)
-                step, reader = nil, nil
-                finishOne(env.mods[m - 1])
+        if stage == "next" then
+            mod, fresh, id, keptStep, fromStep, fromOut = env.mods[m], nil, nil, nil, nil, nil
+            if not mod then
+                -- Providers known before whose pack is gone are still listed, as absent.
+                absent = absent or 1
+                local known = (Packs.known or {})[absent]
+                if not known then stage = "index" return false end
+                absent = absent + 1
+                if not seen[known] then
+                    seen[known], id, stage = true, known, "kept"
+                end
                 return false
             end
-            local mod = env.mods[m]
-            if not mod then stage, m = "keep", 1 return false end
             m = m + 1
             reader = env.open(mod)
-            if reader then step, fresh = Packs.readJob(reader) end
+            if reader then step, fresh = Packs.readJob(reader) stage = "read" end
             return false
         end
-        if stage == "keep" then
-            -- Providers known before whose pack is gone are still listed, as absent.
-            if m == 1 then
-                for _, id in ipairs(Packs.known or {}) do
-                    if not seen[id] then found[#found + 1] = { id = id, fresh = nil } seen[id] = true end
-                end
-            end
-            local f = found[m]
-            if not f then stage = "done" return false end
-            local id = f.id
+        if stage == "read" then
+            if not step() then return false end
+            pcall(reader.close, reader)
+            step, reader = nil, nil
+            -- Who it is from: its manifest, or the mod it came in before.
+            id = fresh.manifest and fresh.manifest.id or (Packs.modOf and Packs.modOf[mod])
             if not id then
-                -- A pack that could not say who it is from cannot be kept or named.
-                Log.warn("packs", { what = "refused", mod = f.mod, why = f.fresh.problem, line = f.fresh.line })
-                local name = "?" .. f.mod
-                Packs.providers[name] = { id = name, mod = f.mod, state = "error", why = f.fresh.problem .. " at line " .. f.fresh.line, manifest = nil }
-                Packs.list[#Packs.list + 1] = name
-                m = m + 1
+                Log.warn("packs", { what = "refused", mod = mod, why = fresh.problem, line = fresh.line })
+                local name = "?" .. mod
+                providers[name] = { id = name, mod = mod, state = "error", why = fresh.problem .. " at line " .. fresh.line }
+                list[#list + 1] = name
+                stage = "next"
                 return false
             end
-            if not keptStep then
-                keptStep, keptOut = env.load(id)
+            if seen[id] then
+                Log.warn("packs", { what = "same provider twice", provider = id, mod = mod, first = seen[id] })
+                stage = "next"
                 return false
             end
-            if not keptStep() then return false end
-            keptStep = nil
-            local km, kc = Packs.fromCache(keptOut.rows)
-            kept = km and { manifest = km, cols = kc } or nil
-            local use, state, why = Packs.decide(f.fresh, kept)
-            local p = { id = id, mod = f.mod, state = state, why = why }
-            if use == "pack" then
-                p.manifest, p.cols, p.from = f.fresh.manifest, f.fresh.cols, "pack"
-                if not kept or kept.manifest.version ~= p.manifest.version or kept.cols.n ~= p.cols.n then
-                    p.save = true
-                end
-            elseif use == "cache" then
-                p.manifest, p.cols, p.from = kept.manifest, kept.cols, "cache"
-            else
-                p.manifest = f.fresh and f.fresh.manifest
-            end
-            -- A pack for another build or map is not used at all.
-            local misfit = p.manifest and Packs.misfit(p.manifest, env.build, env.maps)
-            if misfit and p.cols then p.state, p.why, p.cols, p.save = "quarantined", misfit, nil, nil end
-            Packs.providers[id] = p
-            Packs.list[#Packs.list + 1] = id
-            Log.info("packs", { what = "provider", provider = id, mod = f.mod, state = p.state, why = p.why, from = p.from,
-                version = p.manifest and p.manifest.version, places = p.cols and p.cols.n or 0, unsupported = p.manifest and #p.manifest.unsupported or nil })
-            m = m + 1
+            seen[id] = mod
+            stage = "kept"
             return false
         end
-        Packs.reindex()
+        if stage == "kept" then
+            if not keptStep then keptStep, keptOut = env.load(id) return false end
+            if not keptStep() then return false end
+            -- A copy that had to be pieced together from what could be read is not used.
+            if keptOut.damaged then keptOut.rows = nil end
+            fromStep, fromOut = Packs.fromCacheJob(keptOut.rows)
+            stage = "from"
+            return false
+        end
+        if stage == "from" then
+            if not fromStep() then return false end
+            commit()
+            stage = "next"
+            return false
+        end
+        -- The shared keys, then done.
+        if not index then
+            Packs.providers, Packs.list = providers, list
+            index = Packs.reindexJob()
+        end
+        if not index() then return false end
         Packs.loaded = true
         return true
     end
 end
 
 function Packs.reset()
-    Packs.providers, Packs.list, Packs.byKey, Packs.loaded = {}, {}, {}, false
+    Packs.providers, Packs.list, Packs.byKey, Packs.loaded, Packs.indexing = {}, {}, {}, false, nil
     Packs.version = Packs.version + 1
 end
 

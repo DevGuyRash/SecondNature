@@ -308,10 +308,13 @@ end
 -- Puts the history of this world away and begins an empty one.
 -- Snapshot packs among the active mods, with the copies kept of them and the player's
 -- choices about them, as a job. A newer good pack is kept as the new copy.
-function Game.packsJob()
+function Game.packsJob(again)
     local Packs = require "KnoxAtlas/Packs"
-    Packs.reset()
-    Packs.applySettings(Store.load("sources"))
+    -- Read again, the choices made this session stay, saved or not.
+    if not again then
+        Packs.reset()
+        Packs.applySettings(Store.load("sources"))
+    end
     local maps = {}
     for name in string.gmatch(tostring(getWorld():getMap()), "[^;]+") do maps[#maps + 1] = name end
     local mods = {}
@@ -332,7 +335,11 @@ function Game.packsJob()
                 p.save = nil
                 local rows, encode = Packs.cacheRows(p)
                 local step, out = Store.saveJob("pack-" .. id, rows, encode)
-                Work.add("packSave", step, function() Log.info("packs", { what = "kept", provider = id, version = p.manifest.version, places = p.cols.n, ok = out.ok }) end)
+                Work.add("packSave", step, function()
+                    Log.info("packs", { what = "kept", provider = id, version = p.manifest.version, places = p.cols.n, ok = out.ok })
+                    -- Shown with the source: the next damaged pack has nothing newer to fall back on.
+                    if not out.ok then p.keptFailed = true Packs.version = Packs.version + 1 end
+                end, function() p.keptFailed = true end)
             end
         end
         Game.saveSources()
@@ -348,7 +355,7 @@ end
 -- Reads every pack again, as if the world had just been loaded.
 function Game.reloadPacks()
     if not Game.loaded then return false end
-    Work.add("packs", Game.packsJob(), function()
+    Work.add("packs", Game.packsJob(true), function()
         local Packs = require "KnoxAtlas/Packs"
         Game.told("sourcesReloaded", tostring(#Packs.list))
     end)

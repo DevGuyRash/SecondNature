@@ -313,7 +313,17 @@ function Select.clear()
     Select.last = nil
     if Select.current then Select.set(nil, "cleared") end
 end
-function Select.refresh() if Select.current then Select.set(Select.current, "refreshed") end end
+function Select.refresh()
+    local sel = Select.current
+    if not sel then return end
+    -- A listed place is what its providers say now; when none lists it, it is let go.
+    if sel.kind == "target" and sel.target.listed then
+        local v = require("KnoxAtlas/Packs").find(sel.target.listed.key)
+        if not v then Select.clear() return end
+        sel = { kind = "target", title = v.name, target = Targets.listed(v) }
+    end
+    Select.set(sel, "refreshed")
+end
 
 Snap.extra.selection = function()
     local s = Select.current

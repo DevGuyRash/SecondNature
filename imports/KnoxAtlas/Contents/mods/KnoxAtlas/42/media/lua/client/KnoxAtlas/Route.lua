@@ -266,7 +266,8 @@ end
 
 local function newStop(target)
     local plan = ensure()
-    local stop = { id = plan.nextId, name = target.name, x = target.x, y = target.y, z = target.z or 0, box = target.box, building = target.building }
+    -- A target that does not know its floor (a listed place) gives a stop without one.
+    local stop = { id = plan.nextId, name = target.name, x = target.x, y = target.y, z = target.z, box = target.box, building = target.building }
     plan.nextId = plan.nextId + 1
     return stop
 end

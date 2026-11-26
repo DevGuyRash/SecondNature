@@ -48,12 +48,16 @@ Place fields:
 - `cat` (optional): a category word.
 - `key` (optional): an identifier shared with other packs for the same place. Places with the same key are shown as one; for each field the provider the player put first gives the value, and the others' different values are shown as disagreements.
 
-Limits: at most 20000 places and 2000 characters a line. Control characters in text are replaced by spaces.
+Limits: at most 20000 places and 2000 characters a line; a key may be shared by at most 16 places across packs, and only once within a pack. Nothing but blank lines may follow the end line. Control characters in text are replaced by spaces.
 
 ## What happens when a pack is bad
 
-The last good copy of each pack is kept with the world. When a pack cannot be read, is cut short, has a bad line, or is empty, the kept copy is used and the source is marked as stale with the reason and the line. A pack that was never read well has nothing to fall back on and is marked as not read. A pack that is no longer installed gives nothing, but its kept copy stays in case it comes back. Every source that is not giving what it has is counted under search results for listed places.
+The last good copy of each pack is kept with the world, and written again whenever a pack read well differs from it. When a pack cannot be read, is cut short, has a bad line, or is empty, the kept copy is used and the source is marked as stale with the reason and the line. A pack whose manifest is broken is still matched to its kept copy by the mod it came in. A newer pack made for another build or map leaves the kept copy in use. A kept copy that could only be pieced together is not used. A pack that was never read well has nothing to fall back on and is marked as not read. A pack that is no longer installed gives nothing, but its kept copy stays in case it comes back. Every source that is not giving what it has is counted under search results for listed places.
+
+## Exploration
+
+Listed places where the player has not been are not shown in search unless the whole map is shown (the full atlas setting); they are counted as hidden, like other results.
 
 ## What this does not do
 
-Packs arrive through the Workshop; KnoxAtlas does not fetch anything over the network, so there are no refresh intervals, rate limits or HTTP validators. Only places are read in this version.
+Packs arrive through the Workshop; KnoxAtlas does not fetch anything over the network, so there are no refresh intervals, rate limits or HTTP validators. Only places are read in this version. Kept copies of packs no longer installed stay with the world; there is no retention limit yet. No real pack ships with KnoxAtlas, so the PRD's target of three independent providers is not met.

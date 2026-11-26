@@ -24,7 +24,9 @@ end
 
 -- A place from a snapshot pack. Its floor may not be known.
 function Targets.listed(v)
-    return { kind = "point", name = v.name, x = v.x, y = v.y, z = v.z or 0, floorKnown = v.z ~= nil, listed = v, icon = "map_flag" }
+    -- z stays nil when no provider gave a floor: a stop or saved place made from it then
+    -- has no floor rather than the ground floor.
+    return { kind = "point", name = v.name, x = v.x, y = v.y, z = v.z, listed = v, icon = "map_flag" }
 end
 
 function Targets.saved(place)

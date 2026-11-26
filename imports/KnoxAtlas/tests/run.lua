@@ -1303,7 +1303,7 @@ test("a newer good pack replaces the kept copy; a bad, older or missing one does
     use, state = Packs.decide({ problem = "count", line = 9 }, nil) eq(use, nil) eq(state, "error")
     use, state = Packs.decide(nil, kept) eq(use, nil, "an uninstalled pack gives nothing") eq(state, "absent")
 end)
-local function loadPacks(packs, kept, known)
+local function loadPacks(packs, kept, known, damaged)
     Packs.reset()
     Packs.applySettings(known)
     local mods = {}
@@ -1312,7 +1312,7 @@ local function loadPacks(packs, kept, known)
     local step = Packs.loadJob({ mods = mods, build = "42.22.2", maps = { "Muldraugh, KY" },
         open = function(mod) return packs[mod] and lines(packs[mod]) end,
         load = function(id)
-            local out = { rows = kept[id] }
+            local out = { rows = kept[id], damaged = damaged and damaged[id] or false }
             return function() return true end, out
         end })
     for _ = 1, 10000 do if step() then break end end
@@ -1356,10 +1356,84 @@ test("the copy kept of a pack reads back as it was", function()
     local rows, encode = Packs.cacheRows(p)
     local decoded = {}
     for i, r in ipairs(rows) do decoded[i] = Json.decode(Json.encode(encode(r))) end
-    local m, c = Packs.fromCache(decoded)
-    eq(m.version, 4) eq(c.n, 2) eq(c.z[1], 1) eq(c.z[2], false) eq(c.cat[1], "food") eq(c.key[2], false)
+    local function back(rowsIn)
+        local step, out = Packs.fromCacheJob(rowsIn)
+        while not step() do end
+        return out
+    end
+    local out = back(decoded)
+    local m, c = out.manifest, out.cols
+    eq(m.version, 4) eq(c.n, 2) eq(c.z[1], 1) eq(c.z[2], false) eq(c.cat[1], "food") eq(c.key[2], false) eq(out.sum, p.sum, "with its fingerprint")
+    local dup = { decoded[1], decoded[2], decoded[2] }
+    eq(back(dup).cols, nil, "a kept copy with an id twice is not used")
     decoded[3] = nil
-    eq(Packs.fromCache(decoded), nil, "a kept copy missing a place is not used")
+    eq(back(decoded).cols, nil, "a kept copy missing a place is not used")
+end)
+test("a pack with text after its end, or one key twice, is refused", function()
+    local o = readAll({ manifestLine("a", "la", 1), '{"id":"1","name":"A","x":1,"y":1}', '{"end":1}', '{"id":"2","name":"B","x":1,"y":1}' })
+    eq(o.cols, nil) eq(o.problem, "text after the end")
+    o = readAll({ manifestLine("a", "la", 1), '{"id":"1","name":"A","x":1,"y":1}', '{"end":1}', '   ' })
+    eq(o.problem, nil, "blank lines after the end are fine") eq(o.cols.n, 1)
+    o = readAll({ manifestLine("a", "la", 1), '{"id":"1","name":"A","x":1,"y":1,"key":"k"}', '{"id":"2","name":"B","x":500,"y":500,"key":"k"}', '{"end":2}' })
+    eq(o.problem, "place: same key twice")
+end)
+test("a pack whose manifest broke falls back to its kept copy, found by the mod it came in", function()
+    local keptRows = { Json.decode(manifestLine("alpha", "up-a", 2, { n = 1 })), { "1", "Kept", 5, 6, false, false, false } }
+    loadPacks({ A = { manifestLine("alpha", "up-a", 3, { license = "" }), '{"id":"1","name":"New","x":1,"y":1}', '{"end":1}' } },
+        { alpha = keptRows }, { { id = "alpha", mod = "A" } })
+    local a = Packs.providers.alpha
+    eq(a.state, "stale") eq(a.from, "cache") eq(a.cols.name[1], "Kept") eq(a.why, "manifest: license at line 1")
+    eq(Packs.providers["?A"], nil, "not listed a second time under no name")
+end)
+test("a newer pack for another map does not replace a kept copy for this one; a damaged copy is not used", function()
+    local keptRows = { Json.decode(manifestLine("alpha", "up-a", 1, { n = 1 })), { "1", "Kept", 5, 6, false, false, false } }
+    loadPacks({ A = { manifestLine("alpha", "up-a", 2, { maps = { "Elsewhere" } }), '{"id":"1","name":"New","x":1,"y":1}', '{"end":1}' } }, { alpha = keptRows }, {})
+    eq(Packs.providers.alpha.state, "stale") eq(Packs.providers.alpha.cols.name[1], "Kept") eq(Packs.providers.alpha.why, "the pack is for another map")
+    loadPacks({ A = { manifestLine("alpha", "up-a", 2), '{"id":"1","name":"New","x":1,"y":1}', '{"end":3}' } }, { alpha = keptRows }, {}, { alpha = true })
+    eq(Packs.providers.alpha.state, "error", "a kept copy pieced together from what could be read is not a fallback")
+end)
+test("a changed pack with the same version is kept again; floors that differ are disagreements", function()
+    local first = { manifestLine("alpha", "up-a", 1), '{"id":"1","name":"Shop","x":7,"y":8,"key":"s"}', '{"end":1}' }
+    loadPacks({ A = first }, {}, {})
+    local p = Packs.providers.alpha
+    local rows, encode = Packs.cacheRows(p)
+    local kept = {}
+    for i, r in ipairs(rows) do kept[i] = Json.decode(Json.encode(encode(r))) end
+    loadPacks({ A = first }, { alpha = kept }, {})
+    eq(Packs.providers.alpha.save, nil, "the same pack is not written again")
+    loadPacks({ A = { first[1], '{"id":"1","name":"Shop!","x":7,"y":8,"key":"s"}', '{"end":1}' } }, { alpha = kept }, {})
+    eq(Packs.providers.alpha.save, true, "a pack changed under the same version is kept again")
+    loadPacks({ A = { manifestLine("alpha", "up-a", 1), '{"id":"1","name":"Shop","x":7,"y":8,"key":"s"}', '{"end":1}' },
+        B = { manifestLine("beta", "up-b", 1), '{"id":"9","name":"Shop","x":7,"y":8,"z":2,"key":"s"}', '{"end":1}' } }, {}, {})
+    local v = Packs.view("alpha", 1)
+    eq(v.z, nil, "the first for positions gave no floor") eq(v.others[1] and v.others[1].field, "place", "the floor beta gives is a disagreement")
+end)
+test("a merged place is searched on what its providers say together; a missing category is unknown", function()
+    index()
+    loadPacks({ A = { manifestLine("alpha", "up-a", 1), '{"id":"1","name":"Knox Gas","x":100,"y":200,"key":"g"}', '{"id":"2","name":"Hut","x":120,"y":200}', '{"end":2}' },
+        B = { manifestLine("beta", "up-b", 1), '{"id":"9","name":"Fuel Stop","x":100,"y":200,"cat":"fuel","key":"g"}', '{"end":1}' } }, {}, {})
+    local rows = Search.run("kind:listed fuel stop", 0, 0, 10, {})
+    eq(#rows, 1, "found by the name beta gives") eq(rows[1].title, "Knox Gas", "shown by the name first for names")
+    rows = Search.run("kind:listed source:alpha source:beta", 0, 0, 10, {}) eq(#rows, 1, "listed by both")
+    rows = Search.run("kind:listed cat:fuel", 0, 0, 10, {}) eq(#rows, 1, "the category beta gives")
+    local step, rowsOut = nil, nil
+    local job = Search.job("kind:listed cat:fuel", 0, 0, 10, {})
+    while not job.step() do end
+    eq(job.unknown, 1, "Hut has no category: not known, not none")
+    rows = Search.run("kind:listed", 0, 0, 10, { known = function(x) return x < 110 end })
+    eq(#rows, 1, "a listed place where the player has not been is not shown")
+    eq(Packs.find("p:alpha:2").name, "Hut", "a place without a key is found again by provider and id")
+    eq(Packs.find("k:g").name, "Knox Gas")
+    Packs.reset()
+end)
+test("turning a source off takes it out of the shared keys once the index is rebuilt", function()
+    loadPacks({ A = { manifestLine("alpha", "up-a", 1), '{"id":"1","name":"A","x":1,"y":1,"key":"g"}', '{"end":1}' },
+        B = { manifestLine("beta", "up-b", 1), '{"id":"1","name":"B","x":1,"y":1,"key":"g"}', '{"end":1}' } }, {}, {})
+    local step = Packs.setOn("alpha", false)
+    eq(Packs.first("name"), "beta", "the first in use for names")
+    while not step() do end
+    eq(Packs.byKey.g, "beta\t1", "only beta holds the key") eq(Packs.indexing, nil)
+    Packs.reset()
 end)
 test("listed places are found by name and by source; sources by name", function()
     index()

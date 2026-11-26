@@ -329,12 +329,15 @@ function Search.job(text, x, y, limit, env)
         end
     end
     if looks("listed") then
-        -- Places from snapshot packs, a provider at a time and a batch of places a step.
-        -- One place several providers list is offered once.
+        -- Places from snapshot packs, a provider at a time and a few places a step. A place
+        -- several providers list is judged once, on what they say together: every name,
+        -- the category and providers it is shown with. Not searched while the providers'
+        -- shared keys are being rebuilt; the search says so.
         local Packs = require "KnoxAtlas/Packs"
         local p, i, taken = 1, 1, {}
         phases[#phases + 1] = function()
-            for _ = 1, batch * 5 do
+            if Packs.indexing then job.packsBusy = true return true end
+            for _ = 1, batch * 2 do
                 local id = Packs.list[p]
                 if not id then return true end
                 local c = Packs.usable(id) and Packs.providers[id].cols
@@ -345,13 +348,29 @@ function Search.job(text, x, y, limit, env)
                     i = i + 1
                     local key = c.key[at]
                     if not (key and taken[key]) then
-                        local ok, score, why = Query.eval(tree, otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { id } }))
-                        if ok == true and key then taken[key] = true end
-                        local d = Util.dist(x, y, c.x[at], c.y[at])
-                        take("listed", ok, (score or 5) + 0.3 + d / 100000, why, function()
-                            local v = Packs.view(id, at)
-                            return { title = v.name, listed = v, x = v.x, y = v.y, z = v.z, d = Util.dist(x, y, v.x, v.y) }
-                        end)
+                        local record, v
+                        if key and type(Packs.byKey[key]) == "table" then
+                            taken[key] = true
+                            v = Packs.view(id, at)
+                            local more = {}
+                            for _, name in ipairs(v.names) do if name ~= string.lower(v.name) then more[#more + 1] = { name, "explanation" } end end
+                            record = otherRecord("listed", string.lower(v.name), { cat = v.cat, source = v.sources }, nil, not v.cat and { cat = true } or nil, more)
+                        else
+                            -- No category given is not known, not "none".
+                            record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { id } }, nil, not c.cat[at] and { cat = true } or nil)
+                        end
+                        local px, py = v and v.x or c.x[at], v and v.y or c.y[at]
+                        local ok, score, why = Query.eval(tree, record)
+                        if ok == true and env.known and not env.known(px, py) then
+                            -- Someone else's list does not show what the player has not found.
+                            job.hidden = (job.hidden or 0) + 1
+                        else
+                            local d = Util.dist(x, y, px, py)
+                            take("listed", ok, (score or 5) + 0.3 + d / 100000, why, function()
+                                v = v or Packs.view(id, at)
+                                return { title = v.name, listed = v, x = v.x, y = v.y, z = v.z, d = Util.dist(x, y, v.x, v.y), packs = Packs.version }
+                            end)
+                        end
                     end
                 end
             end

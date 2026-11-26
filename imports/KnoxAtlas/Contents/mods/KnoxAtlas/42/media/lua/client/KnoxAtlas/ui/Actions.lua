@@ -664,7 +664,7 @@ function Actions.sourceState(id)
     if not p then return "" end
     if Packs.settings.off[id] and p.cols then return t("source_off") end
     local version = p.manifest and tostring(p.manifest.version) or "?"
-    if p.state == "ok" then return t("source_ok", tostring(p.cols.n), version) end
+    if p.state == "ok" then return t("source_ok", tostring(p.cols.n), version) .. (p.keptFailed and ("  -  " .. t("source_keptFailed")) or "") end
     if p.state == "stale" or p.state == "older" then return t("source_" .. p.state, p.why or "", version) end
     if p.state == "quarantined" then return t("source_quarantined", p.why or "") end
     if p.state == "absent" then return t("source_absent") end
@@ -691,9 +691,13 @@ function Actions.sourceMenu(id)
     end
     rows[#rows + 1] = { id = "use", label = t("source_use"), checked = function() return not Packs.settings.off[id] end,
         when = function() return p.cols ~= nil, "nothing to use" end,
-        run = function() Packs.setOn(id, Packs.settings.off[id] == true) return changed(Packs.settings.off[id] and "off" or "on") end }
+        run = function()
+            local step = Packs.setOn(id, Packs.settings.off[id] == true)
+            Work.now("packsIndex", step, function() Select.refresh() end)
+            return changed(Packs.settings.off[id] and "off" or "on")
+        end }
     for _, field in ipairs(Packs.FIELDS) do
-        rows[#rows + 1] = { id = "first_" .. field, label = t("source_first_" .. field), checked = function() return Packs.order(field)[1] == id end,
+        rows[#rows + 1] = { id = "first_" .. field, label = t("source_first_" .. field), checked = function() return Packs.first(field) == id end,
             when = function() return Packs.usable(id), "not in use" end,
             run = function() Packs.prefer(id, field) return changed(field) end }
     end

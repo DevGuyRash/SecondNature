@@ -957,6 +957,66 @@ test("ALL_OF finds buildings where each could be, and remembered containers hold
     eq(select(2, Search.run("ALL_OF(nails, zzzz) WITHIN building", 0, 0, 10)), "nothing")
 end)
 
+-- Picking and keeping ------------------------------------------------------------------
+local Picked = require "KnoxAtlas/Picked"
+test("picks survive other searches, and say how many a search hides", function()
+    index() Picked.clear()
+    local hammers = Search.run("hammer", 0, 0, 20)
+    Picked.toggle(Picked.entry(hammers[1])) Picked.toggle(Picked.entry(hammers[2]))
+    eq(Picked.count(), 2)
+    local nails = Search.run("nails", 0, 0, 20)
+    eq(Picked.hiddenBy(nails), 2, "both are hidden by a search for nails") eq(Picked.hiddenBy(hammers), 0)
+    Picked.toggle(Picked.entry(hammers[1])) eq(Picked.count(), 1, "ticking again lets it go")
+    eq(Picked.addAll({ Picked.entry(nails[1]), Picked.entry(hammers[2]) }, { query = "x", total = 2 }), 1, "no doubles")
+    eq(Picked.snapshot, nil, "added to picks made by hand, they are not one search's results")
+    Picked.clear() eq(Picked.count(), 0) eq(Picked.bringBack(), 2, "a clear can be taken back") Picked.clear() Picked.cleared = nil
+    Picked.addAll({ Picked.entry(nails[1]) }, { query = "nails", total = 1 }) eq(Picked.snapshot.query, "nails")
+    Picked.toggle(Picked.entry(hammers[1])) eq(Picked.snapshot, nil, "and stop being them once changed by hand")
+    Picked.clear() eq(Picked.snapshot, nil)
+end)
+test("collections and saved searches are kept, found and replaced by name", function()
+    index() files = {} Store.open(1) Places.load() Picked.clear()
+    local rows = Search.run("hammer", 0, 0, 20)
+    for i = 1, 3 do Picked.toggle(Picked.entry(rows[i])) end
+    Places.saveCollection("Tools", Picked.copy(), "hammer") Places.saveSearch("Hammers", "hammer cat:tool", { "A", "B" })
+    Places.saveSearch("Hammers", "hammer", { "A" })
+    Places.load()
+    eq(#Places.collections, 1) eq(#Places.collections[1].members, 3) eq(Places.collections[1].members[1].kind, "item")
+    eq(#Places.searches, 1) eq(Places.searches[1].query, "hammer", "the newer one replaced it")
+    eq(Search.run("tools", 0, 0, 20)[1].kind, "collection") eq(Search.run("kind:search hammers", 0, 0, 20)[1].search.query, "hammer")
+    Places.removeCollection("Tools") Places.removeSearch("Hammers") Places.load() eq(#Places.collections, 0) eq(#Places.searches, 0)
+end)
+
+test("a save that fails changes nothing and says so", function()
+    index() files = {} Store.open(1) Places.load()
+    local realWriter, realPrint = getFileWriter, print
+    getFileWriter, print = function() return nil end, function() end
+    eq(Places.saveSearch("x", "hammer", {}), nil) eq(#Places.searches, 0, "not kept in memory either")
+    getFileWriter, print = realWriter, realPrint
+    eq(Places.saveSearch("x", "hammer", {}).name, "x")
+end)
+test("a route made from many is planned, not started, and one undo brings back the old one", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "Old", x = 100, y = 100 }) Route.start()
+    local targets = {}
+    for i = 1, 30 do targets[i] = { name = "S" .. i, x = 10 * i, y = 100 } end
+    eq(Route.addMany(targets, true), 30) eq(#Route.plan.stops, 30) eq(Route.plan.active, false, "planned only")
+    Route.undoLast() eq(names(), "Old") eq(Route.plan.active, true)
+    local many = {}
+    for i = 1, 150 do many[i] = { name = "M" .. i, x = i, y = 100 } end
+    eq(Route.addMany(many, false), 99, "a route holds at most 100 stops")
+end)
+test("a picked saved place is not mistaken for another made since with the same id", function()
+    index() files = {} Store.open(1) Places.load() Picked.clear()
+    Places.add("A", 1, 1) local b = Places.add("B", 2, 2)
+    local e = Picked.entry({ kind = "saved", title = "B", place = b, x = 2, y = 2 })
+    Places.remove(b) Places.load() local c = Places.add("C far away", 900, 900)
+    assert(c.id ~= e.id, "ids are not given twice")
+end)
+test("a picked item is kept by its ID, not its name, which changes with the language", function()
+    index() eq(Picked.entry(Search.run("sledgehammer", 0, 0, 5)[1]).key, "item:Base.Sledge")
+end)
+
 -- Log ----------------------------------------------------------------------------------
 test("an interaction is logged from intent to outcome with one id", function()
     local lines = {}

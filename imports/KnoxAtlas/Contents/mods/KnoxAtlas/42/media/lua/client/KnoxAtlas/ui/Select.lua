@@ -10,9 +10,109 @@ local Log = require "KnoxAtlas/Log"
 local Snap = require "KnoxAtlas/Snap"
 local Targets = require "KnoxAtlas/ui/Targets"
 local Theme = require "KnoxAtlas/ui/Theme"
+local Picked = require "KnoxAtlas/Picked"
+local Places = require "KnoxAtlas/Places"
+local Memory = require "KnoxAtlas/Memory"
+local Util = require "KnoxAtlas/Util"
 local Select = { current = nil, pins = {} }
 
+-- The place a picked entry stands for, or nil for things that are not in one place
+-- (an item, a kind of room, a saved route).
+function Select.resolve(e)
+    local kind = e.kind
+    if kind == "building" then
+        local b = World.byId[e.id]
+        return b and Targets.building(b)
+    elseif kind == "saved" then
+        -- The same id and name: an id alone could be a place made since.
+        for _, place in ipairs(Places.list) do if place.id == e.id and place.name == e.title then return Targets.saved(place) end end
+    elseif kind == "vehicle" then
+        local v = Memory.vehicles[e.id]
+        return v and Targets.vehicle(v)
+    elseif kind == "container" then
+        local record = e.x and Memory.find(e.id, e.x, e.y)
+        return record and Targets.container(record)
+    elseif kind == "street" and e.x then
+        return { kind = "point", name = e.title, x = e.x, y = e.y, z = 0, icon = "map_arroweast" }
+    end
+    return nil
+end
+
+-- Where each picked entry is, or could be: one pin for a place, the nearest few for an
+-- item or a kind of room.
+local function pickedJob(entries, x, y, accept)
+    local out, i, inner, take = {}, 1, nil, nil
+    return function()
+        if inner then
+            if not inner.step() then return false end
+            take(inner)
+            inner = nil
+            i = i + 1
+            return false
+        end
+        local e = entries[i]
+        if not e then return true end
+        local found = { entry = e, pins = {} }
+        out[#out + 1] = found
+        found.target = Select.resolve(e)
+        if found.target then
+            found.pins[1] = { target = found.target, color = Theme.accent }
+        elseif e.kind == "item" and Items.byType[e.id] then
+            inner = Search.whereJob(Items.byType[e.id], x, y, accept, 3)
+            take = function(job)
+                for k, row in ipairs(job.result.seen) do if k <= 2 then found.pins[#found.pins + 1] = { target = Targets.container(row.record), color = Theme.good } end end
+                for _, row in ipairs(job.result.likely) do found.pins[#found.pins + 1] = { target = Targets.building(row.building), color = Theme.accent } end
+            end
+            return false
+        elseif e.kind == "place" then
+            inner = World.withRoomsJob({ e.id }, x, y, 3, accept)
+            take = function(job) for _, row in ipairs(job.list) do found.pins[#found.pins + 1] = { target = Targets.building(row.building), color = Theme.accent } end end
+            return false
+        end
+        i = i + 1
+        return false
+    end, out
+end
+
+local function next2(t) return not Util.isEmpty(t) end
+
+-- Items side by side: weight, category, how many seen, and where each is likeliest.
+local function compareJob(entries)
+    local out, i, step, sources = {}, 1, nil, nil
+    return function()
+        local e = entries[i]
+        if not e then return true end
+        local group = e.kind == "item" and Items.byType[e.id]
+        if not group then i = i + 1 return false end
+        if not step then
+            step, sources = Loot.sourcesJob(group.types)
+            return false
+        end
+        if not step() then return false end
+        local bestRoom, best = nil, 0
+        for room, info in pairs(sources.rooms) do if info.chance > best then bestRoom, best = room, info.chance end end
+        -- Not in a kind of room is not "nowhere": zombies, bags, vehicles and any room count.
+        local elsewhere = nil
+        if not bestRoom then
+            if next2(sources.anywhere) then elsewhere = "anywhere"
+            elseif next2(sources.zombies) then elsewhere = "zombies"
+            elseif next2(sources.vehicles) then elsewhere = "vehicles"
+            elseif next2(sources.bags) then elsewhere = "bags"
+            else
+                for _, info in pairs(sources.rooms) do if info.special > 0 or #info.needs > 0 then elsewhere = "fixtures" end end
+            end
+        end
+        local seen = 0
+        for _, t in ipairs(group.types) do for _, record in pairs(Memory.byItem[t] or {}) do seen = seen + record.items[t] end end
+        local ok, weight = pcall(function() return group.script:getActualWeight() end)
+        out[#out + 1] = { group = group, room = bestRoom, chance = best, elsewhere = elsewhere, seen = seen, weight = ok and weight or nil }
+        i, step = i + 1, nil
+        return false
+    end, out
+end
+
 local SHOWN = 60
+local MOST_PINS = 120
 
 local function pinsFor(sel)
     local pins = {}
@@ -27,6 +127,13 @@ local function pinsFor(sel)
         end
     elseif sel.kind == "rooms" and sel.list then
         for i = 1, #sel.list do pins[#pins + 1] = { target = Targets.building(sel.list[i].building), color = Theme.accent } end
+    elseif sel.kind == "picked" and sel.found then
+        for _, found in ipairs(sel.found) do
+            for _, p in ipairs(found.pins) do
+                if #pins >= MOST_PINS then break end
+                pins[#pins + 1] = p
+            end
+        end
     elseif sel.kind == "target" and sel.target.kind ~= "stop" then
         pins[1] = { target = sel.target, color = Theme.accent }
     end
@@ -77,6 +184,12 @@ local function build(sel, done)
     elseif sel.kind == "rooms" then
         local job = World.withRoomsJob(sel.rooms, x, y, SHOWN, accept)
         step, finish = job.step, function() sel.list, sel.total, sel.hidden = job.list, job.total, job.hidden end
+    elseif sel.kind == "picked" then
+        local inner, out = pickedJob(Picked.copy(), x, y, accept)
+        step, finish = inner, function() sel.found = out end
+    elseif sel.kind == "compare" then
+        local inner, out = compareJob(Picked.copy())
+        step, finish = inner, function() sel.compare = out end
     elseif sel.target.kind == "building" then
         local inner, out = contentsJob(sel.target.ref)
         step, finish = inner, function() sel.contents = out end
@@ -114,6 +227,8 @@ end
 
 function Select.item(group, done) Select.set({ kind = "item", title = group.name, group = group }, "item", done) end
 function Select.rooms(title, rooms, icon, done) Select.set({ kind = "rooms", title = title, rooms = rooms, icon = icon }, "rooms", done) end
+function Select.picked() Select.set({ kind = "picked", title = Theme.t("picked") }, "picked") end
+function Select.compare() Select.set({ kind = "compare", title = Theme.t("compare") }, "compare") end
 function Select.target(target) Select.set({ kind = "target", title = target.name, target = target }, "target") end
 -- What a panel that has nothing to show yet says.
 function Select.waitText(sel) return Theme.t(sel.failed and "searchFailed" or "working") end

@@ -21,6 +21,7 @@ local Watch = require "KnoxAtlas/Watch"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
+local Picked = require "KnoxAtlas/Picked"
 local Actions = {}
 local t = Theme.t
 
@@ -282,7 +283,12 @@ local renameVehicle = { id = "renameVehicle", label = function() return t("renam
         return "asked for a name"
     end }
 
-Actions.map = { goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
+-- With a controller there is no bar to click: picks are reached from the map's menu.
+local pickedMenu = { id = "picked", icon = "map_checkmark", label = function() return t("pickedCount", tostring(Picked.count())) end,
+    when = function() return Picked.count() > 0, "nothing picked" end,
+    children = function() return { { id = "list", label = t("pickedList"), run = function() Select.picked() end }, unpack(Actions.picked) } end }
+
+Actions.map = { pickedMenu, goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
     when = function(ctx)
         if not ctx.target then return false, "no target" end
         if not Game.loaded then return false, "still loading" end
@@ -408,6 +414,102 @@ Actions.world = {
     { id = "door", icon = "map_door", label = function(ctx) return World.title(ctx.building) end,
         when = function(ctx) return ctx.building ~= nil, "not a building entrance" end, children = doorChildren },
 }
+
+-- Picked results ----------------------------------------------------------------
+
+-- Is anything picked one place that a route can go to?
+local function anyPlace()
+    for _, e in ipairs(Picked.list) do if Select.resolve(e) then return true end end
+    return false, "nothing picked is a single place"
+end
+
+-- Puts the picked places on the route, in the order they were picked. Items and kinds of
+-- room are not one place: they are left for the player to choose a place for.
+function Actions.routePicked(replace)
+    local stops, open = {}, 0
+    for _, e in ipairs(Picked.list) do
+        local target = Select.resolve(e)
+        if target then stops[#stops + 1] = target else open = open + 1 end
+    end
+    if #stops == 0 then return false, "nothing picked is a single place" end
+    -- One change: planned, not started, and one undo brings back what was there.
+    local added = Route.addMany(stops, replace or not Route.exists())
+    if Actions.showTrip then Actions.showTrip() end
+    if open > 0 then Game.tell("pickedOpen", tostring(open)) end
+    if added < #stops then Game.tell("routeFull", tostring(added)) end
+    return tostring(added) .. " stops"
+end
+
+Actions.picked = {
+    { id = "show", icon = "map_eye", label = function() return t("showOnMap") end, run = function() Select.picked() end },
+    { id = "route", icon = "map_arrowsoutheast", label = function() return t("routeCreate") end, when = function() if not ready() then return false, "index not ready" end return anyPlace() end, run = function() return Actions.routePicked(true) end },
+    { id = "addRoute", icon = "map_target", label = function() return t("routeAddPicked") end, when = function() if not (ready() and Route.exists()) then return false, "no route" end return anyPlace() end, run = function() return Actions.routePicked(false) end },
+    { id = "collection", icon = "map_star", label = function() return t("saveCollection") end, when = function() return Game.loaded, "still loading" end, run = function()
+        local members, snapshot = Picked.copy(), Picked.snapshot
+        Ask.text("collection.save", t("saveCollectionAsk"), "", function(name)
+            local function save() if not Places.saveCollection(name, members, snapshot and snapshot.query, snapshot and snapshot.total) then Game.tell("saveFailed") end end
+            if Places.find(Places.collections, name) then Ask.confirm("collection.replace", t("replaceAsk", name), save) else save() end
+        end)
+        return "asked for a name"
+    end },
+    { id = "compare", label = function() return t("compare") end, when = function()
+        local items = 0
+        for _, e in ipairs(Picked.list) do if e.kind == "item" then items = items + 1 end end
+        return items >= 2, "fewer than two items"
+    end, run = function() Select.compare() end },
+    { id = "clear", label = function() return t("pickedClear") end, run = function()
+        Picked.clear()
+        if Select.current and (Select.current.kind == "picked" or Select.current.kind == "compare") then Select.clear() end
+    end },
+}
+
+-- A saved collection: its members join what is picked, and the picks are shown.
+function Actions.openCollection(collection)
+    Picked.addAll(collection.members, collection.query and { query = collection.query, total = collection.total or #collection.members })
+    Select.picked()
+end
+
+-- Right-click menus for a saved search and a collection in the results.
+function Actions.savedSearch(saved)
+    return { { id = "delete", label = t("routeDelete"), run = function()
+        Ask.confirm("search.delete", t("removeAsk", saved.name), function() if not Places.removeSearch(saved.name) then Game.tell("saveFailed") end end)
+        return "asked"
+    end } }
+end
+function Actions.savedCollection(collection)
+    return {
+        { id = "open", label = t("showOnMap"), run = function() Actions.openCollection(collection) end },
+        { id = "delete", label = t("routeDelete"), run = function()
+            Ask.confirm("collection.delete", t("removeAsk", collection.name), function() if not Places.removeCollection(collection.name) then Game.tell("saveFailed") end end)
+            return "asked"
+        end },
+    }
+end
+
+-- What a saved search depends on besides its words: the mods, the game's version and the
+-- language its names are in.
+function Actions.fingerprint()
+    return { mods = KnoxAtlas.activeMods(), game = getCore():getVersion(), language = tostring(Translator.getLanguage()) }
+end
+
+-- Was a saved search made with what is running now? Mod order does not matter.
+function Actions.sameMade(made)
+    if not made then return true end
+    local now = Actions.fingerprint()
+    local a, b = {}, {}
+    for i, m in ipairs(made.mods or {}) do a[i] = m end
+    for i, m in ipairs(now.mods) do b[i] = m end
+    table.sort(a) table.sort(b)
+    return table.concat(a, ",") == table.concat(b, ",") and made.game == now.game and made.language == now.language
+end
+
+-- Saves what is in the search field under a name.
+function Actions.saveSearch(query)
+    Ask.text("search.save", t("saveSearchAsk"), "", function(name)
+        local function save() if not Places.saveSearch(name, query, Actions.fingerprint()) then Game.tell("saveFailed") end end
+        if Places.find(Places.searches, name) then Ask.confirm("search.replace", t("replaceAsk", name), save) else save() end
+    end)
+end
 
 -- Items --------------------------------------------------------------------
 

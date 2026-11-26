@@ -11,6 +11,8 @@ local Targets = require "KnoxAtlas/ui/Targets"
 local Search = require "KnoxAtlas/Search"
 local Query = require "KnoxAtlas/Query"
 local Chips = require "KnoxAtlas/ui/Chips"
+local Picked = require "KnoxAtlas/Picked"
+local Places = require "KnoxAtlas/Places"
 local World = require "KnoxAtlas/World"
 local Items = require "KnoxAtlas/Items"
 local Names = require "KnoxAtlas/Names"
@@ -44,9 +46,22 @@ function SearchBox:createChildren()
     self.entry.onCommandEntered = Log.guarded("search:enter", function() self:choose(self.list.index > 0 and self.list.index or self:firstRow()) end)
     self.entry.onPressDown = function() self.list:step(1) end
     self.entry.onPressUp = function() self.list:step(-1) end
-    self.entry.onOtherKey = function(_, key) if key == Keyboard.KEY_ESCAPE then self:close() end end
+    self.entry.onOtherKey = function(_, key)
+        if key == Keyboard.KEY_ESCAPE then self:close()
+        elseif key == Keyboard.KEY_INSERT then
+            -- Ticks the highlighted result without leaving the keyboard.
+            local row = self.list.rows[self.list.index]
+            if row and row.tick then row.tick.flip(row) end
+        end
+    end
     self.entry.onMouseWheel = function(_, del) return self.list:onMouseWheel(del) end
     self:addChild(self.entry)
+
+    -- What is picked, and what can be done with it, while anything is.
+    self.bar = Chips:new(0, 0, 100)
+    self.bar:initialise()
+    self.map:addChild(self.bar)
+    self.bar:setVisible(false)
 
     self.panel = ISPanelJoypad:new(0, 0, 100, 100)
     self.panel:initialise()
@@ -82,7 +97,7 @@ end
 function SearchBox:close()
     self.entry:setText("")
     self.entry:unfocus()
-    self.lastText, self.shownFor, self.chooseWhenReady = "", nil, false
+    self.lastText, self.shownFor, self.chooseWhenReady, self.shown = "", nil, false, nil
     Work.cancel("search")
     self.list:setRows({})
     self.chips:setChips({})
@@ -90,7 +105,7 @@ function SearchBox:close()
     if self.list.joyfocus then setJoypadFocus(0, self.map) end
 end
 
-local KIND_ICON = { place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target" }
+local KIND_ICON = { search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target" }
 
 function SearchBox:pick(result, how)
     local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
@@ -121,6 +136,15 @@ function SearchBox:pick(result, how)
     elseif result.kind == "street" then
         Select.target({ kind = "point", name = result.title, x = result.x, y = result.y, z = 0, icon = "map_arroweast" })
         Actions.centerOn(result.x, result.y)
+    elseif result.kind == "search" then
+        -- A saved search is put back in the field, so it can be changed before it runs.
+        if not Actions.sameMade(result.search.made) then Game.tell("searchOtherMods") end
+        self.entry:setText(result.search.query)
+        self.entry:focus()
+        trace:finish(true, "query restored")
+        return
+    elseif result.kind == "collection" then
+        Actions.openCollection(result.collection)
     elseif result.kind == "route" and Game.loaded then
         Route.load(result.route)
         Actions.showTrip()
@@ -130,7 +154,7 @@ function SearchBox:pick(result, how)
 end
 
 function SearchBox:firstRow()
-    for i, row in ipairs(self.list.rows) do if row.run then return i end end
+    for i, row in ipairs(self.list.rows) do if row.result then return i end end
     return 0
 end
 
@@ -141,7 +165,8 @@ function SearchBox:choose(i)
         return
     end
     local row = self.list.rows[i]
-    if row and row.result then self:pick(row.result, "keyboard") end
+    if row and row.result then self:pick(row.result, "keyboard")
+    elseif row and row.run then Log.guard("search:command", row.run, row) end
 end
 
 -- Searches over the next frames; what was found before stays until then.
@@ -205,6 +230,63 @@ function SearchBox:showChips(job, text)
     self.chips:setChips(chips)
 end
 
+-- "Pick all that match": every match of the search on show, worked out again in full.
+-- If the matches are no longer the ones counted (the data changed), or the picks were
+-- cleared meanwhile, nothing is picked; too many to pick is said rather than cut short.
+local MOST = 2000
+function SearchBox:pickAll(text, total)
+    if total > MOST then Game.tell("pickTooMany", tostring(MOST)) return end
+    local x, y = Game.position()
+    local clears = Picked.clears
+    local job = Search.job(text, x, y, total, { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), collect = true })
+    -- The search, then its results made into picks a few at a time.
+    local entries, i, searching = {}, 1, true
+    Work.now("pickAll", function()
+        if searching then
+            if job.step() then searching = false end
+            return false
+        end
+        for _ = 1, 50 do
+            local r = job.results[i]
+            if not r then return true end
+            if r.kind ~= "search" and r.kind ~= "collection" then entries[#entries + 1] = Picked.entry(r) end
+            i = i + 1
+        end
+        return false
+    end, function()
+        if Picked.clears ~= clears or self.shownFor ~= text then return end
+        if job.total ~= total then Game.tell("pickChanged") return end
+        Picked.addAll(entries, { query = text, total = job.total })
+    end)
+end
+
+-- One chip under the field while anything is picked: how many (and how many the results
+-- on show leave out), opening the list where everything else is. After clearing, a
+-- chip to bring them back.
+function SearchBox:syncBar()
+    local n = Picked.count()
+    -- The way back is offered for a minute, not for ever.
+    local back = n == 0 and Picked.cleared and getTimestampMs() - Picked.cleared.at < 60000 and #Picked.cleared.list or 0
+    if n == 0 and back == 0 then
+        if self.bar:isVisible() then self.bar:setVisible(false) end
+        return 0
+    end
+    local stamp = tostring(Picked.version) .. ":" .. tostring(self.shown) .. self.lastText .. tostring(back)
+    if stamp ~= self.barStamp then
+        self.barStamp = stamp
+        local chips
+        if n > 0 then
+            local hidden = Util.trim(self.lastText) ~= "" and self.shown and Picked.hiddenBy(self.shown) or 0
+            chips = { { text = hidden > 0 and t("pickedHidden", tostring(n), tostring(hidden)) or t("pickedCount", tostring(n)), strong = true, run = function() Select.picked() end } }
+        else
+            chips = { { text = t("pickedBack", tostring(back)), run = function() Picked.bringBack() end } }
+        end
+        self.bar:setChips(chips)
+    end
+    if not self.bar:isVisible() then self.bar:setVisible(true) end
+    return self.bar.height
+end
+
 function SearchBox:show(text, job, began)
     local results, problem, total = job.results, job.problem, job.total
     self.shownFor = text
@@ -219,8 +301,14 @@ function SearchBox:show(text, job, began)
     elseif problem then rows[1] = { title = t("searchMoreLetters") }
     elseif #results == 0 then rows[1] = { title = t("searchNone"), sub = t("searchHelp") } end
     self:showChips(job, text)
+    self.shown = results
     for _, result in ipairs(results) do
         local row = { title = result.title, result = result, run = function() self:pick(result, "mouse") end }
+        -- A saved search or collection is opened, not picked.
+        if result.kind ~= "search" and result.kind ~= "collection" then
+            local entry = Picked.entry(result)
+            row.tick = { on = function() return Picked.has(entry.key) end, flip = function() Picked.toggle(entry) end }
+        end
         if result.kind == "item" then
             row.script = result.group.script
             -- Why it is here: its kind, then what matched, then what is known about it.
@@ -248,6 +336,14 @@ function SearchBox:show(text, job, began)
                 row.right = result.count > 0 and t("placesCount", tostring(result.count)) or t("noneKnown")
                 local category = Names.category(result.room)
                 if category then row.icon = category.icon end
+            elseif result.kind == "search" then
+                row.sub = result.search.query
+                -- Made with other mods, another version or language, the same words may mean other things.
+                if not Actions.sameMade(result.search.made) then row.right = t("otherMods") end
+                row.menu = function(_, sx, sy, list) Menus.open(Actions.savedSearch(result.search), { surface = "results", focus = list }, sx, sy) end
+            elseif result.kind == "collection" then
+                row.right = t("membersCount", tostring(#result.collection.members))
+                row.menu = function(_, sx, sy, list) Menus.open(Actions.savedCollection(result.collection), { surface = "results", focus = list }, sx, sy) end
             elseif result.d then row.right = Game.distance(result.d) end
             if result.kind == "saved" or result.kind == "vehicle" or result.kind == "street" then
                 row.menu = function(_, sx, sy, list)
@@ -259,7 +355,18 @@ function SearchBox:show(text, job, began)
         end
         rows[#rows + 1] = row
     end
+    if not problem and #results > 1 then
+        table.insert(rows, 1, { title = t("pickShown", tostring(#results)), icon = "map_checkmark", run = function()
+            local entries = {}
+            for _, r in ipairs(results) do if r.kind ~= "search" and r.kind ~= "collection" then entries[#entries + 1] = Picked.entry(r) end end
+            Picked.addAll(entries, total == #results and { query = text, total = total } or nil)
+        end })
+        if total > #results then
+            table.insert(rows, 2, { title = t("pickAll", tostring(total)), icon = "map_checkmark", run = function() self:pickAll(text, total) end })
+        end
+    end
     if total and total > #results then rows[#rows + 1] = { title = t("searchMore", tostring(total - #results)) } end
+    if not problem and #results > 0 and Game.loaded then rows[#rows + 1] = { title = t("saveSearch"), icon = "map_star", run = function() Actions.saveSearch(text) end } end
     -- Unknown is not no: say how many were left out for want of a value.
     if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t("searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
     if job.hidden and job.hidden > 0 then rows[#rows + 1] = { title = t("unexploredMore", tostring(job.hidden)) } end
@@ -304,11 +411,15 @@ function SearchBox:prerender()
         if Util.trim(text) == "" then self.list:setRows({})
         else Log.guard("search:run", self.runSearch, self, text) end
     end
+    self.bar:setX(self.x)
+    self.bar:setY(self:getBottom() + 2)
+    self.bar:setWidth(w)
+    local barH = self:syncBar()
     local show = Util.trim(self.lastText) ~= "" and #self.list.rows > 0
     if show then
         local h = math.min(self.list.total + 8, self.map.height * 0.6)
         self.panel:setX(self.x)
-        self.panel:setY(self:getBottom() + 2)
+        self.panel:setY(self:getBottom() + 2 + (barH > 0 and barH + 2 or 0))
         self.panel:setWidth(w)
         self.chips:setWidth(w - 2)
         local top = self.chips.height + 4

@@ -1,5 +1,6 @@
 -- A scrolling list used for search results, places, contents and stops. Rows:
---   { title, sub?, right?, icon? | script?, color?, header?, run?, menu?, stop? }
+--   { title, sub?, right?, icon? | script?, color?, header?, run?, menu?, stop?,
+--     tick? = { on = function, flip = function } for a tick box in front }
 -- Mouse, wheel, keyboard (through the owner) and controller all work; `reorder`
 -- turns on dragging.
 require "ISUI/ISPanelJoypad"
@@ -8,6 +9,7 @@ local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
 
 local Rows = ISPanelJoypad:derive("KnoxAtlasRows")
+local TICK = 18
 
 function Rows:new(x, y, w, h)
     local o = ISPanelJoypad.new(self, x, y, w, h)
@@ -69,6 +71,12 @@ function Rows:drawRow(i, row, y)
     local active = (i == self.hover and not ISContextMenu.instance) or i == self.index or (i == self.hover)
     if active and (row.run or row.menu) then self:drawRect(0, y, self.width, row.height, 0.35, 0.45, 0.5, 0.55) end
     local x, size = Theme.pad, math.min(row.height - 8, 28)
+    if row.tick then
+        local box, top = TICK - 4, y + (row.height - TICK + 4) / 2
+        self:drawRectBorder(x, top, box, box, 0.9, Theme.dim[1], Theme.dim[2], Theme.dim[3])
+        if row.tick.on() then self:drawRect(x + 3, top + 3, box - 6, box - 6, 1, Theme.accent[1], Theme.accent[2], Theme.accent[3]) end
+        x = x + TICK + 2
+    end
     if row.script then self:drawScriptItemIcon(row.script, x, y + (row.height - size) / 2, 1, size, size)
     elseif row.icon then
         local c = row.iconColor or Theme.text
@@ -76,8 +84,8 @@ function Rows:drawRow(i, row, y)
     end
     if row.script or row.icon then x = x + size + 6 end
     if row.number then
-        self:drawTextCentre(row.number, Theme.pad + 8, y + (row.height - Theme.smallH) / 2, 1, 1, 1, 1, UIFont.Small)
-        x = Theme.pad + 24
+        self:drawTextCentre(row.number, x + 8, y + (row.height - Theme.smallH) / 2, 1, 1, 1, 1, UIFont.Small)
+        x = x + 24
     end
     local right = self.width - Theme.pad - 4
     if row.right then
@@ -134,7 +142,12 @@ function Rows:onMouseUp(x, y)
         return true
     end
     local i = self:rowAt(y)
-    if i and i == pressed then self:activate(i) end
+    if i and i == pressed then
+        local row = self.rows[i]
+        -- The box itself ticks; the rest of the row does what the row does.
+        if row.tick and x < Theme.pad + TICK + 2 then Log.guard("rows:tick", row.tick.flip, row)
+        else self:activate(i) end
+    end
     return true
 end
 function Rows:onMouseUpOutside(x, y)
@@ -183,7 +196,10 @@ function Rows:onJoypadDirDown(joypadData) self:step(1) end
 function Rows:onJoypadDown(button, joypadData)
     if button == Joypad.AButton then
         if self.index > 0 then self:activate(self.index) end
-    elseif button == Joypad.XButton or button == Joypad.YButton then
+    elseif button == Joypad.XButton then
+        local row = self.rows[self.index]
+        if row and row.tick then Log.guard("rows:tick", row.tick.flip, row) elseif self.index > 0 then self:openMenu(self.index) end
+    elseif button == Joypad.YButton then
         if self.index > 0 then self:openMenu(self.index) end
     elseif button == Joypad.BButton and self.onBack then
         self.onBack(joypadData)

@@ -149,6 +149,8 @@ local function hookMap()
         if self.atlasDock then
             if on then Log.guard("map:dock", self.atlasDock.sync, self.atlasDock) else self.atlasDock:setVisible(false) end
         end
+        -- The bar of picked results goes with the search field.
+        if not on and self.atlasSearch and self.atlasSearch.bar then self.atlasSearch.bar:setVisible(false) end
     end
 
     local rightUp = ISWorldMap.onRightMouseUp
@@ -357,7 +359,16 @@ local function onTick()
     Log.guard("map:expire", Install.expire)
 end
 
-Game.onStartOver = function() Select.clear() end
+Game.onStartOver = function()
+    Select.clear()
+    require("KnoxAtlas/Picked").clear()
+end
+
+-- The picked ones on the map follow the list.
+require("KnoxAtlas/Picked").onChange = function()
+    local sel = Select.current
+    if sel and (sel.kind == "picked" or sel.kind == "compare") then Select.refresh() end
+end
 
 -- A part of the mod that keeps failing rests for a minute; the player is told once.
 Log.onRest = function(name)

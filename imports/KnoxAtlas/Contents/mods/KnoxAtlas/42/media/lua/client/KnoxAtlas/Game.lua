@@ -188,9 +188,9 @@ local function loader()
 end
 
 -- Something the player needs to know about, above their head.
-function Game.tell(key)
+function Game.tell(key, ...)
     local player = Game.player()
-    if player then HaloTextHelper.addBadText(player, getText("UI_KnoxAtlas_" .. key)) end
+    if player then HaloTextHelper.addBadText(player, getText("UI_KnoxAtlas_" .. key, ...)) end
 end
 
 function Game.load(done)
@@ -255,7 +255,7 @@ function Game.startOver()
     Game.save("starting over")
     if not Store.startOver(getGameTime():getWorldAgeHours()) then return false end
     -- Nothing begun in the old history may end in the new one.
-    for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route" }) do Work.cancel(key) end
+    for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll" }) do Work.cancel(key) end
     if Game.onStartOver then Game.onStartOver() end
     Watch.reset()
     Route.clear()

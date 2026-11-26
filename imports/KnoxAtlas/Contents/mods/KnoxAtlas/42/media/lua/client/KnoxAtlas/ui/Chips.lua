@@ -1,6 +1,6 @@
 -- A row of small labels that wrap onto more lines: the filters in use, and filters
 -- the current results suggest. Clicking one runs it.
---   { text, count?, active?, run }
+--   { text, count?, active? (a filter in use: shown with x), strong? (stands out), run }
 require "ISUI/ISPanel"
 local Theme = require "KnoxAtlas/ui/Theme"
 local Log = require "KnoxAtlas/Log"
@@ -67,10 +67,11 @@ function Chips:prerender()
     local hover = self:isMouseOver() and self:at(self:getMouseX(), self:getMouseY())
     for i, chip in ipairs(self.chips) do
         local b = self.boxes[i]
-        local c = chip.active and Theme.accent or Theme.dim
+        local lit = chip.active or chip.strong
+        local c = lit and Theme.accent or Theme.dim
         self:drawRect(b.x, b.y, b.w, b.h, i == hover and 0.5 or 0.3, 0.3, 0.3, 0.32)
         self:drawRectBorder(b.x, b.y, b.w, b.h, 0.8, c[1], c[2], c[3])
-        self:drawText(self:chipText(chip), b.x + PAD, b.y + 2, chip.active and c[1] or Theme.text[1], chip.active and c[2] or Theme.text[2], chip.active and c[3] or Theme.text[3], 1, UIFont.Small)
+        self:drawText(self:chipText(chip), b.x + PAD, b.y + 2, lit and c[1] or Theme.text[1], lit and c[2] or Theme.text[2], lit and c[3] or Theme.text[3], 1, UIFont.Small)
     end
 end
 

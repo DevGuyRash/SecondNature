@@ -259,6 +259,24 @@ function Route.goTo(target)
     return stop
 end
 
+-- Many stops at once, in order, as one change that one undo takes back: a new plan, or
+-- added at the end of this one. A new plan is not started; it is only planned.
+local MOST_STOPS = 100
+function Route.addMany(targets, replace)
+    if #targets == 0 then return 0 end
+    remember()
+    if replace then Route.plan = nil end
+    local plan = ensure()
+    if replace then plan.active = false end
+    local n = 0
+    for i = 1, math.min(#targets, MOST_STOPS - #plan.stops) do
+        plan.stops[#plan.stops + 1] = newStop(targets[i])
+        n = n + 1
+    end
+    changed(replace and "new from many" or "added many")
+    return n
+end
+
 -- where = "next", "last" or "best" (cheapest place in the order)
 function Route.addStop(target, where)
     remember()

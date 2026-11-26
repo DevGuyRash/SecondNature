@@ -20,6 +20,7 @@ local Options = require "KnoxAtlas/Options"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
+local Picked = require "KnoxAtlas/Picked"
 
 local Dock = ISPanelJoypad:derive("KnoxAtlasDock")
 local t = Theme.t
@@ -278,6 +279,59 @@ end
 -- Why a leg is a straight line, where the player can do something about it.
 local WHY = { ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen" }
 
+local KIND_ICON = { item = "map_question", place = "map_skyscraper", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target",
+    building = "map_skyscraper", container = "map_lock", fixture = "map_lock", search = "map_question", collection = "map_star" }
+
+-- Everything picked, each with a tick to let it go, in the order picked; the first few
+-- hundred, past which a list is no help.
+local MOST_ROWS = 200
+local function pickedView(sel)
+    local rows, x, y = {}, Game.position()
+    local found = {}
+    for _, f in ipairs(sel.found or {}) do found[f.entry.key] = f end
+    for i, e in ipairs(Picked.list) do
+        if i > MOST_ROWS then
+            rows[#rows + 1] = { title = t("andMore", tostring(#Picked.list - MOST_ROWS)) }
+            break
+        end
+        local f = found[e.key]
+        local target = f and f.target
+        local group = e.kind == "item" and Items.byType[e.id]
+        -- Until it is worked out, nothing is said about where it is.
+        local where = ""
+        if f and not target then
+            local placed = e.kind == "saved" or e.kind == "container" or e.kind == "vehicle" or e.kind == "building"
+            where = "  -  " .. (placed and t("pickedGone") or t("pickedNotOne"))
+        end
+        local row = { title = e.title, icon = not group and KIND_ICON[e.kind] or nil, script = group and group.script or nil,
+            sub = t("kind_" .. e.kind) .. where,
+            right = target and Game.distance(Util.dist(x, y, target.x, target.y)) or nil,
+            tick = { on = function() return Picked.has(e.key) end, flip = function() Picked.remove(e.key) end } }
+        if target then
+            row.run = function() Actions.centerOn(target.x, target.y) end
+            row.menu = placeMenu(target)
+        elseif group then row.run = function() Select.item(group) end end
+        rows[#rows + 1] = row
+    end
+    if #rows == 0 then rows[1] = { title = t("noneKnown") } end
+    return { title = t("picked"), sub = t("pickedCount", tostring(#Picked.list)), rows = rows, icon = "map_checkmark", picked = true }
+end
+
+-- Items side by side.
+local function compareView(sel)
+    local rows = {}
+    if not sel.compare then return { title = t("compare"), rows = { { title = Select.waitText(sel) } }, icon = "map_checkmark" } end
+    for _, c in ipairs(sel.compare) do
+        local weight = c.weight and string.format("%.2f", c.weight) or "?"
+        local sub
+        if c.room then sub = t("compareRow", weight, tostring(c.seen), t("chance" .. Loot.word(c.chance)), Names.room(c.room))
+        elseif c.elsewhere then sub = t("compareElsewhere", weight, tostring(c.seen), t("found_" .. c.elsewhere))
+        else sub = t("compareNone", weight, tostring(c.seen)) end
+        rows[#rows + 1] = { title = c.group.name, sub = sub, script = c.group.script, right = Items.categoryName(c.group), run = function() Select.item(c.group) end }
+    end
+    return { title = t("compare"), sub = t("pickedCount", tostring(#rows)), rows = rows, icon = "map_checkmark" }
+end
+
 local function tripView()
     local rows, number = {}, 0
     local view, legs = Trip.view, {}
@@ -323,7 +377,7 @@ end
 -- A value that changes whenever the contents should be rebuilt.
 local function stamp()
     local sel = Select.current
-    if sel then return "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
+    if sel then return "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
     local v = Trip.view
     return "r" .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")
 end
@@ -346,6 +400,8 @@ function Dock:rebuild()
     if sel then
         if sel.kind == "item" then view = itemView(sel)
         elseif sel.kind == "rooms" then view = roomsView(sel)
+        elseif sel.kind == "picked" then view = pickedView(sel)
+        elseif sel.kind == "compare" then view = compareView(sel)
         else view = targetView(sel) end
     else
         view = tripView()
@@ -362,6 +418,12 @@ function Dock:rebuild()
         if Route.plan.active then actionButton(add(), { id = "pause", run = function() Route.pause() end }, ctx, t("routePause"))
         else actionButton(add(), { id = "start", run = function() Route.start() end }, ctx, #Route.pending() == 0 and t("routeRestart") or t("routeStart")) end
         menuButton(add(), t("more"), function(x, y) Menus.open(Actions.routeChildren(), ctx, x, y, true) end)
+    elseif view.picked then
+        local ctx = { surface = "picked" }
+        for _, action in ipairs(Actions.picked) do
+            if action.id == "route" and (not action.when or action.when(ctx)) then actionButton(add(), action, ctx, action.label()) end
+        end
+        menuButton(add(), t("more"), function(x, y) Menus.open(Actions.picked, ctx, x, y, true) end)
     elseif view.target then
         local ctx = { surface = "card", target = view.target, x = view.target.x, y = view.target.y, focus = self.list }
         if Game.ready and Game.loaded and view.target.kind ~= "stop" then

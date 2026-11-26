@@ -32,7 +32,8 @@ function Items.builder(list)
     end
 end
 
--- Block b = { text = "\nname\nname\n", starts = { position of each name }, first = index }
+-- Block b = { text = "\nname\tids\n...", starts = { position of each entry }, first = index }.
+-- An entry holds the name and the item IDs, so either can be looked for.
 function Items.block(b)
     local first = (b - 1) * Items.BLOCK + 1
     if first > #Items.groups then return nil end
@@ -40,7 +41,8 @@ function Items.block(b)
     if block then return block end
     local names, starts, at = {}, {}, 2
     for i = first, math.min(first + Items.BLOCK - 1, #Items.groups) do
-        local name = Items.groups[i].lower
+        local group = Items.groups[i]
+        local name = group.lower .. "\t" .. string.lower(table.concat(group.types, " "))
         names[#names + 1] = name
         starts[#starts + 1] = at
         at = at + #name + 1

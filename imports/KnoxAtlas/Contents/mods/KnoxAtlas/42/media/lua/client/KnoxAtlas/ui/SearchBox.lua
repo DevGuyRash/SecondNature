@@ -9,9 +9,13 @@ local Actions = require "KnoxAtlas/ui/Actions"
 local Select = require "KnoxAtlas/ui/Select"
 local Targets = require "KnoxAtlas/ui/Targets"
 local Search = require "KnoxAtlas/Search"
+local Query = require "KnoxAtlas/Query"
+local Chips = require "KnoxAtlas/ui/Chips"
+local World = require "KnoxAtlas/World"
 local Items = require "KnoxAtlas/Items"
 local Names = require "KnoxAtlas/Names"
 local Route = require "KnoxAtlas/Route"
+local Loot = require "KnoxAtlas/Loot"
 local Work = require "KnoxAtlas/Work"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
@@ -52,6 +56,9 @@ function SearchBox:createChildren()
     self.panel.onMouseUp = function() return true end
     self.panel.onRightMouseUp = function() return true end
     self.map:addChild(self.panel)
+    self.chips = Chips:new(0, 4, 98)
+    self.chips:initialise()
+    self.panel:addChild(self.chips)
     self.list = Rows:new(1, 4, 98, 92)
     self.list:initialise()
     self.list.onBack = function() self:close() end
@@ -78,11 +85,12 @@ function SearchBox:close()
     self.lastText, self.shownFor, self.chooseWhenReady = "", nil, false
     Work.cancel("search")
     self.list:setRows({})
+    self.chips:setChips({})
     self.panel:setVisible(false)
     if self.list.joyfocus then setJoypadFocus(0, self.map) end
 end
 
-local KIND_ICON = { rooms = "map_skyscraper", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target" }
+local KIND_ICON = { place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target" }
 
 function SearchBox:pick(result, how)
     local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
@@ -92,12 +100,18 @@ function SearchBox:pick(result, how)
             local first = w.seen[1] and w.seen[1].record or (w.likely[1] and w.likely[1].building)
             if first then Actions.centerOn(first.cx or first.x, first.cy or first.y) end
         end)
-    elseif result.kind == "rooms" then
+    elseif result.kind == "place" or result.kind == "fixture" then
         local category = Names.category(result.room)
         Select.rooms(result.title, { result.room }, category and category.icon, function(sel)
             local first = sel.list[1]
             if first then Actions.centerOn(first.building.cx, first.building.cy) end
         end)
+    elseif result.kind == "building" then
+        Select.target(Targets.building(result.building))
+        Actions.centerOn(result.x, result.y)
+    elseif result.kind == "container" then
+        Select.target(Targets.container(result.record))
+        Actions.centerOn(result.x, result.y)
     elseif result.kind == "saved" then
         Select.target(Targets.saved(result.place))
         Actions.centerOn(result.x, result.y)
@@ -134,11 +148,61 @@ end
 function SearchBox:runSearch(text)
     local began = getTimestampMs()
     local x, y = Game.position()
-    local job = Search.job(text, x, y, 60, { known = Game.known, knownBuilding = Game.discovered() })
+    local job = Search.job(text, x, y, 60, { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours() })
     -- Set first: an answer that comes at once replaces it.
     if #self.list.rows == 0 then self.list:setRows({ { title = t("working") } }) end
     Work.now("search", job.step, function() if self.lastText == text then self:show(text, job, began) end end,
         function() if self.lastText == text then self.list:setRows({ { title = t("searchFailed") } }) end end)
+end
+
+-- What matched, where it adds to the name and kind already shown. Filters on the kind,
+-- category or module say nothing the row does not; age and counts are shown anyway.
+local WHY_TEXT = {
+    id = function() return t("why_id") end,
+    typo = function() return t("why_typo") end,
+    pattern = function() return t("why_pattern") end,
+    weight = function(result) return result.group.weight and t("why_weight", string.format("%.2f", result.group.weight)) end,
+}
+
+-- Puts a changed query back in the field; the search follows from there.
+function SearchBox:setQuery(tree, from)
+    -- Chips belong to the results on show; once the field says something else they are stale.
+    if from ~= self.entry:getInternalText() then return end
+    local text = Query.print(tree)
+    self.entry:setText(text)
+    self.entry:focus()
+    Log.step("query edited", { query = text })
+end
+
+-- Filters in use, which take themselves out when clicked, then filters the results
+-- suggest, with how many results each leaves.
+local SUGGEST = 5
+function SearchBox:showChips(job, text)
+    local tree, chips = job.tree, {}
+    if not tree or job.problem or tree.op == "allof" then self.chips:setChips({}) return end
+    for _, f in ipairs(Query.filters(tree)) do
+        chips[#chips + 1] = { text = f.text, active = true, run = function() self:setQuery(Query.without(tree, f.index), text) end }
+    end
+    local filtered = Query.fieldsOf(tree)
+    local function offer(field, counts, label)
+        -- Another value for a field already filtered on would widen the search, not narrow it.
+        if filtered[field] then return end
+        local list = {}
+        for value, n in pairs(counts) do list[#list + 1] = { value = value, n = n } end
+        -- Only worth offering where it narrows things down.
+        if #list < 2 then return end
+        table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.value < b.value end)
+        for i = 1, math.min(SUGGEST, #list) do
+            local value = string.lower(list[i].value)
+            if not Query.hasFilter(tree, field, value) then
+                chips[#chips + 1] = { text = label(list[i].value), count = list[i].n, run = function() self:setQuery(Query.toggle(tree, field, value), text) end }
+            end
+        end
+    end
+    offer("kind", job.facets.kind, function(v) return t("kind_" .. v) end)
+    offer("cat", job.facets.cat, function(v) return job.labels[v] or v end)
+    offer("mod", job.facets.mod, function(v) return v end)
+    self.chips:setChips(chips)
 end
 
 function SearchBox:show(text, job, began)
@@ -147,19 +211,40 @@ function SearchBox:show(text, job, began)
     local rows = {}
     if problem == "pattern" then rows[1] = { title = t("searchBad"), sub = job.detail or "" }
     elseif problem == "slow" then rows[1] = { title = t("searchSlow") }
-    elseif problem == "is" then rows[1] = { title = t("searchBadIs", job.detail) }
+    elseif problem == "field" then rows[1] = { title = t("searchBadField", job.detail or ""), sub = t("searchFields") }
+    elseif problem == "value" then rows[1] = { title = t("searchBadValue", job.detail or "") }
+    elseif problem == "syntax" then rows[1] = { title = t("searchBadSyntax", job.detail or "") }
+    elseif problem == "nothing" then rows[1] = { title = t("searchNothingCalled", job.detail or "") }
+    elseif problem == "broad" then rows[1] = { title = t("searchTooBroad", job.detail or "") }
     elseif problem then rows[1] = { title = t("searchMoreLetters") }
     elseif #results == 0 then rows[1] = { title = t("searchNone"), sub = t("searchHelp") } end
+    self:showChips(job, text)
     for _, result in ipairs(results) do
         local row = { title = result.title, result = result, run = function() self:pick(result, "mouse") end }
         if result.kind == "item" then
             row.script = result.group.script
-            row.sub = Items.categoryName(result.group)
+            -- Why it is here: its kind, then what matched, then what is known about it.
+            local parts = { Items.categoryName(result.group) or t("kind_item") }
+            for _, why in ipairs(result.why or {}) do
+                local text = WHY_TEXT[why] and WHY_TEXT[why](result)
+                if text then parts[#parts + 1] = text end
+            end
+            if result.newest then parts[#parts + 1] = t("seenAgo", Actions.ago(getGameTime():getWorldAgeHours() - result.newest)) end
+            row.sub = table.concat(parts, "  -  ")
             if result.seen > 0 then row.right = t("seenCount", tostring(result.seen)) end
+        elseif result.parts then
+            row.icon = KIND_ICON[result.kind]
+            row.sub = (result.seenHere and t("seenTogether") or t("couldTogether", t("chance" .. Loot.word(result.chance)))) .. ": " .. table.concat(result.parts, ", ")
+            if result.d then row.right = Game.distance(result.d) end
         else
             row.icon = result.kind == "saved" and result.place.icon or KIND_ICON[result.kind]
-            row.sub = t("kind_" .. result.kind)
-            if result.kind == "rooms" then
+            local parts = { t("kind_" .. result.kind) }
+            for _, why in ipairs(result.why or {}) do
+                local text = WHY_TEXT[why] and why ~= "weight" and WHY_TEXT[why](result)
+                if text then parts[#parts + 1] = text end
+            end
+            row.sub = table.concat(parts, "  -  ")
+            if result.kind == "place" then
                 row.right = result.count > 0 and t("placesCount", tostring(result.count)) or t("noneKnown")
                 local category = Names.category(result.room)
                 if category then row.icon = category.icon end
@@ -175,6 +260,9 @@ function SearchBox:show(text, job, began)
         rows[#rows + 1] = row
     end
     if total and total > #results then rows[#rows + 1] = { title = t("searchMore", tostring(total - #results)) } end
+    -- Unknown is not no: say how many were left out for want of a value.
+    if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t("searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
+    if job.hidden and job.hidden > 0 then rows[#rows + 1] = { title = t("unexploredMore", tostring(job.hidden)) } end
     self.list:setRows(rows)
     local top = {}
     for i = 1, math.min(5, #results) do top[i] = results[i].kind .. ":" .. results[i].title end
@@ -222,9 +310,14 @@ function SearchBox:prerender()
         self.panel:setX(self.x)
         self.panel:setY(self:getBottom() + 2)
         self.panel:setWidth(w)
+        self.chips:setWidth(w - 2)
+        local top = self.chips.height + 4
+        -- However many chips there are, two rows of results stay visible.
+        h = math.max(math.min(h + top, self.map.height * 0.6), top + Theme.row * 2 + 4)
         self.panel:setHeight(h)
+        self.list:setY(top)
         self.list:setWidth(w - 2)
-        self.list:setHeight(h - 8)
+        self.list:setHeight(h - top - 4)
         self.list:clamp()
     end
     if show ~= self.panel:isVisible() then

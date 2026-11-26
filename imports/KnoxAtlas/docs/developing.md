@@ -17,7 +17,7 @@
 
 | Need | Where | Cost |
 |---|---|---|
-| Items | `getScriptManager():getAllItems()` | 50 ms for 5,092 |
+| Items | `getScriptManager():getAllItems()`; weight is `Item:getActualWeight()` | 50 ms for 5,092 |
 | Every building and room, loaded or not | `getWorld():getMetaGrid():getBuildings()` | 0.3 s for 86,446 rooms |
 | Loot | `SuburbsDistributions`, `ProceduralDistributions.list`, `VehicleDistributions`; the roll is `ItemPickerJava.doRollItemInternal` | 0.7 s for 117,000 entries |
 | Streets | `UIWorldMap` > `getStreetsAPI()` > `getEditorAPI():setStreetData(file)`. `WorldMapStreets` itself is not exposed to Lua | 0.3 s with the junction graph |

@@ -796,7 +796,7 @@ test("a broken pattern or filter is reported, not run", function()
         local rows, problem = Search.run(bad, 0, 0, 5)
         eq(#rows, 0, bad) eq(problem, "pattern", bad)
     end
-    local rows, problem = Search.run("is:bogus", 0, 0, 5) eq(#rows, 0) eq(problem, "is")
+    local rows, problem = Search.run("is:bogus", 0, 0, 5) eq(#rows, 0) eq(problem, "value")
     eq(select(2, Search.run("hammer is:se", 0, 0, 5)), "unfinished")
     eq(titles("/^nail/")[1], "Nails")
 end)
@@ -844,6 +844,117 @@ test("buildings are named for what they are", function()
     eq(World.title(World.buildings[1]), "House") eq(World.title(World.buildings[2]), "Hardware store") eq(World.title(World.buildings[3]), "Grocery store")
     eq(World.nearest({ "toolstore" }, 0, 0).x, 50)
     eq(Names.room("jewelrystorage"), "Jewelry storage") eq(Names.room("bedroom"), "Bedroom") eq(Names.room("guestbedroom"), "Guestbedroom") eq(Names.room("Some_mod_room"), "Some mod room")
+end)
+
+-- Query model -------------------------------------------------------------------------
+local Query = require "KnoxAtlas/Query"
+local function same(a, b)
+    if type(a) ~= type(b) then return false end
+    if type(a) ~= "table" then return a == b end
+    for k, v in pairs(a) do if k ~= "regex" and not same(v, b[k]) then return false end end
+    for k in pairs(b) do if k ~= "regex" and a[k] == nil then return false end end
+    return true
+end
+test("text and tree turn into each other without loss", function()
+    for _, text in ipairs({ "claw hammer", "hammer -claw", "a | b c", "(a | b) c", "NOT (a b)", "-(a | b)", 'cat:tool,weapon age<48 "big axe"', "seen>=2 weight<=1.5 has:age", "age:? kind:item",
+        "/^a(b|c)$/ x", "a (b c)", "ALL_OF(axe, saw) WITHIN building", "ALL_OF(cat:tool hammer, nails) WITHIN container", '"cat:tool"', "in:kitchen | in:garage" }) do
+        local tree = assert(Query.parse(text), text)
+        local printed = Query.print(tree)
+        assert(same(Query.parse(printed), tree), text .. " -> " .. printed)
+        eq(Query.print(Query.parse(printed)), printed, "printing is stable for " .. text)
+    end
+    eq(Query.print(Query.parse("a AND b OR c")), "a b | c")
+    eq(Query.print(Query.parse("age<2d")), "age<48", "days are hours")
+end)
+test("a wrong query says what is wrong and is not run", function()
+    local cases = { ["has:"] = "unfinished", ["ALL_OF(a, b) WITH"] = "unfinished", ["("] = "unfinished", ["a )"] = "syntax", ["colour:red"] = "field", ["age:old"] = "value", ["cat<3"] = "value", ["is:bogus"] = "value", ["is:se"] = "unfinished",
+        ['"open'] = "unfinished", ["/a(/"] = "pattern", ["ALL_OF(a) WITHIN building"] = "syntax", ["ALL_OF(a, b) WITHIN town"] = "value", ["x ALL_OF(a, b) WITHIN building"] = "syntax", ["age<"] = "unfinished" }
+    for text, want in pairs(cases) do
+        local tree, problem = Query.parse(text)
+        eq(tree, nil, text) eq(problem, want, text)
+    end
+end)
+test("unknown is neither yes nor no", function()
+    local function record(age) return { text = "axe", field = function(f) if f == "age" then return age end end } end
+    eq(Query.eval(Query.parse("age<10"), record(5)), true)
+    eq(Query.eval(Query.parse("age<10"), record(20)), false)
+    eq(Query.eval(Query.parse("age<10"), record(nil)), nil, "a comparison with nothing")
+    eq(Query.eval(Query.parse("-age<10"), record(nil)), nil, "and its opposite")
+    eq(Query.eval(Query.parse("age<10 | axe"), record(nil)), true, "either: the other side is enough")
+    eq(Query.eval(Query.parse("age<10 hammer"), record(nil)), false, "both: one definite no is enough")
+    eq(Query.eval(Query.parse("age:?"), record(nil)), true) eq(Query.eval(Query.parse("has:age"), record(nil)), false)
+end)
+test("filters picked from a list edit the same tree", function()
+    local tree = Query.parse("hammer")
+    tree = Query.toggle(tree, "cat", "tool") eq(Query.print(tree), "hammer cat:tool")
+    tree = Query.toggle(tree, "cat", "weapon") eq(Query.print(tree), "hammer cat:tool,weapon")
+    eq(Query.hasFilter(tree, "cat", "weapon"), true)
+    tree = Query.toggle(tree, "cat", "tool") eq(Query.print(tree), "hammer cat:weapon")
+    eq(#Query.filters(tree), 1) eq(Query.print(Query.without(tree, Query.filters(tree)[1].index)), "hammer")
+end)
+test("searching by ID, module, unknown values and with counts per filter", function()
+    index()
+    eq(titles("base.hammerx")[1], "Hammer", "an item's ID") eq(#titles("mod:base cat:material"), 1)
+    local rows, _, total, job = Search.run("cat:tool", 0, 0, 20, { now = 10 })
+    eq(total, 3) eq(job.facets.kind.item, 3) eq(job.facets.cat.Tool, 3)
+    rows, _, total, job = Search.run("age<5", 0, 0, 20, { now = 10 }) eq(total, 0) eq(job.unknown, 4, "four kinds of item, none seen, so none known")
+    Memory.observe({ key = "k", x = 3, y = 3, z = 0, type = "crate", items = { ["Base.Nails"] = 2 }, count = 2, at = 8 }, true)
+    rows, _, total = Search.run("age<5", 0, 0, 20, { now = 10 }) eq(rows[1].title, "Nails") eq(rows[1].why[1], "age")
+    eq(titles("kind:item hammer")[1], "Hammer") eq(#titles("kind:street main"), 1) eq(#titles("-kind:item hammer"), 0)
+    eq(titles("claw | /^sledge/")[1], "Claw Hammer")
+end)
+test("found again after the review of the query model", function()
+    index() Places.list = { { name = "Stash", x = 5, y = 5, id = 1 } }
+    eq(#titles("kind:item | stash"), 5, "four kinds of item, and the stash: a kind inside OR limits nothing") eq(titles("kind:item | stash")[1], "Stash")
+    eq(titles("base.sledge | claw")[1], "Claw Hammer") eq(#titles("base.sledge | claw"), 2, "an ID is found next to a name")
+    for _, text in ipairs({ "NOT /^nails$/", 'NOT "claw hammer"', '"nials"', "weight<0.0004", "cat:survival_gear" }) do
+        local tree = Query.parse(text)
+        assert(same(Query.parse(Query.print(tree)), tree), text .. " -> " .. Query.print(tree))
+    end
+    eq(#titles("NOT /^nails$/ kind:item"), 3) eq(#titles('"nials"'), 0, "quoted means as written")
+    eq(#titles("kind:place count>0"), 8, "eight kinds of room, each counted before it is judged") eq(#titles("kind:place count>1"), 1, "only the hardware store is in two buildings")
+    eq(titles("toolstore")[1], "Hardware store", "room IDs as well as names")
+    eq(select(2, Query.parse("has:in")), "value") eq(select(2, Query.parse("ALL_OF(ALL_OF(a, b) WITHIN building, c) WITHIN building")), "syntax")
+    local rows, _, _, job = Search.run("-age<5", 0, 0, 20, { now = 10 }) eq(#rows, 0, "a street has no age to be young or old")
+    rows = Search.run("ALL_OF(in:toolstore, nails) WITHIN building", 0, 0, 10) assert(#rows > 0, "in: is worked out for ALL_OF too")
+    eq(#Search.run("ALL_OF(cat:tool, nails) WITHIN building", 0, 0, 10), 2, "a part is every item it matches, not the first")
+    eq(#Search.run("ALL_OF(claw | hammer, nails) WITHIN building", 0, 0, 10), 2)
+    rows, _, _, job = Search.run("ALL_OF(nails, hammer) WITHIN container", 0, 0, 10) eq(job.facets.kind.fixture, #rows)
+    local step = Items.builder(list({ item(string.rep("abc def ", 8), "Base.Long", "Tool"), item("Hammer", "Base.HammerX", "Tool") }))
+    while not step() do end
+    eq(select(2, Search.run("ALL_OF(/\\b(\\w*\\w*){10}!/, hammer) WITHIN container", 0, 0, 10)), "slow")
+end)
+test("a container drawing on two lists is one row, with the chances combined", function()
+    index()
+    build({ procedural = { A = { rolls = 1, items = { "Nails", 50, "HammerX", 50 } }, B = { rolls = 1, items = { "Nails", 50, "HammerX", 50 } } },
+        suburbs = { toolstore = { crate = { procedural = true, procList = { { name = "A", weightChance = 10 }, { name = "B", weightChance = 10 } } } } } })
+    local rows = Search.run("ALL_OF(nails, hammer) WITHIN container", 0, 0, 10)
+    eq(#rows, 1) near(rows[1].chance, 1 - (1 - 0.25 * 0.5) ^ 2, 1e-6, "each list: half of the draws, then a quarter for both")
+end)
+test("ALL_OF over thousands of remembered containers stays in small steps", function()
+    index()
+    for i = 1, 3000 do Memory.observe({ key = "k" .. i, x = i % 900, y = math.floor(i / 900), z = 0, type = "crate", building = World.buildings[i % 4 + 1].id, items = { ["Base.Nails"] = 1, ["Base.HammerX"] = 1 }, count = 2, at = 1 }, true) end
+    for _, scope in ipairs({ "building", "container" }) do
+        local job = Search.job("ALL_OF(nails, hammer) WITHIN " .. scope, 0, 0, 10, {})
+        local worst = 0
+        repeat
+            local began = os.clock()
+            local done = job.step()
+            worst = math.max(worst, os.clock() - began)
+        until done
+        assert(worst < 0.01, scope .. " step took " .. worst)
+        assert(#job.results > 0)
+    end
+end)
+test("ALL_OF finds buildings where each could be, and remembered containers holding each", function()
+    index()
+    local rows, problem = Search.run("ALL_OF(nails, hammer) WITHIN building", 0, 0, 10)
+    eq(problem, nil) eq(#rows, 2, "the two tool stores, not the kitchen with nails only") eq(rows[1].building.x, 50)
+    near(rows[1].chance, 0.4 * 0.2, 1e-6, "both rolled in its one shelf list: 40% nails times 20% hammer")
+    Memory.observe({ key = "k", x = 3, y = 3, z = 0, type = "crate", items = { ["Base.Nails"] = 2, ["Base.HammerX"] = 1 }, count = 3, at = 8 }, true)
+    rows = Search.run("ALL_OF(nails, hammer) WITHIN container", 0, 0, 10)
+    eq(rows[1].kind, "container") eq(rows[1].record.key, "k") eq(rows[2].kind, "fixture") eq(#rows, 2, "one row per kind of container")
+    eq(select(2, Search.run("ALL_OF(nails, zzzz) WITHIN building", 0, 0, 10)), "nothing")
 end)
 
 -- Log ----------------------------------------------------------------------------------

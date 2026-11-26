@@ -115,7 +115,7 @@ Totals: 24 met, 83 partly, 2 not built, 1 blocked, 4 changed, of 114.
 | REL-01 | Full traceability | partly | This report covers every requirement; most lack in-game behaviour tests. |
 | REL-02 | Real SP and MP testing | partly | Single player lab runs, and a private dedicated server with a non-admin client: Atlas runs, packs are read, sources are listed and undiscovered listed places stay hidden. Atlas was in the server's mod list (the user's choice). |
 | REL-03 | Blind ground truth | not built | No oracle-separated suites. |
-| REL-04 | Exploratory autonomy | partly | lab/explore.lua runs seeded random journeys (routes, rules, roads, areas, previews, undo, packs, reminders, searches) in the live game, checks invariants after each action and prints a replayable sequence; it found the way-back bug fixed in 2.2.0. No autonomous agent beyond it. |
+| REL-04 | Exploratory autonomy | partly | lab/explore.lua runs seeded random journeys (routes, rules, roads, areas, previews, undo, packs, reminders, searches) in the live game, checks invariants after each action and prints a replayable sequence; it found three bugs fixed in 2.2.0 (the way back moved first, a saved order that broke its rule on a new trip, a loop of order rules). No autonomous agent beyond it. |
 | REL-05 | Honest reporting | met | This report marks blocked, changed and not built apart from met. |
 | REL-06 | Original features and provenance | partly | Atlas owns its code; no provenance audit. |
 | REL-07 | Clean reproducible package | partly | Shipped folder excludes lab and tests; not built from a clean checkout this session. |

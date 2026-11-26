@@ -18,6 +18,7 @@
 - Memory: a journal of changes found between visits, each said as having happened between the two visits, kept as long as you choose. Reminders at any place, due in 1, 3 or 7 days.
 - Containers you looted say what comparable revisits found: not enough yet, likely, rarely or mixed. A percentage appears only after 100 revisits across 20 buildings and 5 days, with forecasts that beat a coin toss. This is about revisits, not a claim that the game restocked anything.
 - Vehicles: fuel per tile is learned per vehicle, trailer and heavy load, only from driving (refills and fuel gone while parked are left out), with a low and high end for the range. Places where you keep leaving the planned way are offered as roads to avoid; nothing changes by itself.
+- Order rules are kept everywhere: the way back stays last, a saved route whose order only held because a stop was reached is put right when started (and says so), and two stops can no longer each come after the other. Found by seeded random journeys in the game (lab/explore.lua).
 - Fixed: the full atlas did not apply to a map opened after turning it on, and its pins did not go when it was turned off; a hand-edited Mod Options file could stop background work; resetting a world's setting changed every world.
 - docs/traceability.md gives every PRD requirement a status and its evidence; docs/capabilities.json records the feasibility gates.
 

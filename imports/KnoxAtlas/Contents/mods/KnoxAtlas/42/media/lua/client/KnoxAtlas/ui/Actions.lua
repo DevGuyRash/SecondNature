@@ -226,7 +226,11 @@ local function stopChildren(ctx)
         { id = "up", label = t("stopUp"), when = function() return i ~= nil and i > 1, "first" end, run = function() return Actions.moveStop(stop, Route.indexOf(stop) - 1) end },
         { id = "down", label = t("stopDown"), when = function() return i ~= nil and i < n, "last" end, run = function() return Actions.moveStop(stop, Route.indexOf(stop) + 1) end },
         { id = "done", label = t("stopDone"), when = function() return not stop.done, "already reached" end, run = function() return Route.setDone(stop, true) end },
-        { id = "reopen", label = t("stopReopen"), when = function() return stop.done == true, "not reached" end, run = function() return Route.setDone(stop, false) end },
+        { id = "reopen", label = t("stopReopen"), when = function() return stop.done == true, "not reached" end, run = function()
+            local ok, why = Route.setDone(stop, false)
+            if not ok and why == "after" then Game.tell("stopOrderRule") end
+            return ok, why
+        end },
         { id = "lock", label = t("stopLock"), checked = function() return stop.locked == true end, when = function() return not stop.back, "the way back is always last" end,
             run = function() return Route.setRule(stop, "locked", not stop.locked) end },
         { id = "optional", label = t("stopOptional"), checked = function() return stop.optional == true end,
@@ -420,7 +424,7 @@ Actions.routeChildren = function()
                 return false, "no optional stops"
             end, run = function() return Route.skipOptional() > 0 end },
         { id = "lost", label = t("roadsLost", tostring(#Route.lostRoads())), when = function() return #Route.lostRoads() > 0, "every road choice matches" end, children = Actions.lostRoads },
-        { id = "roads", label = t("roadsClear"), when = function() return Route.plan ~= nil and (#Route.plan.vias + #Route.plan.avoid) > 0, "no road choices" end, run = function() Route.clearRoads() end },
+        { id = "roads", label = t("roadsClear"), when = function() return Route.plan ~= nil and (#Route.plan.vias + #Route.plan.avoid + #(Route.plan.prefer or {})) > 0, "no road choices" end, run = function() Route.clearRoads() end },
         { id = "undo", label = t("undo"), when = function() return #Route.undo > 0, "nothing to undo" end, run = function() return Route.undoLast() end },
         { id = "redo", label = t("redo"), when = function() return #Route.redo > 0, "nothing to redo" end, run = function() return Route.redoLast() end },
         { id = "save", label = t("routeSave"), when = function() return Route.exists(), "no route" end, run = function()

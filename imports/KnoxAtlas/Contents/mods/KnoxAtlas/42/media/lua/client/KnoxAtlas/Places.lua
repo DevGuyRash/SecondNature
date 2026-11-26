@@ -84,6 +84,17 @@ function Places.aRoute(row)
         if stop.z ~= nil and (type(stop.z) ~= "number" or stop.z ~= math.floor(stop.z) or stop.z < -32 or stop.z > 31) then return nil end
         if stop.approach ~= nil and (type(stop.approach) ~= "table" or not coordinate(stop.approach.x) or not coordinate(stop.approach.y)) then return nil end
     end
+    -- Ids are unique, and every rule points at a stop that is there.
+    local ids = {}
+    for _, stop in ipairs(row.stops) do
+        if ids[stop.id] then return nil end
+        ids[stop.id] = true
+    end
+    for _, stop in ipairs(row.stops) do
+        if stop.after ~= nil and not ids[stop.after] then return nil end
+        if stop.back then stop.locked = true end
+    end
+    for _, v in ipairs(row.vias or {}) do if type(v) == "table" and v.stop ~= nil and not ids[v.stop] then return nil end end
     local HEADINGS = { N = true, NE = true, E = true, SE = true, S = true, SW = true, W = true, NW = true }
     if row.prefer ~= nil and type(row.prefer) ~= "table" then return nil end
     for _, v in ipairs(row.vias or {}) do
@@ -102,8 +113,10 @@ function Places.aRoute(row)
         if a.hard ~= nil and a.hard ~= true then return nil end
     end
     row.areas = row.areas or {}
+    -- No objective is the default; one this version does not know is not guessed at.
     local OBJECTIVES = { fast = true, short = true, quiet = true, fuel = true, balanced = true }
-    if not OBJECTIVES[row.objective] then row.objective = "fast" end
+    if row.objective == nil then row.objective = "fast" end
+    if not OBJECTIVES[row.objective] then return nil end
     row.avoidHighways = row.avoidHighways == true
     local next = 1
     for _, stop in ipairs(row.stops) do if stop.id >= next then next = stop.id + 1 end end
@@ -214,7 +227,7 @@ function Places.importPlan(rows, unreadable)
                 p.from = old
             end
         elseif t == "route" then
-            local r = type(row.name) == "string" and row.name ~= "" and type(row.stops) == "table" and #row.stops <= 100 and Places.aRoute(row)
+            local r = type(row.name) == "string" and row.name ~= "" and type(row.stops) == "table" and #row.stops <= 101 and Places.aRoute(row)
             if not r then plan.bad = plan.bad + 1
             elseif routes[r.name] then plan.already = plan.already + 1
             else

@@ -137,10 +137,9 @@ end
 -- A cheap fingerprint of the lines, to tell a changed pack from the kept copy when its
 -- author forgot to raise the version.
 local function mix(sum, line)
-    local n = #line
-    local b = n > 0 and string.byte(line, math.floor(n / 2) + 1) or 0
-    local e = n > 0 and string.byte(line, n) or 0
-    return (sum * 31 + n * 7 + b * 3 + e) % 2147483647
+    local byte = string.byte
+    for i = 1, #line do sum = (sum * 31 + byte(line, i)) % 2147483647 end
+    return (sum * 31 + 10) % 2147483647
 end
 
 -- Reads a pack as a job from anything with readLine(). The table it fills holds the

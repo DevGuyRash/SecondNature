@@ -607,7 +607,10 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs)
         if via then
             local enter = dir == 1 and via.a or via.b
             target = { node = enter, x = enter.x, y = enter.y }
-            cost = edgeCost(via, { objective = opts.objective, risk = opts.risk })
+            -- Priced like any road, with the player's rules: a via that a hard rule shuts
+            -- cannot be used, and the leg says the chosen road cannot be reached.
+            cost = edgeCost(via, opts)
+            if not cost then return false end
         end
         running, result = searcher(st.place, target, opts)
         return false

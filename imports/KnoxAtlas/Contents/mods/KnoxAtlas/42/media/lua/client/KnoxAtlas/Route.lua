@@ -104,7 +104,14 @@ local function inputs(x, y, stop, opts)
                 -- A direction is kept as the compass heading it was chosen with, so it
                 -- means the same if the road's ends are numbered the other way next time.
                 dirs[#vias] = v.heading and Route.dirOf(edge, v.heading) or false
-                ids[#ids + 1] = edge.id .. (dirs[#vias] and ("/" .. dirs[#vias]) or "")
+                if v.heading and not dirs[#vias] then
+                    -- The road no longer runs that way: kept, shown as lost, not driven any way.
+                    vias[#vias], choices[#choices], dirs[#vias + 0] = nil, nil, nil
+                    v.lost, missing = true, true
+                    Log.step("chosen heading missing", { road = v.key, heading = v.heading })
+                else
+                    ids[#ids + 1] = edge.id .. (dirs[#vias] and ("/" .. dirs[#vias]) or "")
+                end
             else
                 missing = true
                 Log.step("chosen road missing", { road = v.key })
@@ -137,7 +144,11 @@ local function legJob(input, opts)
         out.leg = direct(input, why)
         return function() return true end, out
     end
-    if onFoot and straight < Route.DIRECT then return only("close") end
+    local crossesArea = false
+    for _, a in ipairs(opts.areas or {}) do
+        if a.hard and Util.project(a.x, a.y, input.x, input.y, input.tx, input.ty) <= a.r then crossesArea = true end
+    end
+    if onFoot and straight < Route.DIRECT and not crossesArea then return only("close") end
     if not Roads.ready then return only("roads not ready") end
     -- An end inside an area never to be entered cannot be reached by road; said so.
     for _, a in ipairs(opts.areas or {}) do
@@ -198,6 +209,7 @@ function Route.calculate(reason, scope)
                     l = old[stop.id]
                     -- Kept as it was; the next stop's leg starts where this one ended.
                     input.sig = l.sig
+                    input.tx, input.ty = l.pts[#l.pts - 1], l.pts[#l.pts]
                 end
             end
             if l then
@@ -381,6 +393,8 @@ function Route.apply(p)
     Route.previewing = nil
     if p.revision ~= Route.version then return false, "changed" end
     remember()
+    -- Following or paused is as it is now, not as it was when the preview began.
+    p.plan.active = Route.plan and Route.plan.active or false
     Route.plan = p.plan
     Route.dirty = true
     Route.version = Route.version + 1
@@ -443,9 +457,13 @@ function Route.addMany(targets, replace)
     local plan = ensure()
     if replace then plan.active = false end
     local n = 0
-    for i = 1, math.min(#targets, MOST_STOPS - #plan.stops) do
-        plan.stops[#plan.stops + 1] = newStop(targets[i])
-        n = n + 1
+    -- Added before the way back, which stays last; it does not count against the most stops.
+    local at = #plan.stops + 1
+    if plan.stops[#plan.stops] and plan.stops[#plan.stops].back then at = #plan.stops end
+    local room = MOST_STOPS - #plan.stops + (at <= #plan.stops and 1 or 0)
+    for i = 1, math.min(#targets, room) do
+        table.insert(plan.stops, at, newStop(targets[i]))
+        at, n = at + 1, n + 1
     end
     changed(replace and "new from many" or "added many")
     return n
@@ -485,6 +503,13 @@ function Route.removeStop(stop)
     remember()
     table.remove(Route.plan.stops, i)
     for v = #Route.plan.vias, 1, -1 do if Route.plan.vias[v].stop == stop.id then table.remove(Route.plan.vias, v) end end
+    -- "After this stop" means nothing once it is gone.
+    for _, s in ipairs(Route.plan.stops) do
+        if s.after == stop.id then
+            s.after = nil
+            Log.step("order rule ended", { stop = s.name, after = stop.name, why = "that stop was removed" })
+        end
+    end
     changed("remove stop")
     return true
 end
@@ -573,6 +598,14 @@ end
 function Route.setDone(stop, done, skipped)
     local i = Route.indexOf(stop)
     if not i then return false end
+    if not done then
+        -- Visiting a stop again must not leave one that comes after it before it.
+        local was, wasSkipped = stop.done, stop.skipped
+        Route.plan.stops[i].done, Route.plan.stops[i].skipped = nil, nil
+        local bad = Route.orderProblem(Route.plan.stops)
+        Route.plan.stops[i].done, Route.plan.stops[i].skipped = was, wasSkipped
+        if bad then return false, "after" end
+    end
     remember()
     Route.plan.stops[i].done = done or nil
     Route.plan.stops[i].skipped = done and skipped or nil
@@ -673,6 +706,13 @@ function Route.optimise()
                 end
             end
         end
+    end
+    local whole = {}
+    for _, s in ipairs(done) do whole[#whole + 1] = s end
+    for _, s in ipairs(order) do whole[#whole + 1] = s end
+    if not valid(whole) then
+        Log.step("order not optimised", { why = "no order found that keeps the rules", stops = #rest })
+        return false, "after"
     end
     local current = total(order)
     Log.step("order optimised", { before = Util.round(before), after = Util.round(math.min(before, current)), stops = #rest })
@@ -799,9 +839,12 @@ end
 function Route.softenAvoided()
     local hard = 0
     for _, k in ipairs(Route.plan and Route.plan.avoid or {}) do if not k.soft then hard = hard + 1 end end
+    for _, a in ipairs(Route.plan and Route.plan.areas or {}) do if a.hard then hard = hard + 1 end end
     if hard == 0 then return false end
     remember()
     for _, k in ipairs(Route.plan.avoid) do k.soft = true end
+    -- Areas never entered become areas avoided if possible too.
+    for _, a in ipairs(Route.plan.areas or {}) do a.hard = nil end
     changed("avoided roads softened")
     return true
 end

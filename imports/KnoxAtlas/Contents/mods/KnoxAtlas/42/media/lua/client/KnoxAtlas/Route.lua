@@ -848,14 +848,36 @@ function Route.clear()
     changed("clear")
 end
 
-function Route.load(plan)
+-- A saved route as a new trip. how = nil (from the first stop), { from = stop id } (the
+-- stops before it are skipped), or { resume = progress } (stops reached or skipped on an
+-- earlier trip on it are so again). The way back, if there is one, comes back to where
+-- this trip starts, not where the route was planned.
+function Route.load(plan, how)
     remember()
+    if Route.onLeave then Route.onLeave(Route.plan) end
     Route.plan = copy(plan)
-    Route.plan.vias, Route.plan.avoid = Route.plan.vias or {}, Route.plan.avoid or {}
+    Route.plan.vias, Route.plan.avoid, Route.plan.prefer = Route.plan.vias or {}, Route.plan.avoid or {}, Route.plan.prefer or {}
+    Route.plan.objective = Route.plan.objective or Route.objective or "fast"
+    Route.plan.nextId = Route.plan.nextId or (#Route.plan.stops + 1)
     Route.plan.active = false
     for _, s in ipairs(Route.plan.stops) do s.done, s.skipped = nil, nil end
     for _, v in ipairs(Route.plan.vias) do v.passed = nil end
-    changed("load")
+    local x, y = Route.env.position()
+    for _, s in ipairs(Route.plan.stops) do if s.back then s.x, s.y = math.floor(x), math.floor(y) end end
+    if how and how.from then
+        for _, s in ipairs(Route.plan.stops) do
+            if s.id == how.from then break end
+            if not s.back then s.done, s.skipped = true, true end
+        end
+    elseif how and how.resume then
+        local done, skipped = {}, {}
+        for _, id in ipairs(how.resume.done or {}) do done[id] = true end
+        for _, id in ipairs(how.resume.skipped or {}) do skipped[id] = true end
+        for _, s in ipairs(Route.plan.stops) do
+            if done[s.id] then s.done = true elseif skipped[s.id] then s.done, s.skipped = true, true end
+        end
+    end
+    changed(how and how.from and "load from a stop" or (how and how.resume and "resume") or "load")
 end
 
 function Route.export() return copy(Route.plan) end

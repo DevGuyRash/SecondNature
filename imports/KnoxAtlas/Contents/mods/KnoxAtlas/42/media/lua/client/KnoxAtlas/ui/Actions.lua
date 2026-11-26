@@ -339,16 +339,47 @@ local function savedRoutes()
     local rows = {}
     for _, saved in ipairs(Places.routes) do
         rows[#rows + 1] = { id = "saved." .. saved.name, label = saved.name .. "  (" .. tostring(#saved.stops) .. ")", children = function()
-            return {
-                { id = "load", label = t("routeLoad"), run = function() Route.load(saved) if Actions.showTrip then Actions.showTrip() end return saved.name end },
+            return Actions.savedRouteMenu(saved)
+        end }
+    end
+    return rows
+end
+-- A saved route: trips on it, and keeping it.
+function Actions.savedRouteMenu(saved)
+    local function show() if Actions.showTrip then Actions.showTrip() end end
+    local progress = Places.progress[saved.name]
+    local reached = 0
+    if progress then reached = #progress.done + #progress.skipped end
+    return {
+                { id = "load", label = t("routeNewTrip"), run = function() Route.load(saved) show() return saved.name end },
+                { id = "resume", label = t("routeResume", tostring(reached), tostring(#saved.stops)), when = function() return progress ~= nil, "no trip to take up" end,
+                    run = function() Route.load(saved, { resume = progress }) show() return saved.name end },
+                { id = "from", label = t("routeFrom"), when = function() return #saved.stops > 1, "one stop" end, children = function()
+                    local inner = {}
+                    for _, s in ipairs(saved.stops) do
+                        if not s.back then inner[#inner + 1] = { id = "from" .. s.id, label = s.name, run = function() Route.load(saved, { from = s.id }) show() return s.name end } end
+                    end
+                    return inner
+                end },
+                { id = "rename", label = t("routeRename"), run = function()
+                    Ask.text("route.rename", t("routeRenameAsk"), saved.name, function(name)
+                        local ok, why = Places.renameRoute(saved.name, name)
+                        if not ok and why == "taken" then Game.tell("nameTaken") elseif not ok then Game.tell("saveFailed") end
+                    end)
+                    return "asked"
+                end },
+                { id = "duplicate", label = t("routeDuplicate"), run = function() local name = Places.duplicateRoute(saved.name) if not name then Game.tell("saveFailed") end return name end },
+                { id = "tags", label = t("routeTags"), run = function()
+                    Ask.text("route.tags", t("routeTagsAsk"), table.concat(saved.tags or {}, ", "), function(text)
+                        if not Places.tagRoute(saved.name, Places.tagsFrom(text)) then Game.tell("saveFailed") end
+                    end, true)
+                    return "asked"
+                end },
                 { id = "delete", label = t("routeDelete"), run = function()
                     Ask.confirm("route.delete", t("removeAsk", saved.name), function() Places.removeRoute(saved.name) end)
                     return "asked"
                 end },
-            }
-        end }
-    end
-    return rows
+    }
 end
 local function pendingCount() return #Route.pending() end
 -- Road choices that match nothing on this map, each with a way to let go of it.

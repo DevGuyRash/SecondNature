@@ -128,6 +128,10 @@ function Places.load()
         for _, m in ipairs(row.members) do if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" then return nil end end
         return row
     end) or {}
+    Places.progress = {}
+    for _, row in ipairs(Store.load("trips", function(row) return type(row.name) == "string" and type(row.done) == "table" and type(row.skipped) == "table" and row or nil end) or {}) do
+        Places.progress[row.name] = { done = row.done, skipped = row.skipped }
+    end
     Places.searches = Store.load("searches", function(row) return type(row.name) == "string" and type(row.query) == "string" and row or nil end) or {}
     Places.hiddenFolders = {}
     for _, row in ipairs(Store.load("folders", function(row) return type(row.folder) == "string" and row or nil end) or {}) do Places.hiddenFolders[row.folder] = true end
@@ -387,7 +391,19 @@ function Places.findRoute(name)
     return nil
 end
 
+-- A saved route is a plan to follow again, not a trip: what was reached, skipped or
+-- driven past is left out of it, and so is whether it was being followed.
+local function template(plan)
+    local t = copy(plan)
+    t.active = nil
+    for _, s in ipairs(t.stops or {}) do s.done, s.skipped = nil, nil end
+    for _, v in ipairs(t.vias or {}) do v.passed = nil end
+    return t
+end
+Places.template = template
+
 function Places.saveRoute(name, plan)
+    plan = template(plan)
     for i, r in ipairs(Places.routes) do
         if r.name == name then
             Places.routes[i] = plan
@@ -403,6 +419,66 @@ function Places.saveRoute(name, plan)
     Places.save()
     Log.step("route saved", { name = name, stops = #plan.stops })
 end
+
+-- Another name for a saved route; refused when that name is taken.
+function Places.renameRoute(name, newName)
+    if Places.findRoute(newName) then return false, "taken" end
+    local r = Places.findRoute(name)
+    if not r then return false, "gone" end
+    r.name = newName
+    if Places.progress[name] then Places.progress[newName], Places.progress[name] = Places.progress[name], nil end
+    Util.sortBy(Places.routes, function(x) return string.lower(x.name) end)
+    Log.step("route renamed", { from = name, to = newName })
+    return Places.save()
+end
+
+-- A copy under the first free name "name (2)", "name (3)" ...
+function Places.duplicateRoute(name)
+    local r = Places.findRoute(name)
+    if not r then return nil end
+    local n, newName = 2, nil
+    repeat
+        newName = name .. " (" .. n .. ")"
+        n = n + 1
+    until not Places.findRoute(newName)
+    local c = copy(r)
+    c.name = newName
+    Places.routes[#Places.routes + 1] = c
+    Util.sortBy(Places.routes, function(x) return string.lower(x.name) end)
+    Log.step("route duplicated", { from = name, to = newName })
+    if not Places.save() then return nil end
+    return newName
+end
+
+function Places.tagRoute(name, tags)
+    local r = Places.findRoute(name)
+    if not r then return false end
+    r.tags = #tags > 0 and tags or nil
+    return Places.save()
+end
+
+-- How far a trip on a saved route got, kept when another route is loaded so it can be
+-- taken up again: the ids of the stops reached and skipped.
+Places.progress = {}
+function Places.keepProgress(plan)
+    if not plan or not plan.name or not Places.findRoute(plan.name) then return end
+    local done, skipped = {}, {}
+    for _, s in ipairs(plan.stops) do
+        if s.done and s.skipped then skipped[#skipped + 1] = s.id elseif s.done then done[#done + 1] = s.id end
+    end
+    if #done + #skipped == 0 then Places.progress[plan.name] = nil
+    else Places.progress[plan.name] = { done = done, skipped = skipped } end
+    Store.save("trips", Places.progressRows())
+end
+
+function Places.progressRows()
+    local rows = {}
+    for name, p in pairs(Places.progress) do rows[#rows + 1] = { name = name, done = p.done, skipped = p.skipped } end
+    return rows
+end
+
+-- A trip on a saved route, left for another, is kept to be taken up again.
+require("KnoxAtlas/Route").onLeave = function(plan) Places.keepProgress(plan) end
 
 function Places.removeRoute(name)
     for i, r in ipairs(Places.routes) do

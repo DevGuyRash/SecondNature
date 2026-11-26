@@ -134,6 +134,10 @@ def main():
     if args.game:
         check_game(args.game.expanduser())
     check_tests(args.game.expanduser() if args.game else None)
+    # Every PRD requirement has a status and the report is current.
+    trace = subprocess.run([sys.executable, str(ROOT / "tools/trace.py"), "--check"], capture_output=True, text=True)
+    if trace.returncode != 0:
+        problem("traceability: " + (trace.stderr or trace.stdout).strip())
     print("ok" if not problems else f"{len(problems)} problem(s)")
     sys.exit(bool(problems))
 

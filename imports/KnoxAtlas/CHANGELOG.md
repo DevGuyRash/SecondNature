@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
 
 - Search has one query model behind the field and the filter chips under it: brackets, AND/OR/NOT, fields (`kind:`, `cat:`, `mod:`, `in:`, `is:`, `seen`, `age`, `weight`, `count`), item IDs, and `ALL_OF(...) WITHIN building | container`. Values that are not known count as neither yes nor no, and the results say how many were left out. Results say why they matched when it is not their name. Quoted words no longer allow close spellings.
 - Results have tick boxes. Picks stay while you search for other things; one chip under the field says how many there are and how many the results on show leave out, and opens the list. "Pick these" and "Pick all that match" (the whole result, worked out again; nothing is picked if it changed meanwhile). From the list or the map's menu: show them on the map, make a route of them or add them to the route (planned, not started, one undo), save them as a collection, compare items, clear (with a minute to bring them back).
@@ -8,6 +8,18 @@
 - Settings: one list, basic first and advanced after, on the Mod Options page. Search finds a setting by its name or the words that explain it; its menu changes it, puts it back to the default, or keeps it for this world only. New: full atlas (the whole map, reversibly; in multiplayer only where the server makes the map known), text size, contrast, names on the map, most pins, close spellings, results shown, search delay, reroute delay, containers remembered, vehicles remembered, background work, and resetting everything.
 - The panel at the bottom left has Explore, Plan and Memory tabs. Memory lists containers that changed since you looked, those that may have restocked, and the nearest, with counts. Also from the map's menu: What I remember.
 - Searches can be saved and found again by name; one saved with other mods, another version or language says so.
+- Snapshot packs: other mods can carry places others have listed (docs/packs.md). Each pack is taken whole or not at all; the last good copy is kept with the world and used, marked stale, when a pack breaks. Places several packs share a key for are one, each field from the source you put first, with disagreements shown and copies of one upstream counted once. Search for `kind:source` to see each source, what it holds and why, and to turn it off, put it first for names, categories or positions, or read every pack again. No real pack ships with KnoxAtlas.
+- Stops can be kept in their place, be optional (skip them all at once), come only after another stop, have a floor, and have a place to leave the vehicle (from the map's menu). **Come back at the end** adds a last stop where the trip starts. Moves, reverse and Shorter order never break these, and say so when they would.
+- Roads: drive a stretch one way, prefer it, avoid it if possible, or never drive it. A chosen road that roads you never drive cut off is shown with the ways out, for you to pick.
+- Objectives: balanced (half time, half distance) and least fuel (the shortest way, which is what fuel per tile amounts to). No-go circles from the map's menu: never entered, or avoided if possible.
+- Shorter order, Reverse and Detour to here are worked out first and shown as before and after; nothing changes until you say so, and not at all if the route changed meanwhile. Redo. A stop's leg, or every leg from it on, can be worked out again on its own.
+- Saved routes are plans: starting one starts a new trip, or takes up the last trip on it, or starts from a chosen stop. Rename, duplicate and tag them.
+- While following a route the map stays on you until you drag it (Follow me again brings it back) and zooms out with speed. The route panel shows the expected time and, when the vehicle is moving steadily, the time at that speed; after five driven legs, how far off such times have been. `along<200` finds places within 200 m of the route still to go.
+- Memory: a journal of changes found between visits, each said as having happened between the two visits, kept as long as you choose. Reminders at any place, due in 1, 3 or 7 days.
+- Containers you looted say what comparable revisits found: not enough yet, likely, rarely or mixed. A percentage appears only after 100 revisits across 20 buildings and 5 days, with forecasts that beat a coin toss. This is about revisits, not a claim that the game restocked anything.
+- Vehicles: fuel per tile is learned per vehicle, trailer and heavy load, only from driving (refills and fuel gone while parked are left out), with a low and high end for the range. Places where you keep leaving the planned way are offered as roads to avoid; nothing changes by itself.
+- Fixed: the full atlas did not apply to a map opened after turning it on, and its pins did not go when it was turned off; a hand-edited Mod Options file could stop background work; resetting a world's setting changed every world.
+- docs/traceability.md gives every PRD requirement a status and its evidence; docs/capabilities.json records the feasibility gates.
 
 ## 2.1.0
 

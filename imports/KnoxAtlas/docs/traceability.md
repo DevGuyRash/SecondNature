@@ -1,0 +1,122 @@
+# Traceability
+
+Every requirement in PRD section 21, its status in this build, and the evidence. Written by `tools/trace.py`; `tools/check.py` fails when a requirement has no entry. Statuses: met (built, unit tests and an in-game check), partly (built in part or without all the evidence asked for), not built, blocked (with the reason), changed (by the user's choice in docs/approved-scope.md). Blocked, changed and not built are never counted as met.
+
+Totals: 24 met, 80 partly, 5 not built, 1 blocked, 4 changed, of 114.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| DEP-01 | Independent client runtime | changed | The user chose normal server activation (approved-scope.md); independent activation on a server without Atlas is not promised. |
+| DEP-02 | Workshop-first, Atlas-owned features | partly | No Loot Tracker or navigation mod is required (mod.info); not exercised with them absent on a dedicated server. |
+| DEP-03 | Capability proof | partly | docs/capabilities.json records G1 to G7 from this build; several gates are untested or out of scope and are marked so. |
+| DEP-04 | No simulation mutation | partly | Atlas only reads the world; no test proves no mutation. |
+| DEP-05 | Lifecycle recovery | partly | World data survives reload in single player (lab); reconnect, restart and update not tested. |
+| DEP-06 | Build and platform scope | partly | Claims are for 42.22.2 on Linux only; no other build or platform was run. |
+| DAT-01 | Game-first extraction | met | Items, rooms, buildings, roads and loot are read from the running game; checked in the game (single player, lab). |
+| DAT-02 | Active configuration | partly | Active mods, sandbox loot rules and map are read; changes mid-session are not followed. |
+| DAT-03 | Universal catalog | partly | Items, places, streets, saved places, routes, vehicles, settings, listed places and sources in one search; recipes not indexed. |
+| DAT-04 | Safe discovery | met | No server scripts are run; packs are data only (Packs.lua); unit tests. |
+| DAT-05 | Incremental invalidation | not built | The index is rebuilt each session; no partition manifest. |
+| DAT-06 | Evidence separation | partly | Seen, likely (loot tables) and listed (packs) are separate kinds; no general evidence model. |
+| DAT-07 | Identity and coordinates | partly | Containers by square and index, vehicles by key id, buildings by game id; pack places by provider key. |
+| DAT-08 | Compact relations | partly | Items and memory kept as text and columns; not measured against a budget. |
+| DAT-09 | Coverage visibility | partly | Unknown values, hidden results and sources not in use are counted in search; unit tests. |
+| SRC-01 | Extensible source registry | met | Provider registry from Workshop snapshot packs, per-provider on/off and per-field precedence; unit tests; checked in the game (single player, lab). |
+| SRC-02 | Real adapter breadth | blocked | No real permitted provider pack exists; only test packs (lab/packs). Three independent providers not met. |
+| SRC-03 | Rights and access ledger | partly | Licence, attribution and lineage shown per source; no access ledger or retention policy. |
+| SRC-04 | Field-level mixing | met | Shared keys merge places; disagreements kept; saved places untouched; unit tests; checked in the game (single player, lab). |
+| SRC-05 | Lineage deduplication | met | Same lineage counts once when saying how many agree; unit tests. |
+| SRC-06 | Refresh controls | changed | Workshop delivery replaces live refresh (approved-scope.md): read on load and on request only. |
+| SRC-07 | Protocol correctness | changed | No HTTP: Workshop packs only (approved-scope.md). |
+| SRC-08 | Nonblocking transport | changed | No network transport: Workshop packs only (approved-scope.md); pack reading is in steps. |
+| SRC-09 | Atomic refresh | met | A pack is taken whole or the kept copy is used, marked stale; unit tests; checked in the game (single player, lab) (pack cut short). |
+| SRC-10 | Offline behavior | partly | Everything works offline; kept copies of packs used when a pack breaks. |
+| SRC-11 | Private data boundary | met | Nothing is sent anywhere; packs are only read. |
+| UX-01 | Native parity | partly | The game's map, symbols and controls stay; not compared feature by feature. |
+| UX-02 | Reversible reveal | partly | Full atlas uses the map's own switch and is reversible; MP only where the server shows the whole map; checked in the game (single player, lab) (including a map opened after turning it on). |
+| UX-03 | Unified workspace | partly | Explore, Plan and Memory views of one state; no separate Navigate view. |
+| UX-04 | Viewport clarity | partly | Panels show only what was asked for; no clarity measurement. |
+| UX-05 | Accessible input | partly | Mouse, keyboard and controller paths for main actions; large text and high contrast; not tested with a controller in this session. |
+| UX-06 | Granular options | met | Settings with defaults, reset, world scope and search; unit tests; checked in the game (single player, lab). |
+| UX-07 | Waypoints and collections | met | Saved places with notes, tags, folders, floors, visibility, import and export; unit tests; checked in the game (single player, lab). |
+| UX-08 | Action clarity | partly | Actions live in menus with conditions; no usability study. |
+| QRY-01 | Typed query model | met | Typed query parse and print; unit tests; checked in the game (single player, lab). |
+| QRY-02 | Granular facets | partly | Kind, category, mod and source facets with counts; no region or floor facets. |
+| QRY-03 | Explicit match scope | partly | ALL_OF WITHIN building or container; no room or area scope. |
+| QRY-04 | Unknown semantics | met | Unknown and does-not-apply are separate and counted; unit tests. |
+| QRY-05 | Real safe regex | partly | Regex with a step limit; not fuzzed. |
+| QRY-06 | Universal names and aliases | partly | Names, ids and typos; no alias table. |
+| QRY-07 | Saved searches | met | Saved searches with the mods and language they were made with; unit tests; checked in the game (single player, lab). |
+| QRY-08 | Explanation | partly | Each result says why it matched; not every field. |
+| QRY-09 | Persistent multiselection | met | Picks survive filtering with a snapshot; unit tests; checked in the game (single player, lab). |
+| QRY-10 | Batch workflows | met | Show, collection, tag, compare, add to route, new route from picks; checked in the game (single player, lab). |
+| QRY-11 | Corridor and detour | partly | along<N is a map distance to the route; Detour to here works out the driving detour per place; unit tests. |
+| NAV-01 | Validated graph | partly | Roads from the game's street data; levels and overrides not validated. |
+| NAV-02 | Exactness contract | partly | A* with an admissible bound (checked against an independent Floyd-Warshall by a review, 359 cases); no shipped oracle suite; edges touching a hard area close whole. |
+| NAV-03 | Distinct objectives | partly | Fast, short, balanced, quiet, least fuel (the shortest way, said so); unit tests. |
+| NAV-04 | Hard versus soft avoidance | partly | Never/avoid-if-possible roads and areas; hard rules never relaxed silently; unit tests; checked in the game (single player, lab) (area). |
+| NAV-05 | Risk evidence limits | partly | Quiet route reads danger where it can and treats unknown as half; no sighting evidence. |
+| NAV-06 | Multiple stops | met | Locks, order rules, optional stops, skip, way back, resume; unit tests; checked in the game (single player, lab). |
+| NAV-07 | Drag and equivalent reorder | partly | Drag and menu reorder with undo; keyboard and controller reorder not checked. |
+| NAV-08 | Order optimization | partly | Best order is a labelled heuristic with a preview; runs in one call (about 25 ms for 100 stops). |
+| NAV-09 | Approach and floor handling | partly | Approach points for vehicles; floors kept on stops; arrival does not check the floor. |
+| NAV-10 | Navigation surfaces | partly | Route on the full map and minimap; checked in the game (single player, lab). |
+| NAV-11 | Vehicle-relative guidance | partly | Maneuvers, follow/browse, zoom with speed; no heading-up (the map has no rotation for mods); not checked in a real drive this session. |
+| NAV-12 | Reroute control | partly | Reroute after leaving the route for a while, not every frame; unit tests. |
+| NAV-13 | Arrival semantics | partly | Arrival and done are kept apart from skipping; arrival does not check a chosen road was driven. |
+| NAV-14 | Disconnected and unknown routes | partly | Straight-line legs say why (no road, avoided, inside an area). |
+| NAV-15 | Individual row/leg editing | partly | Stop rules and one-leg recalculation; only order changes are previewed. |
+| NAV-16 | Explicit road traversal | partly | Must use, one way by heading, prefer, avoid if possible, never, per stretch between junctions; no part-intervals. |
+| NAV-17 | Scoped recalculation | partly | This leg and from here on; no approach-only or best remaining via a road. |
+| NAV-18 | Persistent road intent | partly | Road choices persist and are shown as lost when they no longer match; unit tests. |
+| NAV-19 | Constraint reconciliation | met | Conflicts are shown with ways out the player picks; unit tests. |
+| NAV-20 | Saved route library | partly | Save, save as, load, rename, duplicate, tags, search, delete, import, export; no recoverable drafts beyond the current plan. |
+| NAV-21 | Reuse versus resume | partly | Plans kept apart from trips; resume and start from a stop; unit tests; not checked across worlds. |
+| NAV-22 | Transactional preview and undo | partly | Preview, apply only on the same revision, undo, redo; unit tests; checked in the game (single player, lab). |
+| NAV-23 | Correct incremental reuse | partly | Legs reused when nothing they depend on changed; no turn-aware joins. |
+| MEM-01 | Separate progress states | partly | Entered, counted, marked done and remembered contents are separate. |
+| MEM-02 | Inspection validity | partly | Only containers on screen or moved into or out of count; MP synchronisation not validated. |
+| MEM-03 | Post-action baseline | partly | The player's own transfers move the baseline; automation not covered. |
+| MEM-04 | Remembered item search | met | Remembered contents searched with age; checked in the game (single player, lab). |
+| MEM-05 | Identity continuity | partly | Containers no longer there are marked gone; moved containers not followed. |
+| MEM-06 | Unknown completeness | partly | Building counts say 'at least' when not all was loaded; no basement handling. |
+| MEM-07 | Change journal | partly | Journal of changes between visits as intervals with retention; unit tests; no synchronisation gaps or transformations. |
+| MEM-08 | Private controls | partly | Exclusions, notes, saved places, reminders and retention; unit tests. |
+| RSP-01 | Direct settings first | met | Loot rules read from sandbox options and the game's code (Restock.lua); unit tests. |
+| RSP-02 | Versioned mechanics | partly | Rules follow 42.22.2 LootRespawn; no version table. |
+| RSP-03 | Threshold versus yield | partly | Threshold (max items) and roll are said apart in text. |
+| RSP-04 | Interval-aware timing | partly | Tick windows from the interval; unknown phase in MP said as unsure. |
+| RSP-05 | Contamination | partly | Multiplayer evidence kept apart from single player; no other-player detection. |
+| RSP-06 | Correlation control | met | One outcome per building per day; unit tests. |
+| RSP-07 | Bounded hypotheses | not built | No mechanics hypotheses beyond the known rule. |
+| RSP-08 | Revisit model | partly | Revisit model on new contents seen, worded as revisits, not restock; unit tests. |
+| RSP-09 | Scoped pooling | partly | Groups by rules generation, mode, room kind and time; no pooling across groups. |
+| RSP-10 | Prospective calibration | partly | Prequential Brier against a constant baseline; no reliability bins. |
+| RSP-11 | Abstention and wording | met | Words until 100 outcomes, 20 buildings, 5 windows and beating the baseline; unit tests. |
+| RSP-12 | Rule/profile changes | partly | A change of loot rules starts a new generation; world generation changes not detected. |
+| TEL-01 | Actual vehicle reads | partly | Engine, tires, tow and load read (javap-checked); not exercised in a drive this session. |
+| TEL-02 | Unit-aware clocks | partly | Active time leaves pauses out and counts game speed; MP clock not modelled. |
+| TEL-03 | Two ETA meanings | partly | Expected time and steady-speed time with their assumptions; unit tests; no planned dwell. |
+| TEL-04 | Fuel contamination | partly | Refills, vehicle or tow changes and fuel lost standing still restart learning; not exercised in a drive. |
+| TEL-05 | Context and pooling | partly | Contexts by vehicle, tow and heavy load, falling back to the vehicle; unit tests. |
+| TEL-06 | Correct bounded moments | met | Welford moments with documented forgetting checked against hand-worked values; unit tests. |
+| TEL-07 | Calibrated route uncertainty | partly | Interval from how earlier legs went after five; legs not split by correlation. |
+| TEL-08 | Anomaly proposals | partly | Leaving the planned way three times near one place proposes avoiding it; unit tests. |
+| SYS-01 | Explicit module boundaries | partly | Modules per concern (docs/developing.md); no enforced boundaries. |
+| SYS-02 | Budgeted scheduling | met | Work queue with frame budgets; pack steps measured at about half a millisecond in plain Lua 5.1. |
+| SYS-03 | No full-world tick scans | partly | No full-world scans per tick; not audited end to end. |
+| SYS-04 | Big-O correctness | partly | Hot paths bounded; best order is O(n^2) in one call. |
+| SYS-05 | Measured performance | not built | No paired benchmarks in the game this session. |
+| SYS-06 | Bounded learning/storage | partly | Memory, journal, statistics and packs are capped; unit tests. |
+| SYS-07 | Crash-safe migrations | partly | Two copies, damaged files set aside, refuse to write over history that failed to load; unit tests; no downgrade test. |
+| SYS-08 | Data-only external inputs | met | Pack lines validated with limits on lines, text, coordinates and counts; unit tests. |
+| SYS-09 | Privacy and export | partly | Export asks what to include; logs are local; no redaction review. |
+| SYS-10 | Failure isolation | partly | Hooks rest after repeated faults and the map keeps working; a broken pack does not stop the rest. |
+| REL-01 | Full traceability | partly | This report covers every requirement; most lack in-game behaviour tests. |
+| REL-02 | Real SP and MP testing | partly | Single player lab runs; no dedicated server run in this session. |
+| REL-03 | Blind ground truth | not built | No oracle-separated suites. |
+| REL-04 | Exploratory autonomy | not built | No exploratory agent harness. |
+| REL-05 | Honest reporting | met | This report marks blocked, changed and not built apart from met. |
+| REL-06 | Original features and provenance | partly | Atlas owns its code; no provenance audit. |
+| REL-07 | Clean reproducible package | partly | Shipped folder excludes lab and tests; not built from a clean checkout this session. |
+| REL-08 | Update and publication control | partly | No publication without the owner; nothing published. |

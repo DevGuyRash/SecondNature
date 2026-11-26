@@ -2,7 +2,7 @@
 
 Every requirement in PRD section 21, its status in this build, and the evidence. Written by `tools/trace.py`; `tools/check.py` fails when a requirement has no entry. Statuses: met (built, unit tests and an in-game check), partly (built in part or without all the evidence asked for), not built, blocked (with the reason), changed (by the user's choice in docs/approved-scope.md). Blocked, changed and not built are never counted as met.
 
-Totals: 24 met, 80 partly, 5 not built, 1 blocked, 4 changed, of 114.
+Totals: 24 met, 81 partly, 4 not built, 1 blocked, 4 changed, of 114.
 
 | ID | Requirement | Status | Evidence |
 |---|---|---|---|
@@ -10,7 +10,7 @@ Totals: 24 met, 80 partly, 5 not built, 1 blocked, 4 changed, of 114.
 | DEP-02 | Workshop-first, Atlas-owned features | partly | No Loot Tracker or navigation mod is required (mod.info); not exercised with them absent on a dedicated server. |
 | DEP-03 | Capability proof | partly | docs/capabilities.json records G1 to G7 from this build; several gates are untested or out of scope and are marked so. |
 | DEP-04 | No simulation mutation | partly | Atlas only reads the world; no test proves no mutation. |
-| DEP-05 | Lifecycle recovery | partly | World data survives reload in single player (lab); reconnect, restart and update not tested. |
+| DEP-05 | Lifecycle recovery | partly | World data survives reload in single player (lab); joining a dedicated server works (lab); reconnect, restart and update not tested. |
 | DEP-06 | Build and platform scope | partly | Claims are for 42.22.2 on Linux only; no other build or platform was run. |
 | DAT-01 | Game-first extraction | met | Items, rooms, buildings, roads and loot are read from the running game; checked in the game (single player, lab). |
 | DAT-02 | Active configuration | partly | Active mods, sandbox loot rules and map are read; changes mid-session are not followed. |
@@ -106,14 +106,14 @@ Totals: 24 met, 80 partly, 5 not built, 1 blocked, 4 changed, of 114.
 | SYS-02 | Budgeted scheduling | met | Work queue with frame budgets; pack steps measured at about half a millisecond in plain Lua 5.1. |
 | SYS-03 | No full-world tick scans | partly | No full-world scans per tick; not audited end to end. |
 | SYS-04 | Big-O correctness | partly | Hot paths bounded; best order is O(n^2) in one call. |
-| SYS-05 | Measured performance | not built | No paired benchmarks in the game this session. |
+| SYS-05 | Measured performance | partly | Measured with the mod's per-hook log on a dedicated-server client (1 ms resolution): in steady play every hook and the tick stay at 1 to 2 ms per call; while the index builds on load one frame's loot-index work took up to 14 ms (its budget was 8) and one tick up to 49 ms, over budget. No paired benchmarks, allocation or disk measures. |
 | SYS-06 | Bounded learning/storage | partly | Memory, journal, statistics and packs are capped; unit tests. |
 | SYS-07 | Crash-safe migrations | partly | Two copies, damaged files set aside, refuse to write over history that failed to load; unit tests; no downgrade test. |
 | SYS-08 | Data-only external inputs | met | Pack lines validated with limits on lines, text, coordinates and counts; unit tests. |
 | SYS-09 | Privacy and export | partly | Export asks what to include; logs are local; no redaction review. |
 | SYS-10 | Failure isolation | partly | Hooks rest after repeated faults and the map keeps working; a broken pack does not stop the rest. |
 | REL-01 | Full traceability | partly | This report covers every requirement; most lack in-game behaviour tests. |
-| REL-02 | Real SP and MP testing | partly | Single player lab runs; no dedicated server run in this session. |
+| REL-02 | Real SP and MP testing | partly | Single player lab runs, and a private dedicated server with a non-admin client: Atlas runs, packs are read, sources are listed and undiscovered listed places stay hidden. Atlas was in the server's mod list (the user's choice). |
 | REL-03 | Blind ground truth | not built | No oracle-separated suites. |
 | REL-04 | Exploratory autonomy | not built | No exploratory agent harness. |
 | REL-05 | Honest reporting | met | This report marks blocked, changed and not built apart from met. |

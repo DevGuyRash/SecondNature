@@ -1,25 +1,58 @@
 {
   "about": "Feasibility gates (PRD section 2) for KnoxAtlas 2.2.0, from what was observed in this build. passed means seen working; unavailable and untested are not passed.",
-  "build": { "game": "42.22.2 3d39148846", "mod": "KnoxAtlas 2.2.0", "os": "Linux (Arch, x86_64)", "harness": "tools/lab.py: real game client under Xvfb, single player, real mouse and keyboard input" },
+  "build": {
+    "game": "42.22.2 3d39148846",
+    "mod": "KnoxAtlas 2.2.0",
+    "os": "Linux (Arch, x86_64)",
+    "harness": "tools/lab.py: real game client under Xvfb, single player, real mouse and keyboard input"
+  },
   "gates": [
-    { "gate": "G1", "name": "Independent MP activation", "result": "out of scope",
-      "why": "The user chose normal server activation (docs/approved-scope.md). Not attempted." },
-    { "gate": "G2", "name": "Map integration", "result": "passed (single player)",
+    {
+      "gate": "G1",
+      "name": "Independent MP activation",
+      "result": "out of scope",
+      "why": "The user chose normal server activation (docs/approved-scope.md). Not attempted."
+    },
+    {
+      "gate": "G2",
+      "name": "Map integration",
+      "result": "passed (single player)",
       "evidence": "Search field, picked pins, routes, stop numbers, no-go areas and the route panel drawn on the game's own map with its symbols and controls kept; full atlas through the map's own HideUnvisited switch, applied to a map opened after the setting changed. Observed in the lab this session.",
-      "not covered": "Multiplayer client, controller." },
-    { "gate": "G3", "name": "Local data access", "result": "passed (single player)",
+      "not covered": "Multiplayer client, controller."
+    },
+    {
+      "gate": "G3",
+      "name": "Local data access",
+      "result": "passed (single player)",
       "evidence": "Items, rooms, buildings and streets read from the running game; active mod list; snapshot packs read from other mods with getModFileReader (verified with javap and in the lab).",
-      "not covered": "Mods that change maps mid-session." },
-    { "gate": "G4", "name": "Safe external refresh", "result": "changed by the user",
-      "why": "Live HTTP replaced by Workshop snapshot packs (docs/approved-scope.md). Pack reading, kept copies and stale fallback passed in the lab (a pack cut short fell back to its kept copy). No network transport exists or is claimed." },
-    { "gate": "G5", "name": "Trustworthy observations", "result": "untested in multiplayer",
-      "evidence": "Single player: containers on screen and the player's own transfers are recorded (earlier lab runs).",
-      "not covered": "A non-admin client on a dedicated server; synchronisation completeness." },
-    { "gate": "G6", "name": "Vehicle telemetry and timing", "result": "untested in a drive",
+      "not covered": "Mods that change maps mid-session."
+    },
+    {
+      "gate": "G4",
+      "name": "Safe external refresh",
+      "result": "changed by the user",
+      "why": "Live HTTP replaced by Workshop snapshot packs (docs/approved-scope.md). Pack reading, kept copies and stale fallback passed in the lab (a pack cut short fell back to its kept copy). No network transport exists or is claimed."
+    },
+    {
+      "gate": "G5",
+      "name": "Trustworthy observations",
+      "result": "passed in part",
+      "evidence": "Single player: containers on screen and the player's own transfers are recorded (earlier lab runs). A non-admin client on a private dedicated server (Atlas in the server mod list) runs Atlas, reads snapshot packs and searches.",
+      "not covered": "Container capture and revisits on the dedicated server; synchronisation completeness."
+    },
+    {
+      "gate": "G6",
+      "name": "Vehicle telemetry and timing",
+      "result": "untested in a drive",
       "evidence": "Methods used (getVehicleTowing, getPartCount, getPartByIndex, VehiclePart.getCondition, ItemContainer.getContentsWeight, getCurrentSpeedKmHour) checked with javap and the vanilla Lua; unit tests for the statistics.",
-      "not covered": "No vehicle was driven in the lab this session." },
-    { "gate": "G7", "name": "Persistence and packaging", "result": "passed in part",
+      "not covered": "No vehicle was driven in the lab this session."
+    },
+    {
+      "gate": "G7",
+      "name": "Persistence and packaging",
+      "result": "passed in part",
       "evidence": "World data is written under Zomboid/Lua/KnoxAtlas/<world>/ (two copies each), not in the mod folder; seen in the lab cache this session.",
-      "not covered": "A Workshop update and reconnect; a clean Workshop-layout install." }
+      "not covered": "A Workshop update and reconnect; a clean Workshop-layout install."
+    }
   ]
 }

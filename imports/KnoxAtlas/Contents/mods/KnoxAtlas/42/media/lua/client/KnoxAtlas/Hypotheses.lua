@@ -14,9 +14,16 @@ Hypotheses.ROLL = 0.5 -- chance a due refill shows new contents
 Hypotheses.STRAY = 0.05 -- chance of new contents with no refill due (others, mods)
 Hypotheses.OTHER = 0.3 -- chance of new contents under "something else"
 
+-- Shares: one per candidate interval, then "never" (no respawn), then "something else".
+Hypotheses.NEVER = #Hypotheses.CANDIDATES + 1
+Hypotheses.ELSE = #Hypotheses.CANDIDATES + 2
+Hypotheses.SIZE = #Hypotheses.CANDIDATES + 2
+-- Saved with eight decimals, so a share is never let below what survives that.
+Hypotheses.FLOOR = 1e-6
+
 function Hypotheses.new()
     local w = {}
-    for i = 1, #Hypotheses.CANDIDATES + 1 do w[i] = 1 end -- the last is "something else"
+    for i = 1, Hypotheses.SIZE do w[i] = 1 / Hypotheses.SIZE end
     return { w = w, n = 0 }
 end
 
@@ -26,9 +33,10 @@ end
 function Hypotheses.observe(h, hours, found)
     local c = Hypotheses.CANDIDATES
     local total = 0
-    for i = 1, #c + 1 do
+    for i = 1, Hypotheses.SIZE do
         local p
-        if i > #c then p = Hypotheses.OTHER
+        if i == Hypotheses.ELSE then p = Hypotheses.OTHER
+        elseif i == Hypotheses.NEVER then p = Hypotheses.STRAY -- only others or mods add anything
         else
             local tick = math.min(1, math.max(0, hours) / c[i])
             p = Hypotheses.ROLL * tick + Hypotheses.STRAY * (1 - tick)
@@ -39,20 +47,22 @@ function Hypotheses.observe(h, hours, found)
     -- Kept as shares that add up to one, never quite zero, so a long history neither
     -- underflows nor rules anything out for good.
     if total <= 0 then total = 1 end
-    for i = 1, #c + 1 do h.w[i] = math.max(h.w[i] / total, 1e-9) end
+    for i = 1, Hypotheses.SIZE do h.w[i] = math.max(h.w[i] / total, Hypotheses.FLOOR) end
     h.n = h.n + 1
     return h
 end
 
--- The shortest range of candidates holding at least `mass` of the belief, as
--- { lo, hi } in hours, or nil when "something else" holds a third or more, or when there
--- are fewer than `least` revisits.
+-- The shortest range of candidates holding at least `mass` of the belief in intervals,
+-- as { lo, hi } in hours; nil and why when there are fewer than `least` revisits
+-- ("sparse"), when no respawn is likelier than any interval ("never"), or when
+-- "something else" holds a third or more ("other").
 function Hypotheses.range(h, mass, least)
     if h.n < (least or 10) then return nil, "sparse" end
     local c = Hypotheses.CANDIDATES
-    if h.w[#c + 1] >= 1 / 3 then return nil, "other" end
-    -- Of the belief in the intervals themselves ("something else" set aside).
-    local inside = 1 - h.w[#c + 1]
+    if h.w[Hypotheses.ELSE] >= 1 / 3 then return nil, "other" end
+    local inside = 0
+    for i = 1, #c do inside = inside + h.w[i] end
+    if h.w[Hypotheses.NEVER] >= inside then return nil, "never" end
     local best = nil
     for a = 1, #c do
         local sum = 0

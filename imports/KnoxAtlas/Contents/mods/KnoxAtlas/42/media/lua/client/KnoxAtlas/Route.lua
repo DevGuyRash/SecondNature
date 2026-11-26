@@ -264,6 +264,7 @@ function Route.calculate(reason, scope)
     local function failed()
         if run ~= Route.version then return end
         for k = i, #todo do Route.legs[todo[k].n] = direct(todo[k].input, "failed") end
+        Route.legSerial = (Route.legSerial or 0) + 1
         Route.busy = false
         measure()
     end
@@ -317,11 +318,15 @@ function Route.repairOrder(stops)
             if s == bad then i = k end
             if s == need then j = k end
         end
+        -- A locked stop is not moved, nor is anything moved across one.
+        local crosses = bad.locked
+        for k = i + 1, j do if stops[k].locked then crosses = true end end
+        if crosses then return moves, false end
         table.remove(stops, i)
         table.insert(stops, j, bad) -- j moved down by one when bad left, so this is just after need
         moves = moves + 1
     end
-    return moves
+    return moves, Route.orderProblem(stops) == nil
 end
 
 local function remember()
@@ -1068,7 +1073,10 @@ function Route.load(plan, how)
         end
     end
     -- The order the route was saved in may have held only because a stop was reached.
-    Route.lastRepair = Route.repairOrder(Route.plan.stops)
+    local kept
+    Route.lastRepair, kept = Route.repairOrder(Route.plan.stops)
+    Route.lastRepairKept = kept
+    if not kept then Log.step("order rule not kept on load", { why = "a locked stop is in the way", moves = Route.lastRepair }) end
     if Route.lastRepair > 0 then Log.step("order repaired on load", { moves = Route.lastRepair, why = "a stop came before one it has to come after once nothing was reached" }) end
     changed(how and how.from and "load from a stop" or (how and how.resume and "resume") or "load")
 end

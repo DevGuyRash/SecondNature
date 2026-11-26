@@ -41,11 +41,17 @@ end
 local function group(key)
     local g = Revisit.groups[key]
     if not g then
-        -- Past the most groups, the one with the fewest outcomes makes room.
-        local n, least, leastKey = 0, nil, nil
+        -- Past the most groups, one under other rules makes room first (the smallest),
+        -- else the smallest of the rest; the group being started is never the one let go.
+        local scope = Revisit.scopeOf(key)
+        local n, least, leastKey, leastOther = 0, nil, nil, false
         for k, other in pairs(Revisit.groups) do
             n = n + 1
-            if not least or other.s + other.f < least then least, leastKey = other.s + other.f, k end
+            local isOther = Revisit.scopeOf(k) ~= scope
+            local size = other.s + other.f
+            if (isOther and not leastOther) or (isOther == leastOther and (not least or size < least)) then
+                least, leastKey, leastOther = size, k, isOther
+            end
         end
         if n >= Revisit.MOST_GROUPS and leastKey then Revisit.groups[leastKey] = nil end
         g = { s = 0, f = 0 }
@@ -162,7 +168,7 @@ function Revisit.accept(row)
     if row.t == "scope" and type(row.id) == "string" and num(row.n) and num(row.brier) and num(row.base) and type(row.buildings) == "table" and type(row.windows) == "table" then return row end
     if row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) then return row end
     if row.t == "seen" and type(row.id) == "string" then return row end
-    if row.t == "hypo" and type(row.w) == "table" and #row.w == #Hypotheses.CANDIDATES + 1 and num(row.n) then
+    if row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
         local sum = 0
         for _, w in ipairs(row.w) do
             if not num(w) then return nil end
@@ -185,7 +191,7 @@ function Revisit.load(rows)
         elseif row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) and groups < Revisit.MOST_GROUPS then
             Revisit.groups[row.key] = { s = row.s, f = row.f }
             groups = groups + 1
-        elseif row.t == "hypo" and type(row.w) == "table" and #row.w == #Hypotheses.CANDIDATES + 1 and num(row.n) then
+        elseif row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
             Revisit.hypo = { w = row.w, n = row.n }
         elseif row.t == "seen" and type(row.id) == "string" and (Revisit.seenCount or 0) < Revisit.MOST_SEEN then
             Revisit.seen[row.id] = true

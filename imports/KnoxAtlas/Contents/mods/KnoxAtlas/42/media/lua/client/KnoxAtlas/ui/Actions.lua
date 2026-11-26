@@ -360,7 +360,8 @@ end
 -- A saved route: trips on it, and keeping it.
 function Actions.savedRouteMenu(saved)
     local function show()
-        if (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
+        if Route.lastRepairKept == false then Game.tell("orderNotKept")
+        elseif (Route.lastRepair or 0) > 0 then Game.tell("orderRepaired") end
         if Actions.showTrip then Actions.showTrip() end
     end
     local progress = Places.progress[saved.name]
@@ -641,6 +642,7 @@ function Actions.restockText(record)
         local range, why = Hyp.range(require("KnoxAtlas/Revisit").hypo, 0.8, 10)
         if range then return t("restockRange", Actions.span(range[1]), Actions.span(range[2])), status end
         if why == "other" then return t("restockOther"), status end
+        if why == "never" then return t("restockNever"), status end
         return t("restockUnknown"), status
     end
     if status.state == "off" then return nil, status end

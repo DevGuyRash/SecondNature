@@ -1881,7 +1881,11 @@ test("hypotheses: revisits narrow the interval to a range; beyond every candidat
     local g = Hypotheses.new()
     for _ = 1, 12 do Hypotheses.observe(g, 1000, false) end
     local none, why = Hypotheses.range(g, 0.8, 10)
-    eq(none, nil) eq(why, "other", "the largest candidate is not offered as the answer")
+    eq(none, nil) eq(why, "never", "no respawn fits best (0.95 a revisit against 0.5 for 30 days); the largest candidate is not offered")
+    -- No respawn, revisits from 6 to 120 hours, nothing new: never beats every interval.
+    local n = Hypotheses.new()
+    for k = 1, 30 do Hypotheses.observe(n, 6 + (k % 20) * 6, false) end
+    eq(select(2, Hypotheses.range(n, 0.8, 10)), "never")
     local sum = 0
     for _, w in ipairs(g.w) do sum = sum + w end
     near(sum, 1, 1e-9, "shares add up to one")

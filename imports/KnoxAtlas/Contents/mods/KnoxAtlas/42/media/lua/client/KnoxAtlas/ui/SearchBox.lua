@@ -168,7 +168,7 @@ function SearchBox:pick(result, how)
 end
 
 function SearchBox:firstRow()
-    for i, row in ipairs(self.list.rows) do if row.result then return i end end
+    for i, row in ipairs(self.list.rows) do if row.result or row.coords then return i end end
     return 0
 end
 
@@ -213,10 +213,22 @@ local WHY_TEXT = {
     weight = function(result) return result.group.weight and t("why_weight", string.format("%.2f", result.group.weight)) end,
 }
 
+-- What an empty field shows: how to start, and + Filter.
+function SearchBox:showStart(text)
+    self.list:setRows({ { title = t("searchStart"), sub = t("searchStartHelp") } })
+    self.shownFor = text
+    self:showChips({ tree = { op = "and", list = {} }, facets = {}, labels = {} }, text)
+end
+
 -- Puts a changed query back in the field; the search follows from there.
-function SearchBox:setQuery(tree, from)
-    -- Chips belong to the results on show; once the field says something else they are stale.
-    if from ~= self.entry:getInternalText() then return end
+function SearchBox:setQuery(tree, from, rev)
+    -- Chips belong to the results on show; once the field has changed since (even back to
+    -- the same words) their menus are stale and do nothing.
+    if from ~= self.entry:getInternalText() or (rev and rev ~= self.rev) then
+        Log.step("query edit dropped", { why = "the field changed since the menu was opened", from = from })
+        Game.tell("filterStale")
+        return
+    end
     local text = Query.print(tree)
     self.entry:setText(text)
     self.entry:focus()
@@ -228,16 +240,32 @@ end
 local SUGGEST = 5
 function SearchBox:showChips(job, text)
     local tree, chips = job.tree, {}
-    if not tree or job.problem or tree.op == "allof" then self.chips:setChips({}) return end
-    for _, f in ipairs(Query.filters(tree)) do
-        chips[#chips + 1] = { text = f.text, active = true, run = function() self:setQuery(Query.without(tree, f.index), text) end }
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    local list, rev = self.list, self.rev
+    local function apply(out) self:setQuery(out, text, rev) end
+    -- While a chip's menu is open, the panel it came from stays.
+    local function menu(rows)
+        self.menuOpen = Menus.open(rows, { surface = "results", focus = list }, getMouseX(), getMouseY())
     end
+    -- An ALL_OF query is one chip, even when it found nothing: back to plain conditions,
+    -- the other scope, or one part taken out.
+    if tree and tree.op == "allof" then
+        self.chips:setChips({ { text = t("flt_allOfChip_" .. tree.scope), active = true, run = function() menu(FilterMenu.allOf(tree, apply)) end } })
+        return
+    end
+    if not tree or job.problem then self.chips:setChips({}) return end
+    -- Every condition in use, words too, each with its menu: remove, leave out, either.
+    for _, part in ipairs(Query.parts(tree)) do
+        chips[#chips + 1] = { text = part.text, active = true, run = function() menu(FilterMenu.part(tree, part, apply)) end }
+    end
+    -- Anything the query language can say, by clicking.
+    chips[#chips + 1] = { text = t("flt_add"), strong = true, run = function() menu(FilterMenu.add(tree, job, apply)) end }
     local filtered = Query.fieldsOf(tree)
     local function offer(field, counts, label)
         -- Another value for a field already filtered on would widen the search, not narrow it.
         if filtered[field] then return end
         local list = {}
-        for value, n in pairs(counts) do list[#list + 1] = { value = value, n = n } end
+        for value, n in pairs(counts or {}) do list[#list + 1] = { value = value, n = n } end
         -- Only worth offering where it narrows things down.
         if #list < 2 then return end
         table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.value < b.value end)
@@ -315,15 +343,28 @@ function SearchBox:show(text, job, began)
     local results, problem, total = job.results, job.problem, job.total
     self.shownFor = text
     local rows = {}
-    if problem == "pattern" then rows[1] = { title = t("searchBad"), sub = job.detail or "" }
-    elseif problem == "slow" then rows[1] = { title = t("searchSlow") }
-    elseif problem == "field" then rows[1] = { title = t("searchBadField", job.detail or ""), sub = t("searchFields") }
-    elseif problem == "value" then rows[1] = { title = t("searchBadValue", job.detail or "") }
-    elseif problem == "syntax" then rows[1] = { title = t("searchBadSyntax", job.detail or "") }
-    elseif problem == "nothing" then rows[1] = { title = t("searchNothingCalled", job.detail or "") }
-    elseif problem == "broad" then rows[1] = { title = t("searchTooBroad", job.detail or "") }
-    elseif problem then rows[1] = { title = t("searchMoreLetters") }
-    elseif #results == 0 then rows[1] = { title = t("searchNone"), sub = t("searchHelp") } end
+    -- Coordinates typed in the field: the point itself, first, with the menu of any place.
+    local cx, cy, cz = Util.parseCoords(text)
+    if cx then
+        local target = Targets.coords(cx, cy, cz)
+        rows[#rows + 1] = { title = t("coordsShow", target.name), sub = t("coordsSub"), icon = "map_target", coords = true,
+            run = function()
+                Select.target(target)
+                Actions.centerOn(target.x, target.y)
+                Log.step("coordinates shown", { x = cx, y = cy, z = cz })
+            end,
+            menu = function(_, sx, sy, list) Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy) end }
+        problem = nil
+    end
+    if problem == "pattern" then rows[#rows + 1] = { title = t("searchBad"), sub = job.detail or "" }
+    elseif problem == "slow" then rows[#rows + 1] = { title = t("searchSlow") }
+    elseif problem == "field" then rows[#rows + 1] = { title = t("searchBadField", job.detail or ""), sub = t("searchFields") }
+    elseif problem == "value" then rows[#rows + 1] = { title = t("searchBadValue", job.detail or "") }
+    elseif problem == "syntax" then rows[#rows + 1] = { title = t("searchBadSyntax", job.detail or "") }
+    elseif problem == "nothing" then rows[#rows + 1] = { title = t("searchNothingCalled", job.detail or "") }
+    elseif problem == "broad" then rows[#rows + 1] = { title = t("searchTooBroad", job.detail or "") }
+    elseif problem then rows[#rows + 1] = { title = t("searchMoreLetters") }
+    elseif #results == 0 and not cx then rows[#rows + 1] = { title = t("searchNone"), sub = t("searchHelp") } end
     self:showChips(job, text)
     self.shown = results
     for _, result in ipairs(results) do
@@ -444,7 +485,9 @@ function SearchBox:prerender()
     -- Between the native legend and symbol panels, whatever their size.
     local left = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getRight() or 0
     local right = self.map.symbolsUI and self.map.symbolsUI:isVisible() and self.map.symbolsUI.x or self.map.width
-    local active = self:isTyping() or self.lastText ~= ""
+    -- Wide while typing, while there is a search, and while its panel is in use (a click
+    -- on + Filter takes focus from the field; the box must not move under the pointer).
+    local active = self:isTyping() or self.lastText ~= "" or (self.panel:isVisible() and (self.panel:isMouseOver() or (self.menuOpen and Menus.isOpen()))) or false
     local w = math.min(active and 460 or 260, right - left - 24)
     self:setWidth(w)
     self:setX(math.floor((left + right - w) / 2))
@@ -459,7 +502,10 @@ function SearchBox:prerender()
 
     local text = self.entry:getInternalText()
     local now = getTimestampMs()
-    if text ~= self.pendingText then self.pendingText, self.pendingAt = text, now end
+    if text ~= self.pendingText then
+        self.pendingText, self.pendingAt = text, now
+        self.rev = (self.rev or 0) + 1
+    end
     if not Game.ready and (self:isTyping() or Util.trim(text) ~= "") then
         -- Someone is waiting for the index.
         Game.hurry = now
@@ -475,14 +521,20 @@ function SearchBox:prerender()
     elseif text ~= self.lastText and now - self.pendingAt >= Options.get("delay") or self.waiting then
         self.waiting = false
         self.lastText = text
-        if Util.trim(text) == "" then self.list:setRows({})
+        if Util.trim(text) == "" then self:showStart(text)
         else Log.guard("search:run", self.runSearch, self, text) end
     end
+    -- An empty field being typed in offers + Filter, to build a search by clicking.
+    if Util.trim(text) == "" and self.entry:isFocused() and #self.list.rows == 0 then self:showStart(text) end
     self.bar:setX(self.x)
     self.bar:setY(self:getBottom() + 2)
     self.bar:setWidth(w)
     local barH = self:syncBar()
-    local show = Util.trim(self.lastText) ~= "" and #self.list.rows > 0
+    -- Shown for a search, or while the field is being typed in (an empty one offers + Filter).
+    -- (and while the mouse is on the panel, so a click on + Filter is not lost when the
+    -- field gives up focus).
+    -- A boolean: the game's setVisible does not take nil.
+    local show = (#self.list.rows > 0 and (Util.trim(self.lastText) ~= "" or self.entry:isFocused() or (self.panel:isVisible() and self.panel:isMouseOver()) or (self.menuOpen and Menus.isOpen()))) and true or false
     if show then
         local h = math.min(self.list.total + 8, self.map.height * 0.6)
         self.panel:setX(self.x)

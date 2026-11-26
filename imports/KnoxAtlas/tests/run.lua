@@ -2043,5 +2043,96 @@ test("revisit pairs at the real limit: more than three times over, all kept pair
     Revisit.reset()
 end)
 
+test("coordinates typed in any common way are read; anything else is not", function()
+    local function c(text) return { Util.parseCoords(text) } end
+    local r = c("10835, 10144") eq(r[1], 10835) eq(r[2], 10144) eq(r[3], nil)
+    r = c("10835 10144 1") eq(r[3], 1, "a third number is the floor")
+    r = c("x:10835 y:10144 z:-1") eq(r[1], 10835) eq(r[3], -1)
+    r = c("(10835,10144)") eq(r[2], 10144)
+    eq(Util.parseCoords("axe 2"), nil, "words are not coordinates")
+    eq(Util.parseCoords("10835"), nil, "one number is not a point")
+    eq(Util.parseCoords("10835, 10144, 1, 2"), nil)
+    eq(Util.parseCoords("10835.5, 10144"), nil, "squares are whole numbers")
+    eq(Util.parseCoords("200000, 1"), nil, "off any map")
+    eq(Util.parseCoords("10835, 10144, 99"), nil, "no such floor")
+    r = c("y:10144 x:10835 z:1") eq(r[1], 10835, "labels in any order") eq(r[2], 10144) eq(r[3], 1)
+    eq(Util.parseCoords("x:1 x:2 y:3"), nil, "a label twice")
+    eq(Util.parseCoords("10835,10144--1"), nil, "a stray minus")
+    eq(Util.parseCoords("10835 10144 1-2"), nil)
+end)
+
+-- Filters by clicking ---------------------------------------------------------------------------
+test("clicked edits say what typing would: leave out, either, add, all in one place, and back", function()
+    local tree = Query.parse("hammer cat:tool")
+    eq(Query.print(Query.negate(tree, 2)), "hammer -cat:tool")
+    eq(Query.print(Query.negate(Query.negate(tree, 2), 2)), "hammer cat:tool", "and back")
+    eq(Query.print(Query.orPrevious(tree, 2)), "hammer | cat:tool")
+    eq(Query.print(Query.splitOr(Query.orPrevious(tree, 2), 1)), "hammer cat:tool")
+    eq(Query.print(Query.add(tree, "age<48")), "hammer cat:tool age<48")
+    eq(Query.add(tree, "cat:"), nil, "what does not read as a filter is not added")
+    eq(Query.print(Query.allOf(tree, "building")), "ALL_OF(hammer, cat:tool) WITHIN building")
+    eq(Query.print(Query.unAllOf(Query.allOf(tree, "building"))), "hammer cat:tool")
+    eq(Query.allOf(Query.parse("hammer"), "building"), nil, "one condition is not all of several")
+    eq(Query.print(Query.without(Query.parse("axe"), 1)), "", "the last one removed leaves an empty search")
+    eq(#Query.parts(tree), 2) eq(Query.parts(tree)[1].text, "hammer")
+end)
+test("every choice in the + Filter menu adds a filter the search reads", function()
+    -- The menu module loads Theme, which asks the game for fonts.
+    UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
+    getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
+    getText = getText or function(k) return k end
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    local tree = Query.parse("axe")
+    local job = { facets = { cat = { tool = 3, weapon = 1 }, mod = { base = 4 } }, labels = { tool = "Tools" } }
+    local applied, current = {}, nil
+    -- Every prompt answered with a sample: two numbers for a range, else "5".
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local realText = Ask.text
+    Ask.text = function(_, _, _, fn) fn(string.find(current, "Between") and "1 to 5" or "5") end
+    local Game = require "KnoxAtlas/Game"
+    local realTell, told = Game.tell, 0
+    Game.tell = function() told = told + 1 end
+    local rows = FilterMenu.add(tree, job, function(t2) applied[#applied + 1] = Query.print(t2) end)
+    local function run(rs)
+        for _, r in ipairs(rs) do
+            local ok = (not r.when) or r.when()
+            if ok and r.children then run(r.children())
+            elseif ok and r.run and not string.find(r.id, "allof") then
+                current = r.id
+                r.run()
+            end
+        end
+    end
+    run(rows)
+    Ask.text, Game.tell = realText, realTell
+    eq(told, 0, "no choice was refused")
+    eq(#applied > 60, true, "every choice ran, typed ones too")
+    local seenText = {}
+    for _, text in ipairs(applied) do seenText[text] = true end
+    eq(seenText["axe (age>=1 age<=5)"], true, "a range is one group") eq(seenText["axe /5/"], true) eq(seenText["axe in:5"], true)
+    for _, text in ipairs(applied) do
+        local parsed, why = Query.parse(text)
+        eq(parsed ~= nil, true, text .. " " .. tostring(why))
+    end
+    local found = {}
+    for _, text in ipairs(applied) do found[text] = true end
+    eq(found["axe cat:tool"], true) eq(found["axe age<24"], true) eq(found["axe weight>10"], true) eq(found["axe seen>=2"], true)
+    eq(found["axe kind:listed"], true) eq(found["axe cat:?"], true) eq(found["axe has:weight"], true) eq(found["axe is:seen"], true)
+end)
+
+test("menu values are one condition each, whatever they hold; a second kind widens", function()
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    local function one(text) local tree = Query.parse(text) return tree and tree.op == "has" end
+    eq(one(FilterMenu.term("folder", "Base (north)")), true, "brackets stay inside the value")
+    eq(one(FilterMenu.term("folder", "my_stuff")), true)
+    eq(Query.parse(FilterMenu.term("folder", "my_stuff")).values[1], "my_stuff", "an underscore of its own is kept")
+    eq(one(FilterMenu.term("source", "Alpha,Atlas")), true, "a comma does not make a list")
+    local record = { field = function(f) if f == "folder" then return "base (north)" end return false end }
+    eq((Query.eval(Query.parse(FilterMenu.term("folder", "Base (north)")), record)), true, "and it matches the folder")
+    eq(Query.print(Query.toggle(Query.parse("axe kind:item"), "kind", "place")), "axe kind:item,place")
+    local t2 = Query.parse("axe NOT \"baseball bat\"")
+    eq(t2 ~= nil, true) eq(Query.print(t2), 'axe NOT "baseball bat"', "a phrase is left out whole")
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

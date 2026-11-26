@@ -29,6 +29,13 @@ function Targets.listed(v)
     return { kind = "point", name = v.name, x = v.x, y = v.y, z = v.z, listed = v, icon = "map_flag" }
 end
 
+-- A point typed as coordinates, named by them (and its floor, when given).
+function Targets.coords(x, y, z)
+    local name = tostring(x) .. ", " .. tostring(y)
+    if z and z ~= 0 then name = name .. " (" .. Theme.floor(z) .. ")" end
+    return { kind = "point", name = name, x = x + 0.5, y = y + 0.5, z = z or 0, icon = "map_target", coords = true }
+end
+
 function Targets.saved(place)
     return { kind = "saved", name = place.name, x = place.x, y = place.y, z = place.z or 0, ref = place, icon = place.icon or "map_star" }
 end

@@ -181,7 +181,14 @@ function Menus.open(actions, ctx, screenX, screenY, above)
         menu.mouseOver = 1
         setJoypadFocus(0, menu)
     end
+    Menus.last = menu
     return true
+end
+
+-- Whether the menu opened last is still on screen (with its submenus).
+function Menus.isOpen()
+    local m = Menus.last
+    return m ~= nil and m:isVisible()
 end
 
 return Menus

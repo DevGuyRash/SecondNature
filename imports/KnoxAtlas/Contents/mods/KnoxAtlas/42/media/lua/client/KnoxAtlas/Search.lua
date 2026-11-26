@@ -107,6 +107,13 @@ local SAVED = { saved = true, route = true, search = true, collection = true }
 
 -- Anything else: a few fields; the rest do not apply. Fields in `pending` are not known
 -- yet (worked out only if the rest could match).
+-- Values are compared in lower case: a provider id may have capitals.
+function Search.lowerAll(list)
+    local out = {}
+    for i, v in ipairs(list or {}) do out[i] = string.lower(v) end
+    return out
+end
+
 local function otherRecord(kind, text, extra, ids, pending, more)
     local record = { text = text, ids = ids, more = more }
     record.field = function(name)
@@ -354,10 +361,10 @@ function Search.job(text, x, y, limit, env)
                             v = Packs.view(id, at)
                             local more = {}
                             for _, name in ipairs(v.names) do if name ~= string.lower(v.name) then more[#more + 1] = { name, "explanation" } end end
-                            record = otherRecord("listed", string.lower(v.name), { cat = v.cat, source = v.sources }, nil, not v.cat and { cat = true } or nil, more)
+                            record = otherRecord("listed", string.lower(v.name), { cat = v.cat, source = Search.lowerAll(v.sources) }, nil, not v.cat and { cat = true } or nil, more)
                         else
                             -- No category given is not known, not "none".
-                            record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { id } }, nil, not c.cat[at] and { cat = true } or nil)
+                            record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { string.lower(id) } }, nil, not c.cat[at] and { cat = true } or nil)
                         end
                         local px, py = v and v.x or c.x[at], v and v.y or c.y[at]
                         if env.along and fields.along then
@@ -418,7 +425,7 @@ function Search.job(text, x, y, limit, env)
             local Packs = require "KnoxAtlas/Packs"
             add("source", Packs.list, function(id)
                 local m = Packs.providers[id] and Packs.providers[id].manifest
-                near("source", 0.3, m and m.name or id, { title = m and m.name or id, source = id }, { source = { id } },
+                near("source", 0.3, m and m.name or id, { title = m and m.name or id, source = id }, { source = { string.lower(id) } },
                     m and { { string.lower(m.attribution), "explanation" }, { string.lower(id), "explanation" } } or nil)
             end)
             add("collection", Places.collections, function(c) near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }) end)

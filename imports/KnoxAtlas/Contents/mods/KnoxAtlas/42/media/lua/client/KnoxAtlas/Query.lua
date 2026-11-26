@@ -61,6 +61,13 @@ local function tokens(text)
             local e = i
             while e <= n do
                 local d = string.sub(text, e, e)
+                -- field:"any value at all" is one word, brackets and spaces included.
+                if d == '"' and e > i and string.sub(text, e - 1, e - 1) == ":" then
+                    local close = string.find(text, '"', e + 1, true)
+                    if not close then return nil, "unfinished" end
+                    e = close + 1
+                    break
+                end
                 if d == " " or d == "\t" or d == "(" or d == ")" then break end
                 if d == "," and (string.find(string.sub(text, i, e), "[:<>=]") == nil or string.sub(text, e + 1, e + 1) == " " or e == n) then break end
                 e = e + 1
@@ -108,7 +115,14 @@ local function fieldTerm(word)
     if cmp == ":" then
         if rest == "" then return nil, "unfinished" end
         local values = {}
-        for v in string.gmatch(rest, "[^,]+") do values[#values + 1] = (string.gsub(v, "_", " ")) end
+        local quoted = string.match(rest, '^"(.*)"$')
+        if quoted then
+            -- One value, exactly as written (no list, no underscores for spaces).
+            if quoted == "" then return nil, "unfinished" end
+            values[1] = quoted
+        else
+            for v in string.gmatch(rest, "[^,]+") do values[#values + 1] = (string.gsub(v, "_", " ")) end
+        end
         if spec.values then
             for _, v in ipairs(values) do
                 if not spec.values[v] then
@@ -272,25 +286,42 @@ end
 -- Printing ---------------------------------------------------------------------------
 
 local function word(w)
+    -- A quote inside a word is only special at its start, so such a word is written as
+    -- it is (quoting it would split it).
+    if string.find(w, '"', 1, true) and not string.find(w, '^"') and not string.find(w, "[%s(),|]") then return w end
     if w == "" or string.find(w, "[%s()\",|]") or string.find(w, "^[-/]") or w == "AND" or w == "OR" or w == "NOT" or string.find(w, "[:<>=]") then
         return '"' .. w .. '"'
     end
     return w
 end
 
+-- Enough decimals that a number reads back as it was.
 local function numberText(n)
     if n == math.floor(n) then return string.format("%d", n) end
-    return (string.gsub(string.format("%.6f", n), "0+$", ""))
+    return (string.gsub(string.gsub(string.format("%.10f", n), "0+$", ""), "%.$", ""))
 end
+
+-- A value of field:value that cannot be written plainly (a space other than as "_",
+-- brackets, commas, bars, an underscore of its own) is written in quotes.
+local function plainValue(v) return not string.find(v, '[_%(%),|"]') end
 
 local function show(node, parent)
     local op = node.op
     if op == "text" then return node.quoted and ('"' .. node.word .. '"') or word(node.word) end
     if op == "regex" then return "/" .. node.source .. "/" end
     if op == "has" then
-        local values = {}
-        for i, v in ipairs(node.values) do values[i] = (string.gsub(v, " ", "_")) end
-        return node.field .. ":" .. table.concat(values, ",")
+        local plain = true
+        for _, v in ipairs(node.values) do if not plainValue(v) then plain = false end end
+        if plain then
+            local values = {}
+            for i, v in ipairs(node.values) do values[i] = (string.gsub(v, " ", "_")) end
+            return node.field .. ":" .. table.concat(values, ",")
+        end
+        -- Each value in quotes; several of them as an OR, which means the same.
+        local parts = {}
+        for i, v in ipairs(node.values) do parts[i] = node.field .. ':"' .. string.gsub(v, '"', "") .. '"' end
+        if #parts == 1 then return parts[1] end
+        return "(" .. table.concat(parts, " | ") .. ")"
     end
     if op == "cmp" then return node.field .. node.cmp .. numberText(node.value) end
     if op == "unknown" then return node.field .. ":?" end
@@ -327,6 +358,7 @@ local function top(tree)
 end
 
 local function wrap(list)
+    if #list == 0 then return { op = "and", list = {} } end
     if #list == 1 then return list[1] end
     return { op = "and", list = list }
 end
@@ -370,6 +402,116 @@ function Query.filters(tree)
         if node.op == "has" or node.op == "cmp" or node.op == "unknown" or node.op == "known" then out[#out + 1] = { index = i, text = show(node, "and") } end
     end
     return out
+end
+
+-- Every condition joined by AND at the top, words included, for showing as chips:
+-- { index, text, node }.
+function Query.parts(tree)
+    local out = {}
+    if tree.op == "allof" then return out end
+    for i, node in ipairs(top(tree)) do
+        if not (node.op == "and" and #node.list == 0) then out[#out + 1] = { index = i, text = show(node, "and"), node = node } end
+    end
+    return out
+end
+
+local function listOf(tree)
+    local out = {}
+    for i, node in ipairs(top(tree)) do out[i] = node end
+    return out
+end
+
+-- The condition at `index` turned round: left out if it was wanted, wanted if it was left out.
+function Query.negate(tree, index)
+    local list = listOf(tree)
+    local node = list[index]
+    if not node then return tree end
+    list[index] = node.op == "not" and node.node or { op = "not", node = node }
+    return wrap(list)
+end
+
+-- The condition at `index` joined to the one before it by OR: either will do.
+function Query.orPrevious(tree, index)
+    local list = listOf(tree)
+    local a, b = list[index - 1], list[index]
+    if not a or not b then return tree end
+    local items = {}
+    for _, n in ipairs(a.op == "or" and a.list or { a }) do items[#items + 1] = n end
+    for _, n in ipairs(b.op == "or" and b.list or { b }) do items[#items + 1] = n end
+    list[index - 1] = { op = "or", list = items }
+    table.remove(list, index)
+    return wrap(list)
+end
+
+-- An OR at `index` taken apart into conditions that must all hold again.
+function Query.splitOr(tree, index)
+    local list = listOf(tree)
+    local node = list[index]
+    if not node or node.op ~= "or" then return tree end
+    table.remove(list, index)
+    for k, n in ipairs(node.list) do table.insert(list, index + k - 1, n) end
+    return wrap(list)
+end
+
+-- `text` (in the query language) added as one more condition; nil and why when it does
+-- not read as one. Everything a menu adds goes through the parser, so a menu can never
+-- build what typing could not.
+function Query.add(tree, text)
+    local node, why, detail = Query.parse(text)
+    if not node then return nil, why, detail end
+    if node.op == "allof" then return nil, "syntax" end
+    local list = listOf(tree)
+    for _, n in ipairs(node.op == "and" and node.list or { node }) do list[#list + 1] = n end
+    return wrap(list)
+end
+
+-- `text` added as one condition, kept together (a range, a group): "(weight>=1 weight<=5)".
+function Query.addGroup(tree, text)
+    local node, why, detail = Query.parse(text)
+    if not node then return nil, why, detail end
+    if node.op == "allof" then return nil, "syntax" end
+    local list = listOf(tree)
+    list[#list + 1] = node
+    return wrap(list)
+end
+
+-- The condition at `index` replaced by `text`, in the same place.
+function Query.replace(tree, index, text)
+    local node, why, detail = Query.parse(text)
+    if not node then return nil, why, detail end
+    local list = listOf(tree)
+    if not list[index] then return nil, "syntax" end
+    list[index] = node
+    return wrap(list)
+end
+
+-- The condition at `index` and the one before it, kept together as one: both must hold.
+-- Joined to another by OR, the group stays whole: (axe hammer) | saw.
+function Query.groupPrevious(tree, index)
+    local list = listOf(tree)
+    local a, b = list[index - 1], list[index]
+    if not a or not b then return tree end
+    local items = {}
+    for _, n in ipairs(a.op == "and" and a.list or { a }) do items[#items + 1] = n end
+    for _, n in ipairs(b.op == "and" and b.list or { b }) do items[#items + 1] = n end
+    list[index - 1] = { op = "and", list = items }
+    table.remove(list, index)
+    return wrap(list)
+end
+
+-- The top conditions, each to be found in one building or one container: ALL_OF.
+function Query.allOf(tree, scope)
+    local list = listOf(tree)
+    if #list < 2 then return nil end
+    return { op = "allof", args = list, scope = scope }
+end
+
+-- ALL_OF back to plain conditions.
+function Query.unAllOf(tree)
+    if tree.op ~= "allof" then return tree end
+    local list = {}
+    for i, n in ipairs(tree.args) do list[i] = n end
+    return wrap(list)
 end
 
 function Query.without(tree, index)

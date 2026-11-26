@@ -566,7 +566,25 @@ local detour = { id = "detour", icon = "map_target", label = function() return t
         return Actions.preview(t("detourLabel", target.name), function() return Route.addStop(target, "best") end, true)
     end }
 
-Actions.map = { pickedMenu, followAgain, goHere, addStops, detour, stopMenu, approach, areaSoft, areaHard, areaRemove, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
+-- A reminder at a place, due in a few days of game time.
+local remindHere = { id = "remind", icon = "map_exclamation", label = function() return t("remindHere") end,
+    when = function(ctx)
+        if not ctx.target or not ctx.target.x then return false, "no place" end
+        return Game.loaded, "still loading"
+    end,
+    children = function(ctx)
+        local rows = {}
+        for _, days in ipairs({ 1, 3, 7 }) do
+            rows[#rows + 1] = { id = "d" .. days, label = t("remindIn", tostring(days)), run = function()
+                local Journal = require "KnoxAtlas/Journal"
+                local r = Journal.remind(ctx.target.name, ctx.target.x, ctx.target.y, getGameTime():getWorldAgeHours() + days * 24)
+                return r ~= nil and ("in " .. days .. " days") or false, "too many reminders"
+            end }
+        end
+        return rows
+    end }
+
+Actions.map = { pickedMenu, followAgain, remindHere, goHere, addStops, detour, stopMenu, approach, areaSoft, areaHard, areaRemove, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
     when = function(ctx)
         if not ctx.target then return false, "no target" end
         if not Game.loaded then return false, "still loading" end
@@ -575,7 +593,7 @@ Actions.map = { pickedMenu, followAgain, goHere, addStops, detour, stopMenu, app
     end, run = savePlace.run }, nearest, routeMenu, memoryMenu, layers }
 
 -- A row or card for one place, anywhere in the UI.
-Actions.place = { goHere, addStops, detour, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, savePlace, { id = "center", label = function() return t("center") end,
+Actions.place = { goHere, addStops, detour, remindHere, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, savePlace, { id = "center", label = function() return t("center") end,
     when = function(ctx) return ctx.target ~= nil and ISWorldMap_instance ~= nil and ISWorldMap_instance:isVisible(), "map closed" end,
     run = function(ctx) if Actions.centerOn then Actions.centerOn(ctx.target.x, ctx.target.y) end end } }
 

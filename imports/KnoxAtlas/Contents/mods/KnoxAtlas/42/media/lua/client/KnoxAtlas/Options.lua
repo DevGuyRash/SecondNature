@@ -39,6 +39,7 @@ Options.schema = {
     { id = "results", kind = "slider", default = 60, min = 20, max = 200, step = 20, group = "find", advanced = true },
     { id = "delay", kind = "slider", default = 120, min = 50, max = 500, step = 10, group = "find", advanced = true, everywhere = true },
     { id = "reroute", kind = "slider", default = 3, min = 1, max = 10, step = 1, group = "trip", advanced = true },
+    { id = "journal", kind = "slider", default = 28, min = 7, max = 364, step = 7, group = "memory", advanced = true },
     { id = "containers", kind = "slider", default = 6000, min = 1000, max = 20000, step = 1000, group = "memory", advanced = true },
     { id = "vehicles", kind = "tick", default = true, group = "memory", advanced = true },
     { id = "budget", kind = "combo", default = 2, items = { "low", "normal", "high" }, group = "speed", advanced = true, everywhere = true },

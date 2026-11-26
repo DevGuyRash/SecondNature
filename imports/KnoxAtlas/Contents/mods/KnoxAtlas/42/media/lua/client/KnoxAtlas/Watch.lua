@@ -176,6 +176,10 @@ local function see(container, why, fresh)
     local key, skip, sq, parent = Watch.key(container)
     if not key then return nil, skip end
     local record, change, old = Memory.observe(describe(container, key, sq, parent), fresh)
+    if change then
+        local Options = require "KnoxAtlas/Options"
+        require("KnoxAtlas/Journal").add(record, change, getGameTime():getWorldAgeHours(), Options.get("journal"))
+    end
     local sameAsBefore = old and old.count == record.count and not change and Util.isEmpty((Memory.diff(old.items, record.items)))
     if fresh or not sameAsBefore then
         Log.write(change and "I" or "D", "seen", { why = why, key = key, fresh = fresh, container = Snap.container(container), room = record.room, building = record.building,

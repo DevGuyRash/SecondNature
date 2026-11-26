@@ -1708,5 +1708,35 @@ test("review: a pack changed in one character has another fingerprint", function
     eq(a.sum ~= b.sum, true)
 end)
 
+-- Journal ---------------------------------------------------------------------------------
+local Journal = require "KnoxAtlas/Journal"
+test("the journal keeps changes between visits as intervals, lets old ones go, and reads back", function()
+    Journal.reset()
+    local rec = { key = "c1", x = 5, y = 6, z = 0, name = "Crate" }
+    Journal.add(rec, { at = 100, since = 40, added = { ["Base.Axe"] = 1 }, removed = { ["Base.Nails"] = 3, ["Base.Saw"] = 1 } }, 100, 28)
+    local e = Journal.recent(1)[1]
+    eq(e.since, 40) eq(e.at, 100, "between the visit before and the one that found it") eq(e.gained, 1) eq(e.lost, 4)
+    Journal.add(rec, { at = 900, since = 100, added = {}, removed = { ["Base.Axe"] = 1 } }, 900, 28)
+    eq(#Journal.entries, 1, "28 days is 672 hours: the change at hour 100 is let go at hour 900") eq(Journal.entries[1].at, 900)
+    Journal.reset()
+    for i = 1, Journal.MOST + 5 do Journal.add(rec, { at = i, since = i - 1, added = {}, removed = {} }, i, nil) end
+    eq(#Journal.entries, Journal.MOST, "never more than the most kept") eq(Journal.entries[1].at, 6, "the oldest go first")
+    local rows = Journal.rows()
+    rows[#rows + 1] = { t = "change", at = "soon", since = 1, key = "x", x = 1, y = 1, added = {}, removed = {} }
+    Journal.load(rows)
+    eq(#Journal.entries, Journal.MOST, "a row that makes no sense is not read") eq(Journal.recent(1)[1].at, Journal.MOST + 5)
+    Journal.reset()
+end)
+test("a reminder is told once when it comes due, and can be dismissed", function()
+    Journal.reset()
+    local r = Journal.remind("Shed", 10.6, 20.2, 48)
+    eq(r.x, 10) eq(#Journal.due(47), 0, "not yet")
+    eq(#Journal.due(48), 1) eq(#Journal.due(60), 0, "told once")
+    Journal.load(Journal.rows())
+    eq(Journal.reminders[1].told, true, "kept as told") eq(Journal.remind("Hut", 1, 1, 5).id, 2, "ids are not given twice")
+    eq(Journal.dismiss(Journal.reminders[1]), true) eq(#Journal.reminders, 1)
+    Journal.reset()
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

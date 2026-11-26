@@ -379,6 +379,27 @@ local function memoryView(sel)
         rows[#rows + 1] = { title = target.name, sub = sub, icon = r.mine and "map_house" or "map_lock", right = Game.distance(row.d), menu = placeMenu(target),
             run = function() Select.target(target) Actions.centerOn(target.x, target.y) end }
     end
+    -- Reminders, due first, and the journal of changes found between visits.
+    local Journal = require "KnoxAtlas/Journal"
+    if #Journal.reminders > 0 then
+        rows[#rows + 1] = { header = true, title = t("reminders", tostring(#Journal.reminders)) }
+        local list = {}
+        for _, r in ipairs(Journal.reminders) do list[#list + 1] = r end
+        table.sort(list, function(a, b) return a.due < b.due end)
+        for _, r in ipairs(list) do
+            local due = r.due <= now and t("reminderNow") or t("reminderIn", Actions.ago(r.due - now))
+            rows[#rows + 1] = { title = r.name, sub = due, icon = "map_exclamation", color = r.due <= now and Theme.accent or nil, run = function() Actions.centerOn(r.x, r.y) end,
+                menu = function(_, sx, sy, list2) Menus.open({ { id = "dismiss", label = t("reminderDismiss"), run = function() return Journal.dismiss(r) end } }, { surface = "card", focus = list2 }, sx, sy) end }
+        end
+    end
+    if #Journal.entries > 0 then
+        rows[#rows + 1] = { header = true, title = t("journal", tostring(#Journal.entries)) }
+        for _, e in ipairs(Journal.recent(15)) do
+            -- When it happened is only known to lie between the two visits.
+            local when = t("journalBetween", Actions.ago(now - e.since), Actions.ago(now - e.at))
+            rows[#rows + 1] = { title = e.name, sub = t("journalCounts", tostring(e.gained), tostring(e.lost)) .. "  -  " .. when, icon = "map_lock", run = function() Actions.centerOn(e.x, e.y) end }
+        end
+    end
     if #m.changed > 0 then
         rows[#rows + 1] = { header = true, title = m.changedAll > #m.changed and t("memoryChangedSome", tostring(#m.changed), tostring(m.changedAll)) or t("memoryChanged", tostring(#m.changed)) }
         for _, row in ipairs(m.changed) do add(row, Actions.changeText(row.record)) end

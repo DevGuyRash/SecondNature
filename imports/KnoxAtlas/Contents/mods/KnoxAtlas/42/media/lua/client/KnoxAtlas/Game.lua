@@ -188,6 +188,9 @@ local function loader()
             Store.open(getGameTime():getWorldAgeHours())
             Options.loadWorld()
             Places.load()
+            local Journal = require "KnoxAtlas/Journal"
+            Journal.load(Store.load("journal"))
+            Journal.prune(getGameTime():getWorldAgeHours(), Options.get("journal"))
             stage, step = 2, Memory.loadJob()
         elseif stage == 2 then
             if step() then stage, step = 3, Game.packsJob() end
@@ -277,6 +280,8 @@ function Game.save(why)
     stopSaving()
     local cells = Memory.save()
     savePrefs()
+    local Journal = require "KnoxAtlas/Journal"
+    if Journal.dirty and Store.save("journal", Journal.rows()) then Journal.dirty = false end
     Store.stamp(getGameTime():getWorldAgeHours())
     Log.debug("save", { why = why, cells = cells, ms = getTimestampMs() - began })
 end
@@ -392,6 +397,7 @@ function Game.startOver()
     -- Nothing begun in the old history may end in the new one.
     for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave" }) do Work.cancel(key) end
     if Game.onStartOver then Game.onStartOver() end
+    require("KnoxAtlas/Journal").reset()
     Watch.reset()
     Route.clear()
     Route.undo = {}
@@ -467,6 +473,13 @@ function Game.tick()
     if now - minute >= 60000 then
         minute = now
         Log.guard("perf", Log.flushPerf)
+        -- Reminders that have come due, told once each, above the player's head.
+        Log.guard("reminders", function()
+            for _, r in ipairs(require("KnoxAtlas/Journal").due(getGameTime():getWorldAgeHours())) do
+                Game.told("reminderDue", r.name)
+                Log.info("reminder", { what = "due", name = r.name, x = r.x, y = r.y, due = r.due })
+            end
+        end)
     end
     if now - autosave >= 120000 then
         autosave = now

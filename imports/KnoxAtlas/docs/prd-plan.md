@@ -6,9 +6,9 @@ The status after 2.1.0, from an independent review of all 114 requirements: 18 m
 
 ## Stage B: the local atlas and its interface
 
-1. **Queries.** One typed query model behind the search field and a visual builder: facets with counts, ANY/ALL/NOT, match scope (container, building, area), unknown values that are neither zero nor false, item IDs and aliases, an explanation for every result. QRY-01 to QRY-04, QRY-06, QRY-08.
-2. **Selection and batches.** Checkboxes, a selection tray that survives filtering, "this page" versus "all matching" with a stable snapshot; show, save as collection, tag, compare, add to route, create route. Saved searches. QRY-07, QRY-09, QRY-10, UX-08.
-3. **Places and collections.** Notes, tags, folders, floors, visibility, import and export of saved places and collections. UX-07.
+1. **Queries.** *Done (PR 30); room, area and trip scopes and region, floor and evidence facets still to come.* One typed query model behind the search field and a visual builder: facets with counts, ANY/ALL/NOT, match scope (container, building, area), unknown values that are neither zero nor false, item IDs and aliases, an explanation for every result. QRY-01 to QRY-04, QRY-06, QRY-08.
+2. **Selection and batches.** *Done (PR 31).* Checkboxes, a selection tray that survives filtering, "this page" versus "all matching" with a stable snapshot; show, save as collection, tag, compare, add to route, create route. Saved searches. QRY-07, QRY-09, QRY-10, UX-08.
+3. **Places and collections.** *Done (PR 32).* Notes, tags, folders, floors, visibility, import and export of saved places and collections. UX-07.
 4. **Workspace and settings.** Explore, Plan, Navigate and Memory as views of one state; settings with reset, scope and profiles; contrast and scale; full map reveal as a reversible layer. UX-02, UX-03, UX-05, UX-06.
 5. **Snapshot packs.** The provider registry and Workshop snapshot packs the user chose, with provenance, licences, per-field precedence, lineage and atomic refresh from a newer pack. SRC-01 to SRC-06, SRC-09, DAT-09.
 

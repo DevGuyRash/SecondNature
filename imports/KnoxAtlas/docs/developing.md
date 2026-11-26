@@ -39,6 +39,7 @@ All of it is built a millisecond or so per frame after loading, faster while som
 - On a server the clock and account name are wrong when `OnGameStart` fires, and the clock is sent every ten seconds. Loading waits twelve.
 - On a client `getHoursSinceLastSeen()` and `isHasBeenLooted()` are not kept up to date.
 - Kahlua can leave a stale value in a parameter the caller left out: `f(a, b, { x = not t[i] or nil, y = z == nil or nil })` gave `f`'s sixth parameter `true` instead of nil (probed in 42.22.2; reference Lua gives nil). Pass every argument, `nil` included, where the last one is built from such expressions.
+- Each call from Lua into a Java method costs microseconds, and `ISUIElement:drawLine` and `drawRect` add two Lua calls before theirs (`ISUITextureGetter.checkGetTexture`). Drawing hundreds of pieces a frame, call `javaObject:DrawLine` and `DrawTextureScaledColor` directly as those wrappers do, and draw fewer pieces: in the lab, 2,800 route dashes a frame cost 15 ms, of which the arithmetic was the smaller part.
 - `ModData` is written only by a full save. See `Store.worldKey` for what that means after a crash.
 
 ## The log

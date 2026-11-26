@@ -233,13 +233,17 @@ function Search.job(text, x, y, limit, env)
     job.results = rows
     local fields = Query.fieldsOf(tree)
     local ctx = { now = env.now or 0, rooms = {} }
-    -- Only kinds the query is limited to at its top need looking at; inside an OR or a NOT
-    -- a kind filter limits nothing.
+    -- Only kinds every kind condition that must hold allows need looking at (at the top or
+    -- in a group); inside an OR or a NOT a kind filter limits nothing.
     local kinds = Query.kinds(tree)
     local function looks(kind)
         if not kinds then return true end
-        for _, v in ipairs(kinds) do if string.find(kind, v, 1, true) then return true end end
-        return false
+        for _, values in ipairs(kinds) do
+            local any = false
+            for _, v in ipairs(values) do if string.find(kind, v, 1, true) then any = true break end end
+            if not any then return false end
+        end
+        return true
     end
     local batch = string.find(Query.print(tree), "/", 1, true) and 2 or 20
 

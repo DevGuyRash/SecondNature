@@ -71,7 +71,7 @@ end
 
 -- Every journey starts from no route, so one journey's end is not the next one's start.
 Route.clear()
-Route.undo, Route.redo = {}, {}
+Route.resetUndo()
 for k = 1, 3 do Places.removeRoute("explore" .. k) end
 local done, before = {}, faults()
 local flaggedTrip = nil

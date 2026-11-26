@@ -2508,5 +2508,326 @@ test("sixth review: coming from beside the road is not driving it; old plans' fl
     Route.clear()
 end)
 
+test("noticed: a whole query in brackets keeps its kind and filters for menus and search", function()
+    local q = Query.parse("(kind:item axe)")
+    eq(#Query.kinds(q), 1) eq(table.concat(Query.kinds(q)[1], ","), "item", "the search still looks at items only")
+    eq(Query.hasFilter(q, "kind", "item"), true, "and the menu shows it ticked")
+    eq(Query.print(Query.toggle(q, "kind", "place")), "(kind:item,place axe)", "another kind widens it where it is")
+    eq(Query.print(Query.toggle(q, "kind", "item")), "(axe)", "clicking it again takes it out of the group")
+    eq(#Query.kinds(Query.parse("kind:item (kind:item,place axe)")), 2, "both conditions must hold")
+    eq(Query.kinds(Query.parse("kind:item | axe")), nil, "an either does not restrict the kind")
+    -- Through a real search: values match as parts of the kind, as when a result is judged.
+    index()
+    local found = titles("(kind:item kind:it) hammer")
+    eq(found[1], "Hammer", "kind:it is items too")
+    eq(#titles("(kind:item hammer)"), #titles("kind:item hammer"), "brackets around the whole change nothing")
+    eq(#titles("kind:item kind:place hammer"), 0, "nothing is both an item and a place")
+    eq(Query.hasFilter(Query.parse("NOT (kind:item axe)"), "kind", "item"), false, "left out is not asked for")
+end)
+test("noticed: undoing a restored draft keeps the draft; applying a preview keeps roads driven meanwhile", function()
+    town2() px, py = 0, 100
+    Route.clear() Route.drafts = {}
+    Route.goTo({ name = "A", x = 100, y = 100 })
+    Route.goTo({ name = "B", x = 200, y = 100 })
+    eq(Route.drafts[1].stops[1].name, "A")
+    Route.restoreDraft(1)
+    eq(Route.plan.stops[1].name, "A")
+    Route.undoLast()
+    eq(Route.plan.stops[1].name, "B")
+    local kept = false
+    for _, d in ipairs(Route.drafts) do if d.stops[1].name == "A" then kept = true end end
+    eq(kept, true, "A is still a recent plan after the undo")
+    -- A road ticked off while a preview is worked out stays ticked off once it is applied.
+    px, py = 100, 10
+    Route.goTo({ name = "Goal", x = 300, y = 10 }) Route.addStop({ name = "Two", x = 300, y = 60 }, "last")
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    local pending, finish
+    Route.env.background = function(st, fin) pending, finish = st, fin end
+    local got
+    Route.preview(Route.reverse, function(p) got = p end)
+    Route.plan.vias[1].passed = true
+    while not pending() do end
+    finish()
+    Route.env.background = nil
+    eq(type(got), "table") eq(Route.apply(got), true)
+    eq(Route.plan.vias[1].passed, true, "driven before the preview was applied")
+    Route.clear() Route.drafts = {}
+end)
+
+test("noticed, review: a preview's reused legs tick off the plan's roads; the oldest draft restored survives an undo; off-screen lines do not thin the dashes", function()
+    town2() px, py = 100, 10 now = 0
+    Route.clear() Route.drafts = {}
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    Route.calculate("test")
+    local pending, finish
+    Route.env.background = function(st, fin) pending, finish = st, fin end
+    local got
+    Route.preview(function() return Route.addStop({ name = "Later", x = 10, y = 100 }, "last") end, function(p) got = p end)
+    while not pending() do end
+    finish()
+    Route.env.background = nil
+    eq(Route.apply(got), true)
+    local leg = Route.legs[1]
+    eq(leg.vias and leg.vias[1], Route.plan.vias[1], "the reused leg's road is the plan's own")
+    -- Five drafts and a plan of its own: the fifth restored, then undone, is still a draft.
+    Route.clear() Route.drafts = {}
+    for k = 1, 6 do Route.goTo({ name = "P" .. k, x = k * 10, y = 100 }) end
+    eq(#Route.drafts, 5) eq(Route.drafts[5].stops[1].name, "P1")
+    Route.restoreDraft(5)
+    eq(Route.plan.stops[1].name, "P1")
+    Route.undoLast()
+    local kept = false
+    for _, d in ipairs(Route.drafts) do if d.stops[1].name == "P1" then kept = true end end
+    eq(kept, true, "P1 is still a recent plan")
+    Route.clear() Route.drafts = {}
+end)
+
+test("noticed, second review: restoring a draft loses none, undo and redo move it back and forth; a road driven after a preview is applied is ticked off", function()
+    town2() px, py = 0, 100
+    Route.clear() Route.drafts = {}
+    for k = 1, 6 do Route.goTo({ name = "P" .. k, x = k * 10, y = 100 }) end
+    local function names()
+        local out = {}
+        for i, d in ipairs(Route.drafts) do out[i] = d.stops[1].name end
+        return table.concat(out, ",")
+    end
+    eq(names(), "P5,P4,P3,P2,P1")
+    local at
+    for i, d in ipairs(Route.drafts) do if d.stops[1].name == "P3" then at = i end end
+    Route.restoreDraft(at)
+    eq(Route.plan.stops[1].name, "P3") eq(names(), "P6,P5,P4,P2,P1", "none lost, and the plan on show is not listed")
+    Route.undoLast()
+    eq(Route.plan.stops[1].name, "P6") eq(names(), "P5,P4,P3,P2,P1", "the list exactly as before the restore")
+    Route.redoLast()
+    eq(Route.plan.stops[1].name, "P3") eq(names(), "P6,P5,P4,P2,P1")
+    -- Drive the chosen road after a detour preview was applied.
+    Route.clear() Route.drafts = {}
+    px, py = 100, 10 now = 0
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    Route.start() Route.calculate("test")
+    local pending, finish
+    Route.env.background = function(st, fin) pending, finish = st, fin end
+    local got
+    Route.preview(function() return Route.addStop({ name = "Later", x = 10, y = 100 }, "last") end, function(p) got = p end)
+    while not pending() do end
+    finish()
+    Route.env.background = nil
+    eq(Route.apply(got), true)
+    for _, p in ipairs({ { 100, 60 }, { 100, 99 }, { 200, 100 }, { 298, 100 }, { 300, 90 }, { 300, 12 } }) do now = now + 1000 px, py = p[1], p[2] Trip.update(px, py, 0) end
+    eq(stopNamed("Goal").done, true) eq(Route.plan.vias[1].passed, true) eq(stopNamed("Goal").withoutRoad, nil)
+    Route.clear() Route.drafts = {}
+end)
+
+test("noticed, third review: restores undone one after another; dashes kept to a budget for the view on show, off-screen lines not counted, none past the end", function()
+    town2() px, py = 0, 100
+    Route.clear() Route.drafts = {} Route.resetUndo()
+    for k = 1, 6 do Route.goTo({ name = "P" .. k, x = k * 10, y = 100 }) end
+    local function names()
+        local out = {}
+        for i, d in ipairs(Route.drafts) do out[i] = d.stops[1].name end
+        return table.concat(out, ",")
+    end
+    local function restore(name) for i, d in ipairs(Route.drafts) do if d.stops[1].name == name then return Route.restoreDraft(i) end end end
+    restore("P5") restore("P4")
+    eq(Route.plan.stops[1].name, "P4") eq(names(), "P5,P6,P3,P2,P1")
+    Route.undoLast() Route.undoLast()
+    eq(Route.plan.stops[1].name, "P6") eq(names(), "P5,P4,P3,P2,P1", "as before both restores")
+    Route.redoLast()
+    eq(Route.plan.stops[1].name, "P5") eq(names(), "P6,P4,P3,P2,P1")
+    Route.clear() Route.drafts = {} Route.resetUndo()
+    -- The map layer's route drawing, on a panel that records what reaches the game.
+    local MapLayer = require "KnoxAtlas/ui/MapLayer"
+    local Game = require "KnoxAtlas/Game"
+    local savedPos, savedLegs, savedClock = Game.position, Route.legs, getTimestampMs
+    Game.position = function() return 0, 0, 0 end
+    getTimestampMs = function() return 5000 end
+    local function panel(w, h)
+        local calls = {}
+        local jo = { DrawLine = function(_, _, x1, y1, x2, y2) calls[#calls + 1] = { x1, y1, x2, y2 } end, DrawTextureScaledColor = function() end }
+        return { width = w, height = h, javaObject = jo }, calls
+    end
+    local function to(x, y) return x, y end
+    local function straight(x1, y1, x2, y2) return { direct = true, pts = { x1, y1, x2, y2 }, stop = { x = x2, y = y2 } } end
+    -- A hundred 500-pixel dashed lines in view: about DASHES dashes on the first frame, not 3,600.
+    local legs = {}
+    for k = 1, 100 do legs[k] = straight(10, k * 7, 510, k * 7) end
+    Route.legs = legs
+    local map, calls = panel(1600, 900)
+    MapLayer.drawRoute(map, to, 1, false, nil)
+    eq(#calls <= 600 + 100, true, "bounded on the first frame: " .. #calls)
+    -- One 140-pixel line: 11 dashes 14 apart, with or without lines passing outside.
+    Route.legs = { straight(100, 100, 240, 100) }
+    map, calls = panel(400, 400)
+    MapLayer.drawRoute(map, to, 1, false, nil)
+    eq(#calls, 11)
+    local many = { straight(100, 100, 240, 100) }
+    for k = 1, 100 do many[#many + 1] = straight(-500, -10 * k, -100, -10 * k) end
+    Route.legs = many
+    map, calls = panel(400, 400)
+    MapLayer.drawRoute(map, to, 1, false, nil)
+    eq(#calls, 11, "lines off the panel do not thin the dashes on it")
+    -- No dash goes past the end of its line.
+    Route.legs = { straight(50, 200, 1436, 200) }
+    map, calls = panel(1700, 400)
+    MapLayer.drawRoute(map, to, 1, false, nil)
+    local furthest = 0
+    for _, c in ipairs(calls) do furthest = math.max(furthest, c[1], c[3]) end
+    eq(furthest <= 1436, true, "ends at " .. furthest)
+    -- The same view again: kept from its second frame (the first may be a moving view's),
+    -- then drawn from what was kept.
+    map, calls = panel(1700, 400)
+    MapLayer.drawRoute(map, to, 1, false, "view")
+    local first = #calls
+    eq(map.kaRouteKey, nil, "not kept on the first frame of a view")
+    MapLayer.drawRoute(map, to, 1, false, "view")
+    eq(map.kaRouteKey ~= nil, true, "kept on the second")
+    MapLayer.drawRoute(map, to, 1, false, "view")
+    eq(#calls, first * 3, "and replayed on the third: the same calls")
+    Game.position, Route.legs, getTimestampMs = savedPos, savedLegs, savedClock
+end)
+
+test("noticed, fourth review: undo gives back the list of recent plans exactly; a refused change keeps redo", function()
+    town2() px, py = 0, 100
+    local function names()
+        local out = {}
+        for i, d in ipairs(Route.drafts) do out[i] = d.stops[1].name end
+        return table.concat(out, ",")
+    end
+    local function restore(name) for i, d in ipairs(Route.drafts) do if d.stops[1].name == name then return Route.restoreDraft(i) end end end
+    Route.clear() Route.drafts = {} Route.resetUndo()
+    for k = 1, 6 do Route.goTo({ name = "P" .. k, x = k * 10, y = 100 }) end
+    restore("P3") Route.clear()
+    Route.undoLast() Route.undoLast()
+    eq(Route.plan.stops[1].name, "P6") eq(names(), "P5,P4,P3,P2,P1", "P1, pushed out by the clear, is back")
+    -- No plan on show and a full list.
+    Route.clear() Route.drafts = {} Route.resetUndo()
+    for k = 2, 6 do Route.goTo({ name = "P" .. k, x = k * 10, y = 100 }) end
+    Route.clear()
+    eq(Route.plan, nil) eq(names(), "P6,P5,P4,P3,P2")
+    restore("P4") Route.goTo({ name = "X", x = 5, y = 100 })
+    Route.undoLast() Route.undoLast()
+    eq(Route.plan, nil) eq(names(), "P6,P5,P4,P3,P2", "as before, none twice, none pushed out")
+    -- A change refused after all leaves redo as it was.
+    Route.clear() Route.drafts = {} Route.resetUndo()
+    Route.goTo({ name = "A", x = 10, y = 100 }) Route.addStop({ name = "B", x = 20, y = 100 }, "last")
+    Route.undoLast()
+    eq(#Route.redo, 1)
+    eq(Route.setRule(Route.plan.stops[1], "nonsense", true), false)
+    eq(#Route.redo, 1, "still there") eq(Route.redoLast(), true) eq(#Route.plan.stops, 2)
+    Route.clear() Route.drafts = {} Route.resetUndo()
+end)
+
+test("noticed, final review: a preview's origin goes in with its legs; a leg off the panel costs no drawing; a change in what is known of a leg is never replayed over", function()
+    town2() px, py = 100, 10
+    Route.clear() Route.resetUndo()
+    Route.goTo({ name = "Goal", x = 300, y = 10 }) Route.addStop({ name = "Two", x = 300, y = 60 }, "last")
+    Route.calculate("test")
+    px, py = 120, 10
+    local got
+    Route.preview(Route.reverse, function(p) got = p end)
+    eq(Route.apply(got), true)
+    eq(Route.originX, 120, "the connector starts where the preview measured it from") eq(Route.originY, 10)
+    Route.clear() Route.resetUndo()
+    local MapLayer = require "KnoxAtlas/ui/MapLayer"
+    local Game = require "KnoxAtlas/Game"
+    local savedPos, savedLegs, savedClock, savedKnown = Game.position, Route.legs, getTimestampMs, Game.known
+    local savedAll = Options.get("unexplored")
+    Game.position = function() return 0, 0, 0 end
+    getTimestampMs = function() return 5000 end
+    local calls = {}
+    local map = { width = 400, height = 400, javaObject = { DrawLine = function(_, _, x1, y1, x2, y2) calls[#calls + 1] = { x1, y1 } end, DrawTextureScaledColor = function() end } }
+    local function to(x, y) return x, y end
+    -- A road leg wholly to the left of the panel: nothing drawn, and its stretches are
+    -- not worked out while it is out of sight.
+    Game.known = function() return true end
+    local road = { pts = { -900, 50, -700, 50, -500, 80 }, stop = { x = -500, y = 80 }, startGap = 0, endGap = 0 }
+    Route.legs = { road }
+    MapLayer.drawRoute(map, to, 1, false, nil)
+    eq(#calls, 0)
+    -- A leg partly undiscovered, kept and replayed; once its refresh is due and the rest
+    -- has been found, the next frames draw it as road rather than replaying the dashes.
+    local widths = {}
+    map.javaObject.DrawLine = function(_, _, x1, y1, x2, y2, width) widths[#widths + 1] = width end
+    Game.known = function(x) return x < 150 end
+    local visible = { pts = { 50, 50, 200, 50, 350, 80 }, stop = { x = 350, y = 80 }, startGap = 0, endGap = 0 }
+    Route.legs = { visible }
+    for _ = 1, 3 do MapLayer.drawRoute(map, to, 1, false, "view") end
+    eq(map.kaRouteKey ~= nil, true, "kept") eq(visible.runsDone, false)
+    local function dashes() local n = 0 for _, wd in ipairs(widths) do if wd == 3 then n = n + 1 end end return n end
+    eq(dashes() > 0, true, "the undiscovered part is dashed")
+    local rev = MapLayer.runsRev
+    Game.known = function() return true end
+    getTimestampMs = function() return 5000 + 4000 + 350 + 1 end
+    MapLayer.drawRoute(map, to, 1, false, "view")
+    eq(MapLayer.runsRev > rev, true, "what is known of it changed")
+    widths = {}
+    MapLayer.drawRoute(map, to, 1, false, "view")
+    eq(dashes(), 0, "drawn as road now, not replayed as before")
+    Game.position, Route.legs, getTimestampMs, Game.known = savedPos, savedLegs, savedClock, savedKnown
+end)
+
+test("noticed, last review: widening honours every condition on the field; a refused road choice changes nothing; two maps never replay a leg the other has learned more of", function()
+    eq(Query.print(Query.toggle(Query.parse("kind:item (kind:item axe)"), "kind", "building")), "kind:item,building (kind:item,building axe)")
+    -- "Use this road" on a route with no leg to give it to: refused, and the road's other
+    -- choice stays as it was.
+    town2() px, py = 100, 10
+    Route.clear() Route.resetUndo()
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "avoid")
+    eq(#Route.plan.avoid, 1)
+    local savedLegs, savedNext = Route.legs, Route.nextStop
+    Route.legs, Route.nextStop = {}, function() return nil end
+    local undos = #Route.undo
+    eq(Route.chooseRoad(Roads.at(200, 100, 10), "use"), false)
+    Route.legs, Route.nextStop = savedLegs, savedNext
+    eq(#Route.plan.avoid, 1, "still avoided") eq(#Route.undo, undos, "and no undo step")
+    Route.clear() Route.resetUndo()
+    -- Two maps drawing the same legs: what one learns of a leg makes the other draw afresh.
+    local MapLayer = require "KnoxAtlas/ui/MapLayer"
+    local Game = require "KnoxAtlas/Game"
+    local sp, sl, sc, sk = Game.position, Route.legs, getTimestampMs, Game.known
+    Game.position = function() return 0, 0, 0 end
+    getTimestampMs = function() return 5000 end
+    Game.known = function(x) return x < 150 end
+    local function panel() return { width = 400, height = 400, javaObject = { DrawLine = function() end, DrawTextureScaledColor = function() end } } end
+    local leg = { pts = { 50, 50, 200, 50, 350, 80 }, stop = { x = 350, y = 80 }, startGap = 0, endGap = 0 }
+    Route.legs = { leg }
+    local big, mini = panel(), panel()
+    local function to(x, y) return x, y end
+    for _ = 1, 3 do MapLayer.drawRoute(big, to, 1, false, "big") end
+    local keyBefore = big.kaRouteKey
+    eq(keyBefore ~= nil, true)
+    -- Within the same second: the leg is due, the rest of it has been found, and the
+    -- minimap is the one that works it out.
+    Game.known = function() return true end
+    leg.runsAt = 5000 - 4000 - 350 - 1
+    MapLayer.drawRoute(mini, to, 1, true, "mini")
+    MapLayer.drawRoute(big, to, 1, false, "big")
+    eq(big.kaRouteKey == keyBefore, false, "the big map did not replay its old drawing")
+    Game.position, Route.legs, getTimestampMs, Game.known = sp, sl, sc, sk
+end)
+
+test("noticed, last delta: legs off the panel are not even looked at; an either whose every branch asks for a kind is widened in each branch", function()
+    local q = Query.toggle(Query.parse("(kind:item axe) | (kind:item hammer)"), "kind", "building")
+    eq(Query.print(q), "kind:item,building axe | kind:item,building hammer", "each branch widened, nothing added beside")
+    eq(Query.hasFilter(q, "kind", "building"), true, "and shown ticked")
+    eq(Query.print(Query.toggle(q, "kind", "building")), "kind:item axe | kind:item hammer", "clicked again: back")
+    eq(Query.hasFilter(Query.parse("kind:item axe | hammer"), "kind", "item"), false, "a branch without it: not asked for")
+    local MapLayer = require "KnoxAtlas/ui/MapLayer"
+    local Game = require "KnoxAtlas/Game"
+    local sp, sl, sc, sk = Game.position, Route.legs, getTimestampMs, Game.known
+    Game.position = function() return 0, 0, 0 end
+    getTimestampMs = function() return 5000 end
+    local asked = 0
+    Game.known = function() asked = asked + 1 return true end
+    local map = { width = 400, height = 400, javaObject = { DrawLine = function() end, DrawTextureScaledColor = function() end } }
+    Route.legs = { { pts = { -900, 50, -700, 50, -500, 80 }, stop = { x = -500, y = 80 }, startGap = 0, endGap = 0 } }
+    for _ = 1, 3 do MapLayer.drawRoute(map, function(x, y) return x, y end, 1, false, "v") end
+    eq(asked, 0, "nothing worked out for a leg out of sight")
+    Game.position, Route.legs, getTimestampMs, Game.known = sp, sl, sc, sk
+end)
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

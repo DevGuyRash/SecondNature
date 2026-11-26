@@ -412,33 +412,91 @@ local function wrap(list)
     return { op = "and", list = list }
 end
 
--- Is field:value one of the top conditions?
-function Query.hasFilter(tree, field, value)
-    for _, node in ipairs(top(tree)) do
-        if node.op == "has" and node.field == field then
-            for _, v in ipairs(node.values) do if v == value then return true end end
-        end
+-- The `has` conditions on a field that must all hold: at the top, or inside a group kept
+-- together in brackets (all of a group must hold too); not inside an OR or a NOT.
+local function mustHave(tree, field, out)
+    out = out or {}
+    for _, node in ipairs(tree.op == "and" and tree.list or { tree }) do
+        if node.op == "has" and node.field == field then out[#out + 1] = node
+        elseif node.op == "and" then mustHave(node, field, out) end
+    end
+    return out
+end
+
+-- Whether every result must meet a condition on the field: one at the top or in a group,
+-- or in every branch of an either.
+local function required(node, field)
+    if node.op == "has" then return node.field == field end
+    if node.op == "and" then
+        for _, child in ipairs(node.list) do if required(child, field) then return true end end
+        return false
+    end
+    if node.op == "or" then
+        for _, child in ipairs(node.list) do if not required(child, field) then return false end end
+        return #node.list > 0
     end
     return false
 end
 
--- Adds field:value, or takes it away if it is there.
+-- Is field:value asked for by the conditions on the field that must hold (in an either,
+-- by every branch)?
+local function asks(node, field, value)
+    if node.op == "has" and node.field == field then
+        for _, v in ipairs(node.values) do if v == value then return true end end
+        return false
+    end
+    if node.op == "and" then
+        for _, child in ipairs(node.list) do if asks(child, field, value) then return true end end
+        return false
+    end
+    if node.op == "or" and required(node, field) then
+        for _, child in ipairs(node.list) do if not asks(child, field, value) then return false end end
+        return true
+    end
+    return false
+end
+function Query.hasFilter(tree, field, value) return asks(tree, field, value) end
+
+-- Adds field:value, or takes it away where it is asked for (at the top or in a group).
+-- Another value for a field already filtered on widens that filter: cat:tool,weapon.
 function Query.toggle(tree, field, value)
-    local list, out, found, into = top(tree), {}, false, nil
-    for _, node in ipairs(list) do
+    local found, into = false, {}
+    local function walk(node)
         if node.op == "has" and node.field == field then
             local values = {}
             for _, v in ipairs(node.values) do if v == value then found = true else values[#values + 1] = v end end
-            if #values > 0 then
-                local kept = { op = "has", field = field, values = values }
-                out[#out + 1] = kept
-                into = into or kept
+            if #values == 0 then return nil end
+            local kept = { op = "has", field = field, values = values }
+            into[#into + 1] = kept
+            return kept
+        end
+        -- Into groups, and into an either whose every branch asks for the field (so a
+        -- value added there is added to each branch, not as a condition beside it).
+        if node.op == "and" or (node.op == "or" and required(node, field)) then
+            local list = {}
+            for _, child in ipairs(node.list) do
+                local n = walk(child)
+                if n then list[#list + 1] = n end
             end
-        else out[#out + 1] = node end
+            -- A group left with nothing in it is gone.
+            if #list == 0 then return nil end
+            local copy = {}
+            for k, v in pairs(node) do copy[k] = v end
+            copy.list = list
+            return copy
+        end
+        return node
+    end
+    local out = {}
+    for _, node in ipairs(top(tree)) do
+        local n = walk(node)
+        if n then out[#out + 1] = n end
     end
     if not found then
-        -- Another value for a field already filtered on widens it: cat:tool,weapon.
-        if into then into.values[#into.values + 1] = value
+        -- Every condition on the field that must hold is widened, or one still rules the
+        -- new value out: kind:item (kind:item axe) plus buildings widens both.
+        if #into > 0 then
+            for _, node in ipairs(into) do node.values[#node.values + 1] = value end
         else out[#out + 1] = { op = "has", field = field, values = { value } } end
     end
     return wrap(out)
@@ -679,15 +737,18 @@ Query.NA = NA
 
 -- The kinds a tree can match at all, when it says so at its top (kind:item hammer); nil
 -- when anything might.
+-- The kind conditions that must hold (at the top or in a group), each as its list of
+-- values: a kind can be found only if every list has a value it contains (values match
+-- as parts of the name, as Query.eval does: kind:it is items). nil: any kind.
 function Query.kinds(tree)
-    for _, node in ipairs(tree.op == "and" and tree.list or { tree }) do
-        if node.op == "has" and node.field == "kind" then
-            local out = {}
-            for _, v in ipairs(node.values) do out[#out + 1] = v end
-            return out
-        end
+    local out = nil
+    for _, node in ipairs(mustHave(tree, "kind")) do
+        out = out or {}
+        local values = {}
+        for _, v in ipairs(node.values) do values[#values + 1] = v end
+        out[#out + 1] = values
     end
-    return nil
+    return out
 end
 
 -- A record offers record.text (lower case name), record.ids (other lower case names it

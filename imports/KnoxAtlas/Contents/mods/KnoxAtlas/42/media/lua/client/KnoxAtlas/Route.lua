@@ -90,18 +90,27 @@ local function inputs(x, y, stop, opts)
             end
         end
     end
-    local sig = table.concat({ tostring(x), tostring(y), tostring(stop.x), tostring(stop.y), opts.key, table.concat(ids, ","), tostring(Roads.ready) }, "|")
-    return { x = x, y = y, stop = stop, vias = vias, choices = choices, missing = missing, sig = sig }
+    -- A vehicle goes to where it can be left for this stop, when one was given; the rest
+    -- is on foot. A stop indoors or upstairs never gets a road of its own.
+    local tx, ty = Route.target(stop)
+    local sig = table.concat({ tostring(x), tostring(y), tostring(tx), tostring(ty), opts.key, table.concat(ids, ","), tostring(Roads.ready) }, "|")
+    return { x = x, y = y, tx = tx, ty = ty, stop = stop, vias = vias, choices = choices, missing = missing, sig = sig }
+end
+
+-- Where a leg to a stop ends: its approach when driving, else the stop.
+function Route.target(stop)
+    if stop.approach and Route.env.driving() then return stop.approach.x, stop.approach.y end
+    return stop.x, stop.y
 end
 
 local function direct(input, why)
-    return { pts = { input.x, input.y, input.stop.x, input.stop.y }, roads = {}, edges = {}, length = Util.dist(input.x, input.y, input.stop.x, input.stop.y),
+    return { pts = { input.x, input.y, input.tx, input.ty }, roads = {}, edges = {}, length = Util.dist(input.x, input.y, input.tx, input.ty),
         startGap = 0, endGap = 0, direct = true, why = why, stop = input.stop, sig = input.sig }
 end
 
 local function legJob(input, opts)
     local out = {}
-    local straight = Util.dist(input.x, input.y, input.stop.x, input.stop.y)
+    local straight = Util.dist(input.x, input.y, input.tx, input.ty)
     local onFoot = not Route.env.driving() and #input.vias == 0
     local function only(why)
         out.leg = direct(input, why)
@@ -109,7 +118,7 @@ local function legJob(input, opts)
     end
     if onFoot and straight < Route.DIRECT then return only("close") end
     if not Roads.ready then return only("roads not ready") end
-    local step, result = Roads.routeJob(input.x, input.y, input.stop.x, input.stop.y, opts, input.vias)
+    local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, opts, input.vias)
     return function()
         if not step() then return false end
         local found = result.route
@@ -170,7 +179,7 @@ function Route.calculate(reason)
             end
             l.missing = input.missing
             Route.legs[n] = l
-            x, y = stop.x, stop.y
+            x, y = input.tx, input.ty
         end
     end
     measure()
@@ -213,6 +222,20 @@ function Route.calculate(reason)
         while not advance() do end
         finished()
     end
+end
+
+-- What keeps an order from being right: a stop before one it has to come after.
+-- nil when the order is fine, else the stop and the one it needs first.
+function Route.orderProblem(stops)
+    local at = {}
+    for i, s in ipairs(stops) do at[s.id] = i end
+    for i, s in ipairs(stops) do
+        if s.after and not s.done then
+            local j = at[s.after]
+            if j and j > i and not stops[j].done then return s, stops[j] end
+        end
+    end
+    return nil
 end
 
 local function remember()
@@ -285,10 +308,13 @@ function Route.addStop(target, where)
     local first = #stops + 1
     for i = #stops, 1, -1 do if not stops[i].done then first = i end end
     local at = #stops + 1
-    if where == "next" then at = first
+    -- The way back stays last.
+    if stops[#stops] and stops[#stops].back then at = #stops end
+    local last = at
+    if where == "next" then at = math.min(first, last)
     elseif where == "best" then
         local bestCost, px, py = nil, Route.env.position()
-        for i = first, #stops + 1 do
+        for i = math.min(first, last), last do
             local a, b = stops[i - 1], stops[i]
             local ax, ay = px, py
             if a and not a.done then ax, ay = a.x, a.y end
@@ -312,12 +338,83 @@ function Route.removeStop(stop)
     return true
 end
 
+-- A move that would put a stop before one it has to come after, or move a stop that is
+-- locked, is refused and the reason given.
 function Route.moveStop(stop, to)
     local i = Route.indexOf(stop)
     if not i or i == to then return false end
+    if stop.locked then return false, "locked" end
+    local stops = Route.plan.stops
+    local trial = {}
+    for k, s in ipairs(stops) do trial[k] = s end
+    if not Util.move(trial, i, to) then return false end
+    for k, s in ipairs(trial) do if s.locked and stops[k] ~= s then return false, "locked" end end
+    if Route.orderProblem(trial) then return false, "after" end
     remember()
-    if not Util.move(Route.plan.stops, i, to) then table.remove(Route.undo) return false end
+    Route.plan.stops = trial
     changed("move stop")
+    return true
+end
+
+-- Rules for one stop: locked = keeps its place when the order is changed for it,
+-- optional = may be skipped, after = the id of a stop it has to come after.
+function Route.setRule(stop, rule, value)
+    local i = Route.indexOf(stop)
+    if not i then return false end
+    if rule == "after" and value ~= nil then
+        local other = nil
+        for _, s in ipairs(Route.plan.stops) do if s.id == value then other = s end end
+        if not other or other.id == stop.id then return false, "no such stop" end
+        -- A rule the order already breaks is not taken; the player moves one first.
+        local trial = {}
+        for k, s in ipairs(Route.plan.stops) do trial[k] = s end
+        local was = stop.after
+        stop.after = value
+        local bad = Route.orderProblem(trial)
+        stop.after = was
+        if bad then return false, "after" end
+    end
+    remember()
+    local s = Route.plan.stops[i]
+    if rule == "locked" then s.locked = value and true or nil
+    elseif rule == "optional" then s.optional = value and true or nil
+    elseif rule == "after" then s.after = value
+    elseif rule == "z" then s.z = value
+    elseif rule == "approach" then s.approach = value
+    else table.remove(Route.undo) return false end
+    changed("stop " .. rule)
+    return true
+end
+
+-- Optional stops not yet reached, passed over at once.
+function Route.skipOptional()
+    local n = 0
+    for _, s in ipairs(Route.plan and Route.plan.stops or {}) do if s.optional and not s.done then n = n + 1 end end
+    if n == 0 then return 0 end
+    remember()
+    for _, s in ipairs(Route.plan.stops) do if s.optional and not s.done then s.done, s.skipped = true, true end end
+    changed("optional skipped")
+    return n
+end
+
+-- A last stop back where the trip is planned from, kept last.
+function Route.setReturn(on)
+    local plan = Route.plan
+    if not plan then return false end
+    local at = nil
+    for i, s in ipairs(plan.stops) do if s.back then at = i end end
+    if on and at then return false end
+    if not on and not at then return false end
+    remember()
+    if on then
+        local x, y = Route.env.position()
+        local stop = newStop({ name = Route.backName or "Back", x = x, y = y })
+        stop.back, stop.locked = true, true
+        plan.stops[#plan.stops + 1] = stop
+    else
+        table.remove(plan.stops, at)
+    end
+    changed(on and "return on" or "return off")
     return true
 end
 
@@ -333,13 +430,19 @@ function Route.setDone(stop, done, skipped)
     return true
 end
 
+-- The stops not yet reached in the other order; locked ones stay where they are.
 function Route.reverse()
+    local stops = Route.plan.stops
+    local slots, free = {}, {}
+    for i, s in ipairs(stops) do if not s.done and not s.locked then slots[#slots + 1] = i free[#free + 1] = s end end
+    local out = {}
+    for i, s in ipairs(stops) do out[i] = s end
+    for k, i in ipairs(slots) do out[i] = free[#free + 1 - k] end
+    if Route.orderProblem(out) then return false, "after" end
     remember()
-    local out, pending = {}, {}
-    for _, s in ipairs(Route.plan.stops) do if s.done then out[#out + 1] = s else table.insert(pending, 1, s) end end
-    for _, s in ipairs(pending) do out[#out + 1] = s end
     Route.plan.stops = out
     changed("reverse")
+    return true
 end
 
 -- Nearest-neighbour order improved by 2-opt, on straight-line distances. Good
@@ -361,16 +464,31 @@ function Route.optimise()
         return sum
     end
     local before = total(rest)
+    -- Locked stops keep their places; the others are put in the slots between them.
+    local fixed, free = {}, {}
+    for i, s in ipairs(rest) do if s.locked then fixed[i] = s else free[#free + 1] = s end end
+    if #free < 2 then return false end
+    local function valid(list) return Route.orderProblem(list) == nil end
     local order, at, pool = {}, here, {}
-    for i, s in ipairs(rest) do pool[i] = s end
-    while #pool > 0 do
-        local best, bestD = 1, nil
-        for i, s in ipairs(pool) do
-            local d = between(at, s)
-            if not bestD or d < bestD then best, bestD = i, d end
+    for i, s in ipairs(free) do pool[i] = s end
+    local placed = {}
+    for _, s in ipairs(done) do placed[s.id] = true end
+    for slot = 1, #rest do
+        if fixed[slot] then
+            order[slot] = fixed[slot]
+        else
+            -- The nearest stop whose stop to come after is already in the order.
+            local best, bestD = nil, nil
+            for i, s in ipairs(pool) do
+                local ready = not s.after or placed[s.after] or not Route.indexOf({ id = s.after })
+                local d = between(at, s)
+                if ready and (not bestD or d < bestD) then best, bestD = i, d end
+            end
+            if not best then return false end
+            order[slot] = table.remove(pool, best)
         end
-        at = table.remove(pool, best)
-        order[#order + 1] = at
+        at = order[slot]
+        placed[at.id] = true
     end
     -- Turning a stretch round only changes the two joins at its ends.
     local improved, passes, n = true, 0, #order
@@ -381,13 +499,26 @@ function Route.optimise()
                 local a, b, c, d = order[i - 1] or here, order[i], order[j], order[j + 1]
                 local gain = between(a, b) - between(a, c)
                 if d then gain = gain + between(c, d) - between(b, d) end
-                if gain > 0.5 then
+                local spansLock = false
+                for k = i, j do if order[k].locked then spansLock = true end end
+                if gain > 0.5 and not spansLock then
                     local lo, hi = i, j
                     while lo < hi do
                         order[lo], order[hi] = order[hi], order[lo]
                         lo, hi = lo + 1, hi - 1
                     end
-                    improved = true
+                    -- A turn that breaks an order the player set is turned back.
+                    local whole = {}
+                    for _, s in ipairs(done) do whole[#whole + 1] = s end
+                    for _, s in ipairs(order) do whole[#whole + 1] = s end
+                    if valid(whole) then improved = true
+                    else
+                        lo, hi = i, j
+                        while lo < hi do
+                            order[lo], order[hi] = order[hi], order[lo]
+                            lo, hi = lo + 1, hi - 1
+                        end
+                    end
                 end
             end
         end

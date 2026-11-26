@@ -453,6 +453,61 @@ test("reached stops keep their place when the rest is reversed", function()
     Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 200, y = 100 }, "last") Route.addStop({ name = "C", x = 300, y = 100 }, "last")
     Route.setDone(Route.plan.stops[1], true) Route.reverse() eq(names(), "A,C,B")
 end)
+local function stopNamed(name) for _, s in ipairs(Route.plan.stops) do if s.name == name then return s end end end
+test("a locked stop keeps its place through best order, reverse and moves", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "D", x = 400, y = 100 })
+    for _, s in ipairs({ { "B", 200 }, { "C", 300 }, { "A", 100 } }) do Route.addStop({ name = s[1], x = s[2], y = 100 }, "last") end
+    eq(Route.setRule(stopNamed("C"), "locked", true), true)
+    -- C stays third; the rest are ordered around it: A, B before it, D after.
+    eq(Route.optimise(), true) eq(names(), "A,B,C,D")
+    Route.reverse() eq(names(), "D,B,C,A", "reverse turns the others round C")
+    local ok, why = Route.moveStop(stopNamed("C"), 1) eq(ok, false) eq(why, "locked")
+    ok, why = Route.moveStop(stopNamed("D"), 3) eq(ok, false, "nor can another take its place") eq(why, "locked")
+end)
+test("a stop that has to come after another is never put before it", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "Far", x = 400, y = 100 }) Route.addStop({ name = "Near", x = 100, y = 100 }, "last")
+    Route.addStop({ name = "Mid", x = 200, y = 100 }, "last")
+    eq(Route.setRule(stopNamed("Near"), "after", stopNamed("Far").id), true)
+    -- Nearest first would be Near, Mid, Far; Near must wait for Far.
+    Route.optimise()
+    local at = {}
+    for i, st in ipairs(Route.plan.stops) do at[st.name] = i end
+    eq(at.Near > at.Far, true, "Near comes after Far")
+    local ok, why = Route.moveStop(stopNamed("Near"), 1) eq(ok, false) eq(why, "after")
+    ok, why = Route.setRule(stopNamed("Far"), "after", stopNamed("Near").id) eq(ok, false, "a rule the order breaks is refused") eq(why, "after")
+end)
+test("optional stops are skipped together; the way back stays last", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 200, y = 100 }, "last")
+    Route.setRule(stopNamed("B"), "optional", true)
+    eq(Route.setReturn(true), true) eq(names(), "A,B,Back")
+    Route.addStop({ name = "C", x = 300, y = 100 }, "last") eq(names(), "A,B,C,Back", "a stop added last goes before the way back")
+    eq(Route.plan.stops[4].x, 0, "back where the trip was planned from")
+    eq(Route.skipOptional(), 1) eq(stopNamed("B").skipped, true) eq(stopNamed("A").done, nil)
+    eq(Route.setReturn(false), true) eq(names(), "A,B,C")
+end)
+test("a vehicle goes to where it is left for a stop; on foot the leg goes to the stop", function()
+    town2() px, py = 100, 10
+    driving = true
+    local stop = Route.goTo({ name = "Goal", x = 300, y = 40 })
+    Route.setRule(stop, "approach", { x = 300, y = 10 })
+    local leg = Route.legs[1]
+    eq(leg.pts[#leg.pts - 1], 300) eq(leg.pts[#leg.pts], 10, "the drive ends at the approach")
+    driving = false
+    Route.calculate("on foot")
+    leg = Route.legs[1]
+    eq(leg.pts[#leg.pts], 40, "walking goes to the stop")
+    driving = true
+end)
+test("saved routes keep the stop rules, and refuse ones that make no sense", function()
+    local row = { stops = { { id = 1, name = "A", x = 1, y = 2, locked = true, optional = true, after = 2, z = 2, approach = { x = 3, y = 4 } }, { id = 2, name = "B", x = 5, y = 6, back = true } } }
+    local ok = Places.aRoute(row) eq(ok ~= nil, true) eq(ok.stops[1].approach.x, 3)
+    eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, locked = "yes" } } }), nil)
+    eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, z = 1.5 } } }), nil)
+    eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2, approach = { x = -1, y = 2 } } } }), nil)
+end)
 test("a road choice changes the route, belongs to its stop and goes with it", function()
     town2() px, py = 100, 10
     local stop = Route.goTo({ name = "Goal", x = 300, y = 10 })

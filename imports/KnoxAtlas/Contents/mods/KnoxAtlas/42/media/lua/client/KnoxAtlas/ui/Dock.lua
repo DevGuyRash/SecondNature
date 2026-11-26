@@ -68,7 +68,7 @@ function Dock:createChildren()
         local trace = Log.begin("stop.drag", { stop = row.stop.name, to = to })
         local target = self.list.rows[to]
         local at = target and target.stop and Route.indexOf(target.stop) or #Route.plan.stops
-        local ok = Route.moveStop(row.stop, at)
+        local ok = Actions.moveStop(row.stop, at)
         trace:finish(ok, ok and "moved" or "unchanged", { route = Route.summary() })
     end
     self:addChild(self.list)
@@ -417,6 +417,16 @@ local function tripView()
             elseif #via > 0 then sub = sub .. "  -  " .. t("viaRoads", table.concat(via, ", ")) end
             if leg.missing then sub = t("withoutChosen") .. "  -  " .. sub end
         end
+        -- The rules the player set for it, before what is worked out.
+        local rules = {}
+        if stop.locked and not stop.back then rules[#rules + 1] = t("ruleLocked") end
+        if stop.optional then rules[#rules + 1] = t("ruleOptional") end
+        if stop.after then
+            for _, other in ipairs(Route.plan.stops) do if other.id == stop.after then rules[#rules + 1] = t("ruleAfter", other.name) end end
+        end
+        if (stop.z or 0) ~= 0 then rules[#rules + 1] = stop.z < 0 and t("floorBelowN", tostring(-stop.z)) or t("floorUp", tostring(stop.z)) end
+        if stop.approach then rules[#rules + 1] = t("ruleApproach", Game.distance(Util.dist(stop.x, stop.y, stop.approach.x, stop.approach.y))) end
+        if #rules > 0 then sub = table.concat(rules, ", ") .. ((sub and sub ~= "") and ("  -  " .. sub) or "") end
         rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
             menu = placeMenu(target), run = function() Actions.centerOn(stop.x, stop.y) end }
     end

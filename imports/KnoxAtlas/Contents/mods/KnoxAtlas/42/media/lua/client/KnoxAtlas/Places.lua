@@ -78,6 +78,11 @@ function Places.aRoute(row)
     if (row.vias ~= nil and type(row.vias) ~= "table") or (row.avoid ~= nil and type(row.avoid) ~= "table") then return nil end
     for _, stop in ipairs(row.stops) do
         if type(stop) ~= "table" or not coordinate(stop.x) or not coordinate(stop.y) or type(stop.name) ~= "string" or type(stop.id) ~= "number" then return nil end
+        -- The rules a stop can carry (Route.setRule), each what it says or absent.
+        for _, flag in ipairs({ "locked", "optional", "back", "done", "skipped" }) do if stop[flag] ~= nil and type(stop[flag]) ~= "boolean" then return nil end end
+        if stop.after ~= nil and type(stop.after) ~= "number" then return nil end
+        if stop.z ~= nil and (type(stop.z) ~= "number" or stop.z ~= math.floor(stop.z) or stop.z < -32 or stop.z > 31) then return nil end
+        if stop.approach ~= nil and (type(stop.approach) ~= "table" or not coordinate(stop.approach.x) or not coordinate(stop.approach.y)) then return nil end
     end
     for _, v in ipairs(row.vias or {}) do if type(v) ~= "table" or type(v.key) ~= "table" or not coordinate(v.key.x) or not coordinate(v.key.y) then return nil end end
     for _, k in ipairs(row.avoid or {}) do if type(k) ~= "table" or not coordinate(k.x) or not coordinate(k.y) then return nil end end

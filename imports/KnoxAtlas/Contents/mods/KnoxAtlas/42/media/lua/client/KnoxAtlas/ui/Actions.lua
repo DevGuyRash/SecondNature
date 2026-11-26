@@ -210,14 +210,66 @@ local function stopChildren(ctx)
     local first = Route.nextStop()
     return {
         { id = "first", label = t("stopFirst"), when = function() return not stop.done and first ~= nil and first.id ~= stop.id, "already next" end,
-            run = function() return Route.moveStop(stop, Route.indexOf(first)) end },
-        { id = "up", label = t("stopUp"), when = function() return i ~= nil and i > 1, "first" end, run = function() return Route.moveStop(stop, Route.indexOf(stop) - 1) end },
-        { id = "down", label = t("stopDown"), when = function() return i ~= nil and i < n, "last" end, run = function() return Route.moveStop(stop, Route.indexOf(stop) + 1) end },
+            run = function() return Actions.moveStop(stop, Route.indexOf(first)) end },
+        { id = "up", label = t("stopUp"), when = function() return i ~= nil and i > 1, "first" end, run = function() return Actions.moveStop(stop, Route.indexOf(stop) - 1) end },
+        { id = "down", label = t("stopDown"), when = function() return i ~= nil and i < n, "last" end, run = function() return Actions.moveStop(stop, Route.indexOf(stop) + 1) end },
         { id = "done", label = t("stopDone"), when = function() return not stop.done, "already reached" end, run = function() return Route.setDone(stop, true) end },
         { id = "reopen", label = t("stopReopen"), when = function() return stop.done == true, "not reached" end, run = function() return Route.setDone(stop, false) end },
+        { id = "lock", label = t("stopLock"), checked = function() return stop.locked == true end, when = function() return not stop.back, "the way back is always last" end,
+            run = function() return Route.setRule(stop, "locked", not stop.locked) end },
+        { id = "optional", label = t("stopOptional"), checked = function() return stop.optional == true end,
+            run = function() return Route.setRule(stop, "optional", not stop.optional) end },
+        { id = "after", label = t("stopAfter"), when = function() return n > 1 and not stop.done, "nothing to come after" end, children = function()
+            local rows = { { id = "any", label = t("stopAfterAny"), checked = function() return stop.after == nil end, run = function() return Route.setRule(stop, "after", nil) end } }
+            for _, other in ipairs(Route.plan.stops) do
+                if other.id ~= stop.id and not other.back then
+                    rows[#rows + 1] = { id = "after" .. other.id, label = other.name, checked = function() return stop.after == other.id end,
+                        run = function()
+                            local ok, why = Route.setRule(stop, "after", other.id)
+                            if not ok and why == "after" then Game.tell("stopOrderRule") end
+                            return ok, why
+                        end }
+                end
+            end
+            return rows
+        end },
+        { id = "floor", label = t("stopFloor"), children = function()
+            local rows = {}
+            for z = -2, 6 do
+                local label = z < 0 and t("floorBelowN", tostring(-z)) or (z == 0 and t("floor0") or t("floorUp", tostring(z)))
+                rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return (stop.z or 0) == z end, run = function() return Route.setRule(stop, "z", z) end }
+            end
+            return rows
+        end },
+        { id = "approachClear", label = t("stopApproachClear"), when = function() return stop.approach ~= nil, "no other place set" end,
+            run = function() return Route.setRule(stop, "approach", nil) end },
         { id = "remove", label = t("stopRemove"), run = function() return Route.removeStop(stop) end },
     }
 end
+
+-- Moves a stop, saying why when the order rules refuse it.
+function Actions.moveStop(stop, to)
+    local ok, why = Route.moveStop(stop, to)
+    if not ok and why == "locked" then Game.tell("stopLocked") elseif not ok and why == "after" then Game.tell("stopOrderRule") end
+    return ok, why
+end
+
+-- On the map: where a vehicle should be left for one of the stops.
+local approach = { id = "approach", icon = "map_steeringwheel", label = function() return t("stopApproach") end,
+    when = function(ctx)
+        if not ctx.target or ctx.target.kind ~= "point" then return false, "not a point" end
+        if #Route.pending() == 0 then return false, "no stops" end
+        return true
+    end,
+    children = function(ctx)
+        local rows = {}
+        for _, stop in ipairs(Route.pending()) do
+            rows[#rows + 1] = { id = "for" .. stop.id, label = stop.name, run = function()
+                return Route.setRule(stop, "approach", { x = math.floor(ctx.target.x), y = math.floor(ctx.target.y) })
+            end }
+        end
+        return rows
+    end }
 local stopMenu = { id = "stopMenu", icon = "map_target", label = function(ctx) return ctx.target.name end,
     when = function(ctx) return ctx.target ~= nil and ctx.target.kind == "stop", "not a stop" end, children = stopChildren }
 
@@ -262,7 +314,22 @@ Actions.routeChildren = function()
                 { id = "highways", label = t("avoidHighways"), checked = function() return Route.plan and Route.plan.avoidHighways == true end, run = function() Route.setHighways(not (Route.plan and Route.plan.avoidHighways)) end } }
         end },
         { id = "order", label = t("routeOrder"), when = function() return pendingCount() >= 3, "fewer than three stops" end, run = function() return Route.optimise() and "improved" or false, "already the best order" end },
-        { id = "reverse", label = t("routeReverse"), when = function() return pendingCount() >= 2, "fewer than two stops" end, run = function() Route.reverse() end },
+        { id = "reverse", label = t("routeReverse"), when = function() return pendingCount() >= 2, "fewer than two stops" end, run = function()
+            local ok, why = Route.reverse()
+            if not ok and why == "after" then Game.tell("stopOrderRule") end
+            return ok, why
+        end },
+        { id = "back", label = t("routeBack"), checked = function() for _, s in ipairs(Route.plan and Route.plan.stops or {}) do if s.back then return true end end return false end,
+            when = function() return Route.exists(), "no route" end, run = function()
+                local on = true
+                for _, s in ipairs(Route.plan.stops) do if s.back then on = false end end
+                Route.backName = t("routeBackName")
+                return Route.setReturn(on)
+            end },
+        { id = "skipOptional", label = t("routeSkipOptional"), when = function()
+                for _, s in ipairs(Route.pending()) do if s.optional then return true end end
+                return false, "no optional stops"
+            end, run = function() return Route.skipOptional() > 0 end },
         { id = "lost", label = t("roadsLost", tostring(#Route.lostRoads())), when = function() return #Route.lostRoads() > 0, "every road choice matches" end, children = Actions.lostRoads },
         { id = "roads", label = t("roadsClear"), when = function() return Route.plan ~= nil and (#Route.plan.vias + #Route.plan.avoid) > 0, "no road choices" end, run = function() Route.clearRoads() end },
         { id = "undo", label = t("undo"), when = function() return #Route.undo > 0, "nothing to undo" end, run = function() return Route.undoLast() end },
@@ -378,7 +445,7 @@ function Actions.settingMenu(id)
     return rows
 end
 
-Actions.map = { pickedMenu, goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
+Actions.map = { pickedMenu, goHere, addStops, stopMenu, approach, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
     when = function(ctx)
         if not ctx.target then return false, "no target" end
         if not Game.loaded then return false, "still loading" end

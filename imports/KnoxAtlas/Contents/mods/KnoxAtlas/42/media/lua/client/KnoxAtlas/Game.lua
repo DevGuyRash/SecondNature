@@ -239,6 +239,8 @@ local function loader()
         if stage == 1 then
             Store.open(getGameTime():getWorldAgeHours())
             Options.loadWorld()
+            stage = 1.2
+        elseif stage == 1.2 then
             Game.checkManifest()
             stage = 1.5
         elseif stage == 1.5 then
@@ -463,7 +465,11 @@ function Game.checkManifest()
         Log.info("manifest", { what = "changed since last session", changed = changed, before = before, now = now })
         if before.game ~= now.game or before.mods ~= now.mods then Game.tell("indexChanged") end
     end
-    if not before or #changed > 0 then Store.save("manifest", { now }) end
+    -- Written in the background: a first write creates files, which takes a while.
+    if not before or #changed > 0 then
+        local step, out = Store.saveJob("manifest", { now })
+        Work.add("manifestSave", step, function() if not out.ok then Log.warn("manifest", { what = "not saved" }) end end)
+    end
     return changed
 end
 

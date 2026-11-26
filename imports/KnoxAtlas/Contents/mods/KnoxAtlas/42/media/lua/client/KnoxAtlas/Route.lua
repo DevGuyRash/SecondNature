@@ -241,6 +241,7 @@ function Route.calculate(reason, scope)
         if not step then step, out = legJob(item.input, opts) end
         if step() then
             Route.legs[item.n] = out.leg
+            Route.legSerial = (Route.legSerial or 0) + 1
             out.leg.missing = item.input.missing
             measure()
             i, step = i + 1, nil
@@ -372,20 +373,46 @@ function Route.preview(change, done)
     quiet = false
     if not ok then error(result, 0) end
     if not result then return false, why end
+    -- The route as it is, from the same position, for comparing: legs that match are
+    -- reused, the rest worked out with the copy's.
+    local base = {}
+    do
+        local bopts = options()
+        local x, y = Route.env.position()
+        for _, stop in ipairs(saved.stops) do
+            if not stop.done then
+                local input = inputs(x, y, stop, bopts)
+                base[#base + 1] = input
+                x, y = input.tx, input.ty
+            end
+        end
+    end
     local same = {}
     for _, l in ipairs(Route.legs) do if not l.pending and not l.waiting then same[l.sig] = l end end
     -- When legs were still being worked out, the length now is only rough.
     local unsure = Route.busy or false
     for _, l in ipairs(Route.legs) do if l.pending or l.waiting then unsure = true end end
-    -- Compared with what is left from where the player is now, as the copy is measured.
-    local before = Route.length or 0
-    if Route.remaining then
-        local left = Route.remaining()
-        if left then before = left end
-    end
-    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = before, unsure = unsure }
+    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = 0, unsure = unsure }
     local i, step, out = 1, nil, nil
+    local b, bstep, bout = 1, nil, nil
     local function advance()
+        -- First the route as it is, then the copy.
+        local binput = base[b]
+        if binput then
+            local reuse = same[binput.sig]
+            if reuse then
+                p.before = p.before + reuse.length + reuse.startGap + reuse.endGap
+                b = b + 1
+                return false
+            end
+            if not bstep then bstep, bout = legJob(binput, opts) end
+            if bstep() then
+                p.before = p.before + bout.leg.length + bout.leg.startGap + bout.leg.endGap
+                same[binput.sig] = bout.leg
+                b, bstep = b + 1, nil
+            end
+            return false
+        end
         local input = list[i]
         if not input then return true end
         local reuse = same[input.sig]
@@ -434,6 +461,7 @@ function Route.apply(p)
     Route.dirty = true
     Route.version = Route.version + 1
     Route.legs = p.legs
+    Route.legSerial = (Route.legSerial or 0) + 1
     for _, l in ipairs(Route.legs) do l.waiting, l.pending = nil, nil end
     Route.length = p.length
     Log.step("route preview applied", { length = Util.round(p.length), revision = Route.version })
@@ -963,6 +991,7 @@ function Route.load(plan, how)
     if Route.onLeave then Route.onLeave(Route.plan) end
     Route.plan = copy(plan)
     Route.plan.trip = Route.newTrip()
+    Route.plan.from = plan.rid
     Route.plan.vias, Route.plan.avoid, Route.plan.prefer = Route.plan.vias or {}, Route.plan.avoid or {}, Route.plan.prefer or {}
     Route.plan.objective = Route.plan.objective or Route.objective or "fast"
     Route.plan.nextId = Route.plan.nextId or (#Route.plan.stops + 1)
@@ -999,7 +1028,7 @@ function Route.export() return copy(Route.plan) end
 local corridor = { version = nil, pts = {} }
 local function corridorPts()
     -- Legs are replaced one by one while they are worked out: the length tells.
-    local stamp = tostring(Route.version) .. ":" .. tostring(Route.length) .. ":" .. #Route.legs
+    local stamp = tostring(Route.version) .. ":" .. tostring(Route.legSerial) .. ":" .. #Route.legs
     if corridor.version == stamp then return corridor.pts end
     local raw = {}
     for _, l in ipairs(Route.legs) do

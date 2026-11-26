@@ -61,6 +61,8 @@ function Game.timeLegs(player, now)
     if lastTick and not isGamePaused() then Game.activeMs = Game.activeMs + math.min(now - lastTick, 1000) end
     lastTick = now
     if legWatch and getGameSpeed() ~= 1 then legWatch.driven = false end
+    -- A leg partly walked is not a driving time: checked before any arrival is recorded.
+    if legWatch and not player:getVehicle() then legWatch.driven = false end
     local v = Trip.view
     -- A leg is the trip's and the stop's: another trip's stop with the same number is not it.
     local stopId = v and ((Route.plan and Route.plan.trip or "?") .. ":" .. v.stop.id) or nil
@@ -81,7 +83,7 @@ function Game.timeLegs(player, now)
         legWatch = { stop = stopId, start = Game.activeMs, expected = (Route.estimates(v.remaining, turns, nil)), driven = true }
     end
     -- A leg partly walked is not a driving time.
-    if legWatch and not player:getVehicle() then legWatch.driven = false end
+
 end
 
 function Game.driving()
@@ -261,6 +263,8 @@ local function loader()
             if type(prefs.plan) == "table" and Places.aRoute(prefs.plan) and #prefs.plan.stops > 0 then
                 Route.plan = prefs.plan
                 Route.plan.vias, Route.plan.avoid = Route.plan.vias or {}, Route.plan.avoid or {}
+                -- A plan saved before trips had marks gets one, so its progress and times hold.
+                Route.plan.trip = Route.plan.trip or Route.newTrip()
                 Log.info("route", { what = "restored", route = Route.summary() })
             end
             Log.info("loaded", { places = #Places.list, routes = #Places.routes, containers = Memory.total, buildings = Util.count(Memory.buildings), vehicles = Util.count(Memory.vehicles) })

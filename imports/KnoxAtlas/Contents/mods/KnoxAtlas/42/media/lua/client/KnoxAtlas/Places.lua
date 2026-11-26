@@ -415,10 +415,15 @@ local function template(plan)
 end
 Places.template = template
 
+-- Each saving of a route under a name is that route; one deleted and saved again under
+-- the same name is another (`rid`), so a trip on the old one is not taken up by it.
+local function newRid() return tostring(getTimestampMs and getTimestampMs() or 0) .. "-" .. tostring(ZombRand and ZombRand(1000000) or math.random(1000000)) end
+
 function Places.saveRoute(name, plan)
     plan = template(plan)
     for i, r in ipairs(Places.routes) do
         if r.name == name then
+            plan.rid = r.rid or newRid()
             Places.routes[i] = plan
             plan.name = name
             Places.save()
@@ -427,6 +432,7 @@ function Places.saveRoute(name, plan)
         end
     end
     plan.name = name
+    plan.rid = newRid()
     Places.routes[#Places.routes + 1] = plan
     Util.sortBy(Places.routes, function(r) return string.lower(r.name) end)
     Places.save()
@@ -477,7 +483,10 @@ end
 -- taken up again: the ids of the stops reached and skipped.
 Places.progress = {}
 function Places.keepProgress(plan)
-    if not plan or not plan.name or not Places.findRoute(plan.name) then return end
+    local route = plan and plan.name and Places.findRoute(plan.name)
+    if not route then return end
+    -- Only a trip on this saving of the route, not on one deleted before it.
+    if route.rid and plan.from ~= route.rid then return end
     local done, skipped = {}, {}
     for _, s in ipairs(plan.stops) do
         if s.done and s.skipped then skipped[#skipped + 1] = s.id elseif s.done then done[#done + 1] = s.id end
@@ -485,7 +494,7 @@ function Places.keepProgress(plan)
     -- Roads already driven on that trip, so resuming does not ask for them again.
     local passed = {}
     for _, v in ipairs(plan.vias or {}) do if v.passed then passed[#passed + 1] = { stop = v.stop, x = v.key.x, y = v.key.y } end end
-    if #done + #skipped == 0 then Places.progress[plan.name] = nil
+    if #done + #skipped + #passed == 0 then Places.progress[plan.name] = nil
     else Places.progress[plan.name] = { done = done, skipped = skipped, passed = passed } end
     Store.save("trips", Places.progressRows())
 end

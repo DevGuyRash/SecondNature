@@ -447,7 +447,9 @@ Actions.routeChildren = function()
                 if not plan then return end
                 local function save()
                     Places.saveRoute(name, copy)
-                    if Route.plan == plan then plan.name = name end
+                    -- The trip being planned is now a trip on that saved route.
+                    local saved = Places.findRoute(name)
+                    if Route.plan == plan then plan.name, plan.from = name, saved and saved.rid end
                 end
                 -- Saving the route that was loaded under its own name is an update; any
                 -- other name already in use might be a mistake.

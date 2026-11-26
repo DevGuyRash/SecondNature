@@ -634,7 +634,7 @@ test("a saved route is a plan, not a trip: progress is left out and can be taken
     Places.saveRoute("Loop", Route.export())
     local saved = Places.findRoute("Loop")
     eq(saved.stops[1].done, nil, "what was reached is not part of the plan") eq(saved.active, nil)
-    Route.plan.name = "Loop"
+    Route.plan.name, Route.plan.from = "Loop", saved.rid -- as the Save route action does
     -- Another route is loaded: the trip on Loop is kept.
     Places.saveRoute("Other", { stops = { { id = 1, name = "Z", x = 5, y = 5 } }, vias = {}, avoid = {} })
     Route.load(Places.findRoute("Other"))
@@ -1883,6 +1883,42 @@ test("hypotheses: revisits narrow the interval to a range; beyond every candidat
     local sum = 0
     for _, w in ipairs(g.w) do sum = sum + w end
     near(sum, 1, 1e-9, "shares add up to one")
+end)
+
+test("review: a detour is compared with the route as it is from where the player is now", function()
+    Roads.build({}) px, py = 0, 0
+    Route.goTo({ name = "A", x = 500, y = 0 })
+    Route.pause()
+    px, py = 250, 0
+    local got
+    Route.preview(function() return Route.addStop({ name = "B", x = 375, y = 100 }, "best") end, function(p) got = p end)
+    near(got.before, 250, 1e-6, "250 left, not the 500 planned from the start")
+    near(got.length - got.before, math.sqrt(125 ^ 2 + 100 ^ 2) * 2 - 250, 1e-6, "the detour by straight lines")
+end)
+test("review: a route deleted and saved again under its name does not take up the old trip", function()
+    files = {} Store.open(1) Places.load()
+    Places.saveRoute("Run", { stops = { { id = 1, name = "Q1", x = 5, y = 5 } }, vias = {}, avoid = {} })
+    Route.load(Places.findRoute("Run"))
+    Route.plan.stops[1].done = true
+    Places.removeRoute("Run")
+    Places.saveRoute("Run", { stops = { { id = 1, name = "New", x = 9, y = 9 } }, vias = {}, avoid = {} })
+    Places.keepProgress(Route.plan)
+    eq(Places.progress.Run, nil, "the old trip is not the new route's")
+end)
+test("review: the time interval uses t for 11 degrees; a new rules generation can learn when groups are full", function()
+    Travel.load({})
+    for _ = 1, 12 do Travel.addLeg(100, 120) end
+    local lo = Travel.interval(100)
+    near(lo, 120 * math.exp(-1.796 * 0.1 * math.sqrt(1 + 1 / 12)), 1e-6)
+    Revisit.reset()
+    local saved = Revisit.MOST_GROUPS
+    Revisit.MOST_GROUPS = 3
+    for i = 1, 3 do Revisit.observe("old|sp|r" .. i .. "|1", "b" .. i, i * 24, true) end
+    Revisit.observe("new|sp|kitchen|1", "z", 9999, true)
+    eq(select(2, Revisit.estimate("new|sp|kitchen|1")), 1, "it learns; the smallest old group made room")
+    Revisit.MOST_GROUPS = saved
+    Revisit.reset()
+    Travel.load({})
 end)
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))

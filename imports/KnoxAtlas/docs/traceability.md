@@ -2,7 +2,7 @@
 
 Every requirement in PRD section 21, its status in this build, and the evidence. Written by `tools/trace.py`; `tools/check.py` fails when a requirement has no entry. Statuses: met (built, unit tests and an in-game check), partly (built in part or without all the evidence asked for), not built, blocked (with the reason), changed (by the user's choice in docs/approved-scope.md). Blocked, changed and not built are never counted as met.
 
-Totals: 24 met, 81 partly, 4 not built, 1 blocked, 4 changed, of 114.
+Totals: 24 met, 82 partly, 3 not built, 1 blocked, 4 changed, of 114.
 
 | ID | Requirement | Status | Evidence |
 |---|---|---|---|
@@ -88,7 +88,7 @@ Totals: 24 met, 81 partly, 4 not built, 1 blocked, 4 changed, of 114.
 | RSP-04 | Interval-aware timing | partly | Tick windows from the interval; unknown phase in MP said as unsure. |
 | RSP-05 | Contamination | partly | Multiplayer evidence kept apart from single player; no other-player detection. |
 | RSP-06 | Correlation control | met | One outcome per building per day; unit tests. |
-| RSP-07 | Bounded hypotheses | not built | No mechanics hypotheses beyond the known rule. |
+| RSP-07 | Bounded hypotheses | partly | Where the loot rules cannot be read, a fixed set of intervals plus 'something else' is weighed by revisits and said as a range, never the largest candidate by default; unit tests. Not visible in single player, where the rules are read. |
 | RSP-08 | Revisit model | partly | Revisit model on new contents seen, worded as revisits, not restock; unit tests. |
 | RSP-09 | Scoped pooling | partly | Groups by rules generation, mode, room kind and time; no pooling across groups. |
 | RSP-10 | Prospective calibration | partly | Prequential Brier against a constant baseline; no reliability bins. |
@@ -106,7 +106,7 @@ Totals: 24 met, 81 partly, 4 not built, 1 blocked, 4 changed, of 114.
 | SYS-02 | Budgeted scheduling | met | Work queue with frame budgets; pack steps measured at about half a millisecond in plain Lua 5.1. |
 | SYS-03 | No full-world tick scans | partly | No full-world scans per tick; not audited end to end. |
 | SYS-04 | Big-O correctness | partly | Hot paths bounded; best order is O(n^2) in one call. |
-| SYS-05 | Measured performance | partly | Measured with the mod's per-hook log on a dedicated-server client (1 ms resolution): in steady play every hook and the tick stay at 1 to 2 ms per call; while the index builds on load one frame's loot-index work took up to 14 ms (its budget was 8) and one tick up to 49 ms, over budget. No paired benchmarks, allocation or disk measures. |
+| SYS-05 | Measured performance | partly | Measured with the mod's per-hook log (1 ms resolution) in single player and on a dedicated-server client: in steady play every hook and the tick stay at 1 to 2 ms per call. On load, over budget: the engine's street-file read takes up to 58 ms in one call (the engine reads the file whole), one frame of loot-index work up to 19 ms, a loader step up to 14 ms, a tick up to 59 ms. No paired benchmarks, allocation or disk measures. |
 | SYS-06 | Bounded learning/storage | partly | Memory, journal, statistics and packs are capped; unit tests. |
 | SYS-07 | Crash-safe migrations | partly | Two copies, damaged files set aside, refuse to write over history that failed to load; unit tests; no downgrade test. |
 | SYS-08 | Data-only external inputs | met | Pack lines validated with limits on lines, text, coordinates and counts; unit tests. |

@@ -41,10 +41,13 @@ end
 local function group(key)
     local g = Revisit.groups[key]
     if not g then
-        -- Past the most groups, new ones are not started (their outcomes still score).
-        local n = 0
-        for _ in pairs(Revisit.groups) do n = n + 1 end
-        if n >= Revisit.MOST_GROUPS then return { s = 0, f = 0 } end
+        -- Past the most groups, the one with the fewest outcomes makes room.
+        local n, least, leastKey = 0, nil, nil
+        for k, other in pairs(Revisit.groups) do
+            n = n + 1
+            if not least or other.s + other.f < least then least, leastKey = other.s + other.f, k end
+        end
+        if n >= Revisit.MOST_GROUPS and leastKey then Revisit.groups[leastKey] = nil end
         g = { s = 0, f = 0 }
         Revisit.groups[key] = g
     end
@@ -78,9 +81,10 @@ function Revisit.observe(key, building, at, found)
     -- Past the most remembered, the oldest windows go first, not all at once.
     if Revisit.seenCount > Revisit.MOST_SEEN then
         local oldest = nil
+        -- The window being counted now is never the one let go.
         for p in pairs(Revisit.seen) do
             local w = tonumber(string.match(p, "@(%-?%d+)$"))
-            if w and (not oldest or w < oldest) then oldest = w end
+            if w and w < window and (not oldest or w < oldest) then oldest = w end
         end
         for p in pairs(Revisit.seen) do
             if tonumber(string.match(p, "@(%-?%d+)$")) == oldest then Revisit.seen[p] = nil Revisit.seenCount = Revisit.seenCount - 1 end

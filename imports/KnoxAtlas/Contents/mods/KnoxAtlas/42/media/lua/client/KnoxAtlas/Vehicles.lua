@@ -26,7 +26,10 @@ local cached = { v = nil, at = 0, state = nil }
 -- Read at most every ten seconds per vehicle: walking its parts is not free.
 function Vehicles.state(v)
     local now = getTimestampMs()
-    if cached.v == v and now - cached.at < 10000 then return cached.state end
+    -- What it tows is checked every time (cheap): hitching a trailer is a new context at once.
+    local trailer = v:getVehicleTowing()
+    local towing = trailer and trailer:getScriptName() or nil
+    if cached.v == v and now - cached.at < 10000 and cached.state.trailer == towing then return cached.state end
     local s = Vehicles.read(v)
     cached.v, cached.at, cached.state = v, now, s
     return s
@@ -103,9 +106,11 @@ function Vehicles.tick(player, now)
         Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
         return
     end
-    -- Fuel gone while standing still (taken out, a leak) is not driving: start over from here.
-    if moved < 0.2 and (run.last or run.fuel) - fuel > 0.01 then
-        Log.info("vehicle", { what = "fuel gone standing still", used = (run.last or run.fuel) - fuel, why = "not learned: a leak or siphon is not driving" })
+    -- Fuel gone while standing still (taken out, a leak), added up over the run, is not
+    -- driving: past a trace, start over from here.
+    if moved < 0.2 then run.stillLoss = (run.stillLoss or 0) + math.max(0, (run.last or run.fuel) - fuel) end
+    if (run.stillLoss or 0) > 0.01 then
+        Log.info("vehicle", { what = "fuel gone standing still", used = run.stillLoss, why = "not learned: a leak or siphon is not driving" })
         Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
         return
     end
@@ -133,7 +138,8 @@ function Vehicles.range(player)
     local state = Vehicles.state(v)
     local s = Travel.fuelFor(v:getScriptName(), state.towing and state.trailer or false, state.load)
     if not s then
-        -- From before the statistics were kept: one figure, no spread.
+        -- From before the statistics were kept: one figure, no spread, and never for towing.
+        if state.towing then return nil end
         local per = Vehicles.fuel[v:getScriptName()]
         if not per or per <= 0 then return nil end
         return fuel / per, fuel

@@ -97,7 +97,9 @@ function Travel.interval(expected)
     local sd = math.max(Travel.sd(s) or 0, 0.1)
     local df = s.n - 1
     local T = { [4] = 2.132, [5] = 2.015, [6] = 1.943, [7] = 1.895, [8] = 1.860, [9] = 1.833, [10] = 1.812 }
-    local tq = T[df] or (df <= 15 and 1.753) or (df <= 20 and 1.725) or (df <= 30 and 1.697) or 1.645
+    -- Past the table, the value for the smallest degrees in each band (the wider one).
+    local T2 = { [11] = 1.796, [12] = 1.782, [13] = 1.771, [14] = 1.761, [15] = 1.753 }
+    local tq = T[df] or T2[df] or (df <= 20 and 1.746) or (df <= 30 and 1.721) or (df <= 60 and 1.697) or 1.671
     local w = tq * sd * math.sqrt(1 + 1 / s.n)
     return expected * math.exp(s.mean - w), expected * math.exp(s.mean + w)
 end
@@ -150,8 +152,9 @@ local function finite(v) return type(v) == "number" and v == v and v > -1e12 and
 local function ok(row) return type(row.n) == "number" and row.n == math.floor(row.n) and row.n >= 0 and row.n <= Travel.CAP and finite(row.mean) and finite(row.m2) and row.m2 >= 0 end
 -- For Store.load: a row that makes no sense is set aside, not dropped.
 function Travel.accept(row)
-    if row.t == "fuel" and type(row.key) == "string" and ok(row) then return row end
-    if row.t == "eta" and ok(row) then return row end
+    if row.t == "fuel" and type(row.key) == "string" and ok(row) and row.mean >= 0 then return row end
+    -- A log ratio past 5 is a leg 150 times longer or shorter than expected: not a reading.
+    if row.t == "eta" and ok(row) and math.abs(row.mean) <= 5 then return row end
     if row.t == "off" and type(row.key) == "string" and finite(row.n) and finite(row.x) and finite(row.y) then return row end
     return nil
 end

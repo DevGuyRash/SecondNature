@@ -360,6 +360,10 @@ function Search.job(text, x, y, limit, env)
                             record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { id } }, nil, not c.cat[at] and { cat = true } or nil)
                         end
                         local px, py = v and v.x or c.x[at], v and v.y or c.y[at]
+                        if env.along and fields.along then
+                            local inner = record.field
+                            record.field = function(name) if name == "along" then return env.along(px, py) or false end return inner(name) end
+                        end
                         local ok, score, why = Query.eval(tree, record)
                         if ok == true and env.known and not env.known(px, py) then
                             -- Someone else's list does not show what the player has not found.
@@ -379,6 +383,10 @@ function Search.job(text, x, y, limit, env)
     end
     phases[#phases + 1] = function()
         local function near(kind, bonus, text, row, extra, more)
+            if row.x and env.along and fields.along then
+                extra = extra or {}
+                extra.along = env.along(row.x, row.y) or false -- no route: does not apply
+            end
             local ok, score, why = Query.eval(tree, otherRecord(kind, string.lower(text), extra, nil, nil, more))
             if row.x then row.d = Util.dist(x, y, row.x, row.y) end
             take(kind, ok, (score or 5) + bonus + (row.d or 0) / 100000, why, function() return row end)

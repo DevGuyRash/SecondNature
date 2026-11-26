@@ -722,6 +722,49 @@ test("review: saved routes with duplicate ids, rules pointing nowhere or an unkn
     local r = Places.aRoute({ stops = { { id = 1, name = "Back", x = 1, y = 1, back = true } } })
     eq(r.stops[1].locked, true, "the way back is always kept last")
 end)
+test("undo brings back the plan, not the trip: a stop reached since stays reached", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "One", x = 100, y = 100 }) Route.addStop({ name = "Two", x = 200, y = 100 }, "last")
+    Route.addArea(350, 350, 10, false)
+    px, py = 100, 100
+    Trip.update(px, py)
+    eq(stopNamed("One").done, true, "reached")
+    Route.undoLast()
+    eq(#(Route.plan.areas or {}), 0, "the area is undone") eq(stopNamed("One").done, true, "the stop stays reached")
+end)
+test("two time estimates: expected at the learned pace with turns, and at a steady speed only", function()
+    driving = true
+    local expected, steady = Route.estimates(1100, 2, nil)
+    near(expected, 1100 / Route.pace.drive + 2 * Route.TURN_SECONDS, 0.01) eq(steady, nil, "no steady speed, no second estimate")
+    expected, steady = Route.estimates(1100, 2, 10) near(steady, 110, 0.01)
+    expected, steady = Route.estimates(1100, 2, 1) eq(steady, nil, "barely moving is not a speed to promise")
+end)
+test("along: how far a place is from the route still to go, and nothing when there is no route", function()
+    town2() px, py = 100, 10
+    Route.clear()
+    eq(Route.along(200, 50), nil)
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    near(Route.along(200, 50), 50, 1, "Back St runs along y = 0")
+    files = {} Store.open(1) Places.load()
+    Places.add("Near", 200, 20, 0, "map_star") Places.add("Far", 200, 300, 0, "map_star")
+    local rows = Search.run("kind:saved along<100", 0, 0, 10, { along = Route.along })
+    eq(#rows, 1) eq(rows[1].title, "Near")
+    Route.clear()
+    local job = Search.job("kind:saved along<100", 0, 0, 10, { along = Route.along })
+    while not job.step() do end
+    eq(#job.results, 0) eq(job.unknown, 0, "without a route the distance does not apply; it is not unknown")
+end)
+test("a preview made while legs are still worked out says it is rough", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 300, y = 100 }, "last") Route.addStop({ name = "C", x = 200, y = 100 }, "last")
+    local got
+    Route.busy = true
+    Route.preview(Route.optimise, function(p) got = p end)
+    eq(got.unsure, true)
+    Route.busy = false
+    Route.preview(Route.optimise, function(p) got = p end)
+    eq(got.unsure, false)
+end)
 test("saved routes keep road choices and refuse ones that make no sense", function()
     local ok = Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2 } }, vias = { { key = { x = 1, y = 1 }, heading = "NE", stop = 1 } }, avoid = { { x = 2, y = 2, soft = true } }, prefer = { { x = 3, y = 3 } } })
     eq(ok ~= nil, true) eq(#ok.prefer, 1)

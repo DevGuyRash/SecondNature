@@ -27,6 +27,9 @@ Query.FIELDS = {
     ["in"] = { text = true, relation = true },
     is = { text = true, values = { seen = true, saved = true } },
     seen = { number = true }, age = { number = true }, weight = { number = true }, count = { number = true },
+    -- Metres from the line of the route still to drive: a distance on the map, not the
+    -- extra driving a stop there would take (the place's menu works that out).
+    along = { number = true },
 }
 
 local SCOPES = { building = true, container = true }

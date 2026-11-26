@@ -437,7 +437,7 @@ local function tripView()
             local stop = leg.stop
             rows[#rows + 1] = { title = t("conflict"), sub = t("conflictHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
                 menu = function(_, sx, sy, list)
-                    local choices = { { id = "soften", label = t("conflictSoften"), when = function() return Route.plan ~= nil and #Route.plan.avoid > 0, "nothing avoided" end, run = function() return Route.softenAvoided() end } }
+                    local choices = { { id = "soften", label = t("conflictSoften"), when = function() return Route.plan ~= nil and (#Route.plan.avoid + #(Route.plan.areas or {})) > 0, "nothing avoided" end, run = function() return Route.softenAvoided() end } }
                     for _, v in ipairs(Route.plan.vias) do
                         if v.stop == stop.id then
                             choices[#choices + 1] = { id = "drop" .. #choices, label = t("conflictDrop", Actions.roadName(v.key)), run = function() return Route.dropRoad(v.key) end }
@@ -456,7 +456,12 @@ local function tripView()
             menu = function(_, sx, sy, list) Menus.open(Actions.lostRoads(), { surface = "trip", focus = list }, sx, sy) end }
     end
     local total = (view and view.total) or Route.length or 0
-    local sub = Game.distance(total) .. "  -  " .. Util.duration(Route.seconds(total))
+    -- Two estimates, each saying what it assumes.
+    local turns = 0
+    for _, l in ipairs(Route.legs) do turns = turns + #(l.roads or {}) end
+    local expected, steady = Route.estimates(total, turns, Game.steadySpeed())
+    local sub = Game.distance(total) .. "  -  " .. t("etaExpected", Util.duration(expected))
+    if steady then sub = sub .. "  -  " .. t("etaSteady", Util.duration(steady)) end
     local player = Game.player()
     local range = player and Vehicles.range(player)
     if range then

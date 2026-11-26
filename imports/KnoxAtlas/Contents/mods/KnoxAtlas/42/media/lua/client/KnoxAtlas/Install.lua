@@ -140,6 +140,7 @@ local function hookMap()
         prerender(self)
         if not inGame() then return end
         Log.guard("map:reveal", Install.revealCheck)
+        Log.guard("map:follow", Install.follow, self)
         Log.guard("map:attach", attach, self)
         Log.guard("map:draw", MapLayer.draw, self)
         local on = Options.get("search") == true
@@ -372,6 +373,50 @@ require("KnoxAtlas/Picked").onChange = function()
 end
 
 -- Settings that change things outside the mod's own panels, followed as they change.
+-- While a trip is followed, the open map stays on the player until the player drags it
+-- (browsing); "Follow me again" in its menu brings it back. Zoom with speed, when on,
+-- zooms the map and the minimap out as the vehicle goes faster, a step at a time, and
+-- the minimap goes back to the player's own zoom when the trip ends.
+local ZOOM = { { 0, nil }, { 9, 17.5 }, { 17, 16.5 } } -- tiles a second, zoom (nil: the player's)
+local band, ownMini = nil, nil
+local function zoomFor(speed)
+    local z = nil
+    for _, b in ipairs(ZOOM) do if speed >= b[1] then z = b[2] end end
+    return z
+end
+function Install.follow(map)
+    local active = Route.plan and Route.plan.active
+    if not active then
+        Trip.follow = nil
+        if ownMini then
+            local mini = getPlayerMiniMap and getPlayerMiniMap(0)
+            if mini and mini.inner then mini.inner.mapAPI:setZoom(ownMini) end
+            ownMini, band = nil, nil
+        end
+        return
+    end
+    if Trip.follow == nil then Trip.follow = true end
+    if map.dragging and map.dragMoved and Trip.follow then
+        Trip.follow = false
+        Log.step("map browsed", { why = "dragged" })
+    end
+    local player = Game.player()
+    if not player then return end
+    if Trip.follow and map.mapAPI then map.mapAPI:centerOn(player:getX(), player:getY()) end
+    if Trip.zoomWithSpeed == false then return end
+    local v = player:getVehicle()
+    local z = zoomFor(v and math.abs(v:getCurrentSpeedKmHour()) / 3.6 or 0)
+    if z ~= band then
+        band = z
+        local mini = getPlayerMiniMap and getPlayerMiniMap(0)
+        if mini and mini.inner then
+            ownMini = ownMini or mini.inner.mapAPI:getZoomF()
+            mini.inner.mapAPI:setZoom(z or ownMini)
+        end
+        if Trip.follow and map.mapAPI and z then map.mapAPI:setZoom(z) end
+    end
+end
+
 local revealed, revealedMap, revealedMini = nil, nil, nil
 local function reveal()
     -- The map's own switch, set when the setting changes or a map is made: a reversible

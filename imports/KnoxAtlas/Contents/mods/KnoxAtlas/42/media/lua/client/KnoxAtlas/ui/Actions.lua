@@ -8,6 +8,7 @@ local Work = require "KnoxAtlas/Work"
 local Ask = require "KnoxAtlas/ui/Ask"
 local Theme = require "KnoxAtlas/ui/Theme"
 local Route = require "KnoxAtlas/Route"
+local Trip = require "KnoxAtlas/Trip"
 local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
 local Vehicles = require "KnoxAtlas/Vehicles"
@@ -267,11 +268,15 @@ end
 
 -- A change to the whole order, worked out first and shown as before and after; it is put
 -- in place only if the player says so and the route has not changed meanwhile.
-function Actions.preview(label, change)
+function Actions.preview(label, change, adding)
     local ok, why = Route.preview(change, function(p)
         if not p then Game.tell("searchFailed") return end
         local shorter = p.length < p.before - 0.5
         local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(p.before)) or t("previewSame", label, Game.distance(p.length), Game.distance(p.before))
+        -- A stop added: how much longer, by road, and in time.
+        if adding then text = t("detourAsk", label, Game.distance(math.max(0, p.length - p.before)), Util.duration(Route.seconds(math.max(0, p.length - p.before)))) end
+        -- What it is compared with was still being worked out: said, not passed off as known.
+        if p.unsure then text = text .. " " .. t("previewUnsure") end
         Ask.confirm("route.preview", text, function()
             local applied, problem = Route.apply(p)
             if not applied and problem == "changed" then Game.tell("previewStale") end
@@ -425,6 +430,10 @@ Actions.routeChildren = function()
             end, run = function() return Route.skipOptional() > 0 end },
         { id = "lost", label = t("roadsLost", tostring(#Route.lostRoads())), when = function() return #Route.lostRoads() > 0, "every road choice matches" end, children = Actions.lostRoads },
         { id = "roads", label = t("roadsClear"), when = function() return Route.plan ~= nil and (#Route.plan.vias + #Route.plan.avoid + #(Route.plan.prefer or {})) > 0, "no road choices" end, run = function() Route.clearRoads() end },
+        { id = "follow", label = t("routeFollow"), checked = function() return Trip.follow ~= false end, when = function() return Route.plan ~= nil and Route.plan.active, "not following a trip" end,
+            run = function() Trip.follow = Trip.follow == false return Trip.follow end },
+        { id = "zoom", label = t("routeZoom"), checked = function() return Trip.zoomWithSpeed ~= false end,
+            run = function() Trip.zoomWithSpeed = Trip.zoomWithSpeed == false return Trip.zoomWithSpeed end },
         { id = "undo", label = t("undo"), when = function() return #Route.undo > 0, "nothing to undo" end, run = function() return Route.undoLast() end },
         { id = "redo", label = t("redo"), when = function() return #Route.redo > 0, "nothing to redo" end, run = function() return Route.redoLast() end },
         { id = "save", label = t("routeSave"), when = function() return Route.exists(), "no route" end, run = function()
@@ -539,7 +548,25 @@ function Actions.settingMenu(id)
     return rows
 end
 
-Actions.map = { pickedMenu, goHere, addStops, stopMenu, approach, areaSoft, areaHard, areaRemove, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
+-- Following the player on the map again after browsing it.
+local followAgain = { id = "follow", icon = "map_arrowsoutheast", label = function() return t("followAgain") end,
+    when = function() return Route.plan ~= nil and Route.plan.active and Trip.follow == false, "already following" end,
+    run = function() Trip.follow = true return true end }
+
+-- How much a place adds to the route if it becomes a stop where it fits best: worked out
+-- on a copy, by road, and offered as a stop.
+local detour = { id = "detour", icon = "map_target", label = function() return t("detour") end,
+    when = function(ctx)
+        if not Route.exists() then return false, "no route" end
+        if not ctx.target or ctx.target.kind == "stop" then return false, "already a stop" end
+        return ready(), "index not ready"
+    end,
+    run = function(ctx)
+        local target = ctx.target
+        return Actions.preview(t("detourLabel", target.name), function() return Route.addStop(target, "best") end, true)
+    end }
+
+Actions.map = { pickedMenu, followAgain, goHere, addStops, detour, stopMenu, approach, areaSoft, areaHard, areaRemove, editPlace, aboutBuilding, renameVehicle, forgetVehicle, road, { id = "savePoint", icon = "map_star", label = function() return t("savePlace") end,
     when = function(ctx)
         if not ctx.target then return false, "no target" end
         if not Game.loaded then return false, "still loading" end
@@ -548,7 +575,7 @@ Actions.map = { pickedMenu, goHere, addStops, stopMenu, approach, areaSoft, area
     end, run = savePlace.run }, nearest, routeMenu, memoryMenu, layers }
 
 -- A row or card for one place, anywhere in the UI.
-Actions.place = { goHere, addStops, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, savePlace, { id = "center", label = function() return t("center") end,
+Actions.place = { goHere, addStops, detour, stopMenu, editPlace, aboutBuilding, renameVehicle, forgetVehicle, savePlace, { id = "center", label = function() return t("center") end,
     when = function(ctx) return ctx.target ~= nil and ISWorldMap_instance ~= nil and ISWorldMap_instance:isVisible(), "map closed" end,
     run = function(ctx) if Actions.centerOn then Actions.centerOn(ctx.target.x, ctx.target.y) end end } }
 

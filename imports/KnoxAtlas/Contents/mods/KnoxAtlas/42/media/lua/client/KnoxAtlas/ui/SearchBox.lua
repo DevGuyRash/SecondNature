@@ -194,7 +194,7 @@ function SearchBox:runSearch(text)
     local began = getTimestampMs()
     self.packsSeen = require("KnoxAtlas/Packs").version
     local x, y = Game.position()
-    local job = Search.job(text, x, y, Options.get("results"), { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), typos = Options.get("typos"), settings = settingNames() })
+    local job = Search.job(text, x, y, Options.get("results"), { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), typos = Options.get("typos"), settings = settingNames(), along = Route.along })
     -- Set first: an answer that comes at once replaces it.
     if #self.list.rows == 0 then self.list:setRows({ { title = t("working") } }) end
     Work.now("search", job.step, function() if self.lastText == text then self:show(text, job, began) end end,

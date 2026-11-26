@@ -306,10 +306,25 @@ local function changed(reason)
     Route.calculate(reason)
 end
 
+-- Reaching a stop is not an edit: undo and redo bring back the plan, not the trip, so
+-- stops reached since stay reached (and roads driven, driven).
+local function keepProgress(restored, live)
+    if not restored or not live then return end
+    local reached, passed = {}, {}
+    for _, s in ipairs(live.stops) do if s.done then reached[s.id] = s end end
+    for _, v in ipairs(live.vias or {}) do if v.passed then passed[v.stop .. ":" .. v.key.x .. "," .. v.key.y] = true end end
+    for _, s in ipairs(restored.stops) do
+        local r = reached[s.id]
+        if r and not s.done then s.done, s.skipped = true, r.skipped end
+    end
+    for _, v in ipairs(restored.vias or {}) do if passed[v.stop .. ":" .. v.key.x .. "," .. v.key.y] then v.passed = true end end
+end
+
 function Route.undoLast()
     local last = table.remove(Route.undo)
     if last == nil then return false end
     Route.redo[#Route.redo + 1] = Route.plan and copy(Route.plan) or false
+    keepProgress(last, Route.plan)
     Route.plan = last or nil
     changed("undo")
     return true
@@ -319,6 +334,7 @@ function Route.redoLast()
     local nextPlan = table.remove(Route.redo)
     if nextPlan == nil then return false end
     Route.undo[#Route.undo + 1] = Route.plan and copy(Route.plan) or false
+    keepProgress(nextPlan, Route.plan)
     Route.plan = nextPlan or nil
     changed("redo")
     return true
@@ -334,26 +350,33 @@ function Route.preview(change, done)
     local saved, trial = Route.plan, copy(Route.plan)
     quiet = true
     Route.plan = trial
-    local ok, result, why = pcall(change)
     local opts, list = nil, {}
-    if ok and result then
-        opts = options()
-        local x, y = Route.env.position()
-        for _, stop in ipairs(trial.stops) do
-            if not stop.done then
-                local input = inputs(x, y, stop, opts)
-                list[#list + 1] = input
-                x, y = input.tx, input.ty
+    -- Whatever happens on the copy, the route and the quiet mode are put back.
+    local ok, result, why = pcall(function()
+        local r, w = change()
+        if r then
+            opts = options()
+            local x, y = Route.env.position()
+            for _, stop in ipairs(trial.stops) do
+                if not stop.done then
+                    local input = inputs(x, y, stop, opts)
+                    list[#list + 1] = input
+                    x, y = input.tx, input.ty
+                end
             end
         end
-    end
+        return r, w
+    end)
     Route.plan = saved
     quiet = false
     if not ok then error(result, 0) end
     if not result then return false, why end
     local same = {}
     for _, l in ipairs(Route.legs) do if not l.pending and not l.waiting then same[l.sig] = l end end
-    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = Route.length or 0 }
+    -- When legs were still being worked out, the length now is only rough.
+    local unsure = Route.busy or false
+    for _, l in ipairs(Route.legs) do if l.pending or l.waiting then unsure = true end end
+    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = Route.length or 0, unsure = unsure }
     local i, step, out = 1, nil, nil
     local function advance()
         local input = list[i]
@@ -368,6 +391,7 @@ function Route.preview(change, done)
         end
         if not step then step, out = legJob(input, opts) end
         if step() then
+            out.leg.missing = input.missing
             p.legs[i], i, step = out.leg, i + 1, nil
         end
         return false
@@ -924,6 +948,44 @@ function Route.load(plan, how)
 end
 
 function Route.export() return copy(Route.plan) end
+
+-- The line of the legs still to go, for asking how far a place is from the route; every
+-- corner is kept (thinning by distance cuts corners). Rebuilt when the legs change.
+local corridor = { version = nil, pts = {} }
+local function corridorPts()
+    if corridor.version == Route.version then return corridor.pts end
+    local pts = {}
+    for _, l in ipairs(Route.legs) do
+        for i = 1, #l.pts do pts[#pts + 1] = l.pts[i] end
+    end
+    corridor.version, corridor.pts = Route.version, pts
+    return pts
+end
+
+-- How far a point is from the route still to go, or nil when there is none.
+function Route.along(x, y)
+    if not Route.exists() or #Route.legs == 0 then return nil end
+    local pts = corridorPts()
+    if #pts < 4 then return pts[1] and Util.dist(x, y, pts[1], pts[2]) or nil end
+    local best = nil
+    for i = 1, #pts / 2 - 1 do
+        local o = i * 2
+        local d = Util.project(x, y, pts[o - 1], pts[o], pts[o + 1], pts[o + 2])
+        if not best or d < best then best = d end
+    end
+    return best
+end
+
+-- The two estimates of the time left (PRD 8): the expected time, at the pace learned from
+-- this player plus a few seconds a turn; and the time at the speed now, only when the
+-- vehicle is moving steadily (nil otherwise), which ignores stops and turns ahead.
+Route.TURN_SECONDS = 3
+function Route.estimates(remaining, turns, speed)
+    local expected = Route.seconds(remaining) + (turns or 0) * Route.TURN_SECONDS
+    local steady = nil
+    if speed and speed > 2 then steady = remaining / speed end
+    return expected, steady
+end
 
 -- Seconds to cover a distance at the pace learned from this player.
 function Route.seconds(tiles)

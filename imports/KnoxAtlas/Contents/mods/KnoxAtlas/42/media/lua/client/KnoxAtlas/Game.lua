@@ -26,6 +26,29 @@ function Game.position()
     return p:getX(), p:getY(), p:getZ()
 end
 
+-- The vehicle's speed over the last few seconds, in tiles a second, when it has been
+-- steady (within a fifth of its average, never stopped); nil otherwise. Paused time is
+-- not driving time, so samples taken while paused are left out.
+local speeds = {}
+function Game.sampleSpeed(player, now)
+    local v = player:getVehicle()
+    if not v or isGamePaused() then speeds = {} return end
+    speeds[#speeds + 1] = math.abs(v:getCurrentSpeedKmHour()) / 3.6
+    if #speeds > 16 then table.remove(speeds, 1) end
+end
+function Game.steadySpeed()
+    if #speeds < 8 then return nil end
+    local sum, lo, hi = 0, nil, nil
+    for _, s in ipairs(speeds) do
+        sum = sum + s
+        if not lo or s < lo then lo = s end
+        if not hi or s > hi then hi = s end
+    end
+    local mean = sum / #speeds
+    if mean < 2 or (hi - lo) > mean * 0.4 then return nil end
+    return mean
+end
+
 function Game.driving()
     local p = Game.player()
     return p ~= nil and p:getVehicle() ~= nil
@@ -423,6 +446,7 @@ function Game.tick()
     if now - fast >= 250 then
         fast = now
         Log.guard("trip", Trip.update, player:getX(), player:getY())
+        Log.guard("speed", Game.sampleSpeed, player, now)
         if not isGamePaused() then
             Log.guard("watch", Watch.tick, player)
             Log.guard("rechecks", Watch.rechecks)

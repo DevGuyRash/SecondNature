@@ -98,6 +98,7 @@ function SearchBox:close()
     self.entry:setText("")
     self.entry:unfocus()
     self.lastText, self.shownFor, self.chooseWhenReady, self.shown = "", nil, false, nil
+    self.menuOpen = nil
     Work.cancel("search")
     self.list:setRows({})
     self.chips:setChips({})
@@ -134,7 +135,7 @@ function SearchBox:pick(result, how)
         Select.target(Targets.vehicle(result.vehicle))
         Actions.centerOn(result.x, result.y)
     elseif result.kind == "street" then
-        Select.target({ kind = "point", name = result.title, x = result.x, y = result.y, z = 0, icon = "map_arroweast" })
+        Select.target({ kind = "point", name = result.title, x = result.x, y = result.y, z = nil, icon = "map_arroweast" })
         Actions.centerOn(result.x, result.y)
     elseif result.kind == "search" then
         -- A saved search is put back in the field, so it can be changed before it runs.
@@ -221,10 +222,11 @@ function SearchBox:showStart(text)
 end
 
 -- Puts a changed query back in the field; the search follows from there.
-function SearchBox:setQuery(tree, from, rev)
-    -- Chips belong to the results on show; once the field has changed since (even back to
-    -- the same words) their menus are stale and do nothing.
-    if from ~= self.entry:getInternalText() or (rev and rev ~= self.rev) then
+function SearchBox:setQuery(tree, from)
+    -- Chips belong to the words they were made for; once the field says something else
+    -- their menus are stale and do nothing. Typed and taken back again, it is the same
+    -- search, and the chips still fit it.
+    if from ~= self.entry:getInternalText() then
         Log.step("query edit dropped", { why = "the field changed since the menu was opened", from = from })
         Game.tell("filterStale")
         return
@@ -241,8 +243,8 @@ local SUGGEST = 5
 function SearchBox:showChips(job, text)
     local tree, chips = job.tree, {}
     local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
-    local list, rev = self.list, self.rev
-    local function apply(out) self:setQuery(out, text, rev) end
+    local list = self.list
+    local function apply(out) self:setQuery(out, text) end
     -- While a chip's menu is open, the panel it came from stays.
     local function menu(rows)
         self.menuOpen = Menus.open(rows, { surface = "results", focus = list }, getMouseX(), getMouseY())
@@ -349,11 +351,16 @@ function SearchBox:show(text, job, began)
         local target = Targets.coords(cx, cy, cz)
         rows[#rows + 1] = { title = t("coordsShow", target.name), sub = t("coordsSub"), icon = "map_target", coords = true,
             run = function()
+                -- Only while the field still says these coordinates.
+                if self.entry:getInternalText() ~= text then return end
                 Select.target(target)
                 Actions.centerOn(target.x, target.y)
                 Log.step("coordinates shown", { x = cx, y = cy, z = cz })
             end,
-            menu = function(_, sx, sy, list) Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy) end }
+            menu = function(_, sx, sy, list)
+                if self.entry:getInternalText() ~= text then return end
+                Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+            end }
         problem = nil
     end
     if problem == "pattern" then rows[#rows + 1] = { title = t("searchBad"), sub = job.detail or "" }
@@ -377,9 +384,11 @@ function SearchBox:show(text, job, began)
         if result.kind == "item" then
             row.script = result.group.script
             -- Why it is here: its kind, then what matched, then what is known about it.
-            local parts = { Items.categoryName(result.group) or t("kind_item") }
+            local parts, said = { Items.categoryName(result.group) or t("kind_item") }, {}
+            -- Each reason once: a range is two conditions on the same field.
             for _, why in ipairs(result.why or {}) do
-                local text = WHY_TEXT[why] and WHY_TEXT[why](result)
+                local text = not said[why] and WHY_TEXT[why] and WHY_TEXT[why](result)
+                said[why] = true
                 if text then parts[#parts + 1] = text end
             end
             if result.newest then parts[#parts + 1] = t("seenAgo", Actions.ago(getGameTime():getWorldAgeHours() - result.newest)) end
@@ -391,9 +400,10 @@ function SearchBox:show(text, job, began)
             if result.d then row.right = Game.distance(result.d) end
         else
             row.icon = result.kind == "saved" and result.place.icon or KIND_ICON[result.kind]
-            local parts = { t("kind_" .. result.kind) }
+            local parts, said = { t("kind_" .. result.kind) }, {}
             for _, why in ipairs(result.why or {}) do
-                local text = WHY_TEXT[why] and why ~= "weight" and WHY_TEXT[why](result)
+                local text = not said[why] and WHY_TEXT[why] and why ~= "weight" and WHY_TEXT[why](result)
+                said[why] = true
                 if text then parts[#parts + 1] = text end
             end
             row.sub = table.concat(parts, "  -  ")
@@ -437,7 +447,7 @@ function SearchBox:show(text, job, began)
             if result.kind == "saved" or result.kind == "vehicle" or result.kind == "street" then
                 row.menu = function(_, sx, sy, list)
                     local target = result.kind == "saved" and Targets.saved(result.place) or (result.kind == "vehicle" and Targets.vehicle(result.vehicle))
-                        or { kind = "point", name = result.title, x = result.x, y = result.y, z = 0, icon = "map_target" }
+                        or { kind = "point", name = result.title, x = result.x, y = result.y, z = result.z, icon = "map_target" }
                     Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
                 end
             end
@@ -482,6 +492,9 @@ function SearchBox:show(text, job, began)
 end
 
 function SearchBox:prerender()
+    -- The game has one right-click menu for everything: once the one a chip opened has
+    -- closed, a menu opened later elsewhere is not this panel's.
+    if self.menuOpen and not Menus.isOpen() then self.menuOpen = nil end
     -- Between the native legend and symbol panels, whatever their size.
     local left = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getRight() or 0
     local right = self.map.symbolsUI and self.map.symbolsUI:isVisible() and self.map.symbolsUI.x or self.map.width
@@ -504,7 +517,6 @@ function SearchBox:prerender()
     local now = getTimestampMs()
     if text ~= self.pendingText then
         self.pendingText, self.pendingAt = text, now
-        self.rev = (self.rev or 0) + 1
     end
     if not Game.ready and (self:isTyping() or Util.trim(text) ~= "") then
         -- Someone is waiting for the index.

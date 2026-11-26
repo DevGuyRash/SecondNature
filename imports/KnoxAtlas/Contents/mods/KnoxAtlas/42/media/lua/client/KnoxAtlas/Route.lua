@@ -340,8 +340,12 @@ end
 -- (it sees the copy as Route.plan). `done(preview)` gets { plan, legs, length, before,
 -- revision } or nil when the change does nothing. Legs that nothing changed for are
 -- reused. Route.apply puts a preview in place only if the route has not changed since.
-function Route.preview(change, done)
+Route.previewSerial = 0
+function Route.preview(change, done, serial)
     if not Route.exists() then return false, "no route" end
+    -- Each preview asked for is numbered; one finishing after a newer one was asked for
+    -- is for an older question and is dropped.
+    if not serial then Route.previewSerial = Route.previewSerial + 1 serial = Route.previewSerial end
     local saved, trial = Route.plan, copy(Route.plan)
     quiet = true
     Route.plan = trial
@@ -425,6 +429,17 @@ function Route.preview(change, done)
         return false
     end
     local function finished()
+        -- The route changed while the legs were worked out: the comparison is for another route.
+        if p.revision ~= Route.version then
+            Log.step("route preview dropped", { why = "the route changed meanwhile", revision = p.revision, now = Route.version })
+            done(nil, "changed")
+            return
+        end
+        if serial ~= Route.previewSerial then
+            Log.step("route preview dropped", { why = "a newer preview was asked for" })
+            done(nil, "superseded")
+            return
+        end
         for _, l in ipairs(p.legs) do
             p.length = p.length + l.length + l.startGap + l.endGap
             -- A leg without roads (not ready, none near) is measured in a straight line.
@@ -483,7 +498,7 @@ function Route.newTrip() return Util.uid() end
 
 local function ensure()
     if not Route.plan then
-        Route.plan = { stops = {}, vias = {}, avoid = {}, prefer = {}, areas = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false, trip = Route.newTrip() }
+        Route.plan = { stops = {}, vias = {}, avoid = {}, prefer = {}, areas = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false, trip = Route.newTrip(), floorsKnown = true }
     end
     return Route.plan
 end
@@ -499,6 +514,7 @@ end
 -- target = { name, x, y, z, box = {x,y,x2,y2} or nil, building = id or nil }
 function Route.goTo(target)
     remember()
+    Route.keepDraft(Route.plan, "replaced")
     Route.plan = nil
     local stop = newStop(target)
     Route.plan.stops[1] = stop
@@ -513,7 +529,7 @@ local MOST_STOPS = 100
 function Route.addMany(targets, replace)
     if #targets == 0 then return 0 end
     remember()
-    if replace then Route.plan = nil end
+    if replace then Route.keepDraft(Route.plan, "replaced") Route.plan = nil end
     local plan = ensure()
     if replace then plan.active = false end
     local n = 0
@@ -529,8 +545,15 @@ function Route.addMany(targets, replace)
     return n
 end
 
--- where = "next", "last" or "best" (cheapest place in the order)
+-- where = "next", "last" or "best" (cheapest place in the order). A route holds at most
+-- MOST_STOPS stops besides the way back.
 function Route.addStop(target, where)
+    local count = 0
+    for _, s in ipairs(Route.plan and Route.plan.stops or {}) do if not s.back then count = count + 1 end end
+    if count >= MOST_STOPS then
+        Log.step("stop not added", { why = "the route is full", stops = count, name = target and target.name })
+        return false, "full"
+    end
     remember()
     local stop = newStop(target)
     local stops = Route.plan.stops
@@ -620,6 +643,7 @@ function Route.setRule(stop, rule, value)
     elseif rule == "after" then s.after = value
     elseif rule == "z" then s.z = value
     elseif rule == "approach" then s.approach = value
+    elseif rule == "dwell" then s.dwell = value
     else table.remove(Route.undo) return false end
     changed("stop " .. rule)
     return true
@@ -672,7 +696,10 @@ function Route.setDone(stop, done, skipped)
     remember()
     Route.plan.stops[i].done = done or nil
     Route.plan.stops[i].skipped = done and skipped or nil
-    if not done then for _, v in ipairs(Route.plan.vias) do if v.stop == stop.id then v.passed = nil end end end
+    if not done then
+        for _, v in ipairs(Route.plan.vias) do if v.stop == stop.id then v.passed = nil end end
+        Route.plan.stops[i].withoutRoad = nil
+    end
     changed(done and (skipped and "stop skipped" or "stop done") or "stop reopened")
     return true
 end
@@ -694,14 +721,16 @@ end
 
 -- Nearest-neighbour order improved by 2-opt, on straight-line distances. Good
 -- enough to untangle a list; not claimed to be optimal.
-function Route.optimise()
-    local plan = Route.plan
+--
+-- A job in steps (each a bounded number of distance comparisons, so 100 stops never hold
+-- up a frame), working on the list it is given and never on Route.plan itself. The
+-- result `out` gets { order, before, after } when a shorter order was found, or `why`:
+-- "same" (none shorter), "after" (no order keeps the rules), "few" (too few to order).
+Route.ORDER_PAIRS = 200 -- pair comparisons in one step of the 2-opt passes
+function Route.orderJob(stops, here)
+    local out = {}
     local done, rest = {}, {}
-    for _, s in ipairs(plan.stops) do if s.done then done[#done + 1] = s else rest[#rest + 1] = s end end
-    if #rest < 3 then return false end
-    local px, py = Route.env.position()
-    local here = { x = px, y = py }
-    -- Distances worked out once each: the 2-opt passes ask for the same pairs many times.
+    for _, s in ipairs(stops) do if s.done then done[#done + 1] = s else rest[#rest + 1] = s end end
     local sqrt, memo = math.sqrt, {}
     local function between(a, b)
         local row = memo[a]
@@ -722,90 +751,161 @@ function Route.optimise()
         end
         return sum
     end
-    local before = total(rest)
-    -- Locked stops keep their places; the others are put in the slots between them.
-    local fixed, free = {}, {}
-    for i, s in ipairs(rest) do if s.locked then fixed[i] = s else free[#free + 1] = s end end
-    if #free < 2 then return false end
+    local function withDone(list)
+        local whole = {}
+        for _, s in ipairs(done) do whole[#whole + 1] = s end
+        for _, s in ipairs(list) do whole[#whole + 1] = s end
+        return whole
+    end
     local function valid(list) return Route.orderProblem(list) == nil end
-    local order, at, pool = {}, here, {}
-    for i, s in ipairs(free) do pool[i] = s end
-    local placed = {}
+    local ids = {}
+    for _, s in ipairs(stops) do ids[s.id] = true end
+    -- Locked stops keep their places; the others are put in the slots between them.
+    local fixed, pool = {}, {}
+    for i, s in ipairs(rest) do if s.locked then fixed[i] = s else pool[#pool + 1] = s end end
+    if #rest < 3 or #pool < 2 then out.why = "few" return function() return true end, out end
+    local before = total(rest)
+    local order, at, placed, slot = {}, here, {}, 1
+    local scanK, scanBest, scanD = 1, nil, nil
     for _, s in ipairs(done) do placed[s.id] = true end
-    for slot = 1, #rest do
-        if fixed[slot] then
-            order[slot] = fixed[slot]
-        else
-            -- The nearest stop whose stop to come after is already in the order.
-            local best, bestD = nil, nil
-            for i, s in ipairs(pool) do
-                local ready = not s.after or placed[s.after] or not Route.indexOf({ id = s.after })
-                local d = between(at, s)
-                if ready and (not bestD or d < bestD) then best, bestD = i, d end
-            end
-            if not best then return false end
-            order[slot] = table.remove(pool, best)
+    local n, locksBefore, rules = #rest, nil, false
+    local pass, i, j, improved = 1, 1, 2, false
+    local phase = "near"
+    local function swap(lo, hi)
+        while lo < hi do
+            order[lo], order[hi] = order[hi], order[lo]
+            lo, hi = lo + 1, hi - 1
         end
-        at = order[slot]
-        placed[at.id] = true
     end
-    -- Turning a stretch round only changes the two joins at its ends.
-    local improved, passes, n = true, 0, #order
-    -- Locked stops never move, so how many lie before each slot is fixed: a stretch holds
-    -- one when the counts at its ends differ. Order rules are checked only if there are any.
-    local locksBefore, rules = { [0] = 0 }, false
-    for k = 1, n do
-        locksBefore[k] = locksBefore[k - 1] + (order[k].locked and 1 or 0)
-        if order[k].after then rules = true end
-    end
-    while improved and passes < 12 do
-        improved, passes = false, passes + 1
-        for i = 1, n - 1 do
-            for j = i + 1, n do
-                local a, b, c, d = order[i - 1] or here, order[i], order[j], order[j + 1]
-                local gain = between(a, b) - between(a, c)
-                if d then gain = gain + between(c, d) - between(b, d) end
-                local spansLock = locksBefore[j] - locksBefore[i - 1] > 0
-                if gain > 0.5 and not spansLock then
-                    local lo, hi = i, j
-                    while lo < hi do
-                        order[lo], order[hi] = order[hi], order[lo]
-                        lo, hi = lo + 1, hi - 1
+    local step = function()
+        if phase == "near" then
+            -- The nearest stop whose stop to come after is already in the order. A step
+            -- looks at a bounded number of stops, carrying on next step where it stopped.
+            local budget = Route.ORDER_PAIRS
+            while slot <= n and budget > 0 do
+                if fixed[slot] then
+                    order[slot] = fixed[slot]
+                else
+                    while scanK <= #pool and budget > 0 do
+                        local s = pool[scanK]
+                        local ready = not s.after or placed[s.after] or not ids[s.after]
+                        local d = between(at, s)
+                        if ready and (not scanD or d < scanD) then scanBest, scanD = scanK, d end
+                        scanK, budget = scanK + 1, budget - 1
                     end
-                    -- A turn that breaks an order the player set is turned back.
-                    local ok = true
-                    if rules then
-                        local whole = {}
-                        for _, s in ipairs(done) do whole[#whole + 1] = s end
-                        for _, s in ipairs(order) do whole[#whole + 1] = s end
-                        ok = valid(whole)
+                    if scanK <= #pool then return false end
+                    if not scanBest then out.why = "after" return true end
+                    order[slot] = table.remove(pool, scanBest)
+                    scanK, scanBest, scanD = 1, nil, nil
+                end
+                at = order[slot]
+                placed[at.id] = true
+                slot = slot + 1
+            end
+            if slot <= n then return false end
+            -- Locked stops never move, so how many lie before each slot is fixed: a
+            -- stretch holds one when the counts at its ends differ. Order rules are
+            -- checked only if there are any.
+            locksBefore = { [0] = 0 }
+            for k = 1, n do
+                locksBefore[k] = locksBefore[k - 1] + (order[k].locked and 1 or 0)
+                if order[k].after then rules = true end
+            end
+            phase = "turn"
+            return false
+        end
+        if phase == "turn" then
+            -- Turning a stretch round only changes the two joins at its ends.
+            local budget = Route.ORDER_PAIRS
+            while budget > 0 do
+                if j > n then
+                    i = i + 1
+                    j = i + 1
+                    if i > n - 1 then
+                        if not improved or pass >= 12 then phase = "end" return false end
+                        pass, i, j, improved = pass + 1, 1, 2, false
                     end
-                    if ok then improved = true
-                    else
-                        lo, hi = i, j
-                        while lo < hi do
-                            order[lo], order[hi] = order[hi], order[lo]
-                            lo, hi = lo + 1, hi - 1
-                        end
+                else
+                    budget = budget - 1
+                    local a, b, c, d = order[i - 1] or here, order[i], order[j], order[j + 1]
+                    local gain = between(a, b) - between(a, c)
+                    if d then gain = gain + between(c, d) - between(b, d) end
+                    if gain > 0.5 and locksBefore[j] - locksBefore[i - 1] == 0 then
+                        swap(i, j)
+                        -- A turn that breaks an order the player set is turned back.
+                        if rules and not valid(withDone(order)) then swap(i, j)
+                        else improved = true end
+                        -- A check of the rules walks the whole list: it counts as many.
+                        if rules then budget = budget - n end
                     end
+                    j = j + 1
                 end
             end
+            return false
         end
+        if not valid(withDone(order)) then out.why = "after" return true end
+        local current = total(order)
+        if current >= before - 0.5 then out.why = "same" out.before, out.after = before, before return true end
+        out.order, out.before, out.after = order, before, current
+        return true
     end
-    local whole = {}
-    for _, s in ipairs(done) do whole[#whole + 1] = s end
-    for _, s in ipairs(order) do whole[#whole + 1] = s end
-    if not valid(whole) then
-        Log.step("order not optimised", { why = "no order found that keeps the rules", stops = #rest })
-        return false, "after"
-    end
-    local current = total(order)
-    Log.step("order optimised", { before = Util.round(before), after = Util.round(math.min(before, current)), stops = #rest })
-    if current >= before - 0.5 then return false end
+    return step, out
+end
+
+-- The order a finished job found, put in place on `plan` (one change for undo).
+local function applyOrder(plan, out, version)
+    if not out.order then return false, out.why end
+    if version and version ~= Route.version then return false, "changed" end
+    local stops = {}
+    for _, s in ipairs(plan.stops) do if s.done then stops[#stops + 1] = s end end
+    for _, s in ipairs(out.order) do stops[#stops + 1] = s end
     remember()
-    for _, s in ipairs(order) do done[#done + 1] = s end
-    plan.stops = done
+    plan.stops = stops
     changed("optimise")
+    return true
+end
+
+-- The same at once (tests, the explorer): the job run to its end.
+function Route.optimise()
+    local plan = Route.plan
+    local px, py = Route.env.position()
+    local step, out = Route.orderJob(plan.stops, { x = px, y = py })
+    while not step() do end
+    Log.step(out.order and "order optimised" or "order not optimised", { why = out.why, before = out.before and Util.round(out.before), after = out.after and Util.round(out.after), stops = #plan.stops })
+    return applyOrder(plan, out)
+end
+
+-- Best order worked out in the background, then previewed (Route.preview) only if the
+-- route has not changed meanwhile. `done(preview)` as for Route.preview, or done(nil, why)
+-- with why "same", "after", "few" or "changed".
+function Route.previewOrder(done)
+    if not Route.exists() then return false, "no route" end
+    local version = Route.version
+    Route.previewSerial = Route.previewSerial + 1
+    local serial = Route.previewSerial
+    local px, py = Route.env.position()
+    -- On a copy of the list: the job never sees later edits, and they make it stale.
+    local list = {}
+    for k, s in ipairs(Route.plan.stops) do list[k] = s end
+    local step, out = Route.orderJob(list, { x = px, y = py })
+    local function finished()
+        Log.step("best order worked out", { why = out.why, before = out.before and Util.round(out.before), after = out.after and Util.round(out.after), stops = #list })
+        if Route.version ~= version then done(nil, "changed") return end
+        if serial ~= Route.previewSerial then
+            Log.step("best order dropped", { why = "a newer preview was asked for" })
+            done(nil, "superseded")
+            return
+        end
+        if not out.order then done(nil, out.why) return end
+        local ok, why = Route.preview(function() return applyOrder(Route.plan, out) end, done, serial)
+        if not ok then done(nil, why) end
+    end
+    -- The same key as other previews: asking for another stops this one.
+    if Route.env.background then Route.env.background(step, finished, function() done(nil, "failed") end, "routePreview")
+    else
+        while not step() do end
+        finished()
+    end
     return true
 end
 
@@ -956,7 +1056,7 @@ end
 function Route.start()
     if not Route.exists() then return false end
     if not Route.nextStop() then
-        for _, s in ipairs(Route.plan.stops) do s.done, s.skipped = nil, nil end
+        for _, s in ipairs(Route.plan.stops) do s.done, s.skipped, s.withoutRoad = nil, nil, nil end
         for _, v in ipairs(Route.plan.vias) do v.passed = nil end
     end
     Route.plan.active = true
@@ -972,6 +1072,7 @@ end
 
 function Route.clear()
     remember()
+    Route.keepDraft(Route.plan, "cleared")
     Route.plan = nil
     changed("clear")
 end
@@ -983,6 +1084,8 @@ end
 function Route.load(plan, how)
     remember()
     if Route.onLeave then Route.onLeave(Route.plan) end
+    -- A plan of its own (not a trip on a saved route) is kept to take back.
+    if Route.plan then Route.keepDraft(Route.plan, "replaced") end
     Route.plan = copy(plan)
     Route.plan.trip = Route.newTrip()
     Route.plan.from = plan.rid
@@ -990,7 +1093,7 @@ function Route.load(plan, how)
     Route.plan.objective = Route.plan.objective or Route.objective or "fast"
     Route.plan.nextId = Route.plan.nextId or (#Route.plan.stops + 1)
     Route.plan.active = false
-    for _, s in ipairs(Route.plan.stops) do s.done, s.skipped = nil, nil end
+    for _, s in ipairs(Route.plan.stops) do s.done, s.skipped, s.withoutRoad = nil, nil, nil end
     for _, v in ipairs(Route.plan.vias) do v.passed = nil end
     local x, y = Route.env.position()
     for _, s in ipairs(Route.plan.stops) do if s.back then s.x, s.y = math.floor(x), math.floor(y) end end
@@ -1094,6 +1197,112 @@ function Route.estimates(remaining, turns, speed)
     if speed and speed > 2 then steady = remaining / speed end
     return expected, steady
 end
+
+-- Planned minutes to stay at the stops not yet reached (a stop's "stay for" rule).
+function Route.dwellSeconds()
+    local sum = 0
+    for _, s in ipairs(Route.plan and Route.plan.stops or {}) do if not s.done and s.dwell then sum = sum + s.dwell * 60 end end
+    return sum
+end
+
+-- Plans let go of (replaced by another or cleared), the last few, newest first, to take
+-- back from the route menu. Only the last DRAFTS are kept: older ones are let go.
+Route.DRAFTS = 5
+Route.drafts = {}
+
+-- Two plans that say the same: stops, their rules and progress, road choices, areas and
+-- the objective; what only describes the trip or the draft itself is left out.
+local IGNORED = { trip = true, active = true, draftWhy = true }
+local function sameValue(a, b, depth)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" or depth > 6 then return false end
+    for k, v in pairs(a) do
+        if not (depth == 0 and IGNORED[k]) and not sameValue(v, b[k], depth + 1) then return false end
+    end
+    for k, v in pairs(b) do
+        if not (depth == 0 and IGNORED[k]) and a[k] == nil and v ~= nil then return false end
+    end
+    return true
+end
+local function samePlan(a, b)
+    return a ~= nil and b ~= nil and #a.stops == #b.stops and sameValue(a, b, 0)
+end
+
+function Route.keepDraft(plan, why)
+    if not plan or #plan.stops == 0 then return end
+    -- The same plan again (after an undo, or loaded and let go unchanged) is kept once.
+    for i, d in ipairs(Route.drafts) do
+        if samePlan(d, plan) then table.remove(Route.drafts, i) break end
+    end
+    local d = copy(plan)
+    d.active, d.draftWhy = false, why
+    table.insert(Route.drafts, 1, d)
+    while #Route.drafts > Route.DRAFTS do table.remove(Route.drafts) end
+    Route.Drafts.dirty = true
+end
+
+-- A draft back as the plan, as it was (reached stops stay reached); the plan it replaces
+-- becomes a draft in turn.
+function Route.restoreDraft(i)
+    local d = Route.drafts[i]
+    if not d then return false end
+    table.remove(Route.drafts, i)
+    Route.Drafts.dirty = true
+    -- Progress on a saved route's trip is kept for taking up again, as when loading another.
+    if Route.onLeave then Route.onLeave(Route.plan) end
+    if Route.plan then Route.keepDraft(Route.plan, "replaced") end
+    remember()
+    Route.plan = copy(d)
+    Route.plan.draftWhy, Route.plan.active = nil, false
+    Route.plan.vias, Route.plan.avoid, Route.plan.prefer = Route.plan.vias or {}, Route.plan.avoid or {}, Route.plan.prefer or {}
+    Route.plan.trip = Route.plan.trip or Route.newTrip()
+    changed("draft restored")
+    return true
+end
+
+-- Drafts as a file of their own (Game.KEPT): a line for each draft without its stops,
+-- then a line for each stop, so no line is long to write or read. Read a line a step on
+-- load; written in steps by the regular save and when the game saves. `valid(plan)` is
+-- set by Game (Places.aRoute), and each draft put together is checked with it.
+Route.Drafts = { dirty = false }
+function Route.Drafts.accept(row)
+    if row.t == "draft" and type(row.i) == "number" and type(row.plan) == "table" then return row end
+    if row.t == "stop" and type(row.i) == "number" and type(row.s) == "table" then return row end
+    return nil
+end
+function Route.Drafts.load(rows)
+    Route.drafts = {}
+    local byI, order = {}, {}
+    for _, row in ipairs(rows) do
+        if row.t == "draft" and not byI[row.i] then
+            byI[row.i] = row.plan
+            row.plan.stops = {}
+            order[#order + 1] = row.i
+        elseif row.t == "stop" and byI[row.i] then
+            local stops = byI[row.i].stops
+            stops[#stops + 1] = row.s
+        end
+    end
+    local dropped = 0
+    for _, i in ipairs(order) do
+        local plan = byI[i]
+        if #Route.drafts < Route.DRAFTS and Route.Drafts.valid and Route.Drafts.valid(plan) then Route.drafts[#Route.drafts + 1] = plan
+        else dropped = dropped + 1 end
+    end
+    if dropped > 0 then Log.warn("drafts", { what = "not loaded", dropped = dropped, why = "did not read as a route, or more than " .. Route.DRAFTS }) end
+    Route.Drafts.dirty = false
+end
+function Route.Drafts.rows()
+    local rows = {}
+    for i, d in ipairs(Route.drafts) do
+        local head = {}
+        for k, v in pairs(d) do if k ~= "stops" then head[k] = v end end
+        rows[#rows + 1] = { t = "draft", i = i, plan = head }
+        for _, s in ipairs(d.stops) do rows[#rows + 1] = { t = "stop", i = i, s = s } end
+    end
+    return rows
+end
+function Route.Drafts.reset() Route.Drafts.load({}) end
 
 -- Seconds to cover a distance at the pace learned from this player.
 function Route.seconds(tiles)

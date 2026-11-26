@@ -426,7 +426,7 @@ local function tripView()
         local target = Targets.stop(stop)
         local leg, sub = legs[stop.id], nil
         if not stop.done then number = number + 1 end
-        if stop.done then sub = stop.skipped and t("stopSkipped") or t("stopReached")
+        if stop.done then sub = stop.skipped and t("stopSkipped") or (stop.withoutRoad and t("stopReachedWithoutRoad") or t("stopReached"))
         elseif leg then
             local d = leg.length + leg.startGap + leg.endGap
             if view and view.stop.id == stop.id then d = view.remaining end
@@ -450,6 +450,7 @@ local function tripView()
         end
         local floor = Theme.floor(stop.z)
         if floor then rules[#rules + 1] = floor end
+        if stop.dwell then rules[#rules + 1] = t("ruleDwell", tostring(stop.dwell)) end
         if stop.approach then rules[#rules + 1] = t("ruleApproach", Game.distance(Util.dist(stop.x, stop.y, stop.approach.x, stop.approach.y))) end
         if #rules > 0 then sub = table.concat(rules, ", ") .. ((sub and sub ~= "") and ("  -  " .. sub) or "") end
         rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
@@ -504,11 +505,14 @@ local function tripView()
     local turns = 0
     for _, l in ipairs(Route.legs) do turns = turns + #(l.roads or {}) end
     local expected, steady = Route.estimates(total, turns, Game.steadySpeed())
+    -- Time planned at the stops, said apart from the driving.
+    local dwell = Route.dwellSeconds()
     local sub = Game.distance(total) .. "  -  " .. t("etaExpected", Util.duration(expected))
     -- With five or more legs timed, how far off such estimates have been.
     local lo, hi = require("KnoxAtlas/Travel").interval(expected)
     if lo then sub = sub .. " " .. t("etaRange", Util.duration(lo), Util.duration(hi)) end
     if steady then sub = sub .. "  -  " .. t("etaSteady", Util.duration(steady)) end
+    if dwell > 0 then sub = sub .. "  -  " .. t("etaDwell", Util.duration(dwell)) end
     local player = Game.player()
     local range, _, rangeLo, rangeHi = nil, nil, nil, nil
     if player then range, _, rangeLo, rangeHi = Vehicles.range(player) end

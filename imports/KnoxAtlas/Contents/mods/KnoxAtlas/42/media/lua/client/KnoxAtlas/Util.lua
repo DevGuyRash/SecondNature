@@ -55,8 +55,12 @@ end
 -- z (nil when not given), or nil when the text is anything else.
 function Util.parseCoords(text)
     if type(text) ~= "string" then return nil end
-    local t = string.lower(text)
+    local t = string.lower(Util.trim(text))
     if string.find(t, "%-%-") then return nil end
+    -- One pair of matching brackets around the whole may be there; none inside.
+    local inner = string.match(t, "^%(%s*(.-)%s*%)$") or string.match(t, "^%[%s*(.-)%s*%]$")
+    t = inner or t
+    if string.find(t, "[%(%)%[%]]") then return nil end
     local x, y, z
     if string.find(t, "[xyz]%s*[:=]") then
         -- Labelled: each of x, y (and z) once, in any order, and nothing else.
@@ -66,11 +70,11 @@ function Util.parseCoords(text)
             seen[label] = tonumber(v)
         end
         rest = string.gsub(rest, "[xyz]%s*[:=]%s*%-?%d+", " ")
-        if string.find(rest, "[^%s,;%(%)%[%]]") then return nil end
+        if string.find(rest, "[^%s,;]") then return nil end
         x, y, z = seen.x, seen.y, seen.z
         if not x or not y then return nil end
     else
-        t = string.gsub(t, "[%(%)%[%],;]", " ")
+        t = string.gsub(t, "[,;]", " ")
         -- Nothing but numbers and spaces may be left.
         if string.find(t, "[^%d%s%-]") then return nil end
         local n = {}

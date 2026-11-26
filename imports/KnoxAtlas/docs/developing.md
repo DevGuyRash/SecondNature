@@ -26,7 +26,7 @@
 
 All of it is built a millisecond or so per frame after loading, faster while someone waits at the search field. Nothing is cached on disk.
 
-**Work is done in steps.** Anything that can take more than a couple of milliseconds is a job: a step function called until it returns true (`Work`). `Work.now(key, step, done)` is for what the player asked for, and a new one replaces an unfinished one with the same key; `Work.add` is for the rest. Aim for steps under 2 ms. Still done in one go, because they are short or the game is busy anyway: "Shorter order", places and routes you save yourself, importing and exporting them, and everything when the game saves or closes. `Work.now` runs its first few milliseconds straight away, so quick answers never show "Working...". Every job has a plain version that runs to the end (`Search.run`, `Roads.route`, `Memory.load`) for tests.
+**Work is done in steps.** Anything that can take more than a couple of milliseconds is a job: a step function called until it returns true (`Work`). `Work.now(key, step, done)` is for what the player asked for, and a new one replaces an unfinished one with the same key; `Work.add` is for the rest. Aim for steps under 2 ms. Still done in one go, because they are short or the game is busy anyway: places and routes you save yourself, importing and exporting them, and everything when the game saves or closes. `Work.now` runs its first few milliseconds straight away, so quick answers never show "Working...". Every job has a plain version that runs to the end (`Search.run`, `Roads.route`, `Memory.load`) for tests.
 
 **Lua tables are heavy.** In Kahlua a small table is several hundred bytes, so anything kept in the tens of thousands is kept as text and taken apart when asked for; see `Loot`.
 
@@ -38,6 +38,7 @@ All of it is built a millisecond or so per frame after loading, faster while som
 - `IsoRoom:getContainer()` is empty for loaded rooms; walk the squares.
 - On a server the clock and account name are wrong when `OnGameStart` fires, and the clock is sent every ten seconds. Loading waits twelve.
 - On a client `getHoursSinceLastSeen()` and `isHasBeenLooted()` are not kept up to date.
+- Kahlua can leave a stale value in a parameter the caller left out: `f(a, b, { x = not t[i] or nil, y = z == nil or nil })` gave `f`'s sixth parameter `true` instead of nil (probed in 42.22.2; reference Lua gives nil). Pass every argument, `nil` included, where the last one is built from such expressions.
 - `ModData` is written only by a full save. See `Store.worldKey` for what that means after a crash.
 
 ## The log

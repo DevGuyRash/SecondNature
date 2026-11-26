@@ -62,7 +62,11 @@ local function inBox(box, x, y, pad)
     return box and x >= box[1] - pad and x <= box[3] + pad and y >= box[2] - pad and y <= box[4] + pad
 end
 
-local function arrived(stop, x, y)
+-- Reaching a stop: close enough, and on its floor when its floor is known (a flat map
+-- cannot tell the roof from the cellar). A floor not known (nil, on the stop or for the
+-- player) is not held against it; the ground floor (0) is a floor like any other.
+local function arrived(stop, x, y, z)
+    if stop.z ~= nil and z and math.floor(z) ~= stop.z then return false end
     local radius = Trip.env.arrive()
     if inBox(stop.box, x, y, math.min(radius, 6)) then return true end
     return Util.dist(stop.x, stop.y, x, y) <= radius
@@ -102,15 +106,47 @@ local function currentStreet(leg)
     return nil
 end
 
+-- Ticks off the chosen roads of a leg the player has driven: on it for a while, then
+-- near its end. Arriving while on it counts too: the stop can be reached (inside the
+-- arrival radius) before the road's end is.
+local function trackVias(leg, at, arriving, off)
+    for i, v in ipairs(leg.vias or {}) do
+        local span = leg.viaSpans and leg.viaSpans[i]
+        if span then
+            -- Being past it is not enough: it has to have been driven on (and being beside
+            -- it, off the road, is not being on it).
+            -- At arrival only an earlier sample counts: where the player stands now may be
+            -- beside the road, having come another way.
+            if not arriving and at > span[1] + 1 and at < span[2] and (off or 0) <= OFF_DRIVE then leg.onVia = i end
+            if not v.passed and leg.onVia == i and (at >= span[2] - 4 or arriving) then
+                v.passed = true
+                Route.dirty = true
+                Log.step("chosen road driven", { road = v.key, at = Util.round(at), arriving = arriving or nil })
+            end
+        end
+    end
+end
+
 -- Called a few times a second. Returns the view the HUD draws, or nil.
-function Trip.update(x, y)
+function Trip.update(x, y, z)
     if not (Route.plan and Route.plan.active) then Trip.view = nil return nil end
     local stop = Route.nextStop()
     if not stop then Trip.view = nil return nil end
     local now = Trip.env.now()
-    if arrived(stop, x, y) then
-        local trace = Log.begin("trip.arrive", { stop = stop.name, at = { math.floor(x), math.floor(y) } })
-        Route.plan.stops[Route.indexOf(stop)].done = true
+    if arrived(stop, x, y, z) then
+        local trace = Log.begin("trip.arrive", { stop = stop.name, at = { math.floor(x), math.floor(y), z } })
+        local reached = Route.plan.stops[Route.indexOf(stop)]
+        reached.done = true
+        local current = Route.legs[1]
+        if current and current.stop and current.stop.id == stop.id and not current.waiting and current.cum then
+            local off, at = locate(current, x, y)
+            trackVias(current, at, true, off)
+        end
+        -- Getting there is not driving the road chosen for it: said, not passed over.
+        for _, v in ipairs(Route.plan.vias) do
+            if v.stop == stop.id and not v.passed and not v.lost then reached.withoutRoad = true end
+        end
+        if reached.withoutRoad then Log.step("reached without the chosen road", { stop = stop.name }) end
         local following = Route.nextStop()
         if not following then Route.plan.active = false end
         Route.dirty = true
@@ -150,18 +186,7 @@ function Trip.update(x, y)
     else
         Trip.offSince = nil
     end
-    if not isOff and not leg.waiting then
-        for i, v in ipairs(leg.vias or {}) do
-            local span = leg.viaSpans[i]
-            -- Being past it is not enough: it has to have been driven on.
-            if at > span[1] + 1 and at < span[2] then leg.onVia = i end
-            if not v.passed and leg.onVia == i and at >= span[2] - 4 then
-                v.passed = true
-                Route.dirty = true
-                Log.step("chosen road driven", { road = v.key, at = Util.round(at) })
-            end
-        end
-    end
+    if not isOff and not leg.waiting then trackVias(leg, at, false, off) end
     local turn = nil
     for _, t in ipairs(Trip.turns) do if t.at > at + 3 then turn = t break end end
     local remaining = math.max(total - at, 0) + leg.endGap

@@ -114,6 +114,8 @@ function Search.lowerAll(list)
     return out
 end
 
+-- Every call passes all six arguments: Kahlua can leave a stale value in a parameter
+-- that is left out (see the engine traps in docs/developing.md).
 local function otherRecord(kind, text, extra, ids, pending, more)
     local record = { text = text, ids = ids, more = more }
     record.field = function(name)
@@ -284,7 +286,7 @@ function Search.job(text, x, y, limit, env)
                 room = World.rooms[r]
                 if not room then return true end
                 r = r + 1
-                local ok = Query.eval(tree, otherRecord("place", string.lower(Names.room(room)), { id = room }, { room }, { count = true }))
+                local ok = Query.eval(tree, otherRecord("place", string.lower(Names.room(room)), { id = room }, { room }, { count = true }, nil))
                 -- Only worth counting where the answer could still be yes.
                 if ok == false then room = nil return false end
                 list, i, known = World.byRoom[room], 1, 0
@@ -293,7 +295,7 @@ function Search.job(text, x, y, limit, env)
                 local index = list[i]
                 if not index then
                     local id, n = room, known
-                    local ok, score, why = Query.eval(tree, otherRecord("place", string.lower(Names.room(id)), { id = id, count = n }, { id }))
+                    local ok, score, why = Query.eval(tree, otherRecord("place", string.lower(Names.room(id)), { id = id, count = n }, { id }, nil, nil))
                     take("place", ok, (score or 5 + #id / 100) + 0.3, why, function() return { title = Names.room(id), room = id, count = n } end)
                     room = nil
                     return false
@@ -312,7 +314,7 @@ function Search.job(text, x, y, limit, env)
                 if not street then return true end
                 s = s + 1
                 if not named[street.name] then
-                    local ok, score, why = Query.eval(tree, otherRecord("street", street.lower))
+                    local ok, score, why = Query.eval(tree, otherRecord("street", street.lower, nil, nil, nil, nil))
                     if ok == true or ok == nil then
                         -- Any stretch of a street the player has seen will do: the middle,
                         -- or else the first there is.
@@ -361,10 +363,12 @@ function Search.job(text, x, y, limit, env)
                             v = Packs.view(id, at)
                             local more = {}
                             for _, name in ipairs(v.names) do if name ~= string.lower(v.name) then more[#more + 1] = { name, "explanation" } end end
-                            record = otherRecord("listed", string.lower(v.name), { cat = v.cat, source = Search.lowerAll(v.sources) }, nil, not v.cat and { cat = true } or nil, more)
+                            -- No category or floor given is not known, not "none".
+                            record = otherRecord("listed", string.lower(v.name), { cat = v.cat, source = Search.lowerAll(v.sources), floor = v.z }, nil, { cat = not v.cat or nil, floor = v.z == nil or nil }, more)
                         else
                             -- No category given is not known, not "none".
-                            record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { string.lower(id) } }, nil, not c.cat[at] and { cat = true } or nil)
+                            local z = c.z[at] ~= false and c.z[at] or nil
+                            record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { string.lower(id) }, floor = z }, nil, { cat = not c.cat[at] or nil, floor = z == nil or nil }, nil)
                         end
                         local px, py = v and v.x or c.x[at], v and v.y or c.y[at]
                         if env.along and fields.along then
@@ -390,6 +394,7 @@ function Search.job(text, x, y, limit, env)
     end
     local sources, si, sj = nil, 1, 1
     phases[#phases + 1] = function()
+        -- Called with all six arguments (the Kahlua trap in docs/developing.md).
         local function near(kind, bonus, text, row, extra, more)
             if row.x and env.along and fields.along then
                 extra = extra or {}
@@ -411,16 +416,16 @@ function Search.job(text, x, y, limit, env)
             end
             local vehicles = {}
             if looks("vehicle") then for _, v in pairs(Memory.vehicles) do if v.own then vehicles[#vehicles + 1] = v end end end
-            add("vehicle", vehicles, function(v) near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y }) end)
+            add("vehicle", vehicles, function(v) near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y }, nil, nil) end)
             add("saved", Places.list, function(place)
                 local tags = {}
                 for i, tag in ipairs(place.tags or {}) do tags[i] = tag end
                 near("saved", -0.8, place.name, { title = place.name, place = place, x = place.x, y = place.y },
-                    { tag = place.tags and tags or nil, folder = place.folder and string.lower(place.folder) or nil },
+                    { tag = place.tags and tags or nil, folder = place.folder and string.lower(place.folder) or nil, floor = place.z },
                     place.note and { { string.lower(place.note), "note" } } or nil)
             end)
-            add("route", Places.routes, function(route) near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops, tag = route.tags }) end)
-            add("search", Places.searches, function(saved) near("search", -0.5, saved.name, { title = saved.name, search = saved }) end)
+            add("route", Places.routes, function(route) near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops, tag = route.tags }, nil) end)
+            add("search", Places.searches, function(saved) near("search", -0.5, saved.name, { title = saved.name, search = saved }, nil, nil) end)
             add("setting", env.settings or {}, function(st) near("setting", 0.5, st.name, { title = st.name, setting = st.id }, nil, { { string.lower(st.tip), "explanation" } }) end)
             local Packs = require "KnoxAtlas/Packs"
             add("source", Packs.list, function(id)
@@ -428,7 +433,7 @@ function Search.job(text, x, y, limit, env)
                 near("source", 0.3, m and m.name or id, { title = m and m.name or id, source = id }, { source = { string.lower(id) } },
                     m and { { string.lower(m.attribution), "explanation" }, { string.lower(id), "explanation" } } or nil)
             end)
-            add("collection", Places.collections, function(c) near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }) end)
+            add("collection", Places.collections, function(c) near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }, nil) end)
             si, sj = 1, 1
         end
         for _ = 1, batch * 2 do

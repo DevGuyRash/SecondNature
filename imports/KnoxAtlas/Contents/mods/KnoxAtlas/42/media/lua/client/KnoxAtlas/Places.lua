@@ -32,7 +32,8 @@ local function aPlace(row)
     -- Only the fields a saved place has; anything else in a file is left behind.
     local p = { name = string.sub(row.name, 1, LONGEST), x = math.floor(row.x), y = math.floor(row.y) }
     if type(row.id) == "number" then p.id = row.id end
-    p.z = (type(row.z) == "number" and row.z >= -32 and row.z <= 32) and math.floor(row.z) or 0
+    -- A floor not known stays not known (nil), not the ground floor.
+    p.z = (type(row.z) == "number" and row.z >= -32 and row.z <= 32) and math.floor(row.z) or nil
     if type(row.note) == "string" and row.note ~= "" then p.note = string.sub(row.note, 1, NOTE) end
     if type(row.folder) == "string" and row.folder ~= "" then p.folder = string.sub(row.folder, 1, LONGEST) end
     if type(row.tags) == "table" then
@@ -94,6 +95,14 @@ function Places.aRoute(row)
         if stop.after ~= nil and type(stop.after) ~= "number" then return nil end
         if stop.z ~= nil and (type(stop.z) ~= "number" or stop.z ~= math.floor(stop.z) or stop.z < -32 or stop.z > 31) then return nil end
         if stop.approach ~= nil and (type(stop.approach) ~= "table" or not coordinate(stop.approach.x) or not coordinate(stop.approach.y)) then return nil end
+        if stop.dwell ~= nil and not Util.whole(stop.dwell, 1, 1440) then return nil end
+        if stop.withoutRoad ~= nil and type(stop.withoutRoad) ~= "boolean" then return nil end
+    end
+    -- Before floors could be not known, every stop without one was given the ground floor
+    -- (0): in such a plan, 0 is read as not known, so arrival is not held to it.
+    if row.floorsKnown ~= true then
+        for _, stop in ipairs(row.stops) do if stop.z == 0 then stop.z = nil end end
+        row.floorsKnown = true
     end
     -- Unique ids, and rules that point at a stop that is there and could be kept.
     if not require("KnoxAtlas/Order").valid(row.stops) then return nil end
@@ -412,7 +421,7 @@ function Places.save()
 end
 
 function Places.add(name, x, y, z, icon)
-    local place = { id = Places.nextId, name = name, x = math.floor(x), y = math.floor(y), z = z or 0, icon = icon or "map_star", color = "yellow" }
+    local place = { id = Places.nextId, name = name, x = math.floor(x), y = math.floor(y), z = z, icon = icon or "map_star", color = "yellow" }
     Places.nextId = Places.nextId + 1
     Places.list[#Places.list + 1] = place
     Places.save()
@@ -458,7 +467,7 @@ end
 local function template(plan)
     local t = copy(plan)
     t.active = nil
-    for _, s in ipairs(t.stops or {}) do s.done, s.skipped = nil, nil end
+    for _, s in ipairs(t.stops or {}) do s.done, s.skipped, s.withoutRoad = nil, nil, nil end
     for _, v in ipairs(t.vias or {}) do v.passed = nil end
     return t
 end

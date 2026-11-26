@@ -1365,7 +1365,7 @@ end)
 test("a saved place that makes no sense is left out; one with a bad extra keeps the rest", function()
     eq(Places.aPlace({ name = "x" }), nil) eq(Places.aPlace({ name = "", x = 1, y = 1 }), nil) eq(Places.aPlace({ name = "x", x = -5, y = 1 }), nil)
     local p = Places.aPlace({ name = string.rep("n", 300), x = 1, y = 2, z = 99, tags = { "a", 7, "b" }, note = 5, folder = "" })
-    eq(#p.name, 200) eq(p.z, 0) eq(table.concat(p.tags, ","), "a,b") eq(p.note, nil) eq(p.folder, nil)
+    eq(#p.name, 200) eq(p.z, nil, "a floor that makes no sense is not known, not the ground floor") eq(table.concat(p.tags, ","), "a,b") eq(p.note, nil) eq(p.folder, nil)
     local q = Places.aPlace({ name = "x", x = 1, y = 1, z = 4.5, tags = { "Food", " " }, icon = "../../../../x", extra = string.rep("y", 1000) })
     eq(q.z, 4) eq(table.concat(q.tags, ","), "food") eq(q.icon, "map_star") eq(q.extra, nil, "nothing that a saved place does not have")
     local r = Places.aRoute({ name = "R", stops = { { id = 3, name = "s", x = 1, y = 1 } } })
@@ -2081,7 +2081,11 @@ test("every choice in the + Filter menu adds a filter the search reads", functio
     UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
     getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
     getText = getText or function(k) return k end
+    -- Loading the menu loads Game, which sets the game's own Route.env and Trip.env; the
+    -- tests' ones are put back.
+    local routeEnv, tripEnv = Route.env, Trip.env
     local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    Route.env, Trip.env = routeEnv, tripEnv
     local tree = Query.parse("axe")
     local job = { facets = { cat = { tool = 3, weapon = 1 }, mod = { base = 4 } }, labels = { tool = "Tools" } }
     local applied, current = {}, nil
@@ -2132,6 +2136,376 @@ test("menu values are one condition each, whatever they hold; a second kind wide
     eq(Query.print(Query.toggle(Query.parse("axe kind:item"), "kind", "place")), "axe kind:item,place")
     local t2 = Query.parse("axe NOT \"baseball bat\"")
     eq(t2 ~= nil, true) eq(Query.print(t2), 'axe NOT "baseball bat"', "a phrase is left out whole")
+end)
+
+-- Remaining features, batch 2 ---------------------------------------------------------------
+test("a stop on a floor is reached only on that floor; reaching it without its chosen road is said", function()
+    town2() px, py = 100, 10
+    local stop = Route.goTo({ name = "Upstairs", x = 300, y = 10, z = 2 })
+    Trip.update(300, 10, 0)
+    eq(Route.plan.stops[1].done, nil, "the right spot on the wrong floor is not arrival")
+    Trip.update(300, 10, 2)
+    eq(Route.plan.stops[1].done, true)
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    Route.start()
+    Trip.update(300, 10, nil)
+    eq(Route.plan.stops[1].done, true) eq(Route.plan.stops[1].withoutRoad, true, "Main St was never driven")
+end)
+test("planned stays add to the time, and are checked when saved", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 200, y = 100 }, "last")
+    Route.setRule(stopNamed("A"), "dwell", 15) Route.setRule(stopNamed("B"), "dwell", 30)
+    eq(Route.dwellSeconds(), 45 * 60)
+    Route.setDone(stopNamed("A"), true)
+    eq(Route.dwellSeconds(), 30 * 60, "stays at stops reached are over")
+    eq(Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 1, dwell = 0 } } }), nil, "a stay of nothing is not a stay")
+end)
+test("a plan replaced or cleared can be taken back from recent plans", function()
+    town2() px, py = 0, 100
+    Route.clear()
+    Route.drafts = {}
+    Route.goTo({ name = "First", x = 100, y = 100 })
+    Route.goTo({ name = "Second", x = 200, y = 100 })
+    eq(#Route.drafts, 1) eq(Route.drafts[1].stops[1].name, "First")
+    Route.clear()
+    eq(#Route.drafts, 2) eq(Route.drafts[1].stops[1].name, "Second", "newest first")
+    eq(Route.restoreDraft(2), true) eq(Route.plan.stops[1].name, "First")
+    for k = 1, 10 do Route.goTo({ name = "p" .. k, x = k, y = 1 }) end
+    eq(#Route.drafts, Route.DRAFTS, "only the last few")
+end)
+test("revisit forecasts are scored in fifths, with what was found in each", function()
+    Revisit.reset()
+    local key = "g|sp|kitchen|2"
+    for i = 1, 40 do Revisit.observe(key, "b" .. i, i * 24, i % 4 ~= 0) end
+    local r = Revisit.reliability(key)
+    eq(r.n, 40) eq(#r.bins > 0, true)
+    local total = 0
+    for _, b in ipairs(r.bins) do total = total + b.n eq(b.forecast >= b.from and b.forecast <= b.to, true, "each forecast falls in its fifth") end
+    eq(total, 40, "every outcome is in one fifth")
+    Revisit.load(Revisit.rows())
+    eq(Revisit.reliability(key).n, 40, "kept")
+    Revisit.reset()
+end)
+test("floor is a field: a saved place on a floor is found by it", function()
+    files = {} Store.open(1) Places.load()
+    Places.add("Attic", 5, 5, 2, "map_star") Places.add("Porch", 6, 6, 0, "map_star")
+    local rows = Search.run("kind:saved floor=2", 0, 0, 10, {}) eq(#rows, 1) eq(rows[1].title, "Attic")
+    rows = Search.run("kind:saved floor<1", 0, 0, 10, {}) eq(#rows, 1) eq(rows[1].title, "Porch")
+end)
+test("forgetting a source drops it and the choices about it", function()
+    loadPacks({ A = { manifestLine("alpha", "up-a", 1), '{"id":"1","name":"A","x":1,"y":1}', '{"end":1}' } }, {}, { { id = "alpha" } })
+    Packs.prefer("alpha", "name")
+    Packs.forget("alpha")
+    eq(Packs.providers.alpha, nil) eq(#Packs.list, 0) eq(#Packs.settings.first.name, 0) eq(#(Packs.known or {}), 0)
+    Packs.reset()
+end)
+
+test("second review: values, patterns and numbers read back exactly as they were built", function()
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    local function back(text) local t1 = Query.parse(text) return t1 and Query.print(Query.parse(Query.print(t1))) end
+    local q = Query.parse(FilterMenu.term("name", "?"))
+    eq(q.op, "has", "a value of ? is a value, not 'unknown'") eq(Query.parse(Query.print(q)).op, "has")
+    eq(Query.parse(Query.print(Query.parse(FilterMenu.term("name", ":foo")))).values[1], ":foo")
+    eq(Query.parse("weight:,,"), nil, "an empty list is unfinished, not an error")
+    eq(Query.parse("/" .. FilterMenu.pattern([[a\\/,b]]) .. "/").op, "regex", "two backslashes then a slash: the slash is escaped")
+    eq(Query.parse("/" .. FilterMenu.pattern([[a\/b]]) .. "/").op, "regex")
+    local tiny = Query.parse("weight=0.00000000001")
+    eq(tiny ~= nil, true) eq(Query.parse(Query.print(tiny)).value, tiny.value, "a tiny number reads back the same")
+    local big = Query.parse("count=123456789012345678901")
+    eq(Query.parse(Query.print(big)).value, big.value, "and a huge one")
+    eq(back('name:a,"b"'), 'name:a,b', "a quoted value in a list stands for itself")
+    local g = Query.addGroup(Query.parse(""), "weight>=1 weight<=5")
+    eq(#Query.parts(g), 1, "a range added to an empty search is one chip")
+    eq(Util.parseCoords("10835,10144][1"), nil, "stray brackets")
+    local r = { Util.parseCoords("(10835, 10144)") } eq(r[1], 10835, "one pair around the whole is fine")
+end)
+
+test("third review: quoted lists stay one filter; ranges read dashes; ranges and groups can be changed back", function()
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    -- Mod ids with an underscore: picking two and then the first again leaves the second only.
+    local q = Query.toggle(Query.parse(""), "mod", "brita_2")
+    q = Query.parse(Query.print(Query.toggle(q, "mod", "authenticz")))
+    eq(Query.print(q), 'mod:"brita_2",authenticz', "one filter with two values")
+    eq(Query.hasFilter(q, "mod", "brita_2"), true, "the first is still ticked")
+    eq(Query.print(Query.toggle(q, "mod", "brita_2")), "mod:authenticz", "clicking it again takes it away")
+    eq(Query.parse('mod:"a,b",c').values[1], "a,b", "a comma inside quotes is part of the value")
+    eq(#Query.parse('mod:"a,b",c').values, 2)
+    eq(Query.parse('mod:"a" x').op, "and", "a quoted value then a word")
+    eq(Query.parse('mod:"a",'), nil, "a list ending in a comma is unfinished")
+    eq(Query.print(Query.parse('cat:a"b')), 'cat:a"b', "a quote inside a plain value stays")
+    -- Ranges: a dash is a separator; a unit written once counts for both ends.
+    eq(FilterMenu.rangeText("weight", "1-5"), "weight>=1 weight<=5")
+    eq(FilterMenu.rangeText("weight", "5 to 1"), "weight>=1 weight<=5", "smaller end first")
+    eq(FilterMenu.rangeText("age", "1d-12"), "age>=1d age<=12d", "a unit written once is the unit of both ends")
+    eq(FilterMenu.rangeText("age", "30h-1d"), "age>=1d age<=30h", "30 hours is more than 1 day: smaller first")
+    eq(FilterMenu.rangeText("age", "2-5d"), "age>=2d age<=5d")
+    eq(FilterMenu.rangeText("weight", "2-5kg"), "weight>=2kg weight<=5kg")
+    eq(FilterMenu.rangeText("weight", "1--5"), nil, "two dashes are not a range")
+    eq(FilterMenu.rangeText("weight", "1 5 9"), nil)
+    eq(FilterMenu.rangeText("weight", "a to b"), nil)
+    -- A range chip offers to change the range; a group chip offers to take it apart.
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local saved = Ask.text
+    Ask.text = function(_, _, _, cb) cb("3-7") end
+    local tree = Query.addGroup(Query.parse("axe"), "weight>=1 weight<=5")
+    local out
+    local rows = FilterMenu.part(tree, Query.parts(tree)[2], function(t2) out = Query.print(t2) end)
+    local function find(id) for _, r in ipairs(rows) do if r.id == id then return r end end end
+    find("changeRange").run()
+    eq(out, "axe (weight>=3 weight<=7)", "the range replaced in its place")
+    find("ungroup").run()
+    eq(out, "axe weight>=1 weight<=5", "taken apart into its conditions")
+    Ask.text = saved
+    eq(Query.replace(Query.parse("axe saw"), 1, "ALL_OF(a, b) WITHIN building"), nil, "ALL_OF cannot replace one part")
+end)
+
+test("best order is worked out in steps and previewed only if the route did not change", function()
+    Route.clear()
+    px, py = 0, 0
+    -- On a line east of the player, listed out of order: the shortest order is by distance.
+    local xs = { 50, 10, 90, 30, 70, 20, 80, 40, 60, 100 }
+    local stops = {}
+    for k, x in ipairs(xs) do stops[k] = { name = "s" .. x, x = x, y = 0 } end
+    Route.addMany(stops, true)
+    local step, out = Route.orderJob(Route.plan.stops, { x = 0, y = 0 })
+    local steps = 1
+    while not step() do steps = steps + 1 end
+    local got = {}
+    for k, s in ipairs(out.order) do got[k] = s.name end
+    eq(table.concat(got, ","), "s10,s20,s30,s40,s50,s60,s70,s80,s90,s100")
+    eq(out.after, 100, "100 m out along the line") eq(steps > 1, true, "more than one step")
+    -- 100 stops: no step compares more pairs than allowed.
+    local many = {}
+    for k = 1, 100 do many[k] = { name = "m" .. k, x = (k * 37) % 101, y = (k * 53) % 97 } end
+    Route.addMany(many, true)
+    local calls, most, count = 0, 0, 0
+    local real = math.sqrt
+    math.sqrt = function(v) count = count + 1 return real(v) end
+    local step2 = Route.orderJob(Route.plan.stops, { x = 0, y = 0 })
+    local finished = false
+    while not finished do
+        count = 0
+        finished = step2()
+        calls = calls + 1
+        if count > most then most = count end
+    end
+    math.sqrt = real
+    -- Each pair compared asks for at most four new distances.
+    eq(most <= 4 * Route.ORDER_PAIRS + 100, true, "bounded step: " .. most) eq(calls > 10, true)
+    -- Already in order: nothing shorter.
+    Route.addMany({ { name = "a", x = 10, y = 0 }, { name = "b", x = 20, y = 0 }, { name = "c", x = 30, y = 0 } }, true)
+    local s3, o3 = Route.orderJob(Route.plan.stops, { x = 0, y = 0 })
+    while not s3() do end
+    eq(o3.why, "same") eq(o3.order, nil)
+    -- In the background: the route changed before the job ended, so nothing is shown.
+    Route.addMany(stops, true)
+    local pending, finish
+    Route.env.background = function(st, fin) pending, finish = st, fin end
+    local got2, why2 = "none", nil
+    Route.previewOrder(function(p, why) got2, why2 = p, why end)
+    Route.setReturn(true)
+    while not pending() do end
+    finish()
+    eq(got2, nil) eq(why2, "changed")
+    -- Unchanged: the preview comes, and the route is not touched until it is applied.
+    Route.setReturn(false)
+    local before = Route.plan.stops[1].name
+    got2 = "none"
+    Route.previewOrder(function(p, why) got2, why2 = p, why end)
+    -- Two jobs: the order, then the preview's legs.
+    for _ = 1, 2 do
+        if got2 == "none" then while not pending() do end finish() end
+    end
+    Route.env.background = nil
+    eq(type(got2), "table") eq(Route.plan.stops[1].name, before, "a preview changes nothing")
+    eq(Route.apply(got2), true) eq(Route.plan.stops[1].name, "s10")
+    Route.clear()
+end)
+
+-- Fourth review (Claude and GPT) -----------------------------------------------------------
+test("fourth review: the ground floor is a floor; a floor not known is any floor", function()
+    town2() px, py = 100, 10
+    Route.goTo({ name = "Ground", x = 300, y = 10, z = 0 }) Route.start()
+    Trip.update(300, 10, 2)
+    eq(Route.plan.stops[1].done, nil, "upstairs is not the ground floor")
+    Trip.update(300, 10, 0)
+    eq(Route.plan.stops[1].done, true)
+    Route.goTo({ name = "Anywhere", x = 300, y = 10 }) Route.start()
+    Trip.update(300, 10, 2)
+    eq(Route.plan.stops[1].done, true, "no floor known: reached on any")
+end)
+test("fourth review: driving the chosen road to a stop just past its end is driving it", function()
+    town2() px, py = 100, 10 now = 0
+    Route.goTo({ name = "End", x = 300, y = 110 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    Route.start()
+    Route.calculate("test")
+    for _, p in ipairs({ { 100, 60 }, { 100, 99 }, { 130, 100 }, { 160, 100 }, { 190, 100 }, { 220, 100 }, { 250, 100 }, { 280, 100 }, { 289, 100 } }) do
+        now = now + 1000 px, py = p[1], p[2] Trip.update(px, py, 0)
+    end
+    eq(Route.plan.stops[1].done, true, "reached at (289, 100), 14.9 tiles away")
+    eq(Route.plan.vias[1].passed, true) eq(Route.plan.stops[1].withoutRoad, nil)
+end)
+test("fourth review: 'reached without its road' belongs to one trip", function()
+    town2() px, py = 100, 10
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    Route.start()
+    Trip.update(300, 10, nil)
+    eq(Route.plan.stops[1].withoutRoad, true)
+    local saved = Places.template(Route.export())
+    eq(saved.stops[1].withoutRoad, nil, "not in a saved route")
+    Route.start()
+    eq(Route.plan.stops[1].done, nil) eq(Route.plan.stops[1].withoutRoad, nil, "a new trip starts clean")
+end)
+test("fourth review: recent plans keep a plan once, and come back as they were", function()
+    town2() px, py = 0, 100
+    Route.clear() Route.drafts = {}
+    Route.goTo({ name = "A", x = 100, y = 100 })
+    Route.goTo({ name = "B", x = 200, y = 100 })
+    Route.undoLast()
+    eq(Route.plan.stops[1].name, "A")
+    Route.goTo({ name = "B", x = 200, y = 100 })
+    local count = 0
+    for _, d in ipairs(Route.drafts) do if d.stops[1].name == "A" then count = count + 1 end end
+    eq(count, 1, "A once, after go to, undo and go to again")
+    Route.goTo({ name = "C", x = 300, y = 100 }) Route.addStop({ name = "D", x = 350, y = 100 }, "last")
+    Route.setDone(stopNamed("C"), true)
+    Route.clear()
+    eq(Route.drafts[1].stops[1].name, "C")
+    eq(Route.restoreDraft(1), true)
+    eq(Route.plan.stops[1].name, "C") eq(Route.plan.stops[1].done, true, "a reached stop stays reached")
+    -- Kept as a file of their own, a line per draft and per stop, each draft put together
+    -- and checked like a saved route.
+    local before, names = #Route.drafts, {}
+    for i, d in ipairs(Route.drafts) do names[i] = #d.stops .. ":" .. d.stops[1].name end
+    local rows = Route.Drafts.rows()
+    local back = {}
+    for _, r in ipairs(rows) do back[#back + 1] = Route.Drafts.accept(r) end
+    eq(#back, #rows) eq(Route.Drafts.accept({ stops = "nonsense" }), nil)
+    eq(#rows > before, true, "a stop a line")
+    Route.Drafts.load(back) eq(#Route.drafts, before)
+    for i, d in ipairs(Route.drafts) do eq(#d.stops .. ":" .. d.stops[1].name, names[i]) end
+    -- A draft whose stops do not read as a route is left out, not loaded half.
+    Route.Drafts.load({ { t = "draft", i = 1, plan = {} }, { t = "stop", i = 1, s = { name = "x" } } })
+    eq(#Route.drafts, 0)
+    Route.clear() Route.drafts = {}
+end)
+test("fourth review: a range on its own stays a range; ranges with signs and dots; numbers that read back", function()
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    local alone = Query.parse(Query.print(Query.addGroup(Query.parse(""), "weight>=1 weight<=5")))
+    eq(#Query.parts(alone), 1, "one chip after printing and reading back")
+    local rows = FilterMenu.part(alone, Query.parts(alone)[1], function() end)
+    local ids = {}
+    for _, r in ipairs(rows) do ids[r.id] = true end
+    eq(ids.changeRange, true) eq(ids.ungroup, true)
+    eq(Query.print(alone), "(weight>=1 weight<=5)")
+    eq(FilterMenu.rangeText("floor", "1 to -1"), "floor>=-1 floor<=1", "a basement is below zero")
+    eq(FilterMenu.rangeText("floor", "-2 to 0"), "floor>=-2 floor<=0")
+    eq(FilterMenu.rangeText("floor", "1-3"), "floor>=1 floor<=3", "a dash between numbers is still a separator")
+    eq(FilterMenu.rangeText("weight", "1..5"), "weight>=1 weight<=5")
+    eq(FilterMenu.rangeText("weight", "1 to -1"), nil, "a weight is never below zero: two dashes or a sign is refused")
+    eq(Query.parse("weight=1e999"), nil, "too big to compare with")
+    eq(FilterMenu.term("cat", ""), nil) eq(FilterMenu.term("cat", '""'), nil)
+    eq(Util.parseCoords("(10835,10144]"), nil, "brackets that do not match")
+    eq(Util.parseCoords("[10835, 10144]"), 10835)
+end)
+
+test("fifth review: distinct plans stay distinct; a preview made stale while its legs are worked out is dropped; a route holds 100 stops", function()
+    town2() px, py = 0, 100
+    Route.clear() Route.drafts = {}
+    Route.goTo({ name = "A", x = 100, y = 100 }) Route.addStop({ name = "B", x = 200, y = 100 }, "last")
+    Route.keepDraft(Route.plan, "test")
+    Route.setRule(stopNamed("A"), "approach", { x = 110, y = 100 })
+    Route.keepDraft(Route.plan, "test")
+    eq(#Route.drafts, 2, "a changed place to leave the vehicle is another plan")
+    Route.keepDraft(Route.plan, "test")
+    eq(#Route.drafts, 2, "the same plan again is kept once")
+    -- The order is worked out, then the route changes while the preview's legs are.
+    local xs = { 50, 10, 90, 30, 70 }
+    local stops = {}
+    for k, x in ipairs(xs) do stops[k] = { name = "s" .. x, x = x, y = 0 } end
+    Route.addMany(stops, true)
+    local pending, finish
+    Route.env.background = function(st, fin) pending, finish = st, fin end
+    local got, why = "none", nil
+    Route.previewOrder(function(p, w) got, why = p, w end)
+    while not pending() do end
+    finish()
+    Route.setReturn(true)
+    while not pending() do end
+    finish()
+    Route.env.background = nil
+    eq(got, nil) eq(why, "changed")
+    Route.setReturn(false)
+    local many = {}
+    for k = 1, 100 do many[k] = { name = "m" .. k, x = k, y = 0 } end
+    Route.addMany(many, true)
+    local ok, full = Route.addStop({ name = "one more", x = 5, y = 5 }, "last")
+    eq(ok, false) eq(full, "full") eq(#Route.plan.stops, 100)
+    -- A thousand stops: the nearest-first part looks at a bounded number of stops a step.
+    local big = {}
+    for k = 1, 1000 do big[k] = { id = k, name = "b" .. k, x = (k * 37) % 1009, y = (k * 53) % 997 } end
+    local real, count, most = math.sqrt, 0, 0
+    math.sqrt = function(v) count = count + 1 return real(v) end
+    local step = Route.orderJob(big, { x = 0, y = 0 })
+    for _ = 1, 50 do count = 0 step() if count > most then most = count end end
+    math.sqrt = real
+    eq(most <= 4 * Route.ORDER_PAIRS, true, "bounded: " .. most)
+    Route.clear() Route.drafts = {}
+end)
+test("fifth review: signs after a dash, numbers too long to be numbers, one pair of brackets", function()
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    eq(FilterMenu.rangeText("floor", "-2--1"), "floor>=-2 floor<=-1")
+    eq(FilterMenu.rangeText("weight", "1--5"), nil)
+    eq(Query.parse("weight=" .. string.rep("9", 309)), nil, "infinity is not a weight")
+    eq(Util.parseCoords("([10835,10144])"), nil, "brackets inside brackets")
+end)
+
+test("sixth review: coming from beside the road is not driving it; old plans' floor 0; the newest preview wins; blank phrases", function()
+    town2() px, py = 100, 10 now = 0
+    Route.goTo({ name = "End", x = 300, y = 110 })
+    Route.chooseRoad(Roads.at(200, 100, 10), "use")
+    Route.start() Route.calculate("test")
+    for _, p in ipairs({ { 292, 135 }, { 292, 116 } }) do now = now + 1000 px, py = p[1], p[2] Trip.update(px, py, 0) end
+    eq(Route.plan.stops[1].done, true) eq(Route.plan.vias[1].passed, nil, "came from the south, off any road")
+    eq(Route.plan.stops[1].withoutRoad, true)
+    local old = Places.aRoute({ name = "Old", stops = { { id = 1, name = "a", x = 1, y = 1, z = 0 }, { id = 2, name = "b", x = 2, y = 2, z = 2 } } })
+    eq(old.stops[1].z, nil, "an old plan's 0 was the default for not known") eq(old.stops[2].z, 2)
+    local new = Places.aRoute({ name = "New", floorsKnown = true, stops = { { id = 1, name = "a", x = 1, y = 1, z = 0 } } })
+    eq(new.stops[1].z, 0, "a plan made since: 0 is the ground floor")
+    -- Shorter order asked for, then Reverse: the order's preview is dropped, Reverse is shown.
+    local xs = { 50, 10, 90, 30, 70 }
+    local stops = {}
+    for k, x in ipairs(xs) do stops[k] = { name = "s" .. x, x = x, y = 0 } end
+    Route.addMany(stops, true)
+    local jobs = {}
+    Route.env.background = function(st, fin) jobs[#jobs + 1] = { st, fin } end
+    local orderGot, orderWhy, revGot = "none", nil, "none"
+    Route.previewOrder(function(p, w) orderGot, orderWhy = p, w end)
+    Route.preview(Route.reverse, function(p) revGot = p end)
+    local function run(j) while not j[1]() do end j[2]() end
+    run(jobs[2]) run(jobs[1])
+    if jobs[3] then run(jobs[3]) end
+    Route.env.background = nil
+    eq(type(revGot), "table", "the newer question is answered") eq(orderGot, nil) eq(orderWhy, "superseded")
+    local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
+    eq(FilterMenu.rangeText("floor", "-3--1"), "floor>=-3 floor<=-1")
+    eq(FilterMenu.rangeText("floor", "2--1"), "floor>=-1 floor<=2")
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local saved, Game, told = Ask.text, require "KnoxAtlas/Game", {}
+    local savedTell = Game.tell
+    Game.tell = function(k) told[#told + 1] = k end
+    Ask.text = function(_, _, _, cb) cb("   ") end
+    local applied = 0
+    local rows = FilterMenu.add(Query.parse("axe"), { facets = {}, labels = {} }, function() applied = applied + 1 end)
+    for _, r in ipairs(rows) do
+        if r.id == "words" then for _, c in ipairs(r.children()) do if c.id == "exact" or c.id == "leaveOut" or c.id == "word" then c.run() end end end
+    end
+    Ask.text, Game.tell = saved, savedTell
+    eq(applied, 0, "nothing but spaces is not a phrase") eq(told[1], "filterBad", "and the player is told")
+    Route.clear()
 end)
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))

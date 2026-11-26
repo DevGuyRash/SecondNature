@@ -32,7 +32,8 @@ function Chips:setChips(chips)
     for _, chip in ipairs(chips) do
         local w = Theme.width(self:chipText(chip)) + PAD * 2
         if x + w > self.width - PAD and x > PAD then
-            if line >= LINES and not chip.active then break end
+            -- Conditions in use and + Filter (strong) are always shown; suggestions may not be.
+            if line >= LINES and not chip.active and not chip.strong then break end
             x, y, line = PAD, y + h + GAP, line + 1
         end
         local i = #self.chips + 1

@@ -113,6 +113,12 @@ function Revisit.observe(key, building, at, found)
     -- does not calibrate these.
     local sc = Revisit.scope(key)
     sc.n, sc.brier, sc.base = sc.n + 1, sc.brier + (p - y) ^ 2, sc.base + (0.5 - y) ^ 2
+    -- Reliability: in each fifth of forecasts, how often new contents were really found.
+    local bin = math.min(5, math.floor(p * 5) + 1)
+    sc.bins = sc.bins or {}
+    local b = sc.bins[bin] or { n = 0, y = 0, p = 0 }
+    b.n, b.y, b.p = b.n + 1, b.y + y, b.p + p
+    sc.bins[bin] = b
     local g = group(key)
     if found then g.s = g.s + 1 else g.f = g.f + 1 end
     local b = tostring(building or "?")
@@ -144,6 +150,20 @@ function Revisit.calibrated(key)
     return sc.brier < sc.base
 end
 
+-- How well the revisit forecasts did, for the scope of a group: outcomes scored, Brier
+-- score against always saying a half, and per fifth of forecasts the mean forecast and
+-- how often new contents were found. nil before any outcome.
+function Revisit.reliability(key)
+    local sc = Revisit.scores[Revisit.scopeOf(key or "")]
+    if not sc or sc.n == 0 then return nil end
+    local bins = {}
+    for i = 1, 5 do
+        local b = sc.bins and sc.bins[i]
+        if b and b.n > 0 then bins[#bins + 1] = { from = (i - 1) / 5, to = i / 5, n = b.n, forecast = b.p / b.n, found = b.y / b.n } end
+    end
+    return { n = sc.n, brier = sc.brier / sc.n, base = sc.base / sc.n, bins = bins, calibrated = Revisit.calibrated(key) }
+end
+
 -- What to tell the player about revisiting after `hours`, as { text = key, p = percent or
 -- nil, n = outcomes }. Sparse groups say there is not enough evidence.
 function Revisit.advice(key)
@@ -153,7 +173,7 @@ function Revisit.advice(key)
     if p >= 0.6 then out.text = "revisit_likely"
     elseif p <= 0.2 then out.text = "revisit_unlikely"
     else out.text = "revisit_mixed" end
-    if Revisit.calibrated(key) then out.p = math.floor(p * 100 + 0.5) end
+    if Revisit.calibrated(key) then out.p, out.raw = math.floor(p * 100 + 0.5), p end
     return out
 end
 
@@ -163,7 +183,9 @@ function Revisit.rows()
         local bs, ws = {}, {}
         for b in pairs(sc.buildings) do bs[#bs + 1] = b end
         for w in pairs(sc.windows) do ws[#ws + 1] = w end
-        rows[#rows + 1] = { t = "scope", id = id, n = sc.n, brier = sc.brier, base = sc.base, buildings = bs, windows = ws }
+        local bins = {}
+        for i = 1, 5 do local b = sc.bins and sc.bins[i] bins[i] = b and { b.n, b.y, b.p } or false end
+        rows[#rows + 1] = { t = "scope", id = id, n = sc.n, brier = sc.brier, base = sc.base, buildings = bs, windows = ws, bins = bins }
     end
     for key, g in pairs(Revisit.groups) do rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f } end
     -- Building and window pairs already counted, so a reload does not count them again.
@@ -200,6 +222,13 @@ function Revisit.load(rows)
             local sc = { n = row.n, brier = row.brier, base = row.base, buildings = {}, windows = {}, nb = 0, nw = 0 }
             for _, b in ipairs(row.buildings) do if type(b) == "string" and not sc.buildings[b] then sc.buildings[b] = true sc.nb = sc.nb + 1 end end
             for _, w in ipairs(row.windows) do if num(w) and not sc.windows[w] then sc.windows[w] = true sc.nw = sc.nw + 1 end end
+            if type(row.bins) == "table" then
+                sc.bins = {}
+                for i = 1, 5 do
+                    local b = row.bins[i]
+                    if type(b) == "table" and num(b[1]) and num(b[2]) and num(b[3]) and b[2] <= b[1] then sc.bins[i] = { n = b[1], y = b[2], p = b[3] } end
+                end
+            end
             Revisit.scores[row.id] = sc
         elseif row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) and groups < Revisit.MOST_GROUPS then
             Revisit.groups[row.key] = { s = row.s, f = row.f }

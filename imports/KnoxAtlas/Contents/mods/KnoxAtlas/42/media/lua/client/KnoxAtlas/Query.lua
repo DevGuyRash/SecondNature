@@ -30,6 +30,8 @@ Query.FIELDS = {
     -- Metres from the line of the route still to drive: a distance on the map, not the
     -- extra driving a stop there would take (the place's menu works that out).
     along = { number = true },
+    -- The floor, where a place has one (0 the ground, below ground negative).
+    floor = { number = true },
 }
 
 local SCOPES = { building = true, container = true }
@@ -61,16 +63,18 @@ local function tokens(text)
             local e = i
             while e <= n do
                 local d = string.sub(text, e, e)
-                -- field:"any value at all" is one word, brackets and spaces included.
-                if d == '"' and e > i and string.sub(text, e - 1, e - 1) == ":" then
+                -- field:"any value at all" is one word, brackets and spaces included, and
+                -- so is a list with such values in it: mod:"brita_2",authenticz.
+                local prev = e > i and string.sub(text, e - 1, e - 1) or ""
+                if d == '"' and (prev == ":" or (prev == "," and string.find(string.sub(text, i, e - 1), ":", 1, true))) then
                     local close = string.find(text, '"', e + 1, true)
                     if not close then return nil, "unfinished" end
                     e = close + 1
-                    break
-                end
-                if d == " " or d == "\t" or d == "(" or d == ")" then break end
-                if d == "," and (string.find(string.sub(text, i, e), "[:<>=]") == nil or string.sub(text, e + 1, e + 1) == " " or e == n) then break end
-                e = e + 1
+                    local after = string.sub(text, e + 1, e + 1)
+                    if not (string.sub(text, e, e) == "," and after ~= "" and after ~= " " and after ~= "\t") then break end
+                elseif d == " " or d == "\t" or d == "(" or d == ")" then break
+                elseif d == "," and (string.find(string.sub(text, i, e), "[:<>=]") == nil or string.sub(text, e + 1, e + 1) == " " or e == n) then break
+                else e = e + 1 end
             end
             add({ t = "word", v = string.sub(text, i, e - 1) })
             i = e
@@ -83,9 +87,18 @@ end
 
 -- Turns "2d", "36h" or "1.5" into a number in the field's unit.
 local function number(field, text)
+    if type(text) ~= "string" then return nil end
+    -- Written with an exponent (1e-11), as the printer does for numbers too small or big.
+    local exp = string.match(text, "^%-?%d+%.?%d*[eE][%-+]?%d+$")
+    if exp then
+        -- 1e999 is not a number anyone can compare with (it prints as inf).
+        local v = tonumber(exp)
+        if not v or v ~= v or v == math.huge or v == -math.huge then return nil end
+        return v
+    end
     local value, unit = string.match(text, "^(%-?%d+%.?%d*)(%a*)$")
     value = tonumber(value)
-    if not value then return nil end
+    if not value or value ~= value or value == math.huge or value == -math.huge then return nil end
     unit = string.lower(unit)
     if unit == "" then return value end
     if field == "age" then
@@ -93,6 +106,31 @@ local function number(field, text)
         if unit == "d" then return value * 24 end
     elseif field == "weight" and unit == "kg" then return value end
     return nil
+end
+
+-- The values of field:a,b. A value in quotes stands for itself exactly (commas, brackets
+-- and underscores included); a plain one has "_" for a space. nil when a quote is not
+-- closed or something follows a closing quote other than a comma and another value.
+local function valueList(rest)
+    local out, i, n = {}, 1, #rest
+    while i <= n do
+        if string.sub(rest, i, i) == '"' then
+            local close = string.find(rest, '"', i + 1, true)
+            if not close or close == i + 1 then return nil end
+            out[#out + 1] = string.sub(rest, i + 1, close - 1)
+            i = close + 1
+            if i <= n then
+                if string.sub(rest, i, i) ~= "," or i == n then return nil end
+                i = i + 1
+            end
+        else
+            local c = string.find(rest, ",", i, true) or (n + 1)
+            local v = string.sub(rest, i, c - 1)
+            if v ~= "" then out[#out + 1] = (string.gsub(v, "_", " ")) end
+            i = c + 1
+        end
+    end
+    return out
 end
 
 local function fieldTerm(word)
@@ -114,15 +152,8 @@ local function fieldTerm(word)
     end
     if cmp == ":" then
         if rest == "" then return nil, "unfinished" end
-        local values = {}
-        local quoted = string.match(rest, '^"(.*)"$')
-        if quoted then
-            -- One value, exactly as written (no list, no underscores for spaces).
-            if quoted == "" then return nil, "unfinished" end
-            values[1] = quoted
-        else
-            for v in string.gmatch(rest, "[^,]+") do values[#values + 1] = (string.gsub(v, "_", " ")) end
-        end
+        local values = valueList(rest)
+        if not values or #values == 0 then return nil, "unfinished" end
         if spec.values then
             for _, v in ipairs(values) do
                 if not spec.values[v] then
@@ -172,6 +203,8 @@ function Query.parse(text)
             if not peek() then return fail("unfinished") end
             if peek().t ~= ")" then return fail("syntax", "(") end
             take()
+            -- Conditions the player kept together in brackets stay one group.
+            if inner.op == "and" then inner.grouped = true end
             return inner
         end
         if t.t == "word" and t.v == "ALL_OF" and list[at + 1] and list[at + 1].t == "(" then
@@ -280,6 +313,9 @@ function Query.parse(text)
         return node.node ~= nil and nested(node.node, false)
     end
     if nested(tree, true) then return nil, "syntax", "ALL_OF" end
+    -- A whole query in brackets, such as a range on its own, is still one group (one chip),
+    -- as it is when other conditions stand beside it.
+    if tree.grouped then tree = { op = "and", list = { tree } } end
     return tree
 end
 
@@ -295,34 +331,45 @@ local function word(w)
     return w
 end
 
--- Enough decimals that a number reads back as it was.
+-- Enough digits that a number reads back exactly as it was.
+-- The shortest text this engine reads back as the same number: Kahlua's "%.17g" does not
+-- always read back exactly (probed in 42.22.2: 1e-11 printed as 9.9999999999999982e-12
+-- reads back as another number), so each precision is tried and checked with tonumber.
 local function numberText(n)
-    if n == math.floor(n) then return string.format("%d", n) end
-    return (string.gsub(string.gsub(string.format("%.10f", n), "0+$", ""), "%.$", ""))
+    if n == math.floor(n) and math.abs(n) < 1e15 then return string.format("%d", n) end
+    local short = (string.gsub(string.gsub(string.format("%.10f", n), "0+$", ""), "%.$", ""))
+    if tonumber(short) == n then return short end
+    for digits = 1, 17 do
+        local text = string.format("%." .. digits .. "g", n)
+        if tonumber(text) == n then return text end
+    end
+    return string.format("%.17g", n)
 end
 
 -- A value of field:value that cannot be written plainly (a space other than as "_",
 -- brackets, commas, bars, an underscore of its own) is written in quotes.
-local function plainValue(v) return not string.find(v, '[_%(%),|"]') end
+local function plainValue(v)
+    if v == "?" or v == "" or string.sub(v, 1, 1) == '"' then return false end
+    -- A quote inside a plain value is only a character (it opens a quote only at the start).
+    return not string.find(v, '[_%(%),|:<>=%c]') and not string.find(v, "[\t\r\n]")
+end
+
+-- field:value(s) as the language writes them, reading back to the same values. A value
+-- that needs quotes and holds a quote itself cannot be written; its quotes are dropped.
+function Query.term(field, values)
+    local out = {}
+    for i, v in ipairs(values) do
+        if plainValue(v) then out[i] = (string.gsub(v, " ", "_"))
+        else out[i] = '"' .. string.gsub(v, '"', "") .. '"' end
+    end
+    return field .. ":" .. table.concat(out, ",")
+end
 
 local function show(node, parent)
     local op = node.op
     if op == "text" then return node.quoted and ('"' .. node.word .. '"') or word(node.word) end
     if op == "regex" then return "/" .. node.source .. "/" end
-    if op == "has" then
-        local plain = true
-        for _, v in ipairs(node.values) do if not plainValue(v) then plain = false end end
-        if plain then
-            local values = {}
-            for i, v in ipairs(node.values) do values[i] = (string.gsub(v, " ", "_")) end
-            return node.field .. ":" .. table.concat(values, ",")
-        end
-        -- Each value in quotes; several of them as an OR, which means the same.
-        local parts = {}
-        for i, v in ipairs(node.values) do parts[i] = node.field .. ':"' .. string.gsub(v, '"', "") .. '"' end
-        if #parts == 1 then return parts[1] end
-        return "(" .. table.concat(parts, " | ") .. ")"
-    end
+    if op == "has" then return Query.term(node.field, node.values) end
     if op == "cmp" then return node.field .. node.cmp .. numberText(node.value) end
     if op == "unknown" then return node.field .. ":?" end
     if op == "known" then return "has:" .. node.field end
@@ -359,6 +406,8 @@ end
 
 local function wrap(list)
     if #list == 0 then return { op = "and", list = {} } end
+    -- A group alone stays a group (one chip), not its parts.
+    if #list == 1 and list[1].op == "and" then return { op = "and", list = { list[1] } } end
     if #list == 1 then return list[1] end
     return { op = "and", list = list }
 end
@@ -443,11 +492,12 @@ function Query.orPrevious(tree, index)
     return wrap(list)
 end
 
--- An OR at `index` taken apart into conditions that must all hold again.
+-- An OR at `index` taken apart into conditions that must all hold again, or a group
+-- (kept together) taken apart into its conditions, which means the same.
 function Query.splitOr(tree, index)
     local list = listOf(tree)
     local node = list[index]
-    if not node or node.op ~= "or" then return tree end
+    if not node or (node.op ~= "or" and node.op ~= "and") then return tree end
     table.remove(list, index)
     for k, n in ipairs(node.list) do table.insert(list, index + k - 1, n) end
     return wrap(list)
@@ -465,10 +515,17 @@ function Query.add(tree, text)
     return wrap(list)
 end
 
+-- A query that is one group in brackets, as the group itself.
+local function oneGroup(node)
+    if node.op == "and" and #node.list == 1 and node.list[1].op == "and" then return node.list[1] end
+    return node
+end
+
 -- `text` added as one condition, kept together (a range, a group): "(weight>=1 weight<=5)".
 function Query.addGroup(tree, text)
     local node, why, detail = Query.parse(text)
     if not node then return nil, why, detail end
+    node = oneGroup(node)
     if node.op == "allof" then return nil, "syntax" end
     local list = listOf(tree)
     list[#list + 1] = node
@@ -479,6 +536,8 @@ end
 function Query.replace(tree, index, text)
     local node, why, detail = Query.parse(text)
     if not node then return nil, why, detail end
+    node = oneGroup(node)
+    if node.op == "allof" then return nil, "syntax" end
     local list = listOf(tree)
     if not list[index] then return nil, "syntax" end
     list[index] = node

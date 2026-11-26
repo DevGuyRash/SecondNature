@@ -227,7 +227,9 @@ Game.KEPT = {
         after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("journal")) end },
     { name = "revisit", module = require "KnoxAtlas/Revisit" },
     { name = "travel", module = require "KnoxAtlas/Travel" },
+    { name = "drafts", module = Route.Drafts },
 }
+Route.Drafts.valid = function(row) return Places.aRoute(row) ~= nil end
 
 local function loader()
     local stage, step = 1, nil
@@ -271,6 +273,20 @@ local function loader()
             Route.objective, Route.avoidHighways = prefs.objective or "fast", prefs.avoidHighways or false
             Options.hud = prefs.hud
             Route.plan, Route.undo, Route.dirty = nil, {}, false
+            -- Recent plans are a file of their own (Game.KEPT); a save from before that has
+            -- them in prefs, each checked like a saved route.
+            if #Route.drafts == 0 and type(prefs.drafts) == "table" then
+                local dropped = 0
+                for _, d in ipairs(prefs.drafts) do
+                    if type(d) == "table" and Places.aRoute(d) and #Route.drafts < Route.DRAFTS then Route.drafts[#Route.drafts + 1] = d
+                    else dropped = dropped + 1 end
+                end
+                Route.Drafts.dirty = #Route.drafts > 0
+                -- Still written into prefs until their own file has been written once, so
+                -- a crash before that loses nothing.
+                Route.Drafts.fromPrefs = Route.Drafts.dirty or nil
+                Log.info("drafts", { what = "moved from prefs", kept = #Route.drafts, dropped = dropped })
+            end
             if type(prefs.plan) == "table" and Places.aRoute(prefs.plan) and #prefs.plan.stops > 0 then
                 Route.plan = prefs.plan
                 Route.plan.vias, Route.plan.avoid = Route.plan.vias or {}, Route.plan.avoid or {}
@@ -314,7 +330,7 @@ end
 
 local function savePrefs()
     if not (Route.dirty or Route.paceDirty) then return end
-    local ok = Store.save("prefs", { { drive = Route.pace.drive, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, hud = Options.hud, plan = Route.plan } })
+    local ok = Store.save("prefs", { { drive = Route.pace.drive, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, hud = Options.hud, plan = Route.plan, drafts = Route.Drafts.fromPrefs and Route.drafts or nil } })
     if ok then Route.dirty, Route.paceDirty = false, false end
 end
 
@@ -327,6 +343,15 @@ local function saveSoon()
     Work.add("save", step, function()
         saving = nil
         savePrefs()
+        -- Recent plans, in steps, when they changed: a crash loses at most a couple of minutes.
+        if Route.Drafts.dirty and not Work.busy("draftsSave") then
+            local dstep, dout = Store.saveJob("drafts", Route.Drafts.rows())
+            Route.Drafts.dirty = false
+            Work.add("draftsSave", dstep, function()
+                if not dout.ok then Route.Drafts.dirty = true return end
+                if Route.Drafts.fromPrefs then Route.Drafts.fromPrefs = nil end
+            end, function() Route.Drafts.dirty = true end)
+        end
         Log.debug("save", { why = "periodic", cells = result.written })
     end, function()
         saving = nil
@@ -352,6 +377,8 @@ function Game.save(why)
     for _, k in ipairs(Game.KEPT) do
         if k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
     end
+    -- Drafts now in their own file: prefs can let go of them from the next save on.
+    if Route.Drafts.fromPrefs and not Route.Drafts.dirty then Route.Drafts.fromPrefs = nil end
     Store.stamp(getGameTime():getWorldAgeHours())
     Log.debug("save", { why = why, cells = cells, ms = getTimestampMs() - began })
 end
@@ -473,6 +500,27 @@ function Game.checkManifest()
     return changed
 end
 
+-- Forgets what is kept of a source: its copy emptied, its choices dropped.
+function Game.forgetSource(id)
+    local Packs = require "KnoxAtlas/Packs"
+    if Work.busy("packs") then
+        Log.info("packs", { what = "not forgotten", provider = id, why = "packs are being read" })
+        return false
+    end
+    -- The kept copy is emptied first; if that fails nothing else changes. A pack that was
+    -- refused ("?mod") has no kept copy, and its name is no file name.
+    local hasFile = string.find(id, "^[%w_%-%.]+$") ~= nil and Store.exists("pack-" .. id)
+    if hasFile and not Store.save("pack-" .. id, {}) then
+        Log.error("packs", { what = "not forgotten", provider = id, why = "its kept copy could not be written" })
+        return false
+    end
+    Packs.forget(id)
+    Work.now("packsIndex", Packs.reindexJob())
+    local saved = Game.saveSources()
+    Log.info("packs", { what = "forgotten", provider = id, file = hasFile, sources = saved })
+    return saved
+end
+
 function Game.saveSources()
     local Packs = require "KnoxAtlas/Packs"
     return Store.save("sources", Packs.settingsRows())
@@ -504,7 +552,7 @@ function Game.startOver()
 end
 
 Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, later = function(step, done, failed) Work.now("route", step, done, failed) end,
-    background = function(step, done, failed) Work.now("routePreview", step, done, failed) end }
+    background = function(step, done, failed, key) Work.now(key or "routePreview", step, done, failed) end }
 Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end, offMs = function() return Options.get("reroute") * 1000 end }
 
 Snap.extra.route = function() return Route.summary() end
@@ -549,7 +597,7 @@ function Game.tick()
     if not player then return end
     if now - fast >= 250 then
         fast = now
-        Log.guard("trip", Trip.update, player:getX(), player:getY())
+        Log.guard("trip", Trip.update, player:getX(), player:getY(), player:getZ())
         Log.guard("speed", Game.sampleSpeed, player, now)
         Log.guard("legs", Game.timeLegs, player, now)
         -- The minimap follows speed even with the world map closed.

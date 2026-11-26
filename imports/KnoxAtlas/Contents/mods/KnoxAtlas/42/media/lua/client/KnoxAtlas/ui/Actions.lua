@@ -41,7 +41,12 @@ local goHere = { id = "go", icon = "map_arrowsoutheast", label = function(ctx) r
     run = function(ctx) Route.goTo(ctx.target) if Actions.showTrip then Actions.showTrip() end return "to " .. ctx.target.name end }
 
 local function addStop(where)
-    return { id = "stop." .. where, label = t("stop_" .. where), run = function(ctx) Route.addStop(ctx.target, where) if Actions.showTrip then Actions.showTrip() end return where end }
+    return { id = "stop." .. where, label = t("stop_" .. where), run = function(ctx)
+        local ok, why = Route.addStop(ctx.target, where)
+        if not ok then if why == "full" then Game.tell("routeIsFull") end return false end
+        if Actions.showTrip then Actions.showTrip() end
+        return where
+    end }
 end
 local addStops = { id = "addStop", icon = "map_target", label = function() return t("addStop") end,
     when = function(ctx)
@@ -251,15 +256,23 @@ local function stopChildren(ctx)
             return rows
         end },
         { id = "floor", label = t("stopFloor"), children = function()
-            local rows = {}
+            -- Not known: reached on any floor. A floor chosen: reached only there.
+            local rows = { { id = "zAny", label = t("floorAny"), checked = function() return stop.z == nil end, run = function() return Route.setRule(stop, "z", nil) end } }
             for z = -2, 6 do
                 local label = Theme.floor(z, true)
-                rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return (stop.z or 0) == z end, run = function() return Route.setRule(stop, "z", z) end }
+                rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return stop.z == z end, run = function() return Route.setRule(stop, "z", z) end }
             end
             return rows
         end },
         { id = "recalc", label = t("stopRecalc"), when = function() return not stop.done, "already reached" end, run = function() return Route.recalculate(stop, false) end },
         { id = "recalcOn", label = t("stopRecalcOn"), when = function() return not stop.done, "already reached" end, run = function() return Route.recalculate(stop, true) end },
+        { id = "dwell", label = t("stopDwell"), children = function()
+            local rows = { { id = "none", label = t("stopDwellNone"), checked = function() return not stop.dwell end, run = function() return Route.setRule(stop, "dwell", nil) end } }
+            for _, m in ipairs({ 5, 15, 30, 60 }) do
+                rows[#rows + 1] = { id = "m" .. m, label = t("stopDwellMinutes", tostring(m)), checked = function() return stop.dwell == m end, run = function() return Route.setRule(stop, "dwell", m) end }
+            end
+            return rows
+        end },
         { id = "approachClear", label = t("stopApproachClear"), when = function() return stop.approach ~= nil, "no other place set" end,
             run = function() return Route.setRule(stop, "approach", nil) end },
         { id = "remove", label = t("stopRemove"), run = function() return Route.removeStop(stop) end },
@@ -268,9 +281,27 @@ end
 
 -- A change to the whole order, worked out first and shown as before and after; it is put
 -- in place only if the player says so and the route has not changed meanwhile.
-function Actions.preview(label, change, adding)
-    local ok, why = Route.preview(change, function(p)
-        if not p then Game.tell("searchFailed") return end
+-- What a preview could not show, said to the player.
+local function tellWhy(problem)
+    if problem == "changed" then Game.tell("previewStale")
+    elseif problem == "after" then Game.tell("stopOrderRule")
+    elseif problem == "superseded" then return
+    elseif problem == "same" then Game.tell("orderSame")
+    elseif problem == "few" then Game.tell("orderFew")
+    elseif problem == "full" then Game.tell("routeIsFull")
+    else Game.tell("searchFailed") end
+end
+
+-- `start(done)` begins a preview (Route.preview, Route.previewOrder); default: `change`
+-- tried on a copy.
+function Actions.preview(label, change, adding, start)
+    start = start or function(done) return Route.preview(change, done) end
+    local ok, why = start(function(p, problem)
+        if not p then
+            Log.step("preview not shown", { label = label, why = problem })
+            tellWhy(problem)
+            return
+        end
         local shorter = p.length < p.before - 0.5
         local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(p.before)) or t("previewSame", label, Game.distance(p.length), Game.distance(p.before))
         -- A stop added: how much longer, by road, and in time.
@@ -283,7 +314,7 @@ function Actions.preview(label, change, adding)
         if p.unsure then text = text .. " " .. t("previewUnsure") end
         Ask.confirm("route.preview", text, function()
             local applied, problem = Route.apply(p)
-            if not applied and problem == "changed" then Game.tell("previewStale") end
+            if not applied and (problem == "changed" or problem == "gone") then Game.tell("previewStale") end
             return applied
         end)
     end)
@@ -335,7 +366,10 @@ local approach = { id = "approach", icon = "map_steeringwheel", label = function
         local rows = {}
         for _, stop in ipairs(Route.pending()) do
             rows[#rows + 1] = { id = "for" .. stop.id, label = stop.name, run = function()
-                return Route.setRule(stop, "approach", { x = math.floor(ctx.target.x), y = math.floor(ctx.target.y) })
+                -- What it does to the route is shown first, like other changes to it.
+                return Actions.preview(t("stopApproach") .. " " .. stop.name, function()
+                    return Route.setRule(stop, "approach", { x = math.floor(ctx.target.x), y = math.floor(ctx.target.y) })
+                end)
             end }
         end
         return rows
@@ -425,7 +459,7 @@ Actions.routeChildren = function()
                 { id = "highways", label = t("avoidHighways"), checked = function() return Route.plan and Route.plan.avoidHighways == true end, run = function() Route.setHighways(not (Route.plan and Route.plan.avoidHighways)) end } }
         end },
         { id = "order", label = t("routeOrder"), when = function() return pendingCount() >= 3, "fewer than three stops" end, run = function()
-            return Actions.preview(t("routeOrder"), Route.optimise)
+            return Actions.preview(t("routeOrder"), nil, false, Route.previewOrder)
         end },
         { id = "reverse", label = t("routeReverse"), when = function() return pendingCount() >= 2, "fewer than two stops" end, run = function()
             return Actions.preview(t("routeReverse"), Route.reverse)
@@ -447,6 +481,18 @@ Actions.routeChildren = function()
             run = function() Trip.follow = Trip.follow == false return Trip.follow end },
         { id = "zoom", label = t("routeZoom"), checked = function() return Trip.zoomWithSpeed ~= false end,
             run = function() Trip.zoomWithSpeed = Trip.zoomWithSpeed == false return Trip.zoomWithSpeed end },
+        { id = "drafts", label = t("routeDrafts"), when = function() return #Route.drafts > 0, "no recent plans" end, children = function()
+            local rows = {}
+            for i, d in ipairs(Route.drafts) do
+                local first = d.stops[1] and d.stops[1].name or "?"
+                rows[#rows + 1] = { id = "draft" .. i, label = t("routeDraft", first, tostring(#d.stops)), run = function()
+                    local ok = Route.restoreDraft(i)
+                    if ok and Actions.showTrip then Actions.showTrip() end
+                    return ok
+                end }
+            end
+            return rows
+        end },
         { id = "undo", label = t("undo"), when = function() return #Route.undo > 0, "nothing to undo" end, run = function() return Route.undoLast() end },
         { id = "redo", label = t("redo"), when = function() return #Route.redo > 0, "nothing to redo" end, run = function() return Route.redoLast() end },
         { id = "save", label = t("routeSave"), when = function() return Route.exists(), "no route" end, run = function()
@@ -629,7 +675,7 @@ local coordsSave = { id = "coordsSave", icon = "map_star", label = function() re
             local x, y, z = Util.parseCoords(text)
             if not x then Game.tell("coordsBad") return end
             Ask.text("map.coordsName", t("placeNameAsk"), tostring(x) .. ", " .. tostring(y), function(name)
-                local place = Places.add(name, x + 0.5, y + 0.5, z or 0, "map_star")
+                local place = Places.add(name, x + 0.5, y + 0.5, z, "map_star")
                 if not place then Game.tell("saveFailed") return end
                 Select.target(Targets.saved(place))
                 Actions.centerOn(place.x, place.y)
@@ -706,6 +752,20 @@ function Actions.revisitText(record)
     local a = Revisit.advice(Revisit.groupKey(Revisit.generation(Restock.rules()), isClient(), cat and cat.id, hours))
     local text = t(a.text, tostring(a.n))
     if a.p then text = text .. "  -  " .. t("revisitPercent", tostring(a.p)) end
+    -- How the forecasts have done so far, so a number can be judged.
+    local r = Revisit.reliability(Revisit.groupKey(Revisit.generation(Restock.rules()), isClient(), cat and cat.id, hours))
+    if r then text = text .. "  -  " .. t("revisitScore", tostring(r.n), string.format("%.2f", r.brier), string.format("%.2f", r.base)) end
+    -- And how forecasts like this one turned out: the bin it falls in.
+    if r and a.p then
+        for _, bin in ipairs(r.bins) do
+            -- The bin the forecast was counted in: by its value before rounding for show.
+            local p = a.raw or a.p / 100
+            if p >= bin.from and (p < bin.to or bin.to >= 1) then
+                text = text .. "  -  " .. t("revisitBin", tostring(math.floor(bin.from * 100)), tostring(math.floor(bin.to * 100)), tostring(math.floor(bin.found * bin.n + 0.5)), tostring(bin.n))
+                break
+            end
+        end
+    end
     return text
 end
 
@@ -923,6 +983,21 @@ function Actions.sourceMenu(id)
             when = function() return Packs.usable(id), "not in use" end,
             run = function() Packs.prefer(id, field) return changed(field) end }
     end
+    -- Only what is kept with the world can be forgotten: an installed pack would be read
+    -- again on the next load (turn it off instead). Not while packs are being read.
+    rows[#rows + 1] = { id = "forget", label = t("source_forget"),
+        when = function()
+            if Work.busy("packs") then return false, "packs are being read" end
+            return p.state == "absent", "its pack is installed (turn it off instead)"
+        end,
+        run = function()
+            Ask.confirm("source.forget", t("source_forgetAsk", (m and m.name) or id), function()
+                if not Game.forgetSource(id) then Game.tell("saveFailed") return false end
+                Select.refresh()
+                return true
+            end)
+            return "asked"
+        end }
     rows[#rows + 1] = { id = "reload", label = t("source_reload"), when = function() return Game.loaded and not Work.busy("packs"), "busy" end,
         run = function() return Game.reloadPacks() and "reading" end }
     return rows

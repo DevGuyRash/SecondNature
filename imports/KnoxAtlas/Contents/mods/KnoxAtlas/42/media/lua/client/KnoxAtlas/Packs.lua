@@ -566,6 +566,26 @@ function Packs.loadJob(env)
     end
 end
 
+-- A provider the player no longer wants anything kept of: no longer listed as known, so
+-- its kept copy is not read again (Game.forgetSource empties the file). Its pack, if
+-- still installed, is read again next time.
+function Packs.forget(id)
+    local known = {}
+    for _, k in ipairs(Packs.known or {}) do if k ~= id then known[#known + 1] = k end end
+    Packs.known = known
+    Packs.settings.off[id] = nil
+    for field, list in pairs(Packs.settings.first) do
+        local kept = {}
+        for _, k in ipairs(list) do if k ~= id then kept[#kept + 1] = k end end
+        Packs.settings.first[field] = kept
+    end
+    Packs.providers[id] = nil
+    local list = {}
+    for _, k in ipairs(Packs.list) do if k ~= id then list[#list + 1] = k end end
+    Packs.list = list
+    Packs.version = Packs.version + 1
+end
+
 function Packs.reset()
     Packs.providers, Packs.list, Packs.byKey, Packs.loaded, Packs.indexing = {}, {}, {}, false, nil
     Packs.version = Packs.version + 1

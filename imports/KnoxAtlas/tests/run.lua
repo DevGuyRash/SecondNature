@@ -592,6 +592,39 @@ test("least fuel is the shortest way; balanced weighs time and distance alike", 
     eq(Places.aRoute({ stops = {}, areas = { { x = 1, y = 1, r = -5 } } }), nil, "an area with no size is refused")
     Route.setObjective("fast")
 end)
+test("a preview works out a change on a copy; applied only if the route has not changed since", function()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "D", x = 400, y = 100 })
+    for _, s in ipairs({ { "B", 200 }, { "C", 300 }, { "A", 100 } }) do Route.addStop({ name = s[1], x = s[2], y = 100 }, "last") end
+    local before, undos = names(), #Route.undo
+    local got = nil
+    eq(Route.preview(Route.optimise, function(p) got = p end), true)
+    eq(names(), before, "the route itself is untouched") eq(#Route.undo, undos, "and nothing is remembered for undo")
+    local order = {}
+    for i, st in ipairs(got.plan.stops) do order[i] = st.name end
+    eq(table.concat(order, ","), "A,B,C,D") eq(got.length < got.before, true, "it is shorter")
+    eq(Route.apply(got), true) eq(names(), "A,B,C,D") eq(Route.length, got.length)
+    Route.undoLast() eq(names(), before, "one undo takes it back")
+    Route.redoLast() eq(names(), "A,B,C,D", "and redo puts it back")
+    -- A preview made before another change is refused.
+    Route.undoLast()
+    Route.preview(Route.optimise, function(p) got = p end)
+    Route.addStop({ name = "E", x = 50, y = 100 }, "last")
+    local ok, why = Route.apply(got) eq(ok, false) eq(why, "gone", "the change dropped the preview")
+    eq(#Route.redo, 0, "a new change ends what could be redone")
+end)
+test("working out one leg again keeps every other leg as it was", function()
+    town2() px, py = 100, 10
+    Route.goTo({ name = "One", x = 300, y = 10 }) Route.addStop({ name = "Two", x = 300, y = 90 }, "last")
+    local first, second = Route.legs[1], Route.legs[2]
+    -- The player has moved; a full calculation would redo the first leg.
+    px, py = 100, 60
+    Route.recalculate(Route.plan.stops[2], false)
+    eq(Route.legs[1], first, "the first leg is kept as it was, though the player moved")
+    eq(Route.legs[2] ~= second, true, "the second is worked out again")
+    Route.calculate("moved")
+    eq(Route.legs[1] ~= first, true, "a full calculation does redo it")
+end)
 test("saved routes keep road choices and refuse ones that make no sense", function()
     local ok = Places.aRoute({ stops = { { id = 1, name = "A", x = 1, y = 2 } }, vias = { { key = { x = 1, y = 1 }, heading = "NE", stop = 1 } }, avoid = { { x = 2, y = 2, soft = true } }, prefer = { { x = 3, y = 3 } } })
     eq(ok ~= nil, true) eq(#ok.prefer, 1)

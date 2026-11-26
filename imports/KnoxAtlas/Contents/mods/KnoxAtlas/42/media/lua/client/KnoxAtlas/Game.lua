@@ -376,7 +376,8 @@ function Game.startOver()
     return true
 end
 
-Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, later = function(step, done, failed) Work.now("route", step, done, failed) end }
+Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, later = function(step, done, failed) Work.now("route", step, done, failed) end,
+    background = function(step, done, failed) Work.now("routePreview", step, done, failed) end }
 Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end, offMs = function() return Options.get("reroute") * 1000 end }
 
 Snap.extra.route = function() return Route.summary() end

@@ -4,7 +4,7 @@
 local Util = require "KnoxAtlas/Util"
 local Roads = require "KnoxAtlas/Roads"
 local Log = require "KnoxAtlas/Log"
-local Route = { plan = nil, legs = {}, undo = {}, pace = { drive = 11, walk = 1.6 }, version = 0 }
+local Route = { plan = nil, legs = {}, undo = {}, redo = {}, pace = { drive = 11, walk = 1.6 }, version = 0 }
 
 -- Supplied by the game glue: where the player is, whether they drive, and how
 -- dangerous a place is expected to be (0..1).
@@ -165,7 +165,11 @@ end
 
 -- Rebuilds the remaining legs, starting from the player. Legs that nothing has changed
 -- for are kept; the others keep showing what they had until the new one is ready.
-function Route.calculate(reason)
+-- `scope.only`, a set of stop ids, works out just those legs again and keeps every other
+-- leg exactly as it was, even one that would now come out differently: the player asked
+-- for no more. Without a scope, a leg is kept only when nothing it depends on changed.
+function Route.calculate(reason, scope)
+    local only = scope and scope.only
     local before = Route.legs
     Route.legs, Route.length, Route.busy = {}, 0, false
     Route.version = Route.version + 1
@@ -188,6 +192,14 @@ function Route.calculate(reason)
             local input = inputs(x, y, stop, opts)
             local n = #Route.legs + 1
             local l = same[input.sig]
+            if only then
+                l = nil
+                if not only[stop.id] and old[stop.id] and not old[stop.id].waiting then
+                    l = old[stop.id]
+                    -- Kept as it was; the next stop's leg starts where this one ended.
+                    input.sig = l.sig
+                end
+            end
             if l then
                 same[input.sig] = nil -- going the same way twice takes two legs
                 l.stop, l.vias, l.waiting = stop, l.vias and input.choices, nil
@@ -202,7 +214,7 @@ function Route.calculate(reason)
                 end
                 l.waiting = true
             end
-            l.missing = input.missing
+            l.missing = l.missing or input.missing
             Route.legs[n] = l
             x, y = input.tx, input.ty
         end
@@ -263,22 +275,135 @@ function Route.orderProblem(stops)
     return nil
 end
 
+-- While a change is tried out on a copy for a preview, nothing is remembered or worked out.
+local quiet = false
+
 local function remember()
+    if quiet then return end
     Route.undo[#Route.undo + 1] = Route.plan and copy(Route.plan) or false
     if #Route.undo > 20 then table.remove(Route.undo, 1) end
+    -- A new change is a new branch: what was undone cannot be redone onto it.
+    Route.redo = {}
 end
 
 local function changed(reason)
+    if quiet then return end
     Route.dirty = true
     if Route.plan and #Route.plan.stops == 0 then Route.plan = nil end
+    Route.previewing = nil -- a preview of an older route is not applied over this one
     Route.calculate(reason)
 end
 
 function Route.undoLast()
     local last = table.remove(Route.undo)
     if last == nil then return false end
+    Route.redo[#Route.redo + 1] = Route.plan and copy(Route.plan) or false
     Route.plan = last or nil
     changed("undo")
+    return true
+end
+
+function Route.redoLast()
+    local nextPlan = table.remove(Route.redo)
+    if nextPlan == nil then return false end
+    Route.undo[#Route.undo + 1] = Route.plan and copy(Route.plan) or false
+    Route.plan = nextPlan or nil
+    changed("redo")
+    return true
+end
+
+-- Tries a change on a copy of the route and works out its legs, without touching the
+-- route itself; `change()` is one of the Route functions that change the order or stops
+-- (it sees the copy as Route.plan). `done(preview)` gets { plan, legs, length, before,
+-- revision } or nil when the change does nothing. Legs that nothing changed for are
+-- reused. Route.apply puts a preview in place only if the route has not changed since.
+function Route.preview(change, done)
+    if not Route.exists() then return false, "no route" end
+    local saved, trial = Route.plan, copy(Route.plan)
+    quiet = true
+    Route.plan = trial
+    local ok, result, why = pcall(change)
+    local opts, list = nil, {}
+    if ok and result then
+        opts = options()
+        local x, y = Route.env.position()
+        for _, stop in ipairs(trial.stops) do
+            if not stop.done then
+                local input = inputs(x, y, stop, opts)
+                list[#list + 1] = input
+                x, y = input.tx, input.ty
+            end
+        end
+    end
+    Route.plan = saved
+    quiet = false
+    if not ok then error(result, 0) end
+    if not result then return false, why end
+    local same = {}
+    for _, l in ipairs(Route.legs) do if not l.pending and not l.waiting then same[l.sig] = l end end
+    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = Route.length or 0 }
+    local i, step, out = 1, nil, nil
+    local function advance()
+        local input = list[i]
+        if not input then return true end
+        local reuse = same[input.sig]
+        if reuse then
+            local l = {}
+            for k, v in pairs(reuse) do l[k] = v end
+            l.stop = input.stop
+            p.legs[i], i = l, i + 1
+            return false
+        end
+        if not step then step, out = legJob(input, opts) end
+        if step() then
+            p.legs[i], i, step = out.leg, i + 1, nil
+        end
+        return false
+    end
+    local function finished()
+        for _, l in ipairs(p.legs) do p.length = p.length + l.length + l.startGap + l.endGap end
+        Route.previewing = p
+        Log.step("route preview", { before = Util.round(p.before), after = Util.round(p.length), revision = p.revision })
+        done(p)
+    end
+    if Route.env.background then Route.env.background(advance, finished, function() done(nil) end)
+    else
+        while not advance() do end
+        finished()
+    end
+    return true
+end
+
+-- Puts a preview in place, as one change that undo takes back; refused when the route
+-- changed after the preview was made.
+function Route.apply(p)
+    if Route.previewing ~= p then return false, "gone" end
+    Route.previewing = nil
+    if p.revision ~= Route.version then return false, "changed" end
+    remember()
+    Route.plan = p.plan
+    Route.dirty = true
+    Route.version = Route.version + 1
+    Route.legs = p.legs
+    for _, l in ipairs(Route.legs) do l.waiting, l.pending = nil, nil end
+    Route.length = p.length
+    Log.step("route preview applied", { length = Util.round(p.length), revision = Route.version })
+    if Route.onChange then Route.onChange("preview applied") end
+    return true
+end
+
+function Route.cancelPreview() Route.previewing = nil end
+
+-- Works out again only the leg to one stop, or every leg from it on.
+function Route.recalculate(stop, onward)
+    if not Route.exists() then return false end
+    local only, from = {}, false
+    for _, s in ipairs(Route.plan.stops) do
+        if s.id == stop.id then from = true only[s.id] = true
+        elseif onward and from then only[s.id] = true end
+    end
+    if not from then return false end
+    Route.calculate(onward and "from here on" or "this leg", { only = only })
     return true
 end
 

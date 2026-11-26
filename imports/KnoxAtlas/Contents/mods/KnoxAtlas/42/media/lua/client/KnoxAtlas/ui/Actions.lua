@@ -253,10 +253,29 @@ local function stopChildren(ctx)
             end
             return rows
         end },
+        { id = "recalc", label = t("stopRecalc"), when = function() return not stop.done, "already reached" end, run = function() return Route.recalculate(stop, false) end },
+        { id = "recalcOn", label = t("stopRecalcOn"), when = function() return not stop.done, "already reached" end, run = function() return Route.recalculate(stop, true) end },
         { id = "approachClear", label = t("stopApproachClear"), when = function() return stop.approach ~= nil, "no other place set" end,
             run = function() return Route.setRule(stop, "approach", nil) end },
         { id = "remove", label = t("stopRemove"), run = function() return Route.removeStop(stop) end },
     }
+end
+
+-- A change to the whole order, worked out first and shown as before and after; it is put
+-- in place only if the player says so and the route has not changed meanwhile.
+function Actions.preview(label, change)
+    local ok, why = Route.preview(change, function(p)
+        if not p then Game.tell("searchFailed") return end
+        local shorter = p.length < p.before - 0.5
+        local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(p.before)) or t("previewSame", label, Game.distance(p.length), Game.distance(p.before))
+        Ask.confirm("route.preview", text, function()
+            local applied, problem = Route.apply(p)
+            if not applied and problem == "changed" then Game.tell("previewStale") end
+            return applied
+        end)
+    end)
+    if not ok and why == "after" then Game.tell("stopOrderRule") end
+    return ok and "previewing" or false, why
 end
 
 -- Moves a stop, saying why when the order rules refuse it.
@@ -352,11 +371,11 @@ Actions.routeChildren = function()
                 { id = "surfaces", info = true, label = t("surfacesUnknown") },
                 { id = "highways", label = t("avoidHighways"), checked = function() return Route.plan and Route.plan.avoidHighways == true end, run = function() Route.setHighways(not (Route.plan and Route.plan.avoidHighways)) end } }
         end },
-        { id = "order", label = t("routeOrder"), when = function() return pendingCount() >= 3, "fewer than three stops" end, run = function() return Route.optimise() and "improved" or false, "already the best order" end },
+        { id = "order", label = t("routeOrder"), when = function() return pendingCount() >= 3, "fewer than three stops" end, run = function()
+            return Actions.preview(t("routeOrder"), Route.optimise)
+        end },
         { id = "reverse", label = t("routeReverse"), when = function() return pendingCount() >= 2, "fewer than two stops" end, run = function()
-            local ok, why = Route.reverse()
-            if not ok and why == "after" then Game.tell("stopOrderRule") end
-            return ok, why
+            return Actions.preview(t("routeReverse"), Route.reverse)
         end },
         { id = "back", label = t("routeBack"), checked = function() for _, s in ipairs(Route.plan and Route.plan.stops or {}) do if s.back then return true end end return false end,
             when = function() return Route.exists(), "no route" end, run = function()
@@ -372,6 +391,7 @@ Actions.routeChildren = function()
         { id = "lost", label = t("roadsLost", tostring(#Route.lostRoads())), when = function() return #Route.lostRoads() > 0, "every road choice matches" end, children = Actions.lostRoads },
         { id = "roads", label = t("roadsClear"), when = function() return Route.plan ~= nil and (#Route.plan.vias + #Route.plan.avoid) > 0, "no road choices" end, run = function() Route.clearRoads() end },
         { id = "undo", label = t("undo"), when = function() return #Route.undo > 0, "nothing to undo" end, run = function() return Route.undoLast() end },
+        { id = "redo", label = t("redo"), when = function() return #Route.redo > 0, "nothing to redo" end, run = function() return Route.redoLast() end },
         { id = "save", label = t("routeSave"), when = function() return Route.exists(), "no route" end, run = function()
             Ask.text("route.save", t("routeSaveAsk"), Route.plan.name or "", function(name)
                 -- The route as it is now, whatever happens while the question is open.

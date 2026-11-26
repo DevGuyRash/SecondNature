@@ -98,14 +98,14 @@ end
 local function num(v) return type(v) == "number" and v == v end
 local function items(v)
     if type(v) ~= "table" then return nil end
-    for k, n in pairs(v) do if type(k) ~= "string" or not num(n) then return nil end end
+    for k, n in pairs(v) do if type(k) ~= "string" or not num(n) or n < 0 then return nil end end
     return v
 end
 
 function Journal.load(rows)
     Journal.entries, Journal.reminders, Journal.nextId = {}, {}, 1
     for _, row in ipairs(rows or {}) do
-        if row.t == "change" and num(row.at) and num(row.since) and type(row.key) == "string" and num(row.x) and num(row.y) and items(row.added) and items(row.removed) then
+        if row.t == "change" and num(row.at) and num(row.since) and row.since <= row.at and type(row.key) == "string" and num(row.x) and num(row.y) and items(row.added) and items(row.removed) then
             Journal.entries[#Journal.entries + 1] = { at = row.at, since = row.since, key = row.key, x = row.x, y = row.y, z = row.z, name = type(row.name) == "string" and row.name or "?",
                 added = row.added, removed = row.removed, gained = count(row.added), lost = count(row.removed) }
         elseif row.t == "remind" and num(row.id) and num(row.x) and num(row.y) and num(row.due) and type(row.name) == "string" then

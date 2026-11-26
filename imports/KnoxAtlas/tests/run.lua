@@ -732,6 +732,25 @@ test("undo brings back the plan, not the trip: a stop reached since stays reache
     Route.undoLast()
     eq(#(Route.plan.areas or {}), 0, "the area is undone") eq(stopNamed("One").done, true, "the stop stays reached")
 end)
+test("review: undo after loading another route does not mark that route's stops reached", function()
+    files = {} Store.open(1) Places.load()
+    town2() px, py = 0, 100
+    Route.goTo({ name = "A1", x = 100, y = 100 })
+    Places.saveRoute("B", { stops = { { id = 1, name = "B1", x = 300, y = 100 } }, vias = {}, avoid = {} })
+    Route.load(Places.findRoute("B"))
+    px, py = 300, 100
+    Trip.update(px, py) Route.start() Trip.update(px, py)
+    eq(Route.plan.stops[1].done, true, "B1 reached")
+    Route.undoLast()
+    eq(Route.plan.stops[1].name, "A1", "the load undone") eq(Route.plan.stops[1].done, nil, "A1 was never reached")
+end)
+test("review: a detour where no road was worked out says it is a straight line", function()
+    Roads.build({}) px, py = 0, 0
+    Route.goTo({ name = "A", x = 500, y = 0 })
+    local got
+    Route.preview(function() return Route.addStop({ name = "B", x = 250, y = 300 }, "best") end, function(p) got = p end)
+    eq(got.straight, true)
+end)
 test("two time estimates: expected at the learned pace with turns, and at a steady speed only", function()
     driving = true
     local expected, steady = Route.estimates(1100, 2, nil)
@@ -1747,6 +1766,8 @@ test("revisit groups: a Beta(1,1) mean, one outcome per building and window, rul
     eq(Revisit.observe(key, "b1", 100, true), "counted")
     eq(Revisit.observe(key, "b1", 110, true), "correlated", "the same building in the same day is the same evidence")
     eq(Revisit.observe(key, "b1", 130, false), "counted", "the next day is another window")
+    eq(Revisit.observe(Revisit.groupKey(Revisit.generation({ interval = 0, maxItems = 5, seenHours = 0 }), false, "bedroom", 30), "b1", 135, true), "correlated",
+        "another room in the same building and day is the same refill")
     local p, n = Revisit.estimate(key)
     near(p, 2 / 4, 1e-9, "(1 + 1) / (2 + 2)") eq(n, 2)
     local other = Revisit.groupKey(Revisit.generation({ interval = 24, maxItems = 5, seenHours = 0 }), false, "kitchen", 30)
@@ -1761,15 +1782,18 @@ test("revisit advice is words until enough outcomes, buildings and windows, and 
     -- 120 outcomes, 30 buildings, 12 windows, new contents 4 times in 5: forecasts learn it.
     for i = 1, 120 do Revisit.observe(key, "b" .. (i % 30), i * 24, i % 5 ~= 0) end
     local a = Revisit.advice(key)
-    eq(a.text, "revisit_likely") eq(Revisit.calibrated(), true)
+    eq(a.text, "revisit_likely") eq(Revisit.calibrated(key), true)
     near(a.p, 80, 1, "about 4 in 5, as a percentage now")
-    near(Revisit.score.brier / Revisit.score.n < Revisit.score.base / Revisit.score.n and 1 or 0, 1, 0)
+    local other = "h|sp|kitchen|2"
+    for i = 1, 10 do Revisit.observe(other, "z", 10000 + i * 24, i % 2 == 0) end
+    eq(Revisit.calibrated(other), false, "outcomes under other rules do not calibrate these")
     Revisit.reset()
     for i = 1, 120 do Revisit.observe(key, "only", i * 24, i % 5 ~= 0) end
-    eq(Revisit.calibrated(), false, "one building is not enough, however many visits") eq(Revisit.advice(key).p, nil)
+    eq(Revisit.calibrated(key), false, "one building is not enough, however many visits") eq(Revisit.advice(key).p, nil)
     local rows = Revisit.rows()
     Revisit.load(rows)
-    eq(select(2, Revisit.estimate(key)), 120, "kept") eq(Revisit.nb, 1)
+    eq(select(2, Revisit.estimate(key)), 120, "kept") eq(Revisit.scope(key).nb, 1)
+    eq(Revisit.observe(key, "only", 120 * 24, true), "correlated", "a building and day already counted is not counted again after a reload")
     Revisit.reset()
 end)
 
@@ -1789,7 +1813,8 @@ test("fuel is learned per context and falls back to the vehicle; the range has t
     Travel.load({})
     eq(Travel.context("Car", true, 150), "Car|tow|heavy") eq(Travel.context("Car", false, 10), "Car")
     Travel.addFuel("Car", 0.002)
-    local s, from = Travel.fuelFor("Car", true, 0) eq(from, "vehicle", "nothing towing yet: the vehicle alone") near(s.mean, 0.002, 1e-12)
+    eq(Travel.fuelFor("Car", true, 0), nil, "towing costs more: driving alone does not stand in for it")
+    local s, from = Travel.fuelFor("Car", false, 0) eq(from, "vehicle") near(s.mean, 0.002, 1e-12)
     for _, per in ipairs({ 0.004, 0.005, 0.006 }) do Travel.addFuel("Car|tow", per) end
     s, from = Travel.fuelFor("Car", true, 0) eq(from, "context") near(s.mean, 0.005, 1e-12)
     local est, lo, hi = Travel.range(10, s)
@@ -1803,7 +1828,8 @@ test("legs timed make an interval around the expected time only after five", fun
     eq(Travel.interval(100), nil, "four legs say nothing yet")
     Travel.addLeg(100, 120)
     local lo, hi = Travel.interval(100)
-    near(lo, 120, 1e-6, "every leg took a fifth longer: no spread") near(hi, 120, 1e-6)
+    -- Every leg took a fifth longer; the spread is held at a tenth either way at least.
+    near(lo, 120 * math.exp(-0.1645), 1e-6) near(hi, 120 * math.exp(0.1645), 1e-6)
 end)
 test("leaving the planned way three times near one place becomes a proposal, never a change", function()
     Travel.load({})

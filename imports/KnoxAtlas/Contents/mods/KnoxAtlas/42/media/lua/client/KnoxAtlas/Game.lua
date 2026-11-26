@@ -33,7 +33,10 @@ local speeds = {}
 function Game.sampleSpeed(player, now)
     local v = player:getVehicle()
     if not v or isGamePaused() then speeds = {} return end
-    speeds[#speeds + 1] = math.abs(v:getCurrentSpeedKmHour()) / 3.6
+    local kmh = v:getCurrentSpeedKmHour()
+    -- Reversing is not a speed to promise an arrival at.
+    if kmh < 0 then speeds = {} return end
+    speeds[#speeds + 1] = kmh / 3.6
     if #speeds > 16 then table.remove(speeds, 1) end
 end
 function Game.steadySpeed()
@@ -54,12 +57,17 @@ end
 Game.activeMs = 0
 local lastTick, legWatch = nil, nil
 function Game.timeLegs(player, now)
-    if lastTick and not isGamePaused() then Game.activeMs = Game.activeMs + math.min(now - lastTick, 1000) * getGameSpeed() end
+    -- Active wall-clock time: paused time is left out; at another game speed a leg is not timed.
+    if lastTick and not isGamePaused() then Game.activeMs = Game.activeMs + math.min(now - lastTick, 1000) end
     lastTick = now
+    if legWatch and getGameSpeed() ~= 1 then legWatch.driven = false end
     local v = Trip.view
-    local stopId = v and v.stop.id or nil
+    -- A leg is the trip's and the stop's: another trip's stop with the same number is not it.
+    local stopId = v and ((Route.plan and Route.plan.trip or "?") .. ":" .. v.stop.id) or nil
     if legWatch and legWatch.stop ~= stopId then
-        local finished = Route.plan and Route.plan.stops[Route.indexOf({ id = legWatch.stop }) or 0]
+        local trip, id = string.match(legWatch.stop, "^(.*):(%d+)$")
+        local sameTrip = Route.plan and Route.plan.trip ~= nil and trip == Route.plan.trip
+        local finished = sameTrip and Route.plan.stops[Route.indexOf({ id = tonumber(id) }) or 0] or nil
         if finished and finished.done and not finished.skipped and legWatch.driven then
             local actual = (Game.activeMs - legWatch.start) / 1000
             local s = require("KnoxAtlas/Travel").addLeg(legWatch.expected, actual)
@@ -488,6 +496,8 @@ function Game.tick()
         Log.guard("trip", Trip.update, player:getX(), player:getY())
         Log.guard("speed", Game.sampleSpeed, player, now)
         Log.guard("legs", Game.timeLegs, player, now)
+        -- The minimap follows speed even with the world map closed.
+        if Game.onFastTick then Log.guard("fast", Game.onFastTick) end
         if not isGamePaused() then
             Log.guard("watch", Watch.tick, player)
             Log.guard("rechecks", Watch.rechecks)

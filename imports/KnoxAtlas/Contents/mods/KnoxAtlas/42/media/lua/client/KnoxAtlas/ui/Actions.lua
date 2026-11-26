@@ -274,7 +274,11 @@ function Actions.preview(label, change, adding)
         local shorter = p.length < p.before - 0.5
         local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(p.before)) or t("previewSame", label, Game.distance(p.length), Game.distance(p.before))
         -- A stop added: how much longer, by road, and in time.
-        if adding then text = t("detourAsk", label, Game.distance(math.max(0, p.length - p.before)), Util.duration(Route.seconds(math.max(0, p.length - p.before)))) end
+        if adding then
+            local extra = math.max(0, p.length - p.before)
+            if p.straight then text = t("detourAskStraight", label, Game.distance(extra), Util.duration(Route.seconds(extra)))
+            else text = t("detourAsk", label, Game.distance(extra), Util.duration(Route.seconds(extra))) end
+        end
         -- What it is compared with was still being worked out: said, not passed off as known.
         if p.unsure then text = text .. " " .. t("previewUnsure") end
         Ask.confirm("route.preview", text, function()

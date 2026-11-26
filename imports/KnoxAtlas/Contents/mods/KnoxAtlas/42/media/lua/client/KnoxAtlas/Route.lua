@@ -309,7 +309,8 @@ end
 -- Reaching a stop is not an edit: undo and redo bring back the plan, not the trip, so
 -- stops reached since stay reached (and roads driven, driven).
 local function keepProgress(restored, live)
-    if not restored or not live then return end
+    -- Only within one trip: another route's stop 1 is not this one's.
+    if not restored or not live or restored.trip == nil or restored.trip ~= live.trip then return end
     local reached, passed = {}, {}
     for _, s in ipairs(live.stops) do if s.done then reached[s.id] = s end end
     for _, v in ipairs(live.vias or {}) do if v.passed then passed[v.stop .. ":" .. v.key.x .. "," .. v.key.y] = true end end
@@ -397,7 +398,11 @@ function Route.preview(change, done)
         return false
     end
     local function finished()
-        for _, l in ipairs(p.legs) do p.length = p.length + l.length + l.startGap + l.endGap end
+        for _, l in ipairs(p.legs) do
+            p.length = p.length + l.length + l.startGap + l.endGap
+            -- A leg without roads (not ready, none near) is measured in a straight line.
+            if l.direct and l.why ~= "close" and l.why ~= "shorter on foot" then p.straight = true end
+        end
         Route.previewing = p
         Log.step("route preview", { before = Util.round(p.before), after = Util.round(p.length), revision = p.revision })
         done(p)
@@ -445,9 +450,15 @@ function Route.recalculate(stop, onward)
     return true
 end
 
+-- Each trip gets its own mark, so progress and timings are never carried to another.
+function Route.newTrip()
+    Route.trips = (Route.trips or 0) + 1
+    return tostring(getTimestampMs and getTimestampMs() or 0) .. "-" .. Route.trips
+end
+
 local function ensure()
     if not Route.plan then
-        Route.plan = { stops = {}, vias = {}, avoid = {}, prefer = {}, areas = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false }
+        Route.plan = { stops = {}, vias = {}, avoid = {}, prefer = {}, areas = {}, objective = Route.objective or "fast", avoidHighways = Route.avoidHighways or false, nextId = 1, active = false, trip = Route.newTrip() }
     end
     return Route.plan
 end
@@ -923,6 +934,7 @@ function Route.load(plan, how)
     remember()
     if Route.onLeave then Route.onLeave(Route.plan) end
     Route.plan = copy(plan)
+    Route.plan.trip = Route.newTrip()
     Route.plan.vias, Route.plan.avoid, Route.plan.prefer = Route.plan.vias or {}, Route.plan.avoid or {}, Route.plan.prefer or {}
     Route.plan.objective = Route.plan.objective or Route.objective or "fast"
     Route.plan.nextId = Route.plan.nextId or (#Route.plan.stops + 1)
@@ -943,6 +955,11 @@ function Route.load(plan, how)
         for _, s in ipairs(Route.plan.stops) do
             if done[s.id] then s.done = true elseif skipped[s.id] then s.done, s.skipped = true, true end
         end
+        for _, p in ipairs(how.resume.passed or {}) do
+            for _, v in ipairs(Route.plan.vias) do
+                if v.stop == p.stop and v.key.x == p.x and v.key.y == p.y then v.passed = true end
+            end
+        end
     end
     changed(how and how.from and "load from a stop" or (how and how.resume and "resume") or "load")
 end
@@ -953,12 +970,14 @@ function Route.export() return copy(Route.plan) end
 -- corner is kept (thinning by distance cuts corners). Rebuilt when the legs change.
 local corridor = { version = nil, pts = {} }
 local function corridorPts()
-    if corridor.version == Route.version then return corridor.pts end
+    -- Legs are replaced one by one while they are worked out: the length tells.
+    local stamp = tostring(Route.version) .. ":" .. tostring(Route.length) .. ":" .. #Route.legs
+    if corridor.version == stamp then return corridor.pts end
     local pts = {}
     for _, l in ipairs(Route.legs) do
         for i = 1, #l.pts do pts[#pts + 1] = l.pts[i] end
     end
-    corridor.version, corridor.pts = Route.version, pts
+    corridor.version, corridor.pts = stamp, pts
     return pts
 end
 

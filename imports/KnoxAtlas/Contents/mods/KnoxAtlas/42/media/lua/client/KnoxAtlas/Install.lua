@@ -384,6 +384,10 @@ local function zoomFor(speed)
     for _, b in ipairs(ZOOM) do if speed >= b[1] then z = b[2] end end
     return z
 end
+Game.onFastTick = function()
+    if not (ISWorldMap_instance and ISWorldMap_instance:isVisible()) then Install.follow(nil) end
+end
+
 function Install.follow(map)
     local active = Route.plan and Route.plan.active
     if not active then
@@ -396,13 +400,13 @@ function Install.follow(map)
         return
     end
     if Trip.follow == nil then Trip.follow = true end
-    if map.dragging and map.dragMoved and Trip.follow then
+    if map and map.dragging and map.dragMoved and Trip.follow then
         Trip.follow = false
         Log.step("map browsed", { why = "dragged" })
     end
     local player = Game.player()
     if not player then return end
-    if Trip.follow and map.mapAPI then map.mapAPI:centerOn(player:getX(), player:getY()) end
+    if Trip.follow and map and map.mapAPI then map.mapAPI:centerOn(player:getX(), player:getY()) end
     if Trip.zoomWithSpeed == false then return end
     local v = player:getVehicle()
     local z = zoomFor(v and math.abs(v:getCurrentSpeedKmHour()) / 3.6 or 0)
@@ -413,7 +417,7 @@ function Install.follow(map)
             ownMini = ownMini or mini.inner.mapAPI:getZoomF()
             mini.inner.mapAPI:setZoom(z or ownMini)
         end
-        if Trip.follow and map.mapAPI and z then map.mapAPI:setZoom(z) end
+        if Trip.follow and map and map.mapAPI and z then map.mapAPI:setZoom(z) end
     end
 end
 

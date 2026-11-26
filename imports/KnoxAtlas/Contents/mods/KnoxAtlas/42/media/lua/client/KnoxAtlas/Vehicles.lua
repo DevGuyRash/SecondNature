@@ -33,7 +33,8 @@ function Vehicles.state(v)
 end
 
 function Vehicles.read(v)
-    local out = { towing = v:getVehicleTowing() ~= nil, towed = v:getVehicleTowedBy() ~= nil }
+    local trailer = v:getVehicleTowing()
+    local out = { towing = trailer ~= nil, towed = v:getVehicleTowedBy() ~= nil, trailer = trailer and trailer:getScriptName() or nil }
     local engine = v:getPartById("Engine")
     out.engine = engine and engine:getCondition() or nil
     for _, id in ipairs({ "TireFrontLeft", "TireFrontRight", "TireRearLeft", "TireRearRight" }) do
@@ -96,25 +97,26 @@ function Vehicles.tick(player, now)
     -- Only fuel burnt by driving is learned from: a refill, a change of vehicle or of what
     -- it tows, or fuel gone while standing still (a leak, a siphon) starts over.
     local state = Vehicles.state(v)
-    local context = Travel.context(v:getScriptName(), state.towing, state.load)
+    -- What it tows is part of the context: another trailer is another context.
+    local context = Travel.context(v:getScriptName(), state.towing and state.trailer or false, state.load)
     if not run or run.v ~= v or fuel > run.fuel + 0.01 or run.context ~= context then
         Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
         return
     end
-    if moved < 0.2 then
-        run.still = run.still + dt
-        if run.fuel - fuel > 0.02 and run.d < 5 then
-            Log.info("vehicle", { what = "fuel gone standing still", used = run.fuel - fuel, why = "not learned: a leak or siphon is not driving" })
-            Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
-            return
-        end
+    -- Fuel gone while standing still (taken out, a leak) is not driving: start over from here.
+    if moved < 0.2 and (run.last or run.fuel) - fuel > 0.01 then
+        Log.info("vehicle", { what = "fuel gone standing still", used = (run.last or run.fuel) - fuel, why = "not learned: a leak or siphon is not driving" })
+        Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
+        return
     end
+    run.last = fuel
     run.d = run.d + moved
     -- Enough distance and fuel that the gauge's steps do not decide the answer.
     if run.d >= 250 and run.fuel - fuel > 0.05 then
         local per = (run.fuel - fuel) / run.d
+        -- Towing or loaded samples stay in their own context; the vehicle alone learns only
+        -- from driving alone.
         local s = Travel.addFuel(context, per)
-        if context ~= v:getScriptName() then Travel.addFuel(v:getScriptName(), per) end
         Log.info("vehicle", { what = "fuel learned", context = context, tiles = Util.round(run.d), used = run.fuel - fuel, perTile = per, samples = s and s.n, mean = s and s.mean })
         Vehicles.run = { v = v, fuel = fuel, d = 0, context = context, still = 0 }
         Route.paceDirty = true
@@ -129,7 +131,7 @@ function Vehicles.range(player)
     local fuel = tank(v)
     if not fuel then return nil end
     local state = Vehicles.state(v)
-    local s = Travel.fuelFor(v:getScriptName(), state.towing, state.load)
+    local s = Travel.fuelFor(v:getScriptName(), state.towing and state.trailer or false, state.load)
     if not s then
         -- From before the statistics were kept: one figure, no spread.
         local per = Vehicles.fuel[v:getScriptName()]

@@ -181,7 +181,9 @@ local function see(container, why, fresh)
         require("KnoxAtlas/Journal").add(record, change, getGameTime():getWorldAgeHours(), Options.get("journal"))
     end
     -- A revisit of loot that was taken from: evidence for the revisit model, whatever it found.
-    if fresh and old and old.looted ~= false and not record.mine and not record.playerMade and not old.gone then
+    -- Looted is known in single player; a multiplayer client is never told, and its
+    -- revisits are kept in groups of their own.
+    if fresh and old and (old.looted == true or (isClient() and old.looted == nil)) and not record.mine and not record.playerMade and not old.gone then
         local Revisit = require "KnoxAtlas/Revisit"
         local Restock = require "KnoxAtlas/Restock"
         local Names = require "KnoxAtlas/Names"

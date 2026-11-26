@@ -32,8 +32,11 @@ end
 
 -- The driving context a fuel sample belongs to: the vehicle, whether it tows, and whether
 -- it is carrying a heavy load. Learning starts there and falls back to the vehicle alone.
+-- `towing` is false or what is towed (its script name, or true when not known).
 function Travel.context(script, towing, loadKg)
-    return script .. (towing and "|tow" or "") .. ((loadKg or 0) >= 100 and "|heavy" or "")
+    local tow = ""
+    if towing then tow = "|tow" .. (type(towing) == "string" and (":" .. towing) or "") end
+    return script .. tow .. ((loadKg or 0) >= 100 and "|heavy" or "")
 end
 
 function Travel.addFuel(context, perTile)
@@ -55,7 +58,8 @@ end
 function Travel.fuelFor(script, towing, loadKg)
     local full = Travel.fuel[Travel.context(script, towing, loadKg)]
     if full and full.n >= Travel.MIN then return full, "context" end
-    local plain = Travel.fuel[script]
+    -- The vehicle alone stands in only when nothing is towed: towing costs more.
+    local plain = not towing and Travel.fuel[script] or nil
     if plain and plain.n >= 1 then return plain, "vehicle" end
     if full and full.n >= 1 then return full, "context" end
     return nil
@@ -86,7 +90,8 @@ end
 function Travel.interval(expected)
     local s = Travel.eta
     if not s or s.n < 5 then return nil end
-    local sd = Travel.sd(s) or 0
+    -- At least a tenth either way: five legs that agreed say little about the next.
+    local sd = math.max(Travel.sd(s) or 0, 0.1)
     return expected * math.exp(s.mean - 1.645 * sd), expected * math.exp(s.mean + 1.645 * sd)
 end
 
@@ -134,14 +139,17 @@ function Travel.rows()
     return rows
 end
 
-local function ok(row) return type(row.n) == "number" and row.n >= 0 and row.n <= Travel.CAP and type(row.mean) == "number" and row.mean == row.mean and type(row.m2) == "number" and row.m2 >= 0 end
+local function ok(row) return type(row.n) == "number" and row.n == math.floor(row.n) and row.n >= 0 and row.n <= Travel.CAP and type(row.mean) == "number" and row.mean == row.mean and type(row.m2) == "number" and row.m2 >= 0 end
 function Travel.load(rows)
     Travel.fuel, Travel.eta, Travel.offs = {}, nil, {}
+    local contexts = 0
     for _, row in ipairs(rows or {}) do
         if row.t == "off" and type(row.key) == "string" and type(row.n) == "number" and type(row.x) == "number" and type(row.y) == "number" then
             Travel.offs[row.key] = { n = row.n, x = row.x, y = row.y, dismissed = row.dismissed == true or nil }
         end
-        if row.t == "fuel" and type(row.key) == "string" and ok(row) then Travel.fuel[row.key] = { n = row.n, mean = row.mean, m2 = row.m2 }
+        if row.t == "fuel" and type(row.key) == "string" and ok(row) and contexts < Travel.CONTEXTS then
+            Travel.fuel[row.key] = { n = row.n, mean = row.mean, m2 = row.m2 }
+            contexts = contexts + 1
         elseif row.t == "eta" and ok(row) then Travel.eta = { n = row.n, mean = row.mean, m2 = row.m2 } end
     end
     Travel.dirty = false

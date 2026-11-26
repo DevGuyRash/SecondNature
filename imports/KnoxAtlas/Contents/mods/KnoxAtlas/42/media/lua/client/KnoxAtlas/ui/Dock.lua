@@ -389,7 +389,8 @@ local function memoryView(sel)
         for _, r in ipairs(Journal.reminders) do list[#list + 1] = r end
         table.sort(list, function(a, b) return a.due < b.due end)
         for _, r in ipairs(list) do
-            local due = r.due <= now and t("reminderNow") or t("reminderIn", Actions.ago(r.due - now))
+            local left = r.due - now
+            local due = left <= 0 and t("reminderNow") or (left < 48 and t("reminderInHours", tostring(math.ceil(left))) or t("reminderInDays", tostring(math.ceil(left / 24))))
             rows[#rows + 1] = { title = r.name, sub = due, icon = "map_exclamation", color = r.due <= now and Theme.accent or nil, run = function() Actions.centerOn(r.x, r.y) end,
                 menu = function(_, sx, sy, list2) Menus.open({ { id = "dismiss", label = t("reminderDismiss"), run = function() return Journal.dismiss(r) end } }, { surface = "card", focus = list2 }, sx, sy) end }
         end
@@ -517,7 +518,8 @@ end
 -- A value that changes whenever the contents should be rebuilt.
 local function stamp()
     local sel = Select.current
-    local look = tostring(Theme.version)
+    -- Text size, the journal (reminders), and the hour, for "due in" to move on.
+    local look = tostring(Theme.version) .. ":" .. tostring(require("KnoxAtlas/Journal").version) .. ":" .. tostring(math.floor(getGameTime():getWorldAgeHours()))
     if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
     local v = Trip.view
     return look .. "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")

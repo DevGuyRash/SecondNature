@@ -143,7 +143,7 @@ function Places.load()
     end) or {}
     Places.progress = {}
     for _, row in ipairs(Store.load("trips", function(row) return type(row.name) == "string" and type(row.done) == "table" and type(row.skipped) == "table" and row or nil end) or {}) do
-        Places.progress[row.name] = { done = row.done, skipped = row.skipped }
+        Places.progress[row.name] = { done = row.done, skipped = row.skipped, passed = type(row.passed) == "table" and row.passed or nil }
     end
     Places.searches = Store.load("searches", function(row) return type(row.name) == "string" and type(row.query) == "string" and row or nil end) or {}
     Places.hiddenFolders = {}
@@ -479,14 +479,17 @@ function Places.keepProgress(plan)
     for _, s in ipairs(plan.stops) do
         if s.done and s.skipped then skipped[#skipped + 1] = s.id elseif s.done then done[#done + 1] = s.id end
     end
+    -- Roads already driven on that trip, so resuming does not ask for them again.
+    local passed = {}
+    for _, v in ipairs(plan.vias or {}) do if v.passed then passed[#passed + 1] = { stop = v.stop, x = v.key.x, y = v.key.y } end end
     if #done + #skipped == 0 then Places.progress[plan.name] = nil
-    else Places.progress[plan.name] = { done = done, skipped = skipped } end
+    else Places.progress[plan.name] = { done = done, skipped = skipped, passed = passed } end
     Store.save("trips", Places.progressRows())
 end
 
 function Places.progressRows()
     local rows = {}
-    for name, p in pairs(Places.progress) do rows[#rows + 1] = { name = name, done = p.done, skipped = p.skipped } end
+    for name, p in pairs(Places.progress) do rows[#rows + 1] = { name = name, done = p.done, skipped = p.skipped, passed = p.passed } end
     return rows
 end
 

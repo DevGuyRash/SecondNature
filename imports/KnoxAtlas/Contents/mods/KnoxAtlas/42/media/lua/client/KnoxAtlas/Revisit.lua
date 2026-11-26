@@ -13,7 +13,7 @@
 -- is a constant 0.5 baseline: percentages are shown only once there are enough outcomes
 -- across enough buildings and windows, and the forecasts beat the baseline. Until then
 -- the answer is words, or no answer at all.
-local Revisit = { groups = {}, score = { n = 0, brier = 0, base = 0 }, buildings = {}, windows = {}, nb = 0, nw = 0, seen = {}, dirty = false, version = 0 }
+local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 0 }
 
 Revisit.BUCKETS = { 24, 72, 168, 720 } -- hours: under a day, three days, a week, a month, more
 Revisit.WINDOW = 24 -- hours: revisits in one building within one window are one outcome
@@ -56,7 +56,9 @@ end
 -- or "correlated" when that building already gave an outcome in this window.
 function Revisit.observe(key, building, at, found)
     local window = math.floor(at / Revisit.WINDOW)
-    local pair = tostring(building or "?") .. "@" .. window .. "|" .. key
+    -- One refill event is one piece of evidence: per building and window, whatever room
+    -- or time bucket the containers fall in.
+    local pair = tostring(building or "?") .. "@" .. window
     if Revisit.seen[pair] then return "correlated" end
     Revisit.seen[pair] = true
     Revisit.seenCount = (Revisit.seenCount or 0) + 1
@@ -64,23 +66,37 @@ function Revisit.observe(key, building, at, found)
     -- Scored before it is learned from: the forecast came from earlier outcomes only.
     local p = Revisit.estimate(key)
     local y = found and 1 or 0
-    local sc = Revisit.score
+    -- Scores and coverage are kept per rules generation and mode: evidence under other rules
+    -- does not calibrate these.
+    local sc = Revisit.scope(key)
     sc.n, sc.brier, sc.base = sc.n + 1, sc.brier + (p - y) ^ 2, sc.base + (0.5 - y) ^ 2
     local g = group(key)
     if found then g.s = g.s + 1 else g.f = g.f + 1 end
     local b = tostring(building or "?")
-    if not Revisit.buildings[b] then Revisit.buildings[b] = true Revisit.nb = Revisit.nb + 1 end
-    if not Revisit.windows[window] then Revisit.windows[window] = true Revisit.nw = Revisit.nw + 1 end
+    if not sc.buildings[b] then sc.buildings[b] = true sc.nb = sc.nb + 1 end
+    if not sc.windows[window] then sc.windows[window] = true sc.nw = sc.nw + 1 end
     Revisit.dirty = true
     Revisit.version = Revisit.version + 1
     return "counted"
 end
 
--- Whether percentages may be shown: enough outcomes, buildings and windows, and forecasts
--- that did better than always saying a half.
-function Revisit.calibrated()
-    local sc, gate = Revisit.score, Revisit.GATE
-    if sc.n < gate.outcomes or Revisit.nb < gate.buildings or Revisit.nw < gate.windows then return false end
+-- The rules generation and mode part of a group key: what scores are kept by.
+function Revisit.scopeOf(key) return string.match(key, "^([^|]*|[^|]*)") or key end
+function Revisit.scope(key)
+    local id = Revisit.scopeOf(key)
+    local sc = Revisit.scores[id]
+    if not sc then
+        sc = { n = 0, brier = 0, base = 0, buildings = {}, windows = {}, nb = 0, nw = 0 }
+        Revisit.scores[id] = sc
+    end
+    return sc
+end
+
+-- Whether percentages may be shown for a group: enough outcomes, buildings and windows
+-- under the same rules and mode, and forecasts that did better than always saying a half.
+function Revisit.calibrated(key)
+    local sc, gate = Revisit.scores[Revisit.scopeOf(key or "")], Revisit.GATE
+    if not sc or sc.n < gate.outcomes or sc.nb < gate.buildings or sc.nw < gate.windows then return false end
     return sc.brier < sc.base
 end
 
@@ -93,15 +109,21 @@ function Revisit.advice(key)
     if p >= 0.6 then out.text = "revisit_likely"
     elseif p <= 0.2 then out.text = "revisit_unlikely"
     else out.text = "revisit_mixed" end
-    if Revisit.calibrated() then out.p = math.floor(p * 100 + 0.5) end
+    if Revisit.calibrated(key) then out.p = math.floor(p * 100 + 0.5) end
     return out
 end
 
 function Revisit.rows()
-    local rows = { { t = "score", n = Revisit.score.n, brier = Revisit.score.brier, base = Revisit.score.base } }
+    local rows = {}
+    for id, sc in pairs(Revisit.scores) do
+        local bs, ws = {}, {}
+        for b in pairs(sc.buildings) do bs[#bs + 1] = b end
+        for w in pairs(sc.windows) do ws[#ws + 1] = w end
+        rows[#rows + 1] = { t = "scope", id = id, n = sc.n, brier = sc.brier, base = sc.base, buildings = bs, windows = ws }
+    end
     for key, g in pairs(Revisit.groups) do rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f } end
-    for b in pairs(Revisit.buildings) do rows[#rows + 1] = { t = "b", id = b } end
-    for w in pairs(Revisit.windows) do rows[#rows + 1] = { t = "w", id = w } end
+    -- Building and window pairs already counted, so a reload does not count them again.
+    for pair in pairs(Revisit.seen) do rows[#rows + 1] = { t = "seen", id = pair } end
     return rows
 end
 
@@ -110,19 +132,25 @@ function Revisit.load(rows)
     Revisit.reset()
     local groups = 0
     for _, row in ipairs(rows or {}) do
-        if row.t == "score" and num(row.n) and num(row.brier) and num(row.base) then Revisit.score = { n = row.n, brier = row.brier, base = row.base }
+        if row.t == "scope" and type(row.id) == "string" and num(row.n) and num(row.brier) and num(row.base) and type(row.buildings) == "table" and type(row.windows) == "table" then
+            local sc = { n = row.n, brier = row.brier, base = row.base, buildings = {}, windows = {}, nb = 0, nw = 0 }
+            for _, b in ipairs(row.buildings) do if type(b) == "string" and not sc.buildings[b] then sc.buildings[b] = true sc.nb = sc.nb + 1 end end
+            for _, w in ipairs(row.windows) do if num(w) and not sc.windows[w] then sc.windows[w] = true sc.nw = sc.nw + 1 end end
+            Revisit.scores[row.id] = sc
         elseif row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) and groups < Revisit.MOST_GROUPS then
             Revisit.groups[row.key] = { s = row.s, f = row.f }
             groups = groups + 1
-        elseif row.t == "b" and type(row.id) == "string" and not Revisit.buildings[row.id] then Revisit.buildings[row.id] = true Revisit.nb = Revisit.nb + 1
-        elseif row.t == "w" and num(row.id) and not Revisit.windows[row.id] then Revisit.windows[row.id] = true Revisit.nw = Revisit.nw + 1 end
+        elseif row.t == "seen" and type(row.id) == "string" and (Revisit.seenCount or 0) < Revisit.MOST_SEEN then
+            Revisit.seen[row.id] = true
+            Revisit.seenCount = (Revisit.seenCount or 0) + 1
+        end
     end
     Revisit.dirty = false
 end
 
 function Revisit.reset()
-    Revisit.groups, Revisit.score, Revisit.buildings, Revisit.windows = {}, { n = 0, brier = 0, base = 0 }, {}, {}
-    Revisit.nb, Revisit.nw, Revisit.seen, Revisit.seenCount, Revisit.dirty = 0, 0, {}, 0, false
+    Revisit.groups, Revisit.scores = {}, {}
+    Revisit.seen, Revisit.seenCount, Revisit.dirty = {}, 0, false
     Revisit.version = Revisit.version + 1
 end
 

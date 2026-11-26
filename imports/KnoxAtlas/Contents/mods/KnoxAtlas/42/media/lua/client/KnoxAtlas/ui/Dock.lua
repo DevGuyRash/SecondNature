@@ -21,6 +21,7 @@ local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
 local Chips = require "KnoxAtlas/ui/Chips"
+local Navigate = require "KnoxAtlas/ui/Navigate"
 local Picked = require "KnoxAtlas/Picked"
 local Places = require "KnoxAtlas/Places"
 
@@ -35,10 +36,12 @@ function Dock:new(map)
     return o
 end
 
--- Explore, Plan and Memory: three views of the same things, one at a time.
+-- Explore, Plan, Navigate and Memory: four views of the same things, one at a time. Plan
+-- and Navigate are the one route and the one trip: choosing one changes what is shown, not
+-- the route, and starting or pausing from either is the same start or pause.
 function Dock:tabs()
     local sel = Select.current
-    local here = sel and (sel.kind == "memory" and "memory" or "explore") or "plan"
+    local here = sel and (sel.kind == "memory" and "memory" or "explore") or (self.nav and "navigate" or "plan")
     local chips = {}
     local last = Select.last
     if Picked.count() > 0 or last then
@@ -46,7 +49,10 @@ function Dock:tabs()
             if Picked.count() > 0 and not last then Select.picked() elseif last then Select.set(last, "back") end
         end }
     end
-    if Route.exists() then chips[#chips + 1] = { text = t("tabPlan"), strong = here == "plan", run = function() Select.clear() self:showTrip() end } end
+    if Route.exists() then
+        chips[#chips + 1] = { text = t("tabPlan"), strong = here == "plan", run = function() self.nav = false Select.clear() self:showTrip() end }
+        chips[#chips + 1] = { text = t("tabNavigate"), strong = here == "navigate", run = function() self.nav = true Select.clear() self:showTrip() end }
+    end
     chips[#chips + 1] = { text = t("tabMemory"), strong = here == "memory", run = function() Select.memory() end }
     self.tabStrip:setChips(chips)
 end
@@ -260,7 +266,7 @@ local function targetView(sel)
         local b = target.ref
         local state = Memory.building(b.id)
         local progress = Memory.progress(b)
-        if progress then sub = sub .. "  -  " .. ((state.known or 0) > 0 and not state.done and Actions.searchedText(state) or t("progress_" .. progress)) end
+        if progress then sub = sub .. "  -  " .. ((state.known or 0) > 0 and not state.done and Actions.searchedText(b.id) or t("progress_" .. progress)) end
         buildingRows(b, rows, sel)
         -- The rule is per container; show the most hopeful one.
         for _, record in ipairs(Memory.inBuilding(b)) do
@@ -286,7 +292,7 @@ local function targetView(sel)
     elseif target.kind == "saved" then
         local place = target.ref
         -- A long note on as many lines as it takes.
-        for _, line in ipairs(Theme.wrap(place.note or "", self and self.width or 360)) do rows[#rows + 1] = { title = line, color = Theme.text } end
+        for _, line in ipairs(Theme.wrap(place.note or "", 360)) do rows[#rows + 1] = { title = line, color = Theme.text } end
         local facts = {}
         if place.folder then facts[#facts + 1] = t("inFolder", place.folder) end
         if place.tags then facts[#facts + 1] = table.concat(place.tags, ", ") end
@@ -400,7 +406,11 @@ local function memoryView(sel)
         for _, e in ipairs(Journal.recent(15)) do
             -- When it happened is only known to lie between the two visits.
             local when = t("journalBetween", Actions.ago(now - e.since), Actions.ago(now - e.at))
-            rows[#rows + 1] = { title = e.name, sub = t("journalCounts", tostring(e.gained), tostring(e.lost)) .. "  -  " .. when, icon = "map_lock", run = function() Actions.centerOn(e.x, e.y) end }
+            -- Net changes, what the game turned into something else, and spans nobody saw are said apart.
+            local what = Actions.journalWhat(e)
+            if e.kind ~= "gap" and #Journal.gapsWithin(e.since, e.at) > 0 then what = what .. "  -  " .. t("journalHoldsGap") end
+            rows[#rows + 1] = { title = e.name or t("journalWorld"), sub = what .. "  -  " .. when, icon = e.kind == "gap" and "map_question" or "map_lock",
+                run = e.x and function() Actions.centerOn(e.x, e.y) end or nil }
         end
     end
     if #m.changed > 0 then
@@ -470,19 +480,24 @@ local function tripView()
             local stop = leg.stop
             rows[#rows + 1] = { title = t("conflict"), sub = t("conflictHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
                 menu = function(_, sx, sy, list)
-                    local choices = { { id = "soften", label = t("conflictSoften"), when = function() return Route.plan ~= nil and (#Route.plan.avoid + #(Route.plan.areas or {})) > 0, "nothing avoided" end, run = function() return Route.softenAvoided() end } }
+                    local choices = { { id = "soften", label = t("conflictSoften"), when = function() return Route.plan ~= nil and (#Route.plan.avoid + #(Route.plan.areas or {})) > 0, "nothing avoided" end,
+                        run = function() return Actions.edit(t("conflictSoften"), function() return Route.softenAvoided() end) end } }
                     for _, v in ipairs(Route.plan.vias) do
                         if v.stop == stop.id then
-                            choices[#choices + 1] = { id = "drop" .. #choices, label = t("conflictDrop", Actions.roadName(v.key)), run = function() return Route.dropRoad(v.key) end }
+                            choices[#choices + 1] = { id = "drop" .. #choices, label = t("conflictDrop", Actions.roadName(v.key)), run = function()
+                                return Actions.edit(t("conflictDrop", Actions.roadName(v.key)), function() return Route.dropRoad(v.key) end)
+                            end }
                         end
                     end
                     Menus.open(choices, { surface = "trip", focus = list }, sx, sy)
                 end }
         end
     end
+    local risk = Navigate.riskRow()
+    if risk then rows[#rows + 1] = risk end
     for _, a in ipairs(Route.plan.areas or {}) do
         rows[#rows + 1] = { title = t("areaRow", Game.distance(a.r * 2)), sub = a.hard and t("areaRowHard") or t("areaRowSoft"), icon = "map_x", run = function() Actions.centerOn(a.x, a.y) end,
-            menu = function(_, sx, sy, list) Menus.open({ { id = "remove", label = t("areaRemove"), run = function() return Route.removeArea(a) end } }, { surface = "trip", focus = list }, sx, sy) end }
+            menu = function(_, sx, sy, list) Menus.open({ { id = "remove", label = t("areaRemove"), run = function() return Actions.edit(t("areaRemove"), function() return Route.removeArea(a) end) end } }, { surface = "trip", focus = list }, sx, sy) end }
     end
     -- Where the player keeps leaving the planned way: a proposal, never applied by itself.
     for _, p in ipairs(require("KnoxAtlas/Travel").proposals()) do
@@ -491,7 +506,10 @@ local function tripView()
             menu = function(_, sx, sy, list)
                 Menus.open({
                     { id = "soft", label = t("road_soft"), when = function() return Roads.ready and Roads.at(p.x, p.y, 30) ~= nil, "no road here" end,
-                        run = function() return Route.chooseRoad(Roads.at(p.x, p.y, 30), "soft") and require("KnoxAtlas/Travel").dismiss(p.key) end },
+                        run = function()
+                            local edge = Roads.at(p.x, p.y, 30)
+                            return Actions.edit(t("road_soft") .. "  -  " .. Actions.roadName(Roads.keyOf(edge)), function() return Route.chooseRoad(edge, "soft") end, function() require("KnoxAtlas/Travel").dismiss(p.key) end)
+                        end },
                     { id = "dismiss", label = t("offDismiss"), run = function() return require("KnoxAtlas/Travel").dismiss(p.key) end },
                 }, { surface = "trip", focus = list }, sx, sy)
             end }
@@ -528,13 +546,16 @@ local function tripView()
 end
 
 -- A value that changes whenever the contents should be rebuilt.
-local function stamp()
+local function stamp(dock)
     local sel = Select.current
     -- Text size, the journal (reminders), and the hour, for "due in" to move on.
     local look = tostring(Theme.version) .. ":" .. tostring(require("KnoxAtlas/Journal").version) .. ":" .. tostring(math.floor(getGameTime():getWorldAgeHours()))
     if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
     local v = Trip.view
-    return look .. "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "")
+    local nav = ""
+    -- The maneuver, the street and being off the route change what Navigate says.
+    if dock.nav then nav = "n" .. tostring(v and v.turn) .. tostring(v and v.off) .. tostring(v and v.street) .. tostring(v and v.waiting) .. tostring(Trip.follow) .. tostring(Options.get("voice")) end
+    return look .. "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "") .. nav
 end
 
 local function actionButton(b, action, ctx, label)
@@ -559,6 +580,8 @@ function Dock:rebuild()
         elseif sel.kind == "compare" then view = compareView(sel)
         elseif sel.kind == "memory" then view = memoryView(sel)
         else view = targetView(sel) end
+    elseif self.nav then
+        view = Navigate.view(placeMenu, Actions.centerOn)
     else
         view = tripView()
     end
@@ -572,8 +595,20 @@ function Dock:rebuild()
     if view.trip then
         local ctx = { surface = "trip" }
         if Route.plan.active then actionButton(add(), { id = "pause", run = function() Route.pause() end }, ctx, t("routePause"))
-        else actionButton(add(), { id = "start", run = function() Route.start() end }, ctx, #Route.pending() == 0 and t("routeRestart") or t("routeStart")) end
+        else actionButton(add(), { id = "start", run = function() Route.start() self.nav = true self.version = nil end }, ctx, #Route.pending() == 0 and t("routeRestart") or t("routeStart")) end
         menuButton(add(), t("more"), function(x, y) Menus.open(Actions.routeChildren(), ctx, x, y, true) end)
+    elseif view.navigate then
+        -- Pause or take up the trip, pass over the stop, and the rest from a menu: reached,
+        -- the map back on the player, the chime, and everything the route menu has.
+        local ctx = { surface = "navigate", focus = self.list }
+        if Route.plan.active then actionButton(add(), Actions.pauseTrip, ctx, t("routePause"))
+        else actionButton(add(), Actions.resumeTrip, ctx, Actions.resumeTrip.label()) end
+        if #Route.pending() > 1 then actionButton(add(), Actions.skipStop, ctx, t("skipStop")) end
+        menuButton(add(), t("more"), function(x, y)
+            local rows = { Actions.arrived, Actions.recenter, Actions.chime }
+            rows[#rows + 1] = { id = "route", label = t("route"), children = Actions.routeChildren }
+            Menus.open(rows, ctx, x, y, true)
+        end)
     elseif view.picked then
         local ctx = { surface = "picked" }
         for _, action in ipairs(Actions.picked) do
@@ -640,10 +675,12 @@ function Dock:sync()
         self.lastPlan = Route.plan
         self.hideTrip = false
     end
+    -- Navigate is a view of a route: without one it is gone.
+    if self.nav and not Route.exists() then self.nav = false self.version = nil end
     local want = self:wanted() and not (self.view == nil and self.version ~= nil)
     if want ~= self:isVisible() then self:setVisible(want) end
     if not want then return end
-    local now = stamp()
+    local now = stamp(self)
     if now ~= self.version then
         self.version = now
         Log.guard("dock:rebuild", self.rebuild, self)

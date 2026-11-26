@@ -10,12 +10,15 @@ local Options = require "KnoxAtlas/Options"
 local Util = require "KnoxAtlas/Util"
 local Work = require "KnoxAtlas/Work"
 local Vehicles = require "KnoxAtlas/Vehicles"
+local Revisit = require "KnoxAtlas/Revisit"
 local Watch = { visit = nil }
 
 function Watch.reset() Watch.visit, Watch.inside, Watch.recheck = nil, nil, nil end
 
 -- In multiplayer contents arrive a moment after the container is first shown.
 local SETTLE_SP, SETTLE_MP = 150, 1200
+-- Past this, a container whose contents have still not arrived is a gap in what could be seen.
+local UNSYNC_MS = 6000
 
 -- Only things that stay put can be remembered by position.
 local function fixture(container)
@@ -59,13 +62,25 @@ function Watch.record(container)
     return key and sq and Memory.find(key, sq:getX(), sq:getY()) or nil, key
 end
 
+-- What is in a container by type, how many items, and what the game says some of it turns into by
+-- itself: { [type] = type } for food with a ReplaceOnRotten (42.22.2: Food.updateRotting swaps a
+-- rotten item for module.target in the same container, on the server or in single player only).
+-- Looked at once per type, not per item.
 local function contents(container)
-    local items, counts = container:getItems(), {}
+    local items, counts, becomes = container:getItems(), {}, nil
     for i = 0, items:size() - 1 do
-        local t = items:get(i):getFullType()
+        local item = items:get(i)
+        local t = item:getFullType()
+        if counts[t] == nil and instanceof(item, "Food") then
+            local to = item:getReplaceOnRotten()
+            if to and to ~= "" then
+                becomes = becomes or {}
+                becomes[t] = string.find(to, ".", 1, true) and to or (item:getModule() .. "." .. to)
+            end
+        end
         counts[t] = (counts[t] or 0) + 1
     end
-    return counts, items:size()
+    return counts, items:size(), becomes
 end
 
 -- Only the server is told that something was taken.
@@ -75,12 +90,23 @@ local function looted(container)
     return false
 end
 
+-- A room's identity in its building: the box and level of its RoomDef (javap: RoomDef has
+-- getX/getY/getX2/getY2/getZ). Two bedrooms in one house are two rooms; the name alone is
+-- not. RoomDef:getID() is a Java long, which Lua numbers do not keep exactly.
+local function roomId(room)
+    local def = room and room:getRoomDef()
+    if not def then return nil end
+    return tostring(def:getX()) .. "," .. tostring(def:getY()) .. "," .. tostring(def:getX2()) .. "," .. tostring(def:getY2()) .. "," .. tostring(def:getZ())
+end
+Watch.roomId = roomId
+
 local function describe(container, key, sq, parent)
-    local counts, n = contents(container)
+    local counts, n, becomes = contents(container)
     local room, building = sq:getRoom(), sq:getBuilding()
     local b = building and World.fromDef(building:getDef()) or nil
     return { key = key, x = sq:getX(), y = sq:getY(), z = sq:getZ(), type = container:getType(),
-        name = container:getCustomName() or nil, room = room and room:getName() or nil, building = b and b.id or nil, items = counts, count = n,
+        name = container:getCustomName() or nil, room = room and room:getName() or nil, rid = roomId(room), building = b and b.id or nil, items = counts, count = n, becomes = becomes, epoch = Revisit.worldEpoch > 0 and Revisit.worldEpoch or nil,
+        rs = Revisit.rulesSerial > 0 and Revisit.rulesSerial or nil,
         at = getGameTime():getWorldAgeHours(), looted = looted(container), playerMade = instanceof(parent, "IsoThumpable") or instanceof(parent, "IsoCompost") or nil }
 end
 
@@ -95,6 +121,9 @@ function Watch.survey(square, done)
     local rooms, r, known, present, looked = def:getRooms(), 0, 0, {}, {}
     -- Only a count of every room, with all of it loaded from start to end, is the whole.
     local whole = def:isFullyStreamedIn() == true
+    -- Rooms below ground that were not loaded: a basement is the likeliest part of a building
+    -- never to have been loaded, and it is said so rather than counted as empty.
+    local below = 0
     local squares, q = nil, 0
     Work.add("survey", function()
         if squares then
@@ -122,11 +151,15 @@ function Watch.survey(square, done)
             return false
         end
         if r >= rooms:size() then return true end
-        local room = rooms:get(r):getIsoRoom()
+        local def2 = rooms:get(r)
+        local room = def2:getIsoRoom()
         r = r + 1
         -- IsoRoom.containers stays empty for loaded rooms, so look at the squares.
         if room then squares, q = room:getSquares(), 0 end
-        if not room or squares:size() == 0 then whole = false end
+        if not room or squares:size() == 0 then
+            whole = false
+            if def2:getZ() < 0 then below = below + 1 end
+        end
         return false
     end, function()
         local state = Memory.building(b.id)
@@ -135,6 +168,7 @@ function Watch.survey(square, done)
         if loaded or known > ((state and state.known) or 0) then
             state = Memory.markBuilding(b.id, "known", known)
             Memory.markBuilding(b.id, "whole", loaded or nil)
+            Memory.markBuilding(b.id, "below", (not loaded and below > 0) and below or nil)
         end
         local gone = 0
         if loaded then
@@ -175,7 +209,7 @@ local function see(container, why, fresh)
     if container:getVehiclePart() then return seeCargo(container, why, fresh) end
     local key, skip, sq, parent = Watch.key(container)
     if not key then return nil, skip end
-    local record, change, old = Memory.observe(describe(container, key, sq, parent), fresh)
+    local record, change, old, rebased = Memory.observe(describe(container, key, sq, parent), fresh)
     if change then
         local Options = require "KnoxAtlas/Options"
         require("KnoxAtlas/Journal").add(record, change, getGameTime():getWorldAgeHours(), Options.get("journal"))
@@ -183,8 +217,9 @@ local function see(container, why, fresh)
     -- A revisit of loot that was taken from: evidence for the revisit model, whatever it found.
     -- Looted is known in single player; a multiplayer client is never told, and its
     -- revisits are kept in groups of their own.
-    if fresh and old and (old.looted == true or (isClient() and old.looted == nil)) and not record.mine and not record.playerMade and not old.gone then
-        local Revisit = require "KnoxAtlas/Revisit"
+    -- Not when the baseline is from another world generation, or from before the loot rules last changed:
+    -- the whole interval would be put down to rules that were only in force for part of it.
+    if fresh and old and not rebased and (old.rs or 0) == (record.rs or 0) and (old.looted == true or (isClient() and old.looted == nil)) and not record.mine and not record.playerMade and not old.gone then
         local Restock = require "KnoxAtlas/Restock"
         local Names = require "KnoxAtlas/Names"
         local cat = record.room and Names.category(record.room)
@@ -199,7 +234,7 @@ local function see(container, why, fresh)
     local sameAsBefore = old and old.count == record.count and not change and Util.isEmpty((Memory.diff(old.items, record.items)))
     if fresh or not sameAsBefore then
         Log.write(change and "I" or "D", "seen", { why = why, key = key, fresh = fresh, container = Snap.container(container), room = record.room, building = record.building,
-            hoursSince = old and (record.at - old.at), change = change and { added = change.added, removed = change.removed } or nil })
+            hoursSince = old and (record.at - old.at), change = change and { added = change.added, removed = change.removed, became = change.became } or nil, rebased = rebased or nil })
     end
     return record, change
 end
@@ -211,6 +246,19 @@ function Watch.shown(playerNum)
     if not page or not page:isReallyVisible() or page.isCollapsed then return nil end
     local pane = page.inventoryPane
     return pane and pane.inventory, page
+end
+
+-- A container looked at whose contents never arrived: a gap from when it was last seen (or now,
+-- when it never was) in the journal. Nothing is learned from it.
+function Watch.unsynced(container, key)
+    local sq = container:getSourceGrid()
+    if not sq then return end
+    local at = getGameTime():getWorldAgeHours()
+    local old = Memory.find(key, sq:getX(), sq:getY())
+    local Journal = require "KnoxAtlas/Journal"
+    local e = Journal.gap({ why = "unsynced", since = old and old.at or at, at = at, key = key, x = sq:getX(), y = sq:getY(), z = sq:getZ(),
+        name = old and (old.name or old.type) or container:getType() }, at, Options.get("journal"))
+    Log.info("seen", { why = "contents never arrived", key = key, container = Snap.container(container), since = old and old.at or nil, journal = e ~= nil })
 end
 
 -- Called a few times a second.
@@ -233,7 +281,15 @@ function Watch.tick(player)
     end
     if not visit.key then return end
     if now - visit.began < (isClient() and SETTLE_MP or SETTLE_SP) then return end
-    if not container:isExplored() then return end
+    if not container:isExplored() then
+        -- On a server the contents are sent after the container is opened. Still not here after
+        -- several seconds: this client could not see it, which the journal says rather than leave out.
+        if isClient() and not visit.unsynced and now - visit.began > UNSYNC_MS then
+            visit.unsynced = true
+            Log.guard("unsynced", Watch.unsynced, container, visit.key)
+        end
+        return
+    end
     local size = container:getItems():size()
     if visit.counted and size == visit.items and now - visit.checked < 2000 then return end
     local first = not visit.counted

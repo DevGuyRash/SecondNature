@@ -251,7 +251,7 @@ function Roads.pointAlong(pts, cum, at)
     return pts[1], pts[2]
 end
 
-local function onEdge(edge, x, y)
+function Roads.onEdge(edge, x, y)
     local best, bx, by, at = nil, nil, nil, nil
     for i = 1, #edge.pts / 2 - 1 do
         local o = i * 2
@@ -275,7 +275,7 @@ function Roads.near(x, y, limit, reach)
                     for _, edge in ipairs(Roads.grid[key(i, j)] or {}) do
                         if not seen[edge.id] then
                             seen[edge.id] = true
-                            local d, px, py, at = onEdge(edge, x, y)
+                            local d, px, py, at = Roads.onEdge(edge, x, y)
                             if d <= reach then
                                 local hit = { edge = edge, d = d, x = px, y = py, at = at }
                                 found[#found + 1] = hit
@@ -340,17 +340,41 @@ local function edgeCost(edge, opts)
     if opts.objective == "fast" then cost = edge.length * 22 / Roads.speed(edge.street) + 6
     -- Half the time it takes and half the distance.
     elseif opts.objective == "balanced" then cost = (edge.length * 22 / Roads.speed(edge.street) + 6 + edge.length) / 2
-    elseif opts.objective == "quiet" and opts.risk then
-        if edge.risk == nil then
-            local steps, sum = math.max(1, math.floor(edge.length / 60)), 0
-            for i = 0, steps do
-                local px, py = Roads.pointAlong(edge.pts, edge.cum, edge.length * i / steps)
-                samples = samples + 1
-                sum = sum + (opts.risk(px, py) or UNKNOWN_RISK)
+    elseif opts.objective == "quiet" and (opts.risk or opts.sighted) then
+        -- Two layers, kept apart: what the map was baked with (a place it cannot be read for
+        -- is not a safe place), and the zombies the player has seen (opts.sighted, aged). They
+        -- add as independent causes of danger: either one alone, or both.
+        -- With the map's layer off, nothing says a place nobody saw is safe: sightings are
+        -- only ever recorded where zombies were, never "seen and empty". So unseen ground keeps
+        -- the unknown weight, and what was seen only adds to it.
+        local risk = opts.risk and 0 or UNKNOWN_RISK
+        if opts.risk then
+            if edge.risk == nil then
+                local steps, sum = math.max(1, math.floor(edge.length / 60)), 0
+                for i = 0, steps do
+                    local px, py = Roads.pointAlong(edge.pts, edge.cum, edge.length * i / steps)
+                    samples = samples + 1
+                    sum = sum + (opts.risk(px, py) or UNKNOWN_RISK)
+                end
+                edge.risk = sum / (steps + 1)
             end
-            edge.risk = sum / (steps + 1)
+            risk = edge.risk
         end
-        cost = edge.length * (1 + 6 * edge.risk)
+        if opts.sighted then
+            local seen = opts.sightMemo and opts.sightMemo[edge.id]
+            if not seen then
+                -- The same points along the stretch; where nothing was seen counts nothing.
+                local steps, sum = math.max(1, math.floor(edge.length / 60)), 0
+                for i = 0, steps do
+                    local px, py = Roads.pointAlong(edge.pts, edge.cum, edge.length * i / steps)
+                    sum = sum + (opts.sighted(px, py) or 0)
+                end
+                seen = sum / (steps + 1)
+                if opts.sightMemo then opts.sightMemo[edge.id] = seen end
+            end
+            risk = 1 - (1 - risk) * (1 - seen)
+        end
+        cost = edge.length * (1 + 6 * risk)
     end
     if opts.avoidHighways and edge.street.highway then cost = cost * 4 end
     -- The player's own word on a road: costs, never rules (those are opts.avoid).
@@ -359,6 +383,9 @@ local function edgeCost(edge, opts)
     if opts.prefer and opts.prefer[edge.id] then cost = cost * 0.5 end
     return cost
 end
+
+-- Whether a stretch may be driven at all under the player's rules (not a never road or area).
+function Roads.allowed(edge, opts) return edgeCost(edge, opts) ~= nil end
 
 local function heapPush(heap, cost, node)
     local i = #heap + 1
@@ -390,8 +417,11 @@ end
 -- A place on the network a search may start from or end at.
 --   point: somewhere on an edge, plus the off-road distance to reach it
 --   node:  exactly one junction (used when a road section must be driven)
+-- A point with `dir` (1 from the edge's end a towards b, 2 the other way) is the end of a
+-- chosen part of a stretch: a search that starts there goes on in that direction only, and
+-- one that ends there arrives travelling that way, so the part is never driven back first.
 local OFFROAD = 3
-local function seedsFor(place, opts)
+local function seedsFor(place, opts, role)
     if place.node then return { { node = place.node, cost = 0 } } end
     local seeds = {}
     for _, hit in ipairs(place.hits) do
@@ -399,8 +429,15 @@ local function seedsFor(place, opts)
         if base then
             local perTile = base / math.max(hit.edge.length, 0.01)
             local off = hit.d * OFFROAD
-            seeds[#seeds + 1] = { node = hit.edge.a, cost = off + hit.at * perTile, hit = hit }
-            seeds[#seeds + 1] = { node = hit.edge.b, cost = off + (hit.edge.length - hit.at) * perTile, hit = hit }
+            local viaA, viaB = true, true
+            if hit.dir then
+                -- The end the road runs on to: b when going 1. A search arrives from the other.
+                local onTo = hit.dir == 1
+                if role == "end" then onTo = not onTo end
+                viaA, viaB = not onTo, onTo
+            end
+            if viaA then seeds[#seeds + 1] = { node = hit.edge.a, cost = off + hit.at * perTile, hit = hit } end
+            if viaB then seeds[#seeds + 1] = { node = hit.edge.b, cost = off + (hit.edge.length - hit.at) * perTile, hit = hit } end
         end
     end
     return seeds
@@ -411,7 +448,7 @@ end
 -- Returns step, which returns true when finished, and a table that then holds `found`.
 local function searcher(from, to, opts)
     local out = {}
-    local starts, ends = seedsFor(from, opts), seedsFor(to, opts)
+    local starts, ends = seedsFor(from, opts, "start"), seedsFor(to, opts, "end")
     if #starts == 0 or #ends == 0 then return function() return true end, out end
     local goal, gx, gy, slack = {}, to.x or to.node.x, to.y or to.node.y, 0
     for _, s in ipairs(ends) do
@@ -437,7 +474,10 @@ local function searcher(from, to, opts)
     if from.hits and to.hits then
         for _, h1 in ipairs(from.hits) do
             for _, h2 in ipairs(to.hits) do
-                if h1.edge == h2.edge then
+                -- Along the edge from one to the other, which way that is, and whether either
+                -- end of a chosen part allows it.
+                local way = h2.at >= h1.at and 1 or 2
+                if h1.edge == h2.edge and (not h1.dir or h1.dir == way) and (not h2.dir or h2.dir == way) then
                     local c = edgeCost(h1.edge, opts)
                     if c then
                         local cost = (h1.d + h2.d) * OFFROAD + math.abs(h1.at - h2.at) * c / math.max(h1.edge.length, 0.01)
@@ -524,6 +564,9 @@ local function emitEdge(out, edge, from, to)
         if last and last.street == edge.street then last.to = #out.pts / 2
         else out.roads[#out.roads + 1] = { street = edge.street, from = math.max(index - 1, 1), to = #out.pts / 2 } end
         out.edges[edge.id] = true
+        -- Where along the route each stretch was first driven, kept for a route with chosen
+        -- roads so the part before one of them can be told from the rest (Route.recalculateApproach).
+        if out.firstDriven and not out.firstDriven[edge.id] then out.firstDriven[edge.id] = out.length end
     end
 end
 
@@ -546,20 +589,27 @@ end
 -- Returns step and a table; once step returns true it holds `route`, or `why` there is none.
 -- dirs[i], when set, is the only way the i-th via may be driven: 1 from its end a to
 -- b, 2 from b to a.
-function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs)
+-- intervals[i], when set, is { from, to } as positions along the i-th via measured from
+-- its end a: only that part has to be driven (in the way dirs[i] says, or either way), the
+-- way in and out being found like any other part of the route. Without it the whole
+-- stretch between junctions is driven.
+-- `heading` (optional) is the way the start is being travelled, { dx, dy }: the start is then
+-- the nearest stretch, left only in that direction (a way in worked out again from the middle
+-- of a road never turns round there, as no route the planner makes does).
+function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
     local out = {}
-    opts, vias, dirs = opts or {}, vias or {}, dirs or {}
+    opts, vias, dirs, intervals = opts or {}, vias or {}, dirs or {}, intervals or {}
     local from, to, states, stage, dir, s = nil, nil, nil, 1, 1, 0
     local nextStates, best, running, result, cost = nil, nil, nil, nil, 0
 
     local function build(last)
         -- viaSpans[i] is where along the result the i-th chosen road starts and ends.
-        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, viaSpans = {} }
+        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, viaSpans = {}, firstDriven = #vias > 0 and {} or nil }
         for _, p in ipairs(last.parts) do
             if p.found then trace(route, p.found)
             else
                 local start = route.length
-                emitEdge(route, p.edge, p.dir == 1 and 0 or p.edge.length, p.dir == 1 and p.edge.length or 0)
+                emitEdge(route, p.edge, p.from or (p.dir == 1 and 0 or p.edge.length), p.to or (p.dir == 1 and p.edge.length or 0))
                 route.viaSpans[#route.viaSpans + 1] = { start, route.length }
             end
         end
@@ -573,6 +623,22 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs)
 
     local function begin()
         from = { x = x1, y = y1, hits = Roads.near(x1, y1) }
+        -- Only inside a stretch: at a junction (a chosen road's end) the way on may take any
+        -- stretch meeting there, as the planner does (Claude's review: forcing one made a detour).
+        local inside = heading and from.hits[1] and from.hits[1].at > 1 and from.hits[1].at < from.hits[1].edge.length - 1
+        if inside then
+            -- The nearest stretch, in the direction travelled: 1 is from its first end to its last.
+            local hit = from.hits[1]
+            local e = hit.edge
+            local along = (e.b.x - e.a.x) * heading[1] + (e.b.y - e.a.y) * heading[2]
+            local dir = along >= 0 and 1 or 2
+            -- A stretch that bends: the direction along it at the start point.
+            local ax, ay = Roads.pointAlong(e.pts, e.cum, math.max(hit.at - 1, 0))
+            local bx, by = Roads.pointAlong(e.pts, e.cum, math.min(hit.at + 1, e.length))
+            local local_ = (bx - ax) * heading[1] + (by - ay) * heading[2]
+            if local_ ~= 0 then dir = local_ > 0 and 1 or 2 end
+            from.hits = { { edge = e, d = hit.d, x = hit.x, y = hit.y, at = hit.at, dir = dir } }
+        end
         to = { x = x2, y = y2, hits = Roads.near(x2, y2) }
         if #from.hits == 0 or #to.hits == 0 then out.why = "no road nearby" return true end
         -- states[i] = best way to be at each end of the last via, having driven it.
@@ -605,12 +671,22 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs)
         -- A via that has to be driven one way is not entered from its other end.
         if via and dirs[stage] and dirs[stage] ~= dir then return false end
         if via then
-            local enter = dir == 1 and via.a or via.b
-            target = { node = enter, x = enter.x, y = enter.y }
             -- Priced like any road, with the player's rules: a via that a hard rule shuts
             -- cannot be used, and the leg says the chosen road cannot be reached.
             cost = edgeCost(via, opts)
             if not cost then return false end
+            local part = intervals[stage]
+            if part then
+                -- Only the part: reached at its first end for the way it is driven, its
+                -- cost the share of the stretch's.
+                local at = dir == 1 and part[1] or part[2]
+                local ex, ey = Roads.pointAlong(via.pts, via.cum, at)
+                target = { x = ex, y = ey, hits = { { edge = via, d = 0, at = at, x = ex, y = ey, dir = dir } } }
+                cost = cost * (part[2] - part[1]) / math.max(via.length, 0.01)
+            else
+                local enter = dir == 1 and via.a or via.b
+                target = { node = enter, x = enter.x, y = enter.y }
+            end
         end
         running, result = searcher(st.place, target, opts)
         return false
@@ -626,8 +702,18 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs)
                 local parts, leave = {}, dir == 1 and via.b or via.a
                 for _, p in ipairs(st.parts) do parts[#parts + 1] = p end
                 parts[#parts + 1] = { found = found }
-                parts[#parts + 1] = { edge = via, dir = dir }
-                best = { place = { node = leave, x = leave.x, y = leave.y }, cost = total, parts = parts }
+                local place = { node = leave, x = leave.x, y = leave.y }
+                local part = intervals[stage]
+                if part then
+                    -- The part ends on the stretch: the way on starts there, the same way.
+                    local from, to = dir == 1 and part[1] or part[2], dir == 1 and part[2] or part[1]
+                    local lx, ly = Roads.pointAlong(via.pts, via.cum, to)
+                    parts[#parts + 1] = { edge = via, dir = dir, from = from, to = to }
+                    place = { x = lx, y = ly, hits = { { edge = via, d = 0, at = to, x = lx, y = ly, dir = dir } } }
+                else
+                    parts[#parts + 1] = { edge = via, dir = dir }
+                end
+                best = { place = place, cost = total, parts = parts }
             end
         elseif not best or st.cost + found.cost < best.cost then
             best = { cost = st.cost + found.cost, parts = st.parts, last = found }

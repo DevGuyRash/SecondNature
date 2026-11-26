@@ -9,6 +9,7 @@ local Actions = require "KnoxAtlas/ui/Actions"
 local Select = require "KnoxAtlas/ui/Select"
 local Targets = require "KnoxAtlas/ui/Targets"
 local Search = require "KnoxAtlas/Search"
+local Why = require "KnoxAtlas/Why"
 local Query = require "KnoxAtlas/Query"
 local Chips = require "KnoxAtlas/ui/Chips"
 local Picked = require "KnoxAtlas/Picked"
@@ -106,7 +107,7 @@ function SearchBox:close()
     if self.list.joyfocus then setJoypadFocus(0, self.map) end
 end
 
-local KIND_ICON = { setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target", listed = "map_flag", source = "map_book" }
+local KIND_ICON = { recipe = "map_hammer", room = "map_house", stop = "map_target", setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target", listed = "map_flag", source = "map_book" }
 
 function SearchBox:pick(result, how)
     local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
@@ -118,13 +119,23 @@ function SearchBox:pick(result, how)
         end)
     elseif result.kind == "place" or result.kind == "fixture" then
         local category = Names.category(result.room)
-        Select.rooms(result.title, { result.room }, category and category.icon, function(sel)
+        Select.rooms(result.title, { result.room }, category and category.icon, result.regions, function(sel)
             local first = sel.list[1]
             if first then Actions.centerOn(first.building.cx, first.building.cy) end
         end)
-    elseif result.kind == "building" then
+    elseif result.kind == "building" or result.kind == "room" then
         Select.target(Targets.building(result.building))
         Actions.centerOn(result.x, result.y)
+    elseif result.kind == "stop" then
+        -- A stop of the route: the building it stands in or beside, and the map on it.
+        Select.target(Targets.building(result.building))
+        Actions.centerOn(result.x, result.y)
+    elseif result.kind == "recipe" then
+        -- A recipe is looked at from its own menu, opened where the result was: what it
+        -- makes and needs, each as a search.
+        Menus.open(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
+        trace:finish(true, "menu")
+        return
     elseif result.kind == "container" then
         Select.target(Targets.container(result.record))
         Actions.centerOn(result.x, result.y)
@@ -187,8 +198,39 @@ end
 -- Every setting with its name and the words of its explanation, for search.
 local function settingNames()
     local out = {}
-    for _, s in ipairs(Options.schema) do out[#out + 1] = { id = s.id, name = getText("UI_KnoxAtlas_opt_" .. s.id), tip = getText("UI_KnoxAtlas_opt_" .. s.id .. "_tip") } end
+    for _, s in ipairs(Options.schema) do
+        -- Its state: as shipped, changed on the Mod Options page, or kept for this world only.
+        local source = Options.source(s.id)
+        out[#out + 1] = { id = s.id, name = getText("UI_KnoxAtlas_opt_" .. s.id), tip = getText("UI_KnoxAtlas_opt_" .. s.id .. "_tip"),
+            state = source == "world" and "world" or (source == "page" and "changed" or "default") }
+    end
     return out
+end
+
+-- The stops a trip search looks at: those of the route not reached yet, without the way back.
+local function tripStops()
+    local out = {}
+    for _, s in ipairs(Route.pending()) do
+        if not s.back then out[#out + 1] = { name = s.name, x = s.x, y = s.y, building = s.building } end
+    end
+    return out
+end
+
+-- What a recipe is to this player: free to anyone, learned (from a book or magazine), or not
+-- yet. Not known without a player.
+local function recipeState(script)
+    local player = Game.player()
+    if not player then return nil end
+    if not script:needToBeLearn() then return "free" end
+    return script:hasPlayerLearned(player) and "learned" or "locked"
+end
+
+-- Everything a search may ask of the game, the same for the field and for picking all.
+local function searchEnv(extra)
+    local env = { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), typos = Options.get("typos"), settings = settingNames(), along = Route.along,
+        stops = tripStops, recipeState = recipeState }
+    for k, v in pairs(extra or {}) do env[k] = v end
+    return env
 end
 
 -- Searches over the next frames; what was found before stays until then.
@@ -196,23 +238,24 @@ function SearchBox:runSearch(text)
     local began = getTimestampMs()
     self.packsSeen = require("KnoxAtlas/Packs").version
     local x, y = Game.position()
-    local job = Search.job(text, x, y, Options.get("results"), { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), typos = Options.get("typos"), settings = settingNames(), along = Route.along })
+    local job = Search.job(text, x, y, Options.get("results"), searchEnv(nil))
     -- Set first: an answer that comes at once replaces it.
     if #self.list.rows == 0 then self.list:setRows({ { title = t("working") } }) end
     Work.now("search", job.step, function() if self.lastText == text then self:show(text, job, began) end end,
         function() if self.lastText == text then self.list:setRows({ { title = t("searchFailed") } }) end end)
 end
 
--- What matched, where it adds to the name and kind already shown. Filters on the kind,
--- category or module say nothing the row does not; age and counts are shown anyway.
-local WHY_TEXT = {
-    id = function() return t("why_id") end,
-    typo = function() return t("why_typo") end,
-    pattern = function() return t("why_pattern") end,
-    note = function() return t("why_note") end,
-    explanation = function() return t("why_explanation") end,
-    weight = function(result) return result.group.weight and t("why_weight", string.format("%.2f", result.group.weight)) end,
-}
+-- How long ago, in the words of the rest of the mod.
+local function agoText(newest) return Actions.ago(getGameTime():getWorldAgeHours() - newest) end
+
+-- What a result says about itself: for each condition what it matched, then where the
+-- evidence comes from and how long ago it was seen (QRY-08).
+local function why(result, parts)
+    for _, text in ipairs(Why.reasons(result.why, t)) do parts[#parts + 1] = text end
+    local evidence = Why.evidence(result, t, agoText)
+    if evidence then parts[#parts + 1] = evidence end
+    return parts
+end
 
 -- What an empty field shows: how to start, and + Filter.
 function SearchBox:showStart(text)
@@ -252,7 +295,7 @@ function SearchBox:showChips(job, text)
     -- An ALL_OF query is one chip, even when it found nothing: back to plain conditions,
     -- the other scope, or one part taken out.
     if tree and tree.op == "allof" then
-        self.chips:setChips({ { text = t("flt_allOfChip_" .. tree.scope), active = true, run = function() menu(FilterMenu.allOf(tree, apply)) end } })
+        self.chips:setChips({ { text = t("flt_allOfChip_" .. tree.scope, tostring(tree.radius or "")), active = true, run = function() menu(FilterMenu.allOf(tree, apply)) end } })
         return
     end
     if not tree or job.problem then self.chips:setChips({}) return end
@@ -263,24 +306,39 @@ function SearchBox:showChips(job, text)
     -- Anything the query language can say, by clicking.
     chips[#chips + 1] = { text = t("flt_add"), strong = true, run = function() menu(FilterMenu.add(tree, job, apply)) end }
     local filtered = Query.fieldsOf(tree)
-    local function offer(field, counts, label)
+    local function offer(field, counts, label, most)
         -- Another value for a field already filtered on would widen the search, not narrow it.
         if filtered[field] then return end
         local list = {}
         for value, n in pairs(counts or {}) do list[#list + 1] = { value = value, n = n } end
         -- Only worth offering where it narrows things down.
         if #list < 2 then return end
-        table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.value < b.value end)
-        for i = 1, math.min(SUGGEST, #list) do
-            local value = string.lower(list[i].value)
-            if not Query.hasFilter(tree, field, value) then
-                chips[#chips + 1] = { text = label(list[i].value), count = list[i].n, run = function() self:setQuery(Query.toggle(tree, field, value), text) end }
+        table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return tostring(a.value) < tostring(b.value) end)
+        for i = 1, math.min(most or SUGGEST, #list) do
+            local value = list[i].value
+            if type(value) == "number" then
+                -- A number (a floor): ticking several is either of them, written floor=0 | floor=1.
+                if not Query.hasNumber(tree, field, value) then
+                    chips[#chips + 1] = { text = label(value), count = list[i].n, run = function() self:setQuery(Query.toggleNumber(tree, field, value), text) end }
+                end
+            else
+                value = string.lower(value)
+                if not Query.hasFilter(tree, field, value) then
+                    chips[#chips + 1] = { text = label(list[i].value), count = list[i].n, run = function() self:setQuery(Query.toggle(tree, field, value), text) end }
+                end
             end
         end
     end
     offer("kind", job.facets.kind, function(v) return t("kind_" .. v) end)
     offer("cat", job.facets.cat, function(v) return job.labels[v] or v end)
     offer("mod", job.facets.mod, function(v) return v end)
+    -- The rest of the facets, fewer of each: all of them are in + Filter, with their counts.
+    offer("evidence", job.facets.evidence, function(v) return t("facet_evidence_" .. v) end, 3)
+    offer("fresh", job.facets.fresh, function(v) return t("facet_fresh_" .. v) end, 3)
+    offer("state", job.facets.state, function(v) return t("facet_state_" .. v) end, 3)
+    offer("region", job.facets.region, Util.capital, 3)
+    offer("floor", job.facets.floor, function(v) return Theme.floor(v, true) end, 3)
+    offer("source", job.facets.source, function(v) return v end, 3)
     self.chips:setChips(chips)
 end
 
@@ -292,7 +350,7 @@ function SearchBox:pickAll(text, total)
     if total > MOST then Game.tell("pickTooMany", tostring(MOST)) return end
     local x, y = Game.position()
     local clears = Picked.clears
-    local job = Search.job(text, x, y, total, { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), collect = true })
+    local job = Search.job(text, x, y, total, searchEnv({ collect = true }))
     -- The search, then its results made into picks a few at a time.
     local entries, i, searching = {}, 1, true
     Work.now("pickAll", function()
@@ -342,6 +400,8 @@ function SearchBox:syncBar()
 end
 
 function SearchBox:show(text, job, began)
+    self.facetMemo = self.facetMemo or {}
+    require("KnoxAtlas/ui/FilterMenu").keepFacets(self.facetMemo, job)
     local results, problem, total = job.results, job.problem, job.total
     self.shownFor = text
     local rows = {}
@@ -370,6 +430,10 @@ function SearchBox:show(text, job, began)
     elseif problem == "syntax" then rows[#rows + 1] = { title = t("searchBadSyntax", job.detail or "") }
     elseif problem == "nothing" then rows[#rows + 1] = { title = t("searchNothingCalled", job.detail or "") }
     elseif problem == "broad" then rows[#rows + 1] = { title = t("searchTooBroad", job.detail or "") }
+    elseif problem == "notrip" then rows[#rows + 1] = { title = t("searchNoTrip") }
+    elseif problem == "uncovered" then
+        -- Some part no stop could supply: unknown stops are said, not counted as "no".
+        rows[#rows + 1] = { title = t("searchUncovered", job.detail or ""), sub = (job.unknownStops or 0) > 0 and t("searchUncoveredUnknown", tostring(job.unknownStops)) or nil }
     elseif problem then rows[#rows + 1] = { title = t("searchMoreLetters") }
     elseif #results == 0 and not cx then rows[#rows + 1] = { title = t("searchNone"), sub = t("searchHelp") } end
     self:showChips(job, text)
@@ -383,30 +447,26 @@ function SearchBox:show(text, job, began)
         end
         if result.kind == "item" then
             row.script = result.group.script
-            -- Why it is here: its kind, then what matched, then what is known about it.
-            local parts, said = { Items.categoryName(result.group) or t("kind_item") }, {}
-            -- Each reason once: a range is two conditions on the same field.
-            for _, why in ipairs(result.why or {}) do
-                local text = not said[why] and WHY_TEXT[why] and WHY_TEXT[why](result)
-                said[why] = true
-                if text then parts[#parts + 1] = text end
-            end
-            if result.newest then parts[#parts + 1] = t("seenAgo", Actions.ago(getGameTime():getWorldAgeHours() - result.newest)) end
-            row.sub = table.concat(parts, "  -  ")
+            -- Why it is here: its kind, then what each condition matched, then its evidence
+            -- and age.
+            row.sub = table.concat(why(result, { Items.categoryName(result.group) or t("kind_item") }), "  -  ")
             if result.seen > 0 then row.right = t("seenCount", tostring(result.seen)) end
         elseif result.parts then
             row.icon = KIND_ICON[result.kind]
-            row.sub = (result.seenHere and t("seenTogether") or t("couldTogether", t("chance" .. Loot.word(result.chance)))) .. ": " .. table.concat(result.parts, ", ")
+            local bits = {}
+            if result.kind == "stop" then bits[1] = t("stopSupplies", table.concat(result.here, ", "))
+            else bits[1] = (result.seenHere and t("seenTogether") or t("couldTogether", t("chance" .. Loot.word(result.chance)))) .. ": " .. table.concat(result.parts, ", ") end
+            if result.radius then bits[#bits + 1] = t("withinTiles", tostring(result.radius), tostring(math.floor(result.apart or 0))) end
+            if result.seenParts and result.seenParts > 0 and not result.seenHere then bits[#bits + 1] = t("seenOfParts", tostring(result.seenParts), tostring(#result.parts)) end
+            local evidence = Why.evidence(result, t, agoText)
+            if evidence then bits[#bits + 1] = evidence end
+            row.sub = table.concat(bits, "  -  ")
             if result.d then row.right = Game.distance(result.d) end
         else
             row.icon = result.kind == "saved" and result.place.icon or KIND_ICON[result.kind]
-            local parts, said = { t("kind_" .. result.kind) }, {}
-            for _, why in ipairs(result.why or {}) do
-                local text = not said[why] and WHY_TEXT[why] and why ~= "weight" and WHY_TEXT[why](result)
-                said[why] = true
-                if text then parts[#parts + 1] = text end
-            end
-            row.sub = table.concat(parts, "  -  ")
+            local parts = { t("kind_" .. result.kind) }
+            if result.kind == "recipe" then parts = { result.recipe.build and t("recipe_build") or t("recipe_craft"), result.recipe.catList[2] } end
+            row.sub = table.concat(why(result, parts), "  -  ")
             if result.kind == "place" then
                 row.right = result.count > 0 and t("placesCount", tostring(result.count)) or t("noneKnown")
                 local category = Names.category(result.room)
@@ -416,9 +476,15 @@ function SearchBox:show(text, job, began)
                 -- Made with other mods, another version or language, the same words may mean other things.
                 if not Actions.sameMade(result.search.made) then row.right = t("otherMods") end
                 row.menu = function(_, sx, sy, list) Menus.open(Actions.savedSearch(result.search), { surface = "results", focus = list }, sx, sy) end
+            elseif result.kind == "recipe" then
+                row.menu = function(_, sx, sy, list)
+                    Menus.open(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = list }, sx, sy)
+                end
             elseif result.kind == "setting" then
                 local id = result.setting
-                row.sub = t("kind_setting") .. "  -  " .. t("opt_group_" .. Options.byId[id].group) .. (Options.source(id) == "world" and ("  -  " .. t("settingThisWorld")) or "")
+                local parts = { t("kind_setting"), t("opt_group_" .. Options.byId[id].group) }
+                if Options.source(id) == "world" then parts[#parts + 1] = t("settingThisWorld") end
+                row.sub = table.concat(why(result, parts), "  -  ")
                 row.right = Options.text(id)
                 row.menu = function(_, sx, sy, list) Menus.open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "listed" then
@@ -431,6 +497,7 @@ function SearchBox:show(text, job, began)
                 if v.independent > 1 then parts[#parts + 1] = t("listedAgree", tostring(v.independent)) end
                 for _, o in ipairs(v.others) do if o.field == "name" then parts[#parts + 1] = t("listedOther", name(o.from), o.value) end end
                 if v.z == nil then parts[#parts + 1] = t("listedNoFloor") end
+                for _, text in ipairs(Why.reasons(result.why, t)) do parts[#parts + 1] = text end
                 row.sub = table.concat(parts, "  -  ")
                 row.right = Game.distance(result.d)
                 row.menu = function(_, sx, sy, list)
@@ -438,7 +505,7 @@ function SearchBox:show(text, job, began)
                     Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
                 end
             elseif result.kind == "source" then
-                row.sub = t("kind_source") .. "  -  " .. Actions.sourceState(result.source)
+                row.sub = table.concat(why(result, { t("kind_source"), Actions.sourceState(result.source) }), "  -  ")
                 row.menu = function(_, sx, sy, list) Menus.open(Actions.sourceMenu(result.source), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "collection" then
                 row.right = t("membersCount", tostring(#result.collection.members))
@@ -470,10 +537,13 @@ function SearchBox:show(text, job, began)
     -- Unknown is not no: say how many were left out for want of a value.
     if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t("searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
     if job.hidden and job.hidden > 0 then rows[#rows + 1] = { title = t("unexploredMore", tostring(job.hidden)) } end
+    -- A trip is judged on the stops that stand in or beside a building; the others are not known.
+    if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = { title = t("tripUnknownStops", tostring(job.unknownStops)) } end
     -- Listed places come only from the sources in use: say which are not.
     local Packs = require "KnoxAtlas/Packs"
     local missing = #Packs.problems()
     if job.packsBusy then rows[#rows + 1] = { title = t("sourcesBusy"), icon = "map_book" } end
+    if job.recipesMissing then rows[#rows + 1] = { title = t("recipesMissing") } end
     -- Shown when listed places were found, and when nothing was: either may be missing some.
     if missing > 0 and (#results == 0 or (job.facets and job.facets.kind and job.facets.kind.listed)) then
         rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()
@@ -482,13 +552,17 @@ function SearchBox:show(text, job, began)
         end }
     end
     self.list:setRows(rows)
-    local top = {}
-    for i = 1, math.min(5, #results) do top[i] = results[i].kind .. ":" .. results[i].title end
+    -- What was asked and what came of it: the best few, and why each matched and on what evidence.
+    local top, because = {}, {}
+    for i = 1, math.min(5, #results) do
+        top[i] = results[i].kind .. ":" .. results[i].title
+        because[i] = table.concat(results[i].why or {}, ";") .. " | " .. table.concat(results[i].evidence or {}, ",")
+    end
     if self.chooseWhenReady then
         self.chooseWhenReady = false
         if text == self.entry:getInternalText() then self:choose(self:firstRow()) end
     end
-    Log.info("search", { query = text, problem = problem, total = total, ms = getTimestampMs() - began, top = top })
+    Log.info("search", { query = text, problem = problem, total = total, ms = getTimestampMs() - began, top = top, because = because, unknown = job.unknown, hidden = job.hidden })
 end
 
 function SearchBox:prerender()

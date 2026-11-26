@@ -119,6 +119,12 @@ function Places.aRoute(row)
     for _, v in ipairs(row.vias or {}) do
         if type(v) ~= "table" or type(v.key) ~= "table" or not coordinate(v.key.x) or not coordinate(v.key.y) then return nil end
         if v.heading ~= nil and not HEADINGS[v.heading] then return nil end
+        -- A part of a stretch: where it starts and ends, two different points on the map.
+        local q = v.part
+        if q ~= nil then
+            if type(q) ~= "table" or not coordinate(q.x1) or not coordinate(q.y1) or not coordinate(q.x2) or not coordinate(q.y2) then return nil end
+            if q.x1 == q.x2 and q.y1 == q.y2 then return nil end
+        end
     end
     for _, k in ipairs(row.avoid or {}) do
         if type(k) ~= "table" or not coordinate(k.x) or not coordinate(k.y) then return nil end

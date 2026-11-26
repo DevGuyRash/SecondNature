@@ -24,6 +24,10 @@ function Select.resolve(e)
     if kind == "building" then
         local b = World.byId[e.id]
         return b and Targets.building(b)
+    elseif kind == "room" then
+        -- A kind of room in a building: shown as the building.
+        local b = World.byId[string.match(e.id, "^(.*)/[^/]*$") or ""]
+        return b and Targets.building(b)
     elseif kind == "saved" then
         -- The same id and name: an id alone could be a place made since.
         for _, place in ipairs(Places.list) do if place.id == e.id and place.name == e.title then return Targets.saved(place) end end
@@ -104,16 +108,17 @@ local function memoryJob(x, y)
             if not records then
                 local key = keys[k]
                 if not key then
-                    -- A few thousand buildings a step, in the order they were first seen.
+                    -- A few hundred buildings a step, in the order they were first seen (each is
+                    -- asked whether it was searched, which counts its parts and basements).
                     local list = Memory.buildingList
-                    for _ = 1, 2000 do
+                    for _ = 1, 400 do
                         local id = list[bi]
                         if not id then stage = "restock" return false end
                         bi = bi + 1
                         local state = Memory.buildings[id]
                         if state then
                             if state.entered then out.entered = out.entered + 1 end
-                            if state.done or (state.whole and (state.known or 0) > 0 and Memory.looked(state) >= state.known) then out.searched = out.searched + 1 end
+                            if Memory.isSearched(id) then out.searched = out.searched + 1 end
                         end
                     end
                     return false
@@ -252,7 +257,15 @@ local function build(sel, done)
         local job = Search.whereJob(sel.group, x, y, accept, 40)
         step, finish = job.step, function() sel.where = job.result end
     elseif sel.kind == "rooms" then
-        local job = World.withRoomsJob(sel.rooms, x, y, SHOWN, accept)
+        -- Buildings outside the regions asked for are not part of the answer; they are not
+        -- "places you haven't discovered" (Claude's review).
+        local keep = nil
+        if sel.regions then
+            local set = {}
+            for _, r in ipairs(sel.regions) do set[r] = true end
+            keep = function(b) return set[World.regionOf(b) or ""] == true end
+        end
+        local job = World.withRoomsJob(sel.rooms, x, y, SHOWN, accept, keep)
         step, finish = job.step, function() sel.list, sel.total, sel.hidden = job.list, job.total, job.hidden end
     elseif sel.kind == "picked" then
         local inner, out = pickedJob(Picked.copy(), x, y, accept)
@@ -301,7 +314,11 @@ function Select.set(sel, why, done)
 end
 
 function Select.item(group, done) Select.set({ kind = "item", title = group.name, group = group }, "item", done) end
-function Select.rooms(title, rooms, icon, done) Select.set({ kind = "rooms", title = title, rooms = rooms, icon = icon }, "rooms", done) end
+-- `regions` (optional): only buildings in those regions, as the search counted them.
+function Select.rooms(title, rooms, icon, regions, done)
+    if type(regions) == "function" then regions, done = nil, regions end
+    Select.set({ kind = "rooms", title = title, rooms = rooms, icon = icon, regions = regions }, "rooms", done)
+end
 function Select.memory() Select.set({ kind = "memory", title = Theme.t("memory") }, "memory") end
 function Select.picked() Select.set({ kind = "picked", title = Theme.t("picked") }, "picked") end
 function Select.compare() Select.set({ kind = "compare", title = Theme.t("compare") }, "compare") end

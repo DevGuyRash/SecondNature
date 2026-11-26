@@ -8,10 +8,12 @@ local Order = require "KnoxAtlas/Order"
 local Route = { plan = nil, legs = {}, undo = {}, redo = {}, pace = { drive = 11, walk = 1.6 }, version = 0 }
 
 -- Supplied by the game glue: where the player is, whether they drive, and how
--- dangerous a place is expected to be (0..1).
+-- dangerous a place is expected to be (0..1). `sightings()`, if given, returns a function
+-- of where giving how dangerous the zombies the player saw say it is (nil where none were
+-- seen) and a mark of the evidence it is made from, or nothing when they are not used.
 -- `later(step, done)` runs a job over the next frames; without it everything is worked
 -- out at once.
-Route.env = { position = function() return 0, 0 end, driving = function() return false end, risk = nil, later = nil }
+Route.env = { position = function() return 0, 0 end, driving = function() return false end, risk = nil, priorOn = nil, later = nil, sightings = nil }
 
 Route.DIRECT = 140 -- on foot, closer than this is a straight line
 
@@ -81,32 +83,49 @@ local function options()
     -- Least fuel: the only thing measured is fuel per tile for each vehicle, so it is the
     -- shortest way; said as such, not dressed up as more.
     local objective = plan.objective == "fuel" and "short" or plan.objective
-    return { objective = objective, avoidHighways = plan.avoidHighways, avoid = avoid, soft = soft, prefer = prefer, avoiding = hard, risk = Route.env.risk,
-        areas = areas, areaMemo = {},
-        key = plan.objective .. tostring(plan.avoidHighways) .. table.concat(list, ",") .. tostring(Route.env.driving()) }
+    -- Zombies the player saw, a layer of their own for the quiet objective: a function of
+    -- where, and a mark of what it was made from, so a leg worked out from other evidence
+    -- (or the same evidence aged another hour) is not taken for this one.
+    local sighted, evidence = nil, ""
+    if objective == "quiet" and Route.env.sightings then sighted, evidence = Route.env.sightings() end
+    -- The map's own danger is a layer of its own too, and can be switched off.
+    local prior = Route.env.risk
+    if prior and Route.env.priorOn and not Route.env.priorOn() then prior = nil end
+    evidence = (prior and "p" or "-") .. (evidence or "")
+    return { objective = objective, avoidHighways = plan.avoidHighways, avoid = avoid, soft = soft, prefer = prefer, avoiding = hard, risk = prior,
+        sighted = sighted, sightMemo = {}, areas = areas, areaMemo = {},
+        key = plan.objective .. tostring(plan.avoidHighways) .. table.concat(list, ",") .. tostring(Route.env.driving()) .. (evidence or "") }
 end
 
 -- What a leg depends on. An earlier leg with the same signature is still right.
 local function inputs(x, y, stop, opts)
-    local vias, choices, ids, dirs, missing = {}, {}, {}, {}, false
+    local vias, choices, ids, dirs, intervals, missing = {}, {}, {}, {}, {}, false
     for _, v in ipairs(Roads.ready and Route.plan.vias or {}) do
         -- A chosen road counts once; going back to it later would be wrong.
         if v.stop == stop.id and not v.passed then
             local edge = Roads.fromKey(v.key)
             v.lost = edge == nil or nil
             if edge then
-                vias[#vias + 1] = edge
-                choices[#choices + 1] = v
                 -- A direction is kept as the compass heading it was chosen with, so it
                 -- means the same if the road's ends are numbered the other way next time.
-                dirs[#vias] = v.heading and Route.dirOf(edge, v.heading) or false
-                if v.heading and not dirs[#vias] then
+                local dir = v.heading and Route.dirOf(edge, v.heading) or false
+                -- A part of the stretch is kept as two points on the map, found on the road again.
+                local from, to = nil, nil
+                if v.part then from, to = Route.partOn(edge, v.part) end
+                if v.heading and not dir then
                     -- The road no longer runs that way: kept, shown as lost, not driven any way.
-                    vias[#vias], choices[#choices], dirs[#vias + 0] = nil, nil, nil
                     v.lost, missing = true, true
                     Log.step("chosen heading missing", { road = v.key, heading = v.heading })
+                elseif v.part and not from then
+                    -- The points are no longer on the road, or too close to be a part of it.
+                    v.lost, missing = true, true
+                    Log.step("chosen part missing", { road = v.key, part = v.part })
                 else
-                    ids[#ids + 1] = edge.id .. (dirs[#vias] and ("/" .. dirs[#vias]) or "")
+                    vias[#vias + 1] = edge
+                    choices[#choices + 1] = v
+                    dirs[#vias] = dir
+                    intervals[#vias] = from and { from, to } or false
+                    ids[#ids + 1] = edge.id .. (dir and ("/" .. dir) or "") .. (from and string.format("@%.1f-%.1f", from, to) or "")
                 end
             else
                 missing = true
@@ -118,7 +137,7 @@ local function inputs(x, y, stop, opts)
     -- is on foot. A stop indoors or upstairs never gets a road of its own.
     local tx, ty = Route.target(stop)
     local sig = table.concat({ tostring(x), tostring(y), tostring(tx), tostring(ty), opts.key, table.concat(ids, ","), tostring(Roads.ready) }, "|")
-    return { x = x, y = y, tx = tx, ty = ty, stop = stop, vias = vias, dirs = dirs, choices = choices, missing = missing, sig = sig }
+    return { x = x, y = y, tx = tx, ty = ty, stop = stop, vias = vias, dirs = dirs, intervals = intervals, choices = choices, missing = missing, sig = sig }
 end
 
 -- Where a leg to a stop ends: its approach when driving, else the stop.
@@ -150,7 +169,7 @@ local function legJob(input, opts)
     for _, a in ipairs(opts.areas or {}) do
         if a.hard and (Util.dist(a.x, a.y, input.tx, input.ty) <= a.r or Util.dist(a.x, a.y, input.x, input.y) <= a.r) then return only("inside a no-go area") end
     end
-    local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, opts, input.vias, input.dirs)
+    local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, opts, input.vias, input.dirs, input.intervals)
     return function()
         if not step() then return false end
         local found = result.route
@@ -170,13 +189,19 @@ local function measure()
     for _, l in ipairs(Route.legs) do Route.length = Route.length + l.length + l.startGap + l.endGap end
 end
 
+-- Defined with the scoped recalculations below.
+local approachJob
+
 -- Rebuilds the remaining legs, starting from the player. Legs that nothing has changed
 -- for are kept; the others keep showing what they had until the new one is ready.
 -- `scope.only`, a set of stop ids, works out just those legs again and keeps every other
 -- leg exactly as it was, even one that would now come out differently: the player asked
 -- for no more. Without a scope, a leg is kept only when nothing it depends on changed.
 function Route.calculate(reason, scope)
-    local only = scope and scope.only
+    -- `scope.approach`, { [stop id] = { j, length } }, works out only the way in to those
+    -- stops (Route.recalculateApproach): from point j of their leg, which is `length` along it.
+    local approach = scope and scope.approach
+    local only = scope and (scope.only or approach and {})
     local before = Route.legs
     Route.legs, Route.length, Route.busy = {}, 0, false
     Route.version = Route.version + 1
@@ -201,18 +226,20 @@ function Route.calculate(reason, scope)
             local l = same[input.sig]
             if only then
                 l = nil
-                if not only[stop.id] and old[stop.id] and not old[stop.id].waiting then
+                if not only[stop.id] and not (approach and approach[stop.id]) and old[stop.id] and not old[stop.id].waiting then
                     l = old[stop.id]
-                    -- Kept as it was; the next stop's leg starts where this one ended.
+                    -- Kept as it was; the next stop's leg starts from this stop (where it leaves
+                    -- the vehicle, if it has a place for that), as it would when all are worked
+                    -- out: not from where this leg's road ends, which would drop the walk between.
                     input.sig = l.sig
-                    input.tx, input.ty = l.pts[#l.pts - 1], l.pts[#l.pts]
+                    input.tx, input.ty = Route.target(stop)
                 end
             end
             if l then
                 same[input.sig] = nil -- going the same way twice takes two legs
                 l.stop, l.vias, l.waiting = stop, l.vias and input.choices, nil
             else
-                todo[#todo + 1] = { n = n, input = input }
+                todo[#todo + 1] = { n = n, input = input, approach = approach and approach[stop.id], old = approach and old[stop.id] }
                 l = old[stop.id]
                 -- Shown meanwhile, but not something to steer by.
                 if l and Util.dist(l.stop.x, l.stop.y, stop.x, stop.y) < 1 then l.stop = stop
@@ -236,10 +263,18 @@ function Route.calculate(reason, scope)
         if run ~= Route.version then return true end -- something newer took over
         local item = todo[i]
         if not item then return true end
-        if not step then step, out = legJob(item.input, opts) end
+        if not step then
+            if item.approach and item.old then step, out = approachJob(item.input, opts, item.old, item.approach.j, item.approach.length)
+            else step, out = legJob(item.input, opts) end
+        end
         if step() then
             Route.legs[item.n] = out.leg
             Route.legSerial = (Route.legSerial or 0) + 1
+            out.leg.waiting = nil
+            if item.approach then
+                Log.step(out.failed and "approach kept" or "approach recalculated", { stop = item.input.stop.name, why = out.failed })
+                if Route.onApproach then Route.onApproach(item.input.stop, out.failed) end
+            end
             out.leg.missing = item.input.missing
             measure()
             i, step = i + 1, nil
@@ -458,6 +493,24 @@ function Route.preview(change, done, serial)
             end
         end
     end
+    -- Whether the change leaves the route as it was: the same stops in the same order, and
+    -- every leg depending on the same things (where it starts and ends, the roads chosen
+    -- for it, the rules and the objective). Such a change moves nothing on the road.
+    local unchanged = #list == #base
+    for k = 1, unchanged and #list or 0 do
+        if list[k].stop.id ~= base[k].stop.id or list[k].sig ~= base[k].sig then unchanged = false break end
+    end
+    -- Whether the stops that are in both come in another order.
+    local reordered = false
+    do
+        local now, then_ = {}, {}
+        for _, b in ipairs(base) do now[b.stop.id] = true end
+        local after = {}
+        for _, l in ipairs(list) do if now[l.stop.id] then after[#after + 1] = l.stop.id then_[l.stop.id] = true end end
+        local before = {}
+        for _, b in ipairs(base) do if then_[b.stop.id] then before[#before + 1] = b.stop.id end end
+        for k = 1, #before do if before[k] ~= after[k] then reordered = true break end end
+    end
     local same = {}
     for _, l in ipairs(Route.legs) do if not l.pending and not l.waiting then same[l.sig] = l end end
     -- When legs were still being worked out, the length now is only rough.
@@ -465,7 +518,7 @@ function Route.preview(change, done, serial)
     for _, l in ipairs(Route.legs) do if l.pending or l.waiting then unsure = true end end
     local ox, oy = Route.env.position()
     -- Where the legs are worked out from, put in place with them.
-    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = 0, unsure = unsure, originX = ox, originY = oy }
+    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = 0, unsure = unsure, originX = ox, originY = oy, unchanged = unchanged, reordered = reordered }
     local i, step, out = 1, nil, nil
     local b, bstep, bout = 1, nil, nil
     local function advance()
@@ -517,13 +570,28 @@ function Route.preview(change, done, serial)
             done(nil, "superseded")
             return
         end
+        -- Legs the route has now, by stop, to tell which straight lines the change made.
+        -- A straight line for a reason the change cannot have caused (close by, shorter on foot)
+        -- is not one already broken: a road the change adds can still leave such a leg without one.
+        local wasStraight = {}
+        for _, l in ipairs(Route.legs) do
+            if l.stop and l.direct and l.why ~= "close" and l.why ~= "shorter on foot" then wasStraight[l.stop.id] = true end
+        end
         for _, l in ipairs(p.legs) do
             p.length = p.length + l.length + l.startGap + l.endGap
             -- A leg without roads (not ready, none near) is measured in a straight line.
-            if l.direct and l.why ~= "close" and l.why ~= "shorter on foot" then p.straight = true end
+            if l.direct and l.why ~= "close" and l.why ~= "shorter on foot" then
+                p.straight = true
+                -- One the change itself left without a road (a chosen road out of reach):
+                -- said in the question, before anything is applied.
+                if not (l.stop and wasStraight[l.stop.id]) then
+                    p.broke = p.broke or {}
+                    p.broke[#p.broke + 1] = { stop = l.stop and l.stop.name, why = l.why }
+                end
+            end
         end
         Route.previewing = p
-        Log.step("route preview", { before = Util.round(p.before), after = Util.round(p.length), revision = p.revision })
+        Log.step("route preview", { before = Util.round(p.before), after = Util.round(p.length), revision = p.revision, unchanged = p.unchanged or nil })
         done(p)
     end
     if Route.env.background then Route.env.background(advance, finished, function() done(nil) end)
@@ -573,6 +641,302 @@ function Route.recalculate(stop, onward)
     end
     if not from then return false end
     Route.calculate(onward and "from here on" or "this leg", { only = only })
+    return true
+end
+
+-- Works out again only the way in to a stop (PRD 8, "Approach only"): the last part of its
+-- leg, from where the roads chosen for the leg end. What is kept, as it was: everything of
+-- the leg up to there (the way to the chosen roads and the roads themselves), the stops
+-- after it and their legs. It is the best way in within what is kept, which is not the best
+-- whole leg. A leg with no road chosen has nothing to keep up to: its whole leg is worked
+-- out again, which is said (`whole`).
+-- Returns false when there is nothing to work out, else true and { whole, street } where
+-- `street` is the street the kept part ends on, for saying where the new way in begins.
+local function joinOf(leg)
+    if not leg or leg.direct or leg.pending or leg.waiting or not leg.viaSpans or #leg.viaSpans == 0 then return nil end
+    -- The point of the leg where the last chosen road ends.
+    local at, sum = leg.viaSpans[#leg.viaSpans][2], 0
+    local n = #leg.pts / 2
+    for i = 1, n do
+        if i > 1 then sum = sum + Util.dist(leg.pts[i * 2 - 3], leg.pts[i * 2 - 2], leg.pts[i * 2 - 1], leg.pts[i * 2]) end
+        if sum >= at - 0.01 then return i, sum end
+    end
+    return nil
+end
+
+-- The leg with its way in from the end of the last chosen road worked out again: a job in
+-- steps like legJob, whose result is { leg }.
+approachJob = function(input, opts, old, j, joinLength)
+    local out = {}
+    local jx, jy = old.pts[j * 2 - 1], old.pts[j * 2]
+    -- The way the leg was going at the join: the new way in leaves it in that direction, never
+    -- turning round in the middle of the road (both reviews found a reversal there).
+    local heading = nil
+    if j > 1 then
+        local hx, hy = jx - old.pts[j * 2 - 3], jy - old.pts[j * 2 - 2]
+        if hx ~= 0 or hy ~= 0 then heading = { hx, hy } end
+    end
+    local step, result = Roads.routeJob(jx, jy, input.tx, input.ty, opts, {}, {}, {}, heading)
+    local whole, wholeOut = nil, nil
+    return function()
+        if whole then
+            if not whole() then return false end
+            out.leg, out.failed = wholeOut.leg, "no way in from the road kept"
+            return true
+        end
+        if not step() then return false end
+        local found = result.route
+        if not found then
+            -- No way in from there under the rules as they are. The leg is not left with
+            -- the way it had (that may be through what is now never to be driven): its whole
+            -- leg is worked out again, which says what is wrong with it, and that is said.
+            whole, wholeOut = legJob(input, opts)
+            return false
+        end
+        local leg = {}
+        for k, v in pairs(old) do leg[k] = v end
+        local pts, length = {}, 0
+        for i = 1, j * 2 do pts[i] = old.pts[i] end
+        for i = 2, j do length = length + Util.dist(pts[i * 2 - 3], pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2]) end
+        local first = found.pts
+        local skip = (Util.dist(first[1], first[2], jx, jy) < 0.01) and 1 or 0
+        local shift = #pts / 2 - skip
+        local last = #pts / 2
+        for i = skip + 1, #first / 2 do
+            local x, y = first[i * 2 - 1], first[i * 2]
+            if #pts >= 2 then length = length + Util.dist(pts[#pts - 1], pts[#pts], x, y) end
+            pts[#pts + 1], pts[#pts + 2] = x, y
+        end
+        local roads = {}
+        for _, r in ipairs(old.roads) do
+            if r.from < j then roads[#roads + 1] = { street = r.street, from = r.from, to = math.min(r.to, j) } end
+        end
+        for _, r in ipairs(found.roads) do
+            local from, to = math.max(r.from + shift, last), r.to + shift
+            local prev = roads[#roads]
+            if prev and prev.street == r.street then prev.to = math.max(prev.to, to)
+            else roads[#roads + 1] = { street = r.street, from = from, to = to } end
+        end
+        local edges = {}
+        for id, first in pairs(old.firstDriven or {}) do if first <= joinLength + 0.01 then edges[id] = true end end
+        for id in pairs(found.edges) do edges[id] = true end
+        leg.pts, leg.roads, leg.edges, leg.length, leg.endGap = pts, roads, edges, length, found.endGap
+        -- What was worked out for the whole of it is no longer one cost; the parts kept are
+        -- not repriced here.
+        leg.cost, leg.cum, leg.thin, leg.at, leg.index, leg.onVia = nil, nil, nil, nil, nil, nil
+        leg.sig, leg.stop, leg.vias = input.sig, input.stop, input.choices
+        out.leg = leg
+        return true
+    end, out
+end
+
+function Route.recalculateApproach(stop)
+    if not Route.exists() or stop.done then return false end
+    local leg = nil
+    for _, l in ipairs(Route.legs) do if l.stop and l.stop.id == stop.id then leg = l end end
+    if not leg then return false end
+    local j, joinLength = joinOf(leg)
+    local info = { whole = j == nil }
+    -- A road kept for this leg that is now never to be driven is not kept: the player's own
+    -- rule comes before keeping what was worked out.
+    if j then
+        local opts = options()
+        for id, first in pairs(leg.firstDriven or {}) do
+            if first <= joinLength + 0.01 and not Roads.allowed(Roads.edges[id], opts) then j, info.whole, info.blocked = nil, true, true break end
+        end
+    end
+    if not j then
+        -- No road chosen to keep up to: the whole leg is the approach.
+        Route.calculate("approach only (whole leg)", { only = { [stop.id] = true } })
+        return true, info
+    end
+    local road = nil
+    for _, r in ipairs(leg.roads) do if not road and r.from <= j and j <= r.to then road = r.street.name end end
+    info.street = road
+    Route.calculate("approach only", { approach = { [stop.id] = { j = j, length = joinLength } } })
+    return true, info
+end
+
+-- The stops still to be reached, each with how far, and how long: the two meanings of the
+-- time (PRD 8, 12) and, apart from both, the planned stays at the stops before it. `remaining`
+-- is what is left of the first leg while it is being followed; `speed` the steady speed or nil.
+function Route.etas(remaining, speed)
+    local out, distance, turns, stay = {}, 0, 0, 0
+    for i, leg in ipairs(Route.legs) do
+        local d = leg.length + leg.startGap + leg.endGap
+        if i == 1 and remaining then d = remaining end
+        distance = distance + d
+        turns = turns + #(leg.roads or {})
+        local expected, steady = Route.estimates(distance, turns, speed)
+        out[#out + 1] = { stop = leg.stop, distance = distance, expected = expected, steady = steady, stay = stay, working = leg.pending or leg.waiting or nil }
+        stay = stay + (leg.stop.dwell or 0) * 60
+    end
+    return out
+end
+
+-- A road to be used, put on whichever leg it costs least to add it to (PRD 8, "Best
+-- remaining route via this road"). Every stop still to be reached is tried: the leg to it is
+-- worked out as it is and with the road on it, and the cheapest addition (by the objective
+-- in force) wins, the first of equals. The stop order is kept unless `how.reorder`, which
+-- first looks for a shorter order by straight lines (the heuristic of Shorter order, not
+-- proven best) and tries the stops in it. Then the whole change is previewed like any
+-- other, so the player sees before and after. `how` = { heading, part, reorder }.
+-- done(preview, why) as for previewOrder; a preview has `tried` (legs worked out twice),
+-- `stop` (the one the road went to) and `reordered`.
+function Route.previewBestVia(edge, how, done)
+    if not Route.exists() then return false, "no route" end
+    local version = Route.version
+    Route.previewSerial = Route.previewSerial + 1
+    local serial = Route.previewSerial
+    local px, py = Route.env.position()
+    local plan = Route.plan
+    local list = {}
+    for k, s in ipairs(plan.stops) do list[k] = s end
+    local ostep, oout = nil, nil
+    if how.reorder then ostep, oout = Route.orderJob(list, { x = px, y = py }) end
+    local key = Roads.keyOf(edge)
+    -- Priced under the rules as Apply leaves them: using this stretch takes any avoid or
+    -- prefer on it away (Route.chooseRoad), so a stretch now never to be driven is not barred
+    -- from the candidates (GPT's review).
+    local function notThis(list2)
+        local out2 = {}
+        for _, k in ipairs(list2 or {}) do
+            if not (k.street == key.street and Util.dist(k.x, k.y, key.x, key.y) < 3) then out2[#out2 + 1] = k end
+        end
+        return out2
+    end
+    local real = Route.plan
+    local rules = {}
+    for k2, v in pairs(real) do rules[k2] = v end
+    rules.avoid, rules.prefer = notThis(real.avoid), notThis(real.prefer)
+    Route.plan = rules
+    local okOpts, opts = pcall(options)
+    Route.plan = real
+    if not okOpts then error(opts, 0) end
+    local stage, pending, i, step, out, found = "order", nil, 1, nil, nil, {}
+    local candidates, chain = {}, nil
+    local result = { tried = 0 }
+
+    -- The legs the stops have, in the order tried, each from where the one before ends.
+    local function prepare()
+        local order = {}
+        if oout and oout.order then
+            for _, s in ipairs(list) do if s.done then order[#order + 1] = s end end
+            for _, s in ipairs(oout.order) do order[#order + 1] = s end
+            result.reordered = true
+        else order = list end
+        pending = {}
+        for _, s in ipairs(order) do if not s.done then pending[#pending + 1] = s end end
+        chain = {}
+        local x, y = px, py
+        local saved = Route.plan
+        -- Applying puts the road on one stop and takes it off any other: each candidate is
+        -- priced as that same edit, with the road taken out of every stop's choices for the
+        -- base and given only to the candidate for the leg with it (both reviews found the
+        -- road counted twice where it was already chosen).
+        local others = {}
+        for _, v in ipairs(plan.vias) do
+            local same = v.key and v.key.street == key.street and Util.dist(v.key.x, v.key.y, key.x, key.y) < 3
+            if not same then others[#others + 1] = v end
+        end
+        for _, s in ipairs(pending) do
+            Route.plan = { vias = others }
+            local okb, base = pcall(inputs, x, y, s, opts)
+            local vias = {}
+            for _, v in ipairs(others) do vias[#vias + 1] = v end
+            vias[#vias + 1] = { key = key, stop = s.id, heading = how.heading, part = how.part }
+            Route.plan = { vias = vias }
+            local ok, with = pcall(inputs, x, y, s, opts)
+            Route.plan = saved
+            if not okb then error(base, 0) end
+            if not ok then error(with, 0) end
+            chain[#chain + 1] = { stop = s, base = base, with = with }
+            x, y = base.tx, base.ty
+        end
+        result.order = order
+    end
+
+    local function work()
+        if stage == "order" then
+            if ostep and not ostep() then return false end
+            prepare()
+            stage = "legs"
+            return false
+        end
+        local item = chain[i]
+        if not item then return true end
+        if not item.phase then
+            -- A leg as it is already worked out for the same start and rules is not worked out twice.
+            local known = nil
+            if not how.reorder then
+                for _, l in ipairs(Route.legs) do
+                    if l.stop and l.stop.id == item.stop.id and not l.pending and not l.waiting and l.sig == item.base.sig and l.cost then known = l.cost end
+                end
+            end
+            if known then
+                item.baseCost, item.phase = known, "with"
+                step, out = legJob(item.with, opts)
+            else
+                item.phase = "base"
+                step, out = legJob(item.base, opts)
+            end
+            return false
+        end
+        if item.phase == "base" then
+            if step() then
+                -- A leg that is a straight line because the stop is close is priced by its length.
+                item.baseCost = out.leg.cost or (out.leg.direct and out.leg.why == "close" and out.leg.length) or nil
+                item.phase = "with"
+                step, out = legJob(item.with, opts)
+            end
+            return false
+        end
+        if step() then
+            result.tried = result.tried + 1
+            -- A leg with no way along roads has no cost to compare: not a place for the road.
+            if item.baseCost and out.leg.cost and not out.leg.direct then
+                local extra = out.leg.cost - item.baseCost
+                if not result.best or extra < result.best.extra - 1e-9 then result.best = { stop = item.stop, extra = extra } end
+            end
+            i, step = i + 1, nil
+        end
+        return false
+    end
+
+    local function finished()
+        if Route.version ~= version then done(nil, "changed") return end
+        if serial ~= Route.previewSerial then
+            Log.step("best via dropped", { why = "a newer preview was asked for" })
+            done(nil, "superseded")
+            return
+        end
+        Log.step("best leg for a road worked out", { road = key, tried = result.tried, stop = result.best and result.best.stop.name, extra = result.best and Util.round(result.best.extra),
+            reordered = result.reordered or nil })
+        if not result.best then done(nil, "nowhere") return end
+        local best = result.best.stop
+        local order = result.reordered and result.order or nil
+        local ok, why = Route.preview(function()
+            if order then
+                local stops = {}
+                for _, s in ipairs(Route.plan.stops) do if s.done then stops[#stops + 1] = s end end
+                local byId = {}
+                for _, s in ipairs(Route.plan.stops) do byId[s.id] = s end
+                for _, s in ipairs(order) do if not s.done then stops[#stops + 1] = byId[s.id] end end
+                Route.plan.stops = stops
+            end
+            return Route.chooseRoad(edge, "use", how.heading, how.part, best)
+        end, function(p, problem)
+            if p then p.tried, p.stop, p.reordered = result.tried, best, result.reordered or false end
+            done(p, problem)
+        end, serial)
+        if not ok then done(nil, why) end
+    end
+    local function failed() done(nil, "failed") end
+    if Route.env.background then Route.env.background(work, finished, failed, "routePreview")
+    else
+        while not work() do end
+        finished()
+    end
     return true
 end
 
@@ -1008,7 +1372,8 @@ end
 function Route.removeArea(area)
     local plan = Route.plan
     for i, a in ipairs(plan and plan.areas or {}) do
-        if a == area then
+        -- The same circle, as a copy of the plan (a preview) has its own.
+        if a == area or (a.x == area.x and a.y == area.y and a.r == area.r and a.hard == area.hard) then
             remember()
             table.remove(plan.areas, i)
             changed("area removed")
@@ -1059,30 +1424,48 @@ function Route.headings(edge)
     return Util.compass(edge.a.x, edge.a.y, edge.b.x, edge.b.y), Util.compass(edge.b.x, edge.b.y, edge.a.x, edge.a.y)
 end
 
--- What the player chose for a road: "use" (and the heading, if one), "prefer", "soft"
--- (avoid if possible), "avoid" (never), or nil.
+-- A part of a stretch is kept as two points on the map, where it starts and ends. These
+-- are where they lie along this stretch now (from its end a), nearer end first, or nil when
+-- either point has moved off it or the two are too close to be a part of it.
+Route.PART_REACH, Route.PART_LEAST = 8, 3
+function Route.partOn(edge, part)
+    local d1, _, _, at1 = Roads.onEdge(edge, part.x1, part.y1)
+    local d2, _, _, at2 = Roads.onEdge(edge, part.x2, part.y2)
+    if d1 > Route.PART_REACH or d2 > Route.PART_REACH then return nil end
+    local lo, hi = math.min(at1, at2), math.max(at1, at2)
+    if hi - lo < Route.PART_LEAST then return nil end
+    return lo, hi
+end
+
+-- What the player chose for a road: "use" (and the heading, if one, and the part of the
+-- stretch, if only a part), "prefer", "soft" (avoid if possible), "avoid" (never), or nil.
 function Route.roadChoice(edge)
     if not Route.plan then return nil end
     local k = Roads.keyOf(edge)
-    for _, v in ipairs(Route.plan.vias) do if sameRoad(v.key, k) then return "use", v.heading end end
+    for _, v in ipairs(Route.plan.vias) do if sameRoad(v.key, k) then return "use", v.heading, v.part end end
     for _, v in ipairs(Route.plan.prefer or {}) do if sameRoad(v, k) then return "prefer" end end
     for _, v in ipairs(Route.plan.avoid) do if sameRoad(v, k) then return v.soft and "soft" or "avoid" end end
     return nil
 end
 
--- `heading`, with "use", is the compass heading it has to be driven in.
-function Route.chooseRoad(edge, choice, heading)
+-- `heading`, with "use", is the compass heading it has to be driven in. `part`, with
+-- "use", is { x1, y1, x2, y2 }: only the part of the stretch between those two points on
+-- it has to be driven. `stop` is the stop whose leg the road belongs to; without it, the
+-- leg that passes closest to the road.
+function Route.chooseRoad(edge, choice, heading, part, stop)
     if not Route.exists() then return false end
     remember()
     local k = Roads.keyOf(edge)
     local plan = Route.plan
+    -- A part has to be on this stretch and long enough: refused, nothing has changed.
+    if part and (choice ~= "use" or not Route.partOn(edge, part)) then forgetLast() return false end
     -- The leg a road to use belongs to is found first: refused, nothing has changed.
     local best = nil
     if choice == "use" then
         -- The leg that passes closest to the road is the one it belongs to.
         local bestD = nil
-        best = Route.nextStop()
-        for _, l in ipairs(Route.legs) do
+        best = stop or Route.nextStop()
+        for _, l in ipairs(stop and {} or Route.legs) do
             for i = 1, #l.pts / 2 - 1 do
                 local o = i * 2
                 local d = Util.project(k.x, k.y, l.pts[o - 1], l.pts[o], l.pts[o + 1], l.pts[o + 2])
@@ -1096,14 +1479,14 @@ function Route.chooseRoad(edge, choice, heading)
     for i = #plan.avoid, 1, -1 do if sameRoad(plan.avoid[i], k) then table.remove(plan.avoid, i) end end
     for i = #plan.prefer, 1, -1 do if sameRoad(plan.prefer[i], k) then table.remove(plan.prefer, i) end end
     if choice == "use" then
-        plan.vias[#plan.vias + 1] = { key = k, stop = best.id, heading = heading }
+        plan.vias[#plan.vias + 1] = { key = k, stop = best.id, heading = heading, part = part }
     elseif choice == "avoid" or choice == "soft" then
         k.soft = choice == "soft" or nil
         plan.avoid[#plan.avoid + 1] = k
     elseif choice == "prefer" then
         plan.prefer[#plan.prefer + 1] = k
     end
-    changed("road " .. tostring(choice) .. (heading and (" " .. heading) or ""))
+    changed("road " .. tostring(choice) .. (heading and (" " .. heading) or "") .. (part and " part" or ""))
     return true
 end
 
@@ -1120,6 +1503,21 @@ function Route.softenAvoided()
     for _, a in ipairs(Route.plan.areas or {}) do a.hard = nil end
     changed("avoided roads softened")
     return true
+end
+
+-- Only the part of a stretch between two points on it, driven from the first to the second,
+-- or either way (`either`). The points are put on the road. False when they are too close
+-- to be a part of it, or not on the stretch; nothing has changed then.
+function Route.choosePart(edge, x1, y1, x2, y2, either, stop)
+    local _, p1x, p1y, at1 = Roads.onEdge(edge, x1, y1)
+    local _, p2x, p2y, at2 = Roads.onEdge(edge, x2, y2)
+    local part = { x1 = Util.round(p1x), y1 = Util.round(p1y), x2 = Util.round(p2x), y2 = Util.round(p2y) }
+    local heading = nil
+    if not either then
+        local forward, back = Route.headings(edge)
+        heading = at1 <= at2 and forward or back
+    end
+    return Route.chooseRoad(edge, "use", heading, part, stop)
 end
 
 -- Removes one choice, matching or not.
@@ -1139,6 +1537,7 @@ function Route.clearRoads()
     remember()
     Route.plan.vias, Route.plan.avoid, Route.plan.prefer = {}, {}, {}
     changed("roads cleared")
+    return true
 end
 
 function Route.start()

@@ -7,7 +7,9 @@
 local Store = require "KnoxAtlas/Store"
 local Log = require "KnoxAtlas/Log"
 local Util = require "KnoxAtlas/Util"
-local Memory = { cells = {}, buildings = {}, buildingList = {}, vehicles = {}, dirtyCells = {}, dirty = false, byItem = {}, version = 0, total = 0 }
+local Memory = { cells = {}, buildings = {}, buildingList = {}, vehicles = {}, dirtyCells = {}, dirty = false, byItem = {}, version = 0, total = 0,
+    -- Basements under each building, by id; what the map is, not what was seen, so reset() leaves it.
+    under = {} }
 
 local CELL = 300
 
@@ -63,7 +65,32 @@ function Memory.diff(before, after)
     return added, removed
 end
 
--- seen = { key, x, y, z, type, name, room, building, items, count, at, looted, playerMade }
+-- The net difference, with what looks like the game turning something into something else
+-- taken out of it. Between two visits only counts are seen, so a type that went and the type
+-- it becomes that arrived may also be one taken and one put there: it is a likely
+-- transformation, said so ("look like"), never an observed one.
+-- `becomes` is { [type] = type it becomes } as the game declared it when the container was last
+-- seen (Watch.describe: a food's ReplaceOnRotten, which Food.updateRotting in 42.22.2 acts on:
+-- ice cream melts). Where a type that went and the type it becomes arrived are both there, up to
+-- the smaller of the two counts is a transformation, not a removal and an addition. Returns
+-- added, removed and became, `became` as { ["from>to"] = count }.
+function Memory.settle(before, after, becomes)
+    local added, removed = Memory.diff(before, after)
+    local became = {}
+    for _, from in ipairs(Util.sortedKeys(becomes or {})) do
+        local to = becomes[from]
+        local r, a = removed[from], type(to) == "string" and added[to]
+        if r and a and from ~= to and not string.find(from .. to, ">", 1, true) then
+            local n = math.min(r, a)
+            became[from .. ">" .. to] = n
+            removed[from] = r > n and r - n or nil
+            added[to] = a > n and a - n or nil
+        end
+    end
+    return added, removed, became
+end
+
+-- seen = { key, x, y, z, type, name, room, building, items, count, at, looted, playerMade, becomes }
 -- `fresh` is true when this starts a new visit rather than refreshing the one
 -- already on screen, which is when a difference means something happened meanwhile.
 function Memory.observe(seen, fresh)
@@ -77,11 +104,16 @@ function Memory.observe(seen, fresh)
     end
     local old = cell[seen.key]
     local change = nil
+    -- Seen under another world generation (Revisit.noteWorld): what it held then says nothing about
+    -- what a differently generated world put there, so it is not a baseline to compare with.
+    local rebased = old ~= nil and (old.epoch or 0) ~= (seen.epoch or 0)
     if old then
-        local added, removed = Memory.diff(old.items, seen.items)
-        local differs = not (Util.isEmpty(added) and Util.isEmpty(removed))
-        if fresh and differs then
-            change = { at = seen.at, since = old.at, added = added, removed = removed }
+        local added, removed, became = Memory.settle(old.items, seen.items, old.becomes)
+        local differs = not (Util.isEmpty(added) and Util.isEmpty(removed) and Util.isEmpty(became))
+        if rebased then
+            seen.change = nil
+        elseif fresh and differs then
+            change = { at = seen.at, since = old.at, added = added, removed = removed, became = not Util.isEmpty(became) and became or nil }
             seen.change = change
         else
             seen.change = old.change
@@ -101,7 +133,7 @@ function Memory.observe(seen, fresh)
     cell[seen.key] = seen
     index(seen, true)
     touch(seen)
-    return seen, change, old
+    return seen, change, old, rebased
 end
 
 function Memory.setFlag(record, flag, value)
@@ -218,15 +250,63 @@ end
 -- remembered one by one.
 function Memory.looked(state) return state and (state.seen or 0) + (state.forgotten or 0) or 0 end
 
+-- What is known of a building's containers, and what is left unknown. Besides the count of
+-- the building itself: the basements under it (Memory.under, from World.linker), each
+-- counted or not, and rooms below ground in its own definition that were not loaded when it
+-- was counted (state.below). Returns { known, looked, complete, missing }: `known` and
+-- `looked` are at least these many whenever `complete` is false, and `missing` is how many
+-- below-ground parts were never counted. A basement nobody entered is a part never counted,
+-- not an empty one; one counted whole with nothing in it is counted. Until the basements have
+-- been linked to their buildings (Memory.underKnown) nothing is complete.
+local EMPTY = {}
+Memory.underKnown = true
+
+-- known, looked, missing, complete, and whether every part was looked into by its own count (one
+-- part's extra looks never stand in for another's missing ones).
+local function counted(id)
+    local state = Memory.buildings[id]
+    local known, looked = (state and state.known) or 0, Memory.looked(state)
+    local every = looked >= known
+    local missing = (state and state.below) and 1 or 0
+    for _, under in ipairs(Memory.under[id] or EMPTY) do
+        local bs = Memory.buildings[under]
+        if bs then
+            local k, l = bs.known or 0, Memory.looked(bs)
+            known, looked = known + k, looked + l
+            if l < k then every = false end
+        end
+        if not (bs and bs.whole and bs.known ~= nil) then missing = missing + 1 end
+    end
+    return known, looked, missing, state ~= nil and state.whole == true and missing == 0 and Memory.underKnown ~= false, every
+end
+
+function Memory.totals(id)
+    local known, looked, missing, complete = counted(id)
+    return { known = known, looked = looked, missing = missing, complete = complete }
+end
+
+-- Every container counted was looked into, and the count is of everything there is.
+local function searched(id)
+    local known, looked, _, complete, every = counted(id)
+    return complete and every and known > 0 and looked >= known
+end
+
+-- Done, by the player's word or by the count.
+function Memory.isSearched(id)
+    local state = Memory.buildings[id]
+    return state ~= nil and (state.done == true or searched(id))
+end
+
 -- nil, "entered", "partial", "done" (every container counted has been looked into) or
 -- "marked" (the player said so). A count made while part of the building was not
--- loaded can never make it done.
+-- loaded, or without the basements under it, can never make it done.
 function Memory.progress(b)
     local state = Memory.buildings[b.id]
     if not state then return nil end
     if state.done then return "marked" end
-    if state.whole and state.known and state.known > 0 and Memory.looked(state) >= state.known then return "done" end
-    if Memory.looked(state) > 0 then return "partial" end
+    local known, looked, _, complete, every = counted(b.id)
+    if complete and every and known > 0 and looked >= known then return "done" end
+    if looked > 0 then return "partial" end
     return state.entered and "entered" or nil
 end
 
@@ -316,17 +396,39 @@ local function restored(row)
         row.items = items
     end
     if type(row.items) ~= "table" then return nil end
-    for _, field in ipairs({ "type", "room", "building" }) do if row[field] then row[field] = intern(row[field]) end end
+    if row.rid ~= nil and type(row.rid) ~= "string" then row.rid = nil end
+    for _, field in ipairs({ "type", "room", "building", "rid" }) do if row[field] then row[field] = intern(row[field]) end end
     if type(row.count) ~= "number" then
         row.count = 0
         for _, n in pairs(row.items) do row.count = row.count + n end
     end
     if type(row.at) ~= "number" then row.at = 0 end
+    if row.epoch ~= nil and not Util.whole(row.epoch, 0, 1e6) then row.epoch = nil end
+    if row.rs ~= nil and not Util.whole(row.rs, 0, 1e6) then row.rs = nil end
+    -- Only a table of type names to type names; anything else is not what the game declared.
+    if row.becomes ~= nil then
+        local becomes = nil
+        if type(row.becomes) == "table" then
+            for from, to in pairs(row.becomes) do
+                if type(from) == "string" and type(to) == "string" then
+                    becomes = becomes or {}
+                    becomes[intern(from)] = intern(to)
+                end
+            end
+        end
+        row.becomes = becomes
+    end
     return row
 end
 
 local ACCEPT = {
-    buildings = function(row) return type(row.id) == "string" and row or nil end,
+    -- A building row whose count below ground makes no sense keeps the rest (entered, done):
+    -- only that field goes, and a building with no count below is not known to be whole.
+    buildings = function(row)
+        if type(row.id) ~= "string" then return nil end
+        if row.below ~= nil and not Util.whole(row.below, 0, 1e6) then row.below, row.whole = nil, nil end
+        return row
+    end,
     cells = function(row) return type(row.cell) == "string" and row or nil end,
     vehicles = function(row)
         if type(row.key) ~= "string" or type(row.x) ~= "number" or type(row.y) ~= "number" or (row.cargo ~= nil and type(row.cargo) ~= "table") then return nil end

@@ -3,6 +3,7 @@ require "ISUI/ISPanel"
 local Theme = require "KnoxAtlas/ui/Theme"
 local Menus = require "KnoxAtlas/ui/Menus"
 local Actions = require "KnoxAtlas/ui/Actions"
+local Navigate = require "KnoxAtlas/ui/Navigate"
 local Trip = require "KnoxAtlas/Trip"
 local Route = require "KnoxAtlas/Route"
 local Vehicles = require "KnoxAtlas/Vehicles"
@@ -27,9 +28,9 @@ end
 local function menuActions()
     return {
         { id = "map", icon = "map_eye", label = t("openMap"), run = function() return Actions.openMap() end },
-        { id = "skip", label = t("skipStop"), when = function() return #Route.pending() > 1, "only one stop left" end, run = function() Route.setDone(Route.nextStop(), true, true) end },
-        { id = "pause", label = t("routePause"), run = function() Route.pause() end },
-        { id = "voice", label = t("chime"), checked = function() return Options.get("voice") == true end, run = function() Options.toggle("voice") end },
+        Actions.skipStop,
+        Actions.pauseTrip,
+        Actions.chime,
         { id = "reset", label = t("hudReset"), when = function() return Options.hud ~= nil, "not moved" end, run = function() Options.hud = nil Route.dirty = true end },
         { id = "hide", label = t("hideHud"), run = function() Options.set("hud", false) end },
         { id = "clear", label = t("routeClear"), run = function() Route.clear() end },
@@ -73,19 +74,7 @@ function Hud:announce(view)
     end
 end
 
-function Hud:lines(view)
-    if view.off and not view.direct then return t("offRoute"), t("toStop", view.stop.name, Game.distance(view.remaining)) end
-    local sub = t("toStop", view.stop.name, Game.distance(view.remaining)) .. "  -  " .. Util.duration(view.seconds)
-    if view.more > 0 then sub = sub .. "  " .. t("moreStops", tostring(view.more)) end
-    -- A street the player has not discovered is not named.
-    if view.turn then
-        local street = Game.known(view.turn.x, view.turn.y) and view.turn.street or t("theRoad")
-        return t("turnIn", t("turn_" .. view.turn.kind, street), Game.distance(view.turnIn)), sub
-    end
-    if view.direct then return t("headFor", view.compass, Game.distance(view.remaining)), sub end
-    local x, y = Game.position()
-    return t("continueOn", view.street and Game.known(x, y) and view.street or t("theRoad")), sub
-end
+function Hud:lines(view) return Navigate.lines(view) end
 
 function Hud:prerender()
     local view = Trip.view

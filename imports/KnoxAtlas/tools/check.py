@@ -51,6 +51,37 @@ def check_globals():
                 problem(f"{path.relative_to(ROOT)}: creates global {name}")
 
 
+# Globals the shipped code may read: Lua's own, and the game's (each one read today was
+# looked up in the vanilla Lua or with javap). A name read as a global that is in neither is
+# almost always a local used before the line that defines it (in Lua a later "local function"
+# is not seen by code above it): it reads nil, and fails only when that line runs.
+LUA_GLOBALS = {"ipairs", "pairs", "string", "math", "table", "require", "tostring", "tonumber", "type", "pcall",
+    "error", "select", "setmetatable", "getmetatable", "unpack", "next", "rawget", "rawset", "print", "os", "assert", "loadstring"}
+GAME_GLOBALS = {"getTimestampMs", "getGameTime", "getText", "isClient", "getCore", "ISWorldMap_instance", "ISWorldMap",
+    "instanceof", "getWorld", "Events", "KnoxAtlas", "ISPanelJoypad", "getTextOrNull", "JoypadState", "setJoypadFocus",
+    "Keyboard", "ISTimedActionQueue", "ISPanel", "isGamePaused", "getPlayerMiniMap", "getPlayer", "PZAPI", "Joypad",
+    "ISMiniMapInner", "ISInventoryTransferAction", "ISBaseTimedAction", "getTimestamp", "getSandboxOptions",
+    "getPlayerContextMenu", "UIFont", "ISContextMenu", "getTexture", "getTextManager", "getMouseY", "getMouseX", "getDebug",
+    "ZombRand", "wasMouseActiveMoreRecentlyThanJoypad", "ISButton", "HaloTextHelper", "getServerOptions", "getScriptManager",
+    "getGameSpeed", "writeLog", "WorldMapVisited", "WorldGenParams", "ResourceType", "ProceduralDistributions", "MainScreen",
+    "ISModalDialog", "getSpecificPlayer", "getModInfoByID", "getAccessLevel", "VehicleDistributions", "UIWorldMap",
+    "Translator", "SuburbsDistributions", "SafeHouse", "OnScreenKeyboard", "ModData", "ItemPickerJava",
+    "ISWorldObjectContextMenu", "ISToolTip", "ISTextEntryBox", "ISTextBox", "isServer", "IsoObjectPicker",
+    "isMouseButtonDown", "isCtrlKeyDown", "getSoundManager", "getPlayerVehicleDashboard", "getPlayerLoot",
+    "getPlayerHotbar", "getMouseYScaled", "getMouseXScaled", "getModFileReader", "getLotDirectories", "getFileWriter",
+    "getFileReader", "getAverageFPS", "getActivatedMods", "fileExists"}
+
+
+def check_global_reads():
+    """Every global the shipped code reads is Lua's or the game's: anything else is a local
+    read before it is defined, which is nil at run time."""
+    for path in sources():
+        listing = subprocess.run(["luac5.1", "-l", "-p", str(path)], capture_output=True, text=True).stdout
+        for name in sorted(set(re.findall(r"GETGLOBAL\s+-?\d+\s+-?\d+\s*;\s*(\w+)", listing))):
+            if name not in LUA_GLOBALS and name not in GAME_GLOBALS:
+                problem(f"{path.relative_to(ROOT)}: reads global {name}, which is neither Lua's nor the game's (a local used before it is defined?)")
+
+
 def check_requires():
     for path in sources():
         for name in re.findall(r'require\(?\s*"(KnoxAtlas/[^"]+)"', path.read_text()):
@@ -62,7 +93,7 @@ def check_requires():
 DYNAMIC = {
     "cat_": r'id = "(\w+)", icon = "map_\w+", rooms',
     "chance": None, "color_": None, "icon_": None, "kind_": None, "layer_": None, "obj_": None, "opt_": None,
-    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None, "why": None, "found_": None, "floor": None, "opt_group_": None, "settingNotHere_": None, "source_": None, "source_first_": None, "revisit_": None, "flt_allOfChip_": None, "flt_allOf_": None, "flt_known_": None, "flt_unknown_": None,
+    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None, "why": None, "found_": None, "floor": None, "opt_group_": None, "settingNotHere_": None, "source_": None, "source_first_": None, "revisit_": None, "flt_allOfChip_": None, "flt_allOf_": None, "flt_known_": None, "flt_unknown_": None, "recipe_": None, "facet_": None, "facet_evidence_": None, "facet_fresh_": None, "facet_state_": None, "ev_": None,
 }
 
 
@@ -115,6 +146,47 @@ def check_game(game):
             problem(f"the game has no texture {name}")
 
 
+def method_body(listing, name):
+    """The disassembly of one method of a javap -c listing."""
+    match = re.search(r"\n  [^\n]*\b" + re.escape(name) + r"\([^\n]*\n    Code:\n(.*?)(?=\n\n|\Z)", listing, re.S)
+    return match.group(1) if match else ""
+
+
+def check_mechanics(game):
+    """Restock.MECHANICS (RSP-02) against the game's own zombie.LootRespawn: what can be seen in
+    its bytecode must agree with the table, so a game update that changes the class is noticed
+    when the jar is checked, not when a player is told the wrong thing."""
+    jar = game / "projectzomboid.jar"
+    if not jar.is_file():
+        problem(f"no {jar} to check the restock mechanics against")
+        return
+    listing = subprocess.run(["javap", "-p", "-c", "-cp", str(jar), "zombie.LootRespawn"], capture_output=True, text=True).stdout
+    if not listing:
+        problem("javap could not read zombie.LootRespawn")
+        return
+    update, chunk, area, container = (method_body(listing, n) for n in ("update", "checkChunk", "respawnInChunk", "respawnInContainer"))
+    facts = [
+        ("a client never respawns loot (update)", "GameClient.client" in update.split("\n")[0]),
+        ("an interval of 0 or less is off (checkChunk)", re.search(r"getRespawnInterval.*?istore_1\s+\d+: iload_1\s+\d+: ifgt", chunk, re.S) is not None),
+        ("no check before one interval of world age (checkChunk)", re.search(r"getWorldAgeHours.*?dcmpg\s+\d+: ifge", chunk, re.S) is not None),
+        ("hour = 7 + int(age / interval) * interval (checkChunk)", re.search(r"bipush\s+7.*?ddiv\s+\d+: d2i\s+\d+: iload_1\s+\d+: imul\s+\d+: iadd", chunk, re.S) is not None),
+        ("only TownZone, TownZones and TrailerPark (respawnInChunk)", all(f"String {z}\n" in area for z in ("TownZone", "TownZones", "TrailerPark")) and area.count("ldc") == 3),
+        ("the zone is looked up at ground level, then every level is walked (respawnInChunk)", "getGridSquare:(III)" in area and "iconst_0\n" in area and "getMinLevel" in area and "getMaxLevel" in area),
+        ("construction, seen hours and safehouse (respawnInChunk)", all(w in area for w in ("constructionPreventsLootRespawn", "seenHoursPreventLootRespawn", "safehousePreventsLootRespawn", "haveConstruction", "getHoursSinceLastSeen", "SafeHouse.getSafeHouse"))),
+        ("looted containers only, not corpses, player-built or composters (respawnInChunk)", all(w in area for w in ("isHasBeenLooted", "IsoDeadBody", "IsoThumpable", "IsoCompost")) and "ItemContainer.explored" in area),
+        ("strictly fewer than the limit (respawnInContainer)", re.search(r"maxItemsForLootRespawn.*?getValue:\(\)I\s+\d+: istore_3\s+\d+: iload_2\s+\d+: iload_3\s+\d+: if_icmplt", container, re.S) is not None),
+        ("the refill is the ordinary loot roll, and looted is cleared only when it added something (respawnInContainer)", re.search(r"fillContainer.*?if_icmpne\s+\d+\s+\d+: return.*?setHasBeenLooted:\(Z\)V", container, re.S) is not None),
+    ]
+    for what, ok in facts:
+        if not ok:
+            problem(f"Restock.MECHANICS says this, the game's LootRespawn no longer shows it: {what}")
+    # The table lists each fact once, in this order.
+    text = (LUA / "client/KnoxAtlas/Restock.lua").read_text()
+    ids = re.findall(r'\{ id = "(\w+)", rule = ', text)
+    if len(ids) != len(facts):
+        problem(f"Restock.MECHANICS has {len(ids)} facts and this check looks at {len(facts)} places")
+
+
 def check_tests(game):
     command = ["lua5.1", "tests/run.lua"] + ([str(game / "media")] if game else [])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
@@ -129,10 +201,12 @@ def main():
     args = parser.parse_args()
     check_lua()
     check_globals()
+    check_global_reads()
     check_requires()
     check_text()
     if args.game:
         check_game(args.game.expanduser())
+        check_mechanics(args.game.expanduser())
     check_tests(args.game.expanduser() if args.game else None)
     # Test-only data stays out of what ships: no shipped Lua may reach the lab's REPL,
     # its explorer or its test packs (REL-03).

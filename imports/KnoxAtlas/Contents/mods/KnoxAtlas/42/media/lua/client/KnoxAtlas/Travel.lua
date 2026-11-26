@@ -4,7 +4,13 @@
 -- Each statistic is a running mean and spread (Welford). Past CAP samples it forgets: n
 -- stays at CAP, so every new sample weighs 1/CAP and old ones fade geometrically. This
 -- is a documented approximation, not a count of independent samples.
-local Travel = { fuel = {}, eta = nil, dirty = false }
+local Travel = { fuel = {}, eta = nil, dirty = false,
+    -- The trip whose legs are being added up, as { trip, e, a, legs }: expected and actual seconds.
+    pending = nil,
+    -- How the intervals shown for trips not yet driven did: { n, hit }, held-out, newest forty.
+    cover = { n = 0, hit = 0 },
+    -- What was kept before trips were told apart from legs: per-leg samples, kept as they were and not used.
+    legacy = nil }
 
 Travel.CAP = 50
 Travel.MIN = 3 -- samples before a spread is shown
@@ -75,34 +81,103 @@ function Travel.range(fuel, s)
     return est, fuel / (s.mean + sd), fuel / math.max(s.mean - sd, s.mean * 0.25)
 end
 
--- A leg driven: what was expected before it started and what it took, in active seconds.
--- Kept as the log of their ratio, so too slow and too fast weigh alike.
-function Travel.addLeg(expected, actual)
+-- Legs of one trip share a driver, a vehicle, the traffic and the weather, so their errors move
+-- together: three legs that each ran a fifth long are one trip that ran a fifth long, not three
+-- independent pieces of evidence. The unit of the statistics is the trip: its legs are added up
+-- (expected and actual seconds) and the whole counts once, as the log of the ratio of the totals,
+-- so too slow and too fast weigh alike and a long leg weighs as long as it took.
+
+-- A leg driven: what was expected before it started and what it took, in active seconds, on the
+-- trip `trip` (any text; nil is a leg that is a trip by itself). Legs are collected until the trip
+-- ends (Travel.finishTrip) and then count once. A trip left before its end (another trip's leg
+-- comes in) is not a sample: its total lacks the legs never driven.
+function Travel.addLeg(expected, actual, trip)
+    -- Another trip's leg means the one waiting was given up, whether or not this leg is a
+    -- reading: dropped first (GPT's review: a rejected leg left it to be counted by the next
+    -- finish).
+    local p = Travel.pending
+    if p and p.trip ~= trip then
+        Travel.pending, p = nil, nil
+        Travel.dirty = true
+        Travel.abandoned = (Travel.abandoned or 0) + 1
+    end
     if expected <= 0 or actual <= 0 then return nil end
     -- A leg 150 times longer or shorter than expected is not a reading (as on loading).
     if math.abs(math.log(actual / expected)) > 5 then return nil end
+    if trip == nil then
+        Travel.commit(expected, actual)
+        return Travel.eta
+    end
+    p = p or { trip = trip, e = 0, a = 0, legs = 0 }
+    p.e, p.a, p.legs = p.e + expected, p.a + actual, p.legs + 1
+    Travel.pending = p
+    Travel.dirty = true
+    return Travel.eta
+end
+
+-- The trip being added up is over (or given up): it becomes one sample. Returns the statistics, or
+-- nil when no trip was waiting or its total was not a reading.
+function Travel.finishTrip()
+    local p = Travel.pending
+    if not p then return nil end
+    Travel.pending = nil
+    Travel.dirty = true
+    if math.abs(math.log(p.a / p.e)) > 5 then return nil end
+    return Travel.commit(p.e, p.a)
+end
+
+-- One trip's total as a sample. Before it joins the earlier ones, the interval they gave for it is
+-- held against what it took (Travel.cover): trips not used to make an interval are what judge it.
+function Travel.commit(expected, actual)
+    -- The interval as it was before any widening: the widening is what this judges, so it must not be
+    -- judged by its own result (that would widen, then narrow, then widen again).
+    local lo, hi = Travel.interval(expected, true)
+    if lo then
+        local c = Travel.cover
+        if c.n >= Travel.COVER then c.hit, c.n = c.hit * (Travel.COVER - 1) / Travel.COVER, Travel.COVER - 1 end
+        c.n = c.n + 1
+        if actual >= lo and actual <= hi then c.hit = c.hit + 1 end
+    end
     Travel.eta = Travel.eta or Travel.new()
     Travel.add(Travel.eta, math.log(actual / expected))
     Travel.dirty = true
     return Travel.eta
 end
 
--- An interval around an expected time from how earlier legs went: about 90 in 100 within
--- it, if they are like those; nil until there are five.
-function Travel.interval(expected)
+-- Trips whose interval was held against them, at most (older ones fade out).
+Travel.COVER = 40
+-- Held-out trips before the coverage is trusted to widen anything.
+Travel.COVER_LEAST = 8
+-- What share of trips the interval is meant to hold, and below which it is widened.
+Travel.NOMINAL, Travel.ACCEPT = 0.9, 0.8
+
+-- By how much the interval is widened: 1 while the trips driven after it was made were within it
+-- often enough; else by what share of them they should have been over what share they were, at
+-- most twice. Needs COVER_LEAST trips to have been held against it.
+function Travel.widening()
+    local c = Travel.cover
+    if c.n < Travel.COVER_LEAST then return 1 end
+    local rate = c.hit / c.n
+    if rate >= Travel.ACCEPT then return 1 end
+    return math.min(2, Travel.NOMINAL / math.max(rate, 0.45))
+end
+
+-- An interval around the expected time of a trip from how earlier trips went: about 90 in 100
+-- within it, if they are like those; nil until there are five trips.
+function Travel.interval(expected, unwidened)
     local s = Travel.eta
     if not s or s.n < 5 then return nil end
-    -- A prediction interval for the next leg: Student's t for the few legs there are, and
-    -- the uncertainty of the mean itself; at least a tenth either way, since legs that
-    -- agreed say little about the next. Legs of one trip are not independent: the
-    -- interval is a guide, not a promise.
+    -- A prediction interval for the next trip: Student's t for the few trips there are, and
+    -- the uncertainty of the mean itself; at least a tenth either way, since trips that
+    -- agreed say little about the next. Widened when the trips driven since such intervals were
+    -- shown did not stay in them as often as they should (held-out trips, Travel.widening).
     local sd = math.max(Travel.sd(s) or 0, 0.1)
     local df = s.n - 1
     local T = { [4] = 2.132, [5] = 2.015, [6] = 1.943, [7] = 1.895, [8] = 1.860, [9] = 1.833, [10] = 1.812 }
     -- Past the table, the value for the smallest degrees in each band (the wider one).
     local T2 = { [11] = 1.796, [12] = 1.782, [13] = 1.771, [14] = 1.761, [15] = 1.753 }
     local tq = T[df] or T2[df] or (df <= 20 and 1.746) or (df <= 30 and 1.721) or (df <= 60 and 1.697) or 1.671
-    local w = tq * sd * math.sqrt(1 + 1 / s.n)
+    local w = tq * sd * math.sqrt(1 + 1 / s.n) * (unwidened and 1 or Travel.widening())
     return expected * math.exp(s.mean - w), expected * math.exp(s.mean + w)
 end
 
@@ -148,7 +223,10 @@ function Travel.rows()
     local rows = {}
     for key, o in pairs(Travel.offs) do rows[#rows + 1] = { t = "off", key = key, n = o.n, x = o.x, y = o.y, dismissed = o.dismissed } end
     for key, s in pairs(Travel.fuel) do rows[#rows + 1] = { t = "fuel", key = key, n = s.n, mean = s.mean, m2 = s.m2 } end
-    if Travel.eta then rows[#rows + 1] = { t = "eta", n = Travel.eta.n, mean = Travel.eta.mean, m2 = Travel.eta.m2 } end
+    if Travel.eta then rows[#rows + 1] = { t = "eta", by = "trip", n = Travel.eta.n, mean = Travel.eta.mean, m2 = Travel.eta.m2 } end
+    if Travel.legacy then rows[#rows + 1] = { t = "eta", n = Travel.legacy.n, mean = Travel.legacy.mean, m2 = Travel.legacy.m2 } end
+    if Travel.pending then rows[#rows + 1] = { t = "pending", trip = Travel.pending.trip, e = Travel.pending.e, a = Travel.pending.a, legs = Travel.pending.legs } end
+    if Travel.cover.n > 0 then rows[#rows + 1] = { t = "cover", n = Travel.cover.n, hit = Travel.cover.hit } end
     return rows
 end
 
@@ -158,12 +236,15 @@ local function ok(row) return type(row.n) == "number" and row.n == math.floor(ro
 function Travel.accept(row)
     if row.t == "fuel" and type(row.key) == "string" and ok(row) and row.mean >= 0 then return row end
     -- A log ratio past 5 is a leg 150 times longer or shorter than expected: not a reading.
-    if row.t == "eta" and ok(row) and math.abs(row.mean) <= 5 then return row end
+    if row.t == "eta" and ok(row) and math.abs(row.mean) <= 5 and (row.by == nil or row.by == "trip") then return row end
+    if row.t == "pending" and type(row.trip) == "string" and finite(row.e) and row.e > 0 and finite(row.a) and row.a > 0 and finite(row.legs) and row.legs >= 1 then return row end
+    if row.t == "cover" and finite(row.n) and row.n >= 0 and row.n <= Travel.COVER and finite(row.hit) and row.hit >= 0 and row.hit <= row.n then return row end
     if row.t == "off" and type(row.key) == "string" and finite(row.n) and finite(row.x) and finite(row.y) then return row end
     return nil
 end
 function Travel.load(rows)
-    Travel.fuel, Travel.eta, Travel.offs = {}, nil, {}
+    Travel.fuel, Travel.eta, Travel.offs, Travel.pending, Travel.legacy = {}, nil, {}, nil, nil
+    Travel.cover = { n = 0, hit = 0 }
     local contexts = 0
     for _, row in ipairs(rows or {}) do
         if row.t == "off" and type(row.key) == "string" and type(row.n) == "number" and type(row.x) == "number" and type(row.y) == "number" then
@@ -172,7 +253,13 @@ function Travel.load(rows)
         if row.t == "fuel" and type(row.key) == "string" and ok(row) and contexts < Travel.CONTEXTS then
             Travel.fuel[row.key] = { n = row.n, mean = row.mean, m2 = row.m2 }
             contexts = contexts + 1
-        elseif row.t == "eta" and ok(row) then Travel.eta = { n = row.n, mean = row.mean, m2 = row.m2 } end
+        elseif row.t == "eta" and ok(row) then
+            -- Per-trip statistics are the ones used; from before trips were told apart from legs,
+            -- the samples were legs, not independent of each other, and are only kept.
+            if row.by == "trip" then Travel.eta = { n = row.n, mean = row.mean, m2 = row.m2 }
+            else Travel.legacy = { n = row.n, mean = row.mean, m2 = row.m2 } end
+        elseif row.t == "pending" and Travel.accept(row) then Travel.pending = { trip = row.trip, e = row.e, a = row.a, legs = row.legs }
+        elseif row.t == "cover" and Travel.accept(row) then Travel.cover = { n = row.n, hit = row.hit } end
     end
     Travel.dirty = false
 end

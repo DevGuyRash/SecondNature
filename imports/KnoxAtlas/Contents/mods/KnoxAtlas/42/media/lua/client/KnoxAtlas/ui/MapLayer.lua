@@ -12,6 +12,7 @@ local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
 local World = require "KnoxAtlas/World"
 local Options = require "KnoxAtlas/Options"
+local Sightings = require "KnoxAtlas/Sightings"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
 local MapLayer = { hits = {} }
@@ -479,6 +480,40 @@ local function drawBuildings(map, to)
     end
 end
 
+-- Where zombies were seen, one mark to an area, fainter as the evidence ages. The list is
+-- made again only when the evidence or the hour changes; a frame goes through it, drawing
+-- what is on screen.
+local seenList = { stamp = nil, list = {} }
+local function drawSightings(map, to)
+    local now, life = getGameTime():getWorldAgeHours(), Options.get("sightingLife")
+    local stamp = tostring(Sightings.version) .. ":" .. tostring(math.floor(now)) .. ":" .. tostring(life)
+    if seenList.stamp ~= stamp then
+        local list = {}
+        Sightings.each(now, life, function(cx, cy, n, w)
+            list[#list + 1] = { (cx + 0.5) * Sightings.CELL, (cy + 0.5) * Sightings.CELL, w }
+        end)
+        seenList.stamp, seenList.list = stamp, list
+    end
+    -- Only what lies in the part of the world on show is projected and drawn: the box of the
+    -- panel's corners in world terms, with a cell's width to spare.
+    local api = map.mapAPI
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    for _, c in ipairs({ { 0, 0 }, { map.width, 0 }, { 0, map.height }, { map.width, map.height } }) do
+        local wx, wy = api:uiToWorldX(c[1], c[2]), api:uiToWorldY(c[1], c[2])
+        if wx < x1 then x1 = wx end
+        if wx > x2 then x2 = wx end
+        if wy < y1 then y1 = wy end
+        if wy > y2 then y2 = wy end
+    end
+    local pad = Sightings.CELL
+    for _, c in ipairs(seenList.list) do
+        if c[1] >= x1 - pad and c[1] <= x2 + pad and c[2] >= y1 - pad and c[2] <= y2 + pad then
+            local x, y = to(c[1], c[2])
+            if inside(map, x, y, 10) then map:drawTextureScaledAspect(Theme.icon("map_skull"), x - 8, y - 8, 16, 16, 0.25 + 0.7 * c[3], 0.9, 0.2, 0.2) end
+        end
+    end
+end
+
 -- Full map: called after the map is drawn and before its panels.
 function MapLayer.draw(map)
     local hits = {}
@@ -492,6 +527,8 @@ function MapLayer.draw(map)
         index()
         if scale > 0.6 then drawBuildings(map, to) end
     end
+
+    if Options.get("layerSightings") then drawSightings(map, to) end
 
     if #Route.legs > 0 then drawRoute(map, to, scale, false, view) end
 
@@ -550,7 +587,9 @@ function MapLayer.draw(map)
             end
         end
         for _, v in ipairs(Route.plan.vias) do
+            -- A part of a stretch is marked in the middle of the part, not of the stretch.
             local x, y = to(v.key.x, v.key.y)
+            if v.part then x, y = to((v.part.x1 + v.part.x2) / 2, (v.part.y1 + v.part.y2) / 2) end
             if inside(map, x, y, 20) then map:drawTextureScaledAspect(Theme.icon(v.lost and "map_exclamation" or "map_checkmark"), x - 8, y - 8, 16, 16, 1, v.lost and 0.8 or 0.1, v.lost and 0.1 or 0.4, v.lost and 0.1 or 0.9) end
         end
         for _, k in ipairs(Route.plan.avoid) do

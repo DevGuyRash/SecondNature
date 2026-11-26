@@ -5,6 +5,7 @@ local Snap = require "KnoxAtlas/Snap"
 local Work = require "KnoxAtlas/Work"
 local Util = require "KnoxAtlas/Util"
 local Items = require "KnoxAtlas/Items"
+local Recipes = require "KnoxAtlas/Recipes"
 local Loot = require "KnoxAtlas/Loot"
 local World = require "KnoxAtlas/World"
 local Roads = require "KnoxAtlas/Roads"
@@ -13,9 +14,13 @@ local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
 local Route = require "KnoxAtlas/Route"
 local Trip = require "KnoxAtlas/Trip"
+local Sightings = require "KnoxAtlas/Sightings"
 local Watch = require "KnoxAtlas/Watch"
 local Vehicles = require "KnoxAtlas/Vehicles"
 local Options = require "KnoxAtlas/Options"
+local Restock = require "KnoxAtlas/Restock"
+local Revisit = require "KnoxAtlas/Revisit"
+local Journal = require "KnoxAtlas/Journal"
 local Game = { ready = false }
 
 function Game.player() return getSpecificPlayer(0) end
@@ -72,8 +77,13 @@ function Game.timeLegs(player, now)
         local finished = sameTrip and Route.plan.stops[Route.indexOf({ id = tonumber(id) }) or 0] or nil
         if finished and finished.done and not finished.skipped and legWatch.driven then
             local actual = (Game.activeMs - legWatch.start) / 1000
-            local s = require("KnoxAtlas/Travel").addLeg(legWatch.expected, actual)
-            Log.info("leg timed", { stop = finished.name, expected = Util.round(legWatch.expected), actual = Util.round(actual), samples = s and s.n })
+            -- The legs of a trip are added up and count once, when it ends (Travel.addLeg).
+            local Travel = require "KnoxAtlas/Travel"
+            local s = Travel.addLeg(legWatch.expected, actual, trip)
+            local over = true
+            for _, stop in ipairs(Route.plan.stops) do if not stop.done then over = false break end end
+            if over then s = Travel.finishTrip() or s end
+            Log.info("leg timed", { stop = finished.name, trip = trip, expected = Util.round(legWatch.expected), actual = Util.round(actual), trips = s and s.n, over = over })
         end
         legWatch = nil
     end
@@ -163,6 +173,8 @@ end
 
 function Game.buildIndex()
     Game.ready = false
+    -- The metagrid zones at a point, for the map's regions (World.regionAt).
+    World.zonesAt = function(x, y) return getWorld():getMetaGrid():getZonesAt(math.floor(x), math.floor(y), 0) end
     local modifiers = {}
     -- Set up one step at a time: even finding what there is to read takes a moment.
     local function lazily(make)
@@ -173,7 +185,20 @@ function Game.buildIndex()
         end
     end
     Work.add("items", lazily(function() return Items.builder(getScriptManager():getAllItems()) end))
+    -- After the items: a recipe lists the items it makes and needs by name.
+    Work.add("recipes", lazily(function() return Recipes.builder(getScriptManager():getAllCraftRecipes(), getScriptManager():getAllBuildableRecipes()) end))
     Work.add("buildings", lazily(function() return World.builder(getWorld():getMetaGrid():getBuildings()) end))
+    -- Which building each basement lies under, so a building's totals can say a basement was not counted.
+    -- Until that is done (or if it fails) a building's totals are not complete (Memory.underKnown).
+    Memory.underKnown = false
+    Work.add("basements", lazily(function() return World.linker(function(x, y) return getWorld():getMetaGrid():getBuildingAt(x, y, 0) end) end), function()
+        Memory.under = World.under
+        Memory.underKnown = true
+        Memory.version = Memory.version + 1
+        local linked = 0
+        for _, list in pairs(World.under) do linked = linked + #list end
+        Log.info("basements", { found = World.basements, linked = linked })
+    end)
     Work.add("loot", lazily(function()
         return Loot.builder({ suburbs = SuburbsDistributions, procedural = ProceduralDistributions and ProceduralDistributions.list, vehicles = VehicleDistributions,
             modifier = function(item)
@@ -188,10 +213,56 @@ function Game.buildIndex()
     Work.add("roads", lazily(function() return Roads.builder(raw) end), function()
         raw = nil
         Game.ready = true
-        Log.info("index", { items = #Items.groups, buildings = World.count, streets = #Roads.streets, junctions = #Roads.nodes, roadParts = #Roads.parts,
+        Log.info("index", { items = #Items.groups, recipes = #Recipes.list, buildings = World.count, streets = #Roads.streets, junctions = #Roads.nodes, roadParts = #Roads.parts,
             lootLists = #Loot.order, lootItems = Util.count(Loot.byItem) })
         if Route.exists() then Route.calculate("index ready") end
     end)
+end
+
+-- What identifies how this world was generated, as far as this client can read it: the maps and,
+-- in single player, the saved generation seed and the bounds of the generated area
+-- (WorldGenParams is not loaded on a multiplayer client). Compared with the last session's by
+-- Revisit.noteWorld, which keeps evidence from one generation apart from another's.
+function Game.worldProfile()
+    local profile = { maps = tostring(getWorld():getMap()) }
+    local params = (not isClient() and WorldGenParams) and WorldGenParams.INSTANCE or nil
+    if params then
+        local seed = params:getSeedString()
+        if seed ~= nil then profile.seed = tostring(seed) end
+        profile.cells = tostring(math.floor(params:getMinXCell())) .. "," .. tostring(math.floor(params:getMinYCell())) .. "," .. tostring(math.floor(params:getMaxXCell())) .. "," .. tostring(math.floor(params:getMaxYCell()))
+    end
+    return profile
+end
+
+function Game.checkWorld(why)
+    local profile = Game.worldProfile()
+    local result, changed = Revisit.noteWorld(profile)
+    if result == "changed" then
+        local now = getGameTime():getWorldAgeHours()
+        -- Nothing is deleted: the evidence of the earlier generation stays, apart, and so do the
+        -- player's places and routes. Containers seen before are compared with from their next look.
+        Journal.gap({ why = "world", since = math.min(Store.lastAge or now, now), at = now }, now, Options.get("journal"))
+        Log.warn("world", { what = "generated differently", changed = changed, why = why, epoch = Revisit.worldEpoch, profile = profile })
+        Game.tell("worldChanged", table.concat(changed, ", "))
+    else
+        Log.debug("world", { what = result, why = why, profile = profile, epoch = Revisit.worldEpoch })
+    end
+    return result
+end
+
+-- The loot rules as the game says they are now, against those last seen. Checked on load and a few
+-- times a minute (an admin can change sandbox options while the game runs; there is no event for
+-- it): each check is a handful of option reads. A change starts a new generation of revisit evidence
+-- and is said.
+function Game.checkRules(why)
+    local rules = Restock.rules()
+    local result, changed = Revisit.noteRules(rules)
+    if result == "changed" then
+        Log.warn("rules", { what = "loot rules changed", changed = changed, why = why, generation = Revisit.generation(rules), interval = rules.interval, maxItems = rules.maxItems,
+            seenHours = rules.seenHours, construction = rules.construction, safehouse = rules.safehouse })
+        Game.tell("rulesChanged")
+    end
+    return result
 end
 
 -- Zombie population baked into the map (0..1), not live zombies. The map stores a
@@ -216,6 +287,29 @@ function Game.risk(x, y)
     return Util.clamp(sum / read / 4, 0, 1)
 end
 
+-- The zombies the player can see right now, as the engine works out what the player sees
+-- (IsoPlayer.updateLOS fills getSpottedList every frame, from the squares the player could
+-- see and can see): only what is in sight, never a look at zombies that are loaded but not
+-- seen, and nothing is asked of the server. A zombie playing dead, a dead one, and one on
+-- another floor than the road are not sightings. Called every quarter second.
+function Game.sight(player)
+    if not Options.get("sightings") or isGamePaused() then return end
+    local list = player:getSpottedList()
+    local n = list and list:size() or 0
+    if n == 0 then return end
+    local points = {}
+    for i = 0, n - 1 do
+        local o = list:get(i)
+        if o ~= player and instanceof(o, "IsoZombie") and not o:isDead() and not o:isFakeDead() and math.floor(o:getZ()) == 0 then
+            points[#points + 1], points[#points + 2] = o:getX(), o:getY()
+        end
+    end
+    if #points == 0 then return end
+    local before = Sightings.count
+    local gained = Sightings.see(points, getGameTime():getWorldAgeHours())
+    if gained > 0 then Log.debug("sighting", { zombies = #points / 2, areas = Sightings.count, new = Sightings.count - before, x = math.floor(player:getX()), y = math.floor(player:getY()) }) end
+end
+
 -- What was kept for this world, as a job. Nothing is recorded or saved until it is all
 -- back: half a history must not be written over a whole one.
 -- Data kept with the world by modules of their own, each read and written the same way:
@@ -224,10 +318,18 @@ end
 -- steps, saved when dirty and cleared when the player starts over.
 Game.KEPT = {
     { name = "journal", module = require "KnoxAtlas/Journal",
-        after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("journal")) end },
+        after = function(m)
+            local now = getGameTime():getWorldAgeHours()
+            m.prune(now, Options.get("journal"))
+            -- Time this client was not in the world, or the game ended without a save, is a gap.
+            local gap = m.session(Store.lastAge, now, isClient())
+            if gap then Log.info("journal", { what = "gap since last session", why = gap.why, since = gap.since, now = now }) end
+        end },
     { name = "revisit", module = require "KnoxAtlas/Revisit" },
     { name = "travel", module = require "KnoxAtlas/Travel" },
     { name = "drafts", module = Route.Drafts },
+    { name = "sightings", module = Sightings,
+        after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end },
 }
 Route.Drafts.valid = function(row) return Places.aRoute(row) ~= nil end
 
@@ -295,6 +397,8 @@ local function loader()
                 Route.plan.trip = Route.plan.trip or Route.newTrip()
                 Log.info("route", { what = "restored", route = Route.summary() })
             end
+            Game.checkWorld("load")
+            Game.checkRules("load")
             Log.info("loaded", { places = #Places.list, routes = #Places.routes, containers = Memory.total, buildings = Util.count(Memory.buildings), vehicles = Util.count(Memory.vehicles) })
             return true
         end
@@ -320,6 +424,7 @@ function Game.load(done)
         Game.loaded, Game.loading = true, false
         if Memory.total > Memory.LIMIT then Work.add("tidy", Memory.tidyJob()) end
         if Store.readOnly then Game.tell("readOnly") end
+        if Restock.verdict and Restock.verdict.state ~= "verified" then Game.tell("restockUnverified") end
         if Game.ready and Route.exists() then Route.calculate("loaded") end
         Log.info("player", { state = Snap.state() })
         if done then done() end
@@ -354,6 +459,9 @@ local function saveSoon()
     Work.add("save", step, function()
         saving = nil
         savePrefs()
+        -- The world's age, so a crash after this loses at most a couple of minutes of what the
+        -- journal takes to have been seen (not the whole session since it began).
+        Store.stamp(getGameTime():getWorldAgeHours())
         -- Recent plans, in steps, when they changed: a crash loses at most a couple of minutes.
         if Route.Drafts.dirty and not Work.busy("draftsSave") then
             local dstep, dout = Store.saveJob("drafts", Route.Drafts.rows())
@@ -455,7 +563,7 @@ function Game.packsJob(again)
     -- Read again, the choices made this session stay, saved or not.
     if not again then
         Packs.reset()
-        Packs.applySettings(Store.load("sources"))
+        Packs.applySettings(Store.load("sources", Packs.acceptSetting))
     end
     local maps = {}
     for name in string.gmatch(tostring(getWorld():getMap()), "[^;]+") do maps[#maps + 1] = name end
@@ -467,12 +575,26 @@ function Game.packsJob(again)
             local ok, reader = pcall(getModFileReader, mod, Packs.FILE, false)
             return ok and reader or nil
         end,
+        -- The clock the ledger and the retention of kept copies go by, and the Workshop item a mod is.
+        now = getTimestamp(),
+        workshop = function(mod)
+            local info = getModInfoByID(mod)
+            return info and info:getWorkshopID() or nil
+        end,
         load = function(id) return Store.loadJob("pack-" .. id) end,
     })
     return function()
         if not inner() then return false end
         for _, id in ipairs(Packs.list) do
             local p = Packs.providers[id]
+            -- A kept copy the provider does not allow, or allows no longer: emptied. The source stays.
+            if p.purge and string.find(id, "^[%w_%-%.]+$") then
+                p.purge = nil
+                local step, out = Store.saveJob("pack-" .. id, {})
+                Work.add("packPurge", step, function()
+                    Log.info("packs", { what = "kept copy emptied", provider = id, why = p.why, ok = out.ok })
+                end)
+            end
             if p.save then
                 p.save = nil
                 local rows, encode = Packs.cacheRows(p)
@@ -493,24 +615,41 @@ end
 -- order. Compared with the last session's on load; what changed is logged and the player
 -- told once, since saved searches and remembered "could be here" may mean other things.
 function Game.manifest()
-    return { game = tostring(getCore():getVersion()), atlas = KnoxAtlas.version, mods = table.concat(KnoxAtlas.activeMods(), ";") }
+    -- `mods` is the active mods in load order (getActivatedMods: what the game loaded, not what is
+    -- subscribed); `layout` is each one's version folder and version as the game resolved them.
+    local layout = {}
+    for _, id in ipairs(KnoxAtlas.activeMods()) do
+        local info = getModInfoByID(id)
+        layout[#layout + 1] = id .. ":" .. tostring(info and info:getVersionDir() or "?") .. ":" .. tostring(info and info:getModVersion() or "?")
+    end
+    return { game = tostring(getCore():getVersion()), atlas = KnoxAtlas.version, mods = table.concat(KnoxAtlas.activeMods(), ";"), layout = table.concat(layout, ";") }
+end
+
+-- What differs between the manifest of the last session and this one, as the names of the parts. A
+-- part the last one did not record (the layout, in a manifest from before it was kept) is not a change.
+function Game.manifestChanges(before, now)
+    local changed = {}
+    if before then
+        for _, k in ipairs({ "game", "atlas", "mods", "layout" }) do
+            if before[k] ~= nil and before[k] ~= now[k] then changed[#changed + 1] = k end
+        end
+    end
+    return changed
 end
 
 function Game.checkManifest()
     local now = Game.manifest()
     local before = (Store.load("manifest", function(row)
-        return type(row.game) == "string" and type(row.atlas) == "string" and type(row.mods) == "string" and row or nil
+        return type(row.game) == "string" and type(row.atlas) == "string" and type(row.mods) == "string" and (row.layout == nil or type(row.layout) == "string") and row or nil
     end) or {})[1]
-    local changed = {}
-    if before then
-        for _, k in ipairs({ "game", "atlas", "mods" }) do if before[k] ~= now[k] then changed[#changed + 1] = k end end
-    end
+    local changed = Game.manifestChanges(before, now)
     if #changed > 0 then
         Log.info("manifest", { what = "changed since last session", changed = changed, before = before, now = now })
-        if before.game ~= now.game or before.mods ~= now.mods then Game.tell("indexChanged") end
+        if before.game ~= now.game or before.mods ~= now.mods or (before.layout ~= nil and before.layout ~= now.layout) then Game.tell("indexChanged") end
     end
     -- Written in the background: a first write creates files, which takes a while.
-    if not before or #changed > 0 then
+    -- (Also once for a manifest from before the layout of the mods was kept.)
+    if not before or #changed > 0 or before.layout == nil then
         local step, out = Store.saveJob("manifest", { now })
         Work.add("manifestSave", step, function() if not out.ok then Log.warn("manifest", { what = "not saved" }) end end)
     end
@@ -571,7 +710,16 @@ function Game.startOver()
     return true
 end
 
-Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, later = function(step, done, failed) Work.now("route", step, done, failed) end,
+-- The zombies the player saw, for the quiet objective when the setting is on and there are
+-- any: how dangerous each place is by them, and a mark of what that was made from (the
+-- evidence as it stands and the hour, since it ages).
+local function sightedNow()
+    if not Options.get("sightings") or Sightings.count == 0 then return nil end
+    local now, life = getGameTime():getWorldAgeHours(), Options.get("sightingLife")
+    return function(x, y) return Sightings.risk(x, y, now, life) end, "s" .. tostring(Sightings.version) .. ":" .. tostring(math.floor(now)) .. ":" .. tostring(life)
+end
+
+Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, priorOn = function() return Options.get("riskMap") end, sightings = sightedNow, later = function(step, done, failed) Work.now("route", step, done, failed) end,
     background = function(step, done, failed, key) Work.now(key or "routePreview", step, done, failed) end }
 Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end, offMs = function() return Options.get("reroute") * 1000 end }
 
@@ -590,6 +738,9 @@ local SETTLE_MS = 12000
 function Game.start()
     Game.loadAt = getTimestampMs() + (isClient() and SETTLE_MS or 0)
     Game.loaded, Game.loading = false, false
+    -- The restock rules in Restock.MECHANICS were read from one build; this is the one running.
+    local verdict = Restock.check()
+    Log.info("restock", { what = "rules checked against this build", state = verdict.state, why = verdict.why, build = verdict.build, table = Restock.MECHANICS.build })
     Game.buildIndex()
 end
 
@@ -603,12 +754,12 @@ local function budgets()
     return Util.clamp(math.floor(frame / 5), 3, 15), Util.clamp(math.floor(frame / SHARE[Options.get("budget")]), 1, 6)
 end
 
-local fast, slow, minute, autosave = 0, 0, 0, 0
+local fast, slow, minute, autosave, ruleCheck = 0, 0, 0, 0, 0
 function Game.tick()
     local now = getTimestampMs()
     if Game.loadAt and now >= Game.loadAt and Game.player() then
         Game.loadAt = nil
-        minute, autosave = now, now
+        minute, autosave, ruleCheck = now, now, now
         Game.load()
     end
     Work.tick(budgets())
@@ -619,6 +770,7 @@ function Game.tick()
         fast = now
         Log.guard("trip", Trip.update, player:getX(), player:getY(), player:getZ())
         Log.guard("speed", Game.sampleSpeed, player, now)
+        Log.guard("sightings", Game.sight, player)
         Log.guard("legs", Game.timeLegs, player, now)
         -- The minimap follows speed even with the world map closed.
         if Game.onFastTick then Log.guard("fast", Game.onFastTick) end
@@ -639,9 +791,14 @@ function Game.tick()
                 street = v.street, turn = v.turn and v.turn.kind, turnIn = v.turnIn and Util.round(v.turnIn), kmh = player:getVehicle() and Util.round(player:getVehicle():getCurrentSpeedKmHour()) or nil })
         end
     end
+    if now - ruleCheck >= 10000 then
+        ruleCheck = now
+        Log.guard("rules", Game.checkRules, "play")
+    end
     if now - minute >= 60000 then
         minute = now
         Log.guard("perf", Log.flushPerf)
+        Log.guard("sightings prune", function() Sightings.prune(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end)
         -- Reminders that have come due, told once each, above the player's head.
         Log.guard("reminders", function()
             for _, r in ipairs(require("KnoxAtlas/Journal").due(getGameTime():getWorldAgeHours())) do

@@ -4,7 +4,7 @@
 The game never touches the player's own Zomboid folder or desktop. Everything
 lives under --root, which can be deleted afterwards.
 
-  lab.py --root DIR start [--at X Y Z] [--size 1600x900] [--no-atlas] [--keep] [--server]
+  lab.py --root DIR start [--at X Y Z] [--zombies 1-6] [--size 1600x900] [--no-atlas] [--keep] [--server]
   lab.py --root DIR lua 'return getPlayer():getX()'     (or '-' for stdin)
   lab.py --root DIR shot out.png
   lab.py --root DIR x click 100 200 [button] | move X Y | key Escape | type text | wheel X Y up|down
@@ -78,7 +78,8 @@ class Lab:
         elif args.continue_save:
             (self.lua / "continue.txt").write_text("1\n")
         else:
-            (self.lua / "start.txt").write_text("\n".join(map(str, args.at)) + "\n")
+            # Position, then the zombie population (sandbox Zombies: 6 is none, the default).
+            (self.lua / "start.txt").write_text("\n".join(map(str, list(args.at) + [args.zombies])) + "\n")
         read, write = os.pipe()
         xlog = open(self.root / "xvfb.log", "wb")
         xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "-noreset"],
@@ -212,6 +213,7 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("start")
     p.add_argument("--at", nargs=3, type=int, default=[10835, 10144, 0])
+    p.add_argument("--zombies", type=int, default=6, choices=range(1, 7), help="sandbox Zombies (1 most, 6 none)")
     p.add_argument("--size", default="1600x900")
     p.add_argument("--font", type=int, default=2)
     p.add_argument("--no-atlas", action="store_true")

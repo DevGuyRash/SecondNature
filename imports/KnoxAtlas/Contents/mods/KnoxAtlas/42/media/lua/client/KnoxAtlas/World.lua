@@ -3,7 +3,7 @@
 -- disk: about 10,000 buildings and 86,000 rooms index in under half a second.
 local Names = require "KnoxAtlas/Names"
 local Util = require "KnoxAtlas/Util"
-local World = { ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {} }
+local World = { ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
 
 local function nameOf(b)
     local best, bestDf = nil, nil
@@ -21,8 +21,15 @@ local function nameOf(b)
     return best
 end
 
+local function boxOf(def) return tostring(def:getX()) .. "," .. tostring(def:getY()) .. "," .. tostring(def:getX2()) .. "," .. tostring(def:getY2()) end
+local function levelOf(def)
+    local rooms = def:getRooms()
+    local first = rooms and rooms:size() > 0 and rooms:get(0)
+    return first and first:getZ() or 0
+end
 function World.reset()
     World.ready, World.buildings, World.byRoom, World.rooms, World.frequency, World.count, World.byId = false, {}, {}, {}, {}, 0, {}
+    World.under, World.basements, World.shared, World.cells = {}, 0, {}, {}
 end
 
 -- `list` behaves like a Java ArrayList of BuildingDef.
@@ -48,10 +55,42 @@ function World.builder(list)
         end
         if n > 0 then
             local x, y, x2, y2 = def:getX(), def:getY(), def:getX2(), def:getY2()
-            local b = { index = #World.buildings + 1, id = tostring(x) .. "," .. tostring(y) .. "," .. tostring(x2) .. "," .. tostring(y2),
+            local b = { index = #World.buildings + 1, id = World.idOf(def),
                 x = x, y = y, x2 = x2, y2 = y2, cx = (x + x2) / 2, cy = (y + y2) / 2, rooms = rooms, roomCount = n, minZ = level }
+            -- BuildingDef.isBasement() in 42.22.2 is "the first room is below ground" (javap -c). A
+            -- basement is a building of its own (Basements.createBasementBuildingDefs), put
+            -- under another one; nothing in the def says which.
+            b.firstZ = defs:get(0):getZ()
+            if b.firstZ < 0 then
+                b.basement = true
+                World.basements = World.basements + 1
+            end
+            -- A box both a basement and a building above ground have: the one above keeps the
+            -- plain id, the basement takes its level as well (whichever was indexed first).
+            local other = World.byId[b.id]
+            if other and other.basement ~= b.basement then
+                local box = boxOf(def)
+                World.shared[box] = true
+                local base, above = b, other
+                if not b.basement then base, above = other, b end
+                -- The level of its first room, as World.idOf reads it, so a lookup finds it.
+                base.id = box .. ":b" .. tostring(base.firstZ or base.minZ)
+                World.byId[base.id] = base
+                World.byId[box] = above
+            else
+                World.byId[b.id] = b
+            end
             World.buildings[b.index] = b
-            World.byId[b.id] = b
+            -- A coarse grid of the buildings by the cells their box touches, for "which buildings
+            -- are near this point" without walking all of them.
+            for cx = math.floor(x / World.CELL), math.floor(x2 / World.CELL) do
+                for cy = math.floor(y / World.CELL), math.floor(y2 / World.CELL) do
+                    local k = cx .. "," .. cy
+                    local cell = World.cells[k]
+                    if not cell then cell = {} World.cells[k] = cell end
+                    cell[#cell + 1] = b.index
+                end
+            end
             for name in pairs(rooms) do
                 World.frequency[name] = (World.frequency[name] or 0) + 1
                 local list2 = World.byRoom[name]
@@ -67,6 +106,44 @@ function World.builder(list)
     end
 end
 
+-- Which building each basement lies under, as a job. `at(x, y)` gives the building def that has a
+-- room on the ground floor at a tile, or nil: IsoMetaGrid.getBuildingAt(x, y, 0), which asks the
+-- chunk's rooms at that level. (The two-argument getBuildingAt takes the first building whose
+-- bounding box holds the tile, a basement included, so it is not used.) A basement is probed at its
+-- middle and just inside its four corners and goes under the building most of those land in; one
+-- with nothing above any of them stays unlinked, and no building is qualified by it.
+-- World.under[id] lists the ids of the basements under the building `id`.
+function World.linker(at)
+    local i = 1
+    World.under = {}
+    return function()
+        for _ = 1, 20 do
+            local b = World.buildings[i]
+            if not b then return true end
+            i = i + 1
+            if b.basement then
+                local probes = { { b.cx, b.cy }, { b.x + 1, b.y + 1 }, { b.x2 - 1, b.y + 1 }, { b.x + 1, b.y2 - 1 }, { b.x2 - 1, b.y2 - 1 } }
+                local votes, best, bestVotes = {}, nil, 0
+                for _, p in ipairs(probes) do
+                    local above = World.fromDef(at(math.floor(p[1]), math.floor(p[2])))
+                    if above and not above.basement then
+                        votes[above.id] = (votes[above.id] or 0) + 1
+                        -- The first to reach the most votes keeps the lead: the middle's building on a tie.
+                        if votes[above.id] > bestVotes then best, bestVotes = above, votes[above.id] end
+                    end
+                end
+                if best then
+                    local list = World.under[best.id]
+                    if not list then list = {} World.under[best.id] = list end
+                    list[#list + 1] = b.id
+                    b.over = best.id
+                end
+            end
+        end
+        return false
+    end
+end
+
 -- The room that best says what this building is, resolved on first use because
 -- it depends on how common each room is across the finished index.
 function World.kind(b)
@@ -76,6 +153,11 @@ end
 
 function World.title(b)
     if b.title then return b.title end
+    -- A basement under no building it could be linked to says what it is.
+    if b.basement then
+        b.title = getText and getText("UI_KnoxAtlas_Basement") or "Basement"
+        return b.title
+    end
     local kind = World.kind(b)
     if kind then b.title = Names.room(kind)
     elseif b.rooms.bedroom or b.rooms.livingroom then b.title = getText and getText("UI_KnoxAtlas_House") or "House"
@@ -83,6 +165,43 @@ function World.title(b)
     elseif b.rooms.office then b.title = getText and getText("UI_KnoxAtlas_Offices") or "Offices"
     else b.title = getText and getText("UI_KnoxAtlas_Building") or "Building" end
     return b.title
+end
+
+-- The map's own region at a point: the game's metagrid zones of type "Region" (Muldraugh,
+-- West Point, ...), which the map files register. `World.zonesAt(x, y)` is set by Game
+-- (getWorld():getMetaGrid():getZonesAt) so this stays plain Lua. Returns the name the map
+-- itself shows (its MapLabel text) in lower case, or the zone's own name where it has no
+-- label; nil where the game gives none: no region is unknown, not "outside every region".
+function World.regionAt(x, y)
+    if not World.zonesAt or not x or not y then return nil end
+    local zones = World.zonesAt(x, y)
+    if not zones then return nil end
+    for i = 0, zones:size() - 1 do
+        local zone = zones:get(i)
+        if zone:getType() == "Region" then
+            local raw = zone:getName()
+            if raw and raw ~= "" then
+                local label = getTextOrNull and getTextOrNull("MapLabel_" .. raw)
+                return string.lower(label or raw)
+            end
+        end
+    end
+    return nil
+end
+
+-- The region of a building (its middle), worked out once.
+function World.regionOf(b)
+    if b.region == nil then b.region = World.regionAt(b.cx, b.cy) or false end
+    return b.region or nil
+end
+
+-- A building's id is its box, as it always was (memory and stops saved before keep finding
+-- their building). Only a basement whose box is the very box of a building above ground (4 on
+-- the 42.22.2 map) is told apart, by its level: the building above keeps the plain id.
+function World.idOf(def)
+    local box, z = boxOf(def), levelOf(def)
+    if z < 0 and World.shared[box] then return box .. ":b" .. tostring(z) end
+    return box
 end
 
 function World.icon(b)
@@ -94,7 +213,30 @@ end
 
 function World.fromDef(def)
     if not def then return nil end
-    return World.byId[tostring(def:getX()) .. "," .. tostring(def:getY()) .. "," .. tostring(def:getX2()) .. "," .. tostring(def:getY2())]
+    return World.byId[World.idOf(def)]
+end
+
+-- The buildings whose box lies within `reach` tiles of (x, y), nearest box first.
+World.CELL = 100
+function World.near(x, y, reach)
+    local out, seen = {}, {}
+    for cx = math.floor((x - reach) / World.CELL), math.floor((x + reach) / World.CELL) do
+        for cy = math.floor((y - reach) / World.CELL), math.floor((y + reach) / World.CELL) do
+            for _, index in ipairs(World.cells[cx .. "," .. cy] or {}) do
+                if not seen[index] then
+                    seen[index] = true
+                    local b = World.buildings[index]
+                    -- Distance from the point to the box (0 inside it).
+                    local dx = math.max(b.x - x, 0, x - b.x2)
+                    local dy = math.max(b.y - y, 0, y - b.y2)
+                    local d = math.sqrt(dx * dx + dy * dy)
+                    if d <= reach then out[#out + 1] = { b = b, d = d } end
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, c) return a.d < c.d end)
+    return out
 end
 
 function World.at(x, y)
@@ -122,7 +264,9 @@ end
 -- Buildings that contain any of the rooms, nearest first, as a job. Afterwards job.list
 -- holds the nearest `limit` that `accept` allows, job.total how many it allowed and
 -- job.hidden how many it did not.
-function World.withRoomsJob(rooms, x, y, limit, accept)
+-- `accept` is what the player may be shown (others are counted as hidden); `keep`, what was
+-- asked for (others are simply not part of the answer: a region, say).
+function World.withRoomsJob(rooms, x, y, limit, accept, keep)
     local job, seen = { list = {}, total = 0, hidden = 0 }, {}
     local r, i = 1, 1
     job.step = function()
@@ -142,7 +286,8 @@ function World.withRoomsJob(rooms, x, y, limit, accept)
             if not seen[index] then
                 seen[index] = true
                 local b = World.buildings[index]
-                if accept and not accept(b) then job.hidden = job.hidden + 1
+                if keep and not keep(b) then -- not asked for
+                elseif accept and not accept(b) then job.hidden = job.hidden + 1
                 else
                     job.total = job.total + 1
                     local d, found = Util.dist(x, y, b.cx, b.cy), job.list

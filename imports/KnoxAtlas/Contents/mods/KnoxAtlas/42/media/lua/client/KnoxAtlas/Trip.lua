@@ -108,8 +108,19 @@ end
 
 -- Ticks off the chosen roads of a leg the player has driven: on it for a while, then
 -- near its end. Arriving while on it counts too: the stop can be reached (inside the
--- arrival radius) before the road's end is.
-local function trackVias(leg, at, arriving, off)
+-- arrival radius) before the road's end is. A chosen part of a stretch counts when that
+-- part was driven (its span is the part, not the whole stretch), and a short one that lies
+-- between two samples counts when the player was on the route before it and is past it now
+-- by a step a vehicle could have made: proximity to it, or to its end, never does.
+local STEP = 60
+-- `toStop` (arriving only): how far the player still is from the stop. Arriving inside the
+-- arrival radius before a chosen road's end counts as driving it only when the rest of the
+-- road is no longer than what is left to the stop (the road ends short of the stop, and the
+-- player has turned off towards it); a stop on the road reached short of the road's end
+-- leaves the rest of it undriven.
+local function trackVias(leg, at, arriving, off, toStop)
+    local onRoute = (off or 0) <= OFF_DRIVE
+    local before = leg.prevOn and leg.prevAt or nil
     for i, v in ipairs(leg.vias or {}) do
         local span = leg.viaSpans and leg.viaSpans[i]
         if span then
@@ -117,14 +128,29 @@ local function trackVias(leg, at, arriving, off)
             -- it, off the road, is not being on it).
             -- At arrival only an earlier sample counts: where the player stands now may be
             -- beside the road, having come another way.
-            if not arriving and at > span[1] + 1 and at < span[2] and (off or 0) <= OFF_DRIVE then leg.onVia = i end
-            if not v.passed and leg.onVia == i and (at >= span[2] - 4 or arriving) then
+            if not arriving and at > span[1] + 1 and at < span[2] and onRoute then leg.onVia = i end
+            -- Its end, for counting it driven: four tiles short of it on a long one, but never
+            -- before its start on a short one (a part of a few tiles would count from its start).
+            local endAt = math.max(span[2] - 4, span[1] + 1 + math.min(3, span[2] - span[1]))
+            if not arriving and onRoute and before and before <= span[1] + 1 and at >= endAt and at - before <= STEP then leg.onVia = i end
+            -- The road's end has to lie clearly short of the stop (two tiles at least): a stop
+            -- at the road's end, reached before it, leaves the rest of the road undriven.
+            -- While driving, past its end or within four tiles of it (samples are a few tiles
+            -- apart). Arriving, only if the road ends clearly short of the stop (two tiles at
+            -- least): the four-tile allowance would let a stop at the road's end, reached short
+            -- of it, count the road (GPT's review).
+            local endAt = math.max(span[2] - 4, span[1] + 1 + math.min(3, span[2] - span[1]))
+            local throughEnd
+            if arriving then throughEnd = onRoute and (at >= span[2] or span[2] - at <= (toStop or 0) - 2)
+            else throughEnd = at >= endAt end
+            if not v.passed and leg.onVia == i and throughEnd then
                 v.passed = true
                 Route.dirty = true
-                Log.step("chosen road driven", { road = v.key, at = Util.round(at), arriving = arriving or nil })
+                Log.step("chosen road driven", { road = v.key, part = v.part, at = Util.round(at), arriving = arriving or nil })
             end
         end
     end
+    if not arriving then leg.prevAt, leg.prevOn = at, onRoute end
 end
 
 -- Called a few times a second. Returns the view the HUD draws, or nil.
@@ -140,7 +166,19 @@ function Trip.update(x, y, z)
         local current = Route.legs[1]
         if current and current.stop and current.stop.id == stop.id and not current.waiting and current.cum then
             local off, at = locate(current, x, y)
-            trackVias(current, at, true, off)
+            -- How far the player still is from where arrival is: the stop's building (0 inside it),
+            -- else where the vehicle is left for it, else the stop (Claude's review: the centre of a
+            -- big building would let a road count with much of it undriven).
+            local toStop
+            if stop.box then
+                local bx = math.max(stop.box[1] - x, 0, x - stop.box[3])
+                local by = math.max(stop.box[2] - y, 0, y - stop.box[4])
+                toStop = math.sqrt(bx * bx + by * by)
+            else
+                local tx, ty = Route.target(stop)
+                toStop = Util.dist(x, y, tx, ty)
+            end
+            trackVias(current, at, true, off, toStop)
         end
         -- Getting there is not driving the road chosen for it: said, not passed over.
         for _, v in ipairs(Route.plan.vias) do
@@ -186,6 +224,8 @@ function Trip.update(x, y, z)
     else
         Trip.offSince = nil
     end
+    -- Off the route, the last sample on it says nothing of what lies between.
+    if isOff or leg.waiting then leg.prevOn = false end
     if not isOff and not leg.waiting then trackVias(leg, at, false, off) end
     local turn = nil
     for _, t in ipairs(Trip.turns) do if t.at > at + 3 then turn = t break end end

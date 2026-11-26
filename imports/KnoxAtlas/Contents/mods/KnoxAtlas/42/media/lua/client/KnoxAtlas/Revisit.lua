@@ -14,7 +14,19 @@
 -- across enough buildings and windows, and the forecasts beat the baseline. Until then
 -- the answer is words, or no answer at all.
 local Hypotheses = require "KnoxAtlas/Hypotheses"
-local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 0, hypo = Hypotheses.new() }
+local Util = require "KnoxAtlas/Util"
+local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 0, hypo = Hypotheses.new(),
+    -- Which groups share a parent (rules generation, mode and time bucket, any kind of room).
+    members = {},
+    -- Counters that start new generations: one for the world being generated differently, one for
+    -- rules that are not in a group's key (what the construction and safehouse options say). With
+    -- the last profile and rules seen, so a change between sessions is noticed too.
+    worldEpoch = 0, rulesEpoch = 0, world = nil, rulesSeen = nil,
+    -- Goes up whenever any loot rule changed; a container seen under another serial is not a baseline
+    -- for revisit evidence (an interval A, then B, then A again still separates what was seen under each).
+    rulesSerial = 0,
+    -- How many groups each scope (generation and mode) has: a scope with none keeps no scores.
+    scopeGroups = {} }
 
 Revisit.BUCKETS = { 24, 72, 168, 720 } -- hours: under a day, three days, a week, a month, more
 Revisit.WINDOW = 24 -- hours: revisits in one building within one window are one outcome
@@ -28,14 +40,47 @@ function Revisit.bucket(hours)
     return #Revisit.BUCKETS + 1
 end
 
--- The rules generation: a change in any of them separates the evidence.
+-- The rules generation: a change in any of them separates the evidence. So does the world being
+-- generated differently (noteWorld) and a change of what the construction or safehouse rule says
+-- (noteRules): those add a counter, which stays out of the text while it is 0, so what was kept
+-- before them is still found.
 function Revisit.generation(rules)
     if not rules then return "?" end
-    return tostring(rules.interval) .. "/" .. tostring(rules.maxItems) .. "/" .. tostring(rules.seenHours)
+    local g = tostring(rules.interval) .. "/" .. tostring(rules.maxItems) .. "/" .. tostring(rules.seenHours)
+    if Revisit.rulesEpoch > 0 then g = g .. "/r" .. Revisit.rulesEpoch end
+    if Revisit.worldEpoch > 0 then g = g .. "/w" .. Revisit.worldEpoch end
+    return g
 end
 
 function Revisit.groupKey(gen, mp, roomClass, hours)
     return gen .. "|" .. (mp and "mp" or "sp") .. "|" .. (roomClass or "?") .. "|" .. Revisit.bucket(hours)
+end
+
+-- The parent a group borrows from: the same generation and mode and the same elapsed-time bucket,
+-- whatever the kind of room.
+local function parentOf(key)
+    local scope, bucket = string.match(key, "^([^|]*|[^|]*)|[^|]*|(%d+)$")
+    return scope and (scope .. "|*|" .. bucket) or nil
+end
+
+-- A group joins or leaves its parent and its scope. A scope left with no group keeps no scores
+-- (past the most groups a generation that is no longer used would otherwise leave its coverage for
+-- good), except the one `keep` names, which is being started.
+local function link(key, on, keep)
+    local scope = Revisit.scopeOf(key)
+    local n = (Revisit.scopeGroups[scope] or 0) + (on and 1 or -1)
+    Revisit.scopeGroups[scope] = n > 0 and n or nil
+    if n <= 0 and scope ~= keep then Revisit.scores[scope] = nil end
+    local parent = parentOf(key)
+    if not parent then return end
+    local set = Revisit.members[parent]
+    if on then
+        if not set then set = {} Revisit.members[parent] = set end
+        set[key] = true
+    elseif set then
+        set[key] = nil
+        if Util.isEmpty(set) then Revisit.members[parent] = nil end
+    end
 end
 
 local function group(key)
@@ -53,18 +98,105 @@ local function group(key)
                 least, leastKey, leastOther = size, k, isOther
             end
         end
-        if n >= Revisit.MOST_GROUPS and leastKey then Revisit.groups[leastKey] = nil end
+        if n >= Revisit.MOST_GROUPS and leastKey then
+            Revisit.groups[leastKey] = nil
+            link(leastKey, false, scope)
+        end
         g = { s = 0, f = 0 }
         Revisit.groups[key] = g
+        link(key, true)
     end
     return g
 end
 
--- The mean of a group's Beta(1 + s, 1 + f), and how many outcomes it rests on.
+-- Pooling (RSP-09). A group with little evidence of its own borrows a prior from the groups
+-- beside it: the same rules generation and mode and the same time bucket, other kinds of room.
+-- Only when there is enough across groups (at least POOL.groups groups and POOL.outcomes outcomes of
+-- the others, seen in POOL.buildings buildings and POOL.windows windows under these rules), and
+-- only while they agree: if the groups with at least POOL.least outcomes differ by more than chance
+-- (Cochran's Q against the 95th percentile of chi-square) they are not one model, the group is split
+-- off and stands on its own, and the answer is widened (no percentage). The borrowed prior is the
+-- others' mean worth at most POOL.kmax outcomes, so a few deposits in one kind of room cannot retune
+-- the others. A group's own outcomes are never also counted as the prior.
+Revisit.POOL = { groups = 2, outcomes = 10, buildings = 3, windows = 2, least = 5, per = 5, kmin = 2, kmax = 8, advice = 20 }
+local CHI = { 3.841, 5.991, 7.815, 9.488, 11.070, 12.592, 14.067, 15.507, 16.919, 18.307 }
+local function critical(df)
+    if df <= 10 then return CHI[df] end
+    local a = 2 / (9 * df)
+    return df * (1 - a + 1.645 * math.sqrt(a)) ^ 3
+end
+
+-- { state = "own" | "pooled" | "split", mean, strength, outcomes, groups, q } for a group.
+function Revisit.pool(key)
+    local out = { state = "own", mean = 0.5, strength = 2, outcomes = 0, groups = 0 }
+    local parent = parentOf(key)
+    local set = parent and Revisit.members[parent]
+    if not set then return out end
+    local S, N, others = 0, 0, {}
+    for other in pairs(set) do
+        local g = other ~= key and Revisit.groups[other]
+        if g and g.s + g.f > 0 then
+            S, N, others[#others + 1] = S + g.s, N + g.s + g.f, g
+        end
+    end
+    out.outcomes, out.groups = N, #others
+    local P, sc = Revisit.POOL, Revisit.scores[Revisit.scopeOf(key)]
+    if #others < P.groups or N < P.outcomes or not sc or sc.nb < P.buildings then return out end
+    -- The windows must be those of the outcomes borrowed, not of the scope at large: a bucket
+    -- whose donors were all seen in one window is one window's evidence. Only groups that lend
+    -- count (those large enough to test; GPT's review: a one-outcome group supplied a window).
+    local wins, nwin = {}, 0
+    for _, g in ipairs(others) do
+        if g.s + g.f >= P.least then
+            for w in pairs(g.w or {}) do if not wins[w] then wins[w] = true nwin = nwin + 1 end end
+        end
+    end
+    if nwin < P.windows then return out end
+    -- Do the groups agree? Those with enough outcomes of their own, this one among them.
+    local tested, ts, tn = {}, 0, 0
+    for _, g in ipairs(others) do
+        if g.s + g.f >= P.least then tested[#tested + 1] = g end
+    end
+    local own = Revisit.groups[key]
+    if own and own.s + own.f >= P.least then tested[#tested + 1] = own end
+    for _, g in ipairs(tested) do ts, tn = ts + g.s, tn + g.s + g.f end
+    -- "Only while they agree": agreement has to be shown, by at least two groups large enough
+    -- to test. Fewer, and nothing says they are one model: not pooled.
+    if #tested < 2 then return out end
+    local pbar = ts / tn
+    if pbar > 0 and pbar < 1 then
+        local q = 0
+        for _, g in ipairs(tested) do
+            local n = g.s + g.f
+            q = q + (g.s - n * pbar) ^ 2 / (n * pbar * (1 - pbar))
+        end
+        out.q = q
+        if q > critical(#tested - 1) then
+            out.state = "split"
+            return out
+        end
+    end
+    -- The prior is the donors that were tested and agree; groups too small to test do not
+    -- lend (Claude's review: four outcomes from a kind that plainly disagreed pulled the prior).
+    local TS, TN = 0, 0
+    for _, g in ipairs(others) do if g.s + g.f >= P.least then TS, TN = TS + g.s, TN + g.s + g.f end end
+    if TN < P.outcomes then return out end
+    out.state = "pooled"
+    out.outcomes = TN
+    out.mean = (1 + TS) / (2 + TN)
+    out.strength = Util.clamp(TN / P.per, P.kmin, P.kmax)
+    return out
+end
+
+-- The mean of a group's Beta(k * m + s, k * (1 - m) + f), and how many outcomes of its own it rests
+-- on. The prior is Beta(1, 1) (k = 2, m = a half) unless the group borrows (see Revisit.pool).
 function Revisit.estimate(key)
     local g = Revisit.groups[key]
     local s, f = g and g.s or 0, g and g.f or 0
-    return (1 + s) / (2 + s + f), s + f
+    local pool = Revisit.pool(key)
+    local k, m = 2, 0.5
+    if pool.state == "pooled" then k, m = pool.strength, pool.mean end
+    return (k * m + s) / (k + s + f), s + f
 end
 
 -- Building and window pairs already counted, in the order counted: past the most kept the
@@ -102,9 +234,11 @@ end
 function Revisit.observe(key, building, at, found)
     local window = math.floor(at / Revisit.WINDOW)
     -- One refill event is one piece of evidence: per building and window, whatever room
-    -- or time bucket the containers fall in.
-    local pair = tostring(building or "?") .. "@" .. window
-    if Revisit.seen[pair] then return "correlated" end
+    -- or time bucket the containers fall in; and per rules generation and mode, since a
+    -- revisit under new rules is not the same evidence as one under the old.
+    local pair = Revisit.scopeOf(key) .. "/" .. tostring(building or "?") .. "@" .. window
+    -- A pair saved before pairs carried their rules (building@window) still counts once.
+    if Revisit.seen[pair] or Revisit.seen[tostring(building or "?") .. "@" .. window] then return "correlated" end
     Revisit.remember(pair, window)
     -- Scored before it is learned from: the forecast came from earlier outcomes only.
     local p = Revisit.estimate(key)
@@ -121,6 +255,10 @@ function Revisit.observe(key, building, at, found)
     sc.bins[bin] = b
     local g = group(key)
     if found then g.s = g.s + 1 else g.f = g.f + 1 end
+    -- Which windows its outcomes came from, as far as pooling asks (a few are enough to know
+    -- the evidence is not one window's): bounded.
+    g.w = g.w or {}
+    if not g.w[window] and Util.count(g.w) < Revisit.POOL.windows then g.w[window] = true end
     local b = tostring(building or "?")
     -- Counted up to a few hundred each: the gate needs far fewer, and memory is a budget.
     if not sc.buildings[b] and sc.nb < Revisit.MOST_COVER then sc.buildings[b] = true sc.nb = sc.nb + 1 end
@@ -165,16 +303,93 @@ function Revisit.reliability(key)
 end
 
 -- What to tell the player about revisiting after `hours`, as { text = key, p = percent or
--- nil, n = outcomes }. Sparse groups say there is not enough evidence.
+-- nil, n = outcomes }. Sparse groups say there is not enough evidence, or say what the groups
+-- beside them found when they agree (never a percentage: it would be theirs), and when the
+-- groups beside them disagree there is no percentage and it is said so.
 function Revisit.advice(key)
     local p, n = Revisit.estimate(key)
-    if n < 10 then return { text = "revisit_sparse", n = n } end
-    local out = { n = n }
-    if p >= 0.6 then out.text = "revisit_likely"
-    elseif p <= 0.2 then out.text = "revisit_unlikely"
-    else out.text = "revisit_mixed" end
+    local pool = Revisit.pool(key)
+    local function word(v)
+        if v >= 0.6 then return "likely" end
+        if v <= 0.2 then return "unlikely" end
+        return "mixed"
+    end
+    if n < 10 then
+        if pool.state == "split" then return { text = "revisit_conflict", n = n, conflict = true } end
+        if pool.state == "pooled" and pool.outcomes + n >= Revisit.POOL.advice then
+            return { text = "revisit_pooled_" .. word(p), n = pool.outcomes + n, pooled = true }
+        end
+        return { text = "revisit_sparse", n = n }
+    end
+    local out = { n = n, text = "revisit_" .. word(p) }
+    if pool.state == "split" then
+        out.conflict = true
+        return out
+    end
     if Revisit.calibrated(key) then out.p, out.raw = math.floor(p * 100 + 0.5), p end
     return out
+end
+
+-- The world as generated, and what a new profile says about it (RSP-12). `profile` is { maps, seed,
+-- cells } (strings), each only where this client can read it: the seed and the bounds of the
+-- generated area are only there in single player (WorldGenParams is not loaded on a client).
+-- Counts of buildings or rooms are not part of it: players can add buildings to a world. A field the
+-- profile does not give is not known, which is not a change. A field that differs starts a new
+-- world generation: evidence kept so far is kept, apart, and nothing the player made is touched.
+-- Returns "first", "same" or "changed" and the names of what changed.
+Revisit.WORLD = { "maps", "seed", "cells" }
+function Revisit.noteWorld(profile)
+    local old, merged, changed = Revisit.world, {}, {}
+    for _, name in ipairs(Revisit.WORLD) do
+        local v = profile[name]
+        if type(v) ~= "string" then v = nil end
+        if v ~= nil and old and old[name] ~= nil and old[name] ~= v then changed[#changed + 1] = name end
+        merged[name] = v ~= nil and v or (old and old[name]) or nil
+    end
+    local same = old ~= nil
+    for _, name in ipairs(Revisit.WORLD) do if (old and old[name]) ~= merged[name] then same = false end end
+    Revisit.world = merged
+    if #changed > 0 then Revisit.worldEpoch = Revisit.worldEpoch + 1 end
+    if #changed > 0 or not same then
+        Revisit.dirty = true
+        Revisit.version = Revisit.version + 1
+    end
+    if not old then return "first", changed end
+    return #changed > 0 and "changed" or "same", changed
+end
+
+-- The loot rules as read now (Restock.rules()) against those last seen, for noticing a change
+-- made during play or between sessions (DAT-02). The numbers are in a group's key, so a change of
+-- those is already a new generation; what the construction and safehouse options say is not, so a
+-- change of either starts one. An option that cannot be read now is not a change.
+-- Returns "first", "same" or "changed" and the names of what changed.
+Revisit.RULES = { "interval", "maxItems", "seenHours", "construction", "safehouse" }
+function Revisit.noteRules(rules)
+    local old, merged, changed = Revisit.rulesSeen, {}, {}
+    local keyed = true
+    for _, name in ipairs(Revisit.RULES) do
+        local v = rules[name]
+        if v ~= nil and old and old[name] ~= nil and old[name] ~= v then
+            changed[#changed + 1] = name
+            if name == "construction" or name == "safehouse" then keyed = false end
+        end
+        if v == nil and old then v = old[name] end
+        merged[name] = v
+    end
+    local fresh = old == nil
+    for _, name in ipairs(Revisit.RULES) do if old and old[name] ~= merged[name] then fresh = true end end
+    Revisit.rulesSeen = merged
+    if #changed > 0 then Revisit.rulesSerial = Revisit.rulesSerial + 1 end
+    -- Only a change the key does not carry needs a generation of its own.
+    local others = false
+    for _, name in ipairs(changed) do if name == "construction" or name == "safehouse" then others = true end end
+    if others then Revisit.rulesEpoch = Revisit.rulesEpoch + 1 end
+    if fresh then
+        Revisit.dirty = true
+        Revisit.version = Revisit.version + 1
+    end
+    if not old then return "first", changed end
+    return #changed > 0 and "changed" or "same", changed
 end
 
 function Revisit.rows()
@@ -187,13 +402,25 @@ function Revisit.rows()
         for i = 1, 5 do local b = sc.bins and sc.bins[i] bins[i] = b and { b.n, b.y, b.p } or false end
         rows[#rows + 1] = { t = "scope", id = id, n = sc.n, brier = sc.brier, base = sc.base, buildings = bs, windows = ws, bins = bins }
     end
-    for key, g in pairs(Revisit.groups) do rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f } end
+    for key, g in pairs(Revisit.groups) do
+        local w = {}
+        for k in pairs(g.w or {}) do w[#w + 1] = k end
+        rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f, w = #w > 0 and w or nil }
+    end
     -- Building and window pairs already counted, so a reload does not count them again.
     for i = Revisit.head or 1, Revisit.tail or 0 do
         local pair = Revisit.order[i]
         if pair and Revisit.seen[pair] then rows[#rows + 1] = { t = "seen", id = pair } end
     end
     rows[#rows + 1] = { t = "hypo", w = Revisit.hypo.w, n = Revisit.hypo.n }
+    if Revisit.world or Revisit.worldEpoch > 0 then
+        local w = Revisit.world or {}
+        rows[#rows + 1] = { t = "world", epoch = Revisit.worldEpoch, maps = w.maps, seed = w.seed, cells = w.cells }
+    end
+    if Revisit.rulesSeen or Revisit.rulesEpoch > 0 then
+        local r = Revisit.rulesSeen or {}
+        rows[#rows + 1] = { t = "rules", epoch = Revisit.rulesEpoch, serial = Revisit.rulesSerial > 0 and Revisit.rulesSerial or nil, interval = r.interval, maxItems = r.maxItems, seenHours = r.seenHours, construction = r.construction, safehouse = r.safehouse }
+    end
     return rows
 end
 
@@ -203,6 +430,10 @@ function Revisit.accept(row)
     if row.t == "scope" and type(row.id) == "string" and num(row.n) and num(row.brier) and num(row.base) and type(row.buildings) == "table" and type(row.windows) == "table" then return row end
     if row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) then return row end
     if row.t == "seen" and type(row.id) == "string" then return row end
+    if row.t == "world" and require("KnoxAtlas/Util").whole(row.epoch, 0, 1e6) and (row.maps == nil or type(row.maps) == "string") and (row.seed == nil or type(row.seed) == "string")
+        and (row.cells == nil or type(row.cells) == "string") then return row end
+    if row.t == "rules" and require("KnoxAtlas/Util").whole(row.epoch, 0, 1e6) and (row.serial == nil or require("KnoxAtlas/Util").whole(row.serial, 0, 1e6)) and (row.interval == nil or num(row.interval)) and (row.maxItems == nil or num(row.maxItems))
+        and (row.seenHours == nil or num(row.seenHours)) and (row.construction == nil or type(row.construction) == "boolean") and (row.safehouse == nil or type(row.safehouse) == "boolean") then return row end
     if row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
         local sum = 0
         for _, w in ipairs(row.w) do
@@ -231,10 +462,22 @@ function Revisit.load(rows)
             end
             Revisit.scores[row.id] = sc
         elseif row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) and groups < Revisit.MOST_GROUPS then
-            Revisit.groups[row.key] = { s = row.s, f = row.f }
+            local w = nil
+            if type(row.w) == "table" then
+                for _, k in ipairs(row.w) do
+                    if num(k) and (not w or Util.count(w) < Revisit.POOL.windows) then w = w or {} w[k] = true end
+                end
+            end
+            Revisit.groups[row.key] = { s = row.s, f = row.f, w = w }
+            link(row.key, true)
             groups = groups + 1
         elseif row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
             Revisit.hypo = { w = row.w, n = row.n }
+        elseif row.t == "world" and Revisit.accept(row) then
+            Revisit.worldEpoch, Revisit.world = row.epoch, { maps = row.maps, seed = row.seed, cells = row.cells }
+        elseif row.t == "rules" and Revisit.accept(row) then
+            Revisit.rulesEpoch, Revisit.rulesSerial = row.epoch, row.serial or 0
+            Revisit.rulesSeen = { interval = row.interval, maxItems = row.maxItems, seenHours = row.seenHours, construction = row.construction, safehouse = row.safehouse }
         elseif row.t == "seen" and type(row.id) == "string" and not Revisit.seen[row.id] and (Revisit.seenCount or 0) < Revisit.MOST_SEEN then
             Revisit.seen[row.id] = true
             Revisit.tail = (Revisit.tail or 0) + 1
@@ -242,11 +485,16 @@ function Revisit.load(rows)
             Revisit.seenCount = (Revisit.seenCount or 0) + 1
         end
     end
+    -- Scores of a scope none of whose groups is kept are not kept.
+    for id in pairs(Revisit.scores) do
+        if not Revisit.scopeGroups[id] then Revisit.scores[id] = nil end
+    end
     Revisit.dirty = false
 end
 
 function Revisit.reset()
-    Revisit.groups, Revisit.scores, Revisit.hypo = {}, {}, Hypotheses.new()
+    Revisit.groups, Revisit.scores, Revisit.hypo, Revisit.members = {}, {}, Hypotheses.new(), {}
+    Revisit.worldEpoch, Revisit.rulesEpoch, Revisit.world, Revisit.rulesSeen, Revisit.rulesSerial, Revisit.scopeGroups = 0, 0, nil, nil, 0, {}
     Revisit.seen, Revisit.seenCount, Revisit.dirty, Revisit.order, Revisit.head, Revisit.tail = {}, 0, false, {}, 1, 0
     Revisit.version = Revisit.version + 1
 end

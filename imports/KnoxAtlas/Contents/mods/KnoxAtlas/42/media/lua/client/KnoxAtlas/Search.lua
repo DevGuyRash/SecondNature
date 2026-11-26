@@ -10,6 +10,7 @@ local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
 local Loot = require "KnoxAtlas/Loot"
 local Query = require "KnoxAtlas/Query"
+local Recipes = require "KnoxAtlas/Recipes"
 local Search = {}
 
 -- How many of a group have been seen, and how long ago the latest look was (nil if never).
@@ -63,13 +64,41 @@ end
 
 -- An item group as the query model sees it. `ctx` holds what the search worked out
 -- beforehand (`now`, and `rooms[value]` = item types that spawn in such rooms).
+-- How long ago, as the bucket the fresh: field names (age is hours).
+local function freshness(hours)
+    if hours < 24 then return "day" end
+    if hours < 168 then return "week" end
+    return "older"
+end
+Search.freshness = freshness
+
 local function itemRecord(group, ctx)
     if not group.ids then group.ids = lowerAll(group.types) end
     local seen, newest = seenInfo(group)
-    local record = { text = group.lower, ids = group.ids, seen = seen }
+    local record = { text = group.lower, ids = group.ids, seen = seen, alias = group.tags }
     record.field = function(name)
         if name == "kind" then return "item" end
         if name == "name" then return group.lower end
+        if name == "evidence" then
+            -- Seen by the player, in a loot table the game is running, or only defined. Not
+            -- known while the loot index is being built.
+            if not Loot.ready then return nil end
+            local list = {}
+            if seen > 0 then list[1] = "seen" end
+            for _, t in ipairs(group.types) do
+                if Loot.byItem[t] then list[#list + 1] = "likely" break end
+            end
+            if #list == 0 then list[1] = "definition" end
+            return list
+        end
+        if name == "fresh" then return newest and freshness(math.max(ctx.now - newest, 0)) or nil end
+        if name == "tag" then
+            -- The game's item tags; none readable is not none.
+            if not group.tags then return not Items.tagError and {} or nil end
+            local out = {}
+            for w in string.gmatch(group.tags, "[^|]+") do out[#out + 1] = w end
+            return out
+        end
         if name == "cat" then
             if not group.category then return nil end
             return { string.lower(group.category), string.lower(Items.categoryName(group) or group.category) }
@@ -105,6 +134,12 @@ end
 -- What the player saved themselves.
 local SAVED = { saved = true, route = true, search = true, collection = true }
 
+-- A field with no value to give: not known, which is not "does not apply" (see otherRecord).
+local function unknownValue() return nil end
+
+-- The evidence class of what a record stands for, shared (never changed).
+local EVIDENCE = { map = { "map" }, saved = { "saved" }, seen = { "seen" }, listed = { "listed" }, definition = { "definition" } }
+
 -- Anything else: a few fields; the rest do not apply. Fields in `pending` are not known
 -- yet (worked out only if the rest could match).
 -- Values are compared in lower case: a provider id may have capitals.
@@ -123,11 +158,36 @@ local function otherRecord(kind, text, extra, ids, pending, more)
         if name == "name" then return text end
         if name == "is" then return SAVED[kind] and { "saved" } or {} end
         if pending and pending[name] then return nil end
+        -- A record with a point (record.px, record.py) has the region of that point.
+        if name == "region" and record.px and not (extra and extra.region ~= nil) then return World.regionAt(record.px, record.py) end
         local value = extra and extra[name]
+        -- A field worked out only when a condition or a facet asks for it (a region): nil
+        -- from it is not known, where a field the record does not have does not apply.
+        if type(value) == "function" then return value() end
         if value == nil then return false end
         return value
     end
     return record
+end
+
+-- What a recipe offers the query model: its name and ID, category, mod, and what it makes
+-- and needs (item names and IDs). The words of both lists are also searchable text, as
+-- "makes" and "needs". The lists are made once per recipe and kept on it.
+local function recipeRecord(entry, env)
+    if not entry.more then
+        local cat = string.lower(entry.cat or "")
+        local label = getTextOrNull and getTextOrNull("IGUI_CraftCategory_" .. (entry.cat or ""))
+        entry.catList = { cat, label and string.lower(label) or cat }
+        entry.idList = { string.lower(entry.key) }
+        entry.modList = { string.lower(entry.mod or "") }
+        entry.makesList = { entry.outNames, string.lower(entry.outs) }
+        entry.needsList = { entry.insNames, string.lower(entry.ins) }
+        entry.more = { { entry.outNames, "makes" }, { entry.insNames, "needs" } }
+    end
+    local extra = { id = entry.idList, cat = entry.catList, mod = entry.modList, makes = entry.makesList, needs = entry.needsList, evidence = EVIDENCE.definition,
+        -- Free to anyone, learned from a book or magazine, or not yet: the player's own state.
+        state = function() return env.recipeState and env.recipeState(entry.script) or nil end }
+    return otherRecord("recipe", entry.lower, extra, entry.idList, nil, entry.more)
 end
 
 -- Item types that can spawn in rooms like each in: value, as a step function that fills
@@ -163,8 +223,9 @@ local function itemScan(tree, ctx, memo, batch, fn)
     local anchors = not memo and Query.anchors(tree) or nil
     local b, i, names = 1, 1, nil
     local function try(group)
-        local ok, score, why = Query.eval(tree, itemRecord(group, ctx), memo)
-        fn(group, ok, score, why)
+        local record = itemRecord(group, ctx)
+        local ok, score, why = Query.eval(tree, record, memo)
+        fn(group, ok, score, why, record)
     end
     return function()
         if not anchors then
@@ -202,6 +263,28 @@ end
 
 local function count(t, key) t[key] = (t[key] or 0) + 1 end
 
+-- The facets besides kind, category and module: each counted over the matches. A match
+-- can have several values of one (an item both seen and in a loot table) and is counted
+-- under each. A match with no value for a facet (a place never seen has no freshness) is
+-- counted apart in job.none[facet]; one the facet does not apply to is in neither.
+Search.FACETS = { "evidence", "fresh", "state", "floor", "region", "source" }
+local function newFacets()
+    local f = { kind = {}, cat = {}, mod = {} }
+    for _, name in ipairs(Search.FACETS) do f[name] = {} end
+    return f
+end
+
+-- Counts a match under each facet value it has (see Search.FACETS).
+function Search.countFacets(job, record)
+    for _, name in ipairs(Search.FACETS) do
+        local value = record.field(name)
+        if value == nil then count(job.none, name)
+        elseif type(value) == "table" then
+            for _, v in ipairs(value) do count(job.facets[name], v) end
+        elseif value ~= false then count(job.facets[name], value) end
+    end
+end
+
 -- A search as a job. env.known(x, y) and env.knownBuilding(b) say what the player may be
 -- shown; env.now is the world's age in hours. step() returns true when these are ready:
 --   results  rows { kind, title, score, why, ... }, best first
@@ -211,7 +294,7 @@ local function count(t, key) t[key] = (t[key] or 0) + 1 end
 --   problem, detail  when the query is wrong and was not run
 function Search.job(text, x, y, limit, env)
     env = env or {}
-    local job = { results = {}, total = 0, unknown = 0, facets = { kind = {}, cat = {}, mod = {} }, labels = {} }
+    local job = { results = {}, total = 0, unknown = 0, facets = newFacets(), none = {}, labels = {} }
     local tree, problem, detail = Query.parse(text)
     job.tree = tree
     local function finished() return true end
@@ -247,20 +330,26 @@ function Search.job(text, x, y, limit, env)
     end
     local batch = string.find(Query.print(tree), "/", 1, true) and 2 or 20
 
-    local function take(kind, ok, score, why, make, facet)
+    local function take(kind, ok, score, why, make, facet, record)
         if ok == nil then job.unknown = job.unknown + 1 return end
         if ok ~= true then return end
         count(job.facets.kind, kind)
         if facet then facet() end
+        if record then Search.countFacets(job, record) end
         local rank = score or 0
         offer(rank, function()
             local row = make()
             row.kind, row.score, row.why = kind, score, type(why) == "string" and { why } or why
+            -- Its evidence class (QRY-08), where it has one.
+            if record then
+                local evidence = record.field("evidence")
+                if type(evidence) == "table" then row.evidence = evidence end
+            end
             return row
         end)
     end
 
-    local function addItem(group, ok, score, why)
+    local function addItem(group, ok, score, why, record)
         -- Nothing but filters: everything that passes them, in name order.
         if ok == true and not score then score = 5 + #group.lower / 100 end
         take("item", ok, score and score - (seenInfo(group) > 0 and 0.6 or 0), why, function()
@@ -277,7 +366,7 @@ function Search.job(text, x, y, limit, env)
                 local m = string.match(t, "^[^.]+")
                 if not mods[m] then mods[m] = true count(job.facets.mod, m) end
             end
-        end)
+        end, record)
     end
 
     local phases = {}
@@ -285,26 +374,66 @@ function Search.job(text, x, y, limit, env)
     if looks("item") then phases[#phases + 1] = itemScan(tree, ctx, nil, batch, addItem) end
     if looks("place") then
         local r, room, list, i, known = 1, nil, nil, 1, 0
+        -- The regions of the discovered buildings of a kind, worked out only when a region
+        -- condition asks (a facet counts a kind with none found as not known).
+        local wantRegion, regions, inRegion, noRegion, maybeRegion = fields.region ~= nil, {}, {}, false, false
+        -- What a building of the kind is judged on: the region conditions alone (the rest, such as
+        -- count>1, is about the kind as a whole).
+        local regionTree = wantRegion and Query.onlyField(tree, "region") or nil
         phases[#phases + 1] = function()
             if not room then
                 room = World.rooms[r]
                 if not room then return true end
                 r = r + 1
-                local ok = Query.eval(tree, otherRecord("place", string.lower(Names.room(room)), { id = room }, { room }, { count = true }, nil))
+                local first = otherRecord("place", string.lower(Names.room(room)), { id = room, evidence = EVIDENCE.map }, { room }, { count = true, region = wantRegion or nil }, nil)
+                -- Its region is worked out below, building by building: "maybe" until then.
+                first.deferred = wantRegion and { region = true } or nil
+                local ok = Query.eval(tree, first)
                 -- Only worth counting where the answer could still be yes.
                 if ok == false then room = nil return false end
-                list, i, known = World.byRoom[room], 1, 0
+                list, i, known, regions, inRegion, noRegion, maybeRegion = World.byRoom[room], 1, 0, {}, {}, false, false
             end
             for _ = 1, 40 do
                 local index = list[i]
                 if not index then
                     local id, n = room, known
-                    local ok, score, why = Query.eval(tree, otherRecord("place", string.lower(Names.room(id)), { id = id, count = n }, { id }, nil, nil))
-                    take("place", ok, (score or 5 + #id / 100) + 0.3, why, function() return { title = Names.room(id), room = id, count = n } end)
+                    local record = otherRecord("place", string.lower(Names.room(id)), { id = id, count = n, evidence = EVIDENCE.map, region = #regions > 0 and regions or nil }, { id }, #regions == 0 and { region = true } or nil, nil)
+                    local ok, score, why = Query.eval(tree, record)
+                    -- A region asked for and none of this kind in it: not a result, not "unknown".
+                    -- Unless some were in no region known: then it may be, not "no" (unknown is a state).
+                    if wantRegion and n == 0 then if maybeRegion then ok = nil else ok = false end end
+                    -- What picking it shows: the regions taken, and "" for those with none known.
+                    local inRegions = nil
+                    if wantRegion then
+                        inRegions = {}
+                        for k, r2 in ipairs(regions) do inRegions[k] = r2 end
+                        if noRegion then inRegions[#inRegions + 1] = "" end
+                    end
+                    take("place", ok, (score or 5 + #id / 100) + 0.3, why, function() return { title = Names.room(id), room = id, count = n, regions = inRegions } end, nil, record)
                     room = nil
                     return false
                 end
-                if not env.knownBuilding or env.knownBuilding(World.buildings[index]) then known = known + 1 end
+                local b = World.buildings[index]
+                if not env.knownBuilding or env.knownBuilding(b) then
+                    if wantRegion then
+                        -- With a region asked for, only the buildings the query takes in their
+                        -- own region are counted (and shown when picked): each is judged on its
+                        -- region by the query itself, so either/not still mean what they say.
+                        local region = World.regionOf(b)
+                        local one = otherRecord("place", string.lower(Names.room(room)), { id = room, evidence = EVIDENCE.map, region = region and { region } or nil },
+                            { room }, region == nil and { region = true } or nil, nil)
+                        local take1 = Query.empty(regionTree) or Query.eval(regionTree, one)
+                        if take1 == nil then maybeRegion = true end
+                        if take1 == true then
+                            known = known + 1
+                            if region and not inRegion[region] then inRegion[region] = true regions[#regions + 1] = region end
+                            -- One with no region known, taken (region:?): its building is shown too.
+                            if not region then noRegion = true end
+                        end
+                    else
+                        known = known + 1
+                    end
+                end
                 i = i + 1
             end
             return false
@@ -318,7 +447,11 @@ function Search.job(text, x, y, limit, env)
                 if not street then return true end
                 s = s + 1
                 if not named[street.name] then
-                    local ok, score, why = Query.eval(tree, otherRecord("street", street.lower, nil, nil, nil, nil))
+                    local record = otherRecord("street", street.lower, { evidence = EVIDENCE.map, region = function()
+                        local rx, ry = Roads.pointAlong(street.pts, street.cum, street.length / 2)
+                        return World.regionAt(rx, ry)
+                    end }, nil, nil, nil)
+                    local ok, score, why = Query.eval(tree, record)
                     if ok == true or ok == nil then
                         -- Any stretch of a street the player has seen will do: the middle,
                         -- or else the first there is.
@@ -333,7 +466,7 @@ function Search.job(text, x, y, limit, env)
                         if shown then
                             named[street.name] = true
                             local d = Util.dist(x, y, mx, my)
-                            take("street", ok, (score or 5) + 2.5 + d / 100000, why, function() return { title = street.name, street = street, x = mx, y = my, d = d } end)
+                            take("street", ok, (score or 5) + 2.5 + d / 100000, why, function() return { title = street.name, street = street, x = mx, y = my, d = d } end, nil, record)
                         end
                     end
                 end
@@ -368,13 +501,14 @@ function Search.job(text, x, y, limit, env)
                             local more = {}
                             for _, name in ipairs(v.names) do if name ~= string.lower(v.name) then more[#more + 1] = { name, "explanation" } end end
                             -- No category or floor given is not known, not "none".
-                            record = otherRecord("listed", string.lower(v.name), { cat = v.cat, source = Search.lowerAll(v.sources), floor = v.z }, nil, { cat = not v.cat or nil, floor = v.z == nil or nil }, more)
+                            record = otherRecord("listed", string.lower(v.name), { cat = v.cat, source = Search.lowerAll(v.sources), floor = v.z, evidence = EVIDENCE.listed }, nil, { cat = not v.cat or nil, floor = v.z == nil or nil }, more)
                         else
                             -- No category given is not known, not "none".
                             local z = c.z[at] ~= false and c.z[at] or nil
-                            record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { string.lower(id) }, floor = z }, nil, { cat = not c.cat[at] or nil, floor = z == nil or nil }, nil)
+                            record = otherRecord("listed", c.lower[at], { cat = c.cat[at] or nil, source = { string.lower(id) }, floor = z, evidence = EVIDENCE.listed }, nil, { cat = not c.cat[at] or nil, floor = z == nil or nil }, nil)
                         end
                         local px, py = v and v.x or c.x[at], v and v.y or c.y[at]
+                        record.px, record.py = px, py
                         if env.along and fields.along then
                             local inner = record.field
                             record.field = function(name) if name == "along" then return env.along(px, py) or false end return inner(name) end
@@ -388,10 +522,33 @@ function Search.job(text, x, y, limit, env)
                             take("listed", ok, (score or 5) + 0.3 + d / 100000, why, function()
                                 v = v or Packs.view(id, at)
                                 return { title = v.name, listed = v, x = v.x, y = v.y, z = v.z, d = Util.dist(x, y, v.x, v.y), packs = Packs.version }
-                            end)
+                            end, nil, record)
                         end
                     end
                 end
+            end
+            return false
+        end
+    end
+    if looks("recipe") then
+        -- Recipes that could not all be read (the log says why) are not "no recipes".
+        if not Recipes.ready then job.recipesMissing = true end
+        -- Crafting and building recipes, a few at a time. A recipe is a definition: it is
+        -- found whether or not anything is known of where its items are.
+        local r = 1
+        phases[#phases + 1] = function()
+            for _ = 1, batch do
+                local entry = Recipes.list[r]
+                if not entry then return true end
+                r = r + 1
+                local record = recipeRecord(entry, env)
+                local ok, score, why = Query.eval(tree, record)
+                take("recipe", ok, (score or 5 + #entry.lower / 100) + 0.6, why, function() return { title = entry.name, recipe = entry } end, function()
+                    if entry.cat and entry.cat ~= "" then
+                        count(job.facets.cat, entry.cat)
+                        job.labels[entry.cat] = entry.catList[2]
+                    end
+                end, record)
             end
             return false
         end
@@ -400,13 +557,15 @@ function Search.job(text, x, y, limit, env)
     phases[#phases + 1] = function()
         -- Called with all six arguments (the Kahlua trap in docs/developing.md).
         local function near(kind, bonus, text, row, extra, more)
+            extra = extra or {}
             if row.x and env.along and fields.along then
-                extra = extra or {}
                 extra.along = env.along(row.x, row.y) or false -- no route: does not apply
             end
-            local ok, score, why = Query.eval(tree, otherRecord(kind, string.lower(text), extra, nil, nil, more))
+            local record = otherRecord(kind, string.lower(text), extra, nil, nil, more)
+            if row.x then record.px, record.py = row.x, row.y end
+            local ok, score, why = Query.eval(tree, record)
             if row.x then row.d = Util.dist(x, y, row.x, row.y) end
-            take(kind, ok, (score or 5) + bonus + (row.d or 0) / 100000, why, function() return row end)
+            take(kind, ok, (score or 5) + bonus + (row.d or 0) / 100000, why, function() return row end, nil, record)
         end
         -- The rest, a few at a time: each source is a list and what to do with one of it.
         if not sources then
@@ -420,24 +579,25 @@ function Search.job(text, x, y, limit, env)
             end
             local vehicles = {}
             if looks("vehicle") then for _, v in pairs(Memory.vehicles) do if v.own then vehicles[#vehicles + 1] = v end end end
-            add("vehicle", vehicles, function(v) near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y }, nil, nil) end)
+            add("vehicle", vehicles, function(v) near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y, newest = v.at }, { evidence = EVIDENCE.seen }, nil) end)
             add("saved", Places.list, function(place)
                 local tags = {}
                 for i, tag in ipairs(place.tags or {}) do tags[i] = tag end
                 near("saved", -0.8, place.name, { title = place.name, place = place, x = place.x, y = place.y },
-                    { tag = place.tags and tags or nil, folder = place.folder and string.lower(place.folder) or nil, floor = place.z },
+                    { tag = place.tags and tags or nil, folder = place.folder and string.lower(place.folder) or nil, floor = place.z == nil and unknownValue or place.z, evidence = EVIDENCE.saved, state = Places.shown(place) and "shown" or "hidden" },
                     place.note and { { string.lower(place.note), "note" } } or nil)
             end)
-            add("route", Places.routes, function(route) near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops, tag = route.tags }, nil) end)
-            add("search", Places.searches, function(saved) near("search", -0.5, saved.name, { title = saved.name, search = saved }, nil, nil) end)
-            add("setting", env.settings or {}, function(st) near("setting", 0.5, st.name, { title = st.name, setting = st.id }, nil, { { string.lower(st.tip), "explanation" } }) end)
+            add("route", Places.routes, function(route) near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops, tag = route.tags, evidence = EVIDENCE.saved }, nil) end)
+            add("search", Places.searches, function(saved) near("search", -0.5, saved.name, { title = saved.name, search = saved }, { evidence = EVIDENCE.saved }, nil) end)
+            add("setting", env.settings or {}, function(st) near("setting", 0.5, st.name, { title = st.name, setting = st.id }, { state = st.state }, { { string.lower(st.tip), "explanation" } }) end)
             local Packs = require "KnoxAtlas/Packs"
             add("source", Packs.list, function(id)
                 local m = Packs.providers[id] and Packs.providers[id].manifest
-                near("source", 0.3, m and m.name or id, { title = m and m.name or id, source = id }, { source = { string.lower(id) } },
+                local p = Packs.providers[id]
+                near("source", 0.3, m and m.name or id, { title = m and m.name or id, source = id }, { source = { string.lower(id) }, state = p and (Packs.settings.off[id] and p.cols and "off" or p.state) or nil },
                     m and { { string.lower(m.attribution), "explanation" }, { string.lower(id), "explanation" } } or nil)
             end)
-            add("collection", Places.collections, function(c) near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members }, nil) end)
+            add("collection", Places.collections, function(c) near("collection", -0.5, c.name, { title = c.name, collection = c }, { count = #c.members, evidence = EVIDENCE.saved }, nil) end)
             si, sj = 1, 1
         end
         for _ = 1, batch * 2 do
@@ -459,7 +619,7 @@ function Search.job(text, x, y, limit, env)
             if not scan then
                 -- Only words can be misspelt; and what had no value was counted already.
                 if total() > 0 or not Query.anchors(tree) then return true end
-                scan = itemScan(tree, ctx, memo, 10, function(group, ok, score, why) if ok == true then addItem(group, ok, score, why) end end)
+                scan = itemScan(tree, ctx, memo, 10, function(group, ok, score, why, record) if ok == true then addItem(group, ok, score, why, record) end end)
             end
             return scan()
         end
@@ -476,7 +636,7 @@ function Search.job(text, x, y, limit, env)
             if done ~= Query.SLOW then error(done, 0) end
             -- Better no answer than a partial one that looks complete.
             for i = #rows, 1, -1 do rows[i] = nil end
-            job.problem, job.total, job.facets = "slow", 0, { kind = {}, cat = {}, mod = {} }
+            job.problem, job.total, job.facets, job.none = "slow", 0, newFacets(), {}
             return true
         end
         if done then phase = phase + 1 end
@@ -485,10 +645,27 @@ function Search.job(text, x, y, limit, env)
     return job
 end
 
--- ALL_OF(a, b, ...) WITHIN building | container: places where every part can be found,
--- or was seen. A part is every item group it matches ("cat:tool" is any tool); a part
--- that matches too many to look up is reported rather than narrowed down.
+-- A fixture that only some of its kind qualify for is worth a quarter of a sure one.
+local SPECIAL = 0.25
+
+-- ALL_OF(a, b, ...) WITHIN scope: places where every part can be found, or was seen. A part
+-- is every item group it matches ("cat:tool" is any tool); a part that matches too many to
+-- look up is reported rather than narrowed down. The scopes ask different questions:
+--   container  one remembered container holding something of every part, or one kind of
+--              container whose loot tables hold every part
+--   room       one room (a kind of room in a building) where every part could be rolled,
+--              by that kind of room's own tables, or where containers seen in it hold
+--              every part together
+--   building   a building whose rooms between them could hold every part, or whose seen
+--              containers do
+--   area       a building from which, within `radius` tiles of its middle, every part could
+--              be found (in that building or in others)
+--   trip       the current route's stops (not reached yet, not the way back): every part
+--              is covered when some stop could supply it; a stop supplies what the building
+--              it was made from, stands in or is within 6 tiles of could hold. A stop with no
+--              building there is not known to supply anything, and is said so.
 local MOST_PER_PART = 40
+local STOP_REACH = 6
 
 function Search.togetherJob(job, tree, x, y, limit, env)
     local ctx = { now = env.now or 0, rooms = {} }
@@ -496,16 +673,33 @@ function Search.togetherJob(job, tree, x, y, limit, env)
     local parts, a, scan, found = {}, 1, nil, nil
     local rows, offer, total = keeper(limit or 60)
     job.results = rows
+    -- Where the claim comes from: what was seen, what the loot tables say, or both.
+    local function evidenceOf(row)
+        if row.kind == "container" then return { "seen" } end
+        if row.kind == "fixture" then return { "likely" } end
+        if row.kind == "room" then return { row.seenHere and "seen" or "likely" } end
+        local seen = row.seenParts or 0
+        -- A stop answers only for the parts it supplies (row.here), not the whole trip.
+        local asked = row.here and #row.here or #parts
+        local out = {}
+        if seen > 0 then out[#out + 1] = "seen" end
+        if seen < asked then out[#out + 1] = "likely" end
+        return out
+    end
     local function add(kind, rank, make)
         count(job.facets.kind, kind)
-        offer(rank, make)
+        offer(rank, function()
+            local row = make()
+            row.evidence = row.evidence or evidenceOf(row)
+            return row
+        end)
     end
     local names = {}
     local stage = "rooms"
     local function pick()
         local arg = tree.args[a]
         if not arg then
-            stage = tree.scope == "building" and "where" or "seen"
+            stage = ({ container = "seen", room = "roomseen" })[tree.scope] or "where"
             return
         end
         if not scan then
@@ -522,20 +716,56 @@ function Search.togetherJob(job, tree, x, y, limit, env)
         end
     end
     -- Per part, the chance per building that any of its groups is there.
-    local wheres, p, g, where, seenList, sl = {}, 1, 1, nil, nil, 1
+    -- seenAt[part][building index] = when something of the part was last seen there.
+    local wheres, seenAt, p, g, where, seenList, sl = {}, {}, 1, 1, nil, nil, 1
+    -- A basement linked to the building above it is part of that building: what could be
+    -- or was found in it counts for the house, not as a building of its own.
+    local function house(index)
+        local b = World.buildings[index]
+        local over = b and b.over and World.byId[b.over]
+        return over and over.index or index
+    end
+    -- The buildings of each part in the order they first got a chance, kept as they come (so
+    -- no later step has to list a whole table at once: thousands of buildings for a common item).
+    local orderOf = {}
+    local function note(map, index)
+        if map[index] == nil then
+            local list = orderOf[map]
+            if not list then list = {} orderOf[map] = list end
+            list[#list + 1] = index
+        end
+    end
     local function merge(map, index, chance)
+        index = house(index)
+        note(map, index)
         map[index] = 1 - (1 - (map[index] or 0)) * (1 - chance)
     end
+    local mergeKeys, mi = nil, 1
     local function buildings()
         local part = parts[p]
-        if not part then stage = "rank" return end
+        if not part then stage = ({ area = "areagrid", trip = "trip" })[tree.scope] or "rank" return end
         local group = part[g]
         if not group then p, g = p + 1, 1 return end
         wheres[p] = wheres[p] or {}
+        seenAt[p] = seenAt[p] or {}
         if not seenList then
-            if not where then where = Search.whereJob(group, x, y, nil, 1) end
-            if not where.step() then return end
-            for index, chance in pairs(where.chances) do merge(wheres[p], index, chance) end
+            if not where then where, mergeKeys = Search.whereJob(group, x, y, nil, 1), nil end
+            if not mergeKeys then
+                if not where.step() then return end
+                -- The chances are merged a few hundred a step, walking the job's own list of
+                -- the buildings it gave one (a common item is likely in thousands of them, and
+                -- listing a table's keys would be one long step).
+                mergeKeys, mi = where.touched or {}, 1
+                return
+            end
+            for _ = 1, 300 do
+                local index = mergeKeys[mi]
+                if not index then break end
+                mi = mi + 1
+                merge(wheres[p], index, where.chances[index])
+            end
+            if mergeKeys[mi] then return end
+            mergeKeys = nil
             seenList, sl = {}, 1
             for _, t in ipairs(group.types) do for _, record in pairs(Memory.byItem[t] or {}) do seenList[#seenList + 1] = record end end
             return
@@ -548,18 +778,38 @@ function Search.togetherJob(job, tree, x, y, limit, env)
             end
             sl = sl + 1
             local b = record.building and World.byId[record.building]
-            if b then wheres[p][b.index] = 1 end
+            if b then
+                local at = house(b.index)
+                note(wheres[p], at)
+                wheres[p][at] = 1
+                if not seenAt[p][at] or record.at > seenAt[p][at] then seenAt[p][at] = record.at end
+            end
         end
     end
+    -- How many parts were seen in a building, and the latest look at any of them.
+    local function seenIn(index)
+        local n, newest = 0, nil
+        for k = 1, #parts do
+            local at = seenAt[k] and seenAt[k][index]
+            if at then
+                n = n + 1
+                if not newest or at > newest then newest = at end
+            end
+        end
+        return n, newest
+    end
     local r = nil
+    local ri = 0
     local function rank()
         if not r then
-            r = {}
-            for index in pairs(wheres[1] or {}) do r[#r + 1] = index end
+            -- The first part's list, walked from its end (nothing is copied).
+            r = orderOf[wheres[1] or {}] or {}
+            ri = #r
             return
         end
         for _ = 1, 40 do
-            local index = table.remove(r)
+            local index = ri > 0 and r[ri] or nil
+            ri = ri - 1
             if not index then stage = "done" return end
             local chance = 1
             for k = 1, #wheres do
@@ -572,7 +822,8 @@ function Search.togetherJob(job, tree, x, y, limit, env)
                 if not env.knownBuilding or env.knownBuilding(b) then
                     local d = Util.dist(x, y, b.cx, b.cy)
                     add("building", (d + 60) / (chance + 0.01), function()
-                        return { kind = "building", title = World.title(b), building = b, chance = chance, d = d, x = b.cx, y = b.cy, parts = names }
+                        local seen, newest = seenIn(b.index)
+                        return { kind = "building", title = World.title(b), building = b, chance = chance, d = d, x = b.cx, y = b.cy, parts = names, seenParts = seen, newest = newest }
                     end)
                 else job.hidden = (job.hidden or 0) + 1 end
             end
@@ -606,7 +857,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
             for k = 2, #parts do if not holds(record, parts[k]) then all = false break end end
             if all then
                 local d = Util.dist(x, y, record.x, record.y)
-                add("container", d / 100000, function() return { kind = "container", title = Names.container(record.type), record = record, d = d, x = record.x, y = record.y, seenHere = true, parts = names } end)
+                add("container", d / 100000, function() return { kind = "container", title = Names.container(record.type), record = record, d = d, x = record.x, y = record.y, seenHere = true, parts = names, newest = record.at } end)
             end
         end
     end
@@ -658,7 +909,308 @@ function Search.togetherJob(job, tree, x, y, limit, env)
             end)
         end
     end
-    local stages = { rooms = function() if rooms() then stage = "pick" end end, pick = pick, where = buildings, rank = rank, seen = seenTogether, lists = lists, fixtures = offerFixtures }
+    -- Room: remembered containers first. Each marks the parts it holds for its room (a
+    -- building and a kind of room); one with no room or building recorded cannot be put in
+    -- a room, and is counted as not known.
+    local seenRooms, seenKeys, rseen, ri = {}, {}, nil, 1
+    local function fullMask(entry)
+        for k = 1, #parts do if not entry.mask[k] then return false end end
+        return true
+    end
+    local function roomseen()
+        if not rseen then
+            rseen = {}
+            local mark = {}
+            for _, part in ipairs(parts) do
+                for _, group in ipairs(part) do
+                    for _, t in ipairs(group.types) do
+                        for key, record in pairs(Memory.byItem[t] or {}) do
+                            if not mark[key] then mark[key] = true rseen[#rseen + 1] = record end
+                        end
+                    end
+                end
+            end
+            return
+        end
+        for _ = 1, 50 do
+            local record = rseen[ri]
+            if not record then stage = "roomsrc" return end
+            ri = ri + 1
+            local b = record.building and World.byId[record.building]
+            -- Which room it is (rid: its box and level), not only what kind: two bedrooms of
+            -- one house are two rooms. One remembered before rooms were told apart is not
+            -- known to share a room with anything.
+            if not (b and record.room and record.rid) then job.unknown = job.unknown + 1
+            else
+                local key = tostring(b.index) .. "/" .. record.rid
+                local entry = seenRooms[key]
+                if not entry then
+                    entry = { b = b, room = record.room, mask = {}, newest = record.at }
+                    seenRooms[key] = entry
+                    seenKeys[#seenKeys + 1] = key
+                end
+                if record.at > entry.newest then entry.newest = record.at end
+                for k, part in ipairs(parts) do if holds(record, part) then entry.mask[k] = true end end
+            end
+        end
+    end
+    -- Where each group of each part is rolled, by kind of room (the loot tables' own rooms).
+    local roomInfos, rp, rg, rsrc = {}, 1, 1, nil
+    local function roomsrc()
+        local part = parts[rp]
+        if not part then stage = "roomcand" return end
+        local group = part[rg]
+        if not group then rp, rg = rp + 1, 1 return end
+        if not rsrc then
+            local step, out = Loot.sourcesJob(group.types)
+            rsrc = { step = step, out = out }
+        end
+        if rsrc.step() then
+            roomInfos[rp] = roomInfos[rp] or {}
+            roomInfos[rp][#roomInfos[rp] + 1] = rsrc.out.rooms
+            rsrc, rg = nil, rg + 1
+        end
+    end
+    -- Kinds of room that every part is rolled in.
+    local cands, cands1, ci = {}, nil, 1
+    local function roomcand()
+        if not cands1 then
+            cands1 = {}
+            local mark = {}
+            for _, rooms in ipairs(roomInfos[1] or {}) do
+                for room in pairs(rooms) do if not mark[room] then mark[room] = true cands1[#cands1 + 1] = room end end
+            end
+            return
+        end
+        for _ = 1, 30 do
+            local room = cands1[ci]
+            if not room then stage = "roomrank" return end
+            ci = ci + 1
+            local all = World.byRoom[room] ~= nil
+            for k = 2, #parts do
+                if not all then break end
+                local any = false
+                for _, rooms in ipairs(roomInfos[k] or {}) do if rooms[room] then any = true break end end
+                all = any
+            end
+            if all then cands[#cands + 1] = room end
+        end
+    end
+    -- The best chance a room of this kind in a building gives one group: the best container
+    -- of the room's own table (less those a neighbouring room displaces), a container that
+    -- needs a room the building has, or a quarter of the best fixture only some qualify for.
+    local function roomTop(info, room, present)
+        local top = info.chance
+        if Loot.forced[room] then
+            top = 0
+            for container, c in pairs(info.containers) do
+                if c > top and not Loot.displaced(room, container, present) then top = c end
+            end
+        end
+        for _, need in ipairs(info.needs) do
+            for _, other in ipairs(need.rooms) do
+                if present[other] and need.chance > top then top = need.chance end
+            end
+        end
+        if info.special * SPECIAL > top then top = info.special * SPECIAL end
+        return top
+    end
+    local function offerRoom(b, room, chance, entry)
+        if env.knownBuilding and not env.knownBuilding(b) then job.hidden = (job.hidden or 0) + 1 return end
+        local d = Util.dist(x, y, b.cx, b.cy)
+        add("room", (d + 60) / (chance + 0.01), function()
+            return { kind = "room", title = Names.room(room) .. ", " .. World.title(b), building = b, room = room, chance = chance, d = d, x = b.cx, y = b.cy, parts = names,
+                seenHere = entry ~= nil, newest = entry and entry.newest or nil }
+        end)
+    end
+    local rr, rb, rdone, sk = 1, 1, {}, 1
+    local function roomrank()
+        local room = cands[rr]
+        if not room then stage = "roomfinish" return end
+        local list = World.byRoom[room]
+        for _ = 1, 40 do
+            local index = list[rb]
+            if not index then rr, rb = rr + 1, 1 return end
+            rb = rb + 1
+            local b = World.buildings[index]
+            local key = tostring(index) .. "/" .. room
+            local entry = seenRooms[key]
+            local chance = 1
+            if entry and fullMask(entry) then rdone[key] = true
+            else
+                entry = nil
+                for k = 1, #parts do
+                    local miss = 1
+                    for _, rooms in ipairs(roomInfos[k] or {}) do
+                        local info = rooms[room]
+                        if info then miss = miss * (1 - roomTop(info, room, b.rooms)) end
+                    end
+                    if miss >= 1 then chance = nil break end
+                    chance = chance * (1 - miss)
+                end
+            end
+            if chance then offerRoom(b, room, chance, entry) end
+        end
+    end
+    -- Rooms where what was seen holds every part, though no table says so.
+    local function roomfinish()
+        for _ = 1, 40 do
+            local key = seenKeys[sk]
+            if not key then stage = "done" return end
+            sk = sk + 1
+            local entry = seenRooms[key]
+            if not rdone[key] and fullMask(entry) then offerRoom(entry.b, entry.room, 1, entry) end
+        end
+    end
+
+    -- Area: for each building that could hold one part, the best chance of each part
+    -- within `radius` tiles of its middle (in a grid of radius-sized cells, so only nine
+    -- cells are looked in). Buildings not discovered are left out of what could supply
+    -- a part, and counted.
+    local radius = tree.radius or Query.AREA_DEFAULT
+    local grids, keysOf, gp, gkeys, gi, hiddenSet = {}, {}, 1, nil, 1, {}
+    local function cellKey(cx, cy) return tostring(cx) .. "," .. tostring(cy) end
+    local function areagrid()
+        local map = wheres[gp]
+        if not map then stage = "arearank" return end
+        if not gkeys then
+            gkeys, gi, grids[gp] = {}, 1, {}
+            gkeys = orderOf[map] or {}
+            keysOf[gp] = gkeys
+            return
+        end
+        for _ = 1, 40 do
+            local index = gkeys[gi]
+            if not index then gp, gkeys = gp + 1, nil return end
+            gi = gi + 1
+            local b = World.buildings[index]
+            if env.knownBuilding and not env.knownBuilding(b) then
+                if not hiddenSet[index] then
+                    hiddenSet[index] = true
+                    job.hidden = (job.hidden or 0) + 1
+                end
+            else
+                local key = cellKey(math.floor(b.cx / radius), math.floor(b.cy / radius))
+                local cell = grids[gp][key]
+                if not cell then cell = {} grids[gp][key] = cell end
+                cell[#cell + 1] = index
+            end
+        end
+    end
+    local ap, ai = nil, 1
+    -- Where the ranking is within one building, so a step can stop after a fixed number of
+    -- buildings looked at (one comparison each) and go on from there: in a dense town one
+    -- building can have hundreds near it.
+    local at = nil -- { index, a, cx, cy, k, cell (1..9), pos, best, bestD, chance, apart }
+    local AREA_LOOKS = 300
+    local function arearank()
+        if not ap then
+            ap = 1
+            for k = 2, #parts do if #keysOf[k] < #keysOf[ap] then ap = k end end
+            return
+        end
+        local budget = AREA_LOOKS
+        while budget > 0 do
+            if not at then
+                local index = keysOf[ap][ai]
+                if not index then stage = "done" return end
+                ai = ai + 1
+                if not hiddenSet[index] then
+                    local a = World.buildings[index]
+                    at = { index = index, a = a, cx = math.floor(a.cx / radius), cy = math.floor(a.cy / radius),
+                        k = 1, cell = 1, pos = 1, best = 0, bestD = 0, chance = 1, apart = 0 }
+                end
+                budget = budget - 1
+            else
+                local a = at.a
+                -- The nine cells around it: dx, dy from -1 to 1.
+                local list = grids[at.k][cellKey(at.cx + (at.cell - 1) % 3 - 1, at.cy + math.floor((at.cell - 1) / 3) - 1)]
+                local other = list and list[at.pos]
+                if other then
+                    at.pos = at.pos + 1
+                    budget = budget - 1
+                    local b = World.buildings[other]
+                    local d = Util.dist(a.cx, a.cy, b.cx, b.cy)
+                    if d <= radius then
+                        local c = wheres[at.k][other]
+                        if c > at.best or (c == at.best and d < at.bestD) then at.best, at.bestD = c, d end
+                    end
+                elseif at.cell < 9 then
+                    at.cell, at.pos = at.cell + 1, 1
+                else
+                    -- This part is done for this building.
+                    if at.best <= 0 then
+                        at = nil -- a part not near: not a result
+                    else
+                        at.chance = at.chance * at.best
+                        if at.bestD > at.apart then at.apart = at.bestD end
+                        if at.k < #parts then
+                            at.k, at.cell, at.pos, at.best, at.bestD = at.k + 1, 1, 1, 0, 0
+                        else
+                            local index, chance, apart = at.index, at.chance, at.apart
+                            local d = Util.dist(x, y, a.cx, a.cy)
+                            add("building", (d + 60 + apart) / (chance + 0.01), function()
+                                local seen, newest = seenIn(index)
+                                return { kind = "building", title = World.title(a), building = a, chance = chance, d = d, x = a.cx, y = a.cy, parts = names, radius = radius, apart = apart, seenParts = seen, newest = newest }
+                            end)
+                            at = nil
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Trip: the stops of the route (env.stops()), each against the buildings it stands in
+    -- or beside. Every part must be supplied by some stop; a stop with no building there
+    -- is not known to supply anything and is counted apart.
+    local tstops, ti, covered, tunknown, supplies = nil, 1, {}, 0, {}
+    local function trip()
+        if not tstops then
+            tstops = env.stops and env.stops() or {}
+            if #tstops == 0 then job.problem, stage = "notrip", "done" end
+            return
+        end
+        local stop = tstops[ti]
+        if not stop then
+            local missing = {}
+            for k = 1, #parts do if not covered[k] then missing[#missing + 1] = names[k] end end
+            if #missing > 0 then
+                job.problem, job.detail, job.unknownStops = "uncovered", table.concat(missing, ", "), tunknown
+            else
+                job.unknownStops = tunknown
+                for i, row in ipairs(supplies) do add("stop", i, function() return row end) end
+            end
+            stage = "done"
+            return
+        end
+        ti = ti + 1
+        -- A stop made from a building says which; any other takes the nearest building whose box
+        -- lies within reach of it (a grid lookup: small buildings beside it are not missed). A
+        -- linked basement counts as the house above, where its supplies are kept.
+        local b = stop.building and World.byId[stop.building]
+        if not b then
+            local near = World.near and World.near(stop.x, stop.y, STOP_REACH)
+            b = near and near[1] and near[1].b or nil
+        end
+        if not b then tunknown = tunknown + 1 return end
+        local index = house(b.index)
+        b = World.buildings[index] or b
+        local here = {}
+        for k = 1, #parts do
+            if wheres[k][index] then
+                here[#here + 1] = names[k]
+                covered[k] = true
+            end
+        end
+        if #here > 0 then
+            local seen, newest = seenIn(index)
+            supplies[#supplies + 1] = { kind = "stop", title = stop.name, stop = stop, building = b, x = stop.x, y = stop.y, parts = names, here = here, seenParts = seen, newest = newest,
+                d = Util.dist(x, y, stop.x, stop.y) }
+        end
+    end
+    local stages = { rooms = function() if rooms() then stage = "pick" end end, pick = pick, where = buildings, rank = rank, seen = seenTogether, lists = lists, fixtures = offerFixtures,
+        roomseen = roomseen, roomsrc = roomsrc, roomcand = roomcand, roomrank = roomrank, roomfinish = roomfinish, areagrid = areagrid, arearank = arearank, trip = trip }
     job.step = function()
         local fn = stages[stage]
         if not fn then
@@ -669,7 +1221,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
         if not ok then
             if problem ~= Query.SLOW then error(problem, 0) end
             for i = #rows, 1, -1 do rows[i] = nil end
-            job.problem, job.total, job.facets = "slow", 0, { kind = {}, cat = {}, mod = {} }
+            job.problem, job.total, job.facets, job.none = "slow", 0, newFacets(), {}
             return true
         end
         return false
@@ -683,8 +1235,6 @@ function Search.run(text, x, y, limit, env)
     while not job.step() do end
     return job.results, job.problem, job.total, job
 end
-
-local SPECIAL = 0.25
 
 -- Where an item group is or could be, around a point. job.result is
 --   seen   = { { record, count, d }, ... }
@@ -808,7 +1358,7 @@ function Search.whereJob(group, x, y, accept, limit)
             if ranking() then stage = 4 end
         else
             local seen, seenTotal = Memory.holding(group.types, x, y)
-            job.chances = chances
+            job.chances, job.touched = chances, touched
             job.result = { seen = seen, seenTotal = seenTotal, likely = likely, hidden = hidden, total = total, sources = sources }
             return true
         end

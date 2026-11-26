@@ -14,6 +14,14 @@
 -- the provider the player put first gives the value, and the others are kept as
 -- disagreements. Providers with the same lineage are one source when counting how many
 -- agree. Saved places are the player's own and never touched by a pack.
+--
+-- Every source has a ledger entry (SRC-03): where it came from (the mod, and its Workshop item), when
+-- it was first seen and last read well, the schema it declares, how its data may be used and for how
+-- long a copy may be kept. A source is used only when all of these hold (Packs.refuse): its schema is
+-- one this version reads, and the provider states on what basis the data may be used or the player
+-- has allowed it. Its attribution and licence are required by the manifest itself. A copy is kept
+-- for as long as the provider allows, else Packs.KEEP_DAYS, counted from when its pack was last read:
+-- nothing at all when the provider allows none, and not past that once the pack is gone.
 local Json = require "KnoxAtlas/Json"
 local Log = require "KnoxAtlas/Log"
 local Packs = {
@@ -21,11 +29,17 @@ local Packs = {
     list = {}, -- ids, in the order found
     byKey = {}, -- shared key -> "id\ti;id\ti"
     settings = { off = {}, first = { name = {}, cat = {}, place = {} } },
+    ledger = {}, -- by id: { mod, workshop, since, read, firstVersion, access, schema, retention, approved, expired }
     version = 0, loaded = false,
 }
 
 Packs.FILE = "media/knoxatlas/pack.txt"
 Packs.FORMAT = 1
+-- The version of the data (the records and their fields) this version reads, up to. A pack states the
+-- schema of its own records (default 1).
+Packs.SCHEMA = 1
+Packs.KEEP_DAYS = 90 -- how long a copy is kept after its pack was last read, when the provider says nothing
+Packs.LONGEST_KEEP = 3650
 Packs.MOST = 20000 -- places in one pack
 Packs.LONGEST = 2000 -- characters in one line
 Packs.DOMAINS = { places = true } -- what this version can use
@@ -77,10 +91,38 @@ function Packs.manifest(t)
     if not m.maps then return nil, "maps" end
     m.updated = text(t.updated, 40)
     m.name = text(t.name, 80) or m.id
+    -- How the data may be used, the form it is in and how long a copy may be kept: each optional, and
+    -- never guessed when stated badly.
+    if t.schema ~= nil and not whole(t.schema, 1, 1000) then return nil, "schema" end
+    m.schema, m.schemaStated = t.schema or 1, t.schema ~= nil or nil
+    if t.access ~= nil then
+        m.access = text(t.access, 160)
+        if not m.access then return nil, "access" end
+    end
+    if t.retention ~= nil then
+        if not whole(t.retention, 0, Packs.LONGEST_KEEP) then return nil, "retention" end
+        m.retention = t.retention
+    end
     m.unsupported = {}
     for _, d in ipairs(m.domains) do if not Packs.DOMAINS[d] then m.unsupported[#m.unsupported + 1] = d end end
     return m
 end
+
+-- Why a source may not be used, whatever else is true of it: nil, or its state and the reason.
+-- `ledger` is its ledger entry (a source the player allowed has `approved`).
+function Packs.refuse(m, ledger)
+    local schema = m.schema or 1
+    if schema > Packs.SCHEMA then
+        return "incompatible", "schema " .. tostring(schema) .. "; this version reads up to " .. tostring(Packs.SCHEMA)
+    end
+    if not m.access and not (ledger and ledger.approved) then
+        return "unapproved", "the provider does not say how the data may be used"
+    end
+    return nil
+end
+
+-- How many days a copy of the source may be kept after its pack was last read.
+function Packs.keepDays(m) return m.retention or Packs.KEEP_DAYS end
 
 -- Whether a manifest is for this game: its build and maps. nil when it is, else why.
 function Packs.misfit(m, build, maps)
@@ -204,7 +246,8 @@ function Packs.cacheRows(p)
     return rows, function(i)
         if i == 0 then
             return { pack = Packs.FORMAT, providerId = m.id, lineageId = m.lineage, version = m.version, license = m.license, attribution = m.attribution,
-                domains = m.domains, builds = m.builds, maps = m.maps, updated = m.updated, name = m.name, n = c.n, sum = p.sum }
+                domains = m.domains, builds = m.builds, maps = m.maps, updated = m.updated, name = m.name, n = c.n, sum = p.sum,
+                schema = m.schemaStated and m.schema or nil, access = m.access, retention = m.retention }
         end
         -- false where there is no value, so the list keeps its length.
         return { c.id[i], c.name[i], c.x[i], c.y[i], c.z[i], c.cat[i], c.key[i] }
@@ -292,6 +335,16 @@ function Packs.prefer(id, field)
     for _, other in ipairs(Packs.settings.first[field] or {}) do if other ~= id then list[#list + 1] = other end end
     Packs.settings.first[field] = list
     Packs.version = Packs.version + 1
+end
+
+-- The player allows a source whose provider does not say how its data may be used. It is read
+-- again for that to take effect (Game.reloadPacks).
+function Packs.approve(id, now)
+    local l = Packs.ledger[id]
+    if not l then l = {} Packs.ledger[id] = l end
+    l.approved = now or 0
+    Packs.version = Packs.version + 1
+    return true
 end
 
 -- Turns a provider on or off. Returns the job that rebuilds the shared keys.
@@ -450,20 +503,47 @@ function Packs.settingsRows()
     local rows = {}
     for _, id in ipairs(Packs.list) do
         local p = Packs.providers[id]
-        if p.manifest then rows[#rows + 1] = { id = id, off = Packs.settings.off[id] or nil, mod = p.mod, version = p.manifest.version } end
+        local l = Packs.ledger[id] or {}
+        -- A source whose copy was let go has no manifest, but it is still the player's choices.
+        if p.manifest or Packs.ledger[id] then
+            rows[#rows + 1] = { id = id, off = Packs.settings.off[id] or nil, mod = p.mod or l.mod, version = p.manifest and p.manifest.version or nil, workshop = l.workshop, since = l.since, read = l.read,
+                firstVersion = l.firstVersion, access = l.access, schema = l.schema, retention = l.retention, approved = l.approved, expired = l.expired }
+        end
     end
     for field, list in pairs(Packs.settings.first) do if #list > 0 then rows[#rows + 1] = { first = field, ids = list } end end
     return rows
 end
 
+-- For Store.load of the sources file: a row that makes no sense is set aside, not dropped.
+local function optional(v, kind) return v == nil or type(v) == kind end
+function Packs.acceptSetting(row)
+    local Util = require "KnoxAtlas/Util"
+    if type(row.id) == "string" then
+        if optional(row.off, "boolean") and optional(row.mod, "string") and optional(row.workshop, "string") and optional(row.access, "string") and optional(row.firstVersion, "number")
+            and (row.since == nil or Util.num(row.since, 0)) and (row.read == nil or Util.num(row.read, 0)) and (row.schema == nil or Util.whole(row.schema, 1, 1000))
+            and (row.retention == nil or Util.whole(row.retention, 0, Packs.LONGEST_KEEP)) and (row.approved == nil or Util.num(row.approved, 0) or row.approved == "earlier")
+            and (row.expired == nil or Util.num(row.expired, 0)) then return row end
+        return nil
+    end
+    if type(row.first) == "string" and type(row.ids) == "table" then
+        for _, id in ipairs(row.ids) do if type(id) ~= "string" then return nil end end
+        return row
+    end
+    return nil
+end
+
 function Packs.applySettings(rows)
     Packs.settings = { off = {}, first = { name = {}, cat = {}, place = {} } }
-    Packs.known, Packs.modOf = {}, {}
+    Packs.known, Packs.modOf, Packs.ledger = {}, {}, {}
     for _, row in ipairs(rows or {}) do
         if type(row.id) == "string" then
             if row.off == true then Packs.settings.off[row.id] = true end
             Packs.known[#Packs.known + 1] = row.id
             if type(row.mod) == "string" then Packs.modOf[row.mod] = row.id end
+            -- A source with no ledger yet was there before there was one: unless the player had turned it
+            -- off, it counts as allowed by having been left on, said so.
+            Packs.ledger[row.id] = { mod = row.mod, workshop = row.workshop, since = row.since, read = row.read, firstVersion = row.firstVersion, access = row.access, schema = row.schema,
+                retention = row.retention, approved = row.approved or ((row.since == nil and row.off ~= true) and "earlier" or nil), expired = row.expired }
         elseif type(row.first) == "string" and Packs.settings.first[row.first] and type(row.ids) == "table" then
             for _, id in ipairs(row.ids) do if type(id) == "string" then table.insert(Packs.settings.first[row.first], id) end end
         end
@@ -483,16 +563,63 @@ function Packs.loadJob(env)
     local function misfit(manifest) return Packs.misfit(manifest, env.build, env.maps) end
     local function commit()
         local kept = fromOut and fromOut.cols and { manifest = fromOut.manifest, cols = fromOut.cols, sum = fromOut.sum } or nil
+        local now = env.now
+        local l = Packs.ledger[id]
+        if not l then l = {} Packs.ledger[id] = l end
+        -- Retention: what the provider allows (the pack's word, else the kept copy's, else the default).
+        -- A copy kept where none is allowed, or kept longer than allowed since its pack was last read,
+        -- is not used and is emptied (Game.packsJob); the source and the player's choices stay.
+        -- The copy's own provider decides how long the copy is kept: an older installed pack
+        -- does not extend a newer copy's time (GPT's review).
+        local says = (kept and fresh and fresh.manifest and fresh.manifest.version < kept.manifest.version and kept.manifest)
+            or (fresh and fresh.manifest) or (kept and kept.manifest)
+        local purge, expired = false, false
+        if kept and says then
+            -- Counted from when the pack was last read well, whether it is installed (and broken) or gone.
+            if Packs.keepDays(says) == 0 then purge, kept = true, nil
+            -- An installed pack renews the copy only if it is that version or newer: an older
+            -- one read well does not keep a newer copy past what its provider allows.
+            elseif now and l.read and not (fresh and fresh.cols and fresh.manifest.version >= kept.manifest.version) and now - l.read > Packs.keepDays(says) * 86400 then purge, expired, kept = true, true, nil end
+        end
+        -- The clock of a copy that was kept before the ledger starts when the ledger does.
+        if kept and now and not l.read then l.read = now end
         local use, state, why = Packs.decide(fresh, kept, misfit)
-        local p = { id = id, mod = mod, state = state, why = why }
+        -- The source as it would be used: does it have what it takes (schema, access)?
+        local using = (use == "pack" and fresh.manifest) or (use == "cache" and kept.manifest) or nil
+        local refusal, refusedWhy = nil, nil
+        if using then refusal, refusedWhy = Packs.refuse(using, l) end
+        if refusal then
+            local older = use == "pack" and kept and not misfit(kept.manifest) and not Packs.refuse(kept.manifest, l)
+            if older then use, state, why = "cache", "stale", refusedWhy
+            else use, state, why = nil, refusal, refusedWhy end
+        end
+        local p = { id = id, mod = mod, state = state, why = why, refused = refusal }
+        if purge then p.purge = true end
+        if expired then p.why = "its kept copy was dropped after " .. tostring(Packs.keepDays(says)) .. " days without its pack" end
         if use == "pack" then
             p.manifest, p.cols, p.from, p.sum = fresh.manifest, fresh.cols, "pack", fresh.sum
-            if not kept or kept.manifest.version ~= p.manifest.version or kept.sum ~= p.sum then p.save = true end
+            -- Nothing is kept of a source whose provider allows no copy.
+            if Packs.keepDays(p.manifest) > 0 and (not kept or kept.manifest.version ~= p.manifest.version or kept.sum ~= p.sum) then p.save = true end
         elseif use == "cache" then
             p.manifest, p.cols, p.from, p.sum = kept.manifest, kept.cols, "cache", kept.sum
         else
-            p.manifest = (fresh and fresh.manifest) or (kept and kept.manifest)
+            -- What the source was, even with its copy let go: its ledger and the player's choices stay with it.
+            p.manifest = (fresh and fresh.manifest) or (kept and kept.manifest) or says
         end
+        -- The ledger: where it came from and when, and what its provider says of the data.
+        if p.manifest then
+            l.access, l.schema, l.retention = p.manifest.access, p.manifest.schemaStated and p.manifest.schema or nil, p.manifest.retention
+            l.since = l.since or now
+            l.firstVersion = l.firstVersion or p.manifest.version
+        end
+        if mod then l.mod = mod end
+        if mod and env.workshop then
+            local item = env.workshop(mod)
+            if item ~= nil and item ~= "" then l.workshop = tostring(item) end
+        end
+        if use == "pack" and now then l.read = now end
+        if expired then l.expired = now end
+        p.ledger = l
         providers[id] = p
         list[#list + 1] = id
         Log.info("packs", { what = "provider", provider = id, mod = mod, state = p.state, why = p.why, from = p.from, kept = kept ~= nil,
@@ -580,6 +707,7 @@ function Packs.forget(id)
         Packs.settings.first[field] = kept
     end
     Packs.providers[id] = nil
+    Packs.ledger[id] = nil
     local list = {}
     for _, k in ipairs(Packs.list) do if k ~= id then list[#list + 1] = k end end
     Packs.list = list
@@ -587,6 +715,7 @@ function Packs.forget(id)
 end
 
 function Packs.reset()
+    Packs.ledger = {}
     Packs.providers, Packs.list, Packs.byKey, Packs.loaded, Packs.indexing = {}, {}, {}, false, nil
     Packs.version = Packs.version + 1
 end

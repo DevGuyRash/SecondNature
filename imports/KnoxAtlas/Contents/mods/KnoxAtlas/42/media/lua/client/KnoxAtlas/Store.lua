@@ -5,7 +5,7 @@
 -- anything is written over them.
 local Json = require "KnoxAtlas/Json"
 local Log = require "KnoxAtlas/Log"
-local Store = { root = "KnoxAtlas/", world = nil, FORMAT = 2, readOnly = false, broken = {}, blocked = {} }
+local Store = { root = "KnoxAtlas/", world = nil, FORMAT = 3, readOnly = false, broken = {}, blocked = {} }
 
 local END = "#end"
 
@@ -296,6 +296,9 @@ function Store.open(worldAgeHours)
         end
     end
     Store.base, Store.generation, Store.reset = base, generation, reset
+    -- The world age this client last stamped on the world: what lies between it and now was not seen.
+    -- A history that has just been begun anew has none.
+    Store.lastAge = (generation == (meta and meta.generation or 0)) and meta and meta.age or nil
     -- A new history that is not on record would be taken for the old one next time.
     if not Store.stamp(worldAgeHours) and generation > (meta and meta.generation or 0) then
         Store.readOnly = true
@@ -315,6 +318,7 @@ function Store.startOver(worldAgeHours)
         return false
     end
     Store.world = Store.base .. "-" .. tostring(Store.generation)
+    Store.lastAge = nil
     Log.info("store", { what = "started over", generation = Store.generation })
     return true
 end

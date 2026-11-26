@@ -2,7 +2,7 @@
 -- small record that can be saved, so a collection can be opened in a later session; what
 -- it points at is checked again then (Select.resolve):
 --   { key, kind, title, x?, y?, id? }
--- kind = item | place | street | saved | vehicle | route | building | container | fixture
+-- kind = item | place | street | saved | vehicle | route | building | room | container | fixture
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
 local Picked = { list = {}, byKey = {}, version = 0, snapshot = nil, clears = 0, cleared = nil }
@@ -19,6 +19,7 @@ function Picked.entry(result)
     elseif kind == "vehicle" then e.id = result.vehicle.key
     elseif kind == "route" then e.id = result.route.name
     elseif kind == "building" then e.id = result.building.id
+    elseif kind == "room" then e.id = result.building.id .. "/" .. result.room
     elseif kind == "container" then e.id = result.record.key
     elseif kind == "fixture" then e.id = result.room .. "/" .. result.container
     elseif kind == "listed" then e.id = result.listed.key

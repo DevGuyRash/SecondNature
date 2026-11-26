@@ -38,6 +38,9 @@ Manifest fields, all required unless marked:
 - `builds`: game versions the data is for, such as `"42"` or `"42.22"`. A pack for another build is not used.
 - `maps`: the maps it is for, as the game names them (`"Muldraugh, KY"`), or `"*"` for any. A pack for maps that are not loaded is not used.
 - `updated` (optional): the date of the data.
+- `schema` (optional): the version of the records and fields, a whole number. Left out, it is 1. This version reads schema 1; a pack in a newer one is not used (the kept copy of an older version is, marked stale) and the source says why.
+- `access` (optional, at most 160 characters): on what basis the data may be used, such as "own survey" or "published by its owner under the licence above". Without it the source waits for the player to allow it from its menu; it is not used until then.
+- `retention` (optional): how many days, from 0 to 3650, a copy may be kept after the pack was last read. 0 means no copy at all. Left out, KnoxAtlas keeps one for 90 days.
 
 Place fields:
 
@@ -54,10 +57,16 @@ Limits: at most 20000 places and 2000 characters a line; a key may be shared by 
 
 The last good copy of each pack is kept with the world, and written again whenever a pack read well differs from it. When a pack cannot be read, is cut short, has a bad line, or is empty, the kept copy is used and the source is marked as stale with the reason and the line. A pack whose manifest is broken is still matched to its kept copy by the mod it came in. A newer pack made for another build or map leaves the kept copy in use. A kept copy that could only be pieced together is not used. A pack that was never read well has nothing to fall back on and is marked as not read. A pack that is no longer installed gives nothing, but its kept copy stays in case it comes back. Every source that is not giving what it has is counted under search results for listed places.
 
+## The ledger of a source
+
+Every source has a ledger entry kept with the world, shown in its menu: the mod it came from (and its Workshop item), when it was first seen and its pack last read, the access basis the provider states or that the player allowed, the schema, and what is kept and for how long. A source is used only if its schema is one this version reads and the provider states an access basis or the player has allowed it; attribution and licence are required of every manifest. A source that was in use before the ledger existed counts as allowed, which the ledger says.
+
+Retention is enforced. A provider that allows no copy has none written, and one that exists is not used and is emptied. Once a pack has not been read for longer than its retention (the clock starts when a copy kept before the ledger is first seen), its kept copy is emptied the next time packs are read and the source says so; the source, its ledger and the player's choices stay. **Forget what is kept** lets a copy go at once, for a source whose pack is gone, not allowed or in a schema this version cannot read.
+
 ## Exploration
 
 Listed places where the player has not been are not shown in search unless the whole map is shown (the full atlas setting); they are counted as hidden, like other results.
 
 ## What this does not do
 
-Packs arrive through the Workshop; KnoxAtlas does not fetch anything over the network, so there are no refresh intervals, rate limits or HTTP validators. Only places are read in this version. Kept copies of packs no longer installed stay with the world; there is no retention limit yet. No real pack ships with KnoxAtlas, so the PRD's target of three independent providers is not met.
+Packs arrive through the Workshop; KnoxAtlas does not fetch anything over the network, so there are no refresh intervals, rate limits or HTTP validators. Only places are read in this version. No real pack ships with KnoxAtlas, so the PRD's target of three independent providers is not met.

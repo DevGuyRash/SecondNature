@@ -14,7 +14,10 @@ local t = Theme.t
 
 local FilterMenu = {}
 
-FilterMenu.KINDS = { "item", "place", "building", "container", "fixture", "street", "saved", "listed", "vehicle", "route", "collection", "search", "setting", "source" }
+-- Sizes of an area offered as choices, in tiles.
+FilterMenu.RADII = { 50, 100, 250, 500 }
+
+FilterMenu.KINDS = { "item", "recipe", "place", "building", "room", "container", "fixture", "stop", "street", "saved", "listed", "vehicle", "route", "collection", "search", "setting", "source" }
 
 -- field:value as the query language writes it: plain where it can be (an underscore for
 -- a space), in quotes where the value holds anything else, so it is always one condition.
@@ -103,7 +106,7 @@ function FilterMenu.add(tree, job, apply)
     local function row(id, label, text) return { id = id, label = label, run = function() return adding(text) end } end
     -- A field a result has one value of (one kind, one category): a second value widens
     -- it (kind:item,place) rather than asking for both, which nothing could be.
-    local SINGLE = { kind = true, cat = true, mod = true, folder = true, source = true }
+    local SINGLE = { kind = true, cat = true, mod = true, folder = true, source = true, evidence = true, fresh = true, state = true, region = true }
     local function choose(id, label, field, v)
         if not SINGLE[field] then return row(id, label, term(field, v)) end
         return { id = id, label = label, checked = function() return Query.hasFilter(tree, field, string.lower(v)) end, run = function()
@@ -151,6 +154,48 @@ function FilterMenu.add(tree, job, apply)
         r[#r + 1] = typed("modTyped", t("flt_typed"), t("flt_modAsk"), function(v) return term("mod", v) end)
         return r
     end }
+    -- The facets besides these: how the evidence stands, how recently seen, state, region and
+    -- floor. Each value comes with how many of the results on show have it; ticking several
+    -- of one means any of them, and the last row finds those with no value (counted apart).
+    local none = job and job.none or {}
+    -- An open facet lists the values on show and those seen for the rest of the query (a value
+    -- ticked narrows the results, and the others of that facet must stay on offer to add).
+    local seenFacets = job and job.seenFacets or {}
+    local function openValues(field, counts)
+        local all = {}
+        for v in pairs(counts) do all[v] = true end
+        for v in pairs(seenFacets[field] or {}) do all[v] = true end
+        return all
+    end
+    local function facet(field, title, fixed, labelOf)
+        return { id = field, label = title, children = function()
+            local counts = facets[field] or {}
+            local r = {}
+            for _, v in ipairs(fixed or sortedKeys(openValues(field, counts))) do
+                local n = counts[v]
+                r[#r + 1] = choose(field .. tostring(v), labelOf(v) .. (n and ("  " .. tostring(n)) or ""), field, v)
+            end
+            r[#r + 1] = row(field .. "unknown", t("flt_unknown_" .. field) .. (none[field] and ("  " .. tostring(none[field])) or ""), field .. ":?")
+            return r
+        end }
+    end
+    rows[#rows + 1] = facet("evidence", t("flt_evidence"), { "seen", "likely", "listed", "saved", "map", "definition" }, function(v) return t("facet_evidence_" .. v) end)
+    rows[#rows + 1] = facet("fresh", t("flt_fresh"), { "day", "week", "older" }, function(v) return t("facet_fresh_" .. v) end)
+    rows[#rows + 1] = facet("state", t("flt_state"), { "free", "learned", "locked", "shown", "hidden", "default", "changed", "world", "ok", "off", "stale", "older", "quarantined", "absent", "error" }, function(v) return t("facet_state_" .. v) end)
+    rows[#rows + 1] = facet("region", t("flt_region"), nil, function(v) return Util.capital(v) end)
+    rows[#rows + 1] = { id = "floor", label = t("flt_floor"), children = function()
+        local counts, list, r = facets.floor or {}, {}, {}
+        for f in pairs(openValues("floor", counts)) do list[#list + 1] = f end
+        table.sort(list)
+        for _, f in ipairs(list) do
+            r[#r + 1] = { id = "floor" .. tostring(f), label = Theme.floor(f, true) .. (counts[f] and ("  " .. tostring(counts[f])) or ""), checked = function() return Query.hasNumber(tree, "floor", f) end,
+                run = function() apply(Query.toggleNumber(tree, "floor", f)) return "floor=" .. tostring(f) end }
+        end
+        r[#r + 1] = row("floorunknown", t("flt_unknown_floor") .. (none.floor and ("  " .. tostring(none.floor)) or ""), "floor:?")
+        return r
+    end }
+    rows[#rows + 1] = typed("makes", t("flt_makes"), t("flt_makesAsk"), function(v) return term("makes", v) end)
+    rows[#rows + 1] = typed("needs", t("flt_needs"), t("flt_needsAsk"), function(v) return term("needs", v) end)
     rows[#rows + 1] = typed("in", t("flt_in"), t("flt_inAsk"), function(v) return term("in", v) end)
     rows[#rows + 1] = row("seen", t("flt_isSeen"), "is:seen")
     rows[#rows + 1] = row("saved", t("flt_isSaved"), "is:saved")
@@ -198,7 +243,7 @@ function FilterMenu.add(tree, job, apply)
     end }
     rows[#rows + 1] = { id = "unknown", label = t("flt_unknown"), children = function()
         local r = {}
-        for _, f in ipairs({ "cat", "mod", "weight", "age" }) do
+        for _, f in ipairs({ "cat", "mod", "weight", "age", "evidence", "fresh", "state", "region", "floor", "tag" }) do
             r[#r + 1] = row("unknown" .. f, t("flt_unknown_" .. f), f .. ":?")
             r[#r + 1] = row("known" .. f, t("flt_known_" .. f), "has:" .. f)
         end
@@ -259,16 +304,38 @@ function FilterMenu.add(tree, job, apply)
         end
         return r
     end }
-    -- Every condition so far, found together.
+    -- Every condition so far, found together: in one container, room or building, within
+    -- some tiles of each other, or among the stops of the route.
     local parts = #Query.parts(tree)
-    for _, scope in ipairs({ "building", "container" }) do
-        rows[#rows + 1] = { id = "allof" .. scope, label = t("flt_allOf_" .. scope), when = function() return parts >= 2, "fewer than two conditions" end,
-            run = function()
-                local out = Query.allOf(tree, scope)
-                if out then apply(out) end
-                return out ~= nil and scope
-            end }
+    local function together(scope, radius)
+        return function()
+            local out = Query.allOf(tree, scope, radius)
+            if out then apply(out) end
+            return out ~= nil and scope
+        end
     end
+    local function enough() return parts >= 2, "fewer than two conditions" end
+    for _, scope in ipairs({ "building", "room", "container" }) do
+        rows[#rows + 1] = { id = "allof" .. scope, label = t("flt_allOf_" .. scope), when = enough, run = together(scope) }
+    end
+    rows[#rows + 1] = { id = "allofarea", label = t("flt_allOf_area"), when = enough, children = function()
+        local r = {}
+        for _, n in ipairs(FilterMenu.RADII) do r[#r + 1] = { id = "allofarea" .. n, label = t("flt_tiles", tostring(n)), run = together("area", n) } end
+        r[#r + 1] = { id = "allofareaTyped", label = t("flt_typed"), run = function()
+            Ask.text("filter.area", t("flt_areaAsk"), "", function(v)
+                local n = tonumber(Util.trim(tostring(v)))
+                local out = n and Query.allOf(tree, "area", n)
+                -- Through the parser, so a size it would not read is refused here too.
+                if out and Query.parse(Query.print(out)) then apply(out) else Game.tell("filterBad") end
+            end)
+            return "asked"
+        end }
+        return r
+    end }
+    rows[#rows + 1] = { id = "alloftrip", label = t("flt_allOf_trip"), when = function()
+        if parts < 2 then return false, "fewer than two conditions" end
+        return Route.exists(), "no route"
+    end, run = together("trip") }
     return rows
 end
 
@@ -314,23 +381,55 @@ function FilterMenu.part(tree, part, apply)
     return rows
 end
 
--- The one chip of an ALL_OF query: back to plain conditions, or the other scope.
+-- The one chip of an ALL_OF query: back to plain conditions, another scope, another size of
+-- area, or one part taken out.
 function FilterMenu.allOf(tree, apply)
-    local other = tree.scope == "building" and "container" or "building"
-    local rows = {
-        { id = "plain", label = t("flt_allOfUndo"), run = function() apply(Query.unAllOf(tree)) return "plain" end },
-        { id = "scope", label = t("flt_allOf_" .. other), run = function() apply(Query.allOf(Query.unAllOf(tree), other)) return other end },
-    }
+    local function now(scope, radius) return Query.allOf(Query.unAllOf(tree), scope, radius) end
+    local rows = { { id = "plain", label = t("flt_allOfUndo"), run = function() apply(Query.unAllOf(tree)) return "plain" end } }
+    for _, scope in ipairs({ "building", "room", "container", "area", "trip" }) do
+        if scope ~= tree.scope then
+            rows[#rows + 1] = { id = "scope" .. scope, label = t("flt_allOf_" .. scope), when = function()
+                if scope == "trip" then return Route.exists(), "no route" end
+                return true
+            end, run = function() apply(now(scope, tree.radius)) return scope end }
+        end
+    end
+    if tree.scope == "area" then
+        for _, n in ipairs(FilterMenu.RADII) do
+            if n ~= tree.radius then
+                rows[#rows + 1] = { id = "radius" .. n, label = t("flt_tiles", tostring(n)), run = function() apply(now("area", n)) return "area:" .. n end }
+            end
+        end
+    end
     -- One part taken out, while at least two remain.
     if #tree.args > 2 then
         for i, arg in ipairs(tree.args) do
             rows[#rows + 1] = { id = "drop" .. i, label = t("flt_allOfDrop", Query.print(arg)), run = function()
-                apply(Query.allOf(Query.without(Query.unAllOf(tree), i), tree.scope))
+                apply(Query.allOf(Query.without(Query.unAllOf(tree), i), tree.scope, tree.radius))
                 return "dropped"
             end }
         end
     end
     return rows
+end
+
+-- Values of the open facets (region, floor) as seen for the rest of the query: a value ticked
+-- narrows the results, and the menu would lose the others of that facet; these keep them on
+-- offer. Keyed by the query without that facet's conditions, bounded.
+FilterMenu.OPEN_FACETS, FilterMenu.OPEN_MOST = { "region", "floor" }, 50
+-- `memo` belongs to the search box (one per box); `job` is the search that finished.
+function FilterMenu.keepFacets(memo, job)
+    if not job.tree or not job.facets then return end
+    job.seenFacets = {}
+    for _, field in ipairs(FilterMenu.OPEN_FACETS) do
+        local key = field .. "|" .. Query.print(Query.withoutField(job.tree, field))
+        local kept = memo[field]
+        if not kept or kept.key ~= key then kept = { key = key, values = {}, n = 0 } memo[field] = kept end
+        for v in pairs(job.facets[field] or {}) do
+            if not kept.values[v] and kept.n < FilterMenu.OPEN_MOST then kept.values[v] = true kept.n = kept.n + 1 end
+        end
+        job.seenFacets[field] = kept.values
+    end
 end
 
 return FilterMenu

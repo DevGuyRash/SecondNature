@@ -72,7 +72,7 @@ local function newGame()
     local config = slurp("atlaslab/start.txt") or {}
     local loc = { x = tonumber(config[1]) or 10835, y = tonumber(config[2]) or 10144, z = tonumber(config[3]) or 0 }
     Lab.loc = loc
-    SandboxVars.Zombies = 6
+    SandboxVars.Zombies = tonumber(config[4]) or 6
     SandboxVars.CarSpawnRate = 5
     getWorld():setMap("Muldraugh, KY")
     Lab.world = "AtlasLab" .. tostring(ZombRand(1000000))

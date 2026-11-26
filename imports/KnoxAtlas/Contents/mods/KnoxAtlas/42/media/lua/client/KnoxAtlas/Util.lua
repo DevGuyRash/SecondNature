@@ -113,6 +113,11 @@ function Util.trim(s)
     return (string.gsub(string.gsub(s, "^%s+", ""), "%s+$", ""))
 end
 
+-- "west point" as "West point".
+function Util.capital(s)
+    return string.upper(string.sub(s, 1, 1)) .. string.sub(s, 2)
+end
+
 function Util.startsWith(s, prefix) return string.sub(s, 1, #prefix) == prefix end
 
 function Util.split(s, sep)

@@ -1,12 +1,53 @@
 -- Every item the running game defines, grouped by the name players see.
-local Items = { ready = false, groups = {}, byName = {}, byType = {}, blocks = {} }
+local Log = require "KnoxAtlas/Log"
+local Items = { ready = false, groups = {}, byName = {}, byType = {}, blocks = {}, tagError = nil }
 
 -- Names are also kept joined, a couple of hundred to a block, so that a search can
 -- use the engine's own substring search over a block instead of trying each name.
 Items.BLOCK = 200
 
+-- The item tags the game gives a script (Item:getTags(), a set of ItemTag; its toArray is
+-- read the way the game's own Lua reads InventoryItem:getTags()), as words another name
+-- for the item can be searched by: "base:BallPeenHammer" is "ball peen hammer" (the game
+-- registers them in camel case, as ItemTag.BALL_PEEN_HAMMER's "BallPeenHammer"). Nil when
+-- the game would not give them, which is said once in the log and kept in Items.tagError.
+local function tagWords(script)
+    local ok, out = pcall(function()
+        local words = {}
+        for _, tag in ipairs(script:getTags():toArray()) do
+            -- "base:BallPeenHammer" (a registry name, namespace first) as "ball peen hammer".
+            local word = string.match(tostring(tag), "([^:]*)$")
+            word = word and string.lower((string.gsub(string.gsub(word, "(%l)(%u)", "%1 %2"), "_", " ")))
+            if word and word ~= "" then words[#words + 1] = word end
+        end
+        return words
+    end)
+    if not ok then
+        if not Items.tagError then
+            Items.tagError = tostring(out)
+            Log.warn("items", { what = "item tags not readable; no aliases", why = Items.tagError })
+        end
+        return nil
+    end
+    return out
+end
+
+-- "|a|b|" with every word once, joining what `old` already holds (items of one name share
+-- a group); equal texts are one string.
+local function joinTags(old, words, shared)
+    local text = old or "|"
+    for _, w in ipairs(words) do
+        if not string.find(text, "|" .. w .. "|", 1, true) then text = text .. w .. "|" end
+    end
+    if text == "|" then return nil end
+    shared[text] = shared[text] or text
+    return shared[text]
+end
+
 function Items.builder(list)
     Items.ready, Items.groups, Items.byName, Items.byType, Items.blocks = false, {}, {}, {}, {}
+    Items.tagError = nil
+    local shared = {}
     local i, n = 0, list:size()
     return function()
         if i >= n then
@@ -26,14 +67,16 @@ function Items.builder(list)
                 end
                 group.types[#group.types + 1] = full
                 Items.byType[full] = group
+                local words = tagWords(script)
+                if words then group.tags = joinTags(group.tags, words, shared) end
             end
         end
         return false
     end
 end
 
--- Block b = { text = "\nname\tids\n...", starts = { position of each entry }, first = index }.
--- An entry holds the name and the item IDs, so either can be looked for.
+-- Block b = { text = "\nname\tids\ttags\n...", starts = { position of each entry }, first = index }.
+-- An entry holds the name, the item IDs and the tags, so any of them can be looked for.
 function Items.block(b)
     local first = (b - 1) * Items.BLOCK + 1
     if first > #Items.groups then return nil end
@@ -42,7 +85,7 @@ function Items.block(b)
     local names, starts, at = {}, {}, 2
     for i = first, math.min(first + Items.BLOCK - 1, #Items.groups) do
         local group = Items.groups[i]
-        local name = group.lower .. "\t" .. string.lower(table.concat(group.types, " "))
+        local name = group.lower .. "\t" .. string.lower(table.concat(group.types, " ")) .. "\t" .. (group.tags or "")
         names[#names + 1] = name
         starts[#starts + 1] = at
         at = at + #name + 1

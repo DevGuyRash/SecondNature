@@ -26,8 +26,9 @@ end
 
 -- `craft` and `build` behave like Java ArrayLists of CraftRecipe; `build` may be nil.
 -- Returns a step function that is true when done.
+-- Built aside: Recipes keeps the old list until the last step puts the finished one in its place.
 function Recipes.builder(craft, build)
-    Recipes.reset()
+    local list, byKey = {}, {}
     local sources = { { list = craft, build = false }, { list = build, build = true } }
     local shared = {}
     local function intern(text)
@@ -58,13 +59,13 @@ function Recipes.builder(craft, build)
         local key = script:getName()
         local mod = script:getModID()
         local id = lower(mod) .. ":" .. lower(key)
-        if not Recipes.byKey[id] then
+        if not byKey[id] then
             local name = script:getTranslationName()
             local entry = { script = script, key = key, name = name, lower = lower(name), cat = script:getCategory(), mod = mod, build = cur.build,
                 ins = intern("|" .. table.concat(cur.insIds, "|") .. "|"), outs = intern("|" .. table.concat(cur.outIds, "|") .. "|"),
                 insNames = intern(lower(table.concat(cur.insNames, "|"))), outNames = intern(lower(table.concat(cur.outNames, "|"))) }
-            Recipes.list[#Recipes.list + 1] = entry
-            Recipes.byKey[id] = entry
+            list[#list + 1] = entry
+            byKey[id] = entry
         end
         cur = nil
     end
@@ -101,6 +102,7 @@ function Recipes.builder(craft, build)
         if not cur then
             local src = sources[s]
             if not src then
+                Recipes.list, Recipes.byKey = list, byKey
                 Recipes.ready = true
                 return true
             end

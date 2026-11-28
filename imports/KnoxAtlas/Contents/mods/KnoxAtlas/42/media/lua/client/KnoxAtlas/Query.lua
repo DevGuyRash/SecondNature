@@ -31,6 +31,10 @@ Query.FIELDS = {
     -- Metres from the line of the route still to drive: a distance on the map, not the
     -- extra driving a stop there would take (the place's menu works that out).
     along = { number = true },
+    -- The same distance in bands (near: under 100, short: under 300, long: under 1000, far:
+    -- more), for a facet. Only where a route exists and the result has a point; with no route
+    -- it does not apply.
+    detour = { text = true, values = { near = true, short = true, long = true, far = true } },
     -- The floor, where a place has one (0 the ground, below ground negative).
     floor = { number = true },
     -- Where the evidence for a result comes from: seen by the player, in the loot tables

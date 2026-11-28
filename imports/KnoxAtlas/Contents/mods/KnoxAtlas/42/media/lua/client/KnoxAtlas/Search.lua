@@ -11,6 +11,7 @@ local Memory = require "KnoxAtlas/Memory"
 local Loot = require "KnoxAtlas/Loot"
 local Query = require "KnoxAtlas/Query"
 local Recipes = require "KnoxAtlas/Recipes"
+local Models = require "KnoxAtlas/Models"
 local Search = {}
 
 -- How many of a group have been seen, and how long ago the latest look was (nil if never).
@@ -170,6 +171,58 @@ local function otherRecord(kind, text, extra, ids, pending, more)
     return record
 end
 
+-- How far off the route a place is, in the bands the detour facet counts: the distance
+-- from the route still to go (the `along` field), under 100 m near, under 300 short, under
+-- 1000 long, farther far. Distances are on the map, not the extra driving a stop would take.
+Search.BANDS = { { 100, "near" }, { 300, "short" }, { 1000, "long" } }
+function Search.detour(metres)
+    for _, band in ipairs(Search.BANDS) do
+        if metres < band[1] then return band[2] end
+    end
+    return "far"
+end
+
+-- What a step of the search may spend on work whose cost differs from one match to the
+-- next, in units, so a step costs the same for any index (a one-letter search matches most of
+-- it). A unit is about a Lua call: one record judged, one point of a street asked about
+-- (a call into the game), one region (the game's zones at a point), and a distance from the
+-- route: `along` and a unit for every `alongWork` of the work env.along says it took (pieces of
+-- the route's line looked at), so a long route costs what it costs. A step does at least one
+-- thing, then stops once it is spent.
+Search.STEP_UNITS = 40
+Search.COST = { record = 1, probe = 2, region = 6, along = 1, alongWork = 16 }
+local STEP_UNITS, COST = Search.STEP_UNITS, Search.COST
+
+-- A record's distance from the route (along) and the band of it (detour), where the record
+-- has a point (`at()` gives it; nil until it is known). With no route there is nothing to
+-- measure: it does not apply (false), as against nil, which is not known. Worked out once,
+-- when first asked, and paid for in `charge`.
+local function withRoute(record, env, charge, at)
+    if not env.along then return record end
+    local inner, asked, value = record.field, false, nil
+    local function along()
+        if not asked then
+            local px, py = at()
+            if not px then return nil end
+            asked = true
+            local d, work = env.along(px, py)
+            charge(COST.along + math.floor((work or 0) / COST.alongWork))
+            value = d or false
+        end
+        return value
+    end
+    record.field = function(name)
+        if name == "along" then return along() end
+        if name == "detour" then
+            local a = along()
+            if not a then return a end
+            return Search.detour(a)
+        end
+        return inner(name)
+    end
+    return record
+end
+
 -- What a recipe offers the query model: its name and ID, category, mod, and what it makes
 -- and needs (item names and IDs). The words of both lists are also searchable text, as
 -- "makes" and "needs". The lists are made once per recipe and kept on it.
@@ -267,7 +320,7 @@ local function count(t, key) t[key] = (t[key] or 0) + 1 end
 -- can have several values of one (an item both seen and in a loot table) and is counted
 -- under each. A match with no value for a facet (a place never seen has no freshness) is
 -- counted apart in job.none[facet]; one the facet does not apply to is in neither.
-Search.FACETS = { "evidence", "fresh", "state", "floor", "region", "source" }
+Search.FACETS = { "evidence", "fresh", "state", "floor", "region", "source", "detour" }
 local function newFacets()
     local f = { kind = {}, cat = {}, mod = {} }
     for _, name in ipairs(Search.FACETS) do f[name] = {} end
@@ -369,6 +422,9 @@ function Search.job(text, x, y, limit, env)
         end, record)
     end
 
+    -- Work spent in this step (see Search.COST); the phases stop once it is STEP_UNITS.
+    local units = 0
+    local function charge(n) units = units + n end
     local phases = {}
     if fields["in"] then phases[#phases + 1] = roomsStep(fields, ctx) end
     if looks("item") then phases[#phases + 1] = itemScan(tree, ctx, nil, batch, addItem) end
@@ -440,35 +496,75 @@ function Search.job(text, x, y, limit, env)
         end
     end
     if looks("street") then
-        local s, named = 1, {}
+        local s, named, cur = 1, {}, nil
+        -- A street is judged on the point it is shown at, so a question about the route needs
+        -- that point first; any other question is asked of the name before looking for it.
+        local pointFirst = env.along ~= nil and (fields.along ~= nil or fields.detour ~= nil)
+        -- One street, a little at a time (STEP_UNITS of work a step): the name is tried, then
+        -- the street's middle and, where that is not discovered, points along it, each a call
+        -- into the game. A street of hundreds of pieces must not be a step of its own.
+        -- cur.stage is "eval", "point" or "take".
+        local function begin(street)
+            local c = { street = street }
+            local regionAsked, regionValue = false, nil
+            local extra = { evidence = EVIDENCE.map, region = function()
+                -- Looked up once however often it is asked: a call into the game's zones.
+                if not regionAsked then
+                    regionAsked = true
+                    charge(COST.region)
+                    local rx, ry = Roads.pointAlong(street.pts, street.cum, street.length / 2)
+                    regionValue = World.regionAt(rx, ry)
+                end
+                return regionValue
+            end }
+            c.record = withRoute(otherRecord("street", street.lower, extra, nil, nil, nil), env, charge, function() return c.mx, c.my end)
+            c.stage = pointFirst and "point" or "eval"
+            return c
+        end
+        -- One look for a discovered point of the current street: its middle first, then
+        -- points along it. Returns the point, or nil (cur.gone when there are no more).
+        local function probe()
+            local street = cur.street
+            charge(COST.probe)
+            if not cur.pieces then
+                local mx, my = Roads.pointAlong(street.pts, street.cum, street.length / 2)
+                if not env.known or env.known(mx, my) then return mx, my end
+                cur.pieces, cur.p = math.max(math.min(math.ceil(street.length / SAMPLE), 200), 1), 0
+                return nil
+            end
+            if cur.p > cur.pieces then cur.gone = true return nil end
+            local px, py = Roads.pointAlong(street.pts, street.cum, street.length * cur.p / cur.pieces)
+            cur.p = cur.p + 1
+            if env.known(px, py) then return px, py end
+            return nil
+        end
         phases[#phases + 1] = function()
-            for _ = 1, batch do
-                local street = Roads.streets[s]
-                if not street then return true end
-                s = s + 1
-                if not named[street.name] then
-                    local record = otherRecord("street", street.lower, { evidence = EVIDENCE.map, region = function()
-                        local rx, ry = Roads.pointAlong(street.pts, street.cum, street.length / 2)
-                        return World.regionAt(rx, ry)
-                    end }, nil, nil, nil)
-                    local ok, score, why = Query.eval(tree, record)
-                    if ok == true or ok == nil then
-                        -- Any stretch of a street the player has seen will do: the middle,
-                        -- or else the first there is.
-                        local mx, my = Roads.pointAlong(street.pts, street.cum, street.length / 2)
-                        local shown = not env.known or env.known(mx, my)
-                        local pieces = shown and 0 or math.min(math.ceil(street.length / SAMPLE), 200)
-                        for p = 0, pieces do
-                            if shown then break end
-                            local px, py = Roads.pointAlong(street.pts, street.cum, street.length * p / pieces)
-                            if env.known(px, py) then mx, my, shown = px, py, true end
-                        end
-                        if shown then
-                            named[street.name] = true
-                            local d = Util.dist(x, y, mx, my)
-                            take("street", ok, (score or 5) + 2.5 + d / 100000, why, function() return { title = street.name, street = street, x = mx, y = my, d = d } end, nil, record)
-                        end
-                    end
+            while units < STEP_UNITS do
+                if not cur then
+                    local street = Roads.streets[s]
+                    if not street then return true end
+                    s = s + 1
+                    charge(COST.record)
+                    if not named[street.name] then cur = begin(street) end
+                elseif cur.stage == "eval" then
+                    charge(COST.record)
+                    cur.ok, cur.score, cur.why = Query.eval(tree, cur.record)
+                    cur.judged = true
+                    if cur.ok ~= true and cur.ok ~= nil then cur = nil
+                    else cur.stage = cur.mx and "take" or "point" end
+                elseif cur.stage == "point" then
+                    -- Any stretch of a street the player has seen will do.
+                    local mx, my = probe()
+                    if mx then
+                        cur.mx, cur.my = mx, my
+                        cur.stage = cur.judged and "take" or "eval"
+                    elseif cur.gone then cur = nil end
+                else
+                    local street, c = cur.street, cur
+                    named[street.name] = true
+                    local d = Util.dist(x, y, c.mx, c.my)
+                    cur = nil
+                    take("street", c.ok, (c.score or 5) + 2.5 + d / 100000, c.why, function() return { title = street.name, street = street, x = c.mx, y = c.my, d = d } end, nil, c.record)
                 end
             end
             return false
@@ -484,6 +580,8 @@ function Search.job(text, x, y, limit, env)
         phases[#phases + 1] = function()
             if Packs.indexing then job.packsBusy = true return true end
             for _ = 1, batch * 2 do
+                if units >= STEP_UNITS then break end
+                charge(COST.record)
                 local id = Packs.list[p]
                 if not id then return true end
                 local c = Packs.usable(id) and Packs.providers[id].cols
@@ -509,10 +607,7 @@ function Search.job(text, x, y, limit, env)
                         end
                         local px, py = v and v.x or c.x[at], v and v.y or c.y[at]
                         record.px, record.py = px, py
-                        if env.along and fields.along then
-                            local inner = record.field
-                            record.field = function(name) if name == "along" then return env.along(px, py) or false end return inner(name) end
-                        end
+                        withRoute(record, env, charge, function() return px, py end)
                         local ok, score, why = Query.eval(tree, record)
                         if ok == true and env.known and not env.known(px, py) then
                             -- Someone else's list does not show what the player has not found.
@@ -553,16 +648,55 @@ function Search.job(text, x, y, limit, env)
             return false
         end
     end
+    if looks("model") then
+        -- Vehicle models not all read (still being read, or a script that would not read) are
+        -- not "no models".
+        if not Models.ready or Models.failed > 0 then job.modelsMissing = true end
+        -- A definition like a recipe: found whether or not any is known of where. Each says how
+        -- many of the player's remembered vehicles are of it (their script ID is the model's),
+        -- and when the latest was seen; none remembered is a count of 0, and not seen.
+        local m, yours = 1, nil
+        phases[#phases + 1] = function()
+            if not yours then
+                yours = {}
+                for _, v in pairs(Memory.vehicles) do
+                    if v.own and v.script then
+                        local key = string.lower(v.script)
+                        local k = yours[key]
+                        if not k then k = { n = 0 } yours[key] = k end
+                        k.n = k.n + 1
+                        if v.at and (not k.newest or v.at > k.newest) then k.newest = v.at end
+                    end
+                end
+                return false
+            end
+            for _ = 1, batch do
+                local entry = Models.list[m]
+                if not entry then return true end
+                m = m + 1
+                local mine = yours[entry.idList[1]]
+                local newest = mine and mine.newest
+                local record = otherRecord("model", entry.lower, { id = entry.idList, mod = entry.modList, count = mine and mine.n or 0,
+                    evidence = mine and EVIDENCE.seen or EVIDENCE.definition,
+                    age = newest and math.max(ctx.now - newest, 0) or unknownValue, fresh = newest and freshness(math.max(ctx.now - newest, 0)) or unknownValue }, entry.idList, nil, nil)
+                local ok, score, why = Query.eval(tree, record)
+                take("model", ok, (score or 5 + #entry.lower / 100) + 0.5, why, function() return { title = entry.name, model = entry, count = mine and mine.n or 0, newest = newest } end, function()
+                    count(job.facets.mod, entry.moduleName)
+                end, record)
+            end
+            return false
+        end
+    end
     local sources, si, sj = nil, 1, 1
     phases[#phases + 1] = function()
         -- Called with all six arguments (the Kahlua trap in docs/developing.md).
         local function near(kind, bonus, text, row, extra, more)
             extra = extra or {}
-            if row.x and env.along and fields.along then
-                extra.along = env.along(row.x, row.y) or false -- no route: does not apply
-            end
             local record = otherRecord(kind, string.lower(text), extra, nil, nil, more)
-            if row.x then record.px, record.py = row.x, row.y end
+            if row.x then
+                record.px, record.py = row.x, row.y
+                withRoute(record, env, charge, function() return row.x, row.y end)
+            end
             local ok, score, why = Query.eval(tree, record)
             if row.x then row.d = Util.dist(x, y, row.x, row.y) end
             take(kind, ok, (score or 5) + bonus + (row.d or 0) / 100000, why, function() return row end, nil, record)
@@ -579,7 +713,8 @@ function Search.job(text, x, y, limit, env)
             end
             local vehicles = {}
             if looks("vehicle") then for _, v in pairs(Memory.vehicles) do if v.own then vehicles[#vehicles + 1] = v end end end
-            add("vehicle", vehicles, function(v) near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y, newest = v.at }, { evidence = EVIDENCE.seen }, nil) end)
+            add("vehicle", vehicles, function(v) near("vehicle", 0.2, v.name or v.script, { title = v.name or v.script, vehicle = v, x = v.x, y = v.y, newest = v.at },
+                { evidence = EVIDENCE.seen, id = v.script and { string.lower(v.script) } or unknownValue }, nil) end)
             add("saved", Places.list, function(place)
                 local tags = {}
                 for i, tag in ipairs(place.tags or {}) do tags[i] = tag end
@@ -601,6 +736,8 @@ function Search.job(text, x, y, limit, env)
             si, sj = 1, 1
         end
         for _ = 1, batch * 2 do
+            if units >= STEP_UNITS then break end
+            charge(COST.record)
             local src = sources[si]
             if not src then return true end
             local item = src.list[sj]
@@ -631,6 +768,7 @@ function Search.job(text, x, y, limit, env)
             job.total = total()
             return true
         end
+        units = 0
         local ok, done = pcall(fn)
         if not ok then
             if done ~= Query.SLOW then error(done, 0) end

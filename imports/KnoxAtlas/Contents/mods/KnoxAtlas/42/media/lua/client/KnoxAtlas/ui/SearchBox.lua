@@ -107,7 +107,7 @@ function SearchBox:close()
     if self.list.joyfocus then setJoypadFocus(0, self.map) end
 end
 
-local KIND_ICON = { recipe = "map_hammer", room = "map_house", stop = "map_target", setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target", listed = "map_flag", source = "map_book" }
+local KIND_ICON = { recipe = "map_hammer", room = "map_house", stop = "map_target", setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", model = "map_steeringwheel", route = "map_target", listed = "map_diamond", source = "map_book" }
 
 function SearchBox:pick(result, how)
     local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
@@ -134,6 +134,11 @@ function SearchBox:pick(result, how)
         -- A recipe is looked at from its own menu, opened where the result was: what it
         -- makes and needs, each as a search.
         Menus.open(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
+        trace:finish(true, "menu")
+        return
+    elseif result.kind == "model" then
+        -- A vehicle model is looked at from its own menu, opened where the result was.
+        Menus.open(Actions.modelMenu(result, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
         trace:finish(true, "menu")
         return
     elseif result.kind == "container" then
@@ -339,6 +344,7 @@ function SearchBox:showChips(job, text)
     offer("region", job.facets.region, Util.capital, 3)
     offer("floor", job.facets.floor, function(v) return Theme.floor(v, true) end, 3)
     offer("source", job.facets.source, function(v) return v end, 3)
+    offer("detour", job.facets.detour, function(v) return t("facet_detour_" .. v) end, 3)
     self.chips:setChips(chips)
 end
 
@@ -440,6 +446,8 @@ function SearchBox:show(text, job, began)
     self.shown = results
     for _, result in ipairs(results) do
         local row = { title = result.title, result = result, run = function() self:pick(result, "mouse") end }
+        -- Every result's menu ends with "Why this result": all of its reasons, evidence and age.
+        local function open(actions, ctx, sx, sy) return Menus.open(Actions.withWhy(actions, result), ctx, sx, sy) end
         -- A saved search or collection is opened, not picked.
         local entry = Picked.entry(result)
         if entry then
@@ -475,10 +483,15 @@ function SearchBox:show(text, job, began)
                 row.sub = result.search.query
                 -- Made with other mods, another version or language, the same words may mean other things.
                 if not Actions.sameMade(result.search.made) then row.right = t("otherMods") end
-                row.menu = function(_, sx, sy, list) Menus.open(Actions.savedSearch(result.search), { surface = "results", focus = list }, sx, sy) end
+                row.menu = function(_, sx, sy, list) open(Actions.savedSearch(result.search), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "recipe" then
                 row.menu = function(_, sx, sy, list)
-                    Menus.open(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = list }, sx, sy)
+                    open(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = list }, sx, sy)
+                end
+            elseif result.kind == "model" then
+                row.right = result.count > 0 and t("modelYours", tostring(result.count)) or nil
+                row.menu = function(_, sx, sy, list)
+                    open(Actions.modelMenu(result, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = list }, sx, sy)
                 end
             elseif result.kind == "setting" then
                 local id = result.setting
@@ -486,7 +499,7 @@ function SearchBox:show(text, job, began)
                 if Options.source(id) == "world" then parts[#parts + 1] = t("settingThisWorld") end
                 row.sub = table.concat(why(result, parts), "  -  ")
                 row.right = Options.text(id)
-                row.menu = function(_, sx, sy, list) Menus.open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
+                row.menu = function(_, sx, sy, list) open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "listed" then
                 local v = result.listed
                 local Packs = require "KnoxAtlas/Packs"
@@ -502,22 +515,25 @@ function SearchBox:show(text, job, began)
                 row.right = Game.distance(result.d)
                 row.menu = function(_, sx, sy, list)
                     local target = Targets.listed(v)
-                    Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+                    open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
                 end
             elseif result.kind == "source" then
                 row.sub = table.concat(why(result, { t("kind_source"), Actions.sourceState(result.source) }), "  -  ")
-                row.menu = function(_, sx, sy, list) Menus.open(Actions.sourceMenu(result.source), { surface = "results", focus = list }, sx, sy) end
+                row.menu = function(_, sx, sy, list) open(Actions.sourceMenu(result.source), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "collection" then
                 row.right = t("membersCount", tostring(#result.collection.members))
-                row.menu = function(_, sx, sy, list) Menus.open(Actions.savedCollection(result.collection), { surface = "results", focus = list }, sx, sy) end
+                row.menu = function(_, sx, sy, list) open(Actions.savedCollection(result.collection), { surface = "results", focus = list }, sx, sy) end
             elseif result.d then row.right = Game.distance(result.d) end
             if result.kind == "saved" or result.kind == "vehicle" or result.kind == "street" then
                 row.menu = function(_, sx, sy, list)
                     local target = result.kind == "saved" and Targets.saved(result.place) or (result.kind == "vehicle" and Targets.vehicle(result.vehicle))
                         or { kind = "point", name = result.title, x = result.x, y = result.y, z = result.z, icon = "map_target" }
-                    Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+                    open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
                 end
             end
+        end
+        if not row.menu then
+            row.menu = function(_, sx, sy, list) open({}, { surface = "results", focus = list }, sx, sy) end
         end
         rows[#rows + 1] = row
     end
@@ -544,6 +560,10 @@ function SearchBox:show(text, job, began)
     local missing = #Packs.problems()
     if job.packsBusy then rows[#rows + 1] = { title = t("sourcesBusy"), icon = "map_book" } end
     if job.recipesMissing then rows[#rows + 1] = { title = t("recipesMissing") } end
+    if job.modelsMissing then rows[#rows + 1] = { title = t("modelsMissing") } end
+    -- A part of the index that could not be read is not "nothing there".
+    local failedParts = require("KnoxAtlas/Index").failedNames()
+    if #failedParts > 0 then rows[#rows + 1] = { title = t("indexMissing", table.concat(failedParts, ", ")) } end
     -- Shown when listed places were found, and when nothing was: either may be missing some.
     if missing > 0 and (#results == 0 or (job.facets and job.facets.kind and job.facets.kind.listed)) then
         rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()
@@ -595,10 +615,15 @@ function SearchBox:prerender()
     if not Game.ready and (self:isTyping() or Util.trim(text) ~= "") then
         -- Someone is waiting for the index.
         Game.hurry = now
-        if Util.trim(text) ~= "" and not self.waiting then
-            self.waiting = true
+        local Index = require "KnoxAtlas/Index"
+        -- Not ready because the roads could not be read, and nothing being built: that is said,
+        -- not shown as still getting ready.
+        local stuck = Index.failed.roads and not Index.busy()
+        if Util.trim(text) ~= "" and (not self.waiting or self.waitingStuck ~= stuck) then
+            self.waiting, self.waitingStuck = true, stuck
             self.lastText = text
-            self.list:setRows({ { title = t("gettingReady") } })
+            if stuck then self.list:setRows({ { title = t("roadsMissing") } })
+            else self.list:setRows({ { title = t("gettingReady") } }) end
         end
     elseif self.packsSeen and self.packsSeen ~= require("KnoxAtlas/Packs").version and Util.trim(text) ~= "" and text == self.lastText then
         -- A source was turned off, put first or read again: what it gave is not shown as it was.

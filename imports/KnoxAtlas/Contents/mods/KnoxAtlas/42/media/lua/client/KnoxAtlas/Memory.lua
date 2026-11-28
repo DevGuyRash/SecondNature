@@ -26,6 +26,7 @@ function Memory.reset()
     Memory.cells, Memory.buildings, Memory.vehicles, Memory.dirtyCells, Memory.byItem = {}, {}, {}, {}, {}
     Memory.dirty, Memory.version, Memory.total, Memory.cellNames = false, 0, 0, {}
     Memory.buildingList = {}
+    Memory.carried, Memory.carriedOrder = {}, {}
 end
 
 local function index(record, on)
@@ -104,6 +105,14 @@ function Memory.observe(seen, fresh)
     end
     local old = cell[seen.key]
     local change = nil
+    -- Something stands where a container that was seen to be gone stood. It is not that one (a moved one
+    -- comes through Memory.lower, which knows it for certain): the record is set aside with the player's
+    -- notes on it, and this one starts with nothing it did not see itself.
+    local replaced = false
+    if old and old.gone then
+        Memory.retire(old)
+        old, replaced = nil, true
+    end
     -- Seen under another world generation (Revisit.noteWorld): what it held then says nothing about
     -- what a differently generated world put there, so it is not a baseline to compare with.
     local rebased = old ~= nil and (old.epoch or 0) ~= (seen.epoch or 0)
@@ -119,15 +128,16 @@ function Memory.observe(seen, fresh)
             seen.change = old.change
         end
         seen.mine, seen.ignored, seen.note = old.mine, old.ignored, old.note
+        -- Put there by a player, once known, stays known: the next look at it is as likely to say so as not.
+        seen.playerMade = seen.playerMade or old.playerMade
         seen.first = old.first
         index(old, false)
-        if old.gone then Memory.countSeen(seen.building, 1) end
     else
         seen.first = seen.at
         Memory.total = Memory.total + 1
         Memory.countSeen(seen.building, 1)
         -- It may be one that was let go; counting it twice would finish a building early.
-        local state = seen.building and Memory.buildings[seen.building]
+        local state = not replaced and seen.building and Memory.buildings[seen.building]
         if state and state.forgotten then state.forgotten = state.forgotten > 1 and state.forgotten - 1 or nil end
     end
     cell[seen.key] = seen
@@ -170,6 +180,101 @@ function Memory.setGone(record)
     Memory.countSeen(record.building, -1)
     touch(record)
     Log.debug("seen", { why = "no longer there", key = record.key })
+end
+
+-- The record's slot (its key) is wanted by something else: the record stays, gone, under a key of its
+-- own ("<key>~1"), so that nothing standing in the slot now can inherit what it says. Returns false
+-- when the record is not what is in its slot.
+function Memory.retire(record)
+    local cell = Memory.cells[cellOf(record.x, record.y)]
+    if not cell or cell[record.key] ~= record then return false end
+    Memory.setGone(record)
+    local base, n = record.key, 1
+    while cell[base .. "~" .. tostring(n)] do n = n + 1 end
+    cell[base] = nil
+    record.key = base .. "~" .. tostring(n)
+    cell[record.key] = record
+    touch(record)
+    Log.debug("seen", { why = "set aside, something else stands there", key = base, now = record.key })
+    return true
+end
+
+-- Furniture the player picked up and is carrying. The game empties a container before it can be picked
+-- up (IsoObject:isObjectNoContainerOrEmpty also wants it explored) and a placed one starts empty, so what
+-- a piece of furniture keeps across a move is who it is, not what was in it: first seen, the player's
+-- marks and notes. Only the same item put down again is the same piece: the key is the item itself (the
+-- game's Moveable), kept for this session only, and only the latest Memory.CARRIED pieces.
+Memory.CARRIED = 40
+Memory.carried, Memory.carriedOrder = {}, {}
+
+-- `parts` is { { type = container type, record = what is remembered of it or nil }, ... } for each
+-- container of the piece, in the piece's order. Each record is set gone: it is not where it was.
+function Memory.lift(token, parts)
+    if token == nil then return false end
+    local any = false
+    for _, part in ipairs(parts) do
+        if part.record then
+            any = true
+            Memory.setGone(part.record)
+        end
+    end
+    if not any then return false end
+    if not Memory.carried[token] then Memory.carriedOrder[#Memory.carriedOrder + 1] = token end
+    Memory.carried[token] = parts
+    while #Memory.carriedOrder > Memory.CARRIED do
+        Memory.carried[Memory.carriedOrder[1]] = nil
+        table.remove(Memory.carriedOrder, 1)
+    end
+    return true
+end
+
+-- Two carried pieces trade what they carry: the game put down `placed` where `lifted` was taken
+-- up (a rotation picks a piece up and puts down the first like it in the inventory).
+function Memory.swapCarried(lifted, placed)
+    if lifted == nil or placed == nil or lifted == placed then return end
+    local a, b = Memory.carried[lifted], Memory.carried[placed]
+    Memory.carried[lifted], Memory.carried[placed] = b, a
+    for i, t in ipairs(Memory.carriedOrder) do
+        if t == lifted and b == nil then Memory.carriedOrder[i] = placed
+        elseif t == placed and a == nil then Memory.carriedOrder[i] = lifted end
+    end
+end
+
+-- A piece put down. `seens` is what is now seen in each of its containers, in its order (the table
+-- Memory.observe takes); they are the containers of a player, whatever they held. Where `token` is a
+-- piece lifted before and its containers pair up with the ones lifted (the same number of each type,
+-- paired in order), each takes its history; any other is new, and a record that held the slot is set
+-- aside rather than inherited. Returns the records, in the order of `seens`.
+function Memory.lower(token, seens)
+    local parts = token ~= nil and Memory.carried[token] or nil
+    if parts then
+        Memory.carried[token] = nil
+        for i, t in ipairs(Memory.carriedOrder) do
+            if t == token then table.remove(Memory.carriedOrder, i) break end
+        end
+    end
+    local was, now = {}, {}
+    for _, part in ipairs(parts or {}) do was[part.type] = was[part.type] or {} table.insert(was[part.type], part) end
+    for _, seen in ipairs(seens) do now[seen.type] = (now[seen.type] or 0) + 1 end
+    local nth, out = {}, {}
+    for i, seen in ipairs(seens) do
+        nth[seen.type] = (nth[seen.type] or 0) + 1
+        local list = was[seen.type]
+        local part = list and #list == now[seen.type] and list[nth[seen.type]] or nil
+        local old = part and part.record or nil
+        seen.playerMade = true
+        if old then
+            seen.mine, seen.ignored, seen.note = old.mine, old.ignored, old.note
+            -- Its record goes with it: only if it is still what its slot holds.
+            if Memory.find(old.key, old.x, old.y) == old then Memory.forget(old, true) end
+        end
+        local held = Memory.find(seen.key, seen.x, seen.y)
+        if held then Memory.retire(held) end
+        local record = Memory.observe(seen, true)
+        if old then record.first = old.first end
+        out[i] = record
+    end
+    return out
 end
 
 -- The nearest records holding any of these item types, and how many there are in all.
@@ -403,6 +508,7 @@ local function restored(row)
         for _, n in pairs(row.items) do row.count = row.count + n end
     end
     if type(row.at) ~= "number" then row.at = 0 end
+    if row.playerMade ~= nil and row.playerMade ~= true then row.playerMade = nil end
     if row.epoch ~= nil and not Util.whole(row.epoch, 0, 1e6) then row.epoch = nil end
     if row.rs ~= nil and not Util.whole(row.rs, 0, 1e6) then row.rs = nil end
     -- Only a table of type names to type names; anything else is not what the game declared.

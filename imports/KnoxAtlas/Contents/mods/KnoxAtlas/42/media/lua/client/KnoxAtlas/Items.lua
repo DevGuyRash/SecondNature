@@ -11,7 +11,7 @@ Items.BLOCK = 200
 -- for the item can be searched by: "base:BallPeenHammer" is "ball peen hammer" (the game
 -- registers them in camel case, as ItemTag.BALL_PEEN_HAMMER's "BallPeenHammer"). Nil when
 -- the game would not give them, which is said once in the log and kept in Items.tagError.
-local function tagWords(script)
+local function tagWords(script, st)
     local ok, out = pcall(function()
         local words = {}
         for _, tag in ipairs(script:getTags():toArray()) do
@@ -23,9 +23,9 @@ local function tagWords(script)
         return words
     end)
     if not ok then
-        if not Items.tagError then
-            Items.tagError = tostring(out)
-            Log.warn("items", { what = "item tags not readable; no aliases", why = Items.tagError })
+        if not st.tagError then
+            st.tagError = tostring(out)
+            Log.warn("items", { what = "item tags not readable; no aliases", why = st.tagError })
         end
         return nil
     end
@@ -44,13 +44,16 @@ local function joinTags(old, words, shared)
     return shared[text]
 end
 
+-- Built aside: Items (what a search reads) keeps the old index until the last step puts the
+-- finished one in its place.
 function Items.builder(list)
-    Items.ready, Items.groups, Items.byName, Items.byType, Items.blocks = false, {}, {}, {}, {}
-    Items.tagError = nil
+    local groups, byName, byType = {}, {}, {}
+    local st = { tagError = nil }
     local shared = {}
     local i, n = 0, list:size()
     return function()
         if i >= n then
+            Items.groups, Items.byName, Items.byType, Items.blocks, Items.tagError = groups, byName, byType, {}, st.tagError
             Items.ready = true
             return true
         end
@@ -59,15 +62,15 @@ function Items.builder(list)
         if not script:getObsolete() and not script:isHidden() then
             local name, full = script:getDisplayName(), script:getFullName()
             if name and name ~= "" then
-                local group = Items.byName[name]
+                local group = byName[name]
                 if not group then
                     group = { name = name, lower = string.lower(name), types = {}, script = script, category = script:getDisplayCategory() }
-                    Items.byName[name] = group
-                    Items.groups[#Items.groups + 1] = group
+                    byName[name] = group
+                    groups[#groups + 1] = group
                 end
                 group.types[#group.types + 1] = full
-                Items.byType[full] = group
-                local words = tagWords(script)
+                byType[full] = group
+                local words = tagWords(script, st)
                 if words then group.tags = joinTags(group.tags, words, shared) end
             end
         end

@@ -26,7 +26,7 @@ end
 function Targets.listed(v)
     -- z stays nil when no provider gave a floor: a stop or saved place made from it then
     -- has no floor rather than the ground floor.
-    return { kind = "point", name = v.name, x = v.x, y = v.y, z = v.z, listed = v, icon = "map_flag" }
+    return { kind = "point", name = v.name, x = v.x, y = v.y, z = v.z, listed = v, icon = "map_diamond" }
 end
 
 -- A point typed as coordinates, named by them (and its floor, when given).

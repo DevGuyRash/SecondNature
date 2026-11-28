@@ -930,7 +930,7 @@ test("along: how far a place is from the route still to go, and nothing when the
     Route.clear()
     eq(Route.along(200, 50), nil)
     Route.goTo({ name = "Goal", x = 300, y = 10 })
-    near(Route.along(200, 50), 50, Route.ALONG_TOLERANCE, "Back St runs along y = 0; the line is kept to within 10 tiles")
+    near(Route.along(200, 50), 50, 10, "Back St runs along y = 0 (the leg's line starts and ends a little off it)")
     files = {} Store.open(1) Places.load()
     Places.add("Near", 200, 20, 0, "map_star") Places.add("Far", 200, 300, 0, "map_star")
     local rows = Search.run("kind:saved along<100", 0, 0, 10, { along = Route.along })
@@ -939,6 +939,172 @@ test("along: how far a place is from the route still to go, and nothing when the
     local job = Search.job("kind:saved along<100", 0, 0, 10, { along = Route.along })
     while not job.step() do end
     eq(#job.results, 0) eq(job.unknown, 0, "without a route the distance does not apply; it is not unknown")
+end)
+-- The distance from a point to a segment, worked out here (not Util.project).
+local function segDist(x, y, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    local t = len2 > 0 and ((x - ax) * dx + (y - ay) * dy) / len2 or 0
+    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+    local qx, qy = ax + t * dx - x, ay + t * dy - y
+    return math.sqrt(qx * qx + qy * qy)
+end
+-- A route of `n` points wandering about (a seeded walk), set as the one leg still to go.
+local function longRoute(n, seed)
+    math.randomseed(seed)
+    local pts, x, y = {}, 5000, 5000
+    for _ = 1, n do
+        x, y = x + math.random(-40, 60), y + math.random(-50, 50)
+        pts[#pts + 1], pts[#pts + 2] = x, y
+    end
+    Route.plan = { stops = { { id = "s", name = "S", x = x, y = y } } }
+    Route.legs = { { pts = pts, roads = {}, stop = Route.plan.stops[1] } }
+    Route.version, Route.legSerial = (Route.version or 0) + 1, (Route.legSerial or 0) + 1
+    return pts
+end
+test("along: the nearest point of a long route, skipping what cannot be nearer, is the nearest of all", function()
+    for _, n in ipairs({ 2, 3, 17, 101, 1001 }) do
+        local pts = longRoute(n, n)
+        local most = 0
+        for q = 1, 200 do
+            local x, y = math.random(3000, 9000), math.random(3000, 9000)
+            local want = nil
+            if n == 1 then want = math.sqrt((x - pts[1]) ^ 2 + (y - pts[2]) ^ 2) end
+            for i = 1, n - 1 do
+                local d = segDist(x, y, pts[i * 2 - 1], pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2])
+                if not want or d < want then want = d end
+            end
+            local got, work = Route.along(x, y)
+            near(got, want, 1e-9, "n=" .. n .. " q=" .. q)
+            if work > most then most = work end
+        end
+        -- 1000 segments looked at one by one would be 1000; chunks of 16 skipped by their box.
+        if n == 1001 then eq(most < 400, true, "work for the farthest of 200 points: " .. most) end
+    end
+    Route.plan, Route.legs = nil, {}
+end)
+test("along: a search's step does about the same work on a route ten times longer", function()
+    files = {} Store.open(1) Places.load()
+    for i = 1, 300 do Places.add("P" .. i, 4000 + (i * 37) % 2000, 4000 + (i * 53) % 2000, 0, "map_star") end
+    local realProject = Util.project
+    local function worst(n)
+        longRoute(n, 7)
+        local count, most = 0, 0
+        Util.project = function(...) count = count + 1 return realProject(...) end
+        local job = Search.job("kind:saved detour:far,long,short,near", 0, 0, 400, { along = Route.along })
+        local done = false
+        while not done do
+            count = 0
+            done = job.step()
+            if count > most then most = count end
+        end
+        Util.project = realProject
+        return most, #job.results
+    end
+    local short, shortN = worst(101)
+    local long, longN = worst(1001)
+    eq(shortN, 300) eq(longN, 300, "every place has a band on both")
+    -- A step is STEP_UNITS (40) of work, a unit for every 16 segments measured: at most about 640
+    -- segments, and one distance more that overruns it. Linear in the route it would be ~10 times.
+    eq(long <= 40 * 16 + 1000, true, "segments measured in the worst step of the long route: " .. long)
+    eq(long < short * 4, true, "short " .. short .. ", long " .. long)
+    Route.plan, Route.legs = nil, {}
+end)
+test("along: one distance looks at a few hundred pieces of the line, on one long leg or a hundred short ones", function()
+    -- One straight leg of 10000 segments.
+    local pts = {}
+    for i = 0, 10000 do pts[#pts + 1], pts[#pts + 2] = 1000 + i, 5000 end
+    Route.plan = { stops = { { id = "s", name = "S", x = 11000, y = 5000 } } }
+    Route.legs = { { pts = pts, roads = {}, stop = Route.plan.stops[1] } }
+    Route.along(0, 0) -- the boxes are made once, on the first
+    local most = 0
+    math.randomseed(3)
+    for _ = 1, 100 do
+        local x, y = math.random(0, 12000), math.random(4000, 6000)
+        local want = math.abs(y - 5000)
+        if x < 1000 then want = math.sqrt((x - 1000) ^ 2 + (y - 5000) ^ 2) elseif x > 11000 then want = math.sqrt((x - 11000) ^ 2 + (y - 5000) ^ 2) end
+        local got, work = Route.along(x, y)
+        near(got, want, 1e-9)
+        if work > most then most = work end
+    end
+    -- 40 groups of 256 segments: about 40 to look at, then one group's 16 boxes, then a few chunks.
+    eq(most < 200, true, "most work for one distance on 10000 segments: " .. most)
+    -- A hundred legs of a hundred points each, checked against every segment.
+    Route.plan = { stops = {} }
+    Route.legs = {}
+    math.randomseed(5)
+    local all = {}
+    for k = 1, 100 do
+        local leg, x, y = {}, math.random(0, 10000), math.random(0, 10000)
+        for _ = 1, 100 do
+            x, y = x + math.random(-40, 40), y + math.random(-40, 40)
+            leg[#leg + 1], leg[#leg + 2] = x, y
+        end
+        local stop = { id = "s" .. k, name = "S", x = x, y = y }
+        Route.plan.stops[k] = stop
+        Route.legs[k] = { pts = leg, roads = {}, stop = stop }
+        all[k] = leg
+    end
+    Route.version, Route.legSerial = (Route.version or 0) + 1, (Route.legSerial or 0) + 1
+    Route.along(0, 0)
+    most = 0
+    for q = 1, 100 do
+        local x, y = math.random(0, 10000), math.random(0, 10000)
+        local want = nil
+        for _, leg in ipairs(all) do
+            for i = 1, #leg / 2 - 1 do
+                local d = segDist(x, y, leg[i * 2 - 1], leg[i * 2], leg[i * 2 + 1], leg[i * 2 + 2])
+                if not want or d < want then want = d end
+            end
+        end
+        local got, work = Route.along(x, y)
+        near(got, want, 1e-9, "q=" .. q)
+        if work > most then most = work end
+    end
+    eq(most < 400, true, "most work for one distance on 100 legs: " .. most)
+    Route.plan, Route.legs = nil, {}
+end)
+test("along: a leg worked out has its boxes made by the route's own job, not by the first search", function()
+    town2() px, py = 100, 10
+    Route.clear()
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    local l = Route.legs[1]
+    eq(#l.pts >= 4, true) eq(l.boxes ~= nil, true, "made as the leg was worked out")
+    local _, work = Route.along(200, 50)
+    eq(work < 10, true, "the first distance makes nothing: " .. work)
+    -- A leg kept from a run that something newer took over before it made the boxes: the newer
+    -- run makes them.
+    l.boxes, l.groups = nil, nil
+    Route.calculate("again")
+    eq(Route.legs[1] == l, true, "the same leg kept") eq(l.boxes ~= nil, true, "its boxes made by the run that kept it")
+    Route.clear()
+end)
+test("a point along a street, found by halving, is the one found by walking it", function()
+    math.randomseed(11)
+    for _ = 1, 50 do
+        local n = math.random(1, 40)
+        local pts, cum, x, y = {}, { 0 }, 0, 0
+        for i = 1, n do
+            x, y = x + math.random(0, 30), y + math.random(-20, 20)
+            pts[#pts + 1], pts[#pts + 2] = x, y
+            if i > 1 then cum[i] = cum[i - 1] + math.sqrt((x - pts[i * 2 - 3]) ^ 2 + (y - pts[i * 2 - 2]) ^ 2) end
+        end
+        local total = cum[#cum]
+        for _, at in ipairs({ -5, 0, total / 3, total / 2, total, total + 10, math.random() * total }) do
+            -- By hand: the first point at least `at` along, the segment before it, the fraction of it.
+            local wx, wy = pts[1], pts[2]
+            for i = 2, #cum do
+                if at <= cum[i] or i == #cum then
+                    local span = cum[i] - cum[i - 1]
+                    local t = span > 0 and math.max(0, math.min(1, (at - cum[i - 1]) / span)) or 0
+                    wx, wy = pts[i * 2 - 3] + t * (pts[i * 2 - 1] - pts[i * 2 - 3]), pts[i * 2 - 2] + t * (pts[i * 2] - pts[i * 2 - 2])
+                    break
+                end
+            end
+            local gx, gy = Roads.pointAlong(pts, cum, at)
+            near(gx, wx, 1e-9) near(gy, wy, 1e-9)
+        end
+    end
 end)
 test("a preview made while legs are still worked out says it is rough", function()
     town2() px, py = 0, 100
@@ -1194,6 +1360,192 @@ test("approach only keeps the way to the chosen road and the road, works out the
     Route.calculate("test")
     ok, info = Route.recalculateApproach(Route.plan.stops[2])
     eq(ok, true) eq(info.whole, true) eq(info.blocked, nil)
+    Route.clear() Route.resetUndo()
+end)
+-- The way to a chosen road (NAV-17, "approach to a road entry") --------------------------------------------
+-- town2's ring: A St (x=100) and B St (x=300) run from Back St (y=0) down to Main St (y=100), so the four
+-- junctions are (100,0), (300,0), (100,100) and (300,100). Main St has a stretch west of (100,100) as well; the
+-- 3 tiles of Back St past each of its junctions are not roads of their own, so a point there is on the junction.
+local function pointsOf(leg) local out = {} for i = 1, #leg.pts do out[i] = leg.pts[i] end return out end
+-- Whether a[i] is b[i + shift] for i from `from` to `to`.
+local function sameNumbers(a, b, from, to, shift)
+    for i = from, to do if a[i] ~= b[i + (shift or 0)] then return false end end
+    return true
+end
+-- A turn right round (the way on opposite to the way driven) only ever at a junction of the roads.
+local function turnsRoundOnlyAtJunctions(leg)
+    local p = leg.pts
+    for i = 2, #p / 2 - 1 do
+        local ax, ay, bx, by = p[i * 2 - 1] - p[i * 2 - 3], p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1], p[i * 2 + 2] - p[i * 2]
+        if ax * bx + ay * by < 0 and math.abs(ax * by - ay * bx) < 0.01 then
+            local atJunction = false
+            for _, n in ipairs(Roads.nodes) do if Util.dist(n.x, n.y, p[i * 2 - 1], p[i * 2]) < 0.5 then atJunction = true end end
+            if not atJunction then return false end
+        end
+    end
+    return true
+end
+local function ring(startX, startY)
+    town2() px, py, now, driving = startX, startY, 0, true
+    Route.clear() Route.resetUndo()
+end
+test("the way to a chosen road is worked out again; the road, what follows it and what comes before are not touched", function()
+    -- Main St (the stretch (100,100)-(300,100), driven east), then Back St (the stretch (100,0)-(300,0), west).
+    ring(50, 100)
+    Route.goTo({ name = "Goal", x = 98, y = 0 }) Route.addStop({ name = "Later", x = 300, y = 10 }, "last")
+    local goal = Route.plan.stops[1]
+    local main, back, b = Roads.at(200, 100, 10), Roads.at(200, 0, 10), Roads.at(300, 50, 10)
+    Route.chooseRoad(main, "use", "E", nil, goal) Route.chooseRoad(back, "use", "W", nil, goal)
+    local old, later = Route.legs[1], Route.legs[2]
+    -- By hand: 50 east to the junction (100,100), Main St 200 to (300,100), B St up 100 to (300,0), Back St 200 west
+    -- to (100,0), where the goal (98,0) is, 2 tiles off the road: 50 + 200 + 100 + 200.
+    near(old.length, 550, 1) near(old.viaSpans[1][1], 50, 0.5) near(old.viaSpans[1][2], 250, 0.5)
+    near(old.viaSpans[2][1], 350, 0.5) near(old.viaSpans[2][2], 550, 0.5)
+    local oldPts = pointsOf(old)
+    eq(#oldPts, 10, "five points: the start and four junctions")
+    -- B St is shut. Only the way to Back St is worked out again: from (300,100), where Main St ends, to
+    -- (300,0). B St is out, so it is Main St back west 200, A St up 100, and Back St east 200 to (300,0).
+    Route.plan.avoid[1] = Roads.keyOf(b)
+    eq(Route.roadApproachApplies(back), true)
+    local undone = #Route.undo
+    local told = nil
+    Route.onEntry = function(stop, why) told = { stop = stop.name, why = why } end
+    local ok, info = Route.recalculateRoadApproach(back)
+    Route.onEntry = nil
+    eq(ok, true) eq(info.whole, false) eq(info.street, "Back St") eq(told ~= nil and told.stop, "Goal") eq(told.why, nil)
+    eq(#Route.undo, undone + 1, "one change for undo")
+    local leg = Route.legs[1]
+    eq(leg ~= old, true, "a new leg") eq(Route.legs[2], later, "the next stop's leg is the one it was")
+    -- 250 kept (to (300,100)); 500 new; then Back St west 200 as it was: 250 + 500 + 200.
+    near(leg.length, 950, 1)
+    -- The way to the first road is as it was; the new way follows as worked out by hand ((100,100), (100,0)),
+    -- then the road is entered at (300,0) and the rest is as it was.
+    local want = { 50, 100, 100, 100, 300, 100, 100, 100, 100, 0, 300, 0, 100, 0 }
+    eq(#leg.pts, #want)
+    for i = 1, #want do near(leg.pts[i], want[i], 0.01) end
+    eq(sameNumbers(leg.pts, oldPts, 1, 6), true, "the way to the first road is untouched")
+    eq(sameNumbers(leg.pts, oldPts, 11, 14, -4), true, "the road and what follows are untouched")
+    near(leg.viaSpans[1][1], 50, 0.5) near(leg.viaSpans[1][2], 250, 0.5)
+    near(leg.viaSpans[2][1], 750, 0.5) near(leg.viaSpans[2][2], 950, 0.5)
+    local streets = {}
+    for _, r in ipairs(leg.roads) do streets[#streets + 1] = r.street.name end
+    eq(table.concat(streets, ","), "Main St,A St,Back St", "Main St (to the road and back), A St, Back St")
+    eq(leg.edges[b.id], nil, "the shut stretch is not on it") eq(leg.edges[main.id], true) eq(leg.edges[back.id], true)
+    eq(turnsRoundOnlyAtJunctions(leg), true, "it turns round at junctions only")
+    -- Undo puts the leg back as it was, not one worked out afresh; redo puts the new one back.
+    eq(Route.undoLast(), true) eq(Route.legs[1], old, "the old leg is back")
+    eq(#Route.plan.avoid, 1, "the plan is as it was when it was asked")
+    eq(Route.redoLast(), true) eq(Route.legs[1], leg, "and the new one again") near(Route.legs[1].length, 950, 1)
+    eq(Route.undoLast(), true) eq(Route.legs[1], old)
+    Route.clear() Route.resetUndo()
+end)
+test("a way to a road from the middle of a stretch goes on the way it was going, never turning round there", function()
+    ring(50, 100)
+    Route.goTo({ name = "Goal", x = 98, y = 0 })
+    local goal = Route.plan.stops[1]
+    local main, back = Roads.at(200, 100, 10), Roads.at(200, 0, 10)
+    -- A St is dear (avoid if possible, four times the cost), so that the ways round do not tie.
+    local a = Roads.keyOf(Roads.at(100, 50, 10)) a.soft = true
+    Route.plan.avoid[1] = a
+    Route.calculate("test")
+    -- The first road: the part of Main St from x=250 to x=150, going west. It is entered at (250,100)
+    -- coming from the east, so the leg first goes on to (300,100) and comes back: 250 + 50, then the part, 100.
+    Route.choosePart(main, 250, 100, 150, 100, false, goal)
+    Route.chooseRoad(back, "use", "W", nil, goal)
+    local old = Route.legs[1]
+    -- From (150,100), going west, the way on is to (100,100) (50), then, with A St dear, Main St east 200 and
+    -- B St up 100 to (300,0): 350. Turning round at once it would be 150 east and 100 up: 250. Then Back St 200.
+    near(old.viaSpans[1][2], 400, 1) near(old.viaSpans[2][1], 750, 1)
+    near(old.length, 400 + 350 + 200, 1)
+    -- The way to the first road, then the way to the second, each worked out again on its own.
+    local ok, info = Route.recalculateRoadApproach(main)
+    eq(ok, true) eq(info.whole, false)
+    near(Route.legs[1].length, 400 + 350 + 200, 1)
+    ok, info = Route.recalculateRoadApproach(back)
+    eq(ok, true) eq(info.whole, false)
+    local leg = Route.legs[1]
+    eq(leg ~= old, true, "worked out again")
+    near(leg.length, 400 + 350 + 200, 1, "the way is 350, not the 250 of turning round in the middle of Main St")
+    near(leg.viaSpans[2][1], 750, 1)
+    -- The point where the part ends is (150,100); the next point is (100,100), west, as it was going.
+    local at = nil
+    for i = 1, #leg.pts / 2 do if math.abs(leg.pts[i * 2 - 1] - 150) < 0.01 and leg.pts[i * 2] == 100 then at = i end end
+    eq(at ~= nil, true) near(leg.pts[at * 2 + 1], 100, 0.01) near(leg.pts[at * 2 + 2], 100, 0.01)
+    eq(turnsRoundOnlyAtJunctions(leg), true)
+    Route.clear() Route.resetUndo()
+end)
+test("what comes after the road is kept as it was even where a whole recalculation would now give another way", function()
+    -- Start on A St (100,50); the road is Main St east; the goal is on A St (100,10). Main St east is 200 and
+    -- ends at (300,100). The way on to the goal, back west 200 and 90 up A St (290), beats up B St
+    -- and along Back St (100 + 200 + 10 = 310).
+    ring(100, 50)
+    Route.goTo({ name = "Goal", x = 100, y = 10 })
+    local main = Roads.at(200, 100, 10)
+    Route.chooseRoad(main, "use", "E", nil, Route.plan.stops[1])
+    local old = Route.legs[1]
+    near(old.length, 50 + 200 + 290, 1)
+    local oldPts = pointsOf(old)
+    -- Now A St is dear (four times the cost): a whole recalculation would take the other way (the 90 on A St
+    -- costing 360 against 340 for the 100 + 200 round, ending 10 tiles off the road at (100,0), which is
+    -- 30 against the 40 of the last 10 on A St): 50 + 200 + 300 = 550, not 540. The way to the road has no
+    -- other way than 50 down A St (up and round it is 700 dear), so working out only that way changes nothing.
+    local a = Roads.keyOf(Roads.at(100, 50, 10)) a.soft = true
+    Route.plan.avoid[1] = a
+    local ok, info = Route.recalculateRoadApproach(main)
+    eq(ok, true) eq(info.whole, false)
+    local leg = Route.legs[1]
+    eq(leg ~= old, true, "a new leg")
+    near(leg.length, 540, 1, "the way on from the road is kept")
+    eq(#leg.pts, #oldPts) eq(sameNumbers(leg.pts, oldPts, 1, #oldPts), true, "every point is as it was")
+    -- A whole recalculation of the leg, for the contrast, is the 550 one.
+    Route.recalculate(Route.plan.stops[1], false)
+    near(Route.legs[1].length, 550, 1)
+    Route.clear() Route.resetUndo()
+end)
+test("a part kept that is now never to be driven is not kept, and a way that cannot be found says so", function()
+    ring(50, 100)
+    Route.goTo({ name = "Goal", x = 98, y = 0 })
+    local goal = Route.plan.stops[1]
+    local main, back, b = Roads.at(200, 100, 10), Roads.at(200, 0, 10), Roads.at(300, 50, 10)
+    Route.chooseRoad(main, "use", "E", nil, goal) Route.chooseRoad(back, "use", "W", nil, goal)
+    -- Back St itself, the road, is kept with what follows it, so a rule against it is not kept for: the whole leg, said.
+    Route.plan.avoid[1] = Roads.keyOf(back)
+    local ok, info = Route.recalculateRoadApproach(back)
+    eq(ok, true) eq(info.whole, true) eq(info.blocked, true)
+    Route.plan.avoid = {}
+    Route.calculate("test")
+    -- Nothing but Main St back west is left to reach Back St by (A St and B St are shut and are not kept parts):
+    -- no way, so the whole leg is worked out and says what is wrong with it.
+    Route.plan.avoid = { Roads.keyOf(b), Roads.keyOf(Roads.at(100, 50, 10)) }
+    local message = "none"
+    Route.onEntry = function(_, why) message = why end
+    ok, info = Route.recalculateRoadApproach(back)
+    Route.onEntry = nil
+    eq(ok, true) eq(info.whole, false) eq(message, "no way to the road from where the part before it ends")
+    eq(Route.legs[1].direct, true)
+    eq(type(Route.legs[1].why), "string")
+    Route.clear() Route.resetUndo()
+end)
+test("the way to a road is offered only where there is one, and refused without a trace where there is nothing to work out", function()
+    ring(50, 100)
+    Route.goTo({ name = "Goal", x = 98, y = 0 })
+    local goal = Route.plan.stops[1]
+    local main, back, b = Roads.at(200, 100, 10), Roads.at(200, 0, 10), Roads.at(300, 50, 10)
+    local ok, why = Route.roadApproachApplies(main)
+    eq(ok, false) eq(why, "no road chosen here")
+    Route.chooseRoad(main, "use", "E", nil, goal)
+    eq(Route.roadApproachApplies(main), true) eq(Route.roadApproachApplies(back), false)
+    -- A road that begins where the one before it ends has no way to it: B St going north from (300,100),
+    -- where Main St east ends.
+    Route.chooseRoad(b, "use", "N", nil, goal)
+    ok, why = Route.roadApproachApplies(b)
+    eq(ok, false) eq(why, "starts where the part before it ends")
+    local undos, legs = #Route.undo, Route.legs[1]
+    ok, why = Route.recalculateRoadApproach(b)
+    eq(ok, false) eq(Route.legs[1], legs, "nothing was worked out") eq(#Route.undo, undos, "and nothing to undo")
+    -- A road of a stop already reached is not on a leg any more.
+    Route.plan.stops[1].done = true
+    eq(Route.roadApproachApplies(main), false)
     Route.clear() Route.resetUndo()
 end)
 test("the time and distance to every stop still to go, each time meaning apart and the stays apart from both", function()
@@ -1461,6 +1813,331 @@ test("a container that is gone stops counting and being offered, until it is see
     eq(Memory.buildings.b1.seen, 0, "still gone after a restart") eq(#Memory.holding({ "Axe" }, 0, 0), 0)
     Memory.observe(seen({ Axe = 2 }, 5), true) eq(Memory.buildings.b1.seen, 1) eq(Memory.holding({ "Axe" }, 0, 0)[1].count, 2)
 end)
+test("a different container where a gone one stood does not inherit its history", function()
+    -- Expected by hand from MEM-05: a coordinate and a type are not an identity; what was seen to leave is not what stands there now.
+    Memory.reset() local b = { id = "b1", x = 0, y = 0, x2 = 20, y2 = 20 }
+    local first = Memory.observe(seen({ Axe = 1 }, 1), true)
+    Memory.setFlag(first, "mine", true) Memory.setFlag(first, "note", "good stuff")
+    Memory.setGone(first)
+    local record, change, old = Memory.observe(seen({ Axe = 1 }, 50), true)
+    eq(change, nil, "no change is made up against the one that left") eq(old, nil, "nothing to compare with")
+    eq(record.first, 50) eq(record.mine, nil) eq(record.note, nil)
+    assert(Memory.find("10,10,0:crate:0", 10, 10) == record, "the slot is the new one's")
+    local aside = Memory.find("10,10,0:crate:0~1", 10, 10)
+    assert(aside == first and aside.gone and aside.note == "good stuff" and aside.mine and aside.first == 1, "what the player wrote is kept, set aside")
+    eq(Memory.total, 2) eq(Memory.buildings.b1.seen, 1) eq(#Memory.holding({ "Axe" }, 0, 0), 1)
+    files = {} Store.open(1) Memory.save() Memory.load()
+    eq(Memory.total, 2) eq(Memory.find("10,10,0:crate:0~1", 10, 10).note, "good stuff") eq(Memory.find("10,10,0:crate:0", 10, 10).first, 50)
+    eq(Memory.buildings.b1.seen, 1, "recounted: only the live one")
+    -- Another one at the same place later takes the next free name.
+    Memory.setGone(Memory.find("10,10,0:crate:0", 10, 10))
+    Memory.observe(seen({}, 90), true) assert(Memory.find("10,10,0:crate:0~2", 10, 10))
+end)
+test("a piece of furniture put down again keeps who it is, not what it held", function()
+    -- The game empties a container before it can be picked up and a placed one starts empty (ISMoveableSpriteProps, IsoObject:isObjectNoContainerOrEmpty).
+    Memory.reset() local token = {}
+    local r = Memory.observe(seen({ Axe = 2 }, 1), true)
+    Memory.setFlag(r, "mine", true) Memory.setFlag(r, "note", "good stuff")
+    eq(Memory.lift(token, { { type = "crate", record = r } }), true)
+    eq(r.gone, true) eq(Memory.buildings.b1.seen, 0) eq(#Memory.holding({ "Axe" }, 0, 0), 0)
+    local at = seen({}, 100, { key = "50,50,0:crate:0", x = 50, y = 50 })
+    local out = Memory.lower(token, { at })
+    local n = out[1]
+    eq(n.first, 1) eq(n.mine, true) eq(n.note, "good stuff") eq(n.playerMade, true) eq(n.count, 0) eq(n.change, nil) eq(n.at, 100)
+    eq(Memory.find("10,10,0:crate:0", 10, 10), nil, "its old record went with it")
+    eq(Memory.total, 1) eq(Memory.buildings.b1.seen, 1) eq(Memory.carried[token], nil)
+    -- Put down on its own square (turned round): the same record, in place.
+    local t2 = {}
+    Memory.lift(t2, { { type = "crate", record = n } })
+    out = Memory.lower(t2, { seen({}, 120, { key = "50,50,0:crate:0", x = 50, y = 50 }) })
+    eq(out[1].first, 1) eq(out[1].mine, true) eq(Memory.total, 1) eq(Memory.buildings.b1.seen, 1)
+    assert(Memory.find("50,50,0:crate:0", 50, 50) == out[1])
+end)
+test("a piece that was not lifted here starts fresh, and what held its slot is set aside", function()
+    Memory.reset()
+    local stale = Memory.observe(seen({ Axe = 3 }, 1), true)
+    Memory.setFlag(stale, "note", "old")
+    local out = Memory.lower({}, { seen({}, 60) })
+    local n = out[1]
+    eq(n.first, 60) eq(n.note, nil) eq(n.playerMade, true) eq(n.change, nil)
+    assert(stale.gone and stale.key == "10,10,0:crate:0~1" and stale.note == "old" and stale.first == 1)
+    eq(#Memory.holding({ "Axe" }, 0, 0), 0, "nothing of the old one is offered") eq(Memory.total, 2) eq(Memory.buildings.b1.seen, 1)
+    eq(Memory.lower(nil, { seen({}, 61, { key = "20,20,0:crate:0", x = 20, y = 20 }) })[1].first, 61)
+end)
+test("containers of a piece are paired only where the pairing is certain", function()
+    Memory.reset()
+    local a = Memory.observe(seen({ Axe = 1 }, 1, { key = "1,1,0:fridge:0", type = "fridge", x = 1, y = 1 }), true)
+    local c = Memory.observe(seen({ Axe = 1 }, 2, { key = "1,1,0:freezer:0", type = "freezer", x = 1, y = 1 }), true)
+    local t = {}
+    Memory.lift(t, { { type = "fridge", record = a }, { type = "freezer", record = c } })
+    -- Put down with the containers in the other order: types pair, positions do not matter.
+    local out = Memory.lower(t, { seen({}, 9, { key = "5,5,0:freezer:0", type = "freezer", x = 5, y = 5 }), seen({}, 9, { key = "5,5,0:fridge:0", type = "fridge", x = 5, y = 5 }) })
+    eq(out[1].first, 2) eq(out[2].first, 1)
+    -- Two crates lifted, put down as three or one: not known which is which.
+    Memory.reset()
+    local r1 = Memory.observe(seen({}, 1, { key = "1,1,0:crate:0", x = 1, y = 1 }), true)
+    local r2 = Memory.observe(seen({}, 2, { key = "1,1,0:crate:1", x = 1, y = 1 }), true)
+    t = {} Memory.lift(t, { { type = "crate", record = r1 }, { type = "crate", record = r2 } })
+    out = Memory.lower(t, { seen({}, 9, { key = "7,7,0:crate:0", x = 7, y = 7 }) })
+    eq(out[1].first, 9, "one put down of two lifted") assert(r1.gone and r2.gone)
+    -- Two of the same type pair in order.
+    Memory.reset()
+    r1 = Memory.observe(seen({}, 1, { key = "1,1,0:crate:0", x = 1, y = 1 }), true)
+    r2 = Memory.observe(seen({}, 2, { key = "1,1,0:crate:1", x = 1, y = 1 }), true)
+    t = {} Memory.lift(t, { { type = "crate", record = r1 }, { type = "crate", record = r2 } })
+    out = Memory.lower(t, { seen({}, 9, { key = "7,7,0:crate:0", x = 7, y = 7 }), seen({}, 9, { key = "7,7,0:crate:1", x = 7, y = 7 }) })
+    eq(out[1].first, 1) eq(out[2].first, 2)
+    -- A container never seen has no history to take; the one seen still does.
+    Memory.reset()
+    r2 = Memory.observe(seen({}, 2, { key = "1,1,0:crate:1", x = 1, y = 1 }), true)
+    t = {} Memory.lift(t, { { type = "crate", record = nil }, { type = "crate", record = r2 } })
+    out = Memory.lower(t, { seen({}, 9, { key = "7,7,0:crate:0", x = 7, y = 7 }), seen({}, 9, { key = "7,7,0:crate:1", x = 7, y = 7 }) })
+    eq(out[1].first, 9) eq(out[2].first, 2)
+    Memory.reset() eq(Memory.lift({}, { { type = "crate" } }), false, "nothing remembered, nothing carried") eq(#Memory.carriedOrder, 0)
+end)
+test("only the latest pieces carried are followed", function()
+    Memory.reset() local limit = Memory.CARRIED
+    Memory.CARRIED = 2
+    local tokens = { {}, {}, {} }
+    for i, t in ipairs(tokens) do
+        local r = Memory.observe(seen({}, i, { key = i .. ",1,0:crate:0", x = i, y = 1 }), true)
+        Memory.lift(t, { { type = "crate", record = r } })
+    end
+    Memory.CARRIED = limit
+    eq(#Memory.carriedOrder, 2) eq(Memory.carried[tokens[1]], nil)
+    eq(Memory.lower(tokens[1], { seen({}, 9, { key = "9,9,0:crate:0", x = 9, y = 9 }) })[1].first, 9, "forgotten: new")
+    eq(Memory.lower(tokens[3], { seen({}, 9, { key = "8,8,0:crate:0", x = 8, y = 8 }) })[1].first, 3, "still carried: followed")
+end)
+test("what a saved record says about who made it is checked field by field", function()
+    files = {} Store.open(1) local dir = "KnoxAtlas/" .. Store.world .. "/"
+    files[dir .. "cells.txt"] = '{"cell":"0_0"}\n#end'
+    files[dir .. "seen-0_0.txt"] = '{"at":12,"count":0,"key":"10,10,0:crate:0","items":{},"type":"crate","x":10,"y":10,"z":0,"playerMade":"yes","note":"kept"}\n'
+        .. '{"at":12,"count":0,"key":"11,10,0:crate:0","items":{},"type":"crate","x":11,"y":10,"z":0,"playerMade":true}\n#end'
+    Memory.load()
+    eq(Memory.total, 2) eq(Memory.find("10,10,0:crate:0", 10, 10).playerMade, nil) eq(Memory.find("10,10,0:crate:0", 10, 10).note, "kept", "the rest of the row stays")
+    eq(Memory.find("11,10,0:crate:0", 11, 10).playerMade, true)
+    -- Once known, it stays known on the next look.
+    local r = Memory.observe(seen({}, 20, { key = "11,10,0:crate:0", x = 11, y = 10 }), true) eq(r.playerMade, true)
+end)
+-- Watch: the hooks on the game's own functions, with stand-ins for the game's objects. These check that the wiring does what
+-- it was written to (follows the same Moveable, passes results through, waits for arrival); that the game behaves as the
+-- stand-ins do was read from its code, not run (docs/developing.md).
+do
+    -- Loading Watch loads Snap, which gives the log a snapshot of the game's windows: not wanted by what follows.
+    local snapshot = Log.snapshot
+    local Watch = require "KnoxAtlas/Watch"
+    local now, client = 1000, false
+    local saved = { getTimestampMs = getTimestampMs, isClient = isClient, getGameTime = getGameTime, instanceof = instanceof,
+        ISMoveableSpriteProps = ISMoveableSpriteProps, ISInventoryPane = ISInventoryPane }
+    local function java(list, size) return { size = function() return #list end, get = function(_, i) return list[i + 1] end, isEmpty = function() return #list == 0 end } end
+    local function square(x, y) local sq = { objects = {} }
+        sq.getX, sq.getY, sq.getZ = function() return x end, function() return y end, function() return 0 end
+        sq.getObjects = function() return java(sq.objects) end
+        sq.getRoom, sq.getBuilding = function() return nil end, function() return nil end
+        return sq end
+    local function item(kind) return { getFullType = function() return kind end } end
+    -- A piece of furniture with containers of the given types on a square.
+    local function piece(sq, types, held)
+        local o = { classes = { IsoObject = true }, containers = {} }
+        o.getContainerCount = function() return #o.containers end
+        o.getContainerByIndex = function(_, i) return o.containers[i + 1] end
+        o.getSquare = function() return sq end
+        for i, kind in ipairs(types) do
+            local c = { list = {}, kind = kind }
+            for _, it in ipairs(held and held[i] or {}) do c.list[#c.list + 1] = it end
+            c.getType = function() return kind end
+            c.getParent = function() return o end
+            c.getContainingItem, c.getVehiclePart = function() return nil end, function() return nil end
+            c.getItems = function() return java(c.list) end
+            c.contains = function(_, it) for _, x in ipairs(c.list) do if x == it then return true end end return false end
+            c.isExplored, c.isHasBeenLooted, c.getCustomName = function() return true end, function() return false end, function() return nil end
+            c.getContentsWeight, c.getCapacity, c.getSourceGrid = function() return 0 end, function() return 50 end, function() return nil end
+            o.containers[i] = c
+        end
+        table.insert(sq.objects, o)
+        return o
+    end
+    local function leave(o) for i, x in ipairs(o.getSquare().objects) do if x == o then table.remove(o.getSquare().objects, i) break end end end
+    getTimestampMs, isClient = function() return now end, function() return client end
+    getGameTime = function() return { getWorldAgeHours = function() return 100 end } end
+    instanceof = function(o, cls) return type(o) == "table" and o.classes ~= nil and o.classes[cls] == true end
+    local player = { classes = { IsoPlayer = true }, isLocalPlayer = function() return true end }
+    local other = { classes = { IsoPlayer = true }, isLocalPlayer = function() return false end }
+
+    test("a piece picked up and put down by the player is followed, results passed through", function()
+        Memory.reset() Watch.reset() Watch.moveHooked = false
+        local made, placed = item("Moveables.Wardrobe"), nil
+        local calls = {}
+        -- Stand-ins for what ISMoveableSpriteProps does: the object leaves (event first), an item is made; put down: an object is made.
+        ISMoveableSpriteProps = {
+            pickUpMoveableInternal = function(self, character, sq, object, sprInstance, spriteName, createItem, rotating)
+                calls[#calls + 1] = { createItem, rotating }
+                Watch.removed(object) leave(object) return made
+            end,
+            placeMoveableInternal = function(self, character, sq, it, spriteName) return placed end,
+        }
+        Watch.installMoves()
+        local sq1, sq2 = square(10, 10), square(50, 50)
+        local old = piece(sq1, { "wardrobe" })
+        local r = Memory.observe({ key = "10,10,0:wardrobe:0", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
+        Memory.setFlag(r, "note", "mine")
+        local got = ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sq1, old, nil, "sprite", true, false)
+        assert(got == made, "the game's result is passed on") eq(calls[1][1], true) eq(calls[1][2], false)
+        eq(r.gone, true) assert(Memory.carried[made])
+        placed = piece(sq2, { "wardrobe" })
+        assert(ISMoveableSpriteProps.placeMoveableInternal({}, player, sq2, made, "sprite") == placed, "the placed object is passed on")
+        local n = Memory.find("50,50,0:wardrobe:0", 50, 50)
+        assert(n, "a record at the new place") eq(n.first, 1) eq(n.note, "mine") eq(n.playerMade, true) eq(n.count, 0) eq(n.at, 100)
+        eq(Memory.find("10,10,0:wardrobe:0", 10, 10), nil) eq(Memory.carried[made], nil)
+        -- Hooking twice does not stack.
+        local again = ISMoveableSpriteProps.pickUpMoveableInternal Watch.installMoves() assert(again == ISMoveableSpriteProps.pickUpMoveableInternal)
+    end)
+    test("a piece not lifted by the player, or lifted as a child sprite, is not followed", function()
+        Memory.reset() Watch.reset() Watch.moveHooked = false
+        local made, placed = item("Moveables.Wardrobe"), nil
+        ISMoveableSpriteProps = { pickUpMoveableInternal = function() return made end, placeMoveableInternal = function() return placed end }
+        Watch.installMoves()
+        local sq1 = square(10, 10)
+        local old = piece(sq1, { "wardrobe" })
+        Memory.observe({ key = "10,10,0:wardrobe:0", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
+        ISMoveableSpriteProps.pickUpMoveableInternal({}, other, sq1, old, nil, "s", true, false)
+        ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sq1, old, {}, "s", true, false)
+        eq(Memory.carried[made], nil) eq(Memory.find("10,10,0:wardrobe:0", 10, 10).gone, nil, "a poster taken off does not move the furniture")
+        -- Put down by someone else: nothing is made of it here.
+        placed = piece(square(5, 5), { "wardrobe" })
+        ISMoveableSpriteProps.placeMoveableInternal({}, other, placed:getSquare(), made, "s")
+        eq(Memory.find("5,5,0:wardrobe:0", 5, 5), nil)
+    end)
+    test("a piece rotated where the game puts down another like it carried: each keeps its own history", function()
+        Memory.reset() Watch.reset() Watch.moveHooked = false
+        local itemA, itemB, made, placed = item("Moveables.Crate"), item("Moveables.Crate"), nil, nil
+        ISMoveableSpriteProps = {
+            pickUpMoveableInternal = function(self, character, sq, object) Watch.removed(object) leave(object) return made end,
+            placeMoveableInternal = function() return placed end,
+        }
+        Watch.installMoves()
+        -- B is carried, with its note.
+        local sqB, sqA, sq3 = square(20, 20), square(10, 10), square(30, 30)
+        local b = piece(sqB, { "crate" })
+        Memory.setFlag(Memory.observe({ key = "20,20,0:crate:0", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true), "note", "B")
+        made = itemB
+        ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqB, b, nil, "s", true, false)
+        -- A is rotated: picked up (rotating), and the game puts down the first crate it finds: B's item.
+        local a = piece(sqA, { "crate" })
+        Memory.setFlag(Memory.observe({ key = "10,10,0:crate:0", x = 10, y = 10, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true), "note", "A")
+        made = itemA
+        ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqA, a, nil, "s", true, true)
+        placed = piece(sqA, { "crate" })
+        ISMoveableSpriteProps.placeMoveableInternal({}, player, sqA, itemB, "s")
+        local here = Memory.find("10,10,0:crate:0", 10, 10)
+        assert(here, "the rotated crate is remembered") eq(here.note, "A", "the rotated crate keeps its own note") eq(here.first, 2)
+        -- The crate still carried (the game's item A now) is B, and goes down with B's history.
+        placed = piece(sq3, { "crate" })
+        ISMoveableSpriteProps.placeMoveableInternal({}, player, sq3, itemA, "s")
+        local there = Memory.find("30,30,0:crate:0", 30, 30)
+        assert(there) eq(there.note, "B") eq(there.first, 1)
+    end)
+    test("a rotation whose put down did not happen is not taken for part of a later put down", function()
+        Memory.reset() Watch.reset() Watch.moveHooked = false Watch.rotating = {}
+        local itemA, itemB, made, placed = item("Moveables.Crate"), item("Moveables.Crate"), nil, nil
+        ISMoveableSpriteProps = {
+            pickUpMoveableInternal = function(self, character, sq, object) Watch.removed(object) leave(object) return made end,
+            placeMoveableInternal = function() return placed end,
+        }
+        Watch.installMoves()
+        local sqA, sqB, sq3 = square(10, 10), square(20, 20), square(30, 30)
+        local b = piece(sqB, { "crate" })
+        Memory.setFlag(Memory.observe({ key = "20,20,0:crate:0", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true), "note", "B")
+        made = itemB
+        ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqB, b, nil, "s", true, false)
+        local a = piece(sqA, { "crate" })
+        Memory.setFlag(Memory.observe({ key = "10,10,0:crate:0", x = 10, y = 10, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true), "note", "A")
+        made = itemA
+        ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqA, a, nil, "s", true, true)
+        -- The game could not put it down (nothing placed).
+        placed = nil
+        ISMoveableSpriteProps.placeMoveableInternal({}, player, sqA, itemA, "s")
+        -- Later, B is put down somewhere else: it is B, with B's history.
+        placed = piece(sq3, { "crate" })
+        ISMoveableSpriteProps.placeMoveableInternal({}, player, sq3, itemB, "s")
+        local there = Memory.find("30,30,0:crate:0", 30, 30)
+        assert(there) eq(there.note, "B") eq(there.first, 1)
+    end)
+    test("an object leaving its square sets what is remembered of its containers gone", function()
+        Memory.reset() Watch.reset()
+        local sq = square(3, 4)
+        local o = piece(sq, { "crate", "crate" })
+        Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { Axe = 1 }, count = 1, at = 1 }, true)
+        Memory.observe({ key = "3,4,0:crate:1", x = 3, y = 4, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Watch.removed(o) Watch.removed(o)
+        eq(Memory.find("3,4,0:crate:0", 3, 4).gone, true) eq(Memory.find("3,4,0:crate:1", 3, 4).gone, true)
+        Watch.removed({ classes = {} }) Watch.removed(piece(square(9, 9), { "crate" }))
+        -- A new one on the same square is a new container.
+        local r = Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { Axe = 1 }, count = 1, at = 50 }, true)
+        eq(r.first, 50)
+    end)
+    test("a transfer is looked at again only once its items have arrived", function()
+        Memory.reset() Watch.reset()
+        local sq = square(3, 4)
+        local o = piece(sq, { "crate" }, { { item("Base.Axe") } })
+        local crate = o.containers[1]
+        local axe = crate.list[1]
+        local mine = { list = {}, contains = function(self, it) for _, x in ipairs(self.list) do if x == it then return true end end return false end }
+        Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { ["Base.Axe"] = 1 }, count = 1, at = 1 }, true)
+        client = true
+        -- The player's items are not on the way yet: the crate still shows the axe.
+        Watch.expect(crate, "transfer", function() return Watch.arrival(mine, { axe }) end, 1000, 5000)
+        now = now + 1100 Watch.rechecks()
+        eq(Memory.find("3,4,0:crate:0", 3, 4).items["Base.Axe"], 1, "not confirmed: the old baseline stands")
+        -- It arrives: the crate is empty and the baseline is what the player left.
+        table.remove(crate.list, 1) table.insert(mine.list, axe)
+        now = now + 250 Watch.rechecks()
+        local r = Memory.find("3,4,0:crate:0", 3, 4)
+        eq(r.items["Base.Axe"], nil) eq(r.count, 0) eq(r.change, nil, "the player's own: not a change") eq(Watch.recheck, nil)
+        -- Never arrives: nothing is taken, and it stops waiting.
+        table.insert(crate.list, item("Base.Nails"))
+        Watch.expect(crate, "transfer", function() return "none" end, 1000, 5000)
+        now = now + 1100 Watch.rechecks() assert(Watch.recheck, "still waiting")
+        now = now + 5000 Watch.rechecks() eq(Watch.recheck, nil)
+        eq(Memory.find("3,4,0:crate:0", 3, 4).count, 0, "nothing taken from an unconfirmed one")
+        -- Some arrived and the rest never will (the destination was full): after the wait it is taken as it stands.
+        Watch.expect(crate, "transfer", function() return "some" end, 1000, 5000)
+        now = now + 1100 Watch.rechecks() eq(Memory.find("3,4,0:crate:0", 3, 4).count, 0, "waits first")
+        now = now + 5000 Watch.rechecks() eq(Memory.find("3,4,0:crate:0", 3, 4).count, 1) eq(Watch.recheck, nil)
+        -- In single player nothing is waited for.
+        client = false
+        table.insert(crate.list, item("Base.Hammer"))
+        Watch.expect(crate, "transfer", function() return "some" end, 300, 0)
+        now = now + 300 Watch.rechecks() eq(Memory.find("3,4,0:crate:0", 3, 4).count, 2)
+        -- A container that is not at a fixed place is not waited for at all.
+        Watch.expect({ getParent = function() return nil end, getType = function() return "floor" end, getVehiclePart = function() return nil end }, "transfer", function() return "all" end, 1, 1)
+        eq(Watch.recheck, nil)
+    end)
+    test("Remove all on a container is taken as the player's own once it is empty", function()
+        Memory.reset() Watch.reset() Watch.emptyingHooked = false
+        local sq = square(3, 4)
+        local o = piece(sq, { "garbage" }, { { item("Base.Rag"), item("Base.Rag") } })
+        local bin = o.containers[1]
+        Memory.observe({ key = "3,4,0:garbage:0", x = 3, y = 4, z = 0, type = "garbage", items = { ["Base.Rag"] = 2 }, count = 2, at = 1 }, true)
+        local asked = 0
+        ISInventoryPane = { onConfirmDelete = function(self, button) asked = asked + 1 return "done" end }
+        Watch.installEmptying()
+        local pane = { inventory = bin }
+        -- No: nothing happens.
+        eq(ISInventoryPane.onConfirmDelete(pane, { internal = "NO" }), "done") eq(Watch.recheck, nil)
+        -- Yes: the server empties it a moment later (here, at once, after the call).
+        eq(ISInventoryPane.onConfirmDelete(pane, { internal = "YES" }), "done") eq(asked, 2)
+        assert(Watch.recheck and Watch.recheck[bin], "waiting for it to be emptied")
+        now = now + 400 Watch.rechecks() eq(Memory.find("3,4,0:garbage:0", 3, 4).count, 2, "still full: not confirmed")
+        bin.list = {}
+        now = now + 250 Watch.rechecks()
+        local r = Memory.find("3,4,0:garbage:0", 3, 4) eq(r.count, 0) eq(r.change, nil) eq(Watch.recheck, nil)
+    end)
+    for k, v in pairs(saved) do _G[k] = v end
+    getTimestampMs, isClient, getGameTime, instanceof = saved.getTimestampMs, saved.isClient, saved.getGameTime, saved.instanceof
+    ISMoveableSpriteProps, ISInventoryPane = nil, nil
+    Log.snapshot = snapshot
+end
 test("making room does not undo a searched building, nor finish one early", function()
     Memory.reset() local limit, b = Memory.LIMIT, { id = "b1", x = 0, y = 0, x2 = 20, y2 = 20 }
     Memory.markBuilding("b1", "known", 4) Memory.markBuilding("b1", "whole", true)
@@ -3702,6 +4379,47 @@ test("the route says what a quiet route goes by: both layers, the sightings, or 
     if not ok then error(why, 0) end
 end)
 
+test("the road menu offers the way to a chosen road only on that road, and says what was kept", function()
+    local routeEnv, tripEnv = Route.env, Trip.env
+    local Actions = require "KnoxAtlas/ui/Actions"
+    local Game = require "KnoxAtlas/Game"
+    Route.env, Trip.env = routeEnv, tripEnv
+    local st, sd, sg, sk = Game.tell, Game.distance, getText, Game.known
+    local told = {}
+    Game.known = function() return true end
+    Game.tell = function(key, arg) told[#told + 1] = key .. "(" .. tostring(arg) .. ")" end
+    Game.distance = function(d) return tostring(math.floor(d + 0.5)) .. "m" end
+    getText = function(k, ...) return string.gsub(k, "^UI_KnoxAtlas_", "") .. "(" .. table.concat({ ... }, ",") .. ")" end
+    local ok, why = pcall(function()
+        ring(50, 100)
+        Route.goTo({ name = "Goal", x = 98, y = 0 })
+        local goal = Route.plan.stops[1]
+        local main, back, b = Roads.at(200, 100, 10), Roads.at(200, 0, 10), Roads.at(300, 50, 10)
+        Route.chooseRoad(main, "use", "E", nil, goal) Route.chooseRoad(back, "use", "W", nil, goal)
+        local road
+        for _, a in ipairs(Actions.map) do if a.id == "road" then road = a end end
+        local function row(edge)
+            for _, r in ipairs(road.children({ road = edge, x = 200, y = 50 })) do if r.id == "wayIn" then return r end end
+        end
+        eq(row(main).when(), true, "a chosen road") eq(row(back).when(), true)
+        local offered, reason = row(b).when()
+        eq(offered, false, "a road with no choice on it") eq(reason, "no road chosen here")
+        -- Run on the second road: the way to it is worked out, and what was kept is said once it is.
+        Route.plan.avoid[1] = Roads.keyOf(b)
+        eq(row(back).run(), "way to the road")
+        eq(told[#told], "entryKept(Back St)")
+        -- Nothing to work out on a road that starts where the one before it ends: false, nothing said or remembered.
+        Route.plan.avoid = {}
+        Route.dropRoad(Roads.keyOf(back))
+        Route.chooseRoad(b, "use", "N", nil, goal)
+        local undos, said = #Route.undo, #told
+        eq(row(b).when(), false) eq(row(b).run(), false) eq(#told, said) eq(#Route.undo, undos)
+    end)
+    Game.tell, Game.distance, getText, Game.known = st, sd, sg, sk
+    Route.clear() Route.resetUndo()
+    if not ok then error(why, 0) end
+end)
+
 -- Fourth review (Claude and GPT) -----------------------------------------------------------
 test("fourth review: the ground floor is a floor; a floor not known is any floor", function()
     town2() px, py = 100, 10
@@ -4935,6 +5653,694 @@ test("final review 2: arriving by a big building's edge does not count a road wi
     eq(Route.plan.stops[1].done, true, "arrived by the building's edge")
     eq(Route.plan.vias[1].passed, nil, "24 tiles of the part were not driven")
     Route.clear() Route.resetUndo()
+end)
+
+-- Index partitions (DAT-05) -----------------------------------------------------------------------
+-- What depends on what is the requirement's own example: the loot tables on the loot options and the
+-- mods, the roads and buildings on the map and the mods.
+local Index = require "KnoxAtlas/Index"
+local function names(t) return table.concat(t, ",") end
+test("partitions: a changed loot option affects the loot tables only; the map, the buildings and what is built from them", function()
+    eq(names(Index.affected({ "loot" })), "loot")
+    eq(names(Index.affected({ "map" })), "buildings,basements,roads", "the basements are made from the buildings")
+    eq(names(Index.affected({ "mods" })), "items,recipes,models,buildings,basements,loot,roads")
+    eq(names(Index.affected({ "game" })), "items,recipes,models,buildings,basements,loot,roads")
+    eq(names(Index.affected({})), "")
+end)
+test("partitions: a fingerprint that cannot be read, or was never read, is not a change; a change is acted on once", function()
+    Index.seen = {}
+    eq(#Index.changes({ loot = "a", game = "g" }), 0, "first reading")
+    eq(#Index.changes({ loot = nil, game = "g" }), 0, "unreadable now")
+    eq(Index.seen.loot, "a", "and what was seen is kept")
+    eq(names(Index.changes({ loot = "b", game = "g" })), "loot")
+    eq(#Index.changes({ loot = "b", game = "g" }), 0, "the same again")
+    eq(#Index.changes({ map = "m" }), 0, "a key not seen before has nothing to differ from")
+end)
+
+-- A loot index for the new options: only a sledgehammer; the old one (index()) has nails and a hammer.
+local function newLootStarter(log, steps)
+    return function(done, failed)
+        log[#log + 1] = "loot"
+        local step = Loot.builder({ modifier = function() return 1 end, multiplier = 1, rollsMultiplier = 1,
+            suburbs = { toolstore = { shelves = { rolls = 1, items = { "Sledge", 20 } } } } })
+        local n = 0
+        Work.add("loot", function() n = n + 1 return n > steps and step() end, done, failed)
+    end
+end
+local function resetIndexState()
+    Index.seen, Index.building, Index.failed, Index.rebuilt, Index.starters, Index.ready = {}, {}, {}, {}, {}, true
+    Index.stale, Index.fresh = {}, {}
+    Work.queue, Work.front = {}, {}
+end
+local function likely()
+    local out = {}
+    for _, r in ipairs((Search.run("kind:item evidence:likely", 0, 0, 20))) do out[#out + 1] = r.title end
+    table.sort(out)
+    return table.concat(out, ",")
+end
+test("partitions: a loot rebuild is built aside; the old index stays whole until the last step, and only loot is built", function()
+    index() resetIndexState()
+    eq(likely(), "Hammer,Nails")
+    local log, fresh, stale = {}, {}, {}
+    Index.stale[1] = function(n) stale[#stale + 1] = names(n) end
+    Index.fresh[1] = function(n) fresh[#fresh + 1] = names(n) end
+    for _, n in ipairs(Index.names()) do Index.starters[n] = function() log[#log + 1] = "WRONG " .. n end end
+    Index.starters.loot = newLootStarter(log, 5)
+    Index.remember({ loot = "A", map = "m" })
+    local changed, rebuilt = Index.check({ loot = "B", map = "m" }, "test")
+    eq(names(changed), "loot") eq(names(rebuilt), "loot") eq(table.concat(log, ","), "loot", "no other partition was started")
+    eq(Index.ready, false) eq(stale[1], "loot") eq(#fresh, 0)
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    for _ = 1, 3 do
+        Work.tick(1, 1)
+        eq(Index.ready, false) eq(likely(), "Hammer,Nails", "while it is built the old index is read, all of it")
+        eq(Loot.ready, true)
+    end
+    for _ = 1, 400 do Work.tick(3, 3) end
+    getTimestampMs = nil
+    eq(Index.ready, true) eq(#fresh, 1) eq(fresh[1], "loot")
+    eq(likely(), "Sledgehammer", "then the new one, none of the old")
+end)
+test("partitions: a search running while loot is rebuilt is cancelled, never finished on a mix, and asks again on the new data", function()
+    index() resetIndexState()
+    local clock3, shown = 0, nil
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local job = Search.job("kind:item evidence:likely", 0, 0, 20, {})
+    Work.now("search", job.step, function() shown = job end)
+    eq(Work.busy("search"), true, "the search is under way, not finished in its first slice")
+    eq(shown, nil)
+    local log = {}
+    Index.starters.loot = newLootStarter(log, 0)
+    Index.remember({ loot = "A" })
+    Index.check({ loot = "B" }, "test")
+    eq(Work.busy("search"), false, "cancelled when the data under it went stale")
+    for _ = 1, 400 do Work.tick(3, 3) end
+    eq(shown, nil, "its answer is never shown")
+    eq(Index.ready, true)
+    -- Asked again, as the search box does when the index is ready again.
+    eq(likely(), "Sledgehammer")
+    getTimestampMs = nil
+end)
+test("partitions: a partition changed while it is being built starts over; a failed one is tried again with the next", function()
+    index() resetIndexState()
+    local log, finish = {}, true
+    Index.starters.loot = function(done, failed) log[#log + 1] = "loot" Work.add("loot", function() return finish end, done, failed) end
+    Index.starters.roads = function(done, failed) log[#log + 1] = "roads" Work.add("roads", function() error("boom") end, done, failed) end
+    local realPrint, clock3, snapshot = print, 0, Log.snapshot
+    print, Log.snapshot = function() end, nil
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    Index.rebuild({ "loot", "roads" }, "one")
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(Index.failed.roads, true) eq(Index.ready, false, "a partition that failed is not served as built")
+    finish = false
+    Index.rebuild({ "loot" }, "two")
+    eq(table.concat(log, ","), "loot,roads,loot,roads", "the failed roads were tried again with the loot")
+    -- Changed again before it was done: the unfinished loot job is replaced, not kept beside the new one.
+    Index.rebuild({ "loot" }, "three")
+    print, getTimestampMs, Log.snapshot = realPrint, nil, snapshot
+    local n = 0
+    for _, j in ipairs(Work.queue) do if j.name == "loot" then n = n + 1 end end
+    eq(n, 1)
+end)
+test("partitions: a stale index tells the game, which says so once and is not ready until it is rebuilt", function()
+    resetIndexState()
+    -- What requiring Game registered went with the reset: load it afresh to register its hooks again.
+    package.loaded["KnoxAtlas/Game"] = nil
+    local routeEnv, tripEnv = Route.env, Trip.env
+    local Game = require "KnoxAtlas/Game"
+    Route.env, Trip.env = routeEnv, tripEnv
+    local value = { FoodLootNew = 1, RollsMultiplier = 1, LootItemRemovalList = "" }
+    local told, s1, s2, s3, s4 = {}, getSandboxOptions, getSpecificPlayer, HaloTextHelper, getText
+    getSandboxOptions = function()
+        return { getOptionByName = function(_, name) return value[name] ~= nil and { getValue = function() return value[name] end } or nil end, getCurrentLootMultiplier = function() return 1.5 end }
+    end
+    getSpecificPlayer = function() return {} end
+    HaloTextHelper = { addBadText = function(_, text) told[#told + 1] = text end }
+    getText = function(key) return key end
+    local started = {}
+    Index.starters.loot = function(done) started[#started + 1] = done end
+    Game.ready = true
+    Index.remember(Game.fingerprints(false))
+    eq(#Game.checkIndex("test", false), 0) eq(#told, 0) eq(Game.ready, true)
+    value.FoodLootNew = 2
+    eq(names(Game.checkIndex("test", false)), "loot")
+    eq(#told, 1) eq(told[1], "UI_KnoxAtlas_indexRebuilding") eq(Game.ready, false) eq(#started, 1)
+    eq(#Game.checkIndex("test", false), 0) eq(#told, 1, "told once, not on every check") eq(#started, 1)
+    -- An option this build lacks reads as unknown, not as zero.
+    eq(string.find(Game.lootFingerprint(), "MedicalLootNew=?", 1, true) ~= nil, true)
+    eq(string.find(Game.lootFingerprint(), "FoodLootNew=2;", 1, true) ~= nil, true)
+    started[1]()
+    eq(Game.ready, true)
+    getSandboxOptions, getSpecificPlayer, HaloTextHelper, getText = s1, s2, s3, s4
+end)
+
+test("partitions: a partition that fails stops what is made from it, and both are built again with the next change", function()
+    index() resetIndexState()
+    local log, fail = {}, true
+    Index.starters.buildings = function(done, failed) log[#log + 1] = "buildings" Work.add("buildings", function() if fail then error("boom") end return true end, done, failed) end
+    -- The linker never ends by itself here: it is still queued when the buildings fail.
+    Index.starters.basements = function(done, failed) log[#log + 1] = "basements" Work.add("basements", function() return not fail end, done, failed) end
+    Index.starters.loot = function(done, failed) log[#log + 1] = "loot" Work.add("loot", function() return true end, done, failed) end
+    local realPrint, clock3, snapshot = print, 0, Log.snapshot
+    print, Log.snapshot = function() end, nil
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    Index.rebuild({ "buildings", "basements" }, "one")
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(Index.failed.buildings, true) eq(Index.failed.basements, true, "not linked against the old buildings and called done")
+    eq(Work.busy("basements"), false, "its job was stopped")
+    fail = false
+    log = {}
+    Index.rebuild({ "loot" }, "two")
+    eq(table.concat(log, ","), "buildings,basements,loot", "the failed buildings are tried again, and the basements made from them with them")
+    for _ = 1, 20 do Work.tick(3, 3) end
+    print, getTimestampMs, Log.snapshot = realPrint, nil, snapshot
+    eq(Index.ready, true)
+end)
+test("partitions: with a partition failed the rest is used and the failure said; it is tried again 10 s after, then 20 s, at most five times", function()
+    index() resetIndexState()
+    Index.retries, Index.retryAt = 0, nil
+    local fails, fresh, now = 2, {}, 0
+    Index.clock = function() return now end
+    Index.fresh[1] = function(n, epoch, failed) fresh[#fresh + 1] = names(n) .. "/" .. names(failed or {}) end
+    Index.starters.loot = function(done, failed) Work.add("loot", function() if fails > 0 then fails = fails - 1 error("boom") end return true end, done, failed) end
+    Index.starters.items = function(done) Work.add("items", function() return true end, done) end
+    Index.starters.recipes = function(done) Work.add("recipes", function() return true end, done) end
+    local realPrint, clock3, snapshot = print, 0, Log.snapshot
+    print, Log.snapshot = function() end, nil
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    Index.rebuild({ "items", "loot" }, "one")
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(fresh[1], "items,recipes/loot", "told what was built (recipes are made from the items) and what failed") eq(Index.ready, false) eq(names(Index.failedNames()), "loot")
+    -- It failed at 0: not before 10 s.
+    eq(Index.retryDue(9999), false)
+    eq(Index.retryDue(10000), true, "tried again 10 s after it failed")
+    now = 10000
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(fresh[2], "/loot", "failed again")
+    eq(Index.retryDue(29999), false)
+    eq(Index.retryDue(30000), true, "then twice as long (20 s) after that")
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(fresh[3], "loot/") eq(Index.ready, true) eq(#Index.failedNames(), 0)
+    eq(Index.retryDue(1e9), false, "nothing to try again")
+    -- One that never succeeds: five tries, then only a change of the game's data.
+    fails = 1e9
+    Index.rebuild({ "loot" }, "two")
+    for _ = 1, 5 do Work.tick(3, 3) end
+    local tries = 0
+    for _ = 1, 20 do
+        now = now + 400000
+        if Index.retryDue(now) then tries = tries + 1 for _ = 1, 5 do Work.tick(3, 3) end end
+    end
+    eq(tries, 5, "tried five times, not for the whole session")
+    Index.rebuild({ "loot" }, "changed")
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(Index.retryDue(now + 10000), true, "a change of the game's data gives it its tries again")
+    print, getTimestampMs, Log.snapshot, Index.clock = realPrint, nil, snapshot, nil
+end)
+test("partitions: the wait before a retry counts from the failure, even while another partition is still built", function()
+    index() resetIndexState()
+    Index.retries, Index.retryAt = 0, nil
+    local now, finishRoads = 0, nil
+    Index.clock = function() return now end
+    Index.starters.loot = function(done, failed) Work.add("loot", function() error("boom") end, done, failed) end
+    Index.starters.roads = function(done) finishRoads = done end
+    local realPrint, clock3, snapshot = print, 0, Log.snapshot
+    print, Log.snapshot = function() end, nil
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    Index.rebuild({ "loot", "roads" }, "one")
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(Index.failed.loot, true)
+    now = 60000
+    eq(Index.retryDue(now), false, "not while the roads are still built")
+    finishRoads()
+    eq(Index.retryDue(now), true, "due since 10 s after the loot failed at 0")
+    print, getTimestampMs, Log.snapshot, Index.clock = realPrint, nil, snapshot, nil
+end)
+test("partitions: a roads read that fails part way does not put the half read in place", function()
+    index() resetIndexState()
+    local installed = "old roads"
+    Index.starters.roads = function(done, failed)
+        Work.add("streets", function() error("a street file would not read") end, nil, failed)
+        Work.add("roads", function() installed = "half the roads" return true end, done, failed)
+    end
+    local realPrint, clock3, snapshot = print, 0, Log.snapshot
+    print, Log.snapshot = function() end, nil
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    Index.rebuild({ "roads" }, "one")
+    for _ = 1, 10 do Work.tick(3, 3) end
+    print, getTimestampMs, Log.snapshot = realPrint, nil, snapshot
+    eq(Index.failed.roads, true) eq(installed, "old roads", "what it had is kept")
+end)
+test("partitions: the loot multiplier moving with the days rebuilds the loot only in steps of 0.05, and says why", function()
+    resetIndexState()
+    package.loaded["KnoxAtlas/Game"] = nil
+    local routeEnv, tripEnv = Route.env, Trip.env
+    local Game = require "KnoxAtlas/Game"
+    Route.env, Trip.env = routeEnv, tripEnv
+    local value, multiplier = { FoodLootNew = 1, MaximumDiminishedLoot = 50, DaysUntilMaximumDiminishedLoot = 30 }, 1
+    local told, s1, s2, s3, s4 = {}, getSandboxOptions, getSpecificPlayer, HaloTextHelper, getText
+    getSandboxOptions = function()
+        return { getOptionByName = function(_, name) return value[name] ~= nil and { getValue = function() return value[name] end } or nil end, getCurrentLootMultiplier = function() return multiplier end }
+    end
+    getSpecificPlayer = function() return {} end
+    HaloTextHelper = { addBadText = function(_, text) told[#told + 1] = text end }
+    getText = function(key) return key end
+    local started = 0
+    Index.starters.loot = function(done) started = started + 1 done() end
+    Game.ready = true
+    Index.remember(Game.fingerprints(false))
+    -- Day 1 of 30 to 50%: 1 - 50*1/30/100, about 0.983; rounds to 1.00 still.
+    multiplier = 1 - 50 * 1 / 30 / 100
+    eq(#Game.checkIndex("test", false), 0) eq(started, 0)
+    -- Day 2: about 0.967, which is 0.95 to the nearest 0.05.
+    multiplier = 1 - 50 * 2 / 30 / 100
+    eq(names(Game.checkIndex("test", false)), "lootScale") eq(started, 1)
+    eq(told[#told], "UI_KnoxAtlas_lootThinning", "said as the days passing, not a setting changed")
+    -- An option changed is a setting changed.
+    value.DaysUntilMaximumDiminishedLoot = 60
+    eq(names(Game.checkIndex("test", false)), "loot") eq(told[#told], "UI_KnoxAtlas_indexRebuilding") eq(started, 2)
+    getSandboxOptions, getSpecificPlayer, HaloTextHelper, getText = s1, s2, s3, s4
+end)
+test("partitions: a route being worked out when what it reads goes stale is worked out again; a preview and pick-all stopped are said", function()
+    resetIndexState()
+    package.loaded["KnoxAtlas/Game"] = nil
+    local routeEnv, tripEnv = Route.env, Trip.env
+    local Game = require "KnoxAtlas/Game"
+    Route.env, Trip.env = routeEnv, tripEnv
+    local value = { FoodLootNew = 1 }
+    local told, s1, s2, s3, s4 = {}, getSandboxOptions, getSpecificPlayer, HaloTextHelper, getText
+    getSandboxOptions = function()
+        return { getOptionByName = function(_, name) return value[name] ~= nil and { getValue = function() return value[name] end } or nil end, getCurrentLootMultiplier = function() return 1 end }
+    end
+    getSpecificPlayer = function() return {} end
+    HaloTextHelper = { addBadText = function(_, text) told[#told + 1] = text end }
+    getText = function(key) return key end
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    town2() px, py = 100, 10
+    -- Legs worked out in the background, as in the game.
+    Route.env.later = function(step, done, failed) Work.add("route", step, done, failed) end
+    Route.goTo({ name = "Goal", x = 300, y = 10 })
+    eq(Route.busy, true) eq(Route.legs[1].waiting, true)
+    Work.add("routePreview", function() return false end)
+    Work.add("pickAll", function() return false end)
+    local finish = nil
+    Index.starters.loot = function(done) finish = done end
+    Game.ready = true
+    Index.remember(Game.fingerprints(false))
+    value.FoodLootNew = 2
+    Game.checkIndex("test", false)
+    -- The loot is not read by a route or a preview: they go on. Pick-all reads it: stopped, and said.
+    eq(Work.busy("route"), true) eq(Work.busy("routePreview"), true) eq(Work.busy("pickAll"), false)
+    local said = table.concat(told, ",")
+    eq(string.find(said, "UI_KnoxAtlas_pickAllStopped", 1, true) ~= nil, true)
+    eq(string.find(said, "UI_KnoxAtlas_previewStopped", 1, true), nil)
+    local version = Route.version
+    finish()
+    eq(Route.version, version, "the route left running is not started over when the loot is ready")
+    -- The buildings are read by both: stopped, the preview said, and the route asked again when ready.
+    Index.starters.buildings = function(done) finish = done end
+    Index.starters.basements = function(done) done() end
+    -- Only the way to one stop being worked out: asked again as it was asked, not the whole route.
+    local stopId = Route.plan.stops[1].id
+    Route.calculate("one leg", { only = { [stopId] = true } })
+    eq(Route.busy, true)
+    local realCalculate, asked = Route.calculate, nil
+    Route.calculate = function(reason, scope) asked = scope return realCalculate(reason, scope) end
+    Index.rebuild({ "buildings" }, "test")
+    eq(Work.busy("route"), false) eq(Work.busy("routePreview"), false)
+    eq(string.find(table.concat(told, ","), "UI_KnoxAtlas_previewStopped", 1, true) ~= nil, true, "the before and after asked for is said stopped")
+    finish()
+    eq(Game.ready, true)
+    eq(Work.busy("route"), true, "asked again when the index is ready")
+    Route.calculate = realCalculate
+    eq(asked and asked.only and asked.only[stopId], true, "with the scope it was asked with")
+    for _ = 1, 400 do Work.tick(3, 3) end
+    eq(Route.busy, false) eq(Route.legs[1].waiting, nil, "the leg is worked out, not left waiting")
+    Route.env.later = nil
+    Route.clear()
+    getSandboxOptions, getSpecificPlayer, HaloTextHelper, getText, getTimestampMs = s1, s2, s3, s4, nil
+end)
+
+test("a submenu being filled when the index went stale is filled again when pointed at, from the new index only", function()
+    resetIndexState()
+    local Menus = require "KnoxAtlas/ui/Menus"
+    -- Stand-ins for the game's context menu: options, submenus, clear.
+    local function newMenu()
+        local m = { options = {}, subs = {} }
+        function m:addOption(name, target, fn, param) local o = { name = name, subOption = #self.options + 1 } self.options[#self.options + 1] = o return o end
+        function m:addSubMenu(option, sub) self.subs[option.subOption] = sub end
+        function m:getSubMenu(i) return self.subs[i] end
+        function m:clear() self.options = {} end
+        function m:isOptionSingleMenu() return false end
+        function m:setOptionChecked() end
+        return m
+    end
+    local saved = { ISContextMenu = ISContextMenu, JoypadState = JoypadState, getTimestampMs = getTimestampMs, getText = getText }
+    ISContextMenu = { getNew = function() return newMenu() end }
+    JoypadState = { players = {} }
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    getText = function(key) return key end
+    local data, finish = "old", false
+    local action = { id = "lazy", label = "Lazy", job = function()
+        local out, seen = {}, data
+        return function() if finish then out.value = seen return true end return false end, out
+    end, children = function(ctx, out) return { { id = "v", label = out.value, run = function() end } } end }
+    local menu = newMenu()
+    Menus.fill(menu, { action }, { surface = "test" })
+    local option = menu.options[1]
+    local sub = menu.subs[option.subOption]
+    option.onHighlight(nil, nil, true)
+    eq(#Work.front + #Work.queue, 1, "being filled")
+    -- The index goes stale: the job is cancelled; the data is being replaced.
+    Index.starters.loot = function(done) finish = done end
+    Index.rebuild({ "loot" }, "test")
+    local doneLoot = finish
+    finish = false
+    data = "new"
+    option.onHighlight(nil, nil, true)
+    eq(#Work.front + #Work.queue, 0, "not asked again while the index is being built")
+    doneLoot()
+    finish = true
+    option.onHighlight(nil, nil, true)
+    for _ = 1, 5 do Work.tick(3, 3) end
+    eq(sub.options[1] and sub.options[1].name, "new", "filled from the new index")
+    ISContextMenu, JoypadState, getTimestampMs, getText = saved.ISContextMenu, saved.JoypadState, saved.getTimestampMs, saved.getText
+end)
+
+-- A partition's builder leaves what is there alone until its last step (no half-built partition is visible).
+test("partitions: items, recipes and buildings are built aside and put in place whole", function()
+    index()
+    local oldGroups, oldBuildings = Items.groups, World.buildings
+    local step = Items.builder(list({ item("Saw", "Base.Saw", "Tool"), item("Axe", "Base.Axe", "Tool") }))
+    step()
+    eq(Items.groups, oldGroups, "a step in: the old groups")
+    eq(Items.byName["Saw"], nil)
+    eq(Items.byName["Nails"] ~= nil, true)
+    step() eq(step(), true)
+    eq(#Items.groups, 2) eq(Items.byName["Nails"], nil) eq(Items.byType["Base.Axe"].name, "Axe")
+    local wstep = World.builder(list({ building(0, 0, "bedroom"), building(500, 0, "kitchen") }))
+    wstep()
+    eq(World.buildings, oldBuildings, "the old buildings until the last step")
+    wstep() eq(wstep(), true)
+    eq(#World.buildings, 2) eq(World.count, 2) eq(World.byRoom.toolstore, nil)
+    local Recipes = require "KnoxAtlas/Recipes"
+    local old = Recipes.list
+    local rstep = Recipes.builder({ size = function() return 0 end }, nil)
+    eq(Recipes.list, old, "recipes untouched until done")
+    while not rstep() do end
+    eq(#Recipes.list, 0)
+end)
+-- Search gaps: the cost of a step, how far off the route (detour), explanations, vehicle models ----
+-- Expected values are worked out by hand from the requirement; the old street phase made
+-- 20 streets x 101 probes (2,020 calls into the game) in a single step of "a".
+do
+    local function longStreet(n, y)
+        return { name = "Avenue " .. n, lower = "avenue " .. n, width = 6, pts = { 0, y, 3000, y }, cum = { 0, 3000 }, length = 3000 }
+    end
+    local function streetsOf(list) Roads.streets = list end
+    local function names(text, env)
+        local out = {}
+        for _, r in ipairs((Search.run(text, 0, 0, 20, env or { now = 10 }))) do out[#out + 1] = r.title end
+        table.sort(out)
+        return table.concat(out, ",")
+    end
+    test("a one-letter search: a step asks the game about a bounded number of street points, however many streets there are", function()
+        index()
+        local list = {}
+        for i = 1, 60 do list[i] = longStreet(i, i * 10) end
+        streetsOf(list)
+        local calls = 0
+        local env = { known = function() calls = calls + 1 return false end, knownBuilding = function() return false end }
+        local job = Search.job("kind:street a", 0, 0, 100, env)
+        local most, steps = 0, 0
+        repeat
+            local before = calls
+            local done = job.step()
+            steps = steps + 1
+            if calls - before > most then most = calls - before end
+        until done
+        -- Every probe costs at least one unit and a step stops once STEP_UNITS are spent.
+        assert(most <= Search.STEP_UNITS, "a step made " .. most .. " calls")
+        assert(most >= 1, "something was asked")
+        eq(#job.results, 0, "nothing discovered, nothing shown") eq(job.total, 0)
+        -- 60 streets x (middle + 101 points): done in steps, not in one.
+        assert(steps > 100, "took " .. steps .. " steps")
+        town2()
+    end)
+    test("a one-letter search: regions are looked up a bounded number at a step and every street is still found", function()
+        index()
+        local list = {}
+        for i = 1, 60 do list[i] = longStreet(i, i * 10) end
+        streetsOf(list)
+        local lookups = 0
+        World.zonesAt = function() lookups = lookups + 1 return nil end
+        local env = { known = function() return true end, knownBuilding = function() return true end }
+        local job = Search.job("kind:street avenue", 0, 0, 100, env)
+        local most = 0
+        repeat
+            local before = lookups
+            local done = job.step()
+            if lookups - before > most then most = lookups - before end
+        until done
+        -- A lookup costs COST.region (6) units: at most ceil(40 / 6) = 7 before a step is spent.
+        assert(most <= 7, "a step made " .. most .. " lookups")
+        eq(job.total, 60) eq(#job.results, 60) eq(job.facets.kind.street, 60)
+        eq(lookups, 60, "one lookup for each street, however often it is asked")
+        eq(job.none.region, 60, "the game gave no region: not known, counted apart")
+        World.zonesAt = nil
+        town2()
+    end)
+    test("how far off the route is a facet in four bands, composing like the others", function()
+        index()
+        -- The distance from the route is |y| here: a route along y = 0.
+        local function along(_, y) return math.abs(y) end
+        Places.list = { { name = "A", x = 5, y = 50, id = 1 }, { name = "B", x = 5, y = 200, id = 2 }, { name = "C", x = 5, y = 500, id = 3 },
+            { name = "D", x = 5, y = 2000, id = 4 }, { name = "E", x = 5, y = 100, id = 5 }, { name = "F", x = 5, y = 99, id = 6 }, { name = "G", x = 5, y = 300, id = 7 } }
+        local function names(text, env)
+            local out = {}
+            for _, r in ipairs((Search.run(text, 0, 0, 20, env or { along = along }))) do out[#out + 1] = r.title end
+            table.sort(out)
+            return table.concat(out, ",")
+        end
+        -- Under 100 is near, under 300 short, under 1000 long, the rest far.
+        eq(names("kind:saved detour:near"), "A,F") eq(names("kind:saved detour:short"), "B,E") eq(names("kind:saved detour:long"), "C,G") eq(names("kind:saved detour:far"), "D")
+        eq(names("kind:saved detour:near,far"), "A,D,F", "two values of one facet: either")
+        eq(names("kind:saved detour:near name:a"), "A", "composes with other conditions")
+        eq(names("kind:saved -detour:near"), "B,C,D,E,G")
+        local _, _, _, job = Search.run("kind:saved", 0, 0, 20, { along = along })
+        eq(job.facets.detour.near, 2) eq(job.facets.detour.short, 2) eq(job.facets.detour.long, 2) eq(job.facets.detour.far, 1) eq(job.none.detour, nil)
+        -- Narrowed by the facet, the counts are those of what is left.
+        _, _, _, job = Search.run("kind:saved detour:far", 0, 0, 20, { along = along })
+        eq(job.facets.detour.far, 1) eq(job.facets.detour.near, nil)
+        -- No route: it does not apply (neither a band nor unknown), and nothing is left out as unknown.
+        eq(names("kind:saved detour:near", {}), "") eq(names("kind:saved detour:near", { along = function() return nil end }), "")
+        _, _, _, job = Search.run("kind:saved detour:near", 0, 0, 20, { along = function() return nil end })
+        eq(job.unknown, 0) eq(job.facets.detour.near, nil)
+        _, _, _, job = Search.run("kind:saved", 0, 0, 20, { along = function() return nil end })
+        eq(job.none.detour, nil, "no route is not 'no distance known'")
+        eq(job.facets.detour.near, nil) eq(job.facets.detour.far, nil)
+        -- The same text through the parser and printer, and ticked from the facet list.
+        for _, text in ipairs({ "detour:near", "detour:near,far", "kind:saved detour:long" }) do
+            local tree = assert(Query.parse(text), text)
+            eq(Query.print(tree), text) assert(same(Query.parse(Query.print(tree)), tree), text)
+        end
+        eq(Query.print(Query.toggle(Query.parse("kind:saved"), "detour", "near")), "kind:saved detour:near")
+        eq(Query.print(Query.toggle(Query.parse("detour:near"), "detour", "far")), "detour:near,far", "clicked as typed")
+        eq(select(2, Query.parse("detour:nearby")), "value") eq(select(2, Query.parse("detour:sh")), "unfinished")
+        Places.list = {}
+    end)
+    -- Vehicle models: scripts as the game's VehicleScript gives them (getName, getFullName, the
+    -- module's name, getCarModelName). Names are what ISVehicleMenu.getVehicleDisplayName gives.
+    local Models = require "KnoxAtlas/Models"
+    local function script(module, name, carName, broken)
+        return { getName = function() if broken then error("unreadable") end return name end, getFullName = function() return module .. "." .. name end,
+            getModule = function() return { getName = function() return module end } end, getCarModelName = function() return carName end }
+    end
+    local translations = { IGUI_VehicleNameCarNormal = "Chevalier Nyala", IGUI_VehicleNameStepVan = "Chevalier Step Van", IGUI_VehicleNameCarNormalSmashed = "Wrecked Chevalier Nyala" }
+    local function withText(fn)
+        local oldOrNull, oldText = getTextOrNull, getText
+        getTextOrNull = function(k) return translations[k] end
+        getText = function(k, a) if k == "IGUI_VehicleNameBurntCar" then return "Burnt " .. a end return translations[k] or k end
+        local ok, why = pcall(fn)
+        getTextOrNull, getText = oldOrNull, oldText
+        if not ok then error(why, 0) end
+    end
+    local function modelWorld()
+        Models.load(list({ script("Base", "CarNormal", "CarNormal"), script("Base", "CarNormalBurnt", "CarNormalBurnt"), script("Base", "StepVan_Citr8", "StepVan"),
+            script("MyMod", "Hauler", nil), script("Base", "Broken", nil, true) }))
+    end
+    test("vehicle models are read from the game's scripts a few at a time, named as the game names a vehicle", function()
+        withText(function()
+            local scripts, reads = {}, 0
+            for i = 1, 45 do
+                local sc = script("Base", "Car" .. i, nil)
+                local get = sc.getName
+                sc.getName = function() reads = reads + 1 return get() end
+                scripts[i] = sc
+            end
+            local step, most = Models.builder(list(scripts)), 0
+            repeat
+                local before = reads
+                local done = step()
+                if reads - before > most then most = reads - before end
+            until done
+            eq(most, Models.PER_STEP, "a step reads PER_STEP scripts") eq(#Models.list, 45) eq(Models.ready, true) eq(Models.failed, 0)
+            modelWorld()
+            eq(#Models.list, 4) eq(Models.failed, 1, "the one that could not be read is counted, not skipped silently") eq(Models.ready, true)
+            local by = Models.byFull
+            eq(by["base.carnormal"].name, "Chevalier Nyala", "the translation of the car model name")
+            eq(by["base.carnormalburnt"].name, "Burnt Chevalier Nyala", "a wreck is burnt plus the car it was")
+            eq(by["base.stepvan_citr8"].name, "Chevalier Step Van", "the car model name, not the script's, is translated")
+            eq(by["mymod.hauler"].name, "Hauler", "no translation: the script's own name, nothing made up")
+            eq(by["mymod.hauler"].moduleName, "MyMod")
+        end)
+    end)
+    test("vehicle models are searched as kind:model, apart from kind:vehicle, with the player's own counted", function()
+        index()
+        withText(modelWorld)
+        Memory.vehicles = { k1 = { key = "k1", script = "Base.CarNormal", name = "Dad's car", x = 3, y = 40, own = true, at = 4 },
+            k2 = { key = "k2", script = "Base.CarNormal", name = "Spare", x = 9, y = 9, own = true, at = 8 },
+            k3 = { key = "k3", script = "MyMod.Hauler", name = "Not mine", x = 9, y = 9, at = 8 } }
+        eq(names("kind:model"), "Burnt Chevalier Nyala,Chevalier Nyala,Chevalier Step Van,Hauler")
+        eq(names("kind:model nyala"), "Burnt Chevalier Nyala,Chevalier Nyala") eq(names("kind:model burnt"), "Burnt Chevalier Nyala")
+        eq(names("kind:model van"), "Chevalier Step Van") eq(names("kind:model stepvan_citr8"), "Chevalier Step Van", "found by script name too")
+        eq(names("kind:model id:base.carnormal"), "Chevalier Nyala", "a whole ID is one model") eq(names("kind:model mod:mymod"), "Hauler")
+        eq(names("kind:vehicle"), "Dad's car,Spare", "only the player's own vehicles; a model is not a vehicle")
+        local rows, _, _, job = Search.run("kind:model nyala", 0, 0, 10, { now = 10 })
+        eq(rows[1].title, "Chevalier Nyala", "the name as typed first") eq(rows[1].count, 2) eq(rows[1].newest, 8) eq(rows[1].evidence[1], "seen")
+        eq(rows[2].count, 0) eq(rows[2].evidence[1], "definition", "defined, none of yours")
+        eq(job.facets.kind.model, 2) eq(job.facets.mod.Base, 2, "counted by the model's module") eq(job.modelsMissing, true, "one script could not be read")
+        eq(names("kind:model count>0"), "Chevalier Nyala") eq(names("kind:model count=0"), "Burnt Chevalier Nyala,Chevalier Step Van,Hauler")
+        eq(names("kind:model evidence:seen"), "Chevalier Nyala") eq(names("kind:model evidence:definition"), "Burnt Chevalier Nyala,Chevalier Step Van,Hauler")
+        eq(names("kind:model fresh:day"), "Chevalier Nyala", "last seen 2 hours before now") eq(names("kind:model fresh:?"), "Burnt Chevalier Nyala,Chevalier Step Van,Hauler", "never seen is not known")
+        eq(names("kind:model age<5"), "Chevalier Nyala") eq(select(4, Search.run("kind:model age<5", 0, 0, 10, { now = 10 })).unknown, 3)
+        -- Everything, not only the best few, when asked to pick all.
+        eq(#Search.run("kind:model", 0, 0, 2, { now = 10 }), 2)
+        Models.load(list({})) eq(select(4, Search.run("kind:model", 0, 0, 10, { now = 10 })).modelsMissing, nil, "all read: nothing missing")
+        Models.reset() eq(select(4, Search.run("kind:model", 0, 0, 10, { now = 10 })).modelsMissing, true, "not read yet is said")
+        Memory.vehicles = {}
+    end)
+    test("a model's menu finds the player's own vehicles of it, through the parser", function()
+        index()
+        UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
+        getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
+        getText = getText or function(k) return k end
+        local Actions = require "KnoxAtlas/ui/Actions"
+        withText(modelWorld)
+        Memory.vehicles = { k1 = { key = "k1", script = "Base.CarNormal", name = "Dad's car", x = 3, y = 40, own = true, at = 4 },
+            k2 = { key = "k2", script = "MyMod.Hauler", name = "Hauler of mine", x = 9, y = 9, own = true, at = 8 } }
+        local rows = Search.run("kind:model nyala", 0, 0, 10, { now = 10 })
+        local asked
+        local menu = Actions.modelMenu(rows[1], function(text) asked = text end)
+        local find
+        for _, r in ipairs(menu) do if r.id == "find" then find = r end end
+        eq(find ~= nil, true, "a model of which one is remembered offers to find it") find.run()
+        eq(asked, "kind:vehicle id:base.carnormal")
+        eq(names(asked), "Dad's car", "the text the menu wrote finds that vehicle and not the other")
+        asked = nil
+        local none = Actions.modelMenu(rows[2], function(text) asked = text end)
+        for _, r in ipairs(none) do eq(r.id ~= "find", true, "none of yours: nothing to find") end
+        -- A script ID with an underscore is written in quotes, and still means the same.
+        Memory.vehicles = { k3 = { key = "k3", script = "Base.StepVan_Citr8", name = "Delivery", x = 1, y = 1, own = true, at = 2 } }
+        local text = "kind:vehicle " .. Query.term("id", { "base.stepvan_citr8" })
+        eq(text, 'kind:vehicle id:"base.stepvan_citr8"') eq(names(text), "Delivery") eq(Query.print(Query.parse(text)), text)
+        Memory.vehicles = {}
+    end)
+    -- "Why this result" (QRY-08): every reason, the evidence and the age, a line each. `say`
+    -- writes the key and its arguments, so each line is checked as the words that were meant.
+    local Why = require "KnoxAtlas/Why"
+    local function say(key, ...) if select("#", ...) == 0 then return key end return key .. ":" .. table.concat({ ... }, "|") end
+    local function lines(result, extra)
+        local env = { say = say, ago = function(newest) return "ago" .. tostring(newest) end, chance = function(c) return c >= 0.3 and "Common" or "Rare" end,
+            source = function(id) return string.upper(id) end }
+        for k, v in pairs(extra or {}) do env[k] = v end
+        return table.concat(Why.lines(result, env), ";")
+    end
+    test("why this result: each reason, the evidence and the age as lines of their own", function()
+        eq(lines({ kind = "item", why = { "name=hammer", "cat=tool" }, evidence = { "seen", "likely" }, newest = 8 }),
+            "why_kind:kind_item;why_matched:why_name:hammer;why_matched:why_field:cat|tool;why_evidence:ev_seen:ago8;why_evidence:ev_likely",
+            "seen with its age, then the loot tables; nothing more about the age, it was said")
+        eq(lines({ kind = "item", why = { "name=nails" }, evidence = { "definition" } }),
+            "why_kind:kind_item;why_matched:why_name:nails;why_evidence:ev_definition;why_neverSeen", "an item never seen says so")
+        eq(lines({ kind = "saved", evidence = { "saved" } }), "why_kind:kind_saved;why_matchedNone;why_evidence:ev_saved", "only filters: said, and no age to ask for")
+        eq(lines({ kind = "vehicle", why = { "name=van" }, evidence = { "seen" } }), "why_kind:kind_vehicle;why_matched:why_name:van;why_evidence:ev_seenNoAge")
+        eq(lines({ kind = "x", why = { "name=a" }, evidence = { "listed" }, newest = 5 }), "why_kind:kind_x;why_matched:why_name:a;why_evidence:ev_listed;why_lastSeen:ago5",
+            "a last look that no evidence line says is its own line")
+        eq(lines({ kind = "x", why = { "name=a" } }), "why_kind:kind_x;why_matched:why_name:a", "no evidence class, nothing to say of it")
+        eq(lines({ kind = "model", why = { "unknown=age" }, evidence = { "definition" } }), "why_kind:kind_model;why_matched:why_unknown:age;why_evidence:ev_definition;why_neverSeen")
+    end)
+    test("why this result: parts, chance, size of the area, sources", function()
+        local got = lines({ kind = "building", parts = { "Nails", "Hammer" }, chance = 0.5, evidence = { "likely" }, seenParts = 1, radius = 100, apart = 12.7 })
+        eq(got, "why_kind:kind_building;couldTogether:chanceCommon: Nails, Hammer;withinTiles:100|12;seenOfParts:1|2;why_evidence:ev_likely", "a part of 12.7 tiles is told as 12 whole tiles")
+        eq(lines({ kind = "container", parts = { "A", "B" }, seenHere = true, evidence = { "seen" }, newest = 2 }), "why_kind:kind_container;seenTogether: A, B;why_evidence:ev_seen:ago2")
+        eq(lines({ kind = "stop", parts = { "A", "B" }, here = { "A" }, evidence = { "likely" } }), "why_kind:kind_stop;stopSupplies:A;why_evidence:ev_likely")
+        eq(lines({ kind = "fixture", parts = { "A" }, evidence = { "likely" } }), "why_kind:kind_fixture;A;why_evidence:ev_likely", "no chance given: not made up")
+        local listed = { sources = { "a", "b" }, nameFrom = "a", independent = 2, others = { { field = "name", from = "b", value = "Hall" }, { field = "cat", from = "b", value = "x" } } }
+        eq(lines({ kind = "listed", why = { "name=hall" }, listed = listed, evidence = { "listed" } }),
+            "why_kind:kind_listed;why_matched:why_name:hall;why_listed:listedMore:A|1;why_listedNote:listedAgree:2;why_listedNote:listedOther:B|Hall;why_listedNote:listedNoFloor;why_evidence:ev_listed",
+            "two sources, they agree, one calls it another name, no floor; the other field is not a name")
+        listed = { sources = { "a" }, independent = 1, others = {}, z = 0 }
+        eq(lines({ kind = "listed", why = { "name=hall" }, listed = listed, evidence = { "listed" } }), "why_kind:kind_listed;why_matched:why_name:hall;why_listed:listedFrom:A;why_evidence:ev_listed")
+    end)
+    test("why this result is an entry of every result's menu, with a row for each line", function()
+        index()
+        UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
+        getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
+        getText = getText or function(k) return k end
+        local Actions = require "KnoxAtlas/ui/Actions"
+        local result = { kind = "item", why = { "name=hammer", "cat=tool" }, evidence = { "seen" }, newest = 90 }
+        local before = #Actions.place
+        local menu = Actions.withWhy(Actions.place, result)
+        eq(#Actions.place, before, "the shared list is left as it is") eq(#menu, before + 1) eq(menu[#menu].id, "why")
+        local old = getGameTime
+        getGameTime = function() return { getWorldAgeHours = function() return 100 end } end
+        local rows = menu[#menu].children()
+        getGameTime = old
+        -- kind, two reasons, one evidence: four lines, each an info row that does nothing.
+        eq(#rows, 4)
+        for i, r in ipairs(rows) do eq(r.info, true) eq(r.run, nil) eq(r.id, "why" .. i) assert(r.label ~= "", "a line to read") end
+        eq(#Actions.withWhy(nil, result), 1, "a result with no menu of its own still has this one")
+    end)
+    test("how far off the route covers listed places, vehicles and streets at the point they are shown", function()
+        index()
+        local function along(_, y) return math.abs(y) end
+        Memory.vehicles = { k1 = { key = "k1", script = "Base.Van", name = "Van", x = 3, y = 40, own = true, at = 1 }, k2 = { key = "k2", script = "Base.Van", name = "Van 2", x = 3, y = 4000, own = true, at = 1 } }
+        local rows = Search.run("kind:vehicle detour:near", 0, 0, 20, { along = along })
+        eq(#rows, 1) eq(rows[1].title, "Van")
+        Memory.vehicles = {}
+        -- A street is judged where it is shown: its middle (x 1500) is not discovered, but its
+        -- west end is, 2000 off the line: far, not near.
+        streetsOf({ { name = "Far Street", lower = "far street", width = 6, pts = { 0, 2000, 3000, 2000 }, cum = { 0, 3000 }, length = 3000 },
+            { name = "Near Street", lower = "near street", width = 6, pts = { 0, 50, 3000, 50 }, cum = { 0, 3000 }, length = 3000 } })
+        local env = { along = along, known = function(x) return x < 100 end }
+        local got = {}
+        for _, r in ipairs((Search.run("kind:street detour:far", 0, 0, 20, env))) do got[#got + 1] = r.title .. "@" .. r.x .. "," .. r.y end
+        eq(table.concat(got, ";"), "Far Street@0,2000")
+        eq(#Search.run("kind:street along<100", 0, 0, 20, env), 1, "along works for streets too")
+        local _, _, _, job = Search.run("kind:street", 0, 0, 20, env)
+        eq(job.facets.detour.far, 1) eq(job.facets.detour.near, 1)
+        -- A condition on a name only never asks where a street is until the name fits.
+        local asked = 0
+        Search.run("kind:street zzz", 0, 0, 20, { along = along, known = function() asked = asked + 1 return true end })
+        eq(asked, 0)
+        town2()
+    end)
+end
+
+test("lab find: a burnt model is always said burnt, as the game names it", function()
+    local Models = require "KnoxAtlas/Models"
+    local sOr, sT = getTextOrNull, getText
+    -- As read in the lab: the burnt pickup has a name of its own, the car's; no "Pickup" key.
+    local texts = { IGUI_VehicleNamePickupBurnt = "Chevalier D6", IGUI_VehicleNameBurntCar = "Burnt %1" }
+    getTextOrNull = function(k) return texts[k] end
+    getText = function(k, a) local t = texts[k] or k return (string.gsub(t, "%%1", a or "")) end
+    eq(Models.displayName("PickupBurnt", nil), "Burnt Chevalier D6", "not the same name as the car that is not burnt")
+    texts.IGUI_VehicleNamePickup = "Chevalier D5"
+    eq(Models.displayName("PickupBurnt", nil), "Burnt Chevalier D5", "the unburnt car's name where there is one")
+    getTextOrNull, getText = sOr, sT
 end)
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))

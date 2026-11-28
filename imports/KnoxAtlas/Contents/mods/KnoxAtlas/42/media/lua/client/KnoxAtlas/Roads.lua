@@ -240,15 +240,18 @@ function Roads.build(raw)
 end
 
 function Roads.pointAlong(pts, cum, at)
-    for i = 2, #cum do
-        if at <= cum[i] or i == #cum then
-            local span = cum[i] - cum[i - 1]
-            local t = span > 0 and Util.clamp((at - cum[i - 1]) / span, 0, 1) or 0
-            local o = i * 2
-            return pts[o - 3] + t * (pts[o - 1] - pts[o - 3]), pts[o - 2] + t * (pts[o] - pts[o - 2])
-        end
+    if #cum < 2 then return pts[1], pts[2] end
+    -- The first point at least `at` along (the last if none), by halving: cum only grows.
+    local lo, hi = 2, #cum
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        if at <= cum[mid] then hi = mid else lo = mid + 1 end
     end
-    return pts[1], pts[2]
+    local i = lo
+    local span = cum[i] - cum[i - 1]
+    local t = span > 0 and Util.clamp((at - cum[i - 1]) / span, 0, 1) or 0
+    local o = i * 2
+    return pts[o - 3] + t * (pts[o - 1] - pts[o - 3]), pts[o - 2] + t * (pts[o] - pts[o - 2])
 end
 
 function Roads.onEdge(edge, x, y)
@@ -567,6 +570,9 @@ local function emitEdge(out, edge, from, to)
         -- Where along the route each stretch was first driven, kept for a route with chosen
         -- roads so the part before one of them can be told from the rest (Route.recalculateApproach).
         if out.firstDriven and not out.firstDriven[edge.id] then out.firstDriven[edge.id] = out.length end
+        -- Every stretch driven, in order, as a flat list of its id and the length at which it
+        -- ends: what a part of the route kept as it was is checked against (Route.recalculateRoadApproach).
+        if out.driven then out.driven[#out.driven + 1], out.driven[#out.driven + 2] = edge.id, out.length end
     end
 end
 
@@ -604,7 +610,7 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
 
     local function build(last)
         -- viaSpans[i] is where along the result the i-th chosen road starts and ends.
-        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, viaSpans = {}, firstDriven = #vias > 0 and {} or nil }
+        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, viaSpans = {}, firstDriven = #vias > 0 and {} or nil, driven = {} }
         for _, p in ipairs(last.parts) do
             if p.found then trace(route, p.found)
             else

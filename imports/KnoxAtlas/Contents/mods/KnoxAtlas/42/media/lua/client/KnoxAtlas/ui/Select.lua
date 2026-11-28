@@ -342,6 +342,32 @@ function Select.refresh()
     Select.set(sel, "refreshed")
 end
 
+-- The index is being read again (Index, DAT-05): its running job was cancelled, and what was worked
+-- out from the old data is not shown or pinned as if it were current. When it is ready the
+-- selection is worked out again, from its building or item as the new index has it.
+Game.onIndexStale = function()
+    local sel = Select.current
+    if not sel then return end
+    sel.ready, sel.where, sel.list, sel.total, sel.hidden, sel.found, sel.compare, sel.memory, sel.contents = false, nil, nil, nil, nil, nil, nil, nil, nil
+    Select.pins = {}
+    Log.step("selection waits", { title = sel.title, kind = sel.kind })
+    if Select.onChange then Select.onChange() end
+end
+Game.onIndexFresh = function()
+    local sel = Select.current
+    if not sel then return end
+    if sel.kind == "target" and sel.target.kind == "building" then
+        local b = World.byId[sel.target.building]
+        if not b then Select.clear() return end
+        sel.target = Targets.building(b)
+    elseif sel.kind == "item" then
+        local group = Items.byName[sel.group.name]
+        if not group then Select.clear() return end
+        sel.group = group
+    end
+    Select.refresh()
+end
+
 Snap.extra.selection = function()
     local s = Select.current
     return s and { kind = s.kind, title = s.title, pins = #Select.pins } or nil

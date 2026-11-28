@@ -29,6 +29,19 @@ function Work.cancel(key)
     end
 end
 
+-- Cancels every job whose key starts with `prefix` (keys made of a word and a number).
+function Work.cancelLike(prefix)
+    local n = #prefix
+    for i = 1, #running do if string.sub(running[i].name, 1, n) == prefix then running[i].cancelled = true end end
+    for _, list in ipairs({ Work.front, Work.queue }) do
+        for i = #list, 1, -1 do
+            if string.sub(list[i].name, 1, n) == prefix then
+                list[i].cancelled = true
+                table.remove(list, i)
+            end
+        end
+    end
+end
 
 function Work.busy(name)
     for i = 1, #Work.front do if not name or Work.front[i].name == name then return true end end

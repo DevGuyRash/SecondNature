@@ -240,6 +240,142 @@ local function see(container, why, fresh)
 end
 Watch.see = see
 
+-- A container's object is leaving its square (RemoveTileObject, which the game runs for a piece of furniture picked
+-- up, scrapped, burnt or broken, in single player and, when the server removes it, on a client; it fires
+-- OnObjectAboutToBeRemoved with the object still on the square, then OnTileRemoved). Whatever is remembered of its
+-- containers is not there any more, and whatever stands there next starts fresh (Memory.observe).
+function Watch.removed(object)
+    if not Options.get("remember") or not instanceof(object, "IsoObject") or instanceof(object, "IsoWorldInventoryObject") then return end
+    for c = 0, object:getContainerCount() - 1 do
+        local key, _, sq = Watch.key(object:getContainerByIndex(c))
+        local record = key and sq and Memory.find(key, sq:getX(), sq:getY())
+        if record and not record.gone then
+            Memory.setGone(record)
+            Log.info("move", { what = "removed from its square", key = key })
+        end
+    end
+end
+
+-- The containers of a piece of furniture: { { type, record or nil, items }, ... } in its order, or nil when any
+-- of them cannot be told by position (then nothing is lined up, and nothing guessed).
+local function partsOf(object)
+    if not instanceof(object, "IsoObject") then return nil end
+    local list = {}
+    for c = 0, object:getContainerCount() - 1 do
+        local container = object:getContainerByIndex(c)
+        local key, _, sq = Watch.key(container)
+        if not key then return nil end
+        list[#list + 1] = { type = container:getType(), record = Memory.find(key, sq:getX(), sq:getY()), items = container:getItems():size() }
+    end
+    return #list > 0 and list or nil
+end
+
+-- A piece of furniture was taken up by the player: `item` is the Moveable the game made of it.
+function Watch.lifted(item, parts)
+    if not Options.get("remember") then return end
+    local kept = Memory.lift(item, parts)
+    local held = {}
+    for _, part in ipairs(parts) do held[#held + 1] = { type = part.type, items = part.items, remembered = part.record ~= nil and part.record.key or nil } end
+    Log.info("move", { what = "picked up", carried = kept, containers = held })
+end
+
+-- A piece of furniture was put down by the player, as `object` on `square`, from the Moveable `item`.
+function Watch.lowered(item, object)
+    if not Options.get("remember") or not instanceof(object, "IsoObject") then return end
+    local seens = {}
+    for c = 0, object:getContainerCount() - 1 do
+        local container = object:getContainerByIndex(c)
+        local key, _, sq, parent = Watch.key(container)
+        if not key then
+            Log.info("move", { what = "put down", why = "a container cannot be told by position", containers = object:getContainerCount() })
+            return
+        end
+        seens[#seens + 1] = describe(container, key, sq, parent)
+    end
+    if #seens == 0 then return end
+    local known = item ~= nil and Memory.carried[item] ~= nil
+    local records, keys = Memory.lower(item, seens), {}
+    for i, record in ipairs(records) do keys[i] = { key = record.key, first = record.first, followed = known and record.first < record.at or nil } end
+    Log.info("move", { what = "put down", lifted = known, containers = keys })
+    -- The building has one container more than it was counted with.
+    Watch.survey(object:getSquare())
+end
+
+-- Furniture is moved by ISMoveableSpriteProps. Picking up and putting down, one piece at a time, both go through
+-- pickUpMoveableInternal and placeMoveableInternal (rotating a piece too), and each hands over the very item the
+-- game makes or places, which is what says that a piece put down is the one that was lifted. Both run where the
+-- action completes: in single player on this machine; on a server, not here, and there the old record is set gone
+-- by the removal and the new place starts fresh. Pieces made one item for the whole piece and cut into several
+-- (isForceSingleItem) are not followed either: the item put down is not the one made of each part.
+-- Rotating a one-tile piece picks it up and puts down the first like it in the inventory
+-- (ISMoveableSpriteProps:rotateMoveable, placeMoveable): when that is another piece carried, the two
+-- trade what they carry, so the piece on the square keeps its own history.
+Watch.rotating = {}
+function Watch.installMoves()
+    if Watch.moveHooked or not ISMoveableSpriteProps then return end
+    local pick, place = ISMoveableSpriteProps.pickUpMoveableInternal, ISMoveableSpriteProps.placeMoveableInternal
+    if not pick or not place then return end
+    Watch.moveHooked = true
+    local function mine(character) return character ~= nil and instanceof(character, "IsoPlayer") and character:isLocalPlayer() end
+    ISMoveableSpriteProps.pickUpMoveableInternal = function(self, character, square, object, sprInstance, spriteName, createItem, rotating)
+        local parts = nil
+        -- A child sprite (a mirror, a poster) leaves its object where it is.
+        Log.guard("move:before", function() if mine(character) and sprInstance == nil then parts = partsOf(object) end end)
+        local item = pick(self, character, square, object, sprInstance, spriteName, createItem, rotating)
+        if not rotating then Watch.rotating = {} end
+        if parts and item then
+            Log.guard("move:lift", Watch.lifted, item, parts)
+            if rotating then Watch.rotating[#Watch.rotating + 1] = item end
+        end
+        return item
+    end
+    ISMoveableSpriteProps.placeMoveableInternal = function(self, character, square, item, spriteName)
+        local object = place(self, character, square, item, spriteName)
+        -- Pieces lifted to rotate are matched by the put downs that follow them, and no others:
+        -- once one is put down, a later put down is not part of the rotation.
+        local lifted = Watch.rotating
+        local found = false
+        for i, it in ipairs(lifted) do
+            if it == item then table.remove(lifted, i) found = true break end
+        end
+        if not found then Watch.rotating = {} end
+        if object and mine(character) then
+            Log.guard("move:rotated", function()
+                -- One piece lifted to rotate, and another like it put down in its place: they trade.
+                if not found and #lifted == 1 then
+                    Log.info("move", { what = "rotated onto another piece carried", swapped = true })
+                    Memory.swapCarried(lifted[1], item)
+                end
+            end)
+            Log.guard("move:lower", Watch.lowered, item, object)
+        end
+        return object
+    end
+end
+
+-- "Remove all" on a container the game lets the player empty (ISInventoryPane:onConfirmDelete sends the server
+-- command emptyTrash, which is not a transfer): after the player says yes, the container is looked at once it
+-- is empty.
+function Watch.installEmptying()
+    if Watch.emptyingHooked or not ISInventoryPane or not ISInventoryPane.onConfirmDelete then return end
+    Watch.emptyingHooked = true
+    local original = ISInventoryPane.onConfirmDelete
+    ISInventoryPane.onConfirmDelete = function(self, button)
+        local container = nil
+        Log.guard("empty:before", function()
+            if button and button.internal == "YES" and self.inventory and Watch.key(self.inventory) then container = self.inventory end
+        end)
+        local result = original(self, button)
+        if container then
+            Log.guard("empty:after", function()
+                Log.info("transfer", { what = "emptying", key = Watch.key(container), items = container:getItems():size() })
+                Watch.expect(container, "emptied", function() return container:getItems():size() == 0 and "all" or "none" end, isClient() and 1000 or 300, 5000)
+            end)
+        end
+        return result
+    end
+end
+
 -- The container whose contents are on screen for this player, if any.
 function Watch.shown(playerNum)
     local page = getPlayerLoot(playerNum)
@@ -396,21 +532,54 @@ function Watch.installTransfers()
         local arrived = 0
         for _, item in ipairs(moved.group or note.group) do if note.dest:contains(item) then arrived = arrived + 1 end end
         line(action, "done", { items = moved.items, arrived = arrived, waiting = action.queueList and #action.queueList or 0, player = Snap.player(action.character) })
-        Watch.recheck = Watch.recheck or {}
-        local due = getTimestampMs() + (isClient() and 1000 or 300)
-        if Watch.key(note.src) then Watch.recheck[note.src] = due end
-        if Watch.key(note.dest) then Watch.recheck[note.dest] = due end
+        -- Both ends are looked at again once the items are where they were sent (see Watch.expect).
+        local group = moved.group or note.group
+        local function ready() return Watch.arrival(note.dest, group) end
+        local delay, wait = isClient() and 1000 or 300, isClient() and 5000 or 0
+        Watch.expect(note.src, "transfer", ready, delay, wait)
+        Watch.expect(note.dest, "transfer", ready, delay, wait)
     end)
+end
+
+-- How many of `items` are in `dest`: "all", "some" or "none".
+function Watch.arrival(dest, items)
+    local n = 0
+    for _, item in ipairs(items) do if dest:contains(item) then n = n + 1 end end
+    if n == #items then return "all" end
+    return n > 0 and "some" or "none"
+end
+
+-- A container to look at again once something the player did to it is confirmed, not when the button was
+-- pressed: `ready()` says "all", "some" or "none" of it has happened. All of it is looked at at once; after
+-- `wait` ms more, some of it is taken as it stands, and none of it is nothing having happened (nothing is
+-- remembered then). Until then the old baseline stands, so a half-arrived transfer is never taken for one.
+function Watch.expect(container, why, ready, delay, wait)
+    if not Watch.key(container) then return end
+    local due = getTimestampMs() + delay
+    Watch.recheck = Watch.recheck or {}
+    Watch.recheck[container] = { due = due, deadline = due + wait, ready = ready, why = why }
 end
 
 function Watch.rechecks()
     if not Watch.recheck then return end
     local now, left = getTimestampMs(), {}
-    for container, due in pairs(Watch.recheck) do
-        if due <= now then
-            -- A container nobody has looked into yet may not have its contents here.
-            if Options.get("remember") and container:isExplored() then see(container, "transfer", false) end
-        else left[container] = due end
+    for container, r in pairs(Watch.recheck) do
+        if r.due > now then
+            left[container] = r
+        else
+            local ok, state = Log.guard("recheck:ready", r.ready)
+            if not ok then
+                Log.info("seen", { why = r.why .. " could not be confirmed" })
+            elseif state == "all" or (state == "some" and now >= r.deadline) then
+                -- A container nobody has looked into yet may not have its contents here.
+                if Options.get("remember") and container:isExplored() then see(container, r.why, false) end
+                if state ~= "all" then Log.info("seen", { why = r.why .. ": only some of it arrived", key = Watch.key(container) }) end
+            elseif now < r.deadline then
+                left[container] = r
+            else
+                Log.info("seen", { why = r.why .. " was not confirmed; nothing taken", key = Watch.key(container) })
+            end
+        end
     end
     Watch.recheck = not Util.isEmpty(left) and left or nil
 end

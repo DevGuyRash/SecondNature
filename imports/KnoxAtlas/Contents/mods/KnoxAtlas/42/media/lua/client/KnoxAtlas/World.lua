@@ -33,12 +33,16 @@ function World.reset()
 end
 
 -- `list` behaves like a Java ArrayList of BuildingDef.
+-- Built aside: World keeps the old buildings until the last step puts the finished ones in
+-- their place (with no basements linked yet: World.linker does that for these buildings).
 function World.builder(list)
-    World.reset()
+    local st = { buildings = {}, byRoom = {}, rooms = {}, frequency = {}, byId = {}, shared = {}, cells = {}, basements = 0 }
     local i, total = 0, list:size()
     return function()
         if i >= total then
-            World.count = #World.buildings
+            World.buildings, World.byRoom, World.rooms, World.frequency, World.byId = st.buildings, st.byRoom, st.rooms, st.frequency, st.byId
+            World.shared, World.cells, World.basements, World.under = st.shared, st.cells, st.basements, {}
+            World.count = #st.buildings
             World.ready = true
             return true
         end
@@ -55,7 +59,7 @@ function World.builder(list)
         end
         if n > 0 then
             local x, y, x2, y2 = def:getX(), def:getY(), def:getX2(), def:getY2()
-            local b = { index = #World.buildings + 1, id = World.idOf(def),
+            local b = { index = #st.buildings + 1, id = World.idOf(def, st.shared),
                 x = x, y = y, x2 = x2, y2 = y2, cx = (x + x2) / 2, cy = (y + y2) / 2, rooms = rooms, roomCount = n, minZ = level }
             -- BuildingDef.isBasement() in 42.22.2 is "the first room is below ground" (javap -c). A
             -- basement is a building of its own (Basements.createBasementBuildingDefs), put
@@ -63,41 +67,41 @@ function World.builder(list)
             b.firstZ = defs:get(0):getZ()
             if b.firstZ < 0 then
                 b.basement = true
-                World.basements = World.basements + 1
+                st.basements = st.basements + 1
             end
             -- A box both a basement and a building above ground have: the one above keeps the
             -- plain id, the basement takes its level as well (whichever was indexed first).
-            local other = World.byId[b.id]
+            local other = st.byId[b.id]
             if other and other.basement ~= b.basement then
                 local box = boxOf(def)
-                World.shared[box] = true
+                st.shared[box] = true
                 local base, above = b, other
                 if not b.basement then base, above = other, b end
                 -- The level of its first room, as World.idOf reads it, so a lookup finds it.
                 base.id = box .. ":b" .. tostring(base.firstZ or base.minZ)
-                World.byId[base.id] = base
-                World.byId[box] = above
+                st.byId[base.id] = base
+                st.byId[box] = above
             else
-                World.byId[b.id] = b
+                st.byId[b.id] = b
             end
-            World.buildings[b.index] = b
+            st.buildings[b.index] = b
             -- A coarse grid of the buildings by the cells their box touches, for "which buildings
             -- are near this point" without walking all of them.
             for cx = math.floor(x / World.CELL), math.floor(x2 / World.CELL) do
                 for cy = math.floor(y / World.CELL), math.floor(y2 / World.CELL) do
                     local k = cx .. "," .. cy
-                    local cell = World.cells[k]
-                    if not cell then cell = {} World.cells[k] = cell end
+                    local cell = st.cells[k]
+                    if not cell then cell = {} st.cells[k] = cell end
                     cell[#cell + 1] = b.index
                 end
             end
             for name in pairs(rooms) do
-                World.frequency[name] = (World.frequency[name] or 0) + 1
-                local list2 = World.byRoom[name]
+                st.frequency[name] = (st.frequency[name] or 0) + 1
+                local list2 = st.byRoom[name]
                 if not list2 then
                     list2 = {}
-                    World.byRoom[name] = list2
-                    World.rooms[#World.rooms + 1] = name
+                    st.byRoom[name] = list2
+                    st.rooms[#st.rooms + 1] = name
                 end
                 list2[#list2 + 1] = b.index
             end
@@ -114,12 +118,16 @@ end
 -- with nothing above any of them stays unlinked, and no building is qualified by it.
 -- World.under[id] lists the ids of the basements under the building `id`.
 function World.linker(at)
-    local i = 1
-    World.under = {}
+    local i, buildings, under, overs = 1, World.buildings, {}, {}
     return function()
         for _ = 1, 20 do
-            local b = World.buildings[i]
-            if not b then return true end
+            local b = buildings[i]
+            if not b then
+                -- Aside until now: the buildings and World.under change together, at the end.
+                for _, link in ipairs(overs) do link[1].over = link[2] end
+                World.under = under
+                return true
+            end
             i = i + 1
             if b.basement then
                 local probes = { { b.cx, b.cy }, { b.x + 1, b.y + 1 }, { b.x2 - 1, b.y + 1 }, { b.x + 1, b.y2 - 1 }, { b.x2 - 1, b.y2 - 1 } }
@@ -133,10 +141,10 @@ function World.linker(at)
                     end
                 end
                 if best then
-                    local list = World.under[best.id]
-                    if not list then list = {} World.under[best.id] = list end
+                    local list = under[best.id]
+                    if not list then list = {} under[best.id] = list end
                     list[#list + 1] = b.id
-                    b.over = best.id
+                    overs[#overs + 1] = { b, best.id }
                 end
             end
         end
@@ -198,9 +206,9 @@ end
 -- A building's id is its box, as it always was (memory and stops saved before keep finding
 -- their building). Only a basement whose box is the very box of a building above ground (4 on
 -- the 42.22.2 map) is told apart, by its level: the building above keeps the plain id.
-function World.idOf(def)
+function World.idOf(def, shared)
     local box, z = boxOf(def), levelOf(def)
-    if z < 0 and World.shared[box] then return box .. ":b" .. tostring(z) end
+    if z < 0 and (shared or World.shared)[box] then return box .. ":b" .. tostring(z) end
     return box
 end
 

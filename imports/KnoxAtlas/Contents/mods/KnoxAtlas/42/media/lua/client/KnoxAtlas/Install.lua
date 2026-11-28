@@ -353,6 +353,8 @@ local function onStart()
             screen = { getCore():getScreenWidth(), getCore():getScreenHeight() }, debug = getDebug(), mods = KnoxAtlas.activeMods() })
         Game.start()
         Watch.installTransfers()
+        Watch.installMoves()
+        Watch.installEmptying()
         ActionLog.install()
     end)
 end
@@ -474,6 +476,8 @@ function Install.run()
         return ok and result or nil
     end)
     Events.OnFillInventoryObjectContextMenu.Add(Log.guarded("inventory:menu", onInventoryMenu))
+    -- A container's object leaves its square: what is remembered of it is not there any more.
+    Events.OnObjectAboutToBeRemoved.Add(Log.guarded("object:removed", function(object) if Game.loaded then Watch.removed(object) end end))
     Events.OnNewGame.Add(function() Store.newGame = true end)
     Events.OnGameStart.Add(onStart)
     if Events.OnTickEvenPaused then Events.OnTickEvenPaused.Add(onTick) else Events.OnTick.Add(onTick) end

@@ -17,7 +17,7 @@ local FilterMenu = {}
 -- Sizes of an area offered as choices, in tiles.
 FilterMenu.RADII = { 50, 100, 250, 500 }
 
-FilterMenu.KINDS = { "item", "recipe", "place", "building", "room", "container", "fixture", "stop", "street", "saved", "listed", "vehicle", "route", "collection", "search", "setting", "source" }
+FilterMenu.KINDS = { "item", "recipe", "place", "building", "room", "container", "fixture", "stop", "street", "saved", "listed", "vehicle", "model", "route", "collection", "search", "setting", "source" }
 
 -- field:value as the query language writes it: plain where it can be (an underscore for
 -- a space), in quotes where the value holds anything else, so it is always one condition.
@@ -106,7 +106,7 @@ function FilterMenu.add(tree, job, apply)
     local function row(id, label, text) return { id = id, label = label, run = function() return adding(text) end } end
     -- A field a result has one value of (one kind, one category): a second value widens
     -- it (kind:item,place) rather than asking for both, which nothing could be.
-    local SINGLE = { kind = true, cat = true, mod = true, folder = true, source = true, evidence = true, fresh = true, state = true, region = true }
+    local SINGLE = { kind = true, cat = true, mod = true, folder = true, source = true, evidence = true, fresh = true, state = true, region = true, detour = true }
     local function choose(id, label, field, v)
         if not SINGLE[field] then return row(id, label, term(field, v)) end
         return { id = id, label = label, checked = function() return Query.hasFilter(tree, field, string.lower(v)) end, run = function()
@@ -182,6 +182,16 @@ function FilterMenu.add(tree, job, apply)
     rows[#rows + 1] = facet("evidence", t("flt_evidence"), { "seen", "likely", "listed", "saved", "map", "definition" }, function(v) return t("facet_evidence_" .. v) end)
     rows[#rows + 1] = facet("fresh", t("flt_fresh"), { "day", "week", "older" }, function(v) return t("facet_fresh_" .. v) end)
     rows[#rows + 1] = facet("state", t("flt_state"), { "free", "learned", "locked", "shown", "hidden", "default", "changed", "world", "ok", "off", "stale", "older", "quarantined", "absent", "error" }, function(v) return t("facet_state_" .. v) end)
+    -- How far off the route (bands of the distance from the line still to drive), counted over
+    -- the results that have a point; with no route there is none to measure.
+    rows[#rows + 1] = { id = "detour", label = t("flt_detour"), when = function() return Route.exists(), "no route" end, children = function()
+        local counts, r = facets.detour or {}, {}
+        for _, v in ipairs({ "near", "short", "long", "far" }) do
+            local n = counts[v]
+            r[#r + 1] = choose("detour" .. v, t("facet_detour_" .. v) .. (n and ("  " .. tostring(n)) or ""), "detour", v)
+        end
+        return r
+    end }
     rows[#rows + 1] = facet("region", t("flt_region"), nil, function(v) return Util.capital(v) end)
     rows[#rows + 1] = { id = "floor", label = t("flt_floor"), children = function()
         local counts, list, r = facets.floor or {}, {}, {}

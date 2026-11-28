@@ -47,7 +47,13 @@ local function addItems(into, def, junk, env)
     end
 end
 
-local function readList(key, def, env)
+-- What a build fills in. A rebuild works on a state of its own and puts it in Loot only when it is
+-- whole (Loot.builder), so a reader sees the old index or the new one, never half of each.
+local function newState()
+    return { lists = {}, order = {}, places = {}, byItem = {}, byRoom = {}, rooms = {}, inList = {}, forced = {} }
+end
+
+local function readList(key, def, env, st)
     local items, out = {}, {}
     addItems(items, def, false, env)
     if type(def.junk) == "table" then addItems(items, def.junk, true, env) end
@@ -55,8 +61,8 @@ local function readList(key, def, env)
         if not string.find(item, "[|=]") then out[#out + 1] = item .. "=" .. string.format("%.8f", chance) end
     end
     local list = { key = key, items = "|" .. table.concat(out, "|") .. "|", uses = {} }
-    Loot.lists[key] = list
-    Loot.order[#Loot.order + 1] = list
+    st.lists[key] = list
+    st.order[#st.order + 1] = list
     return list
 end
 
@@ -90,21 +96,21 @@ function Loot.uses(list)
     return out
 end
 
-local function newPlace(place)
-    Loot.places[#Loot.places + 1] = place
-    place.id = #Loot.places
+local function newPlace(place, st)
+    st.places[#st.places + 1] = place
+    place.id = #st.places
     return place
 end
 
 -- While building, list.uses is a table of pieces; it becomes one string at the end.
-local function addUse(list, place, share, special, needs)
+local function addUse(list, place, share, special, needs, st)
     list.uses[#list.uses + 1] = string.format("%d %.8f %d %s|", place.id, share, special and 1 or 0, needs or "")
     if place.room then
-        local lists = Loot.byRoom[place.room]
+        local lists = st.byRoom[place.room]
         if not lists then
             lists = {}
-            Loot.byRoom[place.room] = lists
-            Loot.rooms[#Loot.rooms + 1] = place.room
+            st.byRoom[place.room] = lists
+            st.rooms[#st.rooms + 1] = place.room
         end
         if lists[#lists] ~= list then lists[#lists + 1] = list end
     end
@@ -118,8 +124,8 @@ end
 
 -- Which procedural list a container gets. Forced entries replace the draw, but
 -- only where their tile, item, zone or room is present.
-local function addProcedural(room, container, def)
-    local total, place = 0, newPlace({ room = room, container = container })
+local function addProcedural(room, container, def, st)
+    local total, place = 0, newPlace({ room = room, container = container }, st)
     for _, p in pairs(def.procList or {}) do
         if type(p) == "table" and not (p.forceForItems or p.forceForZones or p.forceForTiles or p.forceForRooms) then
             local w = tonumber(p.weightChance) or 0
@@ -127,44 +133,46 @@ local function addProcedural(room, container, def)
         end
     end
     for _, p in pairs(def.procList or {}) do
-        local list = type(p) == "table" and p.name and Loot.lists[p.name]
+        local list = type(p) == "table" and p.name and st.lists[p.name]
         if list and p.forceForRooms and not (p.forceForItems or p.forceForZones or p.forceForTiles) then
             -- Where such a room exists this list replaces the ordinary draw.
-            Loot.forced[room] = Loot.forced[room] or {}
-            Loot.forced[room][container] = Loot.forced[room][container] or {}
-            table.insert(Loot.forced[room][container], Loot.split(p.forceForRooms))
+            st.forced[room] = st.forced[room] or {}
+            st.forced[room][container] = st.forced[room][container] or {}
+            table.insert(st.forced[room][container], Loot.split(p.forceForRooms))
         end
         if list then
             local forced = p.forceForItems or p.forceForZones or p.forceForTiles or p.forceForRooms
             local w = tonumber(p.weightChance) or 0
             if w <= 0 then w = 1 end
             -- forceForRooms can be checked per building; the rest depend on the exact fixture.
-            addUse(list, place, forced and 1 or w / math.max(total, 1), p.forceForItems or p.forceForZones or p.forceForTiles, p.forceForRooms)
+            addUse(list, place, forced and 1 or w / math.max(total, 1), p.forceForItems or p.forceForZones or p.forceForTiles, p.forceForRooms, st)
         end
     end
 end
 
 -- env = { suburbs, procedural, vehicles, modifier(fullType), multiplier, rollsMultiplier }
+-- Built aside: what Loot holds (ready or not) is left as it is until the last step, which puts
+-- the finished index in its place at once.
 function Loot.builder(env)
-    Loot.ready, Loot.lists, Loot.order, Loot.places, Loot.byItem, Loot.byRoom, Loot.rooms, Loot.inList, Loot.forced = false, {}, {}, {}, {}, {}, {}, {}, {}
+    local st = newState()
     local tasks = {}
     for key, def in pairs(env.procedural or {}) do
-        if type(def) == "table" then tasks[#tasks + 1] = function() readList(key, def, env) end end
+        if type(def) == "table" then tasks[#tasks + 1] = function() readList(key, def, env, st) end end
     end
     local function direct(room, container, def)
         if def.procedural then
-            addProcedural(room, container, def)
+            addProcedural(room, container, def, st)
         elseif def.items then
-            local list = readList(room .. "/" .. container, def, env)
-            addUse(list, newPlace({ room = room, container = container }), 1)
+            local list = readList(room .. "/" .. container, def, env, st)
+            addUse(list, newPlace({ room = room, container = container }, st), 1, nil, nil, st)
         end
     end
     for room, def in pairs(env.suburbs or {}) do
         if type(def) == "table" then
             if def.rolls then
                 tasks[#tasks + 1] = function()
-                    local list = readList("bag/" .. room, def, env)
-                    addUse(list, newPlace({ bag = room }), 1)
+                    local list = readList("bag/" .. room, def, env, st)
+                    addUse(list, newPlace({ bag = room }, st), 1, nil, nil, st)
                 end
             else
                 for container, inner in pairs(def) do
@@ -180,8 +188,8 @@ function Loot.builder(env)
                 if type(inner) == "table" then
                     tasks[#tasks + 1] = function()
                         if inner.items then
-                            local list = readList("vehicle/" .. name .. "/" .. part, inner, env)
-                            addUse(list, newPlace({ vehicle = name, part = part }), 1)
+                            local list = readList("vehicle/" .. name .. "/" .. part, inner, env, st)
+                            addUse(list, newPlace({ vehicle = name, part = part }, st), 1, nil, nil, st)
                         end
                     end
                 end
@@ -196,8 +204,9 @@ function Loot.builder(env)
             i = i + 1
             return false
         end
-        local list = Loot.order[k]
+        local list = st.order[k]
         if not list then
+            Loot.lists, Loot.order, Loot.places, Loot.byItem, Loot.byRoom, Loot.rooms, Loot.inList, Loot.forced = st.lists, st.order, st.places, st.byItem, st.byRoom, st.rooms, st.inList, st.forced
             Loot.ready = true
             return true
         end
@@ -205,7 +214,7 @@ function Loot.builder(env)
         if list.uses ~= "" then
             local id = tostring(k) .. ","
             -- A few dozen items a step: a frame's slice measured up to 19 ms with 100.
-            at = Loot.some(list, at, 25, function(item) Loot.byItem[item] = (Loot.byItem[item] or "") .. id end)
+            at = Loot.some(list, at, 25, function(item) st.byItem[item] = (st.byItem[item] or "") .. id end)
         else at = nil end
         if not at then k, at = k + 1, 1 end
         return false

@@ -26,6 +26,7 @@ local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
 local Picked = require "KnoxAtlas/Picked"
+local Why = require "KnoxAtlas/Why"
 local Actions = {}
 local t = Theme.t
 
@@ -284,6 +285,20 @@ local function roadChildren(ctx)
         return { { id = "bestKeep", label = t("road_bestKeep"), run = function() return Actions.bestVia(edge, false) end },
             { id = "bestOrder", label = t("road_bestOrder"), when = function() return #Route.pending() >= 3, "fewer than three stops" end, run = function() return Actions.bestVia(edge, true) end } }
     end }
+    -- Only the way to a road chosen for a leg: the road and all after it are kept.
+    rows[#rows + 1] = { id = "wayIn", label = t("road_wayIn"), when = function() return Route.roadApproachApplies(edge) end, run = function()
+        -- What the way kept is said when it is worked out (Route.onEntry), which may be at once
+        -- or later, and says the way failed instead if it did.
+        Actions.entryStreet = Actions.roadName(Roads.keyOf(edge))
+        local ok, info = Route.recalculateRoadApproach(edge)
+        if not ok then Actions.entryStreet = nil return false, info end
+        if info.whole then
+            -- The whole leg is worked out, not a way: nothing is kept to say.
+            Actions.entryStreet = nil
+            if info.blocked then Game.tell("approachBlocked") else Game.tell("entryWhole") end
+        end
+        return info.whole and "whole leg" or "way to the road"
+    end }
     return rows
 end
 local road = { id = "road", icon = "map_steeringwheel", label = function(ctx) return ctx.road.street.name end,
@@ -344,12 +359,21 @@ local function stopChildren(ctx)
         { id = "recalcApproach", label = t("stopRecalcApproach"), when = function() return not stop.done, "already reached" end, run = function()
             -- What the way in kept is said when it is worked out (Route.onApproach): said before,
             -- it could claim a kept road that the job then had to give up.
-            Actions.approachStreet = nil
+            -- The job can finish inside the call (Work.now's first milliseconds): then its
+            -- outcome is held (approachDone) and said here, once the street is known.
+            Actions.approachStreet, Actions.approachDone = nil, nil
+            Actions.approachWaiting = true
             local ok, info = Route.recalculateApproach(stop)
-            if not ok then return false, "no leg to work out" end
+            Actions.approachWaiting = nil
+            if not ok then Actions.approachDone = nil return false, "no leg to work out" end
             if info.blocked then Game.tell("approachBlocked")
             elseif info.whole then Game.tell("approachWhole")
-            else Actions.approachStreet = info.street and Game.known(stop.x, stop.y) and info.street or t("theRoad") end
+            else
+                local street = info.street and Game.known(stop.x, stop.y) and info.street or t("theRoad")
+                if Actions.approachDone == "kept" then Game.tell("approachKept", street)
+                elseif Actions.approachDone == nil then Actions.approachStreet = street end
+            end
+            Actions.approachDone = nil
             return info.whole and "whole leg" or "approach only"
         end },
         { id = "dwell", label = t("stopDwell"), children = function()
@@ -450,9 +474,19 @@ end
 -- A way in worked out again that found nothing from the road kept: said, since the leg
 -- then had to be worked out whole (Route.recalculateApproach).
 Route.onApproach = function(stop, failed)
-    if failed then Game.tell("approachFailed")
-    elseif Actions.approachStreet then Game.tell("approachKept", Actions.approachStreet) end
+    if failed then
+        Game.tell("approachFailed")
+        if Actions.approachWaiting then Actions.approachDone = "failed" end
+    elseif Actions.approachStreet then Game.tell("approachKept", Actions.approachStreet)
+    elseif Actions.approachWaiting then Actions.approachDone = "kept" end
     Actions.approachStreet = nil
+end
+
+-- The same for the way to a chosen road (Route.recalculateRoadApproach).
+Route.onEntry = function(_, failed)
+    if failed then Game.tell("entryFailed")
+    elseif Actions.entryStreet then Game.tell("entryKept", Actions.entryStreet) end
+    Actions.entryStreet = nil
 end
 
 -- Moves a stop, saying why when the order rules refuse it.
@@ -786,6 +820,42 @@ function Actions.recipeMenu(entry, searchFor)
     itemRows("makes", entry.outs)
     itemRows("needs", entry.ins)
     return rows
+end
+
+-- A vehicle model found by search (`result` has the model entry and how many of the player's
+-- remembered vehicles are of it): what it is, and a search for those vehicles, by the model's
+-- script ID, which a remembered vehicle keeps (`searchFor(text)` puts text in the field).
+function Actions.modelMenu(result, searchFor)
+    local entry = result.model
+    local rows = { { id = "about", info = true, label = t("model_about", entry.moduleName, entry.full) } }
+    if (result.count or 0) > 0 then
+        rows[#rows + 1] = { id = "find", label = t("model_find", tostring(result.count)),
+            run = function() searchFor("kind:vehicle " .. Query.term("id", { entry.idList[1] })) return "searched" end }
+    else
+        rows[#rows + 1] = { id = "none", info = true, label = t("model_none") }
+    end
+    return rows
+end
+
+-- "Why this result" in the menu of a result: every reason, the evidence and the age as rows
+-- to read (Why.lines), where the row on the list can say only a line cut to fit (PRD QRY-08).
+function Actions.whyThis(result)
+    return { id = "why", icon = "map_question", label = function() return t("whyThis") end, children = function()
+        local Packs = require "KnoxAtlas/Packs"
+        local lines = Why.lines(result, { say = t, ago = function(newest) return Actions.ago(getGameTime():getWorldAgeHours() - newest) end, chance = Loot.word,
+            source = function(id) local p = Packs.providers[id] return p and p.manifest and p.manifest.name or id end })
+        local rows = {}
+        for i, line in ipairs(lines) do rows[#rows + 1] = { id = "why" .. tostring(i), info = true, label = line } end
+        return rows
+    end }
+end
+
+-- The actions of a result's menu with "Why this result" after them (a copy: the lists are shared).
+function Actions.withWhy(actions, result)
+    local out = {}
+    for i, action in ipairs(actions or {}) do out[i] = action end
+    out[#out + 1] = Actions.whyThis(result)
+    return out
 end
 
 -- Following the player on the map again after browsing it.

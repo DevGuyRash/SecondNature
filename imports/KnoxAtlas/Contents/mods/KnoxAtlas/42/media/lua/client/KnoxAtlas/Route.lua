@@ -190,7 +190,7 @@ local function measure()
 end
 
 -- Defined with the scoped recalculations below.
-local approachJob
+local approachJob, entryJob
 
 -- Rebuilds the remaining legs, starting from the player. Legs that nothing has changed
 -- for are kept; the others keep showing what they had until the new one is ready.
@@ -200,12 +200,17 @@ local approachJob
 function Route.calculate(reason, scope)
     -- `scope.approach`, { [stop id] = { j, length } }, works out only the way in to those
     -- stops (Route.recalculateApproach): from point j of their leg, which is `length` along it.
-    local approach = scope and scope.approach
+    -- `scope.entry`, { [stop id] = span }, works out only the way to one chosen road of the
+    -- leg (Route.recalculateRoadApproach). `scope.link`, the plan undo holds for the change,
+    -- ties each leg worked out to the one it replaces, so undo can put that one back.
+    local approach = scope and (scope.approach or scope.entry)
     local only = scope and (scope.only or approach and {})
     local before = Route.legs
     Route.legs, Route.length, Route.busy = {}, 0, false
     Route.version = Route.version + 1
     local run = Route.version
+    -- What it was asked, while it is worked out: asked again as it was if it is cancelled.
+    Route.runningScope = scope
     if not Route.exists() then return end
     local began = getTimestampMs and getTimestampMs() or 0
     local x, y = Route.env.position()
@@ -239,7 +244,8 @@ function Route.calculate(reason, scope)
                 same[input.sig] = nil -- going the same way twice takes two legs
                 l.stop, l.vias, l.waiting = stop, l.vias and input.choices, nil
             else
-                todo[#todo + 1] = { n = n, input = input, approach = approach and approach[stop.id], old = approach and old[stop.id] }
+                todo[#todo + 1] = { n = n, input = input, approach = approach and approach[stop.id], old = approach and old[stop.id],
+                    link = scope and scope.link, replaced = scope and scope.link and old[stop.id] or nil }
                 l = old[stop.id]
                 -- Shown meanwhile, but not something to steer by.
                 if l and Util.dist(l.stop.x, l.stop.y, stop.x, stop.y) < 1 then l.stop = stop
@@ -258,32 +264,54 @@ function Route.calculate(reason, scope)
     -- The legs on show changed (some only for now): drawings of the old ones are stale.
     Route.legSerial = (Route.legSerial or 0) + 1
     local kept = #Route.legs - #todo
+    -- Legs get the boxes a distance from them is found by (Route.prepareLeg) in steps of their own,
+    -- so a search does not make them: each leg worked out here, and any kept without them (one
+    -- finished by a run that something newer took over before its next step).
+    local prepare = {}
+    for _, l in ipairs(Route.legs) do if not l.waiting and not l.boxes then prepare[#prepare + 1] = l end end
     local i, step, out = 1, nil, nil
     local function advance()
         if run ~= Route.version then return true end -- something newer took over
+        if #prepare > 0 then
+            Route.prepareLeg(table.remove(prepare))
+            return false
+        end
         local item = todo[i]
         if not item then return true end
         if not step then
-            if item.approach and item.old then step, out = approachJob(item.input, opts, item.old, item.approach.j, item.approach.length)
+            if item.approach and item.old and item.approach.entry then step, out = entryJob(item.input, opts, item.old, item.approach)
+            elseif item.approach and item.old then step, out = approachJob(item.input, opts, item.old, item.approach.j, item.approach.length)
             else step, out = legJob(item.input, opts) end
         end
         if step() then
             Route.legs[item.n] = out.leg
             Route.legSerial = (Route.legSerial or 0) + 1
             out.leg.waiting = nil
-            if item.approach then
+            if item.link and item.replaced then
+                -- The leg it replaces, as it stood, is what undo puts back.
+                item.replaced.waiting = nil
+                out.leg.undoTo, out.leg.prev, out.leg.redoTo, out.leg.next = item.link, item.replaced, nil, nil
+                local depth, older = 0, out.leg
+                while older and depth < 20 do older, depth = older.prev, depth + 1 end
+                if older then older.prev = nil end
+            end
+            if item.approach and item.approach.entry then
+                Log.step(out.failed and "way to road kept" or "way to road recalculated", { stop = item.input.stop.name, road = item.approach.street, why = out.failed })
+                if Route.onEntry then Route.onEntry(item.input.stop, out.failed) end
+            elseif item.approach then
                 Log.step(out.failed and "approach kept" or "approach recalculated", { stop = item.input.stop.name, why = out.failed })
                 if Route.onApproach then Route.onApproach(item.input.stop, out.failed) end
             end
             out.leg.missing = item.input.missing
             measure()
             i, step = i + 1, nil
+            prepare[#prepare + 1] = out.leg
         end
         return false
     end
     local function finished()
         if run ~= Route.version then return end
-        Route.busy = false
+        Route.busy, Route.runningScope = false, nil
         local rows = {}
         for n, l in ipairs(Route.legs) do
             local names = {}
@@ -301,7 +329,7 @@ function Route.calculate(reason, scope)
             Route.legs[todo[k].n].missing = todo[k].input.missing
         end
         Route.legSerial = (Route.legSerial or 0) + 1
-        Route.busy = false
+        Route.busy, Route.runningScope = false, nil
         measure()
     end
     if Route.env.later and #todo > 0 then Route.env.later(advance, finished, failed)
@@ -328,6 +356,8 @@ local before = nil
 function Route.resetUndo()
     Route.undo, Route.redo, Route.undoDrafts, Route.redoDrafts = {}, {}, {}, {}
     before = nil
+    -- The legs held for undo and redo (Route.recalculateRoadApproach) go with them.
+    for _, l in ipairs(Route.legs) do l.undoTo, l.prev, l.redoTo, l.next = nil, nil, nil, nil end
 end
 local function remember()
     if quiet then return end
@@ -418,13 +448,33 @@ local function swapDrafts(list)
     return now
 end
 
+-- A leg worked out for one change (a way to a chosen road) carries the plan undo holds for
+-- that change and the leg it replaced. Undoing the change puts that leg back, and redoing it
+-- the new one, so they come back as they were instead of being worked out afresh. The leg put
+-- back stood for this very plan and start, so it counts as worked out for what they are now.
+-- `at` is the plan being restored, `then_` the copy of the plan now left for the other way.
+local function swapLegs(at, then_, tag, other, backTag, backOther)
+    if not at then return end
+    for i, l in ipairs(Route.legs) do
+        local o = l[tag] == at and l[other] or nil
+        if o then
+            o.sig = l.sig
+            o[backTag], o[backOther] = then_, l
+            Route.legs[i] = o
+            Route.legSerial = (Route.legSerial or 0) + 1
+        end
+    end
+end
+
 function Route.undoLast()
     local list = Route.undoDrafts[#Route.undo]
     local last = table.remove(Route.undo)
     if last == nil then return false end
     while #Route.undoDrafts > #Route.undo do table.remove(Route.undoDrafts) end
-    Route.redo[#Route.redo + 1] = Route.plan and copy(Route.plan) or false
+    local left = Route.plan and copy(Route.plan) or false
+    Route.redo[#Route.redo + 1] = left
     Route.redoDrafts[#Route.redo] = swapDrafts(list)
+    swapLegs(last, left, "undoTo", "prev", "redoTo", "next")
     keepProgress(last, Route.plan)
     Route.plan = last or nil
     changed("undo")
@@ -436,8 +486,10 @@ function Route.redoLast()
     local nextPlan = table.remove(Route.redo)
     if nextPlan == nil then return false end
     while #Route.redoDrafts > #Route.redo do table.remove(Route.redoDrafts) end
-    Route.undo[#Route.undo + 1] = Route.plan and copy(Route.plan) or false
+    local left = Route.plan and copy(Route.plan) or false
+    Route.undo[#Route.undo + 1] = left
     Route.undoDrafts[#Route.undo] = swapDrafts(list)
+    swapLegs(nextPlan, left, "redoTo", "next", "undoTo", "prev")
     keepProgress(nextPlan, Route.plan)
     Route.plan = nextPlan or nil
     changed("redo")
@@ -652,16 +704,21 @@ end
 -- out again, which is said (`whole`).
 -- Returns false when there is nothing to work out, else true and { whole, street } where
 -- `street` is the street the kept part ends on, for saying where the new way in begins.
-local function joinOf(leg)
-    if not leg or leg.direct or leg.pending or leg.waiting or not leg.viaSpans or #leg.viaSpans == 0 then return nil end
-    -- The point of the leg where the last chosen road ends.
-    local at, sum = leg.viaSpans[#leg.viaSpans][2], 0
+-- The first point of a leg that is `at` along it or past it, and how far along that is.
+local function pointAt(leg, at)
+    local sum = 0
     local n = #leg.pts / 2
     for i = 1, n do
         if i > 1 then sum = sum + Util.dist(leg.pts[i * 2 - 3], leg.pts[i * 2 - 2], leg.pts[i * 2 - 1], leg.pts[i * 2]) end
         if sum >= at - 0.01 then return i, sum end
     end
     return nil
+end
+
+local function joinOf(leg)
+    if not leg or leg.direct or leg.pending or leg.waiting or not leg.viaSpans or #leg.viaSpans == 0 then return nil end
+    -- The point of the leg where the last chosen road ends.
+    return pointAt(leg, leg.viaSpans[#leg.viaSpans][2])
 end
 
 -- The leg with its way in from the end of the last chosen road worked out again: a job in
@@ -723,7 +780,113 @@ approachJob = function(input, opts, old, j, joinLength)
         leg.pts, leg.roads, leg.edges, leg.length, leg.endGap = pts, roads, edges, length, found.endGap
         -- What was worked out for the whole of it is no longer one cost; the parts kept are
         -- not repriced here.
-        leg.cost, leg.cum, leg.thin, leg.at, leg.index, leg.onVia = nil, nil, nil, nil, nil, nil
+        leg.cost, leg.cum, leg.boxes, leg.groups, leg.at, leg.index, leg.onVia = nil, nil, nil, nil, nil, nil, nil
+        leg.undoTo, leg.prev, leg.redoTo, leg.next = nil, nil, nil, nil
+        -- The stretches driven: those up to the join as they were, then the new ones.
+        if old.driven and found.driven then
+            local driven = {}
+            for i = 1, #old.driven, 2 do
+                if old.driven[i + 1] <= joinLength + 0.01 then driven[#driven + 1], driven[#driven + 2] = old.driven[i], old.driven[i + 1] end
+            end
+            for i = 1, #found.driven, 2 do driven[#driven + 1], driven[#driven + 2] = found.driven[i], joinLength + found.driven[i + 1] end
+            leg.driven = driven
+        else leg.driven = nil end
+        leg.sig, leg.stop, leg.vias = input.sig, input.stop, input.choices
+        out.leg = leg
+        return true
+    end, out
+end
+
+-- The leg with only its way to one chosen road worked out again (PRD 8, "Approach only" for
+-- a road entry): a job in steps, whose result is { leg }. `span` says what is kept (see
+-- Route.recalculateRoadApproach): the leg before the way (up to point `jA`, `A` along it, when
+-- an earlier road ends there), the road from its entry (point `jB`, `B` along) to its end
+-- (point `jE`), and all that follows, which are copied as they are. The way is searched from
+-- the start of the leg, or from where the earlier road ends going on the way it was going,
+-- to the road driven in the one direction it was, so it arrives going that way. The road is
+-- driven in the search only to make it arrive so; what is left of that search is dropped.
+entryJob = function(input, opts, old, span)
+    local out = {}
+    local sx, sy = input.x, input.y
+    if span.jA then sx, sy = old.pts[span.jA * 2 - 1], old.pts[span.jA * 2] end
+    local ex, ey = old.pts[span.jE * 2 - 1], old.pts[span.jE * 2]
+    local intervals = {}
+    if span.from then intervals[1] = { span.from, span.to } end
+    local step, result = Roads.routeJob(sx, sy, ex, ey, opts, { span.via }, { span.dir }, intervals, span.heading)
+    local whole, wholeOut = nil, nil
+    return function()
+        if whole then
+            if not whole() then return false end
+            out.leg, out.failed = wholeOut.leg, "no way to the road from where the part before it ends"
+            return true
+        end
+        if not step() then return false end
+        local found = result.route
+        if not found or not found.viaSpans[1] or not found.driven then
+            -- No way there under the rules as they are: the whole leg is worked out again, which
+            -- says what is wrong, and that is said.
+            whole, wholeOut = legJob(input, opts)
+            return false
+        end
+        local entry = found.viaSpans[1][1]
+        local pts = {}
+        local before = span.jA or 0
+        for i = 1, before * 2 do pts[i] = old.pts[i] end
+        -- The way, up to the point where the road is entered; that point is the road's own.
+        local skip = (before > 0 and Util.dist(found.pts[1], found.pts[2], old.pts[span.jA * 2 - 1], old.pts[span.jA * 2]) < 0.01) and 1 or 0
+        local cut, sum = #found.pts / 2, 0
+        for i = 1, #found.pts / 2 do
+            if i > 1 then sum = sum + Util.dist(found.pts[i * 2 - 3], found.pts[i * 2 - 2], found.pts[i * 2 - 1], found.pts[i * 2]) end
+            if sum >= entry - 0.01 then cut = i break end
+        end
+        for i = skip + 1, cut - 1 do pts[#pts + 1], pts[#pts + 2] = found.pts[i * 2 - 1], found.pts[i * 2] end
+        local ox, oy = old.pts[span.jB * 2 - 1], old.pts[span.jB * 2]
+        if #pts / 2 > before and Util.dist(pts[#pts - 1], pts[#pts], ox, oy) < 0.01 then pts[#pts], pts[#pts - 1] = nil, nil end
+        -- Where the road is entered in the new leg: its first point is the old one's.
+        local nE = #pts / 2 + 1
+        local shift = nE - span.jB
+        for i = span.jB * 2 - 1, #old.pts do pts[#pts + 1] = old.pts[i] end
+        local length, entered = 0, 0
+        for i = 2, #pts / 2 do
+            length = length + Util.dist(pts[i * 2 - 3], pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2])
+            if i == nE then entered = length end
+        end
+        local delta = entered - span.B
+        local roads = {}
+        local function add(street, from, to)
+            local prev = roads[#roads]
+            if prev and prev.street == street and from <= prev.to then prev.to = math.max(prev.to, to)
+            else roads[#roads + 1] = { street = street, from = from, to = to } end
+        end
+        for _, r in ipairs(old.roads) do
+            if r.from < before then add(r.street, r.from, math.min(r.to, before)) end
+        end
+        for _, r in ipairs(found.roads) do
+            local from, to = before + r.from - skip, math.min(before + r.to - skip, nE)
+            if from < nE and to > from then add(r.street, math.max(from, 1), to) end
+        end
+        for _, r in ipairs(old.roads) do
+            if r.to > span.jB then add(r.street, math.max(r.from, span.jB) + shift, r.to + shift) end
+        end
+        local driven, first, edges = {}, {}, {}
+        local function drove(id, at)
+            driven[#driven + 1], driven[#driven + 2] = id, at
+            if not first[id] then first[id] = at end
+            edges[id] = true
+        end
+        for i = 1, #old.driven, 2 do if old.driven[i + 1] <= span.A + 0.01 then drove(old.driven[i], old.driven[i + 1]) end end
+        for i = 1, #found.driven, 2 do if found.driven[i + 1] <= entry + 0.01 then drove(found.driven[i], span.A + found.driven[i + 1]) end end
+        for i = 1, #old.driven, 2 do if old.driven[i + 1] > span.B + 0.01 then drove(old.driven[i], old.driven[i + 1] + delta) end end
+        local spans = {}
+        for i, v in ipairs(old.viaSpans) do spans[i] = i < span.k and v or { v[1] + delta, v[2] + delta } end
+        local leg = {}
+        for k, v in pairs(old) do leg[k] = v end
+        leg.pts, leg.roads, leg.edges, leg.firstDriven, leg.driven, leg.viaSpans, leg.length = pts, roads, edges, first, driven, spans, length
+        if span.k == 1 then leg.startGap = found.startGap end
+        -- Only the parts that are kept are as they were, so what was worked out for the whole of
+        -- it is no longer one cost.
+        leg.cost, leg.cum, leg.boxes, leg.groups, leg.at, leg.index, leg.onVia = nil, nil, nil, nil, nil, nil, nil
+        leg.undoTo, leg.prev, leg.redoTo, leg.next = nil, nil, nil, nil
         leg.sig, leg.stop, leg.vias = input.sig, input.stop, input.choices
         out.leg = leg
         return true
@@ -1533,6 +1696,114 @@ function Route.dropRoad(key)
     return true
 end
 
+-- What a chosen road is within the leg it belongs to, for working out only the way to it
+-- (PRD 8, "Approach only", applied to a road entry): the leg, which road of it (`k`), where the
+-- way to it begins and ends in the leg (`A`, `B`, lengths along it; `jA`, `jB`, point numbers;
+-- no `jA` when the road is the first, and the way begins at the start of the leg), where the
+-- road ends (`jE`), the road as a stretch with the way it is driven in the leg (`dir`, 1 from its
+-- end a to b) and the part of it driven (`from`, `to`), and `heading`, the way the leg is going
+-- where the way begins when that is on a stretch's inside. `mismatch` when the leg and the plan
+-- no longer say the same about the road. Returns nil and a short reason when there is no such leg.
+local function entryOf(edge)
+    if not Route.exists() or not Roads.ready then return nil, "no route" end
+    local key = Roads.keyOf(edge)
+    local via = nil
+    for _, v in ipairs(Route.plan.vias) do if sameRoad(v.key, key) then via = v end end
+    if not via then return nil, "no road chosen here" end
+    local stop = nil
+    for _, s in ipairs(Route.plan.stops) do if s.id == via.stop and not s.done then stop = s end end
+    if not stop then return nil, "its stop is reached" end
+    local leg = nil
+    for _, l in ipairs(Route.legs) do if l.stop and l.stop.id == stop.id then leg = l end end
+    if not leg or leg.direct or leg.pending or leg.waiting or not leg.viaSpans or not leg.vias then return nil, "no leg worked out" end
+    local k = nil
+    for i, v in ipairs(leg.vias) do if sameRoad(v.key, key) then k = i end end
+    if not k or not leg.viaSpans[k] then return nil, "road not on its leg" end
+    local info = { stop = stop, leg = leg, k = k, via = Roads.fromKey(via.key), street = edge.street.name }
+    local jA, A = nil, 0
+    if k > 1 then
+        if not leg.viaSpans[k - 1] then return nil, "road not on its leg" end
+        jA, A = pointAt(leg, leg.viaSpans[k - 1][2])
+    end
+    local jB, B = pointAt(leg, leg.viaSpans[k][1])
+    local jE = pointAt(leg, leg.viaSpans[k][2])
+    if not jB or not jE or (k > 1 and not jA) then info.mismatch = true return info end
+    -- Where it starts is where the way before it ends: nothing to work out.
+    if B - A < 0.01 then return nil, "starts where the part before it ends" end
+    info.jA, info.A, info.jB, info.B, info.jE = jA, A, jB, B, jE
+    -- Which way the road is driven in the leg is what its entry says; a chosen heading must agree.
+    local e = info.via
+    if not e or not leg.driven or #leg.driven == 0 then info.mismatch = true return info end
+    local from, to = nil, nil
+    if via.part then
+        from, to = Route.partOn(e, via.part)
+        if not from then info.mismatch = true return info end
+    end
+    local x, y = leg.pts[jB * 2 - 1], leg.pts[jB * 2]
+    local fx, fy = Roads.pointAlong(e.pts, e.cum, from or 0)
+    local tx, ty = Roads.pointAlong(e.pts, e.cum, to or e.length)
+    local dir = Util.dist(x, y, fx, fy) <= Util.dist(x, y, tx, ty) and 1 or 2
+    if via.heading and Route.dirOf(e, via.heading) ~= dir then info.mismatch = true return info end
+    info.dir, info.from, info.to = dir, from, to
+    -- Going on the way the earlier road was driven, not turning round on it.
+    if jA and jA > 1 then
+        local hx, hy = leg.pts[jA * 2 - 1] - leg.pts[jA * 2 - 3], leg.pts[jA * 2] - leg.pts[jA * 2 - 2]
+        if hx ~= 0 or hy ~= 0 then info.heading = { hx, hy } end
+    end
+    return info
+end
+
+-- Whether a road's menu offers working out the way to it again: true, or false and why not.
+function Route.roadApproachApplies(edge)
+    local info, why = entryOf(edge)
+    if info then return true end
+    return false, why
+end
+
+-- Works out again only the way to a chosen road (PRD 8, "Approach only", for a road entry): from
+-- the start of its leg, or from where the road chosen before it ends, to where it is entered,
+-- in the direction it is driven. What is kept, as it was: the leg before the way, the road,
+-- everything of the leg after it, and every other leg. It is the best way within what is kept,
+-- which is not the best whole leg. A kept part that is now never to be driven, or one the
+-- plan no longer matches, is not kept: the whole leg is worked out again, which is said (`whole`;
+-- `blocked` for the first). One change, which undo takes back (the leg as it was comes back).
+-- Returns false and why when there is nothing to work out (nothing has changed then), else true
+-- and { whole, blocked, street } where `street` is the road the way leads to.
+function Route.recalculateRoadApproach(edge)
+    local info, why = entryOf(edge)
+    if not info then return false, why end
+    remember()
+    local stop, leg = info.stop, info.leg
+    local scope = { link = Route.undo[#Route.undo] }
+    local result = { whole = false, street = info.street }
+    -- The parts kept are checked against the rules as they stand now: the player's own rule
+    -- comes before keeping what was worked out.
+    local opts = options()
+    if not info.mismatch then
+        for i = 1, #leg.driven, 2 do
+            local at = leg.driven[i + 1]
+            if at <= info.A + 0.01 or at > info.B + 0.01 then
+                local e = Roads.edges[leg.driven[i]]
+                if not e then info.mismatch = true break end
+                if not Roads.allowed(e, opts) then result.whole, result.blocked = true, true break end
+            end
+        end
+    end
+    if info.mismatch then result.whole = true end
+    before = nil -- worked out: nothing to take back
+    Route.dirty = true
+    Route.previewing = nil
+    if result.whole then
+        scope.only = { [stop.id] = true }
+        Route.calculate("way to road (whole leg)", scope)
+    else
+        info.entry = true
+        scope.entry = { [stop.id] = info }
+        Route.calculate("way to road", scope)
+    end
+    return true, result
+end
+
 function Route.clearRoads()
     remember()
     Route.plan.vias, Route.plan.avoid, Route.plan.prefer = {}, {}, {}
@@ -1613,65 +1884,115 @@ end
 
 function Route.export() return copy(Route.plan) end
 
--- The line of the legs still to go, for asking how far a place is from the route; every
--- corner is kept (thinning by distance cuts corners). Rebuilt when the legs change.
-local corridor = { version = nil, pts = {} }
--- One leg's line thinned so no kept line is more than 10 tiles from it (Douglas-Peucker,
--- with a stack rather than recursion). Kept with the leg: a leg is never changed, only
--- replaced, so each is thinned once.
-local function thin(l)
-    if l.thin then return l.thin end
-    local raw = l.pts
-    local n = #raw / 2
-    if n < 3 then l.thin = raw return raw end
-    local keep = { [1] = true, [n] = true }
-    local stack = { 1, n }
-    while #stack > 0 do
-        local b = table.remove(stack)
-        local a = table.remove(stack)
-        local far, at = 0, nil
-        for i = a + 1, b - 1 do
-            local d = Util.project(raw[i * 2 - 1], raw[i * 2], raw[a * 2 - 1], raw[a * 2], raw[b * 2 - 1], raw[b * 2])
-            if d > far then far, at = d, i end
+-- How far a place is from the route: each leg's own line, in chunks of CHUNK segments with the
+-- bounding box of each, made once for a leg (a leg is never changed, only replaced, and the two
+-- that are change it and drop its boxes), so a distance skips the chunks that cannot be nearer
+-- than the best found and the cost does not grow with every point of a long route.
+local CHUNK, GROUP = 16, 16
+-- Two levels, flat, five numbers an entry: boxes, each chunk's first segment and its bounding box
+-- (min x, min y, max x, max y); groups, each run of GROUP chunks' first box (an offset into boxes)
+-- and the box around them. Returns them and the work it took to make them now (0 when kept).
+local function boxesOf(l)
+    if l.boxes then return l.boxes, l.groups, 0 end
+    local pts, boxes, groups = l.pts, {}, {}
+    local segments = #pts / 2 - 1
+    for first = 1, segments, CHUNK do
+        local o = first * 2
+        local x0, y0, x1, y1 = pts[o - 1], pts[o], pts[o - 1], pts[o]
+        for k = first, math.min(first + CHUNK - 1, segments) do
+            local q = (k + 1) * 2
+            local x, y = pts[q - 1], pts[q]
+            if x < x0 then x0 = x elseif x > x1 then x1 = x end
+            if y < y0 then y0 = y elseif y > y1 then y1 = y end
         end
-        if at and far > Route.ALONG_TOLERANCE then
-            keep[at] = true
-            stack[#stack + 1], stack[#stack + 2] = a, at
-            stack[#stack + 1], stack[#stack + 2] = at, b
-        end
+        local n = #boxes
+        boxes[n + 1], boxes[n + 2], boxes[n + 3], boxes[n + 4], boxes[n + 5] = first, x0, y0, x1, y1
     end
-    local pts = {}
-    for i = 1, n do if keep[i] then pts[#pts + 1], pts[#pts + 2] = raw[i * 2 - 1], raw[i * 2] end end
-    l.thin = pts
-    return pts
+    for b = 0, #boxes - 5, 5 * GROUP do
+        local x0, y0, x1, y1 = boxes[b + 2], boxes[b + 3], boxes[b + 4], boxes[b + 5]
+        for c = b, math.min(b + 5 * (GROUP - 1), #boxes - 5), 5 do
+            if boxes[c + 2] < x0 then x0 = boxes[c + 2] end
+            if boxes[c + 3] < y0 then y0 = boxes[c + 3] end
+            if boxes[c + 4] > x1 then x1 = boxes[c + 4] end
+            if boxes[c + 5] > y1 then y1 = boxes[c + 5] end
+        end
+        local n = #groups
+        groups[n + 1], groups[n + 2], groups[n + 3], groups[n + 4], groups[n + 5] = b, x0, y0, x1, y1
+    end
+    l.boxes, l.groups = boxes, groups
+    -- Made once a leg; each point is looked at once, a tenth of a measured segment.
+    return boxes, groups, math.ceil(segments / 10)
 end
 
-local function corridorPts()
-    -- Rebuilt when a leg is replaced; each leg's thinned line is reused.
-    local stamp = tostring(Route.version) .. ":" .. tostring(Route.legSerial) .. ":" .. #Route.legs
-    if corridor.version == stamp then return corridor.pts end
-    local pts = {}
-    for _, l in ipairs(Route.legs) do
-        for _, v in ipairs(thin(l)) do pts[#pts + 1] = v end
-    end
-    corridor.version, corridor.pts = stamp, pts
-    return pts
-end
+-- Makes a leg's boxes now (Route.calculate does, as each leg is worked out).
+function Route.prepareLeg(l) if #l.pts >= 4 then boxesOf(l) end end
 
-Route.ALONG_TOLERANCE = 10
-
--- How far a point is from the route still to go (to within 10 tiles), or nil when there is none.
+-- How far a point is from the route still to go, or nil when there is none. Also the work it
+-- took (boxes looked at, segments measured, boxes made), for a caller that budgets it. The
+-- nearest group of chunks is looked into first, then every group and chunk nearer than the best
+-- found: the work grows with the number of groups (a group is 256 segments) and with what lies
+-- near the point, not with every segment.
 function Route.along(x, y)
-    if not Route.exists() or #Route.legs == 0 then return nil end
-    local pts = corridorPts()
-    if #pts < 4 then return pts[1] and Util.dist(x, y, pts[1], pts[2]) or nil end
-    local best = nil
-    for i = 1, #pts / 2 - 1 do
-        local o = i * 2
-        local d = Util.project(x, y, pts[o - 1], pts[o], pts[o + 1], pts[o + 2])
-        if not best or d < best then best = d end
+    if not Route.exists() or #Route.legs == 0 then return nil, 1 end
+    local best, work = nil, 0
+    local function boxDist(list, b)
+        local dx = math.max(list[b + 2] - x, 0, x - list[b + 4])
+        local dy = math.max(list[b + 3] - y, 0, y - list[b + 5])
+        return math.sqrt(dx * dx + dy * dy)
     end
-    return best
+    local function measure(pts, first)
+        local last = math.min(first + CHUNK - 1, #pts / 2 - 1)
+        for i = first, last do
+            local o = i * 2
+            local d = Util.project(x, y, pts[o - 1], pts[o], pts[o + 1], pts[o + 2])
+            if not best or d < best then best = d end
+        end
+        work = work + last - first + 1
+    end
+    -- The chunks of one group, nearest first, then those nearer than the best.
+    local function group(l, g)
+        local boxes, from = l.boxes, l.groups[g + 1]
+        local to = math.min(from + 5 * (GROUP - 1), #boxes - 5)
+        local nb, nd = nil, nil
+        for b = from, to, 5 do
+            local d = boxDist(boxes, b)
+            if not nd or d < nd then nb, nd = b, d end
+        end
+        work = work + (to - from) / 5 + 1
+        if not best or nd < best then measure(l.pts, boxes[nb + 1]) end
+        for b = from, to, 5 do
+            if b ~= nb and boxDist(boxes, b) < best then measure(l.pts, boxes[b + 1]) end
+        end
+        work = work + (to - from) / 5 + 1
+    end
+    local nearLeg, nearG, nearD = nil, nil, nil
+    for _, l in ipairs(Route.legs) do
+        local pts = l.pts
+        if #pts >= 4 then
+            local _, groups, made = boxesOf(l)
+            work = work + made
+            for g = 0, #groups - 5, 5 do
+                local d = boxDist(groups, g)
+                if not nearD or d < nearD then nearLeg, nearG, nearD = l, g, d end
+            end
+            work = work + #groups / 5
+        elseif #pts >= 2 then
+            local d = Util.dist(x, y, pts[1], pts[2])
+            if not best or d < best then best = d end
+        end
+    end
+    if nearLeg and (not best or nearD < best) then group(nearLeg, nearG) end
+    if best == nil then return nil, work + 1 end
+    for _, l in ipairs(Route.legs) do
+        local groups = #l.pts >= 4 and l.groups or nil
+        if groups then
+            for g = 0, #groups - 5, 5 do
+                if not (l == nearLeg and g == nearG) and boxDist(groups, g) < best then group(l, g) end
+            end
+            work = work + #groups / 5
+        end
+    end
+    return best, work
 end
 
 -- The two estimates of the time left (PRD 8): the expected time, at the pace learned from

@@ -180,6 +180,9 @@ end
 -- (getWorld():getMetaGrid():getZonesAt) so this stays plain Lua. Returns the name the map
 -- itself shows (its MapLabel text) in lower case, or the zone's own name where it has no
 -- label; nil where the game gives none: no region is unknown, not "outside every region".
+-- As the game reads a square's region (IsoGridSquare.getSquareRegion, 42.22.2, javap -c): the
+-- first zone of type Region at (x, y, 0) is the region, whatever its name; a Region zone with
+-- no name is a region with no name (nil here), not a reason to look at the next one.
 function World.regionAt(x, y)
     if not World.zonesAt or not x or not y then return nil end
     local zones = World.zonesAt(x, y)
@@ -188,13 +191,155 @@ function World.regionAt(x, y)
         local zone = zones:get(i)
         if zone:getType() == "Region" then
             local raw = zone:getName()
-            if raw and raw ~= "" then
-                local label = getTextOrNull and getTextOrNull("MapLabel_" .. raw)
-                return string.lower(label or raw)
-            end
+            if not raw or raw == "" then return nil end
+            local label = getTextOrNull and getTextOrNull("MapLabel_" .. raw)
+            return string.lower(label or raw)
         end
     end
     return nil
+end
+
+-- The zones of type Region on the map, for where the game's diminishing loot takes RuralLooted
+-- in (Loot.namelessPercent): only under a Region zone whose name is null. A square with no
+-- Region zone has the region "General" (IsoGridSquare.getSquareRegion), so there it does not.
+-- Read once from the metagrid's list of every zone (IsoMetaGrid.getZones), a few hundred a
+-- step, into flat lists: World.regions = { n, x, y, w, h (ints, a zone covering x .. x + w - 1
+-- as Zone.contains does), named (false where the name is null), rect (false for a polygon,
+-- whose box is all that is kept), nameless = the indices of those with no name, near[k] = the
+-- named ones whose box meets that of nameless zone k, cells = the nameless ones by cell of
+-- REGION_CELL tiles, generation }. Only zones on z 0: the game asks for the region at
+-- (x, y, 0), and Zone.contains wants the zone's own z. No Region zone at all is taken as the
+-- zones not known on this client (a multiplayer client may have none; the 42.22.2 maps have
+-- 168, all named), and World.regions is then nil. The list is the game's: if its size changes
+-- while it is read, the read starts again (World.regionRestarts counts it).
+World.regions = nil
+World.regionsGeneration = 0
+World.regionRestarts = 0
+World.REGION_ZONES_A_STEP = 200
+-- Box comparisons, or cells filled, in one step of pairing and of the grid.
+World.REGION_PAIRS_A_STEP = 400
+World.REGION_CELL = 256
+
+local function boxesMeet(R, a, c)
+    return R.x[a] < R.x[c] + R.w[c] and R.x[c] < R.x[a] + R.w[a] and R.y[a] < R.y[c] + R.h[c] and R.y[c] < R.y[a] + R.h[a]
+end
+
+local function cellKey(cx, cy) return cx * 100000 + cy end
+
+function World.regionsBuilder(zones)
+    local R, size, i, phase, p, c, gx, gy
+    local function start(total)
+        R = { n = 0, x = {}, y = {}, w = {}, h = {}, named = {}, rect = {}, nameless = {}, near = {}, cells = {} }
+        size, i, phase, p, c, gx, gy = total, 0, "scan", 1, 1, nil, nil
+    end
+    start(zones and zones:size() or 0)
+    local CELL = World.REGION_CELL
+    return function()
+        local total = zones and zones:size() or 0
+        if total ~= size then
+            World.regionRestarts = World.regionRestarts + 1
+            start(total)
+            return false
+        end
+        if phase == "scan" then
+            local stop = math.min(i + World.REGION_ZONES_A_STEP, total)
+            while i < stop do
+                local zone = zones:get(i)
+                i = i + 1
+                if zone and zone:getType() == "Region" and zone:getZ() == 0 then
+                    local n = R.n + 1
+                    R.n = n
+                    R.x[n], R.y[n], R.w[n], R.h[n] = zone:getX(), zone:getY(), zone:getWidth(), zone:getHeight()
+                    R.named[n] = zone:getName() ~= nil
+                    R.rect[n] = zone:isRectangle() == true
+                    if not R.named[n] then R.nameless[#R.nameless + 1] = n end
+                end
+            end
+            if i >= total then phase = "pair" end
+            return false
+        end
+        local budget = World.REGION_PAIRS_A_STEP
+        -- For each nameless zone, the named ones that reach into it.
+        while phase == "pair" and budget > 0 do
+            local k = R.nameless[p]
+            if not k then phase, p = "grid", 1 break end
+            local list = R.near[k]
+            if not list then list = {} R.near[k] = list end
+            while c <= R.n and budget > 0 do
+                if R.named[c] and boxesMeet(R, k, c) then list[#list + 1] = c end
+                c, budget = c + 1, budget - 1
+            end
+            if c > R.n then p, c = p + 1, 1 end
+        end
+        -- Then each nameless zone in the cells its box covers.
+        while phase == "grid" and budget > 0 do
+            local k = R.nameless[p]
+            if not k then phase = "done" break end
+            local x1, y1 = math.floor(R.x[k] / CELL), math.floor(R.y[k] / CELL)
+            local x2, y2 = math.floor((R.x[k] + R.w[k] - 1) / CELL), math.floor((R.y[k] + R.h[k] - 1) / CELL)
+            if not gx then gx, gy = x1, y1 end
+            while budget > 0 and gy <= y2 do
+                local key = cellKey(gx, gy)
+                local list = R.cells[key]
+                if not list then list = {} R.cells[key] = list end
+                list[#list + 1] = k
+                budget = budget - 1
+                gx = gx + 1
+                if gx > x2 then gx, gy = x1, gy + 1 end
+            end
+            if gy > y2 then p, gx, gy = p + 1, nil, nil end
+        end
+        if phase ~= "done" then return false end
+        if R.n > 0 then
+            World.regionsGeneration = World.regionsGeneration + 1
+            R.generation = World.regionsGeneration
+            World.regions = R
+        else World.regions = nil end
+        return true
+    end
+end
+
+local function touches(R, k, b)
+    return b.x < R.x[k] + R.w[k] and R.x[k] < b.x2 and b.y < R.y[k] + R.h[k] and R.y[k] < b.y2
+end
+
+-- Whether the game takes RuralLooted into diminishing loot in a building (its box, x .. x2 - 1):
+--   "regional"  no square of it is under a Region zone with no name: it does not
+--   "nameless"  all of it lies in a rectangular Region zone with no name and no named Region
+--               zone reaches it: it does, on every square
+--   "partly"    it may on some squares or all, and which is not known: a zone with no name
+--               reaches part of it, or only its box is known (a polygon), or a named Region
+--               zone reaches it too and which one the game takes first is not known
+--   nil         not known: the map's zones are not read (not yet, or not on this client)
+-- Only the nameless zones in the cells the building's box is in are asked. Worked out once a
+-- building for each read of the zones (b.lootIn is the read's generation, a number, so no old
+-- read is kept alive by it), and only on a map that has a Region zone with no name.
+function World.lootZoneOf(b)
+    local R = World.regions
+    if not R then return nil end
+    if #R.nameless == 0 then return "regional" end
+    if b.lootIn == R.generation then return b.lootZone end
+    local CELL = World.REGION_CELL
+    local state, cover = "regional", nil
+    for cy = math.floor(b.y / CELL), math.floor((b.y2 - 1) / CELL) do
+        for cx = math.floor(b.x / CELL), math.floor((b.x2 - 1) / CELL) do
+            for _, k in ipairs(R.cells[cellKey(cx, cy)] or {}) do
+                if touches(R, k, b) then
+                    if state == "regional" then state = "partly" end
+                    if R.rect[k] and R.x[k] <= b.x and b.x2 <= R.x[k] + R.w[k] and R.y[k] <= b.y and b.y2 <= R.y[k] + R.h[k] then cover = k end
+                end
+            end
+        end
+    end
+    if cover then
+        -- A named zone that reaches the building reaches the zone it lies in, so only those are asked.
+        state = "nameless"
+        for _, c in ipairs(R.near[cover] or {}) do
+            if touches(R, c, b) then state = "partly" break end
+        end
+    end
+    b.lootIn, b.lootZone = R.generation, state
+    return state
 end
 
 -- The region of a building (its middle), worked out once.
@@ -245,6 +390,23 @@ function World.near(x, y, reach)
     end
     table.sort(out, function(a, c) return a.d < c.d end)
     return out
+end
+
+-- The building whose box holds the point (x, y), the smallest where boxes overlap; a basement
+-- only where no building above ground holds it (its ways in are the house's). nil where none
+-- does. Boxes, not rooms: a point in the yard of an L-shaped building is taken to be in it.
+function World.containing(x, y)
+    if not x or not y then return nil end
+    local best, bestArea, bestBase = nil, nil, true
+    for _, index in ipairs((World.cells or {})[math.floor(x / World.CELL) .. "," .. math.floor(y / World.CELL)] or {}) do
+        local b = World.buildings[index]
+        -- BuildingDef's x2 and y2 are x + w and y + h (CalculateBounds): one past the last tile.
+        if b and x >= b.x and x < b.x2 and y >= b.y and y < b.y2 then
+            local area, base = (b.x2 - b.x) * (b.y2 - b.y), b.basement == true
+            if not best or (bestBase and not base) or (base == bestBase and area < bestArea) then best, bestArea, bestBase = b, area, base end
+        end
+    end
+    return best
 end
 
 function World.at(x, y)

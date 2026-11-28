@@ -112,8 +112,16 @@ class Lab:
         for name in enabled:
             link(cache / "mods" / name, (self.cache / "mods" / name).resolve())
         port = 42760
-        (cache / "Server/lab.ini").write_text(f"DefaultPort={port}\nUDPPort={port + 1}\nMods={';'.join(enabled)}\nWorkshopItems=\nDoLuaChecksum=true\nPublic=false\nUPnP=false\n"
-            "Open=true\nAutoCreateUserInWhiteList=true\nMaxPlayers=4\nPauseEmpty=true\nMap=Muldraugh, KY\n")
+        ini = cache / "Server/lab.ini"
+        # A restart with --keep is the same world: keep the ResetID the server chose (a new one is
+        # what an admin's reset gives, and KnoxAtlas rightly takes that for another world).
+        reset = ""
+        if keep and ini.exists():
+            for line in ini.read_text().splitlines():
+                if line.startswith(("ResetID=", "ServerPlayerID=")):
+                    reset += line + "\n"
+        ini.write_text(f"DefaultPort={port}\nUDPPort={port + 1}\nMods={';'.join(enabled)}\nWorkshopItems=\nDoLuaChecksum=true\nPublic=false\nUPnP=false\n"
+            "Open=true\nAutoCreateUserInWhiteList=true\nMaxPlayers=4\nPauseEmpty=true\nMap=Muldraugh, KY\n" + reset)
         log_path = self.root / "server.log"
         log = open(log_path, "wb")
         env = dict(os.environ, LD_LIBRARY_PATH=f"{GAME}/natives:{GAME}:{GAME}/jre64/lib")

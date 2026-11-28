@@ -1,14 +1,19 @@
 -- A scrolling list used for search results, places, contents and stops. Rows:
 --   { title, sub?, right?, icon? | script?, color?, header?, run?, menu?, stop?,
 --     tick? = { on = function, flip = function } for a tick box in front }
--- Mouse, wheel, keyboard (through the owner) and controller all work; `reorder`
--- turns on dragging.
+-- Mouse, wheel, keyboard and controller all work; `reorder` turns on dragging. A list
+-- clicked takes the keyboard (Rows.focused) until Escape, a click on the map or another
+-- list: Up and Down move the highlight, Enter does what a click does, Shift+F10 or the
+-- menu key opens the row's menu, and in a list that can be reordered Ctrl+Up and
+-- Ctrl+Down move a stop one place (Rows.onKey, called by the map's key hook).
 require "ISUI/ISPanelJoypad"
 local Theme = require "KnoxAtlas/ui/Theme"
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
 
 local Rows = ISPanelJoypad:derive("KnoxAtlasRows")
+-- Keys a list acted on when pressed, so their release is not taken for the map's (Install).
+Rows.held = {}
 local TICK = 18
 
 function Rows:new(x, y, w, h)
@@ -29,7 +34,12 @@ function Rows:setRows(rows, keep)
         self.total = self.total + row.height
     end
     if not keep then self.scroll, self.index = 0, 0 end
+    -- A stop moved by the keyboard stays highlighted however the rows are made again.
+    if self.follow then
+        for k, row in ipairs(rows) do if row.stop == self.follow then self.index = k break end end
+    end
     self:clamp()
+    if self.follow then self:showRow(self.index) end
 end
 
 function Rows:clamp() self.scroll = Util.clamp(self.scroll, 0, math.max(0, (self.total or 0) - self.height)) end
@@ -144,6 +154,7 @@ function Rows:onMouseUp(x, y)
     local i = self:rowAt(y)
     if i and i == pressed then
         local row = self.rows[i]
+        self.index, Rows.focused, self.follow = i, self, nil
         -- The box itself ticks; the rest of the row does what the row does.
         if row.tick and x < Theme.pad + TICK + 2 then Log.guard("rows:tick", row.tick.flip, row)
         else self:activate(i) end
@@ -159,8 +170,56 @@ end
 function Rows:onRightMouseDown(x, y) return true end
 function Rows:onRightMouseUp(x, y)
     local i = self:rowAt(y)
-    if i then self:openMenu(i) end
+    if i then
+        self.index, Rows.focused, self.follow = i, self, nil
+        self:openMenu(i)
+    end
     return true
+end
+
+-- The keyboard, for the list that has it (see the head of this file). Returns true when the
+-- key was the list's; any other key is left to the map and the game.
+function Rows.onKey(key)
+    local list = Rows.focused
+    if not list then return false end
+    if not list:isReallyVisible() then Rows.focused = nil return false end
+    local up, down = key == Keyboard.KEY_UP, key == Keyboard.KEY_DOWN
+    if (up or down) and isCtrlKeyDown() then
+        local row = list.rows[list.index]
+        if not (list.reorder and list.onReorder and row and row.stop) then return true end
+        -- The stop before or after it in the list (headers and other rows skipped).
+        local d, to = up and -1 or 1, nil
+        local j = list.index + d
+        while list.rows[j] do
+            if list.rows[j].stop then to = j break end
+            j = j + d
+        end
+        if not to then return true end
+        -- The rows are made again (now or later): the highlight follows the stop.
+        list.follow, list.index = row.stop, to
+        Log.guard("rows:reorder", list.onReorder, row, to)
+        list:showRow(list.index)
+        return true
+    end
+    if up or down then list.follow = nil list:step(up and -1 or 1) return true end
+    if key == Keyboard.KEY_RETURN or key == Keyboard.KEY_NUMPADENTER then
+        if list.index > 0 then list:activate(list.index) end
+        return true
+    end
+    if key == Keyboard.KEY_APPS or (key == Keyboard.KEY_F10 and isShiftKeyDown()) then
+        if list.index > 0 then list:openMenu(list.index) end
+        return true
+    end
+    if key == Keyboard.KEY_ESCAPE then Rows.focused = nil return true end
+    return false
+end
+
+-- Whether the list with the keyboard takes this key (so the map and the game do not).
+function Rows.takes(key)
+    local list = Rows.focused
+    if not (list and list:isReallyVisible()) then return false end
+    return key == Keyboard.KEY_UP or key == Keyboard.KEY_DOWN or key == Keyboard.KEY_RETURN or key == Keyboard.KEY_NUMPADENTER
+        or key == Keyboard.KEY_APPS or key == Keyboard.KEY_F10 or key == Keyboard.KEY_ESCAPE
 end
 
 function Rows:activate(i)
@@ -184,11 +243,17 @@ function Rows:step(delta)
         if not row.header and (row.run or row.menu) then break end
     end
     self.index = i
+    self:showRow(i)
+    return true
+end
+
+-- Scrolls so row i is in view.
+function Rows:showRow(i)
     local row = self.rows[i]
+    if not row then return end
     if row.top < self.scroll then self.scroll = row.top end
     if row.top + row.height > self.scroll + self.height then self.scroll = row.top + row.height - self.height end
     self:clamp()
-    return true
 end
 
 function Rows:onJoypadDirUp(joypadData) self:step(-1) end

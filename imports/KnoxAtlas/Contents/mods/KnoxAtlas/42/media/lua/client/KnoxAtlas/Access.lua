@@ -1,0 +1,249 @@
+-- Ways into buildings as this client has seen them (QRY-02, the access facet): the doors and
+-- windows on a building's outer wall, each with the state it was last seen in and when. Plain
+-- Lua, tested outside the game; Watch reads the doors and windows of squares that are loaded
+-- and that the player has seen, near the player (never a square that is not loaded, never the
+-- whole world), and hands them here.
+--
+-- Only what a player sees by looking is kept, as the rest of the mod follows the map's fog:
+-- a door or window open, a window broken (IsoWindow.isSmashed; climbed through, the glass left
+-- in it cuts), a barricade, a door or window seen leaving its square (a destroyed door is taken
+-- off it, IsoDoor.destroy, leaving the gap), or one closed. Whether a closed one is locked is
+-- not seen by looking, so it is never read: the game holds it for the loaded door, but the
+-- player learns it only by trying (docs/developing.md). A building has ways in that were never
+-- seen, so "every way in seen was closed" is about the ones seen, and says how many; nothing
+-- seen is not known, never "closed" (AGENTS.md: unknown is a state).
+--
+-- Kept compactly (AGENTS.md: memory is a budget): a building is one string of its ways,
+-- ";dx,dy,zEcT" each, where dx, dy are the way's square from the corner of the building's box
+-- (its id), z its level, E its edge of that square (N or W, as the game's north flag), c the
+-- state below and T when it was seen, in tenths of an hour of the world's age. At most WAYS a
+-- building and MOST buildings; the building seen longest ago is let go first. Only the
+-- ground floor's ways are ways in (an upper window is reached only with a rope or a ladder).
+-- `values` keeps each building's facet value once worked out (a string, or false), nothing more.
+local Access = { byId = {}, at = {}, more = {}, count = 0, dirty = false, version = 0, values = {} }
+
+Access.MOST = 2000 -- buildings kept at most
+Access.WAYS = 64   -- ways in kept for one building at most
+
+-- The states: upper case a door, lower case a window.
+--   O open, C closed (its lock not known), B barricaded, X seen removed
+--   o open, c closed (its lock not known), s broken, g broken with the glass cleared,
+--   b barricaded, x seen removed
+Access.CODES = "OCBXocsgbx"
+-- Ways seen to be a way through: open, broken, or gone.
+Access.OPEN = { O = true, X = true, o = true, s = true, g = true, x = true }
+-- Ways seen shut: closed (locked or not, which is not seen) or barricaded.
+Access.SHUT = { C = true, B = true, c = true, b = true }
+
+local floor = math.floor
+
+local function bump() Access.version = Access.version + 1 Access.dirty = true end
+
+-- The corner of the building's box, from its id ("x,y,x2,y2", a basement's with ":b<z>").
+local function origin(id)
+    local x, y = string.match(id, "^(%-?%d+),(%-?%d+),")
+    return tonumber(x), tonumber(y)
+end
+Access.origin = origin
+
+local WAY = ";(%-?%d+,%-?%d+,%-?%d+[NW])(%a)(%d+)"
+
+-- The ways of a kept string, in order: { key, code, t }.
+local function parse(s)
+    local out = {}
+    for key, code, t in string.gmatch(s or "", WAY) do out[#out + 1] = { key = key, code = code, t = tonumber(t) } end
+    return out
+end
+
+local function serialize(list)
+    local parts = {}
+    for i, w in ipairs(list) do parts[i] = ";" .. w.key .. w.code .. tostring(w.t) end
+    return table.concat(parts)
+end
+
+-- The building seen longest ago is let go to make room.
+local function evict()
+    local oldest, at = nil, nil
+    for id, t in pairs(Access.at) do
+        if not at or t < at then oldest, at = id, t end
+    end
+    if oldest then
+        Access.byId[oldest], Access.at[oldest], Access.more[oldest], Access.values[oldest] = nil, nil, nil, nil
+        Access.count = Access.count - 1
+    end
+    return oldest
+end
+
+-- One sweep's look at a building: `ways` = { { x, y, z, edge = "N" | "W", code }, ... } (map
+-- coordinates of the way's square) seen at `now` (world hours). A way already kept takes the
+-- new state and time; a new one is added while there is room. With WAYS kept, an open one
+-- still goes in, in place of the shut one seen longest ago (so an open way is not lost to the
+-- limit while there is a shut one to give way), and any other is left out and the building
+-- marked `more`: some ways seen were not kept, so "every way seen was closed" is never claimed
+-- of it again (what was left out may have been open).
+-- Returns how many ways are new or changed state, and the building let go to make room, if any.
+function Access.see(id, ways, now)
+    local ox, oy = origin(id)
+    if not ox or #ways == 0 then return 0, nil end
+    local t = floor(now * 10)
+    local list = parse(Access.byId[id])
+    local index = {}
+    for i, w in ipairs(list) do index[w.key] = i end
+    local changed, let = 0, nil
+    for _, way in ipairs(ways) do
+        local code = way.code
+        if type(code) == "string" and #code == 1 and string.find(Access.CODES, code, 1, true) and (way.edge == "N" or way.edge == "W") then
+            local key = tostring(way.x - ox) .. "," .. tostring(way.y - oy) .. "," .. tostring(way.z) .. way.edge
+            local i = index[key]
+            if i then
+                if list[i].code ~= code then changed = changed + 1 end
+                list[i].code, list[i].t = code, t
+            elseif #list < Access.WAYS then
+                list[#list + 1] = { key = key, code = code, t = t }
+                index[key] = #list
+                changed = changed + 1
+            else
+                local replace = nil
+                if Access.OPEN[code] then
+                    for k, w in ipairs(list) do
+                        if Access.SHUT[w.code] and (not replace or w.t < list[replace].t) then replace = k end
+                    end
+                end
+                if replace then
+                    index[list[replace].key] = nil
+                    list[replace] = { key = key, code = code, t = t }
+                    index[key] = replace
+                    changed = changed + 1
+                end
+                Access.more[id] = true
+            end
+        end
+    end
+    if #list == 0 then return 0, nil end
+    if not Access.byId[id] then
+        if Access.count >= Access.MOST then let = evict() end
+        Access.count = Access.count + 1
+    end
+    Access.byId[id] = serialize(list)
+    if not Access.at[id] or t > Access.at[id] then Access.at[id] = t end
+    Access.values[id] = nil
+    bump()
+    return changed, let
+end
+
+-- The ways kept for a building, with map coordinates: { x, y, z, edge, code, at } (at in world
+-- hours), for looking again at the ones a sweep did not find.
+function Access.ways(id)
+    local s = Access.byId[id]
+    if not s then return {} end
+    local ox, oy = origin(id)
+    local out = {}
+    for _, w in ipairs(parse(s)) do
+        local dx, dy, z, edge = string.match(w.key, "^(%-?%d+),(%-?%d+),(%-?%d+)([NW])$")
+        out[#out + 1] = { x = ox + tonumber(dx), y = oy + tonumber(dy), z = tonumber(z), edge = edge, code = w.code, at = w.t / 10 }
+    end
+    return out
+end
+
+-- What is known of a building's ways in, or nil when none was seen:
+--   value    "open" (a way seen open, broken or gone), "closed" (every way seen closed or
+--            barricaded; whether a closed one is locked is not known), or nil when some ways
+--            seen were not kept and none kept is open: then whether every one was closed is not known
+--   n        ways kept; open, shut: how many of each; codes[code] = how many
+--   newest, oldest  when the latest and the earliest of them were seen (world hours)
+--   since    when what the value rests on was seen: the latest open way for "open", the
+--            earliest of the shut ones for "closed" (all of them must hold)
+--   more     more ways were seen than are kept, so not all of them were counted
+-- Worked out when asked (Why this result); the facet asks Access.value, which keeps its answer.
+function Access.summary(id)
+    local s = id and Access.byId[id]
+    if not s then return nil end
+    local out = { n = 0, open = 0, shut = 0, codes = {}, more = Access.more[id] == true }
+    local lastOpen, firstForced = nil, nil
+    for _, w in ipairs(parse(s)) do
+        local t = w.t / 10
+        out.n = out.n + 1
+        out.codes[w.code] = (out.codes[w.code] or 0) + 1
+        if not out.newest or t > out.newest then out.newest = t end
+        if not out.oldest or t < out.oldest then out.oldest = t end
+        if Access.OPEN[w.code] then
+            out.open = out.open + 1
+            if not lastOpen or t > lastOpen then lastOpen = t end
+        else
+            out.shut = out.shut + 1
+            if not firstForced or t < firstForced then firstForced = t end
+        end
+    end
+    if out.n == 0 then return nil end
+    if out.open > 0 then out.value, out.since = "open", lastOpen
+    elseif not out.more then out.value, out.since = "closed", firstForced
+    else out.since = firstForced end
+    return out
+end
+
+-- The facet value of a building: "open", "closed", or nil when no way in was seen (or, past
+-- the limit, when it cannot be said). Worked out once for each change of the building.
+function Access.value(id)
+    if not id or not Access.byId[id] then return nil end
+    local v = Access.values[id]
+    if v == nil then
+        local s = Access.summary(id)
+        v = s and s.value or false
+        Access.values[id] = v
+    end
+    return v or nil
+end
+
+-- Kept with the world, a row to a building (see Game.KEPT).
+function Access.rows()
+    local rows = {}
+    for id, s in pairs(Access.byId) do rows[#rows + 1] = { t = "b", id = id, w = s, at = Access.at[id], more = Access.more[id] or nil } end
+    table.sort(rows, function(a, b)
+        local ta, tb = Access.at[a.id] or 0, Access.at[b.id] or 0
+        if ta ~= tb then return ta < tb end
+        return a.id < b.id
+    end)
+    return rows
+end
+
+-- A row is taken only whole: an id with a box, and every character of its ways a way.
+function Access.accept(row)
+    if type(row) ~= "table" or row.t ~= "b" or type(row.id) ~= "string" or type(row.w) ~= "string" then return nil end
+    if not origin(row.id) or #row.w == 0 or #row.w > Access.WAYS * 40 then return nil end
+    if string.gsub(row.w, WAY, "") ~= "" then return nil end
+    for _, w in ipairs(parse(row.w)) do if not string.find(Access.CODES, w.code, 1, true) then return nil end end
+    if row.more ~= nil and row.more ~= true then return nil end
+    if row.at ~= nil and (type(row.at) ~= "number" or row.at ~= floor(row.at) or row.at < 0) then return nil end
+    return row
+end
+
+-- The rows as Store.loadJob gives them, each already taken by Access.accept (a line a step):
+-- nothing is parsed again here, so a whole world's worth goes in at once. A row without its
+-- time (`at`) has it worked out from its ways.
+function Access.load(rows)
+    Access.byId, Access.at, Access.more, Access.count, Access.values = {}, {}, {}, 0, {}
+    for _, row in ipairs(rows or {}) do
+        if type(row) == "table" and type(row.id) == "string" and type(row.w) == "string" and #row.w > 0 then
+            local newest = row.at
+            if type(newest) ~= "number" then
+                newest = 0
+                for _, w in ipairs(parse(row.w)) do if w.t > newest then newest = w.t end end
+            end
+            -- Past the most kept (a lower limit, a file edited by hand), the one seen longest ago goes.
+            if not Access.byId[row.id] then
+                if Access.count >= Access.MOST then evict() end
+                Access.count = Access.count + 1
+            end
+            Access.byId[row.id], Access.at[row.id], Access.more[row.id] = row.w, newest, row.more == true or nil
+        end
+    end
+    Access.dirty = false
+    Access.version = Access.version + 1
+end
+
+function Access.reset()
+    Access.byId, Access.at, Access.more, Access.count, Access.values, Access.dirty = {}, {}, {}, 0, {}, false
+    Access.version = Access.version + 1
+end
+
+return Access

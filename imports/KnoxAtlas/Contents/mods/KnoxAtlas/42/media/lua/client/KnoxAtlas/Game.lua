@@ -23,6 +23,7 @@ local Options = require "KnoxAtlas/Options"
 local Restock = require "KnoxAtlas/Restock"
 local Revisit = require "KnoxAtlas/Revisit"
 local Journal = require "KnoxAtlas/Journal"
+local Others = require "KnoxAtlas/Others"
 local Game = { ready = false }
 
 function Game.player() return getSpecificPlayer(0) end
@@ -179,12 +180,14 @@ end
 -- option changed. An option this build lacks reads "?": unknown, not zero. Whether the engine
 -- itself takes up a changed option mid-session was not established (InitSandboxLootSettings is
 -- called by IsoWorld when the world starts, and nothing else was found calling it), so a rebuild
--- may find the same modifiers; it never finds fewer than the options say.
+-- may find the same modifiers; it never finds fewer than the options say. RuralLooted is not read
+-- by the tables but by the factor applied building by building (Search.lootAt): a change of it
+-- asks again what is on show.
 local LOOT_OPTIONS = { "FoodLootNew", "LiteratureLootNew", "SkillBookLoot", "RecipeResourceLoot", "MedicalLootNew", "SurvivalGearsLootNew", "CannedFoodLootNew",
     "WeaponLootNew", "RangedWeaponLootNew", "AmmoLootNew", "MechanicsLootNew", "OtherLootNew", "ClothingLootNew", "ContainerLootNew", "KeyLootNew", "MediaLootNew",
     "MementoLootNew", "CookwareLootNew", "MaterialLootNew", "FarmingLootNew", "ToolLootNew", "RollsMultiplier", "LootItemRemovalList", "ZombiePopLootEffect",
     "InsaneLootFactor", "ExtremeLootFactor", "RareLootFactor", "NormalLootFactor", "CommonLootFactor", "AbundantLootFactor",
-    "MaximumDiminishedLoot", "DaysUntilMaximumDiminishedLoot" }
+    "MaximumDiminishedLoot", "DaysUntilMaximumDiminishedLoot", "RuralLooted" }
 function Game.lootFingerprint()
     local options = getSandboxOptions()
     local parts = {}
@@ -200,14 +203,30 @@ end
 -- percentage / 100, the percentage MaximumDiminishedLoot * days / DaysUntil..., in whole numbers,
 -- the days whole, at least 1 and at most DaysUntil...), to the nearest 0.05: diminishing loot
 -- moves it a little most days, and the loot tables are read again only for a step of 0.05, built
--- with this rounded value, so they are at most 0.025 off the game's. Not handled: outside the map's
--- named regions the game multiplies the percentage by RuralLooted, square by square
--- (ItemPickerJava.getActualSpawnChance); the tables use the value with no square.
+-- with this rounded value, so they are at most 0.025 off the game's. The game asks for it per
+-- square (ItemPickerJava.getActualSpawnChance, with the container's square), and the per-square
+-- percentage differs only under a Region zone with no name, where RuralLooted multiplies it
+-- (Loot.namelessPercent); a square with no Region zone has the region "General", not null, and
+-- gets the same value as with no square. So the tables are at this value, and a building under
+-- such a zone is scaled where its chance is worked out (Search.lootAt, Game.readLootRule).
 Game.LOOT_SCALE_STEP = 0.05
 function Game.lootScale()
     local m = getSandboxOptions():getCurrentLootMultiplier()
     if m == nil then return nil end
     return string.format("%.2f", math.floor(m / Game.LOOT_SCALE_STEP + 0.5) * Game.LOOT_SCALE_STEP)
+end
+
+-- What the game's diminishing loot is now, with no square and under a Region zone with no name,
+-- for Search.lootAt: Loot.rule = { pct, nameless, rural } (Loot.namelessPercent). Read on load and
+-- with every check of the index; the percentage moves as whole days pass.
+-- A build without the method leaves the percentage not known (pct nil): not the same everywhere.
+function Game.readLootRule()
+    local options = getSandboxOptions()
+    local read = options.getCurrentDiminishedLootPercentage
+    local pct = read and read(options) or nil
+    local max, untilDays, rural = sandbox("MaximumDiminishedLoot", nil), sandbox("DaysUntilMaximumDiminishedLoot", nil), sandbox("RuralLooted", nil)
+    Loot.rule = { pct = pct, nameless = Loot.namelessPercent(max, untilDays, pct, rural), rural = rural }
+    return Loot.rule
 end
 
 -- What each partition of the index is built from (Index.PARTS says which reads which). The loot
@@ -284,6 +303,14 @@ local function registerPartitions()
                 multiplier = tonumber(Game.lootScale()) or getSandboxOptions():getCurrentLootMultiplier(), rollsMultiplier = sandbox("RollsMultiplier", 1) })
         end), done, failed)
     end
+    -- The zones of type Region, for where the game's diminishing loot differs (World.lootZoneOf).
+    S.regions = function(done, failed)
+        Work.add("regions", lazily(function() return World.regionsBuilder(getWorld():getMetaGrid():getZones()) end), function()
+            local R = World.regions
+            Log.info("regions", { known = R ~= nil, zones = R and R.n or 0, nameless = R and #R.nameless or 0 })
+            done()
+        end, failed)
+    end
     S.roads = function(done, failed)
         local raw = {}
         Work.add("streets", streetReader(raw), nil, failed)
@@ -336,6 +363,7 @@ function Game.buildIndex()
     Game.ready = false
     -- The metagrid zones at a point, for the map's regions (World.regionAt).
     World.zonesAt = function(x, y) return getWorld():getMetaGrid():getZonesAt(math.floor(x), math.floor(y), 0) end
+    Game.readLootRule()
     registerPartitions()
     Index.clock = getTimestampMs
     Memory.underKnown = false
@@ -347,6 +375,7 @@ end
 -- The fingerprints against those the index was built under; what a changed one affects is built
 -- again, in steps, and the player is told. `full` also reads the version, mods and map.
 function Game.checkIndex(why, full)
+    Game.readLootRule()
     local changed, names = Index.check(Game.fingerprints(full), why)
     if #changed > 0 then
         Log.warn("index", { what = "fingerprint changed", changed = changed, partitions = names, why = why })
@@ -449,6 +478,55 @@ function Game.sight(player)
     if gained > 0 then Log.debug("sighting", { zombies = #points / 2, areas = Sightings.count, new = Sightings.count - before, x = math.floor(player:getX()), y = math.floor(player:getY()) }) end
 end
 
+-- The ways into buildings near the player (Access), looked at again when the player has moved
+-- AGAIN_TILES since the last look began, or AGAIN_MS have passed (a door opened, a window
+-- broken: no event gives these cheaply, IsoDoor.ToggleDoorActual fires only OnContainerUpdate
+-- with nothing to say which). One look at a time, in steps (Watch.waysJob).
+Game.AGAIN_TILES, Game.AGAIN_MS = 6, 10000
+local lastLook = nil
+function Game.lookAtWays(player, now)
+    if not Options.get("remember") or not World.ready or Work.busy("access") or player:isDead() then return end
+    local x, y = player:getX(), player:getY()
+    if lastLook and Util.dist(x, y, lastLook.x, lastLook.y) < Game.AGAIN_TILES and now - lastLook.at < Game.AGAIN_MS then return end
+    lastLook = { x = x, y = y, at = now }
+    Work.add("access", Watch.waysJob(player), nil, function() Log.warn("access", { what = "look at ways in failed", x = math.floor(x), y = math.floor(y) }) end)
+end
+
+-- Other players this client has loaded (RSP-05), noted as where and when someone else was
+-- (Others): a container that changed while one was in or near its building is not taken for the
+-- game's doing. getOnlinePlayers() on a client is GameClient.getPlayers(), the IDToPlayerMap the
+-- server fills: every player at connect, but a remote one that has sent nothing for 5 s is taken out
+-- (GameClient.timeoutRemotePlayers), and the server sends a player's moves only to the clients it is
+-- relevant to (UdpConnection.isRelevantTo: their loaded area), so what is left is the players near
+-- enough to be loaded. Local players (this client's, split screen included) are not others. A player
+-- in a vehicle is not noted: the loot window then offers only that vehicle's containers
+-- (ISInventoryPage.refreshBackpacks). Only players in sight are noted (see below). Called once a
+-- second; nothing in single player.
+function Game.others(player)
+    if not isClient() or isGamePaused() or not Options.get("remember") then return end
+    local list = getOnlinePlayers()
+    local n = list and list:size() or 0
+    if n == 0 then return end
+    local now = getGameTime():getWorldAgeHours()
+    local seen, started = 0, 0
+    for i = 0, n - 1 do
+        local p = list:get(i)
+        -- Only a player this one can see, as the map's fog has it: on a square in sight now
+        -- (IsoGridSquare.isCanSee) and seen by the engine's own test (IsoPlayer.checkCanSeeClient:
+        -- the facing cone and the server's options), never one invisible or in ghost mode. One out
+        -- of sight is not noted, which is "not known", never "no one" (Others.near).
+        local sq = p and p:getSquare()
+        if p and p ~= player and not p:isLocalPlayer() and not p:isDead() and not p:getVehicle() and not p:isInvisible() and not p:isGhostMode()
+            and sq and sq:isCanSee(player:getPlayerNum()) and player:checkCanSeeClient(p) then
+            local building = sq and sq:getBuilding()
+            local b = building and World.fromDef(building:getDef()) or nil
+            started = started + Others.saw(p:getX(), p:getY(), b and b.id or nil, now)
+            seen = seen + 1
+        end
+    end
+    if started > 0 then Log.debug("others", { what = "another player seen", players = seen, started = started, places = Others.size(), x = math.floor(player:getX()), y = math.floor(player:getY()) }) end
+end
+
 -- What was kept for this world, as a job. Nothing is recorded or saved until it is all
 -- back: half a history must not be written over a whole one.
 -- Data kept with the world by modules of their own, each read and written the same way:
@@ -469,6 +547,9 @@ Game.KEPT = {
     { name = "drafts", module = Route.Drafts },
     { name = "sightings", module = Sightings,
         after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end },
+    { name = "access", module = require "KnoxAtlas/Access" },
+    -- Where other players were seen; a file only a multiplayer world has.
+    { name = "others", module = Others },
 }
 Route.Drafts.valid = function(row) return Places.aRoute(row) ~= nil end
 
@@ -591,8 +672,56 @@ local function stopDrafts()
     draftsSaving = nil
     Route.Drafts.dirty = true
 end
+-- The same for where other players were seen, saved with the container memory so that a crash does
+-- not keep baselines whose sightings were lost (a pair over them would be taken as none seen).
+local othersSaving = nil
+local function stopOthers()
+    if not othersSaving then return end
+    Work.cancel("othersSave")
+    othersSaving.stop()
+    othersSaving = nil
+    Others.dirty = true
+end
+-- Where other players were seen goes to disk before the container memory does, and the memory
+-- waits for it: a crash then never keeps baselines newer than the sightings that say who else may
+-- have changed them (a pair over such a baseline would be taken as none seen). If the sightings
+-- could not be written, the memory waits for the next round too.
+local saveMemory
 local function saveSoon()
-    if not Store.world or not Game.loaded or Work.busy("save") then return end
+    if not Store.world or not Game.loaded or Work.busy("save") or Work.busy("othersSave") then return end
+    if not Others.dirty then return saveMemory() end
+    -- The rows are taken in steps too (Others.rowsJob), then written a row a step.
+    local rstep, rout = Others.rowsJob()
+    local ostep = nil
+    local oout = { ok = false, stop = function() end }
+    Others.dirty, othersSaving = false, oout
+    Work.add("othersSave", function()
+        if not ostep then
+            if not rstep() then return false end
+            local s, o = Store.saveJob("others", rout.rows)
+            ostep, oout.stop = s, o.stop
+            oout.result = o
+            return false
+        end
+        local finished = ostep()
+        if finished then oout.ok = oout.result.ok end
+        return finished
+    end, function()
+        othersSaving = nil
+        if not oout.ok then
+            Others.dirty = true
+            Log.warn("save", { what = "sightings of other players not written; the container memory waits for the next round" })
+            return
+        end
+        saveMemory()
+    end, function()
+        othersSaving = nil
+        oout.stop()
+        Others.dirty = true
+    end)
+end
+saveMemory = function()
+    if Work.busy("save") then return end
     local step, result = Memory.saveJob()
     saving = result
     Work.add("save", step, function()
@@ -623,6 +752,9 @@ local function saveSoon()
     if (Memory.total > Memory.LIMIT + 200 or Util.count(Memory.vehicles) > Memory.OTHERS + 50) and not Work.busy("tidy") then Work.add("tidy", Memory.tidyJob()) end
 end
 
+-- For the tests: the periodic save, as the tick calls it.
+Game.saveSoon = function() return saveSoon() end
+
 local function stopSaving()
     if not saving then return end
     Work.cancel("save")
@@ -636,6 +768,9 @@ function Game.save(why)
     local began = getTimestampMs()
     stopSaving()
     stopDrafts()
+    stopOthers()
+    -- Sightings of other players before the container memory (see saveSoon).
+    if Others.dirty and Store.save("others", Others.rows()) then Others.dirty = false end
     local cells = Memory.save()
     savePrefs()
     for _, k in ipairs(Game.KEPT) do
@@ -837,7 +972,8 @@ function Game.startOver()
     if not Store.startOver(getGameTime():getWorldAgeHours()) then return false end
     -- Nothing begun in the old history may end in the new one.
     stopDrafts()
-    for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave" }) do Work.cancel(key) end
+    stopOthers()
+    for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave", "access" }) do Work.cancel(key) end
     if Game.onStartOver then Game.onStartOver() end
     for _, k in ipairs(Game.KEPT) do k.module.reset() end
     Watch.reset()
@@ -922,7 +1058,9 @@ function Game.tick()
         slow = now
         if not isGamePaused() and World.ready then
             Log.guard("position", Watch.position, player)
+            Log.guard("access", Game.lookAtWays, player, now)
             Log.guard("vehicles", Vehicles.tick, player, now)
+            Log.guard("others", Game.others, player)
         end
         if Trip.view then
             local v = Trip.view

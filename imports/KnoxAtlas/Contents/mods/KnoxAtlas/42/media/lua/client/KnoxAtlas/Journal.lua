@@ -14,12 +14,18 @@
 --              while this client was not in it), "unrecorded" (the game ended without a save, or ran
 --              without the mod), "unsynced" (a container's contents never arrived) or "world" (the
 --              world was generated differently, so the old baseline no longer applies).
+-- In multiplayer a change and a transform also say what this client saw of other players between the
+-- two visits (`others`, from Others.near): "seen" (one was in or near the building: possibly theirs),
+-- "unseen" (none seen, which does not rule one out) or "lost" (what was seen then was let go). Single
+-- player entries have none.
 -- Entries older than the retention the player chose, and past the most kept, are let go, oldest first.
 local Util = require "KnoxAtlas/Util"
 local Journal = { entries = {}, reminders = {}, dirty = false, nextId = 1, version = 0 }
 
 Journal.MOST = 500 -- entries kept at most
 Journal.REMINDERS = 100
+-- What a multiplayer entry can say of other players (see above).
+Journal.OTHERS = { seen = true, unseen = true, lost = true }
 
 local function count(t)
     local n = 0
@@ -58,13 +64,14 @@ function Journal.add(record, change, now, days)
     local became = change.became or {}
     local only = Util.isEmpty(change.added or {}) and Util.isEmpty(change.removed or {}) and not Util.isEmpty(became)
     local first = nil
+    local others = Journal.OTHERS[change.others] and change.others or nil
     if not only then
         first = push({ kind = "change", at = change.at, since = change.since, key = record.key, x = record.x, y = record.y, z = record.z, name = name,
-            added = change.added, removed = change.removed, gained = count(change.added), lost = count(change.removed) }, now, days)
+            added = change.added, removed = change.removed, gained = count(change.added), lost = count(change.removed), others = others }, now, days)
     end
     if not Util.isEmpty(became) then
         local e = push({ kind = "transform", at = change.at, since = change.since, key = record.key, x = record.x, y = record.y, z = record.z, name = name,
-            became = became, turned = count(became) }, now, days)
+            became = became, turned = count(became), others = others }, now, days)
         first = first or e
     end
     return first
@@ -163,14 +170,18 @@ end
 
 -- An entry from a saved row, or nil when the row makes no sense.
 local function entryOf(row)
+    -- What it says of other players is one the journal knows, or none: anything else is not read
+    -- (it is set aside), never dropped to say nothing.
+    if row.others ~= nil and not Journal.OTHERS[row.others] then return nil end
     if num(row.at) and num(row.since) and row.since <= row.at and type(row.key) == "string" and num(row.x) and num(row.y) then
         local name = type(row.name) == "string" and row.name or "?"
         if row.t == "change" and items(row.added) and items(row.removed) then
             return { kind = "change", at = row.at, since = row.since, key = row.key, x = row.x, y = row.y, z = row.z, name = name,
-                added = row.added, removed = row.removed, gained = count(row.added), lost = count(row.removed) }
+                added = row.added, removed = row.removed, gained = count(row.added), lost = count(row.removed), others = row.others }
         end
         if row.t == "transform" and items(row.became) then
-            return { kind = "transform", at = row.at, since = row.since, key = row.key, x = row.x, y = row.y, z = row.z, name = name, became = row.became, turned = count(row.became) }
+            return { kind = "transform", at = row.at, since = row.since, key = row.key, x = row.x, y = row.y, z = row.z, name = name, became = row.became, turned = count(row.became),
+                others = row.others }
         end
     end
     if row.t == "gap" and num(row.at) and num(row.since) and row.since <= row.at and Journal.WHY[row.why] then
@@ -188,7 +199,7 @@ end
 function Journal.rows()
     local rows = {}
     for _, e in ipairs(Journal.entries) do
-        rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why }
+        rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why, others = e.others }
     end
     for _, r in ipairs(Journal.reminders) do rows[#rows + 1] = { t = "remind", id = r.id, name = r.name, x = r.x, y = r.y, due = r.due, text = r.text, told = r.told } end
     return rows

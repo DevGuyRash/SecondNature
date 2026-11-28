@@ -207,6 +207,8 @@ function Loot.builder(env)
         local list = st.order[k]
         if not list then
             Loot.lists, Loot.order, Loot.places, Loot.byItem, Loot.byRoom, Loot.rooms, Loot.inList, Loot.forced = st.lists, st.order, st.places, st.byItem, st.byRoom, st.rooms, st.inList, st.forced
+            -- The multiplier the chances were read at, for scaling them where the game uses another.
+            Loot.multiplier = env.multiplier or 1
             Loot.ready = true
             return true
         end
@@ -337,6 +339,46 @@ function Loot.displaced(room, container, present)
         for _, other in ipairs(rooms) do if present[other] then return true end end
     end
     return false
+end
+
+-- The diminished-loot percentage the game uses for a square whose region (the name of the first
+-- zone of type Region at it, IsoGridSquare.getSquareRegion) is null, from the one it uses
+-- everywhere else. 42.22.2, SandboxOptions.getCurrentDiminishedLootPercentage(square), javap -c:
+--   max <= 0: 0; untilDays <= 0: max (before any of the rest); otherwise the percentage
+--   max * days / untilDays (ints), times (int) RuralLooted where the region is null, kept to 0..100.
+-- `pct` is the game's percentage with no square (the same rule without RuralLooted), which is
+-- the unclamped one: it is at most max, and max is at most 100. A square with no Region zone at
+-- all gets "General", not null, so RuralLooted does not apply there. Nil where it cannot be told.
+-- Java's (int) of a double, as the game takes RuralLooted: cut toward zero. Nil stays nil.
+function Loot.whole(v)
+    if v == nil then return nil end
+    return v >= 0 and math.floor(v) or -math.floor(-v)
+end
+
+function Loot.namelessPercent(max, untilDays, pct, rural)
+    if pct == 0 then return 0 end
+    if max == nil or untilDays == nil or pct == nil or rural == nil then return nil end
+    if max <= 0 then return 0 end
+    if untilDays <= 0 then return max end
+    local p = pct * Loot.whole(rural)
+    if p < 0 then p = 0 end
+    if p > 100 then p = 100 end
+    return p
+end
+
+-- A chance read from the tables at one loot multiplier, estimated at `factor` times it. The game
+-- scales every roll's chance by the multiplier; a chance in the tables is rolls, entries and the
+-- share of the draw a list has, put together, and the parts are not kept, so it is taken as made
+-- of many small rolls: 1 - (1 - c)^factor. It gives the same whether a container's chance or a
+-- building's is scaled. It is close where the chance is made of many small rolls drawn every
+-- time (one roll of 0.32 at 0.75: 0.251 against the game's 0.24); it is further off for a list
+-- drawn only some of the time (half the time, 20 rolls of 0.1, at half the multiplier: 0.251
+-- against the game's 0.321). So it is said to be an estimate.
+function Loot.rescale(chance, factor)
+    if factor == 1 or chance <= 0 then return chance end
+    if factor <= 0 then return 0 end
+    if chance >= 1 then return 1 end
+    return 1 - (1 - chance) ^ factor
 end
 
 -- Plain words instead of a figure that would look more exact than it is.

@@ -7,6 +7,11 @@
 -- An interaction is written as ev="intent" (what the player asked for and the
 -- state at that moment), any number of ev="step" lines (what the mod did and
 -- why), and one ev="outcome" (what actually changed). tools/logview.py reads it.
+--
+-- Nothing in it names the person playing: no account or character name, Steam ID,
+-- server address or chat is read for it, and the folder names in any path (an error's
+-- file, a mod's folder) that would be theirs are cut out by Log.redact before a line
+-- is written anywhere.
 local Json = require "KnoxAtlas/Json"
 
 local Log = { seq = 0, trace = 0, current = nil, sink = nil, detailed = true, enabled = true, perf = {}, faults = {}, recent = {} }
@@ -24,13 +29,26 @@ local function gameTime()
     return string.format("%04d-%02d-%02d %02d:%02d", gt:getYear(), gt:getMonth() + 1, gt:getDay() + 1, gt:getHour(), gt:getMinutes())
 end
 
+-- A home folder (/home/<name>, /Users/<name>, X:\Users\<name>, Documents and Settings\<name>)
+-- and a Steam account's folder (userdata/<id>) become ~; the rest of the path is kept,
+-- so a file and line still say where. Works on JSON text, where \ is written \\.
+local HOMES = { "([%a]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+)[^\\/\"]+", "(/home/)[^\\/\"]+", "(/Users/)[^\\/\"]+",
+    "([Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss] [Aa][Nn][Dd] [Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][\\/]+)[^\\/\"]+", "([Uu][Ss][Ee][Rr][Dd][Aa][Tt][Aa][\\/]+)%d+" }
+function Log.redact(text)
+    -- Windows paths may come in any case: the quick test is on the lower-cased text.
+    local low = string.lower(text)
+    if not (string.find(low, "sers", 1, true) or string.find(text, "home/", 1, true) or string.find(low, "ettings", 1, true) or string.find(low, "serdata", 1, true)) then return text end
+    for i = 1, #HOMES do text = string.gsub(text, HOMES[i], "%1~") end
+    return text
+end
+
 function Log.write(level, ev, fields, trace)
     if not Log.enabled and level ~= "E" then return end
     if level == "D" and not Log.detailed then return end
     Log.seq = Log.seq + 1
     local line = { n = Log.seq, t = clock(), g = gameTime(), lv = level, ev = ev, tr = trace or (Log.current and Log.current.id) }
     if fields then for k, v in pairs(fields) do if line[k] == nil then line[k] = v end end end
-    local text = Json.encode(line)
+    local text = Log.redact(Json.encode(line))
     Log.recent[#Log.recent + 1] = text
     if #Log.recent > 60 then table.remove(Log.recent, 1) end
     if Log.sink then Log.sink(text)

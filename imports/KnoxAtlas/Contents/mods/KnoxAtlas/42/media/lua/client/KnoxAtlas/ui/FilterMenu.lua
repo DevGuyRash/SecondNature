@@ -106,7 +106,7 @@ function FilterMenu.add(tree, job, apply)
     local function row(id, label, text) return { id = id, label = label, run = function() return adding(text) end } end
     -- A field a result has one value of (one kind, one category): a second value widens
     -- it (kind:item,place) rather than asking for both, which nothing could be.
-    local SINGLE = { kind = true, cat = true, mod = true, folder = true, source = true, evidence = true, fresh = true, state = true, region = true, detour = true }
+    local SINGLE = { kind = true, cat = true, mod = true, folder = true, source = true, evidence = true, fresh = true, state = true, region = true, detour = true, access = true }
     local function choose(id, label, field, v)
         if not SINGLE[field] then return row(id, label, term(field, v)) end
         return { id = id, label = label, checked = function() return Query.hasFilter(tree, field, string.lower(v)) end, run = function()
@@ -193,6 +193,9 @@ function FilterMenu.add(tree, job, apply)
         return r
     end }
     rows[#rows + 1] = facet("region", t("flt_region"), nil, function(v) return Util.capital(v) end)
+    -- The ways into a building as seen (doors and windows): one open, or every one seen closed;
+    -- the last row finds those none of whose ways in was seen.
+    rows[#rows + 1] = facet("access", t("flt_access"), { "open", "closed" }, function(v) return t("facet_access_" .. v) end)
     rows[#rows + 1] = { id = "floor", label = t("flt_floor"), children = function()
         local counts, list, r = facets.floor or {}, {}, {}
         for f in pairs(openValues("floor", counts)) do list[#list + 1] = f end
@@ -253,7 +256,7 @@ function FilterMenu.add(tree, job, apply)
     end }
     rows[#rows + 1] = { id = "unknown", label = t("flt_unknown"), children = function()
         local r = {}
-        for _, f in ipairs({ "cat", "mod", "weight", "age", "evidence", "fresh", "state", "region", "floor", "tag" }) do
+        for _, f in ipairs({ "cat", "mod", "weight", "age", "evidence", "fresh", "state", "region", "floor", "tag", "access" }) do
             r[#r + 1] = row("unknown" .. f, t("flt_unknown_" .. f), f .. ":?")
             r[#r + 1] = row("known" .. f, t("flt_known_" .. f), "has:" .. f)
         end

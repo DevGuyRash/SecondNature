@@ -225,7 +225,9 @@ local copy = Util.copy
 
 -- Everything the player made, as rows to write: { t = "place" | "route" | "collection" |
 -- "folder", ... }. `full` false leaves out notes, tags, folders, places hidden from the
--- map and the searches collections came from: names and positions only.
+-- map and the searches collections came from: names and positions only. A route's tags
+-- go too, and so do the ids of its saving and its trip (rid, trip, from), which hold the
+-- real time they were made at and mean nothing in another world.
 function Places.exportRows(full)
     local rows = { { t = "knoxatlas", format = 1 } }
     local kept = {}
@@ -238,7 +240,12 @@ function Places.exportRows(full)
             kept[p.id] = true
         end
     end
-    for _, r0 in ipairs(Places.routes) do local r = copy(r0) r.t = "route" rows[#rows + 1] = r end
+    for _, r0 in ipairs(Places.routes) do
+        local r = copy(r0)
+        if not full then r.tags, r.rid, r.trip, r.from = nil, nil, nil, nil end
+        r.t = "route"
+        rows[#rows + 1] = r
+    end
     for _, c in ipairs(Places.collections) do
         local r = copy(c)
         if not full then

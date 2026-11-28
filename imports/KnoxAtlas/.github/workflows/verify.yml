@@ -15,9 +15,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # tools/downgrade.py runs the release before the current file format from git history.
+          fetch-depth: 0
       - name: Install Lua 5.1
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends lua5.1
       - name: Check
         run: python3 tools/check.py
       - name: Build
         run: python3 tools/build.py
+      - name: Workshop folder from a clean checkout
+        run: python3 tools/package.py dist/workshop --quiet

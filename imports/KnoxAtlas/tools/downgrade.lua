@@ -1,0 +1,146 @@
+-- Driver for tools/downgrade.py: one session of a KnoxAtlas tree over a folder on disk,
+-- through its own Game.load and Game.save, with the engine replaced by stand-ins.
+--   lua5.1 tools/downgrade.lua TREE ZOMBOID MODE
+-- TREE is a folder holding the mod's media/lua/client; ZOMBOID stands for the player's
+-- Zomboid folder (files are under ZOMBOID/Lua/, the save's ModData in ZOMBOID/moddata.txt).
+-- MODE "write" plays a session that makes something of every kind and saves; "reread"
+-- loads, changes things as a player would, and saves. Prints one line per thing to note:
+--   OPEN <path>          a file opened for writing (getFileWriter truncates it then, as the
+--                        engine's does: java.io.FileWriter with append false)
+--   TOLD <key>           something said to the player (Game.tell, Game.told)
+--   READONLY <bool>      Store.readOnly once loaded
+--   GLOBAL <name>        a global read that no stand-in provides (it reads nil)
+--   LOADED <bool> / SAVED
+local tree, zomboid, mode = arg[1], arg[2], arg[3]
+package.path = tree .. "/?.lua;" .. package.path
+
+local function note(...) io.write(table.concat({ ... }, " "), "\n") io.flush() end
+
+-- Files: the engine's getFileReader(path, createIfNull) and getFileWriter(path, createIfNull, append),
+-- relative to Zomboid/Lua.
+local function full(path) return zomboid .. "/Lua/" .. path end
+local function mkdirs(path)
+    local dir = string.match(path, "^(.*)/[^/]*$")
+    if dir then os.execute("mkdir -p '" .. dir .. "'") end
+end
+function getFileReader(path, create)
+    local f = io.open(full(path), "rb")
+    if not f then return nil end
+    local text = f:read("*a")
+    f:close()
+    local lines, i = {}, 0
+    for line in string.gmatch(text, "([^\n]*)\n") do lines[#lines + 1] = line end
+    local rest = string.match(text, "([^\n]+)$")
+    if rest then lines[#lines + 1] = rest end
+    return { readLine = function() i = i + 1 return lines[i] end, close = function() end }
+end
+function getFileWriter(path, create, append)
+    note("OPEN", path)
+    mkdirs(full(path))
+    local f = assert(io.open(full(path), append and "ab" or "wb"))
+    return { write = function(_, s) f:write(s) end, close = function() f:close() end }
+end
+function fileExists(path) local f = io.open(full(path), "rb") if f then f:close() return true end return false end
+
+-- The save's ModData, kept between sessions as a real save keeps it.
+local moddata = {}
+do
+    local f = io.open(zomboid .. "/moddata.txt", "rb")
+    if f then
+        for k, v in string.gmatch(f:read("*a"), "([%w_]+)=([^\n]*)\n") do moddata[k] = v end
+        f:close()
+    end
+end
+local atlasData = setmetatable({}, { __index = moddata, __newindex = function(_, k, v) moddata[k] = v end })
+ModData = { getOrCreate = function(tag) return tag == "KnoxAtlas" and atlasData or {} end }
+local function saveModData()
+    local f = assert(io.open(zomboid .. "/moddata.txt", "wb"))
+    for k, v in pairs(moddata) do f:write(k, "=", tostring(v), "\n") end
+    f:close()
+end
+
+-- The rest of the engine, as little as loading and saving reach.
+local now = 1764300000000
+function getTimestampMs() now = now + 1 return now end
+function getTimestamp() return math.floor(now / 1000) end
+local age = mode == "write" and 200 or 230
+local gameTime = { getWorldAgeHours = function() return age end, getYear = function() return 1993 end, getMonth = function() return 6 end,
+    getDay = function() return 10 end, getHour = function() return 9 end, getMinutes = function() return 0 end }
+function getGameTime() return gameTime end
+function isClient() return false end
+function isServer() return false end
+local list = function(t) return { size = function() return #t end, get = function(_, i) return t[i + 1] end } end
+function getActivatedMods() return list({ "KnoxAtlas" }) end
+function getModInfoByID(id) return { getVersionDir = function() return "/mods/" .. id .. "/42" end, getModVersion = function() return "x" end, getWorkshopID = function() return "" end, getId = function() return id end } end
+function getModFileReader() return nil end
+local option = function(v) return { getValue = function() return v end } end
+-- Typed as the game's are: the two read as yes or no are booleans, the rest numbers.
+local BOOLEAN = { ConstructionPreventsLootRespawn = true, ["Map.MapAllKnown"] = true }
+function getSandboxOptions()
+    return { getOptionByName = function(_, name) if BOOLEAN[name] then return option(false) end return option(1) end, getCurrentLootMultiplier = function() return 1 end }
+end
+function getServerOptions() return { getOptionByName = function() return nil end } end
+local metaGrid = { getBuildings = function() return list({}) end, getZonesAt = function() return list({}) end, getBuildingAt = function() return nil end }
+function getWorld() return { getWorld = function() return "Downgrade" end, getMap = function() return "Muldraugh, KY" end, getGameMode = function() return "Sandbox" end, getMetaGrid = function() return metaGrid end } end
+function getCore() return { getVersion = function() return "42.22.2 test" end, getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end, getOptionMeasurementFormat = function() return "Metric" end, getGameVersion = function() return nil end } end
+function getDebug() return false end
+function getText(k) return k end
+function getTextOrNull() return nil end
+function getSpecificPlayer() return nil end
+function getPlayer() return nil end
+function ZombRand(n) return 7 % n end
+function instanceof() return false end
+function isGamePaused() return false end
+function writeLog() end
+WorldGenParams = { INSTANCE = { getSeedString = function() return "seed" end, getMinXCell = function() return 0 end, getMinYCell = function() return 0 end, getMaxXCell = function() return 1 end, getMaxYCell = function() return 1 end } }
+SuburbsDistributions, ProceduralDistributions, VehicleDistributions = {}, { list = {} }, {}
+KnoxAtlas = { version = "test", loaded = true, activeMods = function() return { "KnoxAtlas" } end }
+
+-- Any other global reads nil, as a missing one would, and is said.
+local seen = {}
+setmetatable(_G, { __index = function(_, k)
+    if not seen[k] then seen[k] = true note("GLOBAL", tostring(k)) end
+    return nil
+end })
+
+local Log = require "KnoxAtlas/Log"
+Log.sink = function() end
+local Work = require "KnoxAtlas/Work"
+local Store = require "KnoxAtlas/Store"
+local Game = require "KnoxAtlas/Game"
+Game.tell = function(key) note("TOLD", key) end
+Game.told = function(key) note("TOLD", key) end
+
+local function settle()
+    for _ = 1, 100000 do
+        if not (Work.front[1] or Work.queue[1]) then return end
+        Work.tick(50, 50)
+    end
+    error("work did not finish")
+end
+
+local loaded = false
+Game.load(function() loaded = true end)
+settle()
+note("LOADED", tostring(loaded))
+note("READONLY", tostring(Store.readOnly))
+
+local Places = require "KnoxAtlas/Places"
+local Memory = require "KnoxAtlas/Memory"
+local Route = require "KnoxAtlas/Route"
+-- Something of every kind the player makes, as a player would make it.
+local tag = mode == "write" and "first" or "later"
+Places.add("Place " .. tag, 100, 200, 0)
+Places.saveRoute("Route " .. tag, { stops = { { id = 1, name = "Depot", x = 10, y = 20 }, { id = 2, name = "Farm", x = 400, y = 90 } }, vias = {}, avoid = {} })
+if Places.saveCollection then Places.saveCollection("Collection " .. tag, {}, "axe", 0) end
+Memory.observe({ key = "crate:" .. tag, x = 3, y = 3, z = 0, type = "crate", items = { ["Base.NailsBox"] = 2 }, count = 2, at = age }, true)
+Route.plan = { stops = { { id = 1, name = "Depot", x = 10, y = 20 } }, vias = {}, avoid = {}, prefer = {}, areas = {}, objective = "fast", avoidHighways = false, nextId = 2, active = false, trip = "t", floorsKnown = true }
+Route.dirty = true
+-- Sightings came with format 3; an older tree has none.
+local hasSightings, Sightings = pcall(require, "KnoxAtlas/Sightings")
+if hasSightings and Sightings.see then Sightings.see({ 50, 60 }, age) end
+age = age + 1
+Game.save("test")
+settle()
+note("SAVED")
+saveModData()

@@ -16,6 +16,7 @@ local World = require "KnoxAtlas/World"
 local Names = require "KnoxAtlas/Names"
 local Items = require "KnoxAtlas/Items"
 local Loot = require "KnoxAtlas/Loot"
+local Why = require "KnoxAtlas/Why"
 local Options = require "KnoxAtlas/Options"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
@@ -119,14 +120,15 @@ function Dock:showTrip()
     self.version = nil
 end
 
-local function placeMenu(target)
+-- `result` (optional): what the row stands for, given "Why this result" in its menu.
+local function placeMenu(target, result)
     return function(_, sx, sy, list)
-        Menus.open(Actions.place, { surface = "card", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+        Menus.open(result and Actions.withWhy(Actions.place, result) or Actions.place, { surface = "card", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
     end
 end
 
-local function placeRow(target, sub, right)
-    return { title = target.name, sub = sub, right = right, icon = target.icon, menu = placeMenu(target), run = function()
+local function placeRow(target, sub, right, result)
+    return { title = target.name, sub = sub, right = right, icon = target.icon, menu = placeMenu(target, result), run = function()
         Actions.centerOn(target.x, target.y)
         Log.debug("dock", { what = "row shown on map", target = Targets.summary(target) })
     end }
@@ -173,9 +175,15 @@ local function itemView(sel)
         for _, row in ipairs(w.likely) do
             local b = row.building
             local progress = Memory.progress(b)
-            local sub = t("likelyRow", row.special and t("someFixtures") or t("chance" .. Loot.word(row.top)), Names.room(row.room), containerNames(row.containers))
+            local word = row.special and t("someFixtures") or t("chance" .. Loot.word(row.top))
+            -- Where the game's loot there is not the tables' (Why.lootTag; the building's view says why).
+            local tag = Why.lootTag(row.loot, t)
+            if tag then word = word .. " (" .. tag .. ")" end
+            local sub = t("likelyRow", word, Names.room(row.room), containerNames(row.containers))
             if Memory.finished(b) then sub = t("progress_" .. progress) .. "  -  " .. sub end
-            local r = placeRow(Targets.building(b), sub, Game.distance(Util.dist(x, y, b.cx, b.cy)))
+            -- Where the game's loot there differs, "Why this result" in its menu says how.
+            local why = row.loot and { kind = "building", loot = row.loot, evidence = { "likely" } } or nil
+            local r = placeRow(Targets.building(b), sub, Game.distance(Util.dist(x, y, b.cx, b.cy)), why)
             r.faded = Memory.finished(b)
             rows[#rows + 1] = r
         end
@@ -243,8 +251,15 @@ local function buildingRows(b, rows, sel)
     if not contents then
         rows[#rows + 1] = { header = true, title = t("couldBeHere") }
         rows[#rows + 1] = { title = Select.waitText(sel) }
-    elseif #contents > 0 then
+    elseif #contents > 0 or (contents.loot and (contents.loot.zone == "nameless" or contents.loot.zone == "empty")) then
         rows[#rows + 1] = { header = true, title = t("couldBeHere") }
+        -- Where the game's loot in this building is not the tables', what it is (Why.loot); with
+        -- nothing left to list, only where that is why (all of it in a region with no name).
+        local loot = Why.loot(contents.loot, t)
+        if loot then
+            for _, line in ipairs(Theme.wrap(loot, 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end
+        end
+        if #contents == 0 then rows[#rows + 1] = { title = t("couldBeNothing") } end
         local used, n = {}, 0
         for _, row in ipairs(contents) do
             local group = Items.byType[row.item]
@@ -281,6 +296,8 @@ local function targetView(sel)
         local change, restock = Actions.changeText(record), Actions.restockText(record)
         if change then rows[#rows + 1] = { title = change, color = Theme.accent } end
         if restock then rows[#rows + 1] = { title = restock } end
+        local others = Actions.othersSince(record)
+        if others then rows[#rows + 1] = { title = others, color = Theme.accent } end
         local revisit = Actions.revisitText(record)
         if revisit then rows[#rows + 1] = { title = revisit, color = Theme.dim } end
         local _, list = Actions.contentLines(record.items, 1)
@@ -408,8 +425,13 @@ local function memoryView(sel)
             local when = t("journalBetween", Actions.ago(now - e.since), Actions.ago(now - e.at))
             -- Net changes, what the game turned into something else, and spans nobody saw are said apart.
             local what = Actions.journalWhat(e)
-            if e.kind ~= "gap" and #Journal.gapsWithin(e.since, e.at) > 0 then what = what .. "  -  " .. t("journalHoldsGap") end
-            rows[#rows + 1] = { title = e.name or t("journalWorld"), sub = what .. "  -  " .. when, icon = e.kind == "gap" and "map_question" or "map_lock",
+            -- In multiplayer that time cannot rule other players out either, and it is said so.
+            if e.kind ~= "gap" and #Journal.gapsWithin(e.since, e.at) > 0 then what = what .. "  -  " .. (isClient() and t("journalHoldsGapPlayers") or t("journalHoldsGap")) end
+            -- What was seen of other players goes beside the name (multiplayer): the line under it is full.
+            local title = e.name or t("journalWorld")
+            local others = Actions.journalOthers(e)
+            if others then title = title .. "  -  " .. others end
+            rows[#rows + 1] = { title = title, sub = what .. "  -  " .. when, icon = e.kind == "gap" and "map_question" or "map_lock",
                 run = e.x and function() Actions.centerOn(e.x, e.y) end or nil }
         end
     end
@@ -550,7 +572,7 @@ local function stamp(dock)
     local sel = Select.current
     -- Text size, the journal (reminders), and the hour, for "due in" to move on.
     local look = tostring(Theme.version) .. ":" .. tostring(require("KnoxAtlas/Journal").version) .. ":" .. tostring(math.floor(getGameTime():getWorldAgeHours()))
-    if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) end
+    if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) .. tostring(require("KnoxAtlas/Others").version) end
     local v = Trip.view
     local nav = ""
     -- The maneuver, the street and being off the route change what Navigate says.

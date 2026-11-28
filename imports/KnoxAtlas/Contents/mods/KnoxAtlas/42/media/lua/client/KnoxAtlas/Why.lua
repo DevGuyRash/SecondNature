@@ -6,6 +6,7 @@
 -- A reason is what Query.eval gives for one condition: "code" or "code=detail", where the
 -- detail is the word asked for (name, ID, alias, close spelling, pattern, note), what the
 -- record holds (a field: "cat=tool", "age=8"), or the condition left out ("not=claw").
+local Access = require "KnoxAtlas/Access"
 local Why = {}
 
 function Why.split(reason)
@@ -49,10 +50,33 @@ function Why.evidence(result, say, ago)
     return table.concat(out, ", ")
 end
 
+-- What the game's loot multiplier is where a chance was worked out, where that is not simply the
+-- one the loot tables were read at (Search.lootNote): note = { zone, near, here, elsewhere,
+-- tables, rural, whole }, here (under a Region zone with no name), elsewhere (the game's in a
+-- named region or none) and tables (what the chances were read at) as percentages of the
+-- starting loot, nil where not known; rural is RuralLooted and whole the number the game takes
+-- of it. `near`: about the buildings an area counts, said so.
+function Why.loot(note, say)
+    if not note or not note.zone then return nil end
+    local function pct(v) return v and tostring(math.floor(v + 0.5)) or "?" end
+    local rural = say("why_ruralAs", note.rural ~= nil and tostring(note.rural) or "?", note.whole ~= nil and tostring(note.whole) or "?")
+    local line = say("why_loot_" .. note.zone, pct(note.here), pct(note.elsewhere), pct(note.tables), rural)
+    if note.near then line = say("why_lootNear", line) end
+    return line
+end
+
+-- A few words for a row that has no room for the sentence (Why.loot says the rest).
+local TAGS = { nameless = "lootTag_nameless", partly = "lootTag_partly", unknown = "lootTag_unknown", rule = "lootTag_rule", empty = "lootTag_empty" }
+function Why.lootTag(note, say)
+    local key = note and TAGS[note.zone]
+    return key and say(key) or nil
+end
+
 -- The whole explanation of a result, one line for each thing worth saying, for the "Why this
 -- result" menu (a row on the list is one line cut to fit, and says the same things shorter):
 --   its kind; each condition of the query and what it matched; for a result found by ALL_OF,
---   what was asked of where and how much was seen; for a place a source lists, which sources
+--   what was asked of where and how much was seen; where the game's loot there is not the
+--   tables', what it is (Why.loot); for a place a source lists, which sources
 --   and whether they agree; each class of evidence with its age where it has one; and when
 --   it was last seen, or that it never was (for what can be seen at all).
 -- `env` = { say(key, ...), ago(world age in hours) = how long ago as text, chance(value) = the
@@ -77,6 +101,8 @@ function Why.lines(result, env)
     elseif #reasons == 0 then
         out[#out + 1] = say("why_matchedNone")
     end
+    local loot = Why.loot(result.loot, say)
+    if loot then out[#out + 1] = loot end
     local v = result.listed
     if v then
         local function name(id) return env.source and env.source(id) or id end
@@ -90,6 +116,7 @@ function Why.lines(result, env)
         end
         if v.z == nil then out[#out + 1] = say("why_listedNote", say("listedNoFloor")) end
     end
+    for _, line in ipairs(Why.access(result, say, env.ago)) do out[#out + 1] = line end
     local seen = false
     for _, e in ipairs(type(result.evidence) == "table" and result.evidence or {}) do
         if e == "seen" then seen = true end
@@ -97,6 +124,43 @@ function Why.lines(result, env)
     end
     if result.newest and not seen then out[#out + 1] = say("why_lastSeen", env.ago(result.newest))
     elseif not result.newest and SEEABLE[result.kind] then out[#out + 1] = say("why_neverSeen") end
+    return out
+end
+
+-- The words of each state of a way in (Access.CODES), each "...: %1" with how many.
+Why.WAYS = { O = "doorOpen", C = "doorClosed", B = "doorBarricaded", X = "doorRemoved",
+    o = "windowOpen", c = "windowClosed", s = "windowBroken", g = "windowCleared", b = "windowBarricaded", x = "windowRemoved" }
+
+-- What was seen of the ways in, for Why this result. A building, or a place in one
+-- (result.access = { title, summary }): every state seen with how many, what the facet value
+-- rests on and how long ago that was seen, or that none was seen (not known). A kind of room
+-- (result.accessCount): how many of its buildings counted were seen open, every way seen
+-- closed, or none seen, and the age of the latest look, once any of them was seen. Nothing for
+-- a result that has no building.
+function Why.access(result, say, ago)
+    local out = {}
+    local c = result.accessCount
+    if c then
+        if c.open + c.closed > 0 and c.newest then out[1] = say("why_accessKinds", tostring(c.open), tostring(c.closed), tostring(c.none), ago(c.newest)) end
+        return out
+    end
+    local a = result.access
+    if type(a) ~= "table" or not a.title then return out end
+    local s = a.summary
+    if not s then
+        out[1] = say("why_accessNone", a.title)
+        return out
+    end
+    local parts = {}
+    for i = 1, #Access.CODES do
+        local code = string.sub(Access.CODES, i, i)
+        if s.codes[code] then parts[#parts + 1] = say("way_" .. Why.WAYS[code], tostring(s.codes[code])) end
+    end
+    local what = table.concat(parts, ", ")
+    if s.value == "open" then out[1] = say("why_accessOpen", a.title, what, ago(s.since))
+    elseif s.value == "closed" then out[1] = say("why_accessClosed", a.title, tostring(s.n), what, ago(s.since))
+    else out[1] = say("why_accessPartial", a.title, tostring(s.n), what, ago(s.since)) end
+    if s.more then out[#out + 1] = say("why_accessMore", tostring(Access.WAYS)) end
     return out
 end
 

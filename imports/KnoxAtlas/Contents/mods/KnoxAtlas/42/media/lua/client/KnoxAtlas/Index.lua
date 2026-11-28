@@ -24,6 +24,8 @@ Index.PARTS = {
     { name = "basements", needs = {}, after = { "buildings" }, jobs = { "basements" } },
     { name = "loot", needs = { "game", "mods", "loot", "lootScale" }, jobs = { "loot" } },
     { name = "roads", needs = { "game", "mods", "map" }, jobs = { "streets", "roads" } },
+    -- The map's Region zones (World.regionsBuilder), for where the game's loot differs.
+    { name = "regions", needs = { "game", "mods", "map" }, jobs = { "regions" } },
 }
 
 -- Work keys of what reads the index, cancelled when any of it goes stale. `menu` is a prefix: the

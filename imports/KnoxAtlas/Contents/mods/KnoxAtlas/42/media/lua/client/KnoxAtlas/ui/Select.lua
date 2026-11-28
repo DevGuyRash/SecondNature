@@ -222,7 +222,14 @@ local function contentsJob(b)
     local out = {}
     return function()
         if not rooms[r] then
-            for item, row in pairs(best) do out[#out + 1] = row end
+            -- At the game's multiplier in this building where it differs from the tables'
+            -- (Search.lootAt); the rows are the tables' own, so scaled ones are copies.
+            local factor, zone = Search.lootAt(b)
+            out.loot = Search.lootNote(zone)
+            for item, row in pairs(best) do
+                if factor ~= 1 then row = { item = row.item, chance = Loot.rescale(row.chance, factor), special = row.special } end
+                if row.chance > 0 then out[#out + 1] = row end
+            end
             table.sort(out, function(a, c)
                 if a.chance ~= c.chance then return a.chance > c.chance end
                 return a.item < c.item
@@ -259,8 +266,10 @@ local function build(sel, done)
     elseif sel.kind == "rooms" then
         -- Buildings outside the regions asked for are not part of the answer; they are not
         -- "places you haven't discovered" (Claude's review).
-        local keep = nil
-        if sel.regions then
+        -- Nor are those the search did not take on their region and ways in: it hands over the
+        -- very test it judged each building by (sel.keep), so either/not keep their meaning.
+        local keep = sel.keep
+        if not keep and sel.regions then
             local set = {}
             for _, r in ipairs(sel.regions) do set[r] = true end
             keep = function(b) return set[World.regionOf(b) or ""] == true end
@@ -314,10 +323,11 @@ function Select.set(sel, why, done)
 end
 
 function Select.item(group, done) Select.set({ kind = "item", title = group.name, group = group }, "item", done) end
--- `regions` (optional): only buildings in those regions, as the search counted them.
-function Select.rooms(title, rooms, icon, regions, done)
+-- `regions` (optional): only buildings in those regions; `keep` (optional): only the buildings
+-- for which keep(b) is true (the search's own test of each building on its region and ways in).
+function Select.rooms(title, rooms, icon, regions, done, keep)
     if type(regions) == "function" then regions, done = nil, regions end
-    Select.set({ kind = "rooms", title = title, rooms = rooms, icon = icon, regions = regions }, "rooms", done)
+    Select.set({ kind = "rooms", title = title, rooms = rooms, icon = icon, regions = regions, keep = keep }, "rooms", done)
 end
 function Select.memory() Select.set({ kind = "memory", title = Theme.t("memory") }, "memory") end
 function Select.picked() Select.set({ kind = "picked", title = Theme.t("picked") }, "picked") end

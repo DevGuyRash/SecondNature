@@ -122,7 +122,7 @@ function SearchBox:pick(result, how)
         Select.rooms(result.title, { result.room }, category and category.icon, result.regions, function(sel)
             local first = sel.list[1]
             if first then Actions.centerOn(first.building.cx, first.building.cy) end
-        end)
+        end, result.keep)
     elseif result.kind == "building" or result.kind == "room" then
         Select.target(Targets.building(result.building))
         Actions.centerOn(result.x, result.y)
@@ -345,6 +345,7 @@ function SearchBox:showChips(job, text)
     offer("floor", job.facets.floor, function(v) return Theme.floor(v, true) end, 3)
     offer("source", job.facets.source, function(v) return v end, 3)
     offer("detour", job.facets.detour, function(v) return t("facet_detour_" .. v) end, 3)
+    offer("access", job.facets.access, function(v) return t("facet_access_" .. v) end, 3)
     self.chips:setChips(chips)
 end
 

@@ -2,18 +2,23 @@
 -- every possible position in it is followed at once, so time grows with text length
 -- times pattern length and never explodes. Sets of positions are remembered, so most
 -- characters cost one table lookup. Matching ignores case. A pattern that would still
--- take long on one text gives up on it (matches returns nil) rather than take the time.
+-- take long on one text, or a text too long to read within the same work, gives up on
+-- it (matches returns nil) rather than take the time.
 --
--- Supported: literals  .  [abc] [^a-z]  \d \w \s \D \W \S  \b  ^ $  ( ) (?: )  |
---            * + ? {m} {m,} {m,n}  and \ before any punctuation.
--- Not supported (reported, never guessed): look-around, back-references.
+-- Supported: literals  .  [abc] [^a-z]  \d \w \s \D \W \S \t  \b  ^ $  ( ) (?: )  |
+--            * + ? {m} {m,} {m,n} (each may be followed by ? for shortest, which
+--            gives the same answer here)  and \ before any punctuation.
+-- Not supported (reported, never guessed): look-around, back-references, a repeat of a
+-- repeat such as a** or a*+ (other engines read the second as possessive; put the
+-- first in brackets), and a brace that is not a repeat count such as {,3} (write \{).
+-- Checked against Python's re module by tools/fuzz_regex.py.
 local Regex = { MAX_LENGTH = 120, MAX_PROGRAM = 400, MAX_WORK = 4000, BUDGET = 1500 }
 
 local function byteOf(c) return string.byte(c) end
 
 local CLASS = {
     d = { { 48, 57 } },
-    w = { { 48, 57 }, { 97, 122 }, { 95, 95 } },
+    w = { { 48, 57 }, { 65, 90 }, { 97, 122 }, { 95, 95 } },
     s = { { 9, 13 }, { 32, 32 } },
 }
 
@@ -24,12 +29,20 @@ local function inRanges(ranges, code)
     return false
 end
 
--- A set is { ranges, outside = { ranges to be outside of }, invert }.
-local function setHas(set, code)
-    local hit = inRanges(set.ranges, code)
-    if not hit and set.outside then
-        for i = 1, #set.outside do if not inRanges(set.outside[i], code) then hit = true break end end
+-- A set is { ranges, outside = { ranges to be outside of }, invert }. Ranges keep the
+-- case they were written in: [@-Z] holds @, the capitals and nothing between Z and a.
+-- The text is lower case, so a letter is in the set when it or its capital is, the way
+-- other engines ignore case; [^...] is applied after that.
+local function rawHas(set, code)
+    if inRanges(set.ranges, code) then return true end
+    if set.outside then
+        for i = 1, #set.outside do if not inRanges(set.outside[i], code) then return true end end
     end
+    return false
+end
+
+local function setHas(set, code)
+    local hit = rawHas(set, code) or (code >= 97 and code <= 122 and rawHas(set, code - 32))
     if set.invert then return not hit end
     return hit
 end
@@ -79,9 +92,12 @@ local function parse(source)
                     else
                         for i = 1, #e.set.ranges do out.ranges[#out.ranges + 1] = e.set.ranges[i] end
                     end
+                    -- [\s-z]: a range from a class means nothing, and engines disagree
+                    -- about whether the - is then a character or an error.
+                    if peek() == "-" and string.sub(source, at + 1, at + 1) ~= "]" and at < n then fail("bad range") end
                 else fail("\\b inside [ ]") end
             else
-                code = byteOf(string.lower(c))
+                code = byteOf(c)
                 at = at + 1
             end
             if code then
@@ -94,7 +110,7 @@ local function parse(source)
                         if x.kind ~= "char" then fail("bad range") end
                         last = x.code
                     else
-                        last = byteOf(string.lower(e))
+                        last = byteOf(e)
                         at = at + 1
                     end
                     if last < code then fail("range backwards") end
@@ -124,7 +140,10 @@ local function parse(source)
         elseif c == "." then at = at + 1 return { kind = "any" }
         elseif c == "^" then at = at + 1 return { kind = "start" }
         elseif c == "$" then at = at + 1 return { kind = "stop" }
-        elseif c == "*" or c == "+" or c == "?" then fail(c .. " has nothing to repeat") end
+        elseif c == "*" or c == "+" or c == "?" then fail(c .. " has nothing to repeat")
+        -- Engines disagree about a brace that is not a count ({,3} is a count in Python,
+        -- text in JavaScript, an error in Java), so it is not guessed.
+        elseif c == "{" then fail("{ that is not a repeat count (write \\{ for a brace)") end
         at = at + 1
         return { kind = "char", code = byteOf(string.lower(c)) }
     end
@@ -135,6 +154,7 @@ local function parse(source)
             local c = peek()
             if not c or c == "|" or c == ")" then break end
             local node = atom()
+            local repeated = false
             while true do
                 local q, lo, hi = peek(), nil, nil
                 if q == "*" then lo, hi = 0, nil at = at + 1
@@ -148,6 +168,10 @@ local function parse(source)
                     if lo > 50 or (hi and (hi > 50 or hi < lo)) then fail("repeat count too large") end
                     at = to + 1
                 else break end
+                -- a** and a*+ mean different things in different engines (a*+ is
+                -- possessive in Java and Python), so a repeat of a repeat needs brackets.
+                if repeated then fail("a repeat cannot be repeated (put it in brackets)") end
+                repeated = true
                 if node.kind == "start" or node.kind == "stop" or node.kind == "edge" then fail("cannot repeat that") end
                 if peek() == "?" then at = at + 1 end -- shortest or longest makes no difference here
                 node = { kind = "repeat", node = node, lo = lo, hi = hi }
@@ -188,7 +212,10 @@ local function compile(tree)
         local kind = node.kind
         if kind == "char" then emit({ op = "char", code = node.code })
         elseif kind == "any" or kind == "start" or kind == "stop" or kind == "edge" then emit({ op = kind })
-        elseif kind == "set" then emit({ op = "set", set = node.set })
+        elseif kind == "set" then
+            local ranges = #node.set.ranges
+            for i = 1, #(node.set.outside or {}) do ranges = ranges + #node.set.outside[i] end
+            emit({ op = "set", set = node.set, cost = 1 + math.floor(ranges / 2) })
         elseif kind == "sequence" then for i = 1, #node.parts do gen(node.parts[i]) end
         elseif kind == "either" then
             local jumps = {}
@@ -276,6 +303,7 @@ local function matches(self, text)
         if follow(program, current, mark, pos, 1, pos, text, length) then return true end
         if pos > length then break end
         local code, nextList = string.byte(text, pos), {}
+        spend.left = spend.left - 1 -- every character costs a little, as in remembered
         if spend.left < 0 then return nil end
         for i = 1, #current do
             local pc = current[i]
@@ -283,7 +311,10 @@ local function matches(self, text)
             local ok
             if ins.op == "char" then ok = ins.code == code
             elseif ins.op == "any" then ok = true
-            else ok = setHas(ins.set, code) end
+            else
+                ok = setHas(ins.set, code)
+                spend.left = spend.left - ins.cost
+            end
             if ok and follow(program, nextList, mark, pos + 1, pc + 1, pos + 1, text, length) then return true end
         end
         current = nextList
@@ -352,6 +383,9 @@ local function remembered(self, text)
     end
     for pos = 1, #text do
         if state.match then return true end
+        -- Every character costs a little, so a long text gives up too.
+        spend.left = spend.left - 1
+        if spend.left < 0 then return nil end
         local code = string.byte(text, pos)
         local after = state.next[code]
         if not after then
@@ -360,6 +394,7 @@ local function remembered(self, text)
                 local pc = state.pcs[i]
                 local ins = program[pc]
                 local op = ins.op
+                if op == "set" then spend.left = spend.left - ins.cost end
                 if (op == "char" and ins.code == code) or op == "any" or (op == "set" and setHas(ins.set, code)) then starts[#starts + 1] = pc + 1 end
             end
             after = settle(self, starts, false)

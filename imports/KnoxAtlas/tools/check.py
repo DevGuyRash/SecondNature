@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Everything that can be checked without starting the game.
 
-  python3 tools/check.py [--game /path/to/ProjectZomboid/projectzomboid]
+  python3 tools/check.py [--game /path/to/ProjectZomboid/projectzomboid] [--list-allowed] [--write-mutators]
 """
 import argparse, json, pathlib, re, subprocess, sys
 
@@ -67,9 +67,10 @@ GAME_GLOBALS = {"getTimestampMs", "getGameTime", "getText", "isClient", "getCore
     "ISModalDialog", "getSpecificPlayer", "getModInfoByID", "getAccessLevel", "VehicleDistributions", "UIWorldMap",
     "Translator", "SuburbsDistributions", "SafeHouse", "OnScreenKeyboard", "ModData", "ItemPickerJava",
     "ISWorldObjectContextMenu", "ISToolTip", "ISTextEntryBox", "ISTextBox", "isServer", "IsoObjectPicker",
-    "isMouseButtonDown", "isCtrlKeyDown", "getSoundManager", "getPlayerVehicleDashboard", "getPlayerLoot",
+    "isMouseButtonDown", "isCtrlKeyDown", "isShiftKeyDown", "getSoundManager", "getPlayerVehicleDashboard", "getPlayerLoot",
     "getPlayerHotbar", "getMouseYScaled", "getMouseXScaled", "getModFileReader", "getLotDirectories", "getFileWriter",
-    "getFileReader", "getAverageFPS", "getActivatedMods", "fileExists", "ISMoveableSpriteProps", "ISInventoryPane"}
+    "getFileReader", "getAverageFPS", "getActivatedMods", "fileExists", "ISMoveableSpriteProps", "ISInventoryPane", "getCell",
+    "getOnlinePlayers"}
 
 
 def check_global_reads():
@@ -93,7 +94,7 @@ def check_requires():
 DYNAMIC = {
     "cat_": r'id = "(\w+)", icon = "map_\w+", rooms',
     "chance": None, "color_": None, "icon_": None, "kind_": None, "layer_": None, "obj_": None, "opt_": None,
-    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None, "why": None, "found_": None, "floor": None, "opt_group_": None, "settingNotHere_": None, "source_": None, "source_first_": None, "revisit_": None, "flt_allOfChip_": None, "flt_allOf_": None, "flt_known_": None, "flt_unknown_": None, "recipe_": None, "facet_": None, "facet_evidence_": None, "facet_detour_": None, "facet_fresh_": None, "facet_state_": None, "ev_": None,
+    "progress_": None, "restock_never_": None, "restock_": None, "road_": None, "stop_": None, "turn_": None, "why": None, "found_": None, "floor": None, "opt_group_": None, "settingNotHere_": None, "source_": None, "source_first_": None, "revisit_": None, "flt_allOfChip_": None, "flt_allOf_": None, "flt_known_": None, "flt_unknown_": None, "recipe_": None, "facet_": None, "facet_evidence_": None, "facet_detour_": None, "facet_access_": None, "way_": None, "facet_fresh_": None, "facet_state_": None, "ev_": None,
 }
 
 
@@ -101,6 +102,8 @@ def check_text():
     table = json.loads((LUA / "shared/Translate/EN/UI.json").read_text())
     text = "\n".join(p.read_text() for p in sources())
     used = {k for k in re.findall(r'(?<![\w.])t\("(\w+)"', text)} | {k for k in re.findall(r'Theme\.t\("(\w+)"', text)}
+    # Keys a pure module passes to the `say` it is given, and the loot tags Why names one by one.
+    used |= {k for k in re.findall(r'(?<![\w.])say\("(\w+)"\s*[,)]', text)} | {k for k in re.findall(r'"(lootTag_\w+)"', text)}
     used |= {k for k in re.findall(r'"UI_KnoxAtlas_(\w+)"', text)} | {k for k in re.findall(r'Game\.tel{1,2}d?\("(\w+)"', text)} | {k for k in re.findall(r'Game\.told\("(\w+)"', text)}
     used = {k for k in used if k not in DYNAMIC}
     for key in sorted(used):
@@ -113,6 +116,14 @@ def check_text():
     for value in re.findall(DYNAMIC["cat_"], text):
         if "UI_KnoxAtlas_cat_" + value not in table:
             problem(f"text cat_{value} is missing")
+    # The words of each state of a way in (Why.WAYS) and each access value.
+    ways = re.search(r'Why\.WAYS = \{(.*?)\}', text, re.S)
+    for value in re.findall(r'= "(\w+)"', ways.group(1) if ways else ""):
+        if "UI_KnoxAtlas_way_" + value not in table:
+            problem(f"text way_{value} is missing")
+    for value in ("open", "closed"):
+        if "UI_KnoxAtlas_facet_access_" + value not in table:
+            problem(f"text facet_access_{value} is missing")
     # Every setting needs a name, a tooltip, and a name for each of its choices.
     options = (LUA / "client/KnoxAtlas/Options.lua").read_text()
     for sid, body in re.findall(r'\{ id = "(\w+)", kind = "\w+"(.*?)\},?\n', options):
@@ -195,19 +206,53 @@ def check_tests(game):
         problem("tests failed\n" + result.stdout)
 
 
+def check_regex_fuzz():
+    """The pattern matcher against Python's re (QRY-05), a modest seeded run; tools/fuzz_regex.py
+    --count 8000 --long --seed N is the long one."""
+    result = subprocess.run([sys.executable, str(ROOT / "tools/fuzz_regex.py"), "--count", "400"], cwd=ROOT, capture_output=True, text=True)
+    print(result.stdout.strip().splitlines()[0] if result.stdout.strip() else result.stderr.strip())
+    if result.returncode:
+        problem("regex fuzz\n" + result.stdout + result.stderr)
+
+
+def check_world_calls(game, listing):
+    """No call that changes the world or sends to the server, but those allowed (DEP-04,
+    tools/worldcalls.py); the check itself must refuse calls planted in a scratch file."""
+    import tempfile
+    import worldcalls
+    if game:
+        fresh = worldcalls.generate(game)
+        if set(fresh) != set(worldcalls.load()):
+            problem("tools/world-mutators.txt is not what this game build gives: run tools/check.py --game DIR --write-mutators")
+    allowed = worldcalls.check(problem, listing=listing)
+    with tempfile.TemporaryDirectory() as scratch:
+        for failure in worldcalls.selftest(pathlib.Path(scratch)):
+            problem("the world-call check misses a planted call: " + failure)
+    print(f"world calls: none refused; {len(allowed)} allowed, each with its reason (--list-allowed)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--game", type=pathlib.Path)
+    parser.add_argument("--write-mutators", action="store_true", help="with --game: rebuild tools/world-mutators.txt from javap and the vanilla Lua")
+    parser.add_argument("--list-allowed", action="store_true", help="print every allowed call that changes something outside the mod, and why")
     args = parser.parse_args()
+    if args.write_mutators:
+        import worldcalls
+        if not args.game:
+            sys.exit("--write-mutators needs --game")
+        print(f"{worldcalls.write(args.game.expanduser())} names written to {worldcalls.LIST}")
     check_lua()
     check_globals()
     check_global_reads()
     check_requires()
     check_text()
+    check_world_calls(args.game.expanduser() if args.game else None, args.list_allowed)
     if args.game:
         check_game(args.game.expanduser())
         check_mechanics(args.game.expanduser())
     check_tests(args.game.expanduser() if args.game else None)
+    check_regex_fuzz()
     # Test-only data stays out of what ships: no shipped Lua may reach the lab's REPL,
     # its explorer or its test packs (REL-03).
     for path in (MOD / "42/media/lua").rglob("*.lua"):
@@ -215,6 +260,18 @@ def main():
         for marker in ("AtlasLab", "explore.lua", "KAPack", "EXPLORE_SEED", "lab/"):
             if marker in text:
                 problem(f"{path.relative_to(ROOT)}: refers to test-only {marker}")
+    # An older KnoxAtlas over this one's files writes nothing (SYS-07); needs the git history.
+    result = subprocess.run([sys.executable, str(ROOT / "tools/downgrade.py")], cwd=ROOT, capture_output=True, text=True)
+    for line in result.stdout.strip().splitlines():
+        if line.startswith("downgrade"):
+            print(line)
+    if result.returncode:
+        problem("downgrade\n" + result.stdout + result.stderr)
+    # The Workshop package's checks catch what they are for (REL-07; tools/package.py builds it).
+    result = subprocess.run([sys.executable, str(ROOT / "tools/package.py"), "--selftest"], cwd=ROOT, capture_output=True, text=True)
+    print((result.stdout.strip().splitlines() or [result.stderr.strip()])[-1])
+    if result.returncode:
+        problem("package self-test\n" + result.stdout + result.stderr)
     # Every PRD requirement has a status and the report is current.
     trace = subprocess.run([sys.executable, str(ROOT / "tools/trace.py"), "--check"], capture_output=True, text=True)
     if trace.returncode != 0:

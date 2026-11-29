@@ -94,9 +94,15 @@ tools/logview.py --trace i12
 tools/logview.py --ev menu transfer
 ```
 
+## Tests
+
+`lua5.1 tests/run.lua [the game's media folder] [one spec]` runs every file in `tests/spec`, each in a Lua process of its own, so the stand-ins for the game, the loaded modules and the globals one file puts in place cannot reach another. A spec file prints `N passed, M failed` as its last line; one that stops before that line is reported as not finished. `tools/check.py` runs them all, with the game's media when it finds the game.
+
 ## A disposable game
 
 `tools/lab.py` runs the game in a private X display with its own cache folder and talks Lua to it. It never touches your Zomboid folder or desktop.
+
+It is kept light on a shared machine. The game is drawn by the CPU (Mesa's llvmpipe in Xvfb; the GPU's library is never loaded) at its lowest graphics settings (lighting at 5 fps, legacy fog, low water and puddles, no skybox, reflections, precipitation or blood decals: read back from the engine in the game). The game and its server are pinned to two cores (`--cores`, by default the last two) with the JVM told so. Only one lab runs on the machine at a time, a client with at most its own server: a second `start` from any root or checkout is refused while one runs (`$XDG_RUNTIME_DIR/knoxatlas-lab.json`). On two cores a new world loads in about 70 s.
 
 ```sh
 tools/lab.py --root /tmp/lab start                 # a new world; click once to enter

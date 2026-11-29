@@ -4,6 +4,10 @@
 The game never touches the player's own Zomboid folder or desktop. Everything
 lives under --root, which can be deleted afterwards.
 
+It is kept light on a shared machine: drawn by the CPU (Mesa's llvmpipe in Xvfb, never the
+GPU), at the game's lowest graphics settings, the game and its server pinned to two cores
+(--cores), and one lab at a time on this machine: a client, with at most its own server.
+
   lab.py --root DIR start [--at X Y Z] [--zombies 1-6] [--size 1600x900] [--no-atlas] [--keep] [--server] [--join PORT --user NAME]
   lab.py --root DIR lua 'return getPlayer():getX()'     (or '-' for stdin)
   lab.py --root DIR shot out.png
@@ -13,6 +17,23 @@ lives under --root, which can be deleted afterwards.
 import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, time
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
+# The one lab allowed on this machine at a time, whichever --root or checkout started it.
+RUNNING = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "knoxatlas-lab.json"
+
+
+def default_cores():
+    """The last two cores this process may use: away from core 0, where the desktop tends to be."""
+    cores = sorted(os.sched_getaffinity(0))
+    return ",".join(map(str, cores[-2:]))
+
+
+def cpu_only(env, cores):
+    """Mesa's software renderer with as many threads as cores, and no vendor GL library."""
+    env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", __GLX_VENDOR_LIBRARY_NAME="mesa",
+               LP_NUM_THREADS=str(len(cores.split(","))), MESA_LOADER_DRIVER_OVERRIDE="llvmpipe")
+    for gpu in ("DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD", "__VK_LAYER_NV_optimus", "VK_ICD_FILENAMES"):
+        env.pop(gpu, None)
+    return env
 GAME = pathlib.Path(os.environ.get("PZ_GAME", pathlib.Path.home() /
     ".local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid"))
 
@@ -27,6 +48,25 @@ termsOfServiceVersion=1
 tutorialDone=true
 musicVolume=0
 soundVolume=0
+vsync=false
+lightFPS=5
+perfSkybox=2
+water=2
+perfPuddles=3
+puddles=2
+bPerfReflections=false
+fogQuality=2
+bloodDecals=0
+corpseShadows=false
+doVideoEffects=false
+doWindSpriteEffects=false
+doDoorSpriteEffects=false
+renderPrecipitation=3
+3DGroundItem=false
+textureCompression=true
+simpleClothingTextures=3
+simpleWeaponTextures=true
+tieredZombieUpdates=true
 seenNews=
 showFirstAnimalZoneInfo=false
 showFirstTimeSneakTutorial=false
@@ -51,6 +91,11 @@ class Lab:
     def start(self, args):
         if self.state_file.exists() and alive(self.state["java"]):
             sys.exit("already running; stop it first")
+        other = running()
+        if other:
+            sys.exit(f"another lab is running ({other['root']}, game {other['java']}); stop it first: one lab at a time")
+        cores = args.cores or default_cores()
+        self.cores = cores
         if self.cache.exists() and not args.keep:
             shutil.rmtree(self.cache)
         mods = self.cache / "mods"
@@ -90,10 +135,13 @@ class Lab:
         os.close(write)
         display = ":" + os.read(read, 16).decode().strip()
         env = {k: v for k, v in os.environ.items() if not k.startswith("WAYLAND") and k != "LD_PRELOAD"}
-        env.update(DISPLAY=display, LP_NUM_THREADS="6", XDG_SESSION_TYPE="x11", HOME=str(self.root / "home"))
+        env.update(DISPLAY=display, XDG_SESSION_TYPE="x11", HOME=str(self.root / "home"))
+        cpu_only(env, cores)
         (self.root / "home").mkdir(exist_ok=True)
         env["LD_LIBRARY_PATH"] = f"{GAME}/natives:{GAME}:{GAME}/jre64/lib"
-        cmd = ["nice", "-n", "5", str(GAME / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC",
+        count = len(cores.split(","))
+        cmd = ["taskset", "-c", cores, "nice", "-n", "5", str(GAME / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC",
+               f"-XX:ActiveProcessorCount={count}", f"-XX:ParallelGCThreads={count}", f"-XX:ConcGCThreads=1",
                "--enable-native-access=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
                f"-Duser.home={self.root / 'home'}", "-Dzomboid.steam=0", "-Djava.library.path=.:natives",
                "-cp", ".:projectzomboid.jar", "zombie.gameStates.MainScreenState",
@@ -102,7 +150,8 @@ class Lab:
             cmd.append("-debug")
         log = open(self.root / "client.log", "wb")
         java = subprocess.Popen(cmd, cwd=GAME, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        self.state_file.write_text(json.dumps({"xvfb": xvfb.pid, "java": java.pid, "display": display, "size": args.size, **({"server": server["pid"]} if server else {})}))
+        self.state_file.write_text(json.dumps({"xvfb": xvfb.pid, "java": java.pid, "display": display, "size": args.size, "cores": cores, **({"server": server["pid"]} if server else {})}))
+        RUNNING.write_text(json.dumps({"root": str(self.root), "java": java.pid, **({"server": server["pid"]} if server else {})}))
         print(json.dumps(self.state))
 
     def serve(self, enabled, keep):
@@ -129,7 +178,9 @@ class Lab:
         log = open(log_path, "wb")
         env = dict(os.environ, LD_LIBRARY_PATH=f"{GAME}/natives:{GAME}:{GAME}/jre64/lib")
         env.pop("LD_PRELOAD", None)
-        process = subprocess.Popen([str(GAME / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC", "-Djava.awt.headless=true", "--enable-native-access=ALL-UNNAMED",
+        count = len(self.cores.split(","))
+        process = subprocess.Popen(["taskset", "-c", self.cores, "nice", "-n", "5", str(GAME / "jre64/bin/java"), "-Xms512m", "-Xmx3072m", "-XX:+UseZGC",
+            f"-XX:ActiveProcessorCount={count}", f"-XX:ParallelGCThreads={count}", "-XX:ConcGCThreads=1", "-Djava.awt.headless=true", "--enable-native-access=ALL-UNNAMED",
             "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED", f"-Duser.home={self.root / 'home'}", "-Dzomboid.steam=0", "-Djava.library.path=.:natives", "-cp", ".:projectzomboid.jar",
             "zombie.network.GameServer", f"-cachedir={cache}", "-nosteam", "-servername", "lab", "-ip", "127.0.0.1", "-port", str(port), "-udpport", str(port + 1),
             "-adminusername", "labadmin", "-adminpassword", "lab-only-password"], cwd=GAME, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -199,6 +250,18 @@ class Lab:
             if alive(state[name]):
                 os.killpg(os.getpgid(state[name]), signal.SIGKILL)
         self.state_file.unlink()
+        other = running()
+        if not other or other["root"] == str(self.root):
+            RUNNING.unlink(missing_ok=True)
+
+
+def running():
+    """The lab recorded as running on this machine, if its game or server still is."""
+    try:
+        other = json.loads(RUNNING.read_text())
+    except (OSError, ValueError):
+        return None
+    return other if any(alive(other[n]) for n in ("java", "server") if n in other) else None
 
 
 def alive(pid):
@@ -235,6 +298,7 @@ def main():
     p.add_argument("--join", type=int, metavar="PORT", help="join a server already running on this port (another lab root's --server) as a second player")
     p.add_argument("--user", default="lab", help="the account name to join with (a second player needs another)")
     p.add_argument("--mod", action="append")
+    p.add_argument("--cores", help="the cores the game and its server may use, as taskset -c takes them (default: the last two)")
     p = sub.add_parser("lua"); p.add_argument("code"); p.add_argument("--timeout", type=float, default=60)
     p = sub.add_parser("shot"); p.add_argument("path")
     p = sub.add_parser("x"); p.add_argument("argv", nargs="+")

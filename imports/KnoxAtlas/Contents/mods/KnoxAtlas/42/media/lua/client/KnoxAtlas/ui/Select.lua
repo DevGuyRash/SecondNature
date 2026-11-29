@@ -179,7 +179,11 @@ local function compareJob(entries)
         local seen = 0
         for _, t in ipairs(group.types) do for _, record in pairs(Memory.byItem[t] or {}) do seen = seen + record.items[t] end end
         local ok, weight = pcall(function() return group.script:getActualWeight() end)
-        out[#out + 1] = { group = group, room = bestRoom, chance = best, elsewhere = elsewhere, seen = seen, weight = ok and weight or nil }
+        -- The chance is a kind of room's from the tables, no one building's: where the game's loot
+        -- differs somewhere (diminishing loot under a Region zone with no name), said as for a
+        -- kind of fixture (Search.lootKind).
+        local loot = bestRoom and Search.lootNote(Search.lootKind(), nil) or nil
+        out[#out + 1] = { group = group, room = bestRoom, chance = best, elsewhere = elsewhere, seen = seen, weight = ok and weight or nil, loot = loot }
         i, step = i + 1, nil
         return false
     end, out

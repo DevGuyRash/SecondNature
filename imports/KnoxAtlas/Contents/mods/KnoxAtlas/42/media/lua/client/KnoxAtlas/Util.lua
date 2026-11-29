@@ -41,13 +41,26 @@ end
 -- A whole number within lo..hi.
 function Util.whole(v, lo, hi) return Util.num(v, lo, hi) and v == math.floor(v) end
 
+-- The mod's own random numbers: a whole number from 0 to n - 1. ZombRand and math.random draw from
+-- streams the game and other mods share, so a draw here would change what they get next. This is the
+-- Park-Miller generator (x = 16807 x mod 2^31 - 1; every product stays below 2^53, exact in a double),
+-- seeded from the clock on the first draw. Not for anything that has to be unpredictable.
+local MODULUS, seed = 2147483647, nil
+function Util.random(n)
+    if not seed then
+        local now = getTimestampMs and getTimestampMs() or os.time() * 1000
+        seed = math.floor(now) % (MODULUS - 1) + 1
+    end
+    seed = (16807 * seed) % MODULUS
+    return math.floor((seed - 1) / (MODULUS - 1) * n)
+end
+
 -- An identifier unlikely to be given twice: the clock and a counter.
 local uids = 0
 function Util.uid()
     uids = uids + 1
     local now = getTimestampMs and getTimestampMs() or os.time() * 1000
-    local r = ZombRand and ZombRand(1000000) or math.random(1000000)
-    return tostring(now) .. "-" .. uids .. "-" .. r
+    return tostring(now) .. "-" .. uids .. "-" .. Util.random(1000000)
 end
 
 -- Coordinates typed by the player: "10835, 10144", "10835 10144", "x:10835 y:10144",

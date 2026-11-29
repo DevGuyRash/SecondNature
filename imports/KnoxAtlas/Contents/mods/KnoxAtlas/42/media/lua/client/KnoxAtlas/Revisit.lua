@@ -15,6 +15,7 @@
 -- the answer is words, or no answer at all.
 local Hypotheses = require "KnoxAtlas/Hypotheses"
 local Util = require "KnoxAtlas/Util"
+local Json = require "KnoxAtlas/Json"
 local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 0, hypo = Hypotheses.new(),
     -- Which groups share a parent (rules generation, mode and time bucket, any kind of room).
     members = {},
@@ -229,10 +230,24 @@ function Revisit.weigh(hours, found)
     Revisit.dirty = true
 end
 
--- One revisit. `found` is whether new contents were seen. Returns what was done: "counted",
--- or "correlated" when that building already gave an outcome in this window.
-function Revisit.observe(key, building, at, found)
+-- What says that a revisit from this container's baseline was counted: the container's key and the
+-- baseline's time as Json writes it (eight decimals), so one read back from disk is the same text. Kept
+-- with the pairs (a "seen" row), where a version before 2.3.1 reads it as a pair no building has, keeps it
+-- and lets it go first (it does not end in @<window>).
+function Revisit.baseMark(container, since)
+    if type(container) ~= "string" or not Util.num(since) then return nil end
+    return "b/" .. container .. "#" .. Json.encode(since)
+end
+
+-- One revisit. `found` is whether new contents were seen; `container` and `since` say which container's
+-- baseline it was found from (nil for none known). Returns what was done: "counted", "correlated" when that
+-- building already gave an outcome in this window, or "again" when a revisit from this same baseline was
+-- already counted: the revisits are written before the container memory (Game.saveSoon), so after a crash
+-- between the two the old baseline comes back, and the same revisit is found again.
+function Revisit.observe(key, building, at, found, container, since)
     local window = math.floor(at / Revisit.WINDOW)
+    local mark = Revisit.baseMark(container, since)
+    if mark and Revisit.seen[mark] then return "again" end
     -- One refill event is one piece of evidence: per building and window, whatever room
     -- or time bucket the containers fall in; and per rules generation and mode, since a
     -- revisit under new rules is not the same evidence as one under the old.
@@ -240,6 +255,7 @@ function Revisit.observe(key, building, at, found)
     -- A pair saved before pairs carried their rules (building@window) still counts once.
     if Revisit.seen[pair] or Revisit.seen[tostring(building or "?") .. "@" .. window] then return "correlated" end
     Revisit.remember(pair, window)
+    if mark then Revisit.remember(mark, window) end
     -- Scored before it is learned from: the forecast came from earlier outcomes only.
     local p = Revisit.estimate(key)
     local y = found and 1 or 0
@@ -392,7 +408,8 @@ function Revisit.noteRules(rules)
     return #changed > 0 and "changed" or "same", changed
 end
 
-function Revisit.rows()
+-- Everything but the pairs already counted.
+local function counted()
     local rows = {}
     for id, sc in pairs(Revisit.scores) do
         local bs, ws = {}, {}
@@ -407,12 +424,10 @@ function Revisit.rows()
         for k in pairs(g.w or {}) do w[#w + 1] = k end
         rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f, w = #w > 0 and w or nil }
     end
-    -- Building and window pairs already counted, so a reload does not count them again.
-    for i = Revisit.head or 1, Revisit.tail or 0 do
-        local pair = Revisit.order[i]
-        if pair and Revisit.seen[pair] then rows[#rows + 1] = { t = "seen", id = pair } end
-    end
-    rows[#rows + 1] = { t = "hypo", w = Revisit.hypo.w, n = Revisit.hypo.n }
+    -- A copy: the weights change in place, and the rows may be written over several frames.
+    local hw = {}
+    for k, v in ipairs(Revisit.hypo.w) do hw[k] = v end
+    rows[#rows + 1] = { t = "hypo", w = hw, n = Revisit.hypo.n }
     if Revisit.world or Revisit.worldEpoch > 0 then
         local w = Revisit.world or {}
         rows[#rows + 1] = { t = "world", epoch = Revisit.worldEpoch, maps = w.maps, seed = w.seed, cells = w.cells }
@@ -422,6 +437,42 @@ function Revisit.rows()
         rows[#rows + 1] = { t = "rules", epoch = Revisit.rulesEpoch, serial = Revisit.rulesSerial > 0 and Revisit.rulesSerial or nil, interval = r.interval, maxItems = r.maxItems, seenHours = r.seenHours, construction = r.construction, safehouse = r.safehouse }
     end
     return rows
+end
+
+-- Building and window pairs already counted (and the baselines counted from, Revisit.baseMark), from
+-- `from` to `to` in the order counted, so a reload does not count them again.
+local function pairsCounted(rows, from, to)
+    for i = from, to do
+        local pair = Revisit.order[i]
+        if pair and Revisit.seen[pair] then rows[#rows + 1] = { t = "seen", id = pair } end
+    end
+end
+
+function Revisit.rows()
+    local rows = counted()
+    pairsCounted(rows, Revisit.head or 1, Revisit.tail or 0)
+    return rows
+end
+
+-- The same as a job: step, and a table that then holds `rows`. The counts are taken in the first step,
+-- with where the pairs counted so far end, and those pairs ROWS_STEP a step after it (in standard Lua 5.1
+-- 2000 pairs took 0.5 ms of the 0.6 ms of all the rows). A pair counted later is not taken: what is
+-- written then never has a pair without the count it was made with. One let go meanwhile is not written.
+Revisit.ROWS_STEP = 400
+function Revisit.rowsJob()
+    local out, rows, i, last = {}, nil, nil, nil
+    return function()
+        if not rows then
+            rows, i, last = counted(), Revisit.head or 1, Revisit.tail or 0
+            return false
+        end
+        local stop = math.min(last, i + Revisit.ROWS_STEP - 1)
+        pairsCounted(rows, i, stop)
+        i = stop + 1
+        if i <= last then return false end
+        out.rows = rows
+        return true
+    end, out
 end
 
 local function num(v) return require("KnoxAtlas/Util").num(v, 0) end

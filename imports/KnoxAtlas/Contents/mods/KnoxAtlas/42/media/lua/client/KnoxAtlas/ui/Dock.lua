@@ -16,6 +16,7 @@ local World = require "KnoxAtlas/World"
 local Names = require "KnoxAtlas/Names"
 local Items = require "KnoxAtlas/Items"
 local Loot = require "KnoxAtlas/Loot"
+local Search = require "KnoxAtlas/Search"
 local Why = require "KnoxAtlas/Why"
 local Options = require "KnoxAtlas/Options"
 local Game = require "KnoxAtlas/Game"
@@ -189,6 +190,11 @@ local function itemView(sel)
         end
     end
     if w.hidden > 0 then rows[#rows + 1] = moreRow(w.hidden) end
+    -- Loot off: no likely place because nothing spawns, not because none was found (Search.lootOff).
+    local off = Search.lootOff()
+    if off then
+        for _, line in ipairs(Theme.wrap(Why.lootOff(off, t), 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end
+    end
     local other = {}
     if not Util.isEmpty(w.sources.anywhere) then other[#other + 1] = t("anyRoom", containerNames(w.sources.anywhere)) end
     if not Util.isEmpty(w.sources.zombies) then
@@ -251,7 +257,7 @@ local function buildingRows(b, rows, sel)
     if not contents then
         rows[#rows + 1] = { header = true, title = t("couldBeHere") }
         rows[#rows + 1] = { title = Select.waitText(sel) }
-    elseif #contents > 0 or (contents.loot and (contents.loot.zone == "nameless" or contents.loot.zone == "empty")) then
+    elseif #contents > 0 or Search.lootOff() or (contents.loot and (contents.loot.zone == "nameless" or contents.loot.zone == "empty")) then
         rows[#rows + 1] = { header = true, title = t("couldBeHere") }
         -- Where the game's loot in this building is not the tables', what it is (Why.loot); with
         -- nothing left to list, only where that is why (all of it in a region with no name).
@@ -259,7 +265,11 @@ local function buildingRows(b, rows, sel)
         if loot then
             for _, line in ipairs(Theme.wrap(loot, 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end
         end
-        if #contents == 0 then rows[#rows + 1] = { title = t("couldBeNothing") } end
+        -- Loot off: nothing listed because nothing spawns (Search.lootOff), said as that.
+        local off = Search.lootOff()
+        if off then
+            for _, line in ipairs(Theme.wrap(Why.lootOff(off, t), 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end
+        elseif #contents == 0 then rows[#rows + 1] = { title = t("couldBeNothing") } end
         local used, n = {}, 0
         for _, row in ipairs(contents) do
             local group = Items.byType[row.item]
@@ -383,8 +393,13 @@ local function compareView(sel)
     for _, c in ipairs(sel.compare) do
         local weight = c.weight and string.format("%.2f", c.weight) or "?"
         local sub
-        if c.room then sub = t("compareRow", weight, tostring(c.seen), t("chance" .. Loot.word(c.chance)), Names.room(c.room))
+        -- The tables' figure for a kind of room; where the game's loot differs somewhere, a tag
+        -- as the likely rows have one says so (Why.tagged, Search.lootKind).
+        local off = Search.lootOff()
+        if c.room then sub = t("compareRow", weight, tostring(c.seen), Why.tagged(t("chance" .. Loot.word(c.chance)), c.loot, t), Names.room(c.room))
         elseif c.elsewhere then sub = t("compareElsewhere", weight, tostring(c.seen), t("found_" .. c.elsewhere))
+        -- Loot off: the tables, read at none, hold nothing, so "not in loot tables" would say too much.
+        elseif off then sub = t("compareElsewhere", weight, tostring(c.seen), Why.lootOffShort(off, t))
         else sub = t("compareNone", weight, tostring(c.seen)) end
         rows[#rows + 1] = { title = c.group.name, sub = sub, script = c.group.script, right = Items.categoryName(c.group), run = function() Select.item(c.group) end }
     end
@@ -400,9 +415,10 @@ local function memoryView(sel)
         local r = row.record
         local target = Targets.container(r)
         local sub = Actions.ago(now - r.at) .. "  -  " .. t("itemsCount", tostring(r.count))
-        if extra then sub = extra .. "  -  " .. sub end
-        rows[#rows + 1] = { title = target.name, sub = sub, icon = r.mine and "map_house" or "map_lock", right = Game.distance(row.d), menu = placeMenu(target),
-            run = function() Select.target(target) Actions.centerOn(target.x, target.y) end }
+        -- What changed (or may have restocked) on a line of its own, broken to the list's width,
+        -- and when and how many under it: none of it cut (as the journal's rows).
+        rows[#rows + 1] = { title = target.name, sub = not extra and sub or nil, lines = extra and { extra, sub } or nil, icon = r.mine and "map_house" or "map_lock",
+            right = Game.distance(row.d), menu = placeMenu(target), run = function() Select.target(target) Actions.centerOn(target.x, target.y) end }
     end
     -- Reminders, due first, and the journal of changes found between visits.
     local Journal = require "KnoxAtlas/Journal"
@@ -421,18 +437,10 @@ local function memoryView(sel)
     if #Journal.entries > 0 then
         rows[#rows + 1] = { header = true, title = t("journal", tostring(#Journal.entries)) }
         for _, e in ipairs(Journal.recent(15)) do
-            -- When it happened is only known to lie between the two visits.
-            local when = t("journalBetween", Actions.ago(now - e.since), Actions.ago(now - e.at))
-            -- Net changes, what the game turned into something else, and spans nobody saw are said apart.
-            local what = Actions.journalWhat(e)
-            -- In multiplayer that time cannot rule other players out either, and it is said so.
-            if e.kind ~= "gap" and #Journal.gapsWithin(e.since, e.at) > 0 then what = what .. "  -  " .. (isClient() and t("journalHoldsGapPlayers") or t("journalHoldsGap")) end
-            -- What was seen of other players goes beside the name (multiplayer): the line under it is full.
-            local title = e.name or t("journalWorld")
-            local others = Actions.journalOthers(e)
-            if others then title = title .. "  -  " .. others end
-            rows[#rows + 1] = { title = title, sub = what .. "  -  " .. when, icon = e.kind == "gap" and "map_question" or "map_lock",
-                run = e.x and function() Actions.centerOn(e.x, e.y) end or nil }
+            -- What changed, when, and what that time cannot rule out, each on lines of its own.
+            local row = Actions.journalRow(e, now, isClient())
+            row.run = e.x and function() Actions.centerOn(e.x, e.y) end or nil
+            rows[#rows + 1] = row
         end
     end
     if #m.changed > 0 then
@@ -449,6 +457,7 @@ local function memoryView(sel)
     else for _, line in ipairs(Theme.wrap(t("memoryNothing"), 360)) do rows[#rows + 1] = { title = line } end end
     return { title = t("memory"), sub = t("memorySummary", tostring(m.containers), tostring(m.entered), tostring(m.searched)), rows = rows, icon = "map_eye" }
 end
+Dock.memoryView = memoryView -- the tests build its rows
 
 local function tripView()
     local rows, number = {}, 0
@@ -656,6 +665,8 @@ end
 function Dock:layout()
     local pad = Theme.pad
     local w = math.min(400, self.map.width * 0.34)
+    -- First, as rows whose lines are broken to fit are laid out again for it (Rows:setWidth).
+    self.list:setWidth(w - 2)
     self.tabStrip:setWidth(w - 30)
     local top = self.tabStrip.height
     self.top = top
@@ -669,7 +680,6 @@ function Dock:layout()
     self:setX(10)
     self:setY(self.map.height - h - 10)
     self.list:setY(head)
-    self.list:setWidth(w - 2)
     self.list:setHeight(h - head - foot)
     self.list:clamp()
     self.closeButton:setX(w - 26)

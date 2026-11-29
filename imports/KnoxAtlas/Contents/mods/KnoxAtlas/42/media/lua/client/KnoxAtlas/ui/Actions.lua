@@ -1099,6 +1099,7 @@ function Actions.journalWhat(e)
     if e.kind == "gap" then
         if e.why == "away" then return t("journalGapAway") end
         if e.why == "unsynced" then return t("journalGapUnsynced") end
+        if e.why == "unsaved" then return t("journalGapUnsaved") end
         if e.why == "world" then return t("journalGapWorld") end
         return t("journalGapUnrecorded")
     end
@@ -1106,11 +1107,26 @@ function Actions.journalWhat(e)
     return t("journalCounts", tostring(e.gained), tostring(e.lost))
 end
 
--- What a multiplayer entry says of other players, short, for beside its name (the line under it
--- already holds the counts and the interval); nil in single player and for a gap.
+-- What a multiplayer entry says of other players, a line of its own under the name
+-- (Actions.journalRow); nil in single player and for a gap.
 function Actions.journalOthers(e)
     if e.kind == "gap" then return nil end
     return othersText(e.others)
+end
+
+-- A journal entry as a row of the Memory view (ui/Rows): the container's name, and under it, each
+-- in full (the list breaks them to its width): what changed; when, only known to lie between the
+-- two visits; that the span holds time with no record (in multiplayer, of other players too); and
+-- what was seen of other players. `now` is the world's age in hours.
+function Actions.journalRow(e, now, multiplayer)
+    local Journal = require "KnoxAtlas/Journal"
+    local lines = { Actions.journalWhat(e), t("journalBetween", ago(now - e.since), ago(now - e.at)) }
+    if e.kind ~= "gap" and #Journal.gapsWithin(e.since, e.at) > 0 then
+        lines[#lines + 1] = multiplayer and t("journalHoldsGapPlayers") or t("journalHoldsGap")
+    end
+    local others = Actions.journalOthers(e)
+    if others then lines[#lines + 1] = others end
+    return { title = e.name or t("journalWorld"), lines = lines, icon = e.kind == "gap" and "map_question" or "map_lock" }
 end
 
 -- "4 of 9 containers searched", or "of at least 9" when not all of it was loaded to count,
@@ -1448,7 +1464,9 @@ Actions.inventory = {
             for _, item in ipairs(ctx.group.types) do
                 if Loot.byItem[item] or not Util.isEmpty(Memory.byItem[item] or {}) then return true end
             end
-            return false, "spawns nowhere and seen nowhere"
+            local off = Search.lootOff()
+            if off == "nameless" then return false, "seen nowhere, and loot is off (multiplier 0) except maybe in regions with no name, which the tables cannot list" end
+            return false, off and "seen nowhere, and loot is off (multiplier 0)" or "spawns nowhere and seen nowhere"
         end,
         children = findChildren },
 }

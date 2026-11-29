@@ -5,6 +5,7 @@
 -- anything is written over them.
 local Json = require "KnoxAtlas/Json"
 local Log = require "KnoxAtlas/Log"
+local Util = require "KnoxAtlas/Util"
 local Store = { root = "KnoxAtlas/", world = nil, FORMAT = 4, readOnly = false, broken = {}, blocked = {} }
 
 local END = "#end"
@@ -105,7 +106,7 @@ function Store.worldKey()
     local copy = Store.root .. "ids/" .. name .. ".txt"
     local known = readLines(copy)
     if not data.world then
-        data.world = not Store.newGame and known and known[1] or string.format("%d%04d", getTimestamp(), ZombRand(10000))
+        data.world = not Store.newGame and known and known[1] or string.format("%d%04d", getTimestamp(), Util.random(10000))
     end
     -- Written only when it does not already say so: this runs before the world's format is
     -- known, and opening a file for writing empties it (an older version must write nothing).

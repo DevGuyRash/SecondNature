@@ -4,7 +4,7 @@
 The game never touches the player's own Zomboid folder or desktop. Everything
 lives under --root, which can be deleted afterwards.
 
-  lab.py --root DIR start [--at X Y Z] [--zombies 1-6] [--size 1600x900] [--no-atlas] [--keep] [--server]
+  lab.py --root DIR start [--at X Y Z] [--zombies 1-6] [--size 1600x900] [--no-atlas] [--keep] [--server] [--join PORT --user NAME]
   lab.py --root DIR lua 'return getPlayer():getX()'     (or '-' for stdin)
   lab.py --root DIR shot out.png
   lab.py --root DIR x click 100 200 [button] | move X Y | key Escape | type text | wheel X Y up|down
@@ -74,7 +74,10 @@ class Lab:
             stale.unlink()
         server = self.serve(enabled, args.keep) if args.server else None
         if server:
-            (self.lua / "connect.txt").write_text(f"lab\nlab-only-password\n{server['port']}\n")
+            (self.lua / "connect.txt").write_text(f"{args.user}\nlab-only-password\n{server['port']}\n")
+        elif args.join:
+            # A second player: only a client, joining a server another lab root runs (same mods).
+            (self.lua / "connect.txt").write_text(f"{args.user}\nlab-only-password\n{args.join}\n")
         elif args.continue_save:
             (self.lua / "continue.txt").write_text("1\n")
         else:
@@ -229,6 +232,8 @@ def main():
     p.add_argument("--continue-save", action="store_true")
     p.add_argument("--debug", action="store_true")
     p.add_argument("--server", action="store_true", help="also run a private dedicated server and join it")
+    p.add_argument("--join", type=int, metavar="PORT", help="join a server already running on this port (another lab root's --server) as a second player")
+    p.add_argument("--user", default="lab", help="the account name to join with (a second player needs another)")
     p.add_argument("--mod", action="append")
     p = sub.add_parser("lua"); p.add_argument("code"); p.add_argument("--timeout", type=float, default=60)
     p = sub.add_parser("shot"); p.add_argument("path")

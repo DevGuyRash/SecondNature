@@ -83,6 +83,10 @@ def inspect(files, changelog, fail):
         fail("mod.info has no name")
     if not top or info.get("modversion") != top.group(1):
         fail(f"mod.info modversion {info.get('modversion')!r} is not the CHANGELOG's top version {top and top.group(1)!r}")
+    lua = files.get(MOD + "/42/media/lua/client/KnoxAtlas.lua", b"").decode()
+    said = re.search(r'version = "([^"]+)"', lua)
+    if not said or said.group(1) != info.get("modversion"):
+        fail(f"KnoxAtlas.lua says version {said and said.group(1)!r}, mod.info {info.get('modversion')!r}")
     if not re.match(r"^42(\.\d+)*$", info.get("versionMin", "")):
         fail(f"mod.info versionMin {info.get('versionMin')!r} is not 42.x")
     for key in ("poster", "icon"):

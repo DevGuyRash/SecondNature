@@ -210,11 +210,17 @@ end
 -- REGION_CELL tiles, generation }. Only zones on z 0: the game asks for the region at
 -- (x, y, 0), and Zone.contains wants the zone's own z. No Region zone at all is taken as the
 -- zones not known on this client (a multiplayer client may have none; the 42.22.2 maps have
--- 168, all named), and World.regions is then nil. The list is the game's: if its size changes
--- while it is read, the read starts again (World.regionRestarts counts it).
+-- 168, all named), and World.regions is then nil. The list is the game's, and the game adds
+-- to it in play (javap -c: ZoneGenerator.genForaging and IsoGridSquare.removeGrass call
+-- registerZone, and so does RegisterZonePacket on a client) and takes from it (removeZone,
+-- removeZonesForLotDirectory): if its size changes while it is read, the read starts again
+-- (World.regionRestarts counts it), at most REGION_RESTARTS times a read. After that it reads
+-- on, never past the list's size then, and what it gives is `partial`: a zone may have been
+-- missed, so it never says there is none (World.lootZoneOf).
 World.regions = nil
 World.regionsGeneration = 0
 World.regionRestarts = 0
+World.REGION_RESTARTS = 3
 World.REGION_ZONES_A_STEP = 200
 -- Box comparisons, or cells filled, in one step of pairing and of the grid.
 World.REGION_PAIRS_A_STEP = 400
@@ -228,6 +234,7 @@ local function cellKey(cx, cy) return cx * 100000 + cy end
 
 function World.regionsBuilder(zones)
     local R, size, i, phase, p, c, gx, gy
+    local restarts = 0
     local function start(total)
         R = { n = 0, x = {}, y = {}, w = {}, h = {}, named = {}, rect = {}, nameless = {}, near = {}, cells = {} }
         size, i, phase, p, c, gx, gy = total, 0, "scan", 1, 1, nil, nil
@@ -237,9 +244,14 @@ function World.regionsBuilder(zones)
     return function()
         local total = zones and zones:size() or 0
         if total ~= size then
-            World.regionRestarts = World.regionRestarts + 1
-            start(total)
-            return false
+            if restarts < World.REGION_RESTARTS then
+                restarts = restarts + 1
+                World.regionRestarts = World.regionRestarts + 1
+                start(total)
+                return false
+            end
+            -- It keeps changing: read on, and say what this is.
+            size, R.partial, R.restarts = total, true, restarts
         end
         if phase == "scan" then
             local stop = math.min(i + World.REGION_ZONES_A_STEP, total)
@@ -314,10 +326,12 @@ end
 -- Only the nameless zones in the cells the building's box is in are asked. Worked out once a
 -- building for each read of the zones (b.lootIn is the read's generation, a number, so no old
 -- read is kept alive by it), and only on a map that has a Region zone with no name.
+-- A partial read (World.regions.partial) may have missed a zone, so "regional" and "nameless",
+-- which rest on there being none of some kind, are "partly" there.
 function World.lootZoneOf(b)
     local R = World.regions
     if not R then return nil end
-    if #R.nameless == 0 then return "regional" end
+    if #R.nameless == 0 then return R.partial and "partly" or "regional" end
     if b.lootIn == R.generation then return b.lootZone end
     local CELL = World.REGION_CELL
     local state, cover = "regional", nil
@@ -338,6 +352,7 @@ function World.lootZoneOf(b)
             if touches(R, c, b) then state = "partly" break end
         end
     end
+    if R.partial then state = "partly" end
     b.lootIn, b.lootZone = R.generation, state
     return state
 end
@@ -369,25 +384,49 @@ function World.fromDef(def)
     return World.byId[World.idOf(def)]
 end
 
--- The buildings whose box lies within `reach` tiles of (x, y), nearest box first.
 World.CELL = 100
-function World.near(x, y, reach)
-    local out, seen = {}, {}
-    for cx = math.floor((x - reach) / World.CELL), math.floor((x + reach) / World.CELL) do
-        for cy = math.floor((y - reach) / World.CELL), math.floor((y + reach) / World.CELL) do
-            for _, index in ipairs(World.cells[cx .. "," .. cy] or {}) do
-                if not seen[index] then
+local NONE = {}
+
+-- The buildings whose box lies within `reach` tiles of (x, y), as a job: each step looks at up to
+-- `per` entries of the grid cells in reach and calls fn(b, d) for each building within reach (d
+-- the distance from the point to its box, 0 inside it), once each, in no order. Returns true
+-- once all are looked at. The cells and buildings are those in place when it began: a partition
+-- put in place meanwhile is not mixed in.
+function World.nearJob(x, y, reach, per, fn)
+    local cells, buildings, seen = World.cells or NONE, World.buildings or NONE, {}
+    local x0, x1 = math.floor((x - reach) / World.CELL), math.floor((x + reach) / World.CELL)
+    local y0, y1 = math.floor((y - reach) / World.CELL), math.floor((y + reach) / World.CELL)
+    local cx, cy, i = x0, y0, 1
+    return function()
+        local looked = 0
+        while cx <= x1 do
+            local index = (cells[cx .. "," .. cy] or NONE)[i]
+            if index == nil then
+                i, cy = 1, cy + 1
+                if cy > y1 then cx, cy = cx + 1, y0 end
+            else
+                i = i + 1
+                looked = looked + 1
+                local b = buildings[index]
+                if b and not seen[index] then
                     seen[index] = true
-                    local b = World.buildings[index]
-                    -- Distance from the point to the box (0 inside it).
                     local dx = math.max(b.x - x, 0, x - b.x2)
                     local dy = math.max(b.y - y, 0, y - b.y2)
                     local d = math.sqrt(dx * dx + dy * dy)
-                    if d <= reach then out[#out + 1] = { b = b, d = d } end
+                    if d <= reach then fn(b, d) end
                 end
+                if looked >= per then return false end
             end
         end
+        return true
     end
+end
+
+-- The same in one go, nearest box first.
+function World.near(x, y, reach)
+    local out = {}
+    local step = World.nearJob(x, y, reach, math.huge, function(b, d) out[#out + 1] = { b = b, d = d } end)
+    while not step() do end
     table.sort(out, function(a, c) return a.d < c.d end)
     return out
 end

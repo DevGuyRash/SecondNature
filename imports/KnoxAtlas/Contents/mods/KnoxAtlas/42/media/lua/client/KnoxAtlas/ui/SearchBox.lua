@@ -99,6 +99,8 @@ function SearchBox:close()
     self.entry:setText("")
     self.entry:unfocus()
     self.lastText, self.shownFor, self.chooseWhenReady, self.shown = "", nil, false, nil
+    -- Whatever is typed next while the index is read says so again (showWaiting).
+    self.waiting, self.waitingStuck = false, nil
     self.menuOpen = nil
     Work.cancel("search")
     self.list:setRows({})
@@ -133,12 +135,12 @@ function SearchBox:pick(result, how)
     elseif result.kind == "recipe" then
         -- A recipe is looked at from its own menu, opened where the result was: what it
         -- makes and needs, each as a search.
-        Menus.open(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
+        self:openRowMenu(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
         trace:finish(true, "menu")
         return
     elseif result.kind == "model" then
         -- A vehicle model is looked at from its own menu, opened where the result was.
-        Menus.open(Actions.modelMenu(result, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
+        self:openRowMenu(Actions.modelMenu(result, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
         trace:finish(true, "menu")
         return
     elseif result.kind == "container" then
@@ -165,14 +167,14 @@ function SearchBox:pick(result, how)
     elseif result.kind == "setting" then
         -- A setting is changed from its own menu, opened where the result was.
         local list = self.list
-        Menus.open(Actions.settingMenu(result.setting), { surface = "results", focus = list }, getMouseX(), getMouseY())
+        self:openRowMenu(Actions.settingMenu(result.setting), { surface = "results", focus = list }, getMouseX(), getMouseY())
         trace:finish(true, "menu")
         return
     elseif result.kind == "listed" then
         Select.target(Targets.listed(result.listed))
         Actions.centerOn(result.x, result.y)
     elseif result.kind == "source" then
-        Menus.open(Actions.sourceMenu(result.source), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
+        self:openRowMenu(Actions.sourceMenu(result.source), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
         trace:finish(true, "menu")
         return
     elseif result.kind == "route" and Game.loaded then
@@ -242,6 +244,8 @@ end
 function SearchBox:runSearch(text)
     local began = getTimestampMs()
     self.packsSeen = require("KnoxAtlas/Packs").version
+    -- The index this search reads: one read again since is searched again (prerender).
+    self.indexEpoch = require("KnoxAtlas/Index").epoch
     local x, y = Game.position()
     local job = Search.job(text, x, y, Options.get("results"), searchEnv(nil))
     -- Set first: an answer that comes at once replaces it.
@@ -260,6 +264,29 @@ local function why(result, parts)
     local evidence = Why.evidence(result, t, agoText)
     if evidence then parts[#parts + 1] = evidence end
     return parts
+end
+
+-- A menu of a result, or of what picking one opens: which opening it was is kept (rowMenu), so
+-- that only it is closed once the results it came from are no longer shown (showWaiting).
+function SearchBox:openRowMenu(actions, ctx, sx, sy)
+    local ok = Menus.open(actions, ctx, sx, sy, nil)
+    if ok then self.rowMenu = Menus.opened end
+    return ok
+end
+
+-- The index is not ready for `text`: the field says so ("Reading the map...", or that the
+-- roads could not be read when `stuck`), and nothing of an older answer stays under it, as
+-- if it were this one's: not its chips (made for other words), a menu one of them or one of its
+-- results opened, not its results for the bar to count, and Enter waits for the answer (shownFor).
+function SearchBox:showWaiting(text, stuck)
+    self.waiting, self.waitingStuck = true, stuck
+    self.lastText, self.shownFor, self.shown = text, nil, nil
+    if stuck then self.list:setRows({ { title = t("roadsMissing") } })
+    else self.list:setRows({ { title = t("gettingReady") } }) end
+    self.chips:setChips({})
+    Menus.isOpenFrom(self.menuOpen, true)
+    Menus.isOpenFrom(self.rowMenu, true)
+    self.menuOpen, self.rowMenu = nil, nil
 end
 
 -- What an empty field shows: how to start, and + Filter.
@@ -293,9 +320,10 @@ function SearchBox:showChips(job, text)
     local FilterMenu = require "KnoxAtlas/ui/FilterMenu"
     local list = self.list
     local function apply(out) self:setQuery(out, text) end
-    -- While a chip's menu is open, the panel it came from stays.
+    -- While a chip's menu is open, the panel it came from stays. menuOpen is which opening it
+    -- was (Menus.isOpenFrom), so no other menu is taken for it.
     local function menu(rows)
-        self.menuOpen = Menus.open(rows, { surface = "results", focus = list }, getMouseX(), getMouseY())
+        self.menuOpen = Menus.open(rows, { surface = "results", focus = list }, getMouseX(), getMouseY()) and Menus.opened or nil
     end
     -- An ALL_OF query is one chip, even when it found nothing: back to plain conditions,
     -- the other scope, or one part taken out.
@@ -407,6 +435,10 @@ function SearchBox:syncBar()
 end
 
 function SearchBox:show(text, job, began)
+    -- Facet values kept from earlier answers go when the index is read again (Index.epoch):
+    -- not offered from data that has been replaced.
+    local Index = require "KnoxAtlas/Index"
+    if self.facetEpoch ~= Index.epoch then self.facetMemo, self.facetEpoch = {}, Index.epoch end
     self.facetMemo = self.facetMemo or {}
     require("KnoxAtlas/ui/FilterMenu").keepFacets(self.facetMemo, job)
     local results, problem, total = job.results, job.problem, job.total
@@ -426,7 +458,7 @@ function SearchBox:show(text, job, began)
             end,
             menu = function(_, sx, sy, list)
                 if self.entry:getInternalText() ~= text then return end
-                Menus.open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+                self:openRowMenu(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
             end }
         problem = nil
     end
@@ -448,7 +480,7 @@ function SearchBox:show(text, job, began)
     for _, result in ipairs(results) do
         local row = { title = result.title, result = result, run = function() self:pick(result, "mouse") end }
         -- Every result's menu ends with "Why this result": all of its reasons, evidence and age.
-        local function open(actions, ctx, sx, sy) return Menus.open(Actions.withWhy(actions, result), ctx, sx, sy) end
+        local function open(actions, ctx, sx, sy) return self:openRowMenu(Actions.withWhy(actions, result), ctx, sx, sy) end
         -- A saved search or collection is opened, not picked.
         local entry = Picked.entry(result)
         if entry then
@@ -565,6 +597,12 @@ function SearchBox:show(text, job, began)
     -- A part of the index that could not be read is not "nothing there".
     local failedParts = require("KnoxAtlas/Index").failedNames()
     if #failedParts > 0 then rows[#rows + 1] = { title = t("indexMissing", table.concat(failedParts, ", ")) } end
+    -- Loot off, for a search that asks about the loot tables or found items (Search.job's
+    -- lootAsked, the kind facet): no likely place is among them because nothing spawns, which
+    -- "nothing found" alone hides. A street or saved place found by name says nothing of loot.
+    local itemsFound = job.facets and job.facets.kind and (job.facets.kind.item or 0) > 0
+    local off = (job.lootAsked or itemsFound) and Search.lootOff() or nil
+    if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), sub = Why.lootOff(off, t) } end
     -- Shown when listed places were found, and when nothing was: either may be missing some.
     if missing > 0 and (#results == 0 or (job.facets and job.facets.kind and job.facets.kind.listed)) then
         rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()
@@ -589,13 +627,13 @@ end
 function SearchBox:prerender()
     -- The game has one right-click menu for everything: once the one a chip opened has
     -- closed, a menu opened later elsewhere is not this panel's.
-    if self.menuOpen and not Menus.isOpen() then self.menuOpen = nil end
+    if self.menuOpen and not Menus.isOpenFrom(self.menuOpen, false) then self.menuOpen = nil end
     -- Between the native legend and symbol panels, whatever their size.
     local left = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getRight() or 0
     local right = self.map.symbolsUI and self.map.symbolsUI:isVisible() and self.map.symbolsUI.x or self.map.width
     -- Wide while typing, while there is a search, and while its panel is in use (a click
     -- on + Filter takes focus from the field; the box must not move under the pointer).
-    local active = self:isTyping() or self.lastText ~= "" or (self.panel:isVisible() and (self.panel:isMouseOver() or (self.menuOpen and Menus.isOpen()))) or false
+    local active = self:isTyping() or self.lastText ~= "" or (self.panel:isVisible() and (self.panel:isMouseOver() or Menus.isOpenFrom(self.menuOpen, false))) or false
     local w = math.min(active and 460 or 260, right - left - 24)
     self:setWidth(w)
     self:setX(math.floor((left + right - w) / 2))
@@ -620,15 +658,33 @@ function SearchBox:prerender()
         -- Not ready because the roads could not be read, and nothing being built: that is said,
         -- not shown as still getting ready.
         local stuck = Index.failed.roads and not Index.busy()
-        if Util.trim(text) ~= "" and (not self.waiting or self.waitingStuck ~= stuck) then
-            self.waiting, self.waitingStuck = true, stuck
-            self.lastText = text
-            if stuck then self.list:setRows({ { title = t("roadsMissing") } })
-            else self.list:setRows({ { title = t("gettingReady") } }) end
+        if Util.trim(text) ~= "" then
+            if not self.waiting or self.waitingStuck ~= stuck then self:showWaiting(text, stuck) end
+        elseif text ~= self.lastText then
+            -- Emptied while waiting: how to start, not the answer the words before had (nor a
+            -- menu one of its chips opened).
+            -- An Enter pressed for those words is not for whatever is typed next.
+            self.waiting, self.lastText, self.chooseWhenReady = false, text, false
+            Menus.isOpenFrom(self.menuOpen, true)
+            Menus.isOpenFrom(self.rowMenu, true)
+            self.menuOpen, self.rowMenu = nil, nil
+            self:showStart(text)
         end
     elseif self.packsSeen and self.packsSeen ~= require("KnoxAtlas/Packs").version and Util.trim(text) ~= "" and text == self.lastText then
         -- A source was turned off, put first or read again: what it gave is not shown as it was.
         self.packsSeen = nil
+        Menus.isOpenFrom(self.menuOpen, true)
+        Menus.isOpenFrom(self.rowMenu, true)
+        self.menuOpen, self.rowMenu = nil, nil
+        Log.guard("search:run", self.runSearch, self, text)
+    elseif self.indexEpoch and self.indexEpoch ~= require("KnoxAtlas/Index").epoch and Util.trim(text) ~= "" and text == self.lastText and not self.waiting then
+        -- The index was read again (or what reads it was stopped) between two frames of this
+        -- panel, too quickly to be seen not ready (the per-building loot rule takes one step):
+        -- what is shown, or was being worked out, is asked again all the same, and a menu opened
+        -- from the old answer is closed (its entries act on what was replaced).
+        Menus.isOpenFrom(self.menuOpen, true)
+        Menus.isOpenFrom(self.rowMenu, true)
+        self.menuOpen, self.rowMenu = nil, nil
         Log.guard("search:run", self.runSearch, self, text)
     elseif text ~= self.lastText and now - self.pendingAt >= Options.get("delay") or self.waiting then
         self.waiting = false
@@ -646,7 +702,7 @@ function SearchBox:prerender()
     -- (and while the mouse is on the panel, so a click on + Filter is not lost when the
     -- field gives up focus).
     -- A boolean: the game's setVisible does not take nil.
-    local show = (#self.list.rows > 0 and (Util.trim(self.lastText) ~= "" or self.entry:isFocused() or (self.panel:isVisible() and self.panel:isMouseOver()) or (self.menuOpen and Menus.isOpen()))) and true or false
+    local show = (#self.list.rows > 0 and (Util.trim(self.lastText) ~= "" or self.entry:isFocused() or (self.panel:isVisible() and self.panel:isMouseOver()) or Menus.isOpenFrom(self.menuOpen, false))) and true or false
     if show then
         local h = math.min(self.list.total + 8, self.map.height * 0.6)
         self.panel:setX(self.x)

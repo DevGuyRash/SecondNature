@@ -37,6 +37,8 @@ def check_lua():
                 problem(f"{name}:{number}: a Java error inside a coroutine corrupts pcall")
             if "goto " in code:
                 problem(f"{name}:{number}: not Lua 5.1")
+            if re.search(r"\bZombRand\w*\s*\(|\bmath\.random(seed)?\b", code):
+                problem(f"{name}:{number}: draws from a random stream the game and other mods share; use Util.random")
     for path in LUA.rglob("*.lua"):
         if "client" not in path.relative_to(LUA).parts:
             problem(f"{path.relative_to(ROOT)}: executable code must be client-only")
@@ -62,15 +64,15 @@ GAME_GLOBALS = {"getTimestampMs", "getGameTime", "getText", "isClient", "getCore
     "Keyboard", "ISTimedActionQueue", "ISPanel", "isGamePaused", "getPlayerMiniMap", "getPlayer", "PZAPI", "Joypad",
     "ISMiniMapInner", "ISInventoryTransferAction", "ISBaseTimedAction", "getTimestamp", "getSandboxOptions",
     "getPlayerContextMenu", "UIFont", "ISContextMenu", "getTexture", "getTextManager", "getMouseY", "getMouseX", "getDebug",
-    "ZombRand", "wasMouseActiveMoreRecentlyThanJoypad", "ISButton", "HaloTextHelper", "getServerOptions", "getScriptManager",
+    "wasMouseActiveMoreRecentlyThanJoypad", "ISButton", "HaloTextHelper", "getServerOptions", "getScriptManager",
     "getGameSpeed", "writeLog", "WorldMapVisited", "WorldGenParams", "ResourceType", "ProceduralDistributions", "MainScreen",
     "ISModalDialog", "getSpecificPlayer", "getModInfoByID", "getAccessLevel", "VehicleDistributions", "UIWorldMap",
     "Translator", "SuburbsDistributions", "SafeHouse", "OnScreenKeyboard", "ModData", "ItemPickerJava",
     "ISWorldObjectContextMenu", "ISToolTip", "ISTextEntryBox", "ISTextBox", "isServer", "IsoObjectPicker",
-    "isMouseButtonDown", "isCtrlKeyDown", "isShiftKeyDown", "getSoundManager", "getPlayerVehicleDashboard", "getPlayerLoot",
+    "isMouseButtonDown", "isCtrlKeyDown", "isShiftKeyDown", "getNumActivePlayers", "getSoundManager", "getPlayerVehicleDashboard", "getPlayerLoot",
     "getPlayerHotbar", "getMouseYScaled", "getMouseXScaled", "getModFileReader", "getLotDirectories", "getFileWriter",
     "getFileReader", "getAverageFPS", "getActivatedMods", "fileExists", "ISMoveableSpriteProps", "ISInventoryPane", "getCell",
-    "getOnlinePlayers"}
+    "getOnlinePlayers", "IsoDoor"}
 
 
 def check_global_reads():
@@ -272,6 +274,11 @@ def main():
     print((result.stdout.strip().splitlines() or [result.stderr.strip()])[-1])
     if result.returncode:
         problem("package self-test\n" + result.stdout + result.stderr)
+    # The release archive is built from the commit, never the working tree (tools/build.py).
+    result = subprocess.run([sys.executable, str(ROOT / "tools/build.py"), "--selftest"], cwd=ROOT, capture_output=True, text=True)
+    print((result.stdout.strip().splitlines() or [result.stderr.strip()])[-1])
+    if result.returncode:
+        problem("build self-test\n" + result.stdout + result.stderr)
     # Every PRD requirement has a status and the report is current.
     trace = subprocess.run([sys.executable, str(ROOT / "tools/trace.py"), "--check"], capture_output=True, text=True)
     if trace.returncode != 0:

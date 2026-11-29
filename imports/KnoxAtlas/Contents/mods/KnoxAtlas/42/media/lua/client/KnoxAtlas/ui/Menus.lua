@@ -184,19 +184,38 @@ function Menus.open(actions, ctx, screenX, screenY, above)
     local added = Menus.fill(menu, actions, ctx)
     if added == 0 then menu:setVisible(false) return false end
     if above then menu:setSlideGoalY(screenY - menu:getHeight(), screenY - menu:getHeight()) end
+    -- Where closeAll gives a controller's focus back; the game's one menu keeps the last one's
+    -- (ISContextMenu.get does not reset it), so it is set every time.
+    menu.origin = controller() and ctx.focus or nil
     if controller() then
-        menu.origin = ctx.focus
         menu.mouseOver = 1
         setJoypadFocus(0, menu)
     end
     Menus.last = menu
+    Menus.opened = Menus.opened + 1
+    menu.options.knoxAtlasOpening = Menus.opened
     return true
 end
+-- How many menus Menus.open has opened. The game's context menu is one object, filled again for
+-- every menu, ours or not (ISContextMenu.get); each fill starts with clear(), whose
+-- table.wipe(self.options) empties the whole table (KahluaTableImpl.wipe is Map.clear, javap),
+-- so the number put in `options` is there only while that menu is the one on screen. The game's
+-- Lua reads `options` with ipairs only.
+Menus.opened = 0
 
 -- Whether the menu opened last is still on screen (with its submenus).
 function Menus.isOpen()
     local m = Menus.last
     return m ~= nil and m:isVisible()
+end
+
+-- Whether the menu that was opening number `n` (Menus.opened just after it) is still on screen,
+-- and closes it if `close`, as the game closes one (closeAll: its submenus too, and the
+-- controller's focus given back); any other menu is left alone.
+function Menus.isOpenFrom(n, close)
+    if n == nil or not Menus.isOpen() or Menus.last.options.knoxAtlasOpening ~= n then return false end
+    if close then Menus.last:closeAll() end
+    return true
 end
 
 return Menus

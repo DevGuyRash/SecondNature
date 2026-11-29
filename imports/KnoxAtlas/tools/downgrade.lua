@@ -1,17 +1,20 @@
 -- Driver for tools/downgrade.py: one session of a KnoxAtlas tree over a folder on disk,
 -- through its own Game.load and Game.save, with the engine replaced by stand-ins.
---   lua5.1 tools/downgrade.lua TREE ZOMBOID MODE
+--   lua5.1 tools/downgrade.lua TREE ZOMBOID MODE [sp|mp]
 -- TREE is a folder holding the mod's media/lua/client; ZOMBOID stands for the player's
 -- Zomboid folder (files are under ZOMBOID/Lua/, the save's ModData in ZOMBOID/moddata.txt).
 -- MODE "write" plays a session that makes something of every kind and saves; "reread"
--- loads, changes things as a player would, and saves. Prints one line per thing to note:
+-- loads, changes things as a player would, and saves. "mp" plays it as a client of a server
+-- (isClient() true): the server's options hold its ResetID, and the server's clock arrives
+-- ten seconds in, so loading waits twelve as Game.start and Game.tick make it wait (before
+-- then the world's age reads 0). Prints one line per thing to note:
 --   OPEN <path>          a file opened for writing (getFileWriter truncates it then, as the
 --                        engine's does: java.io.FileWriter with append false)
 --   TOLD <key>           something said to the player (Game.tell, Game.told)
 --   READONLY <bool>      Store.readOnly once loaded
 --   GLOBAL <name>        a global read that no stand-in provides (it reads nil)
 --   LOADED <bool> / SAVED
-local tree, zomboid, mode = arg[1], arg[2], arg[3]
+local tree, zomboid, mode, mp = arg[1], arg[2], arg[3], arg[4] == "mp"
 package.path = tree .. "/?.lua;" .. package.path
 
 local function note(...) io.write(table.concat({ ... }, " "), "\n") io.flush() end
@@ -64,14 +67,20 @@ local now = 1764300000000
 function getTimestampMs() now = now + 1 return now end
 function getTimestamp() return math.floor(now / 1000) end
 local age = mode == "write" and 200 or 230
-local gameTime = { getWorldAgeHours = function() return age end, getYear = function() return 1993 end, getMonth = function() return 6 end,
+-- On a server the clock is the server's, sent every ten seconds (GameTime.sendTimeSync): until the
+-- first one arrives the world's age reads 0.
+local joined = now
+local function worldAge() if mp and now < joined + 10000 then return 0 end return age end
+local gameTime = { getWorldAgeHours = function() return worldAge() end, getYear = function() return 1993 end, getMonth = function() return 6 end,
     getDay = function() return 10 end, getHour = function() return 9 end, getMinutes = function() return 0 end }
 function getGameTime() return gameTime end
-function isClient() return false end
+function isClient() return mp end
 function isServer() return false end
 local list = function(t) return { size = function() return #t end, get = function(_, i) return t[i + 1] end } end
 function getActivatedMods() return list({ "KnoxAtlas" }) end
-function getModInfoByID(id) return { getVersionDir = function() return "/mods/" .. id .. "/42" end, getModVersion = function() return "x" end, getWorkshopID = function() return "" end, getId = function() return id end } end
+-- getVersionDir is absolute, under the player's home folder.
+function getModInfoByID(id) return { getVersionDir = function() return "/home/player/Zomboid/mods/" .. id .. "/42" end, getModVersion = function() return "x" end, getWorkshopID = function() return "" end, getId = function() return id end } end
+function getOnlinePlayers() return list({}) end
 function getModFileReader() return nil end
 local option = function(v) return { getValue = function() return v end } end
 -- Typed as the game's are: the two read as yes or no are booleans, the rest numbers.
@@ -79,7 +88,8 @@ local BOOLEAN = { ConstructionPreventsLootRespawn = true, ["Map.MapAllKnown"] = 
 function getSandboxOptions()
     return { getOptionByName = function(_, name) if BOOLEAN[name] then return option(false) end return option(1) end, getCurrentLootMultiplier = function() return 1 end }
 end
-function getServerOptions() return { getOptionByName = function() return nil end } end
+-- A server's options: its ResetID (what the game itself goes by to tell a reset server). None in single player.
+function getServerOptions() return { getOptionByName = function(_, name) if mp and name == "ResetID" then return option(4242) end return nil end } end
 local metaGrid = { getBuildings = function() return list({}) end, getZonesAt = function() return list({}) end, getBuildingAt = function() return nil end }
 function getWorld() return { getWorld = function() return "Downgrade" end, getMap = function() return "Muldraugh, KY" end, getGameMode = function() return "Sandbox" end, getMetaGrid = function() return metaGrid end } end
 function getCore() return { getVersion = function() return "42.22.2 test" end, getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end, getOptionMeasurementFormat = function() return "Metric" end, getGameVersion = function() return nil end } end
@@ -119,6 +129,9 @@ local function settle()
     error("work did not finish")
 end
 
+-- Game.start sets Game.loadAt twelve seconds ahead on a client, and Game.tick loads once it has passed.
+local loadAt = getTimestampMs() + (mp and 12000 or 0)
+while getTimestampMs() < loadAt do end
 local loaded = false
 Game.load(function() loaded = true end)
 settle()
@@ -133,12 +146,21 @@ local tag = mode == "write" and "first" or "later"
 Places.add("Place " .. tag, 100, 200, 0)
 Places.saveRoute("Route " .. tag, { stops = { { id = 1, name = "Depot", x = 10, y = 20 }, { id = 2, name = "Farm", x = 400, y = 90 } }, vias = {}, avoid = {} })
 if Places.saveCollection then Places.saveCollection("Collection " .. tag, {}, "axe", 0) end
-Memory.observe({ key = "crate:" .. tag, x = 3, y = 3, z = 0, type = "crate", items = { ["Base.NailsBox"] = 2 }, count = 2, at = age }, true)
+local crate = Memory.observe({ key = "crate:" .. tag, x = 3, y = 3, z = 0, type = "crate", items = { ["Base.NailsBox"] = 2 }, count = 2, at = age }, true)
 Route.plan = { stops = { { id = 1, name = "Depot", x = 10, y = 20 } }, vias = {}, avoid = {}, prefer = {}, areas = {}, objective = "fast", avoidHighways = false, nextId = 2, active = false, trip = "t", floorsKnown = true }
 Route.dirty = true
--- Sightings came with format 3; an older tree has none.
+-- Sightings came with format 3; an older tree has none. Each session sees its own place.
 local hasSightings, Sightings = pcall(require, "KnoxAtlas/Sightings")
-if hasSightings and Sightings.see then Sightings.see({ 50, 60 }, age) end
+if hasSightings and Sightings.see then Sightings.see(mode == "write" and { 50, 60 } or { 5000, 6000 }, age) end
+-- A change between two looks into the crate, in the journal, and the revisit it was, as Watch.see makes them
+-- (in multiplayer with what was seen of other players; the container and baseline of a revisit came with 2.3.1:
+-- older trees take four arguments and leave the rest).
+local Journal, Revisit = require "KnoxAtlas/Journal", require "KnoxAtlas/Revisit"
+Journal.add(crate, { at = age, since = age - 24.5, added = { ["Base.NailsBox"] = 2 }, removed = {}, others = mp and "unseen" or nil }, age, nil)
+Revisit.observe(Revisit.groupKey("1/1/1", mp, "kitchen", 24.5), "b-" .. tag, age, true, crate.key, age - 24.5)
+-- Other players seen came with format 4, in multiplayer only.
+local hasOthers, Others = pcall(require, "KnoxAtlas/Others")
+if mp and hasOthers and Others.saw then Others.saw(mode == "write" and 100 or 7000, 100, nil, age) end
 age = age + 1
 Game.save("test")
 settle()

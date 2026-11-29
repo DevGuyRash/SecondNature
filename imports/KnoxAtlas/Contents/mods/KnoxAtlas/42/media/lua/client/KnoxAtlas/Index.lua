@@ -11,8 +11,9 @@ local Log = require "KnoxAtlas/Log"
 local Index = { ready = false, epoch = 0, seen = {}, building = {}, failed = {}, starters = {}, stale = {}, fresh = {}, rebuilt = {} }
 
 -- `lootScale` is the game's loot multiplier now, which diminishing loot lowers as the days pass
--- (SandboxOptions.getCurrentLootMultiplier); `loot` is the options themselves.
-Index.KEYS = { "game", "mods", "map", "loot", "lootScale" }
+-- (SandboxOptions.getCurrentLootMultiplier); `loot` is the options themselves; `lootRule` the
+-- options only the per-building rule reads (RuralLooted, Search.lootAt), not the tables.
+Index.KEYS = { "game", "mods", "map", "loot", "lootScale", "lootRule" }
 
 -- In the order they are built. `needs` are the fingerprints a partition is read from; `after` the
 -- partitions it is made from (rebuilt with them); `jobs` the Work keys it runs under.
@@ -26,6 +27,9 @@ Index.PARTS = {
     { name = "roads", needs = { "game", "mods", "map" }, jobs = { "streets", "roads" } },
     -- The map's Region zones (World.regionsBuilder), for where the game's loot differs.
     { name = "regions", needs = { "game", "mods", "map" }, jobs = { "regions" } },
+    -- Nothing built: the per-building loot rule read again (Game.readLootRule) in one step. Being
+    -- a partition is what makes a change of it stop and ask again what reads the index.
+    { name = "lootRule", needs = { "lootRule" }, jobs = { "lootRule" } },
 }
 
 -- Work keys of what reads the index, cancelled when any of it goes stale. `menu` is a prefix: the

@@ -3,6 +3,11 @@
 --   Work.now(key, ...)  something the player is waiting for; a new job with the same
 --                       key replaces an unfinished one
 --   Work.add(name, ...) background
+--   Work.routine(name, ...) background that comes round again by itself (the look at the ways
+--                       in, the periodic saves): its end is logged at debug, not info, so a
+--                       line every few seconds does not bury what the player did
+-- What the player asks for (Work.now) is logged at debug as well, as it always was: a search
+-- runs one a keystroke, and says what it found in its own lines.
 local Log = require "KnoxAtlas/Log"
 local Work = { queue = {}, front = {} }
 
@@ -15,6 +20,12 @@ end
 
 function Work.add(name, step, done, failed)
     Work.queue[#Work.queue + 1] = job(name, step, done, failed)
+end
+
+function Work.routine(name, step, done, failed)
+    local j = job(name, step, done, failed)
+    j.quiet = true
+    Work.queue[#Work.queue + 1] = j
 end
 
 function Work.cancel(key)
@@ -74,7 +85,7 @@ local function run(list, budgetMs, quiet)
         else
             if ok and not finished then return end
             table.remove(list, 1)
-            Log.write(quiet and "D" or "I", "work", { job = j.name, ok = ok, ms = j.ms, slices = j.slices, longest = j.longest })
+            Log.write((quiet or j.quiet) and "D" or "I", "work", { job = j.name, ok = ok, ms = j.ms, slices = j.slices, longest = j.longest })
             if ok and j.done then Log.guard("work:" .. j.name .. ":done", j.done)
             elseif not ok and j.failed then Log.guard("work:" .. j.name .. ":failed", j.failed) end
         end

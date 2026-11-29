@@ -66,10 +66,28 @@ function Why.loot(note, say)
 end
 
 -- A few words for a row that has no room for the sentence (Why.loot says the rest).
-local TAGS = { nameless = "lootTag_nameless", partly = "lootTag_partly", unknown = "lootTag_unknown", rule = "lootTag_rule", empty = "lootTag_empty" }
+local TAGS = { nameless = "lootTag_nameless", partly = "lootTag_partly", unknown = "lootTag_unknown", rule = "lootTag_rule", empty = "lootTag_empty", kind = "lootTag_kind" }
 function Why.lootTag(note, say)
     local key = note and TAGS[note.zone]
     return key and say(key) or nil
+end
+-- The sentence for loot being off (Search.lootOff: "off" or "nameless"), nil when it is not.
+function Why.lootOff(state, say)
+    if state == "off" then return say("lootOff") end
+    if state == "nameless" then return say("lootOffNameless") end
+    return nil
+end
+-- The same in a few words, for a row with no room for the sentence.
+function Why.lootOffShort(state, say)
+    if state == "off" then return say("lootOffShort") end
+    if state == "nameless" then return say("lootOffShortNameless") end
+    return nil
+end
+-- A chance's word with that tag after it, where there is one: "Likely (maybe region with no name)".
+function Why.tagged(word, note, say)
+    local tag = Why.lootTag(note, say)
+    if tag then return word .. " (" .. tag .. ")" end
+    return word
 end
 
 -- The whole explanation of a result, one line for each thing worth saying, for the "Why this

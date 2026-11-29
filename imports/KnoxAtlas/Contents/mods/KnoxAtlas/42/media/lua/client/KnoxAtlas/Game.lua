@@ -181,39 +181,63 @@ end
 -- itself takes up a changed option mid-session was not established (InitSandboxLootSettings is
 -- called by IsoWorld when the world starts, and nothing else was found calling it), so a rebuild
 -- may find the same modifiers; it never finds fewer than the options say. RuralLooted is not read
--- by the tables but by the factor applied building by building (Search.lootAt): a change of it
--- asks again what is on show.
+-- by the tables but by the factor applied building by building (Search.lootAt), so it is a
+-- fingerprint of its own (`lootRule`, Game.lootRuleFingerprint): a change of it builds no table
+-- again but stops and asks again what is on show (Index.PARTS, the partition `lootRule`).
 local LOOT_OPTIONS = { "FoodLootNew", "LiteratureLootNew", "SkillBookLoot", "RecipeResourceLoot", "MedicalLootNew", "SurvivalGearsLootNew", "CannedFoodLootNew",
     "WeaponLootNew", "RangedWeaponLootNew", "AmmoLootNew", "MechanicsLootNew", "OtherLootNew", "ClothingLootNew", "ContainerLootNew", "KeyLootNew", "MediaLootNew",
     "MementoLootNew", "CookwareLootNew", "MaterialLootNew", "FarmingLootNew", "ToolLootNew", "RollsMultiplier", "LootItemRemovalList", "ZombiePopLootEffect",
     "InsaneLootFactor", "ExtremeLootFactor", "RareLootFactor", "NormalLootFactor", "CommonLootFactor", "AbundantLootFactor",
-    "MaximumDiminishedLoot", "DaysUntilMaximumDiminishedLoot", "RuralLooted" }
-function Game.lootFingerprint()
+    "MaximumDiminishedLoot", "DaysUntilMaximumDiminishedLoot" }
+local LOOT_RULE_OPTIONS = { "RuralLooted" }
+local function optionsText(names)
     local options = getSandboxOptions()
     local parts = {}
-    for _, name in ipairs(LOOT_OPTIONS) do
+    for _, name in ipairs(names) do
         local o = options:getOptionByName(name)
         local v = o and o:getValue()
         parts[#parts + 1] = name .. "=" .. (v == nil and "?" or tostring(v))
     end
     return table.concat(parts, ";")
 end
+function Game.lootFingerprint() return optionsText(LOOT_OPTIONS) end
+function Game.lootRuleFingerprint() return optionsText(LOOT_RULE_OPTIONS) end
 
--- The loot multiplier now (42.22.2 SandboxOptions.getCurrentLootMultiplier: 1 - the diminished
--- percentage / 100, the percentage MaximumDiminishedLoot * days / DaysUntil..., in whole numbers,
--- the days whole, at least 1 and at most DaysUntil...), to the nearest 0.05: diminishing loot
--- moves it a little most days, and the loot tables are read again only for a step of 0.05, built
--- with this rounded value, so they are at most 0.025 off the game's. The game asks for it per
--- square (ItemPickerJava.getActualSpawnChance, with the container's square), and the per-square
--- percentage differs only under a Region zone with no name, where RuralLooted multiplies it
+-- The loot multiplier now (42.22.2 SandboxOptions.getCurrentLootMultiplier, javap -c: the float
+-- 1 - pct / 100f, pct the int getCurrentDiminishedLootPercentage(), MaximumDiminishedLoot * days /
+-- DaysUntil... in ints, the days whole, at least 1 and at most DaysUntil..., kept to 0..100), as
+-- the text the loot tables are read at (Game.lootScaleOf). Nil where it cannot be read.
+--
+-- The rule: diminishing loot moves the multiplier a whole percent at a time, some days, and the
+-- tables are read again only when it moves by about a twentieth of itself: to the nearest 0.05
+-- from 0.5 up, to the nearest 0.02 from 0.2 up, and below 0.2 as it is (each whole percent there
+-- is a twentieth or more). So the tables are at most 0.025 off the game's multiplier and at most
+-- 5% of it; a run from no diminishing to 99% reads them again 44 times. A multiplier above 0 is
+-- never taken as 0 (at 98% diminished the game still spawns at 0.02); one of exactly 0 is
+-- loot off (every roll's chance is multiplied by it, ItemPickerJava.getActualSpawnChance), and
+-- the tables then hold nothing, which is said as that (Search.lootOff), not as nothing found.
+-- The game asks for it per square (with the container's square), and the per-square percentage
+-- differs only under a Region zone with no name, where RuralLooted multiplies it
 -- (Loot.namelessPercent); a square with no Region zone has the region "General", not null, and
 -- gets the same value as with no square. So the tables are at this value, and a building under
 -- such a zone is scaled where its chance is worked out (Search.lootAt, Game.readLootRule).
-Game.LOOT_SCALE_STEP = 0.05
-function Game.lootScale()
-    local m = getSandboxOptions():getCurrentLootMultiplier()
+-- The same text for the same value (format %.3g: 0.2 whether it came as 0.20 or 0.19999999), so
+-- the fingerprint does not change when the value does not.
+function Game.lootScaleOf(m)
     if m == nil then return nil end
-    return string.format("%.2f", math.floor(m / Game.LOOT_SCALE_STEP + 0.5) * Game.LOOT_SCALE_STEP)
+    if m <= 0 then return "0" end
+    if m < 0.2 then return string.format("%.3g", m) end
+    local step = m >= 0.5 and 5 or 2
+    return string.format("%.3g", math.floor(m * 100 / step + 0.5) * step / 100)
+end
+function Game.lootScale()
+    return Game.lootScaleOf(getSandboxOptions():getCurrentLootMultiplier())
+end
+-- The multiplier the loot tables are read at: the fingerprint's, so they are as far from the
+-- game's as the rule above says until they are read again.
+function Game.tablesMultiplier()
+    local m = getSandboxOptions():getCurrentLootMultiplier()
+    return tonumber(Game.lootScaleOf(m)) or m
 end
 
 -- What the game's diminishing loot is now, with no square and under a Region zone with no name,
@@ -234,7 +258,7 @@ end
 -- without a restart as far as is known, so they are read on load and now and then, not every check.
 -- (Game.manifest is defined further down; this runs long after the file is loaded.)
 function Game.fingerprints(full)
-    local f = { loot = Game.lootFingerprint(), lootScale = Game.lootScale() }
+    local f = { loot = Game.lootFingerprint(), lootScale = Game.lootScale(), lootRule = Game.lootRuleFingerprint() }
     if full then
         local m = Game.manifest()
         f.game, f.mods, f.map = m.game, m.mods .. "|" .. m.layout, tostring(getWorld():getMap())
@@ -298,16 +322,23 @@ local function registerPartitions()
                     if not m then m = ItemPickerJava.getLootModifier(item) modifiers[item] = m end
                     return m
                 end,
-                -- The multiplier the fingerprint holds (to 0.05), so the tables are never further
-                -- than 0.025 from the game's until they are read again.
-                multiplier = tonumber(Game.lootScale()) or getSandboxOptions():getCurrentLootMultiplier(), rollsMultiplier = sandbox("RollsMultiplier", 1) })
+                -- The multiplier the fingerprint holds (Game.lootScaleOf says how far off it can be).
+                multiplier = Game.tablesMultiplier(), rollsMultiplier = sandbox("RollsMultiplier", 1) })
         end), done, failed)
+    end
+    -- RuralLooted changed: no table reads it, so nothing is built; the rule is read again and what
+    -- reads it was stopped by Index.rebuild and asks again when this is done. One step, so the
+    -- index is not ready for a frame at least, as for any other partition (the search field
+    -- notices that, or the changed epoch, and searches again).
+    S.lootRule = function(done, failed)
+        Work.add("lootRule", function() Game.readLootRule() return true end, done, failed)
     end
     -- The zones of type Region, for where the game's diminishing loot differs (World.lootZoneOf).
     S.regions = function(done, failed)
         Work.add("regions", lazily(function() return World.regionsBuilder(getWorld():getMetaGrid():getZones()) end), function()
             local R = World.regions
-            Log.info("regions", { known = R ~= nil, zones = R and R.n or 0, nameless = R and #R.nameless or 0 })
+            -- partial: the game's list kept changing while it was read (World.REGION_RESTARTS).
+            Log.info("regions", { known = R ~= nil, zones = R and R.n or 0, nameless = R and #R.nameless or 0, partial = R and R.partial or nil, restarts = R and R.restarts or nil })
             done()
         end, failed)
     end
@@ -320,6 +351,9 @@ local function registerPartitions()
         end, failed)
     end
 end
+
+-- For tests: the starters as the game has them.
+Game.registerPartitions = registerPartitions
 
 -- What the index being ready means for the rest of the mod. A search, the selection, a route and
 -- a menu being filled are cancelled by Index.rebuild before the data under them is replaced; the
@@ -489,7 +523,7 @@ function Game.lookAtWays(player, now)
     local x, y = player:getX(), player:getY()
     if lastLook and Util.dist(x, y, lastLook.x, lastLook.y) < Game.AGAIN_TILES and now - lastLook.at < Game.AGAIN_MS then return end
     lastLook = { x = x, y = y, at = now }
-    Work.add("access", Watch.waysJob(player), nil, function() Log.warn("access", { what = "look at ways in failed", x = math.floor(x), y = math.floor(y) }) end)
+    Work.routine("access", Watch.waysJob(player), nil, function() Log.warn("access", { what = "look at ways in failed", x = math.floor(x), y = math.floor(y) }) end)
 end
 
 -- Other players this client has loaded (RSP-05), noted as where and when someone else was
@@ -527,6 +561,44 @@ function Game.others(player)
     if started > 0 then Log.debug("others", { what = "another player seen", players = seen, started = started, places = Others.size(), x = math.floor(player:getX()), y = math.floor(player:getY()) }) end
 end
 
+-- Journal entries and revisit counts that could not be written, three rounds running: the span
+-- since they last were is written to a small file of its own and becomes a gap in the journal when
+-- the world is read again ("not recorded"), so the container memory is not held back for good and
+-- nothing claims there was no change. Cleared once they are written again.
+Game.Unsaved = { rows_ = {}, dirty = false }
+function Game.Unsaved.accept(row) if row.t == "gap" and type(row.since) == "number" and type(row.at) == "number" and row.since <= row.at then return row end return nil end
+function Game.Unsaved.load(rows)
+    local Journal = require "KnoxAtlas/Journal"
+    Game.Unsaved.rows_ = {}
+    -- Showing these gaps changes nothing to write in the journal.
+    local wasDirty = Journal.dirty
+    local now = getGameTime and getGameTime():getWorldAgeHours() or 0
+    local days = Options.get("journal")
+    for _, row in ipairs(rows or {}) do
+        -- Kept as long as the journal keeps entries (its retention, in days).
+        if Game.Unsaved.accept(row) and not (days and row.at < now - days * 24) then
+            row.loaded = true -- from an earlier session: what it covers is not in this one's journal either
+            Game.Unsaved.rows_[#Game.Unsaved.rows_ + 1] = row
+            -- Transient from the start, so even pruning while it is added never counts it.
+            Journal.gap({ why = "unsaved", since = row.since, at = row.at, transient = true }, now, days)
+        end
+    end
+    Journal.dirty = wasDirty
+    Game.Unsaved.dirty = false
+end
+-- The journal was written: spans from this session are now on disk with it. Those read at load
+-- are from an earlier session's crash and stay.
+function Game.Unsaved.written()
+    local kept = {}
+    for _, row in ipairs(Game.Unsaved.rows_) do if row.loaded then kept[#kept + 1] = row end end
+    if #kept ~= #Game.Unsaved.rows_ then Game.Unsaved.rows_, Game.Unsaved.dirty = kept, true end
+end
+function Game.Unsaved.rows()
+    local out = {}
+    for _, row in ipairs(Game.Unsaved.rows_) do out[#out + 1] = { t = "gap", since = row.since, at = row.at } end
+    return out
+end
+function Game.Unsaved.reset() Game.Unsaved.rows_, Game.Unsaved.dirty = {}, false end
 -- What was kept for this world, as a job. Nothing is recorded or saved until it is all
 -- back: half a history must not be written over a whole one.
 -- Data kept with the world by modules of their own, each read and written the same way:
@@ -549,7 +621,15 @@ Game.KEPT = {
         after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end },
     { name = "access", module = require "KnoxAtlas/Access" },
     -- Where other players were seen; a file only a multiplayer world has.
-    { name = "others", module = Others },
+    { name = "others", module = Others,
+        -- What the sightings on disk are up to: this session has seen nothing before now.
+        after = function() Others.savedAt = getGameTime():getWorldAgeHours() end },
+    -- After the sightings: spans marked lost when they could not be written (Others.Lost).
+    { name = "otherslost", module = Others.Lost },
+    -- After the journal: spans whose journal entries and revisit counts could not be written
+    -- (Game.markDerivedLost), said in the journal as a gap.
+    { name = "unsaved", module = Game.Unsaved,
+        after = function() Game.derivedSavedAt = getGameTime():getWorldAgeHours() end },
 }
 Route.Drafts.valid = function(row) return Places.aRoute(row) ~= nil end
 
@@ -682,20 +762,42 @@ local function stopOthers()
     othersSaving = nil
     Others.dirty = true
 end
+-- The files made from what the container memory found (Watch.see): the journal's entries and the revisit
+-- counts. Saved every couple of minutes, after the sightings and before the container memory.
+Game.DERIVED = { journal = true, revisit = true }
+local derivedSaving = nil
+local function stopDerived()
+    if not derivedSaving then return end
+    Work.cancel("derivedSave")
+    derivedSaving.stop()
+    derivedSaving = nil
+end
 -- Where other players were seen goes to disk before the container memory does, and the memory
 -- waits for it: a crash then never keeps baselines newer than the sightings that say who else may
 -- have changed them (a pair over such a baseline would be taken as none seen). If the sightings
 -- could not be written, the memory waits for the next round too.
-local saveMemory
+-- The journal and the revisits go next, and the memory waits for them too. Between the two orders, this
+-- is the one that keeps the player's data: an entry or count is made from the old baseline and the new
+-- one replaces it, so with the memory first a crash between the two would keep the new baseline and lose
+-- the entry for good (nothing is left to find it from), while with the journal first it keeps the entry
+-- and the old baseline, the same change is found again, and Journal.add and Revisit.observe know it by
+-- its container and baseline and enter or count it once. The rows are taken at one moment; a cell where
+-- an entry or count was made after that moment is held back to the next round (Memory.saveJob's `upTo`),
+-- so the memory on disk never holds a baseline newer than the entries on disk made from it. A file that
+-- failed to write keeps the memory waiting for the next round; one this session cannot write at all
+-- (read-only, or unreadable rows that could not be set aside) does not, since waiting would not help it.
+local saveMemory, saveDerived
 local function saveSoon()
-    if not Store.world or not Game.loaded or Work.busy("save") or Work.busy("othersSave") then return end
-    if not Others.dirty then return saveMemory() end
-    -- The rows are taken in steps too (Others.rowsJob), then written a row a step.
+    if not Store.world or not Game.loaded or Work.busy("save") or Work.busy("othersSave") or Work.busy("derivedSave") then return end
+    if not Others.dirty then return saveDerived() end
+    -- The rows are taken in steps too (Others.rowsJob), then written a row a step. What they cover
+    -- is up to now: a sighting after this is in the next round's.
+    local takenAt = getGameTime():getWorldAgeHours()
     local rstep, rout = Others.rowsJob()
     local ostep = nil
     local oout = { ok = false, stop = function() end }
     Others.dirty, othersSaving = false, oout
-    Work.add("othersSave", function()
+    Work.routine("othersSave", function()
         if not ostep then
             if not rstep() then return false end
             local s, o = Store.saveJob("others", rout.rows)
@@ -710,21 +812,105 @@ local function saveSoon()
         othersSaving = nil
         if not oout.ok then
             Others.dirty = true
-            Log.warn("save", { what = "sightings of other players not written; the container memory waits for the next round" })
-            return
+            Game.othersFailures = (Game.othersFailures or 0) + 1
+            if Game.othersFailures < 3 then
+                Log.warn("save", { what = "sightings of other players not written; the container memory waits for the next round", failures = Game.othersFailures })
+                return
+            end
+            -- Three rounds in a row: the memory is not held back for good. What was seen of other
+            -- players since they were last written is marked lost (a pair over that time is then not
+            -- known, never "none seen"), and the rest is saved.
+            if not Game.markOthersLost() then
+                Log.warn("save", { what = "sightings of other players not written, nor their loss; the container memory waits" })
+                return
+            end
+        else
+            Game.othersFailures = 0
+            Others.savedAt = takenAt
+            Game.othersWritten()
         end
-        saveMemory()
+        saveDerived()
     end, function()
         othersSaving = nil
         oout.stop()
         Others.dirty = true
     end)
 end
-saveMemory = function()
+saveDerived = function()
+    if Work.busy("derivedSave") then return end
+    -- Everything made up to now is in the rows taken here (a rowsJob takes what was counted in its first
+    -- step, run here, and the rest of what it holds up to then in steps after).
+    local upTo = Memory.derivedSerial
+    -- What the rows taken now cover: a change after this is in the next round's (and its cell waits).
+    local takenAt = getGameTime():getWorldAgeHours()
+    local files = {}
+    for _, k in ipairs(Game.KEPT) do
+        if Game.DERIVED[k.name] and k.module.dirty then
+            local file = { name = k.name, module = k.module }
+            if k.module.rowsJob then
+                file.rowsStep, file.rowsOut = k.module.rowsJob()
+                if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
+            else
+                file.rows = k.module.rows()
+            end
+            files[#files + 1] = file
+            k.module.dirty = false
+        end
+    end
+    if #files == 0 then return saveMemory(upTo) end
+    local i, step, out, waits = 1, nil, nil, {}
+    -- Given up halfway (the full save, the world starting over, a fault): the files not written are kept to write.
+    local function release()
+        if out then out.stop() end
+        for j = i, #files do files[j].module.dirty = true end
+    end
+    derivedSaving = { stop = release }
+    Work.add("derivedSave", function()
+        local file = files[i]
+        if not file then return true end
+        if file.rowsStep then
+            if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
+            return false
+        end
+        if not step then
+            step, out = Store.saveJob(file.name, file.rows)
+            return false
+        end
+        if not step() then return false end
+        if not out.ok then
+            file.module.dirty = true
+            if not (Store.readOnly or Store.blocked[file.name]) then waits[#waits + 1] = file.name end
+        elseif file.name == "journal" then
+            -- The journal itself written: this session's kept spans are on disk with it, whatever
+            -- happens to the revisits; and its rows were taken at takenAt.
+            Game.derivedSavedAt = takenAt
+            Game.Unsaved.written()
+            if Game.Unsaved.dirty and Store.save("unsaved", Game.Unsaved.rows()) then Game.Unsaved.dirty = false end
+        end
+        i, step, out = i + 1, nil, nil
+        return false
+    end, function()
+        derivedSaving = nil
+        if #waits > 0 then
+            Game.derivedFailures = (Game.derivedFailures or 0) + 1
+            if Game.derivedFailures < 3 or not Game.markDerivedLost(waits) then
+                Log.warn("save", { what = "not written; the container memory waits for the next round", files = waits, failures = Game.derivedFailures })
+                return
+            end
+        else
+            Game.derivedFailures = 0
+        end
+        saveMemory(upTo)
+    end, function()
+        derivedSaving = nil
+        release()
+    end)
+end
+saveMemory = function(upTo)
     if Work.busy("save") then return end
-    local step, result = Memory.saveJob()
+    local step, result = Memory.saveJob(upTo)
     saving = result
-    Work.add("save", step, function()
+    Work.routine("save", step, function()
         saving = nil
         savePrefs()
         -- The world's age, so a crash after this loses at most a couple of minutes of what the
@@ -734,7 +920,7 @@ saveMemory = function()
         if Route.Drafts.dirty and not Work.busy("draftsSave") then
             local dstep, dout = Store.saveJob("drafts", Route.Drafts.rows())
             Route.Drafts.dirty, draftsSaving = false, dout
-            Work.add("draftsSave", dstep, function()
+            Work.routine("draftsSave", dstep, function()
                 draftsSaving = nil
                 if not dout.ok then Route.Drafts.dirty = true return end
                 if Route.Drafts.fromPrefs then Route.Drafts.fromPrefs = nil end
@@ -744,7 +930,7 @@ saveMemory = function()
                 Route.Drafts.dirty = true
             end)
         end
-        Log.debug("save", { why = "periodic", cells = result.written })
+        Log.debug("save", { why = "periodic", cells = result.written, held = result.held ~= 0 and result.held or nil, upTo = upTo })
     end, function()
         saving = nil
         result.abandon()
@@ -762,6 +948,52 @@ local function stopSaving()
     saving = nil
 end
 
+function Game.markDerivedLost(files)
+    local now = getGameTime():getWorldAgeHours()
+    -- Only a journal not written leaves entries missing; revisit counts not written are pairs not
+    -- counted (less evidence, never a wrong one), so they need no mark.
+    local journal = false
+    for _, f in ipairs(files or {}) do if f == "journal" then journal = true end end
+    if not journal then
+        Log.warn("save", { what = "revisits not written three times; the pairs since are not counted, the container memory saved", files = files })
+        return true
+    end
+    local rows = Game.Unsaved.rows_
+    rows[#rows + 1] = { t = "gap", since = Game.derivedSavedAt or now, at = now }
+    -- At most 20 spans: the two oldest are made one that covers both, never dropped.
+    while #rows > 20 do
+        -- Merged with an earlier session's span, it is one too: kept when this session's are cleared.
+        rows[1] = { t = "gap", since = math.min(rows[1].since, rows[2].since), at = math.max(rows[1].at, rows[2].at), loaded = rows[1].loaded or rows[2].loaded }
+        table.remove(rows, 2)
+    end
+    if not Store.save("unsaved", Game.Unsaved.rows()) then return false end
+    Log.warn("save", { what = "journal or revisits not written three times; the span is kept as a gap and the container memory saved", files = files, since = Game.derivedSavedAt, now = now })
+    return true
+end
+
+-- The sightings could not be written: what was seen of other players since they last were is
+-- marked lost, and that mark is written to a small file of its own (Others.Lost). True when it
+-- is on disk, so the container memory may be saved over it; false when not even that could be.
+function Game.markOthersLost()
+    local now = getGameTime():getWorldAgeHours()
+    -- The sightings in memory are whole: only what is on disk lacks them. The mark is for a restart
+    -- (read back into the gaps after the sightings), and is cleared once they are written.
+    Others.Lost.add(Others.savedAt or 0, now)
+    if not Store.save("otherslost", Others.Lost.rows()) then return false end
+    Others.Lost.dirty = false
+    Log.warn("save", { what = "sightings of other players not written; marked lost since the last write, the container memory saved", since = Others.savedAt, now = now })
+    return true
+end
+
+-- The sightings were written: whatever was marked lost for a restart is in them now (the gaps read
+-- back from the mark at load are among them too), so the mark goes.
+function Game.othersWritten()
+    if #Others.Lost.spans > 0 then
+        Others.Lost.reset()
+        if not Store.save("otherslost", {}) then Others.Lost.dirty = true end
+    end
+end
+
 -- When the game saves or closes: everything, now.
 function Game.save(why)
     if not Store.world or not Game.loaded then return end
@@ -769,12 +1001,32 @@ function Game.save(why)
     stopSaving()
     stopDrafts()
     stopOthers()
-    -- Sightings of other players before the container memory (see saveSoon).
-    if Others.dirty and Store.save("others", Others.rows()) then Others.dirty = false end
-    local cells = Memory.save()
+    stopDerived()
+    -- Sightings of other players, then the journal and the revisits, before the container memory (see saveSoon).
+    -- The memory is written only when everything it may be newer than is on disk: a baseline
+    -- saved over a journal entry that was not would lose the change for good.
+    local ready = true
+    if Others.dirty then
+        if Store.save("others", Others.rows()) then Others.dirty, Others.savedAt = false, getGameTime():getWorldAgeHours() Game.othersWritten()
+        elseif not Game.markOthersLost() then ready = false end
+    else Others.savedAt = getGameTime():getWorldAgeHours() end
+    local derivedOk = true
+    for _, k in ipairs(Game.KEPT) do
+        if Game.DERIVED[k.name] and k.module.dirty then
+            if Store.save(k.name, k.module.rows()) then
+                k.module.dirty = false
+                if k.name == "journal" then Game.derivedSavedAt = getGameTime():getWorldAgeHours() Game.Unsaved.written() end
+            elseif not (Store.readOnly or Store.blocked[k.name]) then ready, derivedOk = false, false end
+        end
+    end
+    if derivedOk then Game.derivedFailures = 0 end
+    local cells = 0
+    if ready then cells = Memory.save()
+    else Log.warn("save", { what = "the container memory not written: what it may be newer than could not be", why = why }) end
     savePrefs()
     for _, k in ipairs(Game.KEPT) do
-        if k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
+        -- The sightings were written above, with their lost mark handled there (Game.othersWritten).
+        if k.name ~= "others" and k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
     end
     -- Drafts now in their own file: prefs can let go of them from the next save on.
     if Route.Drafts.fromPrefs and not Route.Drafts.dirty then Route.Drafts.fromPrefs = nil end
@@ -885,27 +1137,71 @@ function Game.packsJob(again)
     end
 end
 
+-- A mod's version folder as the manifest keeps it: without whatever leads to the mods folder it is in
+-- (getVersionDir is absolute, so that part holds the home folder, and a Steam library's place). Kept:
+-- "workshop/<item>/mods/<folder>/<version>" for one from the Workshop, "Zomboid/mods/..." for one in
+-- the player's own mods folder, "mods/..." for any other mods folder (the game's own, a -cachedir), so a
+-- mod read from another version folder, another Workshop item or a local copy is still a change. A
+-- folder with no "mods" in it keeps its last two parts, cut by Log.redact. One already in this form is
+-- given back as it is, so a manifest written by this version compares with itself.
+function Game.modFolder(dir)
+    if type(dir) ~= "string" then return "?" end
+    local parts = {}
+    for p in string.gmatch((string.gsub(dir, "\\", "/")), "[^/]+") do parts[#parts + 1] = p end
+    local at = nil
+    for i = #parts - 1, 1, -1 do
+        if string.lower(parts[i]) == "mods" then at = i break end
+    end
+    if not at then
+        local tail = {}
+        for p in string.gmatch((string.gsub(Log.redact(dir), "\\", "/")), "[^/]+") do tail[#tail + 1] = p end
+        return #tail > 0 and table.concat(tail, "/", math.max(1, #tail - 1)) or "?"
+    end
+    local rest = table.concat(parts, "/", at + 1)
+    local above = parts[at - 1]
+    if above and string.match(above, "^%d+$") and (parts[at - 2] == "108600" or (at == 3 and parts[1] == "workshop")) then
+        return "workshop/" .. above .. "/mods/" .. rest
+    end
+    if above == "Zomboid" then return "Zomboid/mods/" .. rest end
+    return "mods/" .. rest
+end
+
+-- A manifest's layout with each mod's folder as Game.modFolder has it. An entry is id:folder:version,
+-- the id up to the first colon and the version after the last (a Windows folder has a colon in it).
+function Game.portableLayout(layout)
+    if type(layout) ~= "string" then return layout end
+    local out = {}
+    for entry in string.gmatch(layout, "[^;]+") do
+        local id, dir, version = string.match(entry, "^([^:]*):(.*):([^:]*)$")
+        out[#out + 1] = id and (id .. ":" .. Game.modFolder(dir) .. ":" .. version) or entry
+    end
+    return table.concat(out, ";")
+end
+
 -- What the index was built from: the game's version, KnoxAtlas's, and the active mods in
 -- order. Compared with the last session's on load; what changed is logged and the player
 -- told once, since saved searches and remembered "could be here" may mean other things.
 function Game.manifest()
     -- `mods` is the active mods in load order (getActivatedMods: what the game loaded, not what is
-    -- subscribed); `layout` is each one's version folder and version as the game resolved them.
+    -- subscribed); `layout` is each one's version folder (Game.modFolder) and version as the game resolved them.
     local layout = {}
     for _, id in ipairs(KnoxAtlas.activeMods()) do
         local info = getModInfoByID(id)
-        layout[#layout + 1] = id .. ":" .. tostring(info and info:getVersionDir() or "?") .. ":" .. tostring(info and info:getModVersion() or "?")
+        layout[#layout + 1] = id .. ":" .. Game.modFolder(info and info:getVersionDir() or nil) .. ":" .. tostring(info and info:getModVersion() or "?")
     end
     return { game = tostring(getCore():getVersion()), atlas = KnoxAtlas.version, mods = table.concat(KnoxAtlas.activeMods(), ";"), layout = table.concat(layout, ";") }
 end
 
 -- What differs between the manifest of the last session and this one, as the names of the parts. A
 -- part the last one did not record (the layout, in a manifest from before it was kept) is not a change.
+-- A layout written with absolute folders (before 2.3.1) is compared as Game.modFolder has them.
 function Game.manifestChanges(before, now)
     local changed = {}
     if before then
         for _, k in ipairs({ "game", "atlas", "mods", "layout" }) do
-            if before[k] ~= nil and before[k] ~= now[k] then changed[#changed + 1] = k end
+            local was, is = before[k], now[k]
+            if k == "layout" then was, is = Game.portableLayout(was), Game.portableLayout(is) end
+            if was ~= nil and was ~= is then changed[#changed + 1] = k end
         end
     end
     return changed
@@ -917,13 +1213,19 @@ function Game.checkManifest()
         return type(row.game) == "string" and type(row.atlas) == "string" and type(row.mods) == "string" and (row.layout == nil or type(row.layout) == "string") and row or nil
     end) or {})[1]
     local changed = Game.manifestChanges(before, now)
+    local tell = false
+    for _, k in ipairs(changed) do if k ~= "atlas" then tell = true end end
     if #changed > 0 then
         Log.info("manifest", { what = "changed since last session", changed = changed, before = before, now = now })
-        if before.game ~= now.game or before.mods ~= now.mods or (before.layout ~= nil and before.layout ~= now.layout) then Game.tell("indexChanged") end
+        if tell then Game.tell("indexChanged") end
     end
     -- Written in the background: a first write creates files, which takes a while.
-    -- (Also once for a manifest from before the layout of the mods was kept.)
-    if not before or #changed > 0 or before.layout == nil then
+    -- (Also once for a manifest from before the layout of the mods was kept, and once for one that holds
+    -- the mods' absolute folders: the same layout, written again without what leads to the mods folders.)
+    if before and #changed == 0 and before.layout ~= nil and before.layout ~= now.layout then
+        Log.info("manifest", { what = "the same mods, written again without the folders above the mods folders" })
+    end
+    if not before or #changed > 0 or before.layout == nil or before.layout ~= now.layout then
         local step, out = Store.saveJob("manifest", { now })
         Work.add("manifestSave", step, function() if not out.ok then Log.warn("manifest", { what = "not saved" }) end end)
     end
@@ -970,10 +1272,14 @@ function Game.startOver()
     if not Game.loaded then return false end
     Game.save("starting over")
     if not Store.startOver(getGameTime():getWorldAgeHours()) then return false end
-    -- Nothing begun in the old history may end in the new one.
+    -- Nothing begun in the old history may end in the new one, its failed saves included.
+    Game.othersFailures, Game.derivedFailures = 0, 0
     stopDrafts()
     stopOthers()
+    stopDerived()
     for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave", "access" }) do Work.cancel(key) end
+    -- The new history is looked at at once, not when the old look's AGAIN_MS is up.
+    lastLook = nil
     if Game.onStartOver then Game.onStartOver() end
     for _, k in ipairs(Game.KEPT) do k.module.reset() end
     Watch.reset()
@@ -1050,7 +1356,11 @@ function Game.tick()
         -- The minimap follows speed even with the world map closed.
         if Game.onFastTick then Log.guard("fast", Game.onFastTick) end
         if not isGamePaused() then
-            Log.guard("watch", Watch.tick, player)
+            -- Every player on this machine (split screen) has a loot window of their own.
+            for i = 0, getNumActivePlayers() - 1 do
+                local p = getSpecificPlayer(i)
+                if p then Log.guard("watch", Watch.tick, p) end
+            end
             Log.guard("rechecks", Watch.rechecks)
         end
     end

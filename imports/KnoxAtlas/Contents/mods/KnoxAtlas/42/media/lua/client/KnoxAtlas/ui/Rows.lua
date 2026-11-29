@@ -1,6 +1,8 @@
 -- A scrolling list used for search results, places, contents and stops. Rows:
 --   { title, sub?, right?, icon? | script?, color?, header?, run?, menu?, stop?,
---     tick? = { on = function, flip = function } for a tick box in front }
+--     tick? = { on = function, flip = function } for a tick box in front,
+--     lines? = { text, ... } said in full under the title, each broken into as many lines as
+--     the row's width needs (instead of `sub`, which is one line cut to fit) }
 -- Mouse, wheel, keyboard and controller all work; `reorder` turns on dragging. A list
 -- clicked takes the keyboard (Rows.focused) until Escape, a click on the map or another
 -- list: Up and Down move the highlight, Enter does what a click does, Shift+F10 or the
@@ -23,14 +25,38 @@ function Rows:new(x, y, w, h)
     return o
 end
 
-function Rows:rowHeight(row) return row.header and (Theme.smallH + 10) or (row.sub and Theme.row or Theme.smallH + 12) end
+-- Where a row's text starts and ends in a list `width` wide, for a row `height` tall: after the
+-- tick box, the icon and the number, as drawRow puts them, to the right edge less the padding.
+function Rows.textSpan(row, width, height)
+    local x = Theme.pad
+    if row.tick then x = x + TICK + 2 end
+    if row.script or row.icon then x = x + math.min(height - 8, 28) + 6 end
+    if row.number then x = x + 24 end
+    return x, width - Theme.pad - 4
+end
+
+-- A row's height in a list `width` wide. A row with `lines` has them broken to fit now
+-- (row.wrapped), one line of text under the title for each.
+function Rows.layout(row, width)
+    if row.header then return Theme.smallH + 10 end
+    if row.lines then
+        local x, right = Rows.textSpan(row, width, Theme.row)
+        local wrapped = {}
+        for _, line in ipairs(row.lines) do
+            for _, part in ipairs(Theme.wrap(line, right - x)) do wrapped[#wrapped + 1] = part end
+        end
+        row.wrapped = wrapped
+        return math.max(Theme.row, 8 + Theme.smallH * (1 + #wrapped))
+    end
+    return row.sub and Theme.row or Theme.smallH + 12
+end
 
 function Rows:setRows(rows, keep)
     self.rows = rows
     self.total = 0
     for _, row in ipairs(rows) do
         row.top = self.total
-        row.height = self:rowHeight(row)
+        row.height = Rows.layout(row, self.width)
         self.total = self.total + row.height
     end
     if not keep then self.scroll, self.index = 0, 0 end
@@ -40,6 +66,13 @@ function Rows:setRows(rows, keep)
     end
     self:clamp()
     if self.follow then self:showRow(self.index) end
+end
+
+-- Lines broken to fit are broken again for a new width (the dock sets it after the rows).
+function Rows:setWidth(w)
+    local changed = w ~= self.width
+    ISPanelJoypad.setWidth(self, w)
+    if changed then self:setRows(self.rows, true) end
 end
 
 function Rows:clamp() self.scroll = Util.clamp(self.scroll, 0, math.max(0, (self.total or 0) - self.height)) end
@@ -99,12 +132,19 @@ function Rows:drawRow(i, row, y)
     end
     local right = self.width - Theme.pad - 4
     if row.right then
-        self:drawTextRight(row.right, right, y + (row.sub and 4 or (row.height - Theme.smallH) / 2), Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small)
+        self:drawTextRight(row.right, right, y + ((row.sub or row.wrapped) and 4 or (row.height - Theme.smallH) / 2), Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small)
         right = right - Theme.width(row.right) - 8
     end
     local c = row.color or Theme.text
     local fade = row.faded and 0.5 or 1
-    if row.sub then
+    x = Rows.textSpan(row, self.width, row.height)
+    if row.wrapped then
+        self:drawText(Theme.fit(row.title, right - x), x, y + 4, c[1], c[2], c[3], fade, Theme.small)
+        local subRight = self.width - Theme.pad - 4
+        for k, line in ipairs(row.wrapped) do
+            self:drawText(Theme.fit(line, subRight - x), x, y + 4 + Theme.smallH * k, Theme.dim[1], Theme.dim[2], Theme.dim[3], fade, Theme.small)
+        end
+    elseif row.sub then
         self:drawText(Theme.fit(row.title, right - x), x, y + 4, c[1], c[2], c[3], fade, Theme.small)
         local subRight = self.width - Theme.pad - 4
         self:drawText(Theme.fit(row.sub, subRight - x), x, y + 4 + Theme.smallH, Theme.dim[1], Theme.dim[2], Theme.dim[3], fade, Theme.small)

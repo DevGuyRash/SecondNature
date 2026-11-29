@@ -1746,6 +1746,99 @@ test("access: kept with the world whole, and a damaged row is not taken", functi
     Access.reset()
     eq(Access.count, 0) eq(Access.value("1000,0,1010,10:b-1"), nil)
 end)
+test("access: the building let go is always the one seen longest ago, and finding it does not look at every one kept", function()
+    local most = Access.MOST
+    local function way(x) return { x = x, y = 0, z = 0, edge = "N", code = "C" } end
+    -- Work counted by the Lua machine itself: instructions, in tens.
+    local function cost(n)
+        Access.reset()
+        Access.MOST = n
+        for i = 1, n do Access.see(tostring(i * 10) .. ",0," .. tostring(i * 10 + 5) .. ",5", { way(i * 10) }, i) end
+        local count = 0
+        debug.sethook(function() count = count + 1 end, "", 10)
+        local _, let = Access.see("99990,0,99995,5", { way(99990) }, n + 1)
+        debug.sethook()
+        eq(let, "10,0,15,5", "the first seen goes")
+        return count
+    end
+    local small, large = cost(20), cost(2000)
+    -- A hundred times as many kept: a scan of them all would cost about a hundred times as much.
+    assert(large < 3 * small, "with 2000 kept " .. large .. "0 instructions, with 20 " .. small .. "0")
+    -- Against the rule worked out by hand at every step: seen again, seen anew past the limit, and
+    -- loaded, the one let go is the earliest seen (then the smallest id), whatever came before.
+    Access.reset()
+    Access.MOST = 50
+    math.randomseed(11)
+    local at, now = {}, 0
+    for step = 1, 2000 do
+        if step % 7 == 0 then now = now + 1 end
+        local k = math.random(1, 120)
+        local id = tostring(k * 10) .. ",0," .. tostring(k * 10 + 5) .. ",5"
+        local want = nil
+        if not at[id] and Access.count >= Access.MOST then
+            for other, t in pairs(at) do
+                local w = want and at[want]
+                if not want or t < w or (t == w and other < want) then want = other end
+            end
+        end
+        local _, let = Access.see(id, { way(k * 10) }, now)
+        eq(let, want, "step " .. step)
+        if let then at[let] = nil end
+        at[id] = math.max(at[id] or 0, math.floor(now * 10))
+    end
+    eq(Access.count, 50)
+    -- Read back, then past a lower limit: the earliest go first, as before.
+    local rows = Access.rows()
+    Access.MOST = 10
+    Access.load(rows)
+    local left = {}
+    for id in pairs(Access.byId) do left[#left + 1] = id end
+    eq(#left, 10)
+    table.sort(rows, function(a, b) if a.at ~= b.at then return a.at > b.at end return a.id > b.id end)
+    for i = 1, 10 do eq(Access.byId[rows[i].id] ~= nil, true, "one of the ten seen last: " .. rows[i].id) end
+    Access.MOST = most
+    Access.reset()
+end)
+test("buildings near a point are found a bounded number of the map's grid entries a step, the same ones as in one go", function()
+    local savedB, savedC = World.buildings, World.cells
+    -- 900 small buildings 10 tiles apart in a 300 by 300 square: nine cells of 100 tiles.
+    local list, cells = {}, {}
+    for i = 0, 29 do
+        for j = 0, 29 do
+            local b = { index = #list + 1, id = "b" .. i .. "," .. j, x = i * 10, y = j * 10, x2 = i * 10 + 4, y2 = j * 10 + 4 }
+            list[#list + 1] = b
+            local key = math.floor(b.x / 100) .. "," .. math.floor(b.y / 100)
+            cells[key] = cells[key] or {}
+            table.insert(cells[key], b.index)
+        end
+    end
+    -- Every read of a building counted.
+    local reads = 0
+    World.cells = cells
+    World.buildings = setmetatable({}, { __index = function(_, k) reads = reads + 1 return list[k] end })
+    local got = {}
+    local step = World.nearJob(150, 150, 60, 25, function(b, d) got[#got + 1] = b.id .. "=" .. d end)
+    local most, steps = 0, 0
+    repeat
+        reads = 0
+        local done = step()
+        steps = steps + 1
+        if reads > most then most = reads end
+    until done
+    eq(most <= 25, true, "a step read " .. most) eq(steps > 4, true, "in several steps: " .. steps)
+    -- By hand: a box within 60 tiles of (150, 150), as the distance from the point to the box.
+    local want = {}
+    for _, b in ipairs(list) do
+        local dx, dy = math.max(b.x - 150, 0, 150 - b.x2), math.max(b.y - 150, 0, 150 - b.y2)
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d <= 60 then want[#want + 1] = b.id .. "=" .. d end
+    end
+    table.sort(got) table.sort(want)
+    eq(#got, #want) eq(table.concat(got, ";"), table.concat(want, ";"))
+    local near = World.near(150, 150, 60)
+    eq(#near, #want) eq(near[1].d, 0, "nearest first") eq(near[#near].d <= 60, true)
+    World.buildings, World.cells = savedB, savedC
+end)
 
 -- Zombies the player saw (NAV-05) ----------------------------------------------------------------------
 local Sightings = require "KnoxAtlas/Sightings"
@@ -2150,6 +2243,24 @@ do
         local there = Memory.find("30,30,0:crate:0", 30, 30)
         assert(there) eq(there.note, "B") eq(there.first, 1)
     end)
+    test("split screen: each player's loot window is followed apart, each look its own visit", function()
+        Memory.reset() Watch.reset()
+        local savedLoot = getPlayerLoot
+        local a, b = piece(square(60, 60), { "crate" }), piece(square(70, 70), { "fridge" })
+        local shown = { [0] = a.containers[1], [1] = b.containers[1] }
+        getPlayerLoot = function(n) return { isReallyVisible = function() return true end, isCollapsed = false, inventoryPane = { inventory = shown[n] } } end
+        local function local_(n) return { classes = { IsoPlayer = true }, isLocalPlayer = function() return true end, getPlayerNum = function() return n end,
+            isDead = function() return false end, isAsleep = function() return false end } end
+        local p0, p1 = local_(0), local_(1)
+        Watch.tick(p0) Watch.tick(p1)
+        eq(Watch.visits[0].key, "60,60,0:crate:0") eq(Watch.visits[1].key, "70,70,0:fridge:0", "player 2's look is a visit of its own")
+        eq(Watch.visit.key, "60,60,0:crate:0", "Watch.visit stays player 1's")
+        -- Player 2 closes their window: only their visit ends.
+        shown[1] = nil
+        Watch.tick(p1)
+        eq(Watch.visits[1], nil) eq(Watch.visits[0].key, "60,60,0:crate:0")
+        getPlayerLoot = savedLoot
+    end)
     test("a rotation whose put down did not happen is not taken for part of a later put down", function()
         Memory.reset() Watch.reset() Watch.moveHooked = false Watch.rotating = {}
         local itemA, itemB, made, placed = item("Moveables.Crate"), item("Moveables.Crate"), nil, nil
@@ -2245,6 +2356,101 @@ do
         bin.list = {}
         now = now + 250 Watch.rechecks()
         local r = Memory.find("3,4,0:garbage:0", 3, 4) eq(r.count, 0) eq(r.change, nil) eq(Watch.recheck, nil)
+    end)
+    test("split screen: a transfer by any of this machine's players moves the baseline, one by a player elsewhere does not", function()
+        Memory.reset() Watch.reset() Watch.transferHooked = false
+        local Snap = require "KnoxAtlas/Snap"
+        local snapPlayer = Snap.player
+        Snap.player = function() return nil end
+        -- IsoPlayer.isLocalPlayer, from javap -c (42.22.2): false on a server, else whether the player is one of
+        -- IsoPlayer.players[0 .. numPlayers - 1], the split screen slots (getSpecificPlayer(0..3)).
+        local players, numPlayers = {}, 2
+        local function character(slot)
+            local p = { classes = { IsoPlayer = true } }
+            p.isLocalPlayer = function(self) for i = 1, numPlayers do if players[i] == self then return true end end return false end
+            p.getPlayerNum = function() return slot end
+            return p
+        end
+        players[1], players[2] = character(0), character(1)
+        local elsewhere = character(-1)
+        ISInventoryTransferAction = { start = function() end, stop = function() end, checkQueueList = function() end,
+            perform = function(self)
+                for i, x in ipairs(self.srcContainer.list) do if x == self.item then table.remove(self.srcContainer.list, i) break end end
+                table.insert(self.destContainer.list, self.item)
+            end }
+        local ok, why = pcall(function()
+            Watch.installTransfers()
+            local crate = piece(square(3, 4), { "crate" }, { { item("Base.Axe"), item("Base.Saw"), item("Base.Nails") } }).containers[1]
+            Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { ["Base.Axe"] = 1, ["Base.Saw"] = 1, ["Base.Nails"] = 1 }, count = 3, at = 1 }, true)
+            local function bag()
+                local b = { list = {} }
+                b.getType, b.getParent, b.getVehiclePart = function() return "none" end, function() return nil end, function() return nil end
+                b.getItems = function() return java(b.list) end
+                b.contains = function(_, it) for _, x in ipairs(b.list) do if x == it then return true end end return false end
+                return b
+            end
+            local function take(who, it) ISInventoryTransferAction.perform({ character = who, item = it, srcContainer = crate, destContainer = bag() }) end
+            -- The second player (slot 1) takes the axe: the player's own, so the baseline moves and it is no change.
+            take(players[2], crate.list[1])
+            now = now + 300 Watch.rechecks()
+            local r = Memory.find("3,4,0:crate:0", 3, 4)
+            eq(r.items["Base.Axe"], nil, "slot 1's own transfer moved the baseline") eq(r.count, 2) eq(r.change, nil)
+            -- The first player the saw: the same.
+            take(players[1], crate.list[1])
+            now = now + 300 Watch.rechecks()
+            eq(Memory.find("3,4,0:crate:0", 3, 4).count, 1)
+            -- A player who is not one of this machine's: nothing is looked at again, the baseline stands.
+            take(elsewhere, crate.list[1])
+            now = now + 300 Watch.rechecks()
+            eq(Memory.find("3,4,0:crate:0", 3, 4).count, 1, "not this machine's player: not the player's own")
+        end)
+        Snap.player = snapPlayer
+        ISInventoryTransferAction, Watch.transferHooked = nil, false
+        if not ok then error(why, 0) end
+    end)
+    test("a look at the ways in asks the game about a bounded number of squares a step, however many ways a building has", function()
+        local Access = require "KnoxAtlas/Access"
+        local savedCell, savedB, savedC = getCell, World.buildings, World.cells
+        Access.reset()
+        -- A building of 35 by 35 tiles at (85, 85) with all 64 ways it may keep: doors seen closed
+        -- on its north wall (y = 85) and west wall (x = 85), within reach of a player at (100, 100).
+        local id = "85,85,120,120"
+        local ways = {}
+        for i = 0, 31 do
+            ways[#ways + 1] = { x = 85 + i, y = 85, z = 0, edge = "N", code = "C" }
+            ways[#ways + 1] = { x = 85, y = 86 + i, z = 0, edge = "W", code = "C" }
+        end
+        eq((Access.see(id, ways, 10)), 64)
+        World.buildings = { { index = 1, id = id, x = 85, y = 85, x2 = 120, y2 = 120, title = "Shop", rooms = {} } }
+        World.cells = { ["0,0"] = { 1 }, ["1,0"] = { 1 }, ["0,1"] = { 1 }, ["1,1"] = { 1 } }
+        -- Every square is loaded and in sight, and holds no door or window now.
+        local calls = 0
+        local cell = { getGridSquare = function(_, x, y, z)
+            calls = calls + 1
+            local sq = { getX = function() return x end, getY = function() return y end, getZ = function() return z end }
+            sq.isCanSee = function() calls = calls + 1 return true end
+            sq.getSpecialObjects = function() calls = calls + 1 return java({}) end
+            sq.hasWindowFrame = function() return false end -- no empty window frames here
+            return sq
+        end }
+        getCell = function() return cell end
+        local who = { getPlayerNum = function() return 0 end, getX = function() return 100.5 end, getY = function() return 100.5 end }
+        local step = Watch.waysJob(who)
+        local most, steps = 0, 0
+        repeat
+            calls = 0
+            local done = step()
+            steps = steps + 1
+            if calls > most then most = calls end
+        until done
+        -- A scan step asks about STEP (48) squares, two calls each: no step of the look asks more. A
+        -- probe asks about two squares, one in sight, and what is on one (four calls): all 64 at once was 256.
+        assert(most <= 2 * Watch.STEP, "a step made " .. most .. " calls")
+        -- Loaded, in sight, nothing on the edge: every way seen removed, so the building has ways through.
+        local s = Access.summary(id)
+        eq(s.n, 64) eq(s.codes.X, 64) eq(Access.value(id), "open")
+        getCell, World.buildings, World.cells = savedCell, savedB, savedC
+        Access.reset()
     end)
     for k, v in pairs(saved) do _G[k] = v end
     getTimestampMs, isClient, getGameTime, instanceof = saved.getTimestampMs, saved.isClient, saved.getGameTime, saved.instanceof
@@ -5725,11 +5931,12 @@ do
         Access.reset()
         local Watch = require "KnoxAtlas/Watch"
         local Work = require "KnoxAtlas/Work"
-        local saved = { getCell = getCell, getGameTime = getGameTime, getTimestampMs = getTimestampMs, instanceof = instanceof, getSpecificPlayer = getSpecificPlayer }
+        local saved = { getCell = getCell, getGameTime = getGameTime, getTimestampMs = getTimestampMs, instanceof = instanceof, getSpecificPlayer = getSpecificPlayer, IsoDoor = IsoDoor }
         local hour = 12
         getGameTime = function() return { getWorldAgeHours = function() return hour end } end
         getTimestampMs = function() return 0 end
         instanceof = function(o, cls) return type(o) == "table" and o.classes ~= nil and o.classes[cls] == true end
+        IsoDoor = { getDoubleDoorIndex = function(o) return o.part or -1 end } -- no double doors here
         local squares = {}
         getCell = function() return { getGridSquare = function(_, x, y, z) return squares[x .. "," .. y .. "," .. z] end } end
         -- Building 1 of scopeIndex, as the game hands it: a square's building has the def.
@@ -5738,8 +5945,12 @@ do
             local s = { objects = {} }
             s.getX, s.getY, s.getZ = function() return x end, function() return y end, function() return 0 end
             s.getBuilding = function() return inside and house or nil end
+            s.isInARoom = function() return inside end
             s.isCanSee = function() return seen end
             s.getSpecialObjects = function() return list(s.objects) end
+            -- No window frames on these squares (the next test has them).
+            s.getObjects = function() return list(s.objects) end
+            s.hasWindowFrame = function() return false end
             squares[x .. "," .. y .. ",0"] = s
             return s
         end
@@ -5814,6 +6025,176 @@ do
         Watch.wayRemoved({ classes = { IsoObject = true } })
         eq(Access.version, before)
         getCell, getGameTime, getTimestampMs, instanceof, getSpecificPlayer = saved.getCell, saved.getGameTime, saved.getTimestampMs, saved.instanceof, saved.getSpecificPlayer
+        IsoDoor = saved.IsoDoor
+        Access.reset()
+    end)
+
+    -- Engine facts this follows (javap -c, 42.22.2): CellLoader adds a map window frame as an
+    -- IsoWindowFrame with AddObject, so it is in getObjects() and not in getSpecialObjects();
+    -- hasWindow() is an IsoWindow on that edge of its square; canClimbThrough refuses a barricade
+    -- and otherwise only what it refuses for a window too; it has no isExterior (IsoWindow.isExterior is "exactly one side isInARoom").
+    -- IsoDoor.toggleDoubleDoorObject opens a double door by RemoveTileObject on its middle leaves
+    -- (which fires OnObjectAboutToBeRemoved) and a new door on the square beside.
+    -- A window the player built (javap -c, 42.22.2): an IsoThumpable whose sprite has WindowN or
+    -- WindowW (IsoObject.isWindow), among the special objects; canClimbThrough refuses only a
+    -- barricade (and what it refuses for any window); its `open` is the door code's, never a
+    -- window's; it has no broken state; a window fitted on its edge is the game's "window in frame".
+    test("access: an empty window frame or built window is a way through; a window taken out of its frame leaves one; a double door opened is not a door taken away", function()
+        scopeIndex()
+        Access.reset()
+        local Watch = require "KnoxAtlas/Watch"
+        local Work = require "KnoxAtlas/Work"
+        local saved = { getCell = getCell, getGameTime = getGameTime, getTimestampMs = getTimestampMs, instanceof = instanceof, getSpecificPlayer = getSpecificPlayer, IsoDoor = IsoDoor }
+        local hour = 20
+        getGameTime = function() return { getWorldAgeHours = function() return hour end } end
+        getTimestampMs = function() return 0 end
+        instanceof = function(o, cls) return type(o) == "table" and o.classes ~= nil and o.classes[cls] == true end
+        IsoDoor = { getDoubleDoorIndex = function(o) return o.part or -1 end }
+        local squares = {}
+        getCell = function() return { getGridSquare = function(_, x, y, z) return squares[x .. "," .. y .. "," .. z] end } end
+        local house = { getDef = function() return building(0, 0, "kitchen", "bedroom") end }
+        -- A square keeps its special objects (doors, windows) and its other objects (frames); the
+        -- game's getObjects holds both, and hasWindowFrame is whether an IsoWindowFrame is among them.
+        local function square(x, y, inside, seen)
+            local s = { special = {}, other = {} }
+            s.getX, s.getY, s.getZ = function() return x end, function() return y end, function() return 0 end
+            s.getBuilding = function() return inside and house or nil end
+            s.isInARoom = function() return inside end
+            s.isCanSee = function() return seen end
+            s.getSpecialObjects = function() return list(s.special) end
+            s.getObjects = function()
+                local all = {}
+                for _, o in ipairs(s.special) do all[#all + 1] = o end
+                for _, o in ipairs(s.other) do all[#all + 1] = o end
+                return list(all)
+            end
+            s.hasWindowFrame = function()
+                for _, o in ipairs(s.other) do if o.classes.IsoWindowFrame then return true end end
+                return false
+            end
+            squares[x .. "," .. y .. ",0"] = s
+            return s
+        end
+        local function noLock() error("a lock was read", 2) end
+        local function window(sq, north)
+            local o = { classes = { IsoObject = true, IsoWindow = true }, isNorth = function() return north end, isOpen = function() return false end, isLocked = noLock,
+                isPermaLocked = noLock, isSmashed = function() return false end, isGlassRemoved = function() return false end, isBarricaded = function() return false end,
+                isExterior = function() return true end, getSquare = function() return sq end }
+            sq.special[#sq.special + 1] = o
+            return o
+        end
+        -- No isExterior: a frame has none, so asking one fails the test.
+        local function frame(sq, north, barricaded)
+            local o = { classes = { IsoObject = true, IsoWindowFrame = true }, isNorth = function() return north end, isBarricaded = function() return barricaded == true end,
+                getSquare = function() return sq end }
+            o.hasWindow = function()
+                for _, w in ipairs(sq.special) do if w.classes.IsoWindow and w.isNorth() == north then return true end end
+                return false
+            end
+            sq.other[#sq.other + 1] = o
+            return o
+        end
+        local function door(sq, north, part)
+            local o = { classes = { IsoObject = true, IsoDoor = true }, part = part, isNorth = function() return north end, isOpen = function() return false end,
+                isLockedByKey = noLock, isLocked = noLock, isBarricaded = function() return false end, isExterior = function() return true end, getSquare = function() return sq end }
+            sq.special[#sq.special + 1] = o
+            return o
+        end
+        -- Asking a built window whether it is open, or for any lock, fails the test.
+        local function built(sq, north, barricaded)
+            local o = { classes = { IsoObject = true, IsoThumpable = true }, isDoor = function() return false end, isWindow = function() return true end,
+                isNorth = function() return north end, isBarricaded = function() return barricaded == true end, isOpen = function() error("a built window's open was read", 2) end,
+                isLocked = noLock, isLockedByKey = noLock, isLockedByPadlock = noLock, getLockedByCode = noLock, getSquare = function() return sq end }
+            sq.special[#sq.special + 1] = o
+            return o
+        end
+        local function take(sq, o)
+            for _, l in ipairs({ sq.special, sq.other }) do
+                for i = #l, 1, -1 do if l[i] == o then table.remove(l, i) end end
+            end
+        end
+        for x = -1, 10 do square(x, -1, false, true) end
+        for y = 0, 10 do square(-1, y, false, true) end
+        for x = 0, 10 do for y = 0, 10 do square(x, y, true, true) end end
+        -- North wall (across is y -1, outside): an empty frame, a barricaded empty frame, a frame
+        -- holding a closed window, and an empty frame seen from neither side.
+        frame(squares["2,0,0"], true)
+        frame(squares["4,0,0"], true, true)
+        local win6 = window(squares["6,0,0"], true)
+        frame(squares["6,0,0"], true)
+        frame(squares["8,0,0"], true)
+        squares["8,0,0"].isCanSee = function() return false end
+        squares["8,-1,0"].isCanSee = function() return false end
+        -- Inside, between two rooms: an empty frame on the west edge of 5,5 (across 4,5, also a room).
+        frame(squares["5,5,0"], false)
+        -- Windows the player built: on the north wall an empty one, a barricaded one and one with a
+        -- closed window fitted; one between two squares of the house (1,5 west, across 0,5); one in
+        -- a yard with no building on either side.
+        local built3 = built(squares["3,0,0"], true)
+        built(squares["5,0,0"], true, true)
+        -- (the window first among the square's objects, so the frame's reading would come last)
+        local win7 = window(squares["7,0,0"], true)
+        built(squares["7,0,0"], true)
+        built(squares["1,5,0"], false)
+        built(square(20, 20, false, true), true)
+        square(20, 19, false, true)
+        -- West wall (across is x -1, outside): a double door, parts 1 to 4 at y 2 to 5, shut.
+        local leaves = {}
+        for i = 1, 4 do leaves[i] = door(squares["0," .. (i + 1) .. ",0"], false, i) end
+        local player = { getPlayerNum = function() return 0 end, getX = function() return 5 end, getY = function() return 5 end, getZ = function() return 0 end }
+        getSpecificPlayer = function() return player end
+        Work.finish(Watch.waysJob(player))
+        local s = Access.summary("0,0,10,10")
+        eq(s.n, 10, "frames at 2,0 and 4,0, the window at 6,0 (its frame is the window's), built windows at 3,0 and 5,0, the window at 7,0 (its built frame is the window's), the double door's 4 parts")
+        eq(s.codes.o, 2, "the empty frame and the empty built window: ways through, as a window open") eq(s.codes.b, 2, "the barricaded frame and built window")
+        eq(s.codes.c, 2, "the windows in their frames")
+        eq(Access.count, 1, "the yard's built window belongs to no building")
+        eq(s.codes.C, 4) eq(s.value, "open")
+        local function byKey()
+            local out = {}
+            for _, w in ipairs(Access.ways("0,0,10,10")) do out[w.x .. "," .. w.y .. w.edge] = w end
+            return out
+        end
+        eq(byKey()["8,0N"], nil, "not seen from either side") eq(byKey()["5,5W"], nil, "between two rooms: no way in")
+        eq(byKey()["1,5W"], nil, "a built window inside the house: no way in")
+        eq(byKey()["3,0N"].code, "o") eq(byKey()["5,0N"].code, "b") eq(byKey()["7,0N"].code, "c")
+        -- The window taken out of its frame (OnObjectAboutToBeRemoved with it still there): the
+        -- frame stays, so the way is an empty frame now, not a gap.
+        hour = 21
+        Watch.wayRemoved(win6)
+        take(squares["6,0,0"], win6)
+        eq(byKey()["6,0N"].code, "o") near(byKey()["6,0N"].at, 21)
+        -- The frame at 2,0 taken away with its wall: a gap.
+        local f2 = squares["2,0,0"].other[1]
+        Watch.wayRemoved(f2)
+        take(squares["2,0,0"], f2)
+        eq(byKey()["2,0N"].code, "x")
+        -- The same for a built one: its window taken out leaves it empty; it taken down is a gap.
+        Watch.wayRemoved(win7)
+        take(squares["7,0,0"], win7)
+        eq(byKey()["7,0N"].code, "o")
+        Watch.wayRemoved(built3)
+        take(squares["3,0,0"], built3)
+        eq(byKey()["3,0N"].code, "x")
+        -- The double door opened: the game takes parts 2 and 3 off their squares (the event fires
+        -- for each) and puts an open door on the square beside each. Not a door taken away, by the
+        -- event or by the next look.
+        hour = 22
+        local before = Access.version
+        for i = 2, 3 do
+            Watch.wayRemoved(leaves[i])
+            take(squares["0," .. (i + 1) .. ",0"], leaves[i])
+            leaves[i] = door(squares["1," .. (i + 1) .. ",0"], true, i)
+        end
+        eq(Access.version, before, "the event changed nothing")
+        Work.finish(Watch.waysJob(player))
+        eq(byKey()["0,3W"].code, "C", "kept as last seen: the leaf only swung") eq(byKey()["0,4W"].code, "C") near(byKey()["0,3W"].at, 20)
+        -- Every part of it destroyed: nothing of a double door is left within reach, so the ways are gone.
+        hour = 23
+        for i = 1, 4 do take(leaves[i].getSquare(), leaves[i]) end
+        Work.finish(Watch.waysJob(player))
+        for y = 2, 5 do eq(byKey()["0," .. y .. "W"].code, "X", "0," .. y) end
+        getCell, getGameTime, getTimestampMs, instanceof, getSpecificPlayer, IsoDoor = saved.getCell, saved.getGameTime, saved.getTimestampMs, saved.instanceof, saved.getSpecificPlayer, saved.IsoDoor
         Access.reset()
     end)
 end
@@ -6526,6 +6907,7 @@ test("saving: sightings of other players reach the disk before the container mem
     local clock3 = 0
     getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
     local function run() for _ = 1, 20 do Work.tick(5, 5) end end
+    local ok, why = pcall(function()
     Others.reset() Others.dirty = true
     Game.saveSoon() run()
     eq(order[1], "others", "the sightings first") eq(order[2], "memory", "then the memory")
@@ -6539,9 +6921,318 @@ test("saving: sightings of other players reach the disk before the container mem
     Others.dirty = true
     Game.save("test")
     eq(order[1], "others") eq(order[2], "memory")
+    end)
+    -- Put back whether or not it passed: a stand-in left in place would fail the tests after it.
     Store.saveJob, Store.save, Memory.saveJob, Memory.save, Store.world, Game.loaded, Store.stamp = saved.saveJob, saved.save, saved.memJob, saved.memSave, saved.world, saved.loaded, saved.stamp
     getTimestampMs, getGameTime = nil, realGameTime
     Others.reset()
+    if not ok then error(why, 0) end
+end)
+
+test("saving: sightings that cannot be written three rounds running are marked lost and the memory is saved; not held back for good", function()
+    resetIndexState()
+    local Game = require "KnoxAtlas/Game"
+    local Others = require "KnoxAtlas/Others"
+    local saved = { saveJob = Store.saveJob, save = Store.save, memJob = Memory.saveJob, world = Store.world, loaded = Game.loaded, stamp = Store.stamp, gt = getGameTime }
+    local order, hour = {}, 10
+    Store.stamp = function() return true end
+    Store.saveJob = function(name)
+        order[#order + 1] = name
+        local out = { ok = false, stop = function() end }
+        return function() out.ok = (name ~= "others") return true end, out
+    end
+    Store.save = function(name) order[#order + 1] = name return true end
+    Memory.saveJob = function() order[#order + 1] = "memory" return function() return true end, { written = 0, abandon = function() end } end
+    Store.world, Game.loaded, Game.othersFailures = "test", true, 0
+    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local function run() for _ = 1, 30 do Work.tick(5, 5) end end
+    local ok, why = pcall(function()
+    Others.reset() Others.Lost.reset() Others.savedAt = 8
+    local function memorySaved() for _, n in ipairs(order) do if n == "memory" then return true end end return false end
+    local function wrote(name) for _, n in ipairs(order) do if n == name then return true end end return false end
+    for round = 1, 2 do
+        order = {} Others.dirty = true hour = 10 + round
+        Game.saveSoon() run()
+        eq(memorySaved(), false, "round " .. round .. ": the memory waits")
+    end
+    eq(Others.near(0, 0, nil, 9, 11), "unseen", "nothing marked lost yet")
+    order = {} Others.dirty = true hour = 13
+    Game.saveSoon() run()
+    eq(memorySaved(), true, "the third round saves the memory")
+    eq(wrote("otherslost"), true, "after the lost mark was written")
+    -- In this session the sightings in memory are whole: nothing is lost here. The mark, from 8
+    -- (the last write) to 13, is for a restart.
+    eq(Others.near(0, 0, nil, 9, 11), "unseen")
+    eq(Others.Lost.spans[1], 8) eq(Others.Lost.spans[2], 13)
+    -- The sightings written at last: the mark goes.
+    Store.saveJob = function(name) order[#order + 1] = name local out = { ok = false, stop = function() end } return function() out.ok = true return true end, out end
+    order = {} Others.dirty = true hour = 14
+    Game.saveSoon() run()
+    eq(#Others.Lost.spans, 0, "cleared once they are written")
+    end)
+    Store.saveJob, Store.save, Memory.saveJob, Store.world, Game.loaded, Store.stamp, getGameTime = saved.saveJob, saved.save, saved.memJob, saved.world, saved.loaded, saved.stamp, saved.gt
+    getTimestampMs = nil
+    Others.reset() Others.Lost.reset() Game.othersFailures = 0
+    if not ok then error(why, 0) end
+end)
+
+test("saving: the lost mark for sightings that could not be written is on disk, and back after a restart", function()
+    resetIndexState()
+    local Game = require "KnoxAtlas/Game"
+    local Others = require "KnoxAtlas/Others"
+    local saved = { gt = getGameTime, save = Store.save }
+    local hour = 12
+    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
+    files = {} Store.open(10)
+    Others.reset() Others.Lost.reset() Others.savedAt = 8
+    -- The sightings file cannot be written; any other can.
+    Store.save = function(name, rows) if name == "others" then return false end return saved.save(name, rows) end
+    eq(Game.markOthersLost(), true, "the mark itself was written")
+    -- A restart: the files read back as Game reads them, the sightings first, then the mark.
+    Others.reset() Others.Lost.reset()
+    Others.load(Store.load("others") or {})
+    Others.Lost.load(Store.load("otherslost") or {})
+    eq(Others.near(0, 0, nil, 9, 11), "lost", "between the last write (8) and now (12): not known after the restart")
+    eq(Others.near(0, 0, nil, 6, 7), "unseen", "before it: as it was")
+    -- Not even the mark can be written: the memory is held back (false).
+    Store.save = function() return false end
+    eq(Game.markOthersLost(), false)
+    Store.save, getGameTime = saved.save, saved.gt
+    Others.reset() Others.Lost.reset()
+end)
+test("saving: a full save writes the container memory only when the journal and the revisits it may be newer than were written", function()
+    resetIndexState()
+    local Game = require "KnoxAtlas/Game"
+    local Journal = require "KnoxAtlas/Journal"
+    local saved = { gt = getGameTime, save = Store.save, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
+    getGameTime = function() return { getWorldAgeHours = function() return 5 end } end
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local wrote, refuse = {}, {}
+    Store.stamp = function() return true end
+    Store.save = function(name) wrote[#wrote + 1] = name return not refuse[name] end
+    Memory.save = function() wrote[#wrote + 1] = "memory" return 0 end
+    Store.world, Game.loaded = "test", true
+    local function has(name) for _, n in ipairs(wrote) do if n == name then return true end end return false end
+    Journal.dirty = true refuse.journal = true
+    Game.save("test")
+    eq(has("memory"), false, "the journal was not written: the memory is not written over it")
+    eq(Journal.dirty, true, "and the journal is still to write")
+    wrote, refuse = {}, {}
+    Game.save("test")
+    eq(has("journal"), true) eq(has("memory"), true, "once it is written, the memory is")
+    Store.save, Memory.save, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.memSave, saved.world, saved.loaded, saved.stamp, saved.gt
+    getTimestampMs = nil
+end)
+
+test("saving: a journal that cannot be written three rounds running does not hold the memory back; the span is a gap in the journal after a restart", function()
+    resetIndexState()
+    local Game = require "KnoxAtlas/Game"
+    local Journal = require "KnoxAtlas/Journal"
+    local saved = { gt = getGameTime, save = Store.save, saveJob = Store.saveJob, memJob = Memory.saveJob, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
+    local hour = 20
+    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local memory = 0
+    local ok, why = pcall(function()
+        files = {} Store.open(10)
+        Store.stamp = function() return true end
+        -- The journal file cannot be written; the rest can (the real Store writes them).
+        Store.saveJob = function(name, rows)
+            if name == "journal" then local out = { ok = false, stop = function() end } return function() return true end, out end
+            return saved.saveJob(name, rows)
+        end
+        Memory.saveJob = function() memory = memory + 1 return function() return true end, { written = 0, abandon = function() end } end
+        Store.world, Game.loaded = Store.world, true
+        Game.derivedFailures, Game.derivedSavedAt = 0, 18
+        Game.Unsaved.reset()
+        local function round() Journal.dirty = true hour = hour + 1 Game.saveSoon() for _ = 1, 40 do Work.tick(5, 5) end end
+        round() round()
+        eq(memory, 0, "two rounds: the memory waits")
+        round()
+        eq(memory, 1, "the third: the span is kept and the memory saved")
+        -- A restart: the journal as on disk (nothing), then the kept span read back after it.
+        Journal.reset()
+        Game.Unsaved.load(Store.load("unsaved") or {})
+        local gap = Journal.entries[#Journal.entries]
+        assert(gap and gap.kind == "gap", "a gap in the journal")
+        eq(gap.why, "unsaved") eq(gap.since, 18, "since the journal was last written") eq(gap.at, 23)
+    end)
+    Store.save, Store.saveJob, Memory.saveJob, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.saveJob, saved.memJob, saved.world, saved.loaded, saved.stamp, saved.gt
+    getTimestampMs = nil
+    Journal.reset() Game.Unsaved.reset() Game.derivedFailures = 0
+    if not ok then error(why, 0) end
+end)
+test("saving: sightings marked lost start when this session last wrote them, or when it began, never at hour 0", function()
+    local Game = require "KnoxAtlas/Game"
+    local Others = require "KnoxAtlas/Others"
+    local saved = { gt = getGameTime, save = Store.save }
+    local hour = 50
+    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
+    Store.save = function() return true end
+    Others.reset() Others.Lost.reset()
+    -- Loaded at hour 50 (Game.KEPT's after for the sightings), nothing written since.
+    for _, k in ipairs(Game.KEPT) do if k.name == "others" and k.after then k.after(Others) end end
+    hour = 60
+    eq(Game.markOthersLost(), true)
+    -- The mark (for a restart) covers this session since it began (50), not earlier sessions' time.
+    eq(Others.Lost.spans[1], 50, "since the session began, never hour 0") eq(Others.Lost.spans[2], 60)
+    Store.save, getGameTime = saved.save, saved.gt
+    Others.reset() Others.Lost.reset() Others.savedAt = nil
+end)
+
+test("saving: spans kept for an unwritable journal are merged past 20, never dropped; cleared by a full save that writes it; the last write is when its rows were taken", function()
+    resetIndexState()
+    local Game = require "KnoxAtlas/Game"
+    local Journal = require "KnoxAtlas/Journal"
+    local saved = { gt = getGameTime, save = Store.save, saveJob = Store.saveJob, memJob = Memory.saveJob, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
+    local hour = 100
+    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local ok, why = pcall(function()
+        Store.stamp = function() return true end
+        local written = {}
+        Store.save = function(name, rows) written[name] = rows return true end
+        -- 25 failed sessions' spans, one hour each, 1..2, 3..4, ... 49..50.
+        Game.Unsaved.reset()
+        for i = 1, 25 do
+            Game.derivedSavedAt, hour = 2 * i - 1, 2 * i
+            eq(Game.markDerivedLost({ "journal" }), true)
+        end
+        local rows = Game.Unsaved.rows_
+        eq(#rows, 20)
+        -- The oldest six made one (1..12), the rest as they were: every hour lost is still covered.
+        eq(rows[1].since, 1) eq(rows[1].at, 12) eq(rows[2].since, 13) eq(rows[20].at, 50)
+        -- A full save that writes the journal: the spans go, and the file is written empty.
+        Store.world, Game.loaded = "test", true
+        Memory.save = function() return 0 end
+        Journal.dirty = true hour = 60
+        Game.save("test")
+        eq(#Game.Unsaved.rows_, 0) eq(written.unsaved and #written.unsaved, 0, "the kept spans cleared on disk")
+        -- The time of the last write is when the rows were taken, not when the write finished.
+        Store.saveJob = function(name, rows)
+            local out = { ok = false, stop = function() end }
+            return function() hour = hour + 0.5 out.ok = true return true end, out -- time passes while it is written
+        end
+        Memory.saveJob = function() return function() return true end, { written = 0, abandon = function() end } end
+        hour = 70 Journal.dirty = true
+        Game.saveSoon() for _ = 1, 40 do Work.tick(5, 5) end
+        eq(Game.derivedSavedAt, 70, "taken at 70, written after")
+    end)
+    Store.save, Store.saveJob, Memory.saveJob, Memory.save, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.saveJob, saved.memJob, saved.memSave, saved.world, saved.loaded, saved.stamp, saved.gt
+    getTimestampMs = nil
+    Journal.reset() Game.Unsaved.reset() Game.derivedFailures = 0
+    if not ok then error(why, 0) end
+end)
+
+test("saving: an unsaved gap is shown from its own file, never written into the journal (an older version would set it aside); earlier sessions' spans stay; revisits alone leave no gap", function()
+    local Game = require "KnoxAtlas/Game"
+    local Journal = require "KnoxAtlas/Journal"
+    local saved = { gt = getGameTime, save = Store.save }
+    getGameTime = function() return { getWorldAgeHours = function() return 100 end } end
+    local wrote = {}
+    Store.save = function(name, rows) wrote[name] = rows return true end
+    local ok, why = pcall(function()
+        Journal.reset() Game.Unsaved.reset()
+        Game.Unsaved.load({ { t = "gap", since = 80, at = 90 } })
+        local gap = Journal.entries[#Journal.entries]
+        eq(gap.why, "unsaved") eq(gap.transient, true)
+        for _, row in ipairs(Journal.rows()) do assert(row.why ~= "unsaved", "not in the journal file") end
+        -- This session's span, then the journal written: only this session's goes.
+        Game.derivedSavedAt = 95
+        eq(Game.markDerivedLost({ "journal" }), true)
+        eq(#Game.Unsaved.rows_, 2)
+        Game.Unsaved.written()
+        eq(#Game.Unsaved.rows_, 1) eq(Game.Unsaved.rows_[1].since, 80, "the earlier session's span stays")
+        -- Revisit counts not written: fewer pairs counted, no journal gap.
+        wrote = {}
+        eq(Game.markDerivedLost({ "revisit" }), true)
+        eq(wrote.unsaved, nil, "no gap written for revisits alone") eq(#Game.Unsaved.rows_, 1)
+        -- Past the journal's retention (28 days by default, 672 hours), a span is let go at load.
+        getGameTime = function() return { getWorldAgeHours = function() return 1000 end } end
+        Journal.reset() Game.Unsaved.reset()
+        Game.Unsaved.load({ { t = "gap", since = 1, at = 2 } })
+        eq(#Game.Unsaved.rows_, 0)
+    end)
+    Store.save, getGameTime = saved.save, saved.gt
+    Journal.reset() Game.Unsaved.reset()
+    if not ok then error(why, 0) end
+end)
+
+test("saving: an earlier session's span merged past 20 stays one of the earlier session's; the full save writes the sightings once, with their mark handled", function()
+    local Game = require "KnoxAtlas/Game"
+    local Others = require "KnoxAtlas/Others"
+    local saved = { gt = getGameTime, save = Store.save, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local ok, why = pcall(function()
+        getGameTime = function() return { getWorldAgeHours = function() return 200 end } end
+        local written = {}
+        Store.save = function(name, rows) written[#written + 1] = name return true end
+        -- 20 spans from earlier sessions, then one of this session's: the oldest two merge.
+        local rows = {}
+        for i = 1, 20 do rows[i] = { t = "gap", since = i * 2, at = i * 2 + 1 } end
+        Game.Unsaved.reset() Game.Unsaved.load(rows)
+        Game.derivedSavedAt = 190
+        eq(Game.markDerivedLost({ "journal" }), true)
+        eq(#Game.Unsaved.rows_, 20) eq(Game.Unsaved.rows_[1].since, 2) eq(Game.Unsaved.rows_[1].at, 5) eq(Game.Unsaved.rows_[1].loaded, true)
+        Game.Unsaved.written()
+        eq(#Game.Unsaved.rows_, 19, "only this session's span went") eq(Game.Unsaved.rows_[1].since, 2, "the merged earlier ones stay")
+        -- A full save: the sightings are written once, by the step that clears their mark.
+        Others.reset() Others.Lost.reset() Others.Lost.add(150, 160) Others.dirty = true
+        Store.world, Game.loaded, Store.stamp = "test", true, function() return true end
+        Memory.save = function() return 0 end
+        written = {}
+        Game.save("test")
+        local n = 0
+        for _, name in ipairs(written) do if name == "others" then n = n + 1 end end
+        eq(n, 1, "written once") eq(#Others.Lost.spans, 0, "the mark cleared with it")
+    end)
+    Store.save, Memory.save, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.memSave, saved.world, saved.loaded, saved.stamp, saved.gt
+    getTimestampMs = nil
+    Game.Unsaved.reset() Others.reset() Others.Lost.reset()
+    if not ok then error(why, 0) end
+end)
+
+test("saving: gaps shown from unsaved.txt never push real journal entries out nor mark it changed; the journal written clears this session's spans even when the revisits are not", function()
+    local Game = require "KnoxAtlas/Game"
+    local Journal = require "KnoxAtlas/Journal"
+    local saved = { gt = getGameTime, save = Store.save, saveJob = Store.saveJob, memJob = Memory.saveJob, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
+    getGameTime = function() return { getWorldAgeHours = function() return 900 end } end
+    local clock3 = 0
+    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local ok, why = pcall(function()
+        Journal.reset()
+        for i = 1, Journal.MOST do Journal.entries[i] = { kind = "change", at = 800 + i / 10, since = 700, key = "k" .. i, added = { a = 1 } } end
+        Journal.dirty = false
+        Game.Unsaved.reset()
+        Game.Unsaved.load({ { t = "gap", since = 600, at = 610 }, { t = "gap", since = 620, at = 630 } })
+        local real = 0
+        for _, e in ipairs(Journal.entries) do if not e.transient then real = real + 1 end end
+        eq(real, Journal.MOST, "every real entry kept") eq(Journal.dirty, false, "nothing new to write")
+        eq(#Journal.rows(), Journal.MOST)
+        -- This session's span; then a round where the journal is written and the revisits are not.
+        Game.derivedSavedAt = 880
+        Store.save = function() return true end
+        eq(Game.markDerivedLost({ "journal" }), true)
+        eq(#Game.Unsaved.rows_, 3)
+        local Revisit = require "KnoxAtlas/Revisit"
+        Store.stamp = function() return true end
+        Store.saveJob = function(name, rows) local out = { ok = (name ~= "revisit"), stop = function() end } return function() return true end, out end
+        Memory.saveJob = function() return function() return true end, { written = 0, abandon = function() end } end
+        Store.world, Game.loaded = "test", true
+        Journal.dirty, Revisit.dirty = true, true
+        Game.saveSoon() for _ = 1, 40 do Work.tick(5, 5) end
+        eq(#Game.Unsaved.rows_, 2, "this session's span went with the journal written") eq(Game.derivedSavedAt, 900)
+    end)
+    Store.save, Store.saveJob, Memory.saveJob, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.saveJob, saved.memJob, saved.world, saved.loaded, saved.stamp, saved.gt
+    getTimestampMs = nil
+    Journal.reset() Game.Unsaved.reset() Game.derivedFailures = 0
+    if not ok then error(why, 0) end
 end)
 
 -- A partition's builder leaves what is there alone until its last step (no half-built partition is visible).
@@ -6626,6 +7317,65 @@ do
         eq(job.none.region, 60, "the game gave no region: not known, counted apart")
         World.zonesAt = nil
         town2()
+    end)
+    test("a pattern is charged for its work: a step with a slow one costs about what a step without one does", function()
+        local Regex = require "KnoxAtlas/Regex"
+        index()
+        local list = {}
+        for i = 1, 60 do
+            local n = "north something long avenue road " .. i
+            list[i] = { name = n, lower = n, width = 6, pts = { 0, i * 10, 3000, i * 10 }, cum = { 0, 3000 }, length = 3000 }
+        end
+        streetsOf(list)
+        -- Work counted by the Lua machine itself: instructions, in hundreds.
+        local count = 0
+        local function counting(on) if on then debug.sethook(function() count = count + 1 end, "", 100) else debug.sethook() end end
+        local env = { known = function() return true end, knownBuilding = function() return true end }
+        local function worst(text)
+            local job = Search.job("kind:street " .. text, 0, 0, 100, env)
+            local most, steps = 0, 0
+            repeat
+                count = 0
+                counting(true)
+                local done = job.step()
+                counting(false)
+                steps = steps + 1
+                if count > most then most = count end
+            until done
+            return most, steps, job
+        end
+        -- The same streets and nothing matching: a word, and a pattern with word edges that
+        -- reads each name for a long time (several hundred of Regex.BUDGET) and finds nothing.
+        local plain = worst("zzzq")
+        local pattern = "\\b\\w+\\s\\w+q"
+        local slow, steps, job = worst("/" .. pattern .. "/")
+        eq(job.problem, nil, "not too slow to answer") eq(job.total, 0) eq(#job.results, 0)
+        -- One test of it on one name, outside the search.
+        local r = Regex.compile(pattern)
+        count = 0
+        counting(true)
+        local hit, work = r:matches(list[1].lower)
+        counting(false)
+        local one = count
+        eq(hit, false) eq(work > 100, true, "a slow test: " .. tostring(work))
+        -- A step does at least one thing: at most a step's worth of other work and one test past
+        -- it. Charged as one record, a step judged 20 names, twenty tests.
+        assert(slow <= plain + 2 * one, "worst step " .. slow .. "00 instructions; one without a pattern " .. plain .. "00, one test " .. one .. "00")
+        assert(steps >= 60, "a name or so a step: " .. steps .. " steps")
+        town2()
+    end)
+    test("a pattern's work is what its tests took, added up in Regex.work", function()
+        local Regex = require "KnoxAtlas/Regex"
+        local before = Regex.work
+        local r = Regex.compile("zz")
+        local _, a = r:matches("abc")
+        local _, b = r:matches(string.rep("q", 40))
+        -- Every character read costs one unit at least: three, then forty.
+        eq(a >= 3, true, tostring(a)) eq(b >= 40, true, tostring(b))
+        eq(Regex.work - before, a + b)
+        -- Given up: past BUDGET, and counted.
+        local _, c = Regex.compile("[a-z]+x"):matches(string.rep("q", 2 * Regex.BUDGET))
+        eq(c > Regex.BUDGET, true, tostring(c)) eq(Regex.work - before, a + b + c)
     end)
     test("how far off the route is a facet in four bands, composing like the others", function()
         index()
@@ -7052,6 +7802,27 @@ do
         -- Paused, or memory switched off: nothing read.
         Others.reset() isGamePaused = function() return true end Game.others(me) eq(Others.size(), 0)
     end)
+
+    run("a crash after the journal and revisits were written but before the container memory: what is found again is not entered or counted twice", function()
+        client = false
+        local c = crate(square(100, 100, "b7"), { "Base.Axe" }, true)
+        hour = 10 Watch.see(c, "test", true)
+        hour = 40 c.list[#c.list + 1] = item("Base.Nails")
+        local _, change = Watch.see(c, "test", true)
+        assert(change, "a change from the baseline of hour 10")
+        local function outcomes() local n = 0 for _, g in pairs(Revisit.groups) do n = n + g.s + g.f end return n end
+        eq(#Journal.entries, 1) eq(outcomes(), 1)
+        -- On disk: the journal and revisits as of hour 40, the container memory as of hour 10.
+        local journal, revisit = Json.decode(Json.encode(Journal.rows())), Json.decode(Json.encode(Revisit.rows()))
+        Memory.reset() Watch.reset() Journal.reset() Revisit.reset()
+        c.list = { item("Base.Axe") } hour = 10 Watch.see(c, "test", true)
+        Journal.load(journal) Revisit.load(revisit)
+        -- The player comes back the next day and finds the same.
+        hour = 50 c.list = { item("Base.Axe"), item("Base.Nails") }
+        Watch.see(c, "test", true)
+        eq(#Journal.entries, 1, "one entry for the one change") eq(Journal.entries[1].since, 10) eq(Journal.entries[1].at, 40)
+        eq(outcomes(), 1, "one revisit counted")
+    end)
 end
 
 test("other players: a place keeps spans of when someone was seen, merged within a quarter hour; near is within 24 tiles or the same building", function()
@@ -7248,7 +8019,7 @@ do
         local saved = getSandboxOptions
         getSandboxOptions = function()
             return { getOptionByName = function(_, name) return value[name] ~= nil and { getValue = function() return value[name] end } or nil end,
-                getCurrentLootMultiplier = function() return 0.8 end, getCurrentDiminishedLootPercentage = function() return value.pct end }
+                getCurrentLootMultiplier = function() return value.multiplier or 0.8 end, getCurrentDiminishedLootPercentage = function() return value.pct end }
         end
         local ok, why = pcall(fn)
         getSandboxOptions = saved
@@ -7419,23 +8190,170 @@ do
         eq(factor, 1) eq(zone, "unknown")
         Loot.multiplier, Loot.rule, World.regions = multiplier, nil, nil
     end)
-    test("diminishing loot: a change of RuralLooted asks again what is on show", function()
+    test("diminishing loot: a change of RuralLooted reads no table again, but stops and asks again what is on show", function()
         resetIndexState()
+        Game.registerPartitions()
         local value = { pct = 20, MaximumDiminishedLoot = 20, DaysUntilMaximumDiminishedLoot = 100, RuralLooted = 0.5 }
         withSandbox(value, function()
-            local started, s2, s3, s4 = 0, getSpecificPlayer, HaloTextHelper, getText
+            local started, stale, fresh, s2, s3, s4, s5 = 0, {}, {}, getSpecificPlayer, HaloTextHelper, getText, getTimestampMs
+            local clock = 0
+            getTimestampMs = function() clock = clock + 1 return clock end
             getSpecificPlayer = function() return {} end
             HaloTextHelper = { addBadText = function() end }
             getText = function(k) return k end
             Index.starters.loot = function(done) started = started + 1 done() end
+            Index.stale[1] = function(n, epoch, interrupted) stale[#stale + 1] = names(n) .. "/" .. names(interrupted or {}) end
+            Index.fresh[1] = function(n) fresh[#fresh + 1] = names(n) end
+            eq(string.find(Game.lootFingerprint(), "RuralLooted", 1, true), nil, "not an option the tables are read under")
             Index.remember(Game.fingerprints(false))
+            Game.readLootRule()
+            eq(Loot.rule.nameless, 0, "(int) 0.5 is 0")
+            -- A search under way when it changes, as the search field runs one.
+            Work.add("search", function() return false end)
             value.RuralLooted = 2.0
             local changed = Game.checkIndex("test", false)
-            getSpecificPlayer, HaloTextHelper, getText = s2, s3, s4
-            eq(names(changed), "loot") eq(started, 1)
-            eq(Loot.rule.nameless, 40, "and the rule is read again with the check")
+            eq(names(changed), "lootRule") eq(started, 0, "no loot table read again")
+            eq(stale[1], "lootRule/search", "what reads the index is stopped, and the search said to be") eq(Work.busy("search"), false)
+            eq(Index.ready, false, "not ready until the rule is read again")
+            for _ = 1, 5 do Work.tick(3, 3) end
+            eq(fresh[1], "lootRule", "then ready again, so what was stopped asks again") eq(Index.ready, true)
+            eq(Loot.rule.nameless, 40, "the rule as it is now: 20% times (int) 2")
+            -- An option the tables are read under still reads them again, and not the rule.
+            value.FoodLootNew = 2
+            eq(names(Game.checkIndex("test", false)), "loot") eq(started, 1)
+            getSpecificPlayer, HaloTextHelper, getText, getTimestampMs = s2, s3, s4, s5
         end)
         Loot.rule = nil
+    end)
+    -- The engine's multiplier is a Java float: 1 - pct / 100f (SandboxOptions, javap -c), here
+    -- worked out as Java does, each step rounded to a float (24 bits).
+    local function f32(x)
+        if x == 0 then return 0 end
+        local m, e = math.frexp(x)
+        return math.ldexp(math.floor(m * 2 ^ 24 + 0.5) / 2 ^ 24, e)
+    end
+    local function gameMultiplier(pct) return f32(1 - f32(pct / 100)) end
+    test("diminishing loot: the multiplier the tables are read at is never 0 while the game's is not, and at most 0.025 and 5% off", function()
+        -- Worked out by hand: 98% is 1 - 0.98f = 0.019999980926513671875, 99% 0.0099999904632568359375.
+        eq(gameMultiplier(98), 0.019999980926513671875) eq(gameMultiplier(99), 0.0099999904632568359375)
+        eq(Game.lootScaleOf(gameMultiplier(98)), "0.02", "98% diminished: the game still spawns at 0.02") eq(Game.lootScaleOf(gameMultiplier(99)), "0.01")
+        eq(Game.lootScaleOf(0), "0", "exactly 0 is loot off") eq(Game.lootScaleOf(1), "1") eq(Game.lootScaleOf(nil), nil, "not read: not known")
+        -- 0.98000002 is within 0.025 of 1.00; 0.95 stays 0.95; 47% (0.47000003) to the nearest 0.02 is 0.48.
+        eq(Game.lootScaleOf(gameMultiplier(2)), "1") eq(Game.lootScaleOf(gameMultiplier(5)), "0.95") eq(Game.lootScaleOf(gameMultiplier(53)), "0.48")
+        -- 79% is 0.20999998, 0.20 to the nearest 0.02; 80% is 0.19999999, below 0.2 and taken as it is: the same text,
+        -- so no rebuild between them; 81% is 0.19.
+        eq(Game.lootScaleOf(gameMultiplier(79)), "0.2") eq(Game.lootScaleOf(gameMultiplier(80)), "0.2") eq(Game.lootScaleOf(gameMultiplier(81)), "0.19")
+        -- Every whole percent the game can give: within the stated bounds, never 0 above 0, and
+        -- the rebuilds over a whole run 0 .. 99%: 1.00 .. 0.50 by 0.05 (11 texts), 0.48 .. 0.22 by
+        -- 0.02 (14 more; 0.50 and 0.20 are had already), 0.20 .. 0.01 by 0.01 (20): 45 texts, 44 changes.
+        local texts, n, last = {}, 0, nil
+        for pct = 0, 100 do
+            local m = gameMultiplier(pct)
+            local text = Game.lootScaleOf(m)
+            local q = tonumber(text)
+            if m > 0 then
+                assert(q > 0, "nonzero at " .. pct)
+                assert(math.abs(q - m) <= 0.025 + 1e-9, "at most 0.025 off at " .. pct)
+                assert(math.abs(q - m) <= 0.05 * m + 1e-9, "at most 5% off at " .. pct)
+                if text ~= last then n = n + 1 end
+                last = text
+                texts[text] = true
+            else eq(q, 0, "100% diminished: loot off") end
+        end
+        eq(n, 45) eq(Util.count(texts), 45, "and none comes back")
+    end)
+    test("diminishing loot: at 98% diminished the tables hold the game's 2%, and every view of them says what is there", function()
+        lootIndex()
+        readZones(ZONES)
+        -- 98% diminished, RuralLooted 0.5: (int) 0, so none diminished under a Region zone with no name.
+        withSandbox({ pct = 98, MaximumDiminishedLoot = 98, DaysUntilMaximumDiminishedLoot = 1, RuralLooted = 0.5, multiplier = gameMultiplier(98) }, function()
+            eq(Game.lootScale(), "0.02", "the fingerprint the tables are read at")
+            eq(Game.tablesMultiplier(), 0.02)
+            build({ suburbs = { toolstore = { shelves = { rolls = 1, items = { "Nails", 40, "HammerX", 20 } } }, kitchen = { counter = { rolls = 1, items = { "Nails", 1 } } } }, multiplier = Game.tablesMultiplier() })
+            Game.readLootRule()
+            eq(Loot.rule.nameless, 0)
+            -- Partly in the zone: as the tables say, one roll of 40 in 100 at 0.02, 0.008 (Rare).
+            local w = Search.where(Items.byName["Nails"], 0, 0, nil, 10)
+            near(at(w.likely, 1000).top, 0.008, 1e-12, "as the game rolls it outside the zone") eq(Loot.word(at(w.likely, 1000).top), "Rare")
+            -- Under the zone the game has 100%, a factor of 1 / 0.02 = 50: 1 - 0.992^50 = 0.3307573539 (the engine's 0.4).
+            near(at(w.likely, 50).top, 0.3307573539, 1e-9) eq(at(w.likely, 50).loot.zone, "nameless")
+            eq(Why.loot(at(w.likely, 50).loot, say), "why_loot_nameless:100|2|2|why_ruralAs:0.5|0", "the tables' 2%, not 0%")
+            eq(Search.lootOff(), nil, "loot is not off")
+        end)
+        Loot.rule, World.regions = nil, nil
+    end)
+    test("diminishing loot: at 100% diminished loot is off, and is said so rather than not found", function()
+        lootIndex()
+        withSandbox({ pct = 100, MaximumDiminishedLoot = 100, DaysUntilMaximumDiminishedLoot = 1, RuralLooted = 2.0, multiplier = gameMultiplier(100) }, function()
+            eq(gameMultiplier(100), 0) eq(Game.tablesMultiplier(), 0)
+            build({ suburbs = { toolstore = { shelves = { rolls = 1, items = { "Nails", 40 } } } }, multiplier = Game.tablesMultiplier() })
+            eq(Loot.byItem["Base.Nails"], nil, "every roll's chance is 0: the tables hold nothing")
+            Game.readLootRule()
+            -- 100% times (int) 2, kept to 100: off everywhere.
+            eq(Loot.rule.nameless, 100) eq(Search.lootOff(), "off") eq(Why.lootOff("off", say), "lootOff")
+            -- RuralLooted 0.5: under a Region zone with no name nothing is diminished. With the zones not
+            -- read, or one such zone among them, loot may be there; with none such, it is off everywhere.
+            Loot.rule = { pct = 100, nameless = Loot.namelessPercent(100, 1, 100, 0.5), rural = 0.5 }
+            World.regions = nil
+            eq(Search.lootOff(), "nameless") eq(Why.lootOff("nameless", say), "lootOffNameless")
+            readZones(ZONES)
+            eq(Search.lootOff(), "nameless")
+            readZones({ ZONES[1], ZONES[4] })
+            eq(Search.lootOff(), "off")
+            eq(Why.lootOff(nil, say), nil)
+            eq(Why.lootOffShort("off", say), "lootOffShort") eq(Why.lootOffShort("nameless", say), "lootOffShortNameless") eq(Why.lootOffShort(nil, say), nil)
+            -- Said with a search's results only where they can rest on the loot tables: items (their
+            -- likely places) and together-searches; not saved places.
+            eq(Search.job("kind:item nails", 0, 0, 10, {}).lootAsked, true) eq(Search.job("ALL_OF(nails, hammer) WITHIN building", 0, 0, 10, {}).lootAsked, true)
+            eq(Search.job("evidence:likely", 0, 0, 10, {}).lootAsked, true)
+            eq(Search.job("kind:saved", 0, 0, 10, {}).lootAsked, false)
+            -- A plain name asks nothing of loot by itself; it does once it finds items (the kind facet).
+            eq(Search.job("main street", 0, 0, 10, {}).lootAsked, false)
+            local job = Search.job("nails", 0, 0, 10, {})
+            while not job.step() do end
+            eq(job.lootAsked, false) eq(job.facets.kind.item, 1, "one item group called Nails found")
+        end)
+        Loot.rule, World.regions = nil, nil
+    end)
+    test("diminishing loot: the compare view's chance is the tables' for a kind of room, and tagged where the game's differs somewhere", function()
+        lootIndex()
+        readZones(ZONES)
+        UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
+        getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
+        getText = getText or function(k) return k end
+        local Select = require "KnoxAtlas/ui/Select"
+        local Picked = require "KnoxAtlas/Picked"
+        local clock, player, visited = getTimestampMs, getSpecificPlayer, WorldMapVisited
+        local t = 0
+        getSpecificPlayer = function() return nil end
+        WorldMapVisited = { getInstance = function() return { isKnown = function() return true end } end }
+        getTimestampMs = function() t = t + 1 return t end
+        local function compare()
+            Picked.clear()
+            Picked.toggle(Picked.entry({ kind = "item", title = "Nails", group = Items.byName["Nails"] }))
+            Select.compare()
+            for _ = 1, 200 do Work.tick(3, 3) end
+            return Select.current.compare[1]
+        end
+        local ok, why = pcall(function()
+            -- 20% diminished, RuralLooted 2.0: 40% under a Region zone with no name, so the figure differs there.
+            withSandbox({ pct = 20, MaximumDiminishedLoot = 20, DaysUntilMaximumDiminishedLoot = 100, RuralLooted = 2.0 }, function()
+                Game.readLootRule()
+                local c = compare()
+                -- The hardware store's shelf: 40 in 100 at the tables' 0.8, 0.32 (Common).
+                eq(c.room, "toolstore") near(c.chance, 0.32, 1e-12) eq(c.loot.zone, "kind")
+                eq(Why.tagged("chance" .. Loot.word(c.chance), c.loot, say), "chanceCommon (lootTag_kind)", "a tag as the likely rows have, saying the figure is a kind of room's from the tables")
+                eq(Why.loot(c.loot, say), "why_loot_kind:60|80|80|why_ruralAs:2|2")
+                -- RuralLooted 1.0: the same 20% everywhere, nothing to say.
+                Loot.rule = { pct = 20, nameless = Loot.namelessPercent(20, 100, 20, 1.0), rural = 1.0 }
+                c = compare()
+                eq(c.loot, nil) eq(Why.tagged("chanceCommon", c.loot, say), "chanceCommon")
+            end)
+            Select.clear() Picked.clear()
+        end)
+        getTimestampMs, getSpecificPlayer, WorldMapVisited = clock, player, visited
+        Loot.rule, World.regions = nil, nil
+        if not ok then error(why, 0) end
     end)
 
     test("diminishing loot: the percentage under a Region zone with no name, as the engine's integer arithmetic gives it", function()
@@ -7522,6 +8440,29 @@ do
         eq(#World.regions.near[World.regions.nameless[1]], 1, "the named zone added meanwhile is paired with it")
         World.regions = nil
     end)
+    test("diminishing loot: a list of zones that keeps changing is read a few times, then finished as possibly incomplete", function()
+        -- 450 zones, one a Region zone with a name, and the game adds one every step for ever.
+        local rows = {}
+        for i = 1, 450 do rows[i] = zone(i == 300 and "Region" or "Nav", i == 300 and "A" or nil, i, 0, 1, 1) end
+        local restarts = World.regionRestarts
+        local step = World.regionsBuilder(list(rows))
+        local steps, done = 0, false
+        while not done and steps < 1000 do
+            done = step()
+            steps = steps + 1
+            rows[#rows + 1] = zone("Nav", nil, 0, 0, 1, 1)
+        end
+        eq(done, true, "finished, in " .. steps .. " steps")
+        eq(World.regionRestarts - restarts, World.REGION_RESTARTS, "started again only so often")
+        eq(World.regions.partial, true, "and says it may have missed a zone") eq(World.regions.n, 1)
+        -- No Region zone with no name was read, but one may have been missed: never "not under one".
+        eq(World.lootZoneOf({ x = 0, y = 0, x2 = 5, y2 = 5 }), "partly")
+        -- A read of a list that holds still is whole, and says so.
+        step = World.regionsBuilder(list({ zone("Region", "A", 0, 0, 10, 10) }))
+        while not step() do end
+        eq(World.regions.partial, nil) eq(World.lootZoneOf({ x = 0, y = 0, x2 = 5, y2 = 5 }), "regional")
+        World.regions = nil
+    end)
     test("diminishing loot: a square's region is the first Region zone at it, as the game reads it", function()
         local function z(kind, name) return { getType = function() return kind end, getName = function() return name end } end
         local saved = World.zonesAt
@@ -7530,6 +8471,621 @@ do
         World.zonesAt = function() return list({ z("Region", "WestPoint"), z("Region", nil) }) end
         eq(World.regionAt(5, 5), "westpoint")
         World.zonesAt = saved
+    end)
+end
+
+-- 2.3.1 ------------------------------------------------------------------------------------------
+test("the manifest names each mod's folder without the home folder, and one written with absolute folders is the same layout", function()
+    local Game = require "KnoxAtlas/Game"
+    -- Worked out by hand from the folders the game gives (getVersionDir is absolute).
+    eq(Game.modFolder("/home/rashino/.local/share/Steam/steamapps/workshop/content/108600/3839405735/mods/KnoxAtlas/42"), "workshop/3839405735/mods/KnoxAtlas/42")
+    eq(Game.modFolder("C:\\Users\\Bob Smith\\Zomboid\\mods\\Foo\\common"), "Zomboid/mods/Foo/common")
+    eq(Game.modFolder("/mnt/games/bob/SteamLibrary/steamapps/common/ProjectZomboid/projectzomboid/mods/Bar/42"), "mods/Bar/42")
+    eq(Game.modFolder("D:\\SteamLibrary\\steamapps\\workshop\\content\\108600\\123\\mods\\Baz\\42"), "workshop/123/mods/Baz/42")
+    eq(Game.modFolder("workshop/3839405735/mods/KnoxAtlas/42"), "workshop/3839405735/mods/KnoxAtlas/42", "a folder already without its root stays as it is")
+    eq(Game.modFolder("Zomboid/mods/Foo/common"), "Zomboid/mods/Foo/common") eq(Game.modFolder("mods/Bar/42"), "mods/Bar/42")
+    eq(Game.modFolder("/home/bob/odd/42"), "odd/42", "no mods folder: its last two parts")
+    eq(Game.modFolder("/home/bob"), "home/~", "never the name") eq(Game.modFolder(nil), "?")
+    local saved = { KnoxAtlas = KnoxAtlas, info = getModInfoByID, core = getCore, tell = Game.tell, ms = getTimestampMs }
+    local dirs = { KnoxAtlas = "/home/rashino/.local/share/Steam/steamapps/workshop/content/108600/3839405735/mods/KnoxAtlas/42", Foo = "C:\\Users\\Bob\\Zomboid\\mods\\Foo\\42" }
+    KnoxAtlas = { version = "2.3.1", activeMods = function() return { "KnoxAtlas", "Foo" } end }
+    getModInfoByID = function(id) return { getVersionDir = function() return dirs[id] end, getModVersion = function() return "1.0" end } end
+    getCore = function() return { getVersion = function() return "42.22.2 x" end } end
+    local clock = 0
+    getTimestampMs = function() clock = clock + 1 return clock end
+    local told = {}
+    Game.tell = function(key) told[#told + 1] = key end
+    local ok, why = pcall(function()
+        local now = Game.manifest()
+        eq(now.layout, "KnoxAtlas:workshop/3839405735/mods/KnoxAtlas/42:1.0;Foo:Zomboid/mods/Foo/42:1.0")
+        -- What the last version wrote: the same mods in the same folders, absolute.
+        local old = { game = now.game, atlas = "2.3.0", mods = now.mods, layout = "KnoxAtlas:" .. dirs.KnoxAtlas .. ":1.0;Foo:" .. dirs.Foo .. ":1.0" }
+        eq(table.concat(Game.manifestChanges(old, now), ","), "atlas", "KnoxAtlas's own version only: not the layout")
+        -- Read from the world's folder as it is on disk: nothing said, and written again without the home folders.
+        files = {} Store.open(10)
+        Store.save("manifest", { old })
+        eq(table.concat(Game.checkManifest(), ","), "atlas") eq(#told, 0, "no false word that the mods changed")
+        for _ = 1, 50 do Work.tick(5, 5) end
+        local text = files["KnoxAtlas/" .. Store.world .. "/manifest.txt"]
+        assert(text and string.find(text, "workshop/3839405735/mods/KnoxAtlas/42", 1, true), text)
+        eq(string.find(text, "rashino", 1, true), nil, "no home folder on disk") eq(string.find(text, "Users", 1, true), nil)
+        -- A real change still is one: Foo now from the Workshop instead of the local copy.
+        dirs.Foo = "/home/rashino/.local/share/Steam/steamapps/workshop/content/108600/555/mods/Foo/42"
+        eq(table.concat(Game.checkManifest(), ","), "layout") eq(told[1], "indexChanged")
+        -- A layout with a version holding ":" compares as it was.
+        local odd = { game = now.game, atlas = "2.3.1", mods = now.mods, layout = "KnoxAtlas:/home/x/Zomboid/mods/KnoxAtlas/42:1:2" }
+        eq(#Game.manifestChanges(odd, { game = now.game, atlas = "2.3.1", mods = now.mods, layout = "KnoxAtlas:Zomboid/mods/KnoxAtlas/42:1:2" }), 0)
+    end)
+    KnoxAtlas, getModInfoByID, getCore, Game.tell, getTimestampMs = saved.KnoxAtlas, saved.info, saved.core, saved.tell, saved.ms
+    if not ok then error(why, 0) end
+end)
+
+test("the mod's own random numbers leave the game's random stream alone", function()
+    local saved = ZombRand
+    local calls = 0
+    ZombRand = function(n) calls = calls + 1 return 0 end
+    local ok, why = pcall(function()
+        local a, b = Util.uid(), Util.uid()
+        assert(a ~= b, "two ids differ")
+        files = {} modData = {} Store.newGame = nil
+        Store.open(10)
+        eq(calls, 0, "ZombRand advances the game's own stream")
+        assert(string.match(Store.world, "^sp%-Test%-%d+$"), Store.world)
+        local seen = {}
+        for _ = 1, 2000 do
+            local r = Util.random(10)
+            assert(r >= 0 and r < 10 and r == math.floor(r), r)
+            seen[r] = (seen[r] or 0) + 1
+        end
+        for r = 0, 9 do assert((seen[r] or 0) > 100, "each of 0..9 comes up: " .. r .. " " .. tostring(seen[r])) end
+    end)
+    ZombRand = saved
+    if not ok then error(why, 0) end
+end)
+
+test("journal: a change found again from the same baseline after a crash is not entered twice", function()
+    Journal.reset()
+    local rec = { key = "1,1,0:crate:0", x = 1, y = 1, z = 0, type = "crate" }
+    local since = 5.123456789123
+    Journal.add(rec, { at = 10, since = since, added = { ["Base.Axe"] = 1 }, removed = {} }, 10, nil)
+    -- Saved, and read back after a crash that kept the journal but not the container's new baseline.
+    Journal.load(Json.decode(Json.encode(Journal.rows())))
+    local disk = Json.decode(Json.encode({ since }))[1]
+    Journal.add(rec, { at = 12, since = disk, added = { ["Base.Axe"] = 1 }, removed = {} }, 12, nil)
+    eq(#Journal.entries, 1, "the same change") eq(Journal.entries[1].at, 10, "first found at 10: the narrower interval stays")
+    -- Found again with more since: one entry, the net change from that baseline to now.
+    Journal.add(rec, { at = 14, since = disk, added = { ["Base.Axe"] = 1, ["Base.Nails"] = 2 }, removed = {} }, 14, nil)
+    eq(#Journal.entries, 1) eq(Journal.entries[1].at, 14) eq(Journal.entries[1].gained, 3) eq(Journal.entries[1].since, disk)
+    -- A change from the next baseline is an entry of its own, as is one of another container from the same hour.
+    Journal.add(rec, { at = 20, since = 14, added = {}, removed = { ["Base.Axe"] = 1 } }, 20, nil)
+    Journal.add({ key = "2,2,0:crate:0", x = 2, y = 2, z = 0, type = "crate" }, { at = 20, since = 14, added = {}, removed = { ["Base.Axe"] = 1 } }, 20, nil)
+    eq(#Journal.entries, 3)
+    Journal.reset()
+end)
+
+test("revisits: a revisit counted from a baseline is not counted again when the same baseline comes back after a crash", function()
+    Revisit.reset()
+    local key = Revisit.groupKey("168/5/0", false, "kitchen", 30)
+    local since = 70.123456789
+    eq(Revisit.observe(key, "b1", 100, true, "1,1,0:crate:0", since), "counted")
+    -- The container memory on disk still holds the baseline from 70: the same revisit is found again, a day later.
+    Revisit.load(Json.decode(Json.encode(Revisit.rows())))
+    local disk = Json.decode(Json.encode({ since }))[1]
+    eq(Revisit.observe(key, "b1", 130, true, "1,1,0:crate:0", disk), "again")
+    eq(Revisit.groups[key].s, 1, "counted once") eq(Revisit.scores[Revisit.scopeOf(key)].n, 1, "and scored once")
+    -- From the next baseline it counts.
+    eq(Revisit.observe(key, "b1", 160, false, "1,1,0:crate:0", 100), "counted") eq(Revisit.groups[key].f, 1)
+    -- The rows in steps are the rows in one go; a revisit counted after the first step is left out whole.
+    for b = 2, 900 do Revisit.observe(key, "b" .. b, 100, b % 2 == 0, "c" .. b, 50) end
+    local function text(rows) local t = {} for i, r in ipairs(rows) do t[i] = Json.encode(r) end table.sort(t) return table.concat(t, "\n") end
+    local whole = text(Revisit.rows())
+    local step, out = Revisit.rowsJob()
+    local steps = 1
+    while not step() do steps = steps + 1 end
+    eq(text(out.rows), whole) assert(steps >= 5, "in steps: " .. steps)
+    step, out = Revisit.rowsJob()
+    step()
+    eq(Revisit.observe(key, "late", 100, true, "late:crate", 50), "counted")
+    while not step() do end
+    eq(text(out.rows), whole, "neither the late count nor its pairs")
+    Revisit.reset()
+end)
+
+test("memory: a cell with a change derived after the journal was taken is kept back until a later round", function()
+    local saved = { saveJob = Store.saveJob }
+    local written = {}
+    Store.saveJob = function(name, rows)
+        local out = { ok = false, stop = function() end }
+        return function() written[#written + 1] = name out.ok = true return true end, out
+    end
+    local ok, why = pcall(function()
+        Memory.reset()
+        Memory.observe({ key = "1,1,0:crate:0", x = 1, y = 1, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        local upTo = Memory.derivedSerial
+        -- Found while the journal was being written (cell 3_3: cells are 300 tiles): its entry is not in the journal on disk yet.
+        local late = Memory.observe({ key = "900,900,0:crate:0", x = 900, y = 900, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
+        Memory.derived(late)
+        local step, result = Memory.saveJob(upTo)
+        while not step() do end
+        local names = "," .. table.concat(written, ",") .. ","
+        assert(string.find(names, ",seen-0_0,", 1, true), names)
+        eq(string.find(names, ",seen-3_3,", 1, true), nil, "the cell of the change is not written over the journal that lacks it")
+        eq(Memory.dirtyCells["3_3"], true, "still to write") eq(result.held, 1)
+        -- The next round, with the journal written up to it.
+        written = {}
+        step = Memory.saveJob(Memory.derivedSerial)
+        while not step() do end
+        eq(written[1], "seen-3_3")
+        eq(Memory.dirtyCells["3_3"], nil)
+    end)
+    Store.saveJob = saved.saveJob
+    Memory.reset()
+    if not ok then error(why, 0) end
+end)
+
+test("saving: the journal and the revisits reach the disk every couple of minutes, after the sightings and before the container memory", function()
+    resetIndexState()
+    local Game = require "KnoxAtlas/Game"
+    local saved = { saveJob = Store.saveJob, save = Store.save, memJob = Memory.saveJob, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp,
+        gt = getGameTime, ms = getTimestampMs }
+    local order, fail, upTos = {}, {}, {}
+    Store.stamp = function() return true end
+    Store.saveJob = function(name, rows)
+        order[#order + 1] = name
+        local out = { ok = false, stop = function() end }
+        return function()
+            -- A change found while the journal is being written.
+            if name == "journal" then Memory.derived({ x = 1, y = 1 }) end
+            out.ok = not fail[name] return true
+        end, out
+    end
+    Store.save = function(name) order[#order + 1] = name return true end
+    Memory.saveJob = function(upTo) order[#order + 1] = "memory" upTos[#upTos + 1] = upTo return function() return true end, { written = 0, abandon = function() end } end
+    Memory.save = function() order[#order + 1] = "memory" return 0 end
+    Store.world, Game.loaded = "test", true
+    getGameTime = function() return { getWorldAgeHours = function() return 5 end } end
+    local clock = 0
+    getTimestampMs = function() clock = clock + 1 return clock end
+    local function run() for _ = 1, 30 do Work.tick(5, 5) end end
+    local ok, why = pcall(function()
+        Others.reset() Journal.reset() Revisit.reset()
+        Others.dirty, Journal.dirty, Revisit.dirty = true, true, true
+        local serial = Memory.derivedSerial
+        Game.saveSoon() run()
+        eq(table.concat(order, ","), "others,journal,revisit,memory")
+        eq(upTos[1], serial, "the memory is written only up to what the journal on disk holds")
+        eq(Journal.dirty, false) eq(Revisit.dirty, false)
+        -- The journal could not be written: the memory waits, the journal is kept to write; the revisits are still written.
+        order, fail = {}, { journal = true }
+        Journal.dirty, Revisit.dirty = true, true
+        Game.saveSoon() run()
+        eq(table.concat(order, ","), "journal,revisit", "no memory over a journal that was lost") eq(Journal.dirty, true) eq(Revisit.dirty, false)
+        -- Nothing of them to write: straight to the memory.
+        order, fail = {}, {}
+        Journal.dirty = false
+        Game.saveSoon() run()
+        eq(table.concat(order, ","), "memory")
+        -- The full save in the same order.
+        order = {}
+        Others.dirty, Journal.dirty, Revisit.dirty = true, true, true
+        Game.save("test")
+        eq(order[1], "others") eq(order[2], "journal") eq(order[3], "revisit") eq(order[4], "memory")
+    end)
+    Store.saveJob, Store.save, Memory.saveJob, Memory.save, Store.world, Game.loaded, Store.stamp = saved.saveJob, saved.save, saved.memJob, saved.memSave, saved.world, saved.loaded, saved.stamp
+    getGameTime, getTimestampMs = saved.gt, saved.ms
+    Others.reset() Journal.reset() Revisit.reset()
+    if not ok then error(why, 0) end
+end)
+
+-- The Memory view's journal rows (Actions.journalRow laid out by ui/Rows) ------------------------
+test("a journal row says what changed, when, and what that time cannot rule out, none of it cut, at the dock's widths", function()
+    -- The mod's own English strings, with %1 and %2 put in as getText does.
+    local f = assert(io.open("Contents/mods/KnoxAtlas/42/media/lua/shared/Translate/EN/UI.json"))
+    local strings = assert(Json.decode(f:read("*a")))
+    f:close()
+    -- A stand-in font metric, not the game's: every character `px` wide, 7 for the small font
+    -- and 10 for a wider one. The game's real widths were not measured here; the rows break
+    -- their lines by measuring, so what is asserted holds for either: nothing is cut.
+    local px = 7
+    local saved = { getText = getText, getTextManager = getTextManager, UIFont = UIFont, ISPanelJoypad = ISPanelJoypad, preload = package.preload["ISUI/ISPanelJoypad"] }
+    UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
+    getTextManager = function() return { getFontHeight = function() return 15 end, MeasureStringX = function(_, _, s) return #s * px end } end
+    getText = function(key, ...)
+        local s = assert(strings[key], key)
+        for i, v in ipairs({ ... }) do s = string.gsub(s, "%%" .. i, (string.gsub(v, "%%", "%%%%"))) end
+        return s
+    end
+    -- ui/Rows derives from the game's panel; only its layout is used here.
+    package.preload["ISUI/ISPanelJoypad"] = function() return true end
+    ISPanelJoypad = { derive = function(self) return setmetatable({}, { __index = self }) end, setWidth = function(o, w) o.width = w end }
+    local routeEnv, tripEnv = Route.env, Trip.env
+    local Actions = require "KnoxAtlas/ui/Actions"
+    local Rows = require "KnoxAtlas/ui/Rows"
+    local Theme = require "KnoxAtlas/ui/Theme"
+    Route.env, Trip.env = routeEnv, tripEnv
+    Journal.reset()
+    local now = 1000
+    -- Away from hour 900 to 950 in multiplayer: a span of the whole world with no record.
+    Journal.gap({ why = "away", since = 900, at = 950 }, now, nil)
+    Journal.add({ key = "1,1,0:counter:0", x = 1, y = 1, z = 0, name = "Kitchen Counter" },
+        { at = 998, since = 880, added = { ["Base.Axe"] = 3 }, removed = { ["Base.Nails"] = 2 }, others = "unseen" }, now, nil)
+    Journal.add({ key = "2,1,0:fridge:0", x = 2, y = 1, z = 0, name = "Fridge" },
+        { at = 999.5, since = 700, added = {}, removed = {}, became = { ["Base.Milk>Base.MilkSpoiled"] = 2 } }, now, nil)
+    local byName = {}
+    for _, e in ipairs(Journal.recent(15)) do
+        local row = Actions.journalRow(e, now, true)
+        byName[row.title] = row
+    end
+    -- Worked out by hand: 120 h is 5 days, 2 h is "2 h", half an hour "just now", 100 h 4 days, 50 h 2 days.
+    local want = {
+        ["Kitchen Counter"] = { "3 more, 2 fewer", "some time between 5 days ago and 2 h ago", "includes time with no record of containers or players", "other players not ruled out" },
+        ["Fridge"] = { "2 look like they turned into something else by the game's own rules", "some time between 12 days ago and just now",
+            "includes time with no record of containers or players" },
+        ["Whole world"] = { "not recorded: the world went on while you were away, other players included, or the game ended without saving", "some time between 4 days ago and 2 days ago" },
+    }
+    for title, lines in pairs(want) do
+        local row = assert(byName[title], title)
+        eq(table.concat(row.lines, "|"), table.concat(lines, "|"), title)
+        -- The dock is 400 wide at most (the list 398) and a third of the map on a smaller one
+        -- (1024 wide: 348, the list 346). An icon row's text starts at the padding (8), the icon
+        -- (28) and its gap (6), 42 in, and ends at the padding and 4 more from the right.
+        for _, size in ipairs({ 7, 10 }) do
+            px = size
+            for _, width in ipairs({ 398, 346 }) do
+                local what = title .. " at " .. width .. ", " .. size .. " px"
+                local room = width - 12 - 42
+                local height = Rows.layout(row, width)
+                assert(Theme.width(row.title) <= room, what .. ": the title is cut")
+                for _, line in ipairs(row.wrapped) do assert(Theme.width(line) <= room, what .. ": a line is cut: " .. line) end
+                eq(table.concat(row.wrapped, " "), table.concat(lines, " "), what .. ": every word, in order")
+                -- Lines are drawn a font height apart (Theme.smallH, read from the game when Theme loads) under a 4 px top.
+                assert(4 + Theme.smallH * (#row.wrapped + 1) <= height, what .. ": the row is tall enough for every line")
+            end
+        end
+    end
+    -- In single player the gap's note does not speak of players.
+    px = 7
+    eq(Actions.journalRow(Journal.recent(15)[1], now, false).lines[3], "includes time this journal has no record of")
+    -- A list made before its width is known lays its rows out again when given one (the dock
+    -- sets the width after the rows).
+    local list = setmetatable({ width = 100, height = 200, rows = {}, scroll = 0, index = 0 }, { __index = Rows })
+    local row = byName["Whole world"]
+    list:setRows({ row })
+    local narrow = row.height
+    list:setWidth(398)
+    assert(row.height < narrow, "fewer lines at the dock's width") eq(list.total, row.height)
+    for _, line in ipairs(row.wrapped) do assert(Theme.width(line) <= 398 - 12 - 42, line) end
+    -- The Memory view the dock shows (in multiplayer) gives these rows, not one line cut to fit.
+    local s2 = { getGameTime = getGameTime, isClient = isClient, getTexture = getTexture, ISPanel = ISPanel, button = package.preload["ISUI/ISButton"], panel = package.preload["ISUI/ISPanel"] }
+    package.preload["ISUI/ISButton"] = function() return true end
+    package.preload["ISUI/ISPanel"] = function() return true end
+    ISPanel = ISPanelJoypad
+    getGameTime = function() return { getWorldAgeHours = function() return now end } end
+    isClient = function() return true end
+    getTexture = function() return {} end
+    local Dock = require "KnoxAtlas/ui/Dock"
+    Route.env, Trip.env = routeEnv, tripEnv
+    local view = Dock.memoryView({ memory = { changed = {}, changedAll = 0, restock = {}, nearest = {}, containers = 2, entered = 1, searched = 1 } })
+    local shown = {}
+    for _, r in ipairs(view.rows) do if not r.header and want[r.title] then shown[r.title] = r end end
+    for title, lines in pairs(want) do
+        local r = assert(shown[title], title .. " is in the Memory view")
+        eq(r.sub, nil, title .. ": no line cut to fit") eq(table.concat(r.lines, "|"), table.concat(lines, "|"), title .. " in the Memory view")
+    end
+    -- Drawn: the title and then every line as laid out, none shortened, inside the row and its text
+    -- room (42 in from the left, 12 in from the right), a font height apart.
+    local drawn = {}
+    local canvas = setmetatable({ width = 398, height = 600, rows = {}, scroll = 0, index = 0 }, { __index = Rows })
+    canvas.drawText = function(_, text, x, y) drawn[#drawn + 1] = { text = text, x = x, y = y } end
+    canvas.drawRect = function() end
+    canvas.drawTextureScaledAspect = function() end
+    canvas:setRows({ shown["Kitchen Counter"] })
+    local r = shown["Kitchen Counter"]
+    canvas:drawRow(1, r, 0)
+    eq(#drawn, 1 + #r.wrapped) eq(drawn[1].text, "Kitchen Counter")
+    local said = {}
+    for k = 2, #drawn do
+        local d = drawn[k]
+        said[#said + 1] = d.text
+        eq(d.x, 42, "text starts after the icon") assert(d.x + Theme.width(d.text) <= 398 - 12, "inside the text room: " .. d.text)
+        eq(d.y, 4 + Theme.smallH * (k - 1)) assert(d.y + Theme.smallH <= r.height, "inside the row: " .. d.text)
+    end
+    eq(table.concat(said, " "), table.concat(want["Kitchen Counter"], " "), "drawn in full, in order")
+    Journal.reset()
+    getGameTime, isClient, getTexture, ISPanel = s2.getGameTime, s2.isClient, s2.getTexture, s2.ISPanel
+    package.preload["ISUI/ISButton"], package.preload["ISUI/ISPanel"] = s2.button, s2.panel
+    getText, getTextManager, UIFont, ISPanelJoypad = saved.getText, saved.getTextManager, saved.UIFont, saved.ISPanelJoypad
+    package.preload["ISUI/ISPanelJoypad"] = saved.preload
+    -- Loaded with stand-ins for the game's panels: not kept for anything after this.
+    for _, name in ipairs({ "KnoxAtlas/ui/Rows", "KnoxAtlas/ui/Dock", "KnoxAtlas/ui/Chips" }) do package.loaded[name] = nil end
+end)
+
+-- The access look as Game starts it: what its end says in the log, and when it comes round again.
+do
+    local Game = require "KnoxAtlas/Game"
+    local Work = require "KnoxAtlas/Work"
+    local Watch = require "KnoxAtlas/Watch"
+    local saved = { waysJob = Watch.waysJob, ready = World.ready, clock = getTimestampMs, queue = Work.queue, front = Work.front,
+        loaded = Game.loaded, save = Game.save, load = Game.load, startOver = Store.startOver, sink = Log.sink, age = getGameTime }
+    local clock, lines = 0, {}
+    local function setUp()
+        getTimestampMs = function() clock = clock + 0.25 return clock end
+        getGameTime = function() return { getWorldAgeHours = function() return 100 end } end
+        Work.queue, Work.front, World.ready = {}, {}, true
+        Watch.waysJob = function() return function() return true end end
+        Log.sink = function(text) lines[#lines + 1] = Json.decode(text) end
+    end
+    local function tearDown()
+        Watch.waysJob, World.ready, getTimestampMs, Work.queue, Work.front = saved.waysJob, saved.ready, saved.clock, saved.queue, saved.front
+        Game.loaded, Game.save, Game.load, Store.startOver, Log.sink, getGameTime = saved.loaded, saved.save, saved.load, saved.startOver, saved.sink, saved.age
+    end
+    local player = { getX = function() return 500.5 end, getY = function() return 700.5 end, isDead = function() return false end }
+    local function ended(name)
+        for i = #lines, 1, -1 do if lines[i].ev == "work" and lines[i].job == name then return lines[i].lv end end
+        return nil
+    end
+    local function run() for _ = 1, 20 do Work.tick(3, 3) end end
+    test("a look at the ways in that comes round every few seconds ends in the log at debug; work done once, at info", function()
+        setUp()
+        lines = {}
+        Game.lookAtWays(player, 1000)
+        eq(Work.busy("access"), true, "looked at")
+        run()
+        eq(ended("access"), "D")
+        -- The periodic save, as the tick asks for it: sightings of other players, then the memory.
+        local Others = require "KnoxAtlas/Others"
+        local world, dirty = Store.world, Others.dirty
+        Store.world, Game.loaded, Others.dirty = "test-routine", true, true
+        Game.saveSoon()
+        run()
+        eq(ended("othersSave"), "D") eq(ended("save"), "D")
+        Store.world, Others.dirty = world, dirty
+        Work.add("once", function() return true end, nil, nil)
+        run()
+        eq(ended("once"), "I")
+        tearDown()
+    end)
+    test("starting over looks at the ways in again at once, not when the old look's time is up", function()
+        setUp()
+        Game.lookAtWays(player, 50000)
+        run()
+        -- A second later, in the same place: not yet (AGAIN_MS, AGAIN_TILES).
+        Game.lookAtWays(player, 51000)
+        eq(Work.busy("access"), false, "the timer holds")
+        Game.loaded = true
+        Game.save, Game.load = function() end, function() end
+        Store.startOver = function() return true end
+        eq(Game.startOver(), true)
+        Game.lookAtWays(player, 52000)
+        eq(Work.busy("access"), true, "the new history is looked at")
+        run()
+        tearDown()
+    end)
+end
+
+-- The search field while the index is being read: drawn with stand-ins for the game's panels (the
+-- ISUI base classes and the objects under the field). Each answers only the methods the field
+-- calls, which do nothing, and nil for anything else, as a missing field is in the game; what is
+-- checked is what the field puts in its list and its chips, frame after frame.
+do
+    UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
+    getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
+    getText = getText or function(k) return k end
+    local function none() return nil end
+    -- An object with these methods doing nothing, and these fields.
+    local function stand(methods, fields)
+        local o = fields or {}
+        for _, name in ipairs(methods) do if o[name] == nil then o[name] = none end end
+        return o
+    end
+    local PANEL = { "setWidth", "setX", "setY", "setHeight", "setVisible", "isVisible", "isMouseOver", "bringToTop", "drawTextureScaledAspect" }
+    local function class()
+        local c = stand(PANEL, {})
+        c.__index = c
+        function c:derive(name) local d = setmetatable({ Type = name }, { __index = self }) d.__index = d return d end
+        return c
+    end
+    for _, name in ipairs({ "ISPanelJoypad", "ISPanel", "ISTextEntryBox" }) do
+        -- An earlier test may have loaded these with stand-ins of its own and cleared the globals.
+        package.loaded["ISUI/" .. name] = nil
+        package.preload["ISUI/" .. name] = function() _G[name] = _G[name] or class() end
+    end
+    local routeEnv, tripEnv = Route.env, Trip.env
+    local SearchBox = require "KnoxAtlas/ui/SearchBox"
+    Route.env, Trip.env = routeEnv, tripEnv
+    local Game = require "KnoxAtlas/Game"
+    local Menus = require "KnoxAtlas/ui/Menus"
+    local typed, focused = "axe", true
+    local function newBox()
+        return setmetatable({
+            x = 0, y = 10, width = 460, height = 30, getBottom = function() return 40 end,
+            map = { width = 1200, height = 900 }, backgroundColor = { a = 1 }, pendingText = "axe", pendingAt = 0, lastText = "axe", shownFor = "axe",
+            entry = stand({ "setHeight", "setWidth", "unfocus" }, { getInternalText = function() return typed end, isFocused = function() return focused end,
+                setText = function(_, text) typed = text end }),
+            list = stand({ "setY", "setWidth", "setHeight", "clamp" }, { rows = {}, total = 0, setRows = function(self, rows) self.rows = rows end }),
+            chips = stand({ "setWidth" }, { all = {}, height = 20, setChips = function(self, chips) self.all = chips end }),
+            panel = stand(PANEL, {}), bar = stand(PANEL, { height = 0, setChips = none }),
+        }, { __index = SearchBox })
+    end
+    -- The answer for "axe", with its chips (+ Filter and what it can be narrowed to).
+    local function answered(box)
+        local job = Search.job("axe", 0, 0, 20, { now = 10 })
+        while not job.step() do end
+        box.shown = job.results
+        box.list:setRows({ { title = "Axe", result = { title = "Axe" } } })
+        box:showChips(job, "axe")
+        eq(#box.chips.all > 1, true, "the answer has chips")
+    end
+    local saved = { ready = Game.ready, clock = getTimestampMs, texture = getTexture, panel = ISPanelJoypad.prerender, last = Menus.last,
+        context = ISContextMenu, fill = Menus.fill, mx = getMouseX, my = getMouseY, joypad = JoypadState }
+    -- The game's context menu: one object, filled again for every menu (ISContextMenu.get, which
+    -- clears it: table.wipe of its options, every key). closeAll hides it with its submenus.
+    local shared = { options = {}, visible = false, closed = 0 }
+    function shared:isVisible() return self.visible end
+    function shared:setVisible(v) self.visible = v end
+    function shared:closeAll() self.closed, self.visible = self.closed + 1, false end
+    local function get()
+        for k in pairs(shared.options) do shared.options[k] = nil end
+        shared.visible = true
+        return shared
+    end
+    -- A menu the game itself opens, not through Menus.open (the map's own, an item's).
+    local function gameMenu() get().options[1] = { name = "the game's" } end
+    -- A chip clicked: + Filter's menu, through the field's own handler and Menus.open.
+    local function chipMenu(box)
+        for _, chip in ipairs(box.chips.all) do if chip.strong then chip.run() return end end
+        error("no + Filter chip")
+    end
+    local faults = {}
+    local function frame(box)
+        local sink = Log.sink
+        Log.sink = function(text) if string.find(text, '"ev":"fault"', 1, true) then faults[#faults + 1] = text end end
+        box:prerender()
+        Log.sink = sink
+        eq(#faults, 0, faults[1])
+    end
+    local function setUp()
+        getTimestampMs, getTexture = function() return 1000 end, function() return nil end
+        ISPanelJoypad.prerender = function() end
+        typed, focused, faults = "axe", true, {}
+        ISContextMenu, JoypadState = { get = get }, { players = {} }
+        getMouseX, getMouseY = function() return 100 end, function() return 100 end
+        -- What goes in a menu is not looked at here (it reads the player for its log line).
+        Menus.fill = function(menu) menu.options[1] = { name = "an entry" } return 1 end
+        shared.visible, shared.closed = false, 0
+    end
+    local function tearDown()
+        Game.ready, getTimestampMs, getTexture, ISPanelJoypad.prerender, Menus.last = saved.ready, saved.clock, saved.texture, saved.panel, saved.last
+        ISContextMenu, Menus.fill, getMouseX, getMouseY, JoypadState = saved.context, saved.fill, saved.mx, saved.my, saved.joypad
+    end
+    local READING = getText("UI_KnoxAtlas_gettingReady")
+    test("while the map is being read, nothing of the last answer stays under the field: no chips, no results, no menu of a chip", function()
+        setUp()
+        local box = newBox()
+        answered(box)
+        -- A chip's menu is open when the index is read again (a partition changed); the player types on.
+        chipMenu(box)
+        eq(shared.visible, true, "the chip's menu is open") eq(box.menuOpen ~= nil, true)
+        Game.ready = false
+        typed = "axe cat:tool"
+        frame(box)
+        eq(#box.list.rows, 1) eq(box.list.rows[1].title, READING)
+        eq(#box.chips.all, 0, "no chips of the last answer") eq(box.shown, nil, "its results are not counted as shown")
+        eq(box.shownFor, nil, "Enter waits for the answer to what the field says")
+        eq(shared.visible, false, "the chip's menu is closed") eq(shared.closed, 1, "as the game closes one") eq(box.menuOpen, nil)
+        -- Frames go by: still only that.
+        frame(box) frame(box)
+        eq(box.list.rows[1].title, READING) eq(#box.chips.all, 0)
+        tearDown()
+    end)
+    test("while the map is being read, a field closed and typed in again, or emptied, shows what is true of it", function()
+        setUp()
+        local box = newBox()
+        Game.ready = false
+        frame(box)
+        eq(box.list.rows[1].title, READING)
+        -- Closed (Escape, a result taken), then typed in again: still being read.
+        box:close()
+        typed = "nails"
+        frame(box)
+        eq(#box.list.rows, 1) eq(box.list.rows[1].title, READING) eq(#box.chips.all, 0, "no chips made for the empty field")
+        -- An answer on show, then the index read again and the field emptied before the next frame.
+        box = newBox()
+        Game.ready = true
+        answered(box)
+        Game.ready = false
+        typed = ""
+        frame(box)
+        eq(box.list.rows[1].title, getText("UI_KnoxAtlas_searchStart"), "how to start, not the answer for axe")
+        eq(#box.chips.all, 1, "+ Filter alone") eq(box.chips.all[1].text, getText("UI_KnoxAtlas_flt_add"))
+        tearDown()
+    end)
+    test("while the map is being read, the menu of a chip goes with it, and only that menu", function()
+        setUp()
+        local function waitingWith(other, text)
+            local box = newBox()
+            Game.ready = true
+            answered(box)
+            chipMenu(box)
+            if other then other() end
+            Game.ready = false
+            typed = text
+            shared.closed = 0
+            frame(box)
+            return box
+        end
+        -- Emptied while a chip's menu is open: how to start, and the menu closed.
+        local box = waitingWith(nil, "")
+        eq(box.list.rows[1].title, getText("UI_KnoxAtlas_searchStart")) eq(shared.visible, false) eq(shared.closed, 1)
+        -- The game's own menu opened over it before a frame of the field: that one stays.
+        box = waitingWith(gameMenu, "axe cat:tool")
+        eq(box.list.rows[1].title, READING) eq(shared.visible, true, "the game's menu stays") eq(shared.closed, 0) eq(box.menuOpen, nil)
+        -- Another of the mod's menus (the map's) opened over it: that one stays too.
+        box = waitingWith(function() Menus.open({}, { surface = "map" }, 5, 5, nil) end, "axe cat:tool")
+        eq(shared.visible, true, "the map's menu stays") eq(shared.closed, 0)
+        tearDown()
+    end)
+    test("while the map is being read, a result's menu goes with the results, and only that menu", function()
+        setUp()
+        local function waitingWith(other)
+            local box = newBox()
+            Game.ready = true
+            -- A saved place to find; what earlier tests left of the index has no axe.
+            local places = Places.list
+            Places.list = { { name = "Tool Shed", x = 5, y = 5, id = 901 } }
+            local job = Search.job("shed", 0, 0, 20, { now = 10 })
+            while not job.step() do end
+            Places.list = places
+            -- Distances are shown in the game's units (getCore): not what is looked at here.
+            local distance = Game.distance
+            Game.distance = function(d) return tostring(d) end
+            box:show("shed", job, 0)
+            Game.distance = distance
+            -- The first result's right-click menu, as its row opens it.
+            local row = nil
+            for _, r in ipairs(box.list.rows) do if r.result and r.menu then row = r break end end
+            assert(row, "a result with a menu: " .. #job.results .. " results")
+            row.menu(row, 10, 10, box.list)
+            eq(shared.visible, true, "the result's menu is open")
+            if other then other() end
+            Game.ready = false
+            typed = "axe cat:tool"
+            shared.closed = 0
+            frame(box)
+            return box
+        end
+        local box = waitingWith(nil)
+        eq(box.list.rows[1].title, READING) eq(shared.visible, false, "the result's menu is closed") eq(shared.closed, 1)
+        box = waitingWith(gameMenu)
+        eq(shared.visible, true, "the game's menu opened since stays") eq(shared.closed, 0)
+        tearDown()
+    end)
+    test("a menu opened with the mouse gives a controller's focus to nothing it kept from an earlier menu", function()
+        setUp()
+        JoypadState = { players = { {} } }
+        local mouseLast = false
+        wasMouseActiveMoreRecentlyThanJoypad = function() return mouseLast end
+        local focus = {}
+        setJoypadFocus = function() end
+        Menus.open({}, { surface = "results", focus = focus }, 1, 1, nil)
+        eq(shared.origin, focus, "a controller's menu goes back where it came from")
+        mouseLast = true
+        Menus.open({}, { surface = "map" }, 1, 1, nil)
+        eq(shared.origin, nil, "opened with the mouse: no focus to give back")
+        wasMouseActiveMoreRecentlyThanJoypad, setJoypadFocus = nil, nil
+        tearDown()
+    end)
+    test("an Enter pressed while the map is being read is not taken for words typed after the field was emptied", function()
+        setUp()
+        local box = newBox()
+        Game.ready = false
+        frame(box)
+        box:choose(1)
+        eq(box.chooseWhenReady, true, "waits for the answer")
+        typed = ""
+        frame(box)
+        eq(box.chooseWhenReady, false, "emptied: no longer waiting to take one")
+        tearDown()
     end)
 end
 

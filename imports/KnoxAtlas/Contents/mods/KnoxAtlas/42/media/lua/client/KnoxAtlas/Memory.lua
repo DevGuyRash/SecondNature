@@ -27,6 +27,18 @@ function Memory.reset()
     Memory.dirty, Memory.version, Memory.total, Memory.cellNames = false, 0, 0, {}
     Memory.buildingList = {}
     Memory.carried, Memory.carriedOrder = {}, {}
+    Memory.held = {}
+end
+
+-- A journal entry or a revisit count was made from a container's new baseline (Watch.see). Each one
+-- gets the next number, and its cell remembers the last, so that the periodic save never writes that
+-- baseline before the journal and revisits holding what was made from it are on disk (Memory.saveJob).
+-- Only goes up, reset or not.
+Memory.derivedSerial, Memory.held = 0, {}
+function Memory.derived(record)
+    Memory.derivedSerial = Memory.derivedSerial + 1
+    Memory.held[cellOf(record.x, record.y)] = Memory.derivedSerial
+    return Memory.derivedSerial
 end
 
 local function index(record, on)
@@ -641,8 +653,12 @@ end
 
 -- Writes whatever changed, as a job: step, and a table that then holds how many cells
 -- were `written`. Anything that could not be written stays marked for the next save.
-function Memory.saveJob()
-    local result = { written = 0 }
+-- `upTo` is the last Memory.derived number whose journal entry or revisit count is on disk: a cell
+-- with a later one is not written this time (counted as `held`) and stays marked, since its baseline
+-- would be newer than the journal and revisits made from it. nil writes every cell (the full save,
+-- which writes the journal and revisits first, in one go).
+function Memory.saveJob(upTo)
+    local result = { written = 0, held = 0 }
     local cells, c = {}, 1
     for key in pairs(Memory.dirtyCells) do cells[#cells + 1] = key end
     local rest = Memory.dirty
@@ -666,6 +682,13 @@ function Memory.saveJob()
         current = cells[c]
         if current then
             c = c + 1
+            local held = Memory.held[current]
+            if held and upTo and held > upTo then
+                result.held = result.held + 1
+                current = nil
+                return false
+            end
+            if held and (not upTo or held <= upTo) then Memory.held[current] = nil end
             -- Cleared first: a change made while this is being written marks it again.
             Memory.dirtyCells[current] = nil
             local rows = {}

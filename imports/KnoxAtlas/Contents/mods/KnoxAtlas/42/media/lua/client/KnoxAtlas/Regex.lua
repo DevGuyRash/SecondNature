@@ -12,7 +12,11 @@
 -- repeat such as a** or a*+ (other engines read the second as possessive; put the
 -- first in brackets), and a brace that is not a repeat count such as {,3} (write \{).
 -- Checked against Python's re module by tools/fuzz_regex.py.
-local Regex = { MAX_LENGTH = 120, MAX_PROGRAM = 400, MAX_WORK = 4000, BUDGET = 1500 }
+--
+-- `work` is all the work every test so far took, in the units of BUDGET (one position
+-- followed, a character read, a new set of positions): what a caller charges for its tests
+-- is the difference across them. A test also returns its own work after its answer.
+local Regex = { MAX_LENGTH = 120, MAX_PROGRAM = 400, MAX_WORK = 4000, BUDGET = 1500, work = 0 }
 
 local function byteOf(c) return string.byte(c) end
 
@@ -406,7 +410,20 @@ local function remembered(self, text)
     return state.match or ends(self, state)
 end
 
--- Returns a compiled expression with :matches(lowerCaseText), or nil and why not.
+-- A test, with its work added to Regex.work: the answer, then the work. A test that gave up
+-- may have gone past BUDGET by the set it was working out; that is counted as done.
+local function counted(test)
+    return function(self, text)
+        local hit = test(self, text)
+        local used = Regex.BUDGET - spend.left
+        Regex.work = Regex.work + used
+        return hit, used
+    end
+end
+local countedMatches, countedRemembered = counted(matches), counted(remembered)
+
+-- Returns a compiled expression with :matches(lowerCaseText) (the answer, true, false or nil
+-- when too slow to say, then the work it took), or nil and why not.
 function Regex.compile(source)
     if source == "" then return nil, "empty" end
     if #source > Regex.MAX_LENGTH then return nil, "too long" end
@@ -418,7 +435,7 @@ function Regex.compile(source)
     -- Word edges depend on the character before as well, which a set does not hold.
     local edges = false
     for i = 1, #result do if result[i].op == "edge" then edges = true end end
-    return { program = result, matches = edges and matches or remembered, states = {}, count = 0, source = source }
+    return { program = result, matches = edges and countedMatches or countedRemembered, states = {}, count = 0, source = source }
 end
 
 return Regex

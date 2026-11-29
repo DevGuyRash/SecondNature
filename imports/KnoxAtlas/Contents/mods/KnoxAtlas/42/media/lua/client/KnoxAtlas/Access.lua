@@ -20,14 +20,18 @@
 -- building and MOST buildings; the building seen longest ago is let go first. Only the
 -- ground floor's ways are ways in (an upper window is reached only with a rope or a ladder).
 -- `values` keeps each building's facet value once worked out (a string, or false), nothing more.
-local Access = { byId = {}, at = {}, more = {}, count = 0, dirty = false, version = 0, values = {} }
+-- `heap` holds the ids with the one seen longest ago first (a binary heap on `at`, then the id),
+-- `slot` each id's place in it: letting one go, or seeing one again, moves a few of them (about
+-- log2 of how many are kept), never looks at all of them.
+local Access = { byId = {}, at = {}, more = {}, count = 0, dirty = false, version = 0, values = {}, heap = {}, slot = {} }
 
 Access.MOST = 2000 -- buildings kept at most
 Access.WAYS = 64   -- ways in kept for one building at most
 
 -- The states: upper case a door, lower case a window.
 --   O open, C closed (its lock not known), B barricaded, X seen removed
---   o open, c closed (its lock not known), s broken, g broken with the glass cleared,
+--   o open (or an empty window frame, which has no code of its own so that older versions
+--     still read the row), c closed (its lock not known), s broken, g broken with the glass cleared,
 --   b barricaded, x seen removed
 Access.CODES = "OCBXocsgbx"
 -- Ways seen to be a way through: open, broken, or gone.
@@ -61,16 +65,67 @@ local function serialize(list)
     return table.concat(parts)
 end
 
+-- The heap (see Access): seen earlier first, then the id, so the order is the same every time.
+local function before(a, b)
+    local ta, tb = Access.at[a], Access.at[b]
+    if ta ~= tb then return ta < tb end
+    return a < b
+end
+
+local function swap(heap, i, j)
+    heap[i], heap[j] = heap[j], heap[i]
+    Access.slot[heap[i]], Access.slot[heap[j]] = i, j
+end
+
+local function up(i)
+    local heap = Access.heap
+    while i > 1 do
+        local parent = floor(i / 2)
+        if not before(heap[i], heap[parent]) then return end
+        swap(heap, i, parent)
+        i = parent
+    end
+end
+
+local function down(i)
+    local heap = Access.heap
+    local n = #heap
+    while true do
+        local l, r, least = 2 * i, 2 * i + 1, i
+        if l <= n and before(heap[l], heap[least]) then least = l end
+        if r <= n and before(heap[r], heap[least]) then least = r end
+        if least == i then return end
+        swap(heap, i, least)
+        i = least
+    end
+end
+
+-- A building's `at` was set: put it in the heap, or move it to where it now belongs.
+local function placed(id)
+    local i = Access.slot[id]
+    if i then
+        up(i)
+        down(Access.slot[id])
+        return
+    end
+    local heap = Access.heap
+    heap[#heap + 1] = id
+    Access.slot[id] = #heap
+    up(#heap)
+end
+
 -- The building seen longest ago is let go to make room.
 local function evict()
-    local oldest, at = nil, nil
-    for id, t in pairs(Access.at) do
-        if not at or t < at then oldest, at = id, t end
-    end
-    if oldest then
-        Access.byId[oldest], Access.at[oldest], Access.more[oldest], Access.values[oldest] = nil, nil, nil, nil
-        Access.count = Access.count - 1
-    end
+    local heap = Access.heap
+    local oldest = heap[1]
+    if not oldest then return nil end
+    local n = #heap
+    swap(heap, 1, n)
+    heap[n] = nil
+    Access.slot[oldest] = nil
+    if n > 1 then down(1) end
+    Access.byId[oldest], Access.at[oldest], Access.more[oldest], Access.values[oldest] = nil, nil, nil, nil
+    Access.count = Access.count - 1
     return oldest
 end
 
@@ -125,7 +180,10 @@ function Access.see(id, ways, now)
         Access.count = Access.count + 1
     end
     Access.byId[id] = serialize(list)
-    if not Access.at[id] or t > Access.at[id] then Access.at[id] = t end
+    if not Access.at[id] or t > Access.at[id] then
+        Access.at[id] = t
+        placed(id)
+    end
     Access.values[id] = nil
     bump()
     return changed, let
@@ -221,7 +279,7 @@ end
 -- nothing is parsed again here, so a whole world's worth goes in at once. A row without its
 -- time (`at`) has it worked out from its ways.
 function Access.load(rows)
-    Access.byId, Access.at, Access.more, Access.count, Access.values = {}, {}, {}, 0, {}
+    Access.byId, Access.at, Access.more, Access.count, Access.values, Access.heap, Access.slot = {}, {}, {}, 0, {}, {}, {}
     for _, row in ipairs(rows or {}) do
         if type(row) == "table" and type(row.id) == "string" and type(row.w) == "string" and #row.w > 0 then
             local newest = row.at
@@ -235,6 +293,7 @@ function Access.load(rows)
                 Access.count = Access.count + 1
             end
             Access.byId[row.id], Access.at[row.id], Access.more[row.id] = row.w, newest, row.more == true or nil
+            placed(row.id)
         end
     end
     Access.dirty = false
@@ -243,6 +302,7 @@ end
 
 function Access.reset()
     Access.byId, Access.at, Access.more, Access.count, Access.values, Access.dirty = {}, {}, {}, 0, {}, false
+    Access.heap, Access.slot = {}, {}
     Access.version = Access.version + 1
 end
 

@@ -10,6 +10,7 @@ local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
 local Loot = require "KnoxAtlas/Loot"
 local Query = require "KnoxAtlas/Query"
+local Regex = require "KnoxAtlas/Regex"
 local Recipes = require "KnoxAtlas/Recipes"
 local Models = require "KnoxAtlas/Models"
 local Access = require "KnoxAtlas/Access"
@@ -212,11 +213,30 @@ end
 -- it). A unit is about a Lua call: one record judged, one point of a street asked about
 -- (a call into the game), one region (the game's zones at a point), and a distance from the
 -- route: `along` and a unit for every `alongWork` of the work env.along says it took (pieces of
--- the route's line looked at), so a long route costs what it costs. A step does at least one
--- thing, then stops once it is spent.
+-- the route's line looked at), so a long route costs what it costs. A pattern (/regex/) is
+-- charged for the work Regex.work says its tests took, a unit for every `regexWork` of it: a
+-- pattern can take up to Regex.BUDGET on one name. A step does at least one thing, then stops
+-- once it is spent.
+-- regexWork was measured (reference Lua 5.1, 3,000 streets): a record judged is about 2 us; a
+-- unit of Regex work 0.07 to 0.28 us, the dearest with word edges (\b), 7.2 to 11 a unit. The
+-- dearest is used, so cheaper patterns are charged more than they cost, never less.
 Search.STEP_UNITS = 40
-Search.COST = { record = 1, probe = 2, region = 6, along = 1, alongWork = 16 }
+Search.COST = { record = 1, probe = 2, region = 6, along = 1, alongWork = 16, regexWork = 7 }
 local STEP_UNITS, COST = Search.STEP_UNITS, Search.COST
+
+-- What one step has spent: the units charged, and the pattern work done since the step began
+-- (begin). full() says the step is spent.
+local function meter()
+    local m = { units = 0, at = Regex.work }
+    function m.begin() m.units, m.at = 0, Regex.work end
+    function m.charge(n) m.units = m.units + n end
+    function m.full()
+        local w = Regex.work
+        if w ~= m.at then m.units, m.at = m.units + (w - m.at) / COST.regexWork, w end
+        return m.units >= STEP_UNITS
+    end
+    return m
+end
 
 -- A record's distance from the route (along) and the band of it (detour), where the record
 -- has a point (`at()` gives it; nil until it is known). With no route there is nothing to
@@ -296,8 +316,9 @@ end
 local SAMPLE = 30
 
 -- Goes through every item group whose name could match, calling fn(group, ok, score,
--- why). `memo` turns on typo matching. Returns a step function.
-local function itemScan(tree, ctx, memo, batch, fn)
+-- why). `memo` turns on typo matching. A step tries up to `batch`, fewer once full() (the
+-- step's meter, nil for none) says the step is spent. Returns a step function.
+local function itemScan(tree, ctx, memo, batch, fn, full)
     local anchors = not memo and Query.anchors(tree) or nil
     local b, i, names = 1, 1, nil
     local function try(group)
@@ -313,6 +334,7 @@ local function itemScan(tree, ctx, memo, batch, fn)
                 if not group then return true end
                 try(group)
                 i = i + 1
+                if full and full() then break end
             end
             return false
         end
@@ -334,6 +356,7 @@ local function itemScan(tree, ctx, memo, batch, fn)
             if not index then names = nil return false end
             try(Items.groups[index])
             i = i + 1
+            if full and full() then break end
         end
         return false
     end
@@ -384,7 +407,12 @@ function Search.job(text, x, y, limit, env)
         job.step = finished
         return job
     end
-    if tree.op == "allof" then return Search.togetherJob(job, tree, x, y, limit, env) end
+    -- Whether the query asks about what the loot tables say (a together-search, items, likely
+    -- evidence), so that loot being off is worth saying with its results.
+    if tree.op == "allof" then
+        job.lootAsked = true
+        return Search.togetherJob(job, tree, x, y, limit, env)
+    end
     local rows, offer, total = keeper(limit or 60)
     -- Everything, in no order: for picking all that match, where order does not matter.
     if env.collect then
@@ -406,7 +434,12 @@ function Search.job(text, x, y, limit, env)
         end
         return true
     end
-    local batch = string.find(Query.print(tree), "/", 1, true) and 2 or 20
+    -- Asked about loot: a kind condition that allows items, or an evidence condition (likely is the
+    -- tables'). A query with neither asks about loot only if it finds items (SearchBox looks at
+    -- the kind facet for that).
+    job.lootAsked = (kinds ~= nil and looks("item")) or fields.evidence ~= nil
+    -- A pattern's work is charged as it is done (COST.regexWork), so it needs no smaller batch.
+    local batch = 20
 
     local function take(kind, ok, score, why, make, facet, record)
         if ok == nil then job.unknown = job.unknown + 1 return end
@@ -447,12 +480,13 @@ function Search.job(text, x, y, limit, env)
         end, record)
     end
 
-    -- Work spent in this step (see Search.COST); the phases stop once it is STEP_UNITS.
-    local units = 0
-    local function charge(n) units = units + n end
+    -- Work spent in this step (see Search.COST); the phases stop once full() says it is
+    -- STEP_UNITS, patterns' work included.
+    local spent = meter()
+    local charge, full = spent.charge, spent.full
     local phases = {}
     if fields["in"] then phases[#phases + 1] = roomsStep(fields, ctx) end
-    if looks("item") then phases[#phases + 1] = itemScan(tree, ctx, nil, batch, addItem) end
+    if looks("item") then phases[#phases + 1] = itemScan(tree, ctx, nil, batch, addItem, full) end
     if looks("place") then
         local r, room, list, i, known = 1, nil, nil, 1, 0
         -- The regions of the discovered buildings of a kind, worked out only when a region
@@ -602,7 +636,7 @@ function Search.job(text, x, y, limit, env)
             return nil
         end
         phases[#phases + 1] = function()
-            while units < STEP_UNITS do
+            while not full() do
                 if not cur then
                     local street = Roads.streets[s]
                     if not street then return true end
@@ -643,7 +677,7 @@ function Search.job(text, x, y, limit, env)
         phases[#phases + 1] = function()
             if Packs.indexing then job.packsBusy = true return true end
             for _ = 1, batch * 2 do
-                if units >= STEP_UNITS then break end
+                if full() then break end
                 charge(COST.record)
                 local id = Packs.list[p]
                 if not id then return true end
@@ -707,6 +741,7 @@ function Search.job(text, x, y, limit, env)
                         job.labels[entry.cat] = entry.catList[2]
                     end
                 end, record)
+                if full() then break end
             end
             return false
         end
@@ -746,6 +781,7 @@ function Search.job(text, x, y, limit, env)
                 take("model", ok, (score or 5 + #entry.lower / 100) + 0.5, why, function() return { title = entry.name, model = entry, count = mine and mine.n or 0, newest = newest } end, function()
                     count(job.facets.mod, entry.moduleName)
                 end, record)
+                if full() then break end
             end
             return false
         end
@@ -800,7 +836,7 @@ function Search.job(text, x, y, limit, env)
             si, sj = 1, 1
         end
         for _ = 1, batch * 2 do
-            if units >= STEP_UNITS then break end
+            if full() then break end
             charge(COST.record)
             local src = sources[si]
             if not src then return true end
@@ -820,7 +856,7 @@ function Search.job(text, x, y, limit, env)
             if not scan then
                 -- Only words can be misspelt; and what had no value was counted already.
                 if total() > 0 or not Query.anchors(tree) then return true end
-                scan = itemScan(tree, ctx, memo, 10, function(group, ok, score, why, record) if ok == true then addItem(group, ok, score, why, record) end end)
+                scan = itemScan(tree, ctx, memo, 10, function(group, ok, score, why, record) if ok == true then addItem(group, ok, score, why, record) end end, full)
             end
             return scan()
         end
@@ -832,7 +868,7 @@ function Search.job(text, x, y, limit, env)
             job.total = total()
             return true
         end
-        units = 0
+        spent.begin()
         local ok, done = pcall(fn)
         if not ok then
             if done ~= Query.SLOW then error(done, 0) end
@@ -898,8 +934,22 @@ end
 local function lootKind()
     local rule = Loot.rule
     if not rule or (rule.pct ~= nil and rule.nameless == rule.pct) then return nil end
-    if World.regions and #World.regions.nameless == 0 then return nil end
+    -- Only a whole read of the zones can say there is no Region zone with no name.
+    if World.regions and #World.regions.nameless == 0 and not World.regions.partial then return nil end
     return "kind"
+end
+-- The same for any figure that is a kind of room's or container's across the map, not one
+-- building's (the compare view): Search.lootNote(Search.lootKind()).
+Search.lootKind = lootKind
+
+-- Whether the game's loot is off: the tables were read at a multiplier of 0 (diminishing loot at
+-- 100%; ItemPickerJava.getActualSpawnChance multiplies every roll's chance by it), so they hold
+-- nothing, and that is why, not that nothing was found. "off": nowhere; "nameless": except maybe
+-- under a Region zone with no name, where RuralLooted can leave loot the tables cannot list
+-- (Search.lootAt says "empty" of such a building). Nil when loot is not off, or no tables were read.
+function Search.lootOff()
+    if not Loot.ready or Loot.multiplier == nil or Loot.multiplier > 0 then return nil end
+    return lootKind() and "nameless" or "off"
 end
 
 -- ALL_OF(a, b, ...) WITHIN scope: places where every part can be found, or was seen. A part
@@ -923,6 +973,8 @@ local STOP_REACH = 6
 
 function Search.togetherJob(job, tree, x, y, limit, env)
     local ctx = { now = env.now or 0, rooms = {} }
+    -- Patterns' work a step (the parts are looked up as items are; see meter).
+    local spent = meter()
     local rooms = roomsStep(Query.fieldsOf(tree), ctx)
     local parts, a, scan, found = {}, 1, nil, nil
     local rows, offer, total = keeper(limit or 60)
@@ -958,7 +1010,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
         end
         if not scan then
             found = {}
-            scan = itemScan(arg, ctx, nil, 20, function(group, ok) if ok == true then found[#found + 1] = group end end)
+            scan = itemScan(arg, ctx, nil, 20, function(group, ok) if ok == true then found[#found + 1] = group end end, spent.full)
         end
         if scan() then
             scan = nil
@@ -1479,6 +1531,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
             job.total = total()
             return true
         end
+        spent.begin()
         local ok, problem = pcall(fn)
         if not ok then
             if problem ~= Query.SLOW then error(problem, 0) end

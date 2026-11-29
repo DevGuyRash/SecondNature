@@ -5,26 +5,38 @@
 
 The rule (Store.open): world.txt records the format its files were written in; a
 version that finds a format newer than its own Store.FORMAT is read-only: it may read,
-and writes nothing. This runs, each in a Lua state of its own (tools/downgrade.lua, with
-the engine replaced by stand-ins that keep files on disk):
+and writes nothing. A version of the same format reads and writes them as its own. This
+runs, each in a Lua state of its own (tools/downgrade.lua, with the engine replaced by
+stand-ins that keep files on disk):
 
   1. this tree: a session that makes a place, a route, a collection, a remembered
-     container, a plan and a sighting and saves (Game.load, then Game.save);
-  2. the last commit before Store.FORMAT became what it is now (taken from git), over
-     those files: its own Game.load, the same kinds of change a player makes, its own
-     Game.save;
-  3. this tree again over the same files with world.txt stamped one format newer, which
-     is what this version will meet after a later one.
+     container, a journal entry, a revisit, a plan, a sighting (and in multiplayer another
+     player seen) and saves (Game.load, then Game.save), in single player and, in a folder
+     of its own, as a client of a server (format 4);
+  2. older trees, taken from git, over those files: its own Game.load, the same kinds of
+     change a player makes, its own Game.save:
+       - the last commit before the single-player Store.FORMAT became what it is now, over
+         the single-player files;
+       - the previous release (the last commit before mod.info's modversion became the one
+         it is now) and the last release before Store.FORMAT took its current value (2.2.0
+         today), each over the single-player and the multiplayer files;
+  3. this tree again over the single-player files with world.txt stamped one format newer,
+     which is what this version will meet after a later one.
 
-After 2 and 3 every file must be byte for byte what 1 left, none added, no file opened
-for writing at all (the engine's getFileWriter empties a file when it opens it), the
-store read-only, and the player told. Needs the git history (CI checks out with
+Where the older tree's format is older than the files' (and in 3): every file must be byte
+for byte what 1 left, none added, no file opened for writing at all (the engine's
+getFileWriter empties a file when it opens it), the store read-only, and the player told.
+Where it is the same format: the store is not read-only, no file is gone, nothing is set
+aside as unreadable, the format is not lowered, and every row this version wrote is still
+in its file (numbers may have moved on, as counts and ages do in a session, and fields
+may have been added; text, flags and lists of what was there must be kept). Files this
+version writes must not name the home folder. Needs the git history (CI checks out with
 fetch-depth 0).
 """
-import hashlib, pathlib, re, shutil, subprocess, sys, tarfile, io, tempfile
+import hashlib, io, json, pathlib, re, shutil, subprocess, sys, tarfile, tempfile
 
-# What the older release is known to do, found by this test; it cannot be changed now, so
-# it is held to exactly this and nothing more. Neither changes a byte of an existing file.
+# What the older releases are known to do, found by this test; they cannot be changed now, so
+# they are held to exactly this and nothing more.
 KNOWN_OLD = [
     (re.compile(r"^opened KnoxAtlas/ids/[^/]+\.txt for writing$"),
      "rewrites the save's id copy (emptied, then the same id) before it has read the format"),
@@ -32,27 +44,49 @@ KNOWN_OLD = [
      "sets the rows it cannot read aside in a new .damaged file, read-only or not"),
     (re.compile(r"^Lua/KnoxAtlas/[^/]+/\w+\.damaged\d*\.txt was added$"), "the same .damaged file"),
 ]
+# A release before 2.3.1 keeps each mod's absolute folder in the manifest; it reads the folders
+# as this version writes them as other folders, says once that the mods changed, and (where it
+# may write) writes its own back. This version reads those as the same folders (Game.modFolder).
+KNOWN_SAME = [
+    (re.compile(r"^Lua/KnoxAtlas/[^/]+/manifest(\.new)?\.txt: a row this version wrote is not there: .*\"layout\""),
+     "writes the mods' absolute folders back into the manifest (said once as the mods changed)"),
+]
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = "Contents/mods/KnoxAtlas/42/media/lua/client"
 STORE = CLIENT + "/KnoxAtlas/Store.lua"
+MODINFO = "Contents/mods/KnoxAtlas/42/mod.info"
+HOME = "/home/player"  # the home folder of tools/downgrade.lua's stand-in getVersionDir
 
 
 def git(*args, text=True):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=text, check=True).stdout
 
 
+def show(commit, path):
+    try:
+        return git("show", f"{commit}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+
+
 def fmt(source):
-    m = re.search(r"FORMAT = (\d+)", source)
+    m = re.search(r"FORMAT = (\d+)", source or "")
     return int(m.group(1)) if m else None
 
 
-def written(source):
-    """The format a single-player world is written in: Store.FORMAT_SP where there is one
-    (multiplayer worlds may be stamped newer, Store.formatWritten), else Store.FORMAT. The
-    sessions here run as single player (isClient() is false in downgrade.lua)."""
-    m = re.search(r"FORMAT_SP = (\d+)", source)
+def written(source, mp=False):
+    """The format a world is written in: in multiplayer Store.FORMAT; in single player
+    Store.FORMAT_SP where there is one (Store.formatWritten), else Store.FORMAT."""
+    if mp:
+        return fmt(source)
+    m = re.search(r"FORMAT_SP = (\d+)", source or "")
     return int(m.group(1)) if m else fmt(source)
+
+
+def modversion(text):
+    m = re.search(r"^modversion=(\S+)", text or "", re.M)
+    return m.group(1) if m else None
 
 
 def older():
@@ -67,17 +101,89 @@ def older():
     return None, None, now
 
 
+def releases():
+    """This version's modversion, and the last commit of each release before it, newest first, as
+    (commit, modversion): the commit just before mod.info's modversion changed (HEAD itself when the
+    working tree's mod.info names a version HEAD does not)."""
+    current = modversion((ROOT / MODINFO).read_text())
+    out = []
+    head = git("rev-parse", "HEAD").strip()
+    if modversion(show(head, MODINFO)) != current:
+        out.append((head, modversion(show(head, MODINFO))))
+    for commit in git("log", "--format=%H", "-G", "modversion", "--", MODINFO).split():
+        try:
+            parent = git("rev-parse", commit + "^").strip()
+        except subprocess.CalledProcessError:
+            continue
+        was = modversion(show(parent, MODINFO))
+        if was and was != modversion(show(commit, MODINFO)):
+            out.append((parent, was))
+    return current, [r for r in out if r[1] != current]
+
+
 def snapshot(zomboid):
     return {p.relative_to(zomboid).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(zomboid.rglob("*")) if p.is_file()}
 
 
-def session(tree, zomboid, mode):
-    run = subprocess.run(["lua5.1", str(ROOT / "tools/downgrade.lua"), str(tree), str(zomboid), mode], cwd=ROOT, capture_output=True, text=True)
+def rows(zomboid):
+    """Each file under Lua/ as its JSON rows (a line that is not JSON is kept as its text)."""
+    out = {}
+    for p in sorted((zomboid / "Lua").rglob("*.txt")):
+        found = []
+        for line in p.read_text(errors="replace").splitlines():
+            if line and line != "#end":
+                try:
+                    found.append(json.loads(line))
+                except ValueError:
+                    found.append(line)
+        out[p.relative_to(zomboid).as_posix()] = found
+    return out
+
+
+def covers(a, b):
+    """Whether b still holds what a held: the same keys with what they held (fields may be added), the
+    same text and flags, every element of a list (more may have been added), and a number where there
+    was a number (counts and ages move on in a session)."""
+    if isinstance(a, dict):
+        return isinstance(b, dict) and all(k in b and covers(v, b[k]) for k, v in a.items())
+    if isinstance(a, list):
+        return isinstance(b, list) and all(any(covers(x, y) for y in b) for x in a)
+    if isinstance(a, bool) or a is None:
+        return a == b
+    if isinstance(a, (int, float)):
+        return isinstance(b, (int, float)) and not isinstance(b, bool)
+    return a == b
+
+
+def session(tree, zomboid, mode, mp=False):
+    run = subprocess.run(["lua5.1", str(ROOT / "tools/downgrade.lua"), str(tree), str(zomboid), mode, "mp" if mp else "sp"], cwd=ROOT, capture_output=True, text=True)
     lines = run.stdout.splitlines()
     return run.returncode, lines, run.stderr.strip()
 
 
+def excuse(found, known):
+    excused = []
+    for f in list(found):
+        why = next((w for pattern, w in known if pattern.match(f)), None)
+        if why:
+            found.remove(f)
+            excused.append(f"{f[:160]}: known, {why}")
+    return excused
+
+
+def report(name, files, verdict, found, excused, told, problems):
+    print(f"downgrade {name}: {files} files written by this version; {verdict}")
+    if told:
+        print("    told the player:", ", ".join(told))
+    for f in excused:
+        print("   ", f)
+    for f in found:
+        print("  ", f)
+        problems.append(f"{name}: {f}")
+
+
 def judge(name, zomboid, before, code, lines, err, problems, known=(), said=()):
+    """A tree that must leave the files alone: read-only, nothing opened for writing, every byte kept."""
     after = snapshot(zomboid)
     opened = [l.split(" ", 1)[1] for l in lines if l.startswith("OPEN ")]
     told = [l.split(" ", 1)[1] for l in lines if l.startswith("TOLD ")]
@@ -103,24 +209,89 @@ def judge(name, zomboid, before, code, lines, err, problems, known=(), said=()):
         elif before[path] != after[path]:
             found.append(f"{path} changed")
     files = sum(1 for p in before if p.startswith("Lua/"))
-    excused = []
-    for f in list(found):
-        why = next((w for pattern, w in known if pattern.match(f)), None)
-        if why:
-            found.remove(f)
-            excused.append(f"{f}: known, {why}")
+    excused = excuse(found, known)
     if found:
         verdict = f"{len(found)} problem(s)"
     elif excused:
         verdict = f"every byte kept, read-only, the player told; {len(excused)} known finding(s) of that release, below"
     else:
         verdict = "every byte kept, nothing opened for writing, read-only, the player told"
-    print(f"downgrade {name}: {files} files written by this version; {verdict}")
-    for f in excused:
-        print("   ", f)
-    for f in found:
-        print("  ", f)
-        problems.append(f"{name}: {f}")
+    report(name, files, verdict, found, excused, [t for t in told if t != "readOnly"], problems)
+
+
+def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, known=()):
+    """A tree of the same format: it writes, and must keep every row this version wrote."""
+    after = rows(zomboid)
+    told = [l.split(" ", 1)[1] for l in lines if l.startswith("TOLD ")]
+    found = []
+    if code != 0:
+        found.append(f"the session failed: {err.splitlines()[-1] if err else code}")
+    if "LOADED true" not in lines:
+        found.append("loading did not finish")
+    if "READONLY false" not in lines:
+        found.append("the store was read-only over files of its own format")
+    for path in sorted(set(before) - set(snapshot(zomboid))):
+        found.append(f"{path} is gone")
+    for path in sorted(after):
+        if ".damaged" in path:
+            found.append(f"{path} was added: rows this version wrote were set aside as unreadable")
+    count = 0
+    for path, old in kept.items():
+        new = after.get(path, [])
+        for row in old:
+            count += 1
+            if not any(covers(row, r) for r in new):
+                found.append(f"{path}: a row this version wrote is not there: {json.dumps(row, sort_keys=True)}")
+        if re.search(r"/world(\.new)?\.txt$", path):
+            was = [r.get("format") for r in old if isinstance(r, dict)]
+            is_ = [r.get("format") for r in new if isinstance(r, dict)]
+            if is_ and was and (is_[0] or 0) < (was[0] or 0):
+                found.append(f"{path}: the format went down from {was[0]} to {is_[0]}")
+    files = sum(1 for p in before if p.startswith("Lua/"))
+    excused = excuse(found, known)
+    if found:
+        verdict = f"{len(found)} problem(s)"
+    else:
+        verdict = f"all {count} rows still there (numbers moved on and fields added only), nothing set aside, format {now} kept"
+        if excused:
+            verdict += f"; {len(excused)} known finding(s) of that release, below"
+    report(name, files, verdict, found, excused, told, problems)
+
+
+def extract(commit, scratch):
+    folder = scratch / commit[:12]
+    if not folder.exists():
+        tar = tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", commit, CLIENT, text=False)))
+        tar.extractall(folder, filter="data")
+    return folder / CLIENT
+
+
+def write(zomboid, mp, problems):
+    """This version's session; the folder it left, or None when it failed."""
+    zomboid.mkdir()
+    code, lines, err = session(ROOT / CLIENT, zomboid, "write", mp)
+    mode = "multiplayer" if mp else "single player"
+    if code != 0 or "SAVED" not in lines:
+        problems.append(f"this version's {mode} session failed: {err}")
+        print(f"this version's {mode} session failed:", err)
+        return None
+    want = written((ROOT / STORE).read_text(), mp)
+    stamped = list((zomboid / "Lua/KnoxAtlas").glob("*/world.txt"))
+    if not stamped or f'"format":{want}' not in stamped[0].read_text():
+        problems.append(f"this version did not stamp format {want} in a {mode} world")
+        print(f"this version did not stamp format {want} in world.txt ({mode})")
+        return None
+    for p in sorted((zomboid / "Lua").rglob("*")):
+        if p.is_file() and HOME in p.read_text(errors="replace"):
+            problems.append(f"this version wrote the home folder into {p.relative_to(zomboid)} ({mode})")
+            print(f"downgrade: this version wrote the home folder into {p.relative_to(zomboid)} ({mode})")
+    return zomboid
+
+
+def over(written_dir, zomboid):
+    if zomboid.exists():
+        shutil.rmtree(zomboid)
+    shutil.copytree(written_dir, zomboid)
 
 
 def main():
@@ -129,32 +300,52 @@ def main():
     if not old:
         print("downgrade: no commit before the current Store.FORMAT in the git history (a shallow clone?); not tested")
         return 1
+    current, past = releases()
+    store = (ROOT / STORE).read_text()
+    # The previous release, and the last release before the current Store.FORMAT (the same one when
+    # the previous release had an older format).
+    picked = []
+    if past:
+        picked.append(("previous release", past[0]))
+    before_format = next((r for r in past if (fmt(show(r[0], STORE)) or 0) < fmt(store)), None)
+    if before_format and before_format not in [p[1] for p in picked]:
+        picked.append((f"last release before format {fmt(store)}", before_format))
+    if not before_format:
+        print(f"downgrade: no release before format {fmt(store)} in the git history (a shallow clone?); not tested")
+        problems.append("no release before the current format")
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)
-        tar = tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", old, CLIENT, text=False)))
-        tar.extractall(scratch / "old", filter="data")
+        sp = write(scratch / "sp-written", False, problems)
+        mp = write(scratch / "mp-written", True, problems)
+        if not sp or not mp:
+            return 1
         zomboid = scratch / "zomboid"
-        zomboid.mkdir()
-        code, lines, err = session(ROOT / CLIENT, zomboid, "write")
-        if code != 0 or "SAVED" not in lines:
-            print("this version's session failed:", err)
-            return 1
-        stamped = [p for p in (zomboid / "Lua/KnoxAtlas").glob("*/world.txt")]
-        if not stamped or f'"format":{now}' not in stamped[0].read_text():
-            print(f"this version did not stamp format {now} in world.txt")
-            return 1
-        written = zomboid.parent / "written"
-        shutil.copytree(zomboid, written)
-        before = snapshot(zomboid)
 
-        code, lines, err = session(scratch / "old" / CLIENT, zomboid, "reread")
+        # The commit before the single-player format, over single-player files.
+        over(sp, zomboid)
+        before = snapshot(zomboid)
+        code, lines, err = session(extract(old, scratch), zomboid, "reread")
         judge(f"to {old[:10]} (format {was}) from format {now}", zomboid, before, code, lines, err, problems, KNOWN_OLD)
+
+        # The releases, over single-player and multiplayer files.
+        for why, (commit, version) in picked:
+            tree = extract(commit, scratch)
+            theirs = show(commit, STORE)
+            for files, mode in ((sp, False), (mp, True)):
+                ours, their = written(store, mode), written(theirs, mode)
+                over(files, zomboid)
+                before, kept = snapshot(zomboid), rows(zomboid)
+                code, lines, err = session(tree, zomboid, "reread", mode)
+                name = f"to {version} ({why}, {commit[:10]}, format {their}) from a {'multiplayer' if mode else 'single player'} world of format {ours}"
+                if their < ours:
+                    judge(name, zomboid, before, code, lines, err, problems, KNOWN_OLD)
+                else:
+                    judge_same(name, zomboid, before, kept, ours, code, lines, err, problems, KNOWN_SAME)
 
         # This version meeting a later one's files: world.txt (both copies) one format newer than
         # any this version writes (Store.FORMAT + 1; FORMAT_SP may be older than FORMAT).
-        newer = fmt((ROOT / STORE).read_text()) + 1
-        shutil.rmtree(zomboid)
-        shutil.copytree(written, zomboid)
+        newer = fmt(store) + 1
+        over(sp, zomboid)
         for path in (zomboid / "Lua/KnoxAtlas").glob("*/world*.txt"):
             path.write_text(path.read_text().replace(f'"format":{now}', f'"format":{newer}'))
         # and a kind of row this version does not know, as a later one may add.

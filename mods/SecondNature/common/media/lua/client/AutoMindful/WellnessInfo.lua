@@ -493,6 +493,16 @@ function Info.zenCountdown(player, tick)
         span = math.max(drop, span) * minutes, next = tier - 1}
 end
 
+-- True while the survivor's running meditation holds the Mindfulness tier.
+local function holding(player)
+    local ok, held = pcall(function()
+        local queue = ISTimedActionQueue.getTimedActionQueue(player).queue
+        local action = queue and queue[1]
+        return action and action.Type == "LSMeditateAction" and action.holdTime == true
+    end)
+    return ok and held == true
+end
+
 -- Mindfulness counts down a minute at a time and steps a tier down on the
 -- minute after it reaches zero; each lower tier lasts the full duration.
 -- {tier, left, gone, span, next}, or nil with no countdown running.
@@ -504,10 +514,22 @@ function Info.mindfulnessCountdown(player, into)
     local minutes = data and data.MindfulnessMinutes
     local rank = perkLevel(player, "Meditation")
     local duration = real(rank) and durationFor(player, rank)
-    if not tier or not real(minutes) or minutes <= 0 or not duration then return end
-    local left = math.max(0, minutes + 1 - (real(into) and into or 0))
+    if not tier or not duration then return end
+    into = real(into) and into or 0
+    -- Once a meditation earns a tier it holds it (LSMeditateAction.holdTime): it
+    -- keeps setting the counter to false, and the minute tick (doMindfulnessDuration)
+    -- keeps refilling it to the full duration, so the counter alone flips between
+    -- the two. The action says it is holding. A false counter with no holding
+    -- action is the last refill before the tick: the rest of this minute, the
+    -- full duration, and the minute after.
+    local held = holding(player)
+    local left
+    if held or minutes == false or minutes == nil then left = (1 - into) + duration + 1
+    -- At 0 the tier is still showing: it drops on the next tick, the rest of this minute.
+    elseif real(minutes) and minutes >= 0 then left = math.max(0, minutes + 1 - into)
+    else return end
     return {tier = tier, left = left, gone = left + (tier - 1) * duration, span = math.max(left, duration + 1), next = tier - 1,
-        name = mindfulName(tier), nextName = tier > 1 and mindfulName(tier - 1) or nil}
+        held = held or nil, name = mindfulName(tier), nextName = tier > 1 and mindfulName(tier - 1) or nil}
 end
 
 local function mindfulnessRates(lines, heading, rank, tier, traitSlot, settingScale, healFactor)

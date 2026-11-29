@@ -37,40 +37,38 @@ function Clock.untilTick(period)
     return left > 0 and left or period
 end
 
-local function plural(count, word) return count .. " " .. word end
+-- Compact spans, two units at most and never a zero second unit:
+-- "45m", "2h 5m", "3d", "3d 4h". Number and unit sit together.
+local function span(value, big, bigUnit, smallUnit)
+    local whole, rest = math.floor(value / big), value % big
+    return whole .. bigUnit .. (rest > 0 and (" " .. rest .. smallUnit) or "")
+end
 
--- "3 d 4 h", "5 h 20 min", "12 min": an in-game span, two units at most.
+-- An in-game span from minutes: "12m", "5h 20m", "3d 4h".
 function Clock.game(minutes)
     minutes = math.max(0, math.floor((minutes or 0) + 0.5))
-    if minutes < 60 then return plural(minutes, "min") end
-    local hours = math.floor(minutes / 60)
-    if hours < 24 then
-        local rest = minutes % 60
-        return hours .. " h" .. (rest > 0 and (" " .. rest .. " min") or "")
-    end
-    local days, rest = math.floor(hours / 24), hours % 24
-    return days .. " d" .. (rest > 0 and (" " .. rest .. " h") or "")
+    if minutes < 60 then return minutes .. "m" end
+    if minutes < 1440 then return span(minutes, 60, "h", "m") end
+    return span(math.floor(minutes / 60), 24, "d", "h")
 end
 
--- "40 s", "12 min", "1 h 5 min": a real span, two units at most.
+-- A real span from seconds: "40s", "12m", "1h 5m", "2d 3h".
 function Clock.real(seconds)
     seconds = math.max(0, math.floor((seconds or 0) + 0.5))
-    if seconds < 60 then return seconds .. " s" end
+    if seconds < 60 then return seconds .. "s" end
     local minutes = math.floor(seconds / 60 + 0.5)
-    if minutes < 60 then return minutes .. " min" end
-    local hours, rest = math.floor(minutes / 60), minutes % 60
-    if hours < 24 then return hours .. " h" .. (rest > 0 and (" " .. rest .. " min") or "") end
-    return math.floor(hours / 24) .. " d " .. hours % 24 .. " h"
+    if minutes < 60 then return minutes .. "m" end
+    if minutes < 1440 then return span(minutes, 60, "h", "m") end
+    return span(math.floor(minutes / 60), 24, "d", "h")
 end
 
--- Short, for a column: "5 h 20 min, 13 min real".
-function Clock.column(minutes)
-    return Clock.game(minutes) .. ", " .. Clock.real(Clock.realSeconds(minutes)) .. " real"
-end
+-- Both halves of an in-game span, for styling them apart: "8d 3h", "1d".
+function Clock.parts(minutes) return Clock.game(minutes), Clock.real(Clock.realSeconds(minutes)) end
 
--- An in-game span and what it is in real time: "5 h 20 min, 13 min real".
+-- An in-game span and its real time: "8d 3h (1d real)".
 function Clock.both(minutes)
-    return Clock.game(minutes) .. ", " .. Clock.real(Clock.realSeconds(minutes)) .. " real"
+    local game, realTime = Clock.parts(minutes)
+    return game .. " (" .. realTime .. " real)"
 end
 
 return Clock

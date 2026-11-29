@@ -520,7 +520,7 @@ do
     read=Outlook.read(p,"carried")
     assert(math.abs(read.foodHours-50)<.5 and math.abs(read.waterHours-22)<.5,read.foodHours.." "..read.waterHours)
     -- Two hours of real time per game day: 50 game hours are a little over four.
-    assert(read.food=="4 h" and Outlook.duration(6)=="30 min" and Outlook.duration(24*24)=="2 days",read.food)
+    assert(read.food=="4h" and Outlook.duration(6)=="30m" and Outlook.duration(24*24)=="2d",read.food)
     p.values.HUNGER=.05
     Outlook.sample(p,T.now); hours=hours+3; Outlook.sample(p,T.now)
     assert(math.abs(Outlook.rate(p,"food")-.02)<.001,"A meal or a long gap is not a rate")

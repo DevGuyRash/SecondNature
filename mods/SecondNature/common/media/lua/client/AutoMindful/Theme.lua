@@ -137,6 +137,90 @@ function Theme.wrap(text, width, font)
     return lines
 end
 
+-- 2200 -> "2,200", -2176.4 -> "-2,176": whole numbers with thousands separated.
+function Theme.number(value)
+    local whole = math.floor(math.abs(value or 0) + 0.5)
+    local text = tostring(whole):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return ((value or 0) < 0 and whole > 0 and "-" or "") .. text
+end
+
+-- Coloured text in one line or paragraph. spans: {{text, color}, ...}; a
+-- span without a colour takes the row's. A span that starts without a space
+-- sticks to the word before it, so "2,200 kcal" followed by "," stays together.
+local function words(spans)
+    local list, spaced = {}, true
+    for _, span in ipairs(spans) do
+        local text, c = tostring(span[1] or ""), span[2]
+        for space, word in text:gmatch("(%s*)(%S+)") do
+            -- Stuck to the word before only when nothing separates them, in this span or across two.
+            list[#list + 1] = {text = word, color = c, glue = space == "" and not spaced}
+            spaced = false
+        end
+        if text ~= "" then spaced = text:match("%s$") ~= nil or (spaced and not text:match("%S")) end
+    end
+    return list
+end
+
+-- Lines of placed words: each word {text, color, x}. Wraps only at spaces.
+function Theme.wrapSpans(spans, width, font)
+    -- A word and whatever sticks to it ("kcal" + ",") wrap as one group.
+    local groups = {}
+    for _, word in ipairs(words(spans)) do
+        word.width = Theme.width(word.text, font)
+        local last = groups[#groups]
+        if word.glue and last then
+            last.words[#last.words + 1] = word
+            last.width = last.width + word.width
+        else groups[#groups + 1] = {words = {word}, width = word.width} end
+    end
+    local lines, line, used = {}, {}, 0
+    local space = Theme.width(" ", font)
+    for _, group in ipairs(groups) do
+        local lead = #line > 0 and space or 0
+        if #line > 0 and used + lead + group.width > width then
+            lines[#lines + 1], line, used, lead = line, {}, 0, 0
+        end
+        local x = used + lead
+        for _, word in ipairs(group.words) do
+            line[#line + 1] = {text = word.text, color = word.color, x = x}
+            x = x + word.width
+        end
+        used = x
+    end
+    if #line > 0 then lines[#lines + 1] = line end
+    return lines
+end
+
+-- The width of spans on one line.
+function Theme.spansWidth(spans, font)
+    local lines = Theme.wrapSpans(spans, math.huge, font)
+    local last = lines[1] and lines[1][#lines[1]]
+    return last and last.x + Theme.width(last.text, font) or 0
+end
+
+-- The game's tooltips take rich text: lines of spans (or plain strings) with
+-- each span in its colour. A line that is false or nil is left out.
+local function tag(c) return string.format(" <RGB:%.2f,%.2f,%.2f> ", c.r, c.g, c.b) end
+function Theme.rich(lines)
+    local out = {}
+    for _, line in ipairs(lines) do
+        if type(line) == "string" then out[#out + 1] = tag(Theme.colors.text) .. line
+        elseif type(line) == "table" then
+            -- ISRichTextPanel trims the text between tags, so a space at a colour
+            -- change is kept with its own <SPACE> command.
+            local parts, before = {}, ""
+            for index, span in ipairs(line) do
+                local text = tostring(span[1] or "")
+                if index > 1 and (before:match("%s$") or text:match("^%s")) then parts[#parts + 1] = " <SPACE> " end
+                parts[#parts + 1] = tag(span[2] or Theme.colors.text) .. text
+                if text ~= "" then before = text end
+            end
+            out[#out + 1] = table.concat(parts)
+        end
+    end
+    return table.concat(out, " <LINE> ")
+end
+
 function Theme.fit(text, width, font)
     text = tostring(text or "")
     if Theme.width(text, font) <= width then return text end

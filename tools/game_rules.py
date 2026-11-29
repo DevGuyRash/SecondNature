@@ -41,6 +41,12 @@ EXPECTED = [
     ("gain.perKg", NUTRITION, "updateWeight", None),
     ("gain.rich", NUTRITION, "updateWeight", None),
     ("gain.richer", NUTRITION, "updateWeight", None),
+    ("gain.richBoost", NUTRITION, "updateWeight", None),
+    ("gain.richerBoost", NUTRITION, "updateWeight", None),
+    ("gain.slowBelow", NUTRITION, "updateWeight", None),
+    ("gain.fastAbove", NUTRITION, "updateWeight", None),
+    ("weight.reference", NUTRITION, "updateWeight", None),
+    ("weight.reference", NUTRITION, "updateCalories", None),
     ("loss.perKg", NUTRITION, "updateWeight", None),
     ("loss.from", NUTRITION, "updateWeight", None),
     ("calories.low", NUTRITION, "setCalories", None),
@@ -56,6 +62,8 @@ EXPECTED = [
     ("protein.bonus", XP, "AddXP", None),
     ("protein.bonusTop", XP, "AddXP", None),
     ("protein.penalty", XP, "AddXP", None),
+    ("protein.bonusXp", XP, "AddXP", None),
+    ("protein.penaltyXp", XP, "AddXP", None),
 ]
 
 # Prints every rule (and each band's upper weight) as one JSON object.
@@ -72,7 +80,8 @@ end
 print("{" .. table.concat(out, ", ") .. "}")
 '''
 
-NUMBER = re.compile(r"//\s*(?:float|double|int|long)\s+(-?[0-9.]+(?:E-?[0-9]+)?)[fdl]?\b|\b(?:sipush|bipush)\s+(-?[0-9]+)")
+NUMBER = re.compile(r"//\s*(?:float|double|int|long)\s+(-?[0-9.]+(?:E-?[0-9]+)?)[fdl]?\b|\b(?:sipush|bipush)\s+(-?[0-9]+)"
+                    r"|\b[fidl]const_(\d)\b")
 
 
 def disassemble(javap: str, jar: Path, cls: str):
@@ -87,7 +96,7 @@ def disassemble(javap: str, jar: Path, cls: str):
             current = methods.setdefault(header.group(1), set())
         elif current is not None:
             for match in NUMBER.finditer(line):
-                current.add(float(match.group(1) or match.group(2)))
+                current.add(float(match.group(1) or match.group(2) or match.group(3)))
     return fields, methods
 
 

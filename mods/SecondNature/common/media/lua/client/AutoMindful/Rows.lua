@@ -30,6 +30,23 @@ function Rows:textRight(value, x, y, c, font)
     self:drawTextRight(value, x, y, c.r, c.g, c.b, c.a, font or UIFont.Small)
 end
 
+-- Placed words from Theme.wrapSpans, one line at (x, y).
+function Rows:spanLine(line, x, y, fallback, font)
+    for _, word in ipairs(line) do self:text(word.text, x + word.x, y, word.color or fallback or colors.text, font) end
+end
+
+-- Spans on one line, ending at x.
+function Rows:spansRight(spans, x, y, fallback, font)
+    local lines = Theme.wrapSpans(spans, math.huge, font)
+    if lines[1] then self:spanLine(lines[1], x - Theme.spansWidth(spans, font), y, fallback, font) end
+end
+
+-- A right-hand value that is either text or spans, and its width.
+local function rightWidth(row)
+    if row.rightSpans then return Theme.spansWidth(row.rightSpans) end
+    return row.right and Theme.width(row.right) or 0
+end
+
 local function pad() return math.floor(Theme.line() * 0.55) end
 
 -- The scroll track overlaps the right edge only while there is something to scroll.
@@ -74,7 +91,8 @@ kinds.title = {
 
 kinds.text = {
     measure=function(row, w)
-        row.lines = Theme.wrap(row.text, w - (row.indent or 0) - (row.bullet and 12 or 0))
+        local room = w - (row.indent or 0) - (row.bullet and 12 or 0)
+        row.lines = row.spans and Theme.wrapSpans(row.spans, room) or Theme.wrap(row.text, room)
         return math.max(1, #row.lines) * Theme.line() + (row.tight and 0 or 3)
     end,
     draw=function(self, row, x, y)
@@ -83,7 +101,26 @@ kinds.text = {
             self:drawRect(tx + 1, y + math.floor(Theme.line() / 2) - 2, 4, 4, color(row.color or colors.muted))
             tx = tx + 12
         end
-        for index, value in ipairs(row.lines) do self:text(value, tx, y + (index - 1) * Theme.line(), row.color or colors.text) end
+        for index, value in ipairs(row.lines) do
+            if row.spans then self:spanLine(value, tx, y + (index - 1) * Theme.line(), row.color)
+            else self:text(value, tx, y + (index - 1) * Theme.line(), row.color or colors.text) end
+        end
+    end,
+}
+
+-- A fact: a muted label, its value in colour at the right, and an optional
+-- note under the value's line. value may be spans.
+kinds.fact = {
+    measure=function(row, w)
+        row.noteLines = row.note and Theme.wrap(row.note, w - 12) or {}
+        return Theme.line() * (1 + #row.noteLines) + 4
+    end,
+    draw=function(self, row, x, y, w)
+        local line = Theme.line()
+        self:text(row.label, x, y, colors.muted)
+        if row.valueSpans then self:spansRight(row.valueSpans, x + w, y, row.valueColor)
+        else self:textRight(row.value or "", x + w, y, row.valueColor or colors.text) end
+        for index, value in ipairs(row.noteLines) do self:text(value, x + 12, y + index * line, colors.faint) end
     end,
 }
 
@@ -262,7 +299,7 @@ kinds.card = {
 -- A big figure, a word about it in colour, and what it means in a sentence.
 kinds.headline = {
     measure=function(row, w)
-        row.lines = row.sub and Theme.wrap(row.sub, w) or {}
+        row.lines = row.subSpans and Theme.wrapSpans(row.subSpans, w) or row.sub and Theme.wrap(row.sub, w) or {}
         return Theme.line(UIFont.Large) + #row.lines * Theme.line() + 4
     end,
     draw=function(self, row, x, y, w)
@@ -272,7 +309,11 @@ kinds.headline = {
         local base = y + big - line - 2
         if row.word then self:text(Theme.fit(row.word, x + w - bx - (row.right and Theme.width(row.right) + 10 or 0)), bx, base, row.wordColor or colors.muted) end
         if row.right then self:textRight(row.right, x + w, base, row.rightColor or colors.muted) end
-        for index, value in ipairs(row.lines) do self:text(value, x, y + big + 2 + (index - 1) * line, row.subColor or colors.muted) end
+        for index, value in ipairs(row.lines) do
+            local ly = y + big + 2 + (index - 1) * line
+            if row.subSpans then self:spanLine(value, x, ly, row.subColor or colors.muted)
+            else self:text(value, x, ly, row.subColor or colors.muted) end
+        end
     end,
 }
 
@@ -291,9 +332,10 @@ kinds.meter = {
     end,
     draw=function(self, row, x, y, w)
         local line = Theme.line()
-        local room = w - (row.right and Theme.width(row.right) + 8 or 0)
+        local room = w - (rightWidth(row) > 0 and rightWidth(row) + 8 or 0)
         self:text(Theme.fit(row.label or "", room), x, y, row.labelColor or colors.text)
-        if row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
+        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.muted)
+        elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
         local by, bh = y + line + 3, 8
         self:drawRect(x, by, w, bh, color(colors.line))
         for _, zone in ipairs(row.zones or {}) do
@@ -302,7 +344,9 @@ kinds.meter = {
             if row.zoneLabels ~= false and zone.label then
                 local label = zone.label
                 if Theme.width(label) + 4 <= zr - zx then
-                    self:text(label, zx + math.floor((zr - zx - Theme.width(label)) / 2), by + bh + 2, colors.faint)
+                    -- The zone the value is in is named in its colour; the others stay quiet.
+                    local inside = row.value >= zone.from and row.value <= zone.to
+                    self:text(label, zx + math.floor((zr - zx - Theme.width(label)) / 2), by + bh + 2, inside and zone.color or colors.faint)
                 end
             end
         end
@@ -327,6 +371,13 @@ kinds.meter = {
 -- cells: {label, value, fraction, color, note, noteColor}.
 kinds.gauges = {
     measure=function(row) return Theme.line() * (row.notes == false and 1 or 2) + 9 + 4 end,
+    -- Each cell is its own hover target, so its tip explains that one.
+    zones=function(row, x, y, w, h)
+        local count, gap, zones = #row.cells, 10, {}
+        local each = math.floor((w - gap * (count - 1)) / count)
+        for index, cell in ipairs(row.cells) do zones[index] = {x=x + (index - 1) * (each + gap), y=y, w=each, h=h, target=cell} end
+        return zones
+    end,
     draw=function(self, row, x, y, w)
         local line, count, gap = Theme.line(), #row.cells, 10
         local each = math.floor((w - gap * (count - 1)) / count)
@@ -337,6 +388,12 @@ kinds.gauges = {
             self:textRight(value, cx + each, y, cell.valueColor or colors.text)
             local c = cell.color or colors.muted
             self:drawRect(cx, y + line + 2, each, 4, color(colors.line))
+            -- Zones (from, to as fractions) tint the track so a glance shows where the lines are.
+            for _, zone in ipairs(cell.zones or {}) do
+                local zx = cx + math.floor(each * math.max(0, math.min(1, zone.from)))
+                local zr = cx + math.floor(each * math.max(0, math.min(1, zone.to)))
+                if zr > zx then self:drawRect(zx, y + line + 2, zr - zx, 4, zone.alpha or 0.35, zone.color.r, zone.color.g, zone.color.b) end
+            end
             self:drawRect(cx, y + line + 2, each * math.max(0, math.min(1, cell.fraction or 0)), 4, 1, c.r, c.g, c.b)
             if cell.mark then self:drawRect(cx + math.floor(each * cell.mark), y + line, 1, 8, 0.8, colors.text.r, colors.text.g, colors.text.b) end
             if cell.ghost then
@@ -353,7 +410,7 @@ kinds.gauges = {
 -- Something that will happen: a coloured mark, what, and when.
 kinds.event = {
     measure=function(row, w)
-        row.whenWidth = row.right and Theme.width(row.right) + 10 or 0
+        row.whenWidth = rightWidth(row) > 0 and rightWidth(row) + 10 or 0
         row.lines = Theme.wrap(row.text, w - 14 - row.whenWidth)
         return math.max(1, #row.lines) * Theme.line() + 3
     end,
@@ -361,7 +418,8 @@ kinds.event = {
         local line, c = Theme.line(), row.color or colors.muted
         self:drawRect(x + 1, y + math.floor(line / 2) - 3, 6, 6, color(c))
         for index, value in ipairs(row.lines) do self:text(value, x + 14, y + (index - 1) * line, row.textColor or colors.text) end
-        if row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
+        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.muted)
+        elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
     end,
 }
 
@@ -535,7 +593,8 @@ function Rows:hideTip()
 end
 
 function Rows:onMouseDown()
-    self.pressed = identity(self)
+    local id, target = identity(self)
+    self.pressed = target and target.onClick and id or nil
     return self.pressed ~= nil
 end
 

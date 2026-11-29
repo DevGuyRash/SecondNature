@@ -352,7 +352,7 @@ window:invalidate()
 assert(#rows(window, "job") == 0 and rows(window, "title")[1].text == "Yoga" and rows(window, "title")[1].right == "12m 34s")
 local bar = rows(window, "bar")
 assert(#bar == 1 and bar[1].label == "Yoga 5" and bar[1].gain == "+30 XP", "Only the trained skill, with what this session earned")
-assert(text(window):find("min to level 6 at this pace.", 1, true), "At this session's pace, the time to the next level")
+assert(text(window):find("m to level 6 at this pace.", 1, true), "At this session's pace, the time to the next level")
 click(window, button(window, "Switch"))
 assert(not named(lastMenu, "Yoga") and named(lastMenu, "Meditation") and named(lastMenu, "Autopilot"), "Every other job")
 choose(named(lastMenu, "Autopilot"))
@@ -627,6 +627,7 @@ do
     }}
     require("AutoMindful/Cards/Wounds").read = function() return wounds end
     local Nutrition = require "AutoMindful/Nutrition"
+    local colors = require("AutoMindful/Theme").colors
     local band = Nutrition.band(76.4)
     local nutrition = {weight=76.4, calories=-640, carbs=-120, fat=410, protein=30, lossLine=-30, gainLine=880, perDay=-0.4,
         band=band, bandIndex=4, goal="balanced", setGoal="auto", restHour=55, burnHour=55, activity="resting", warmth=1.2,
@@ -645,7 +646,11 @@ do
         window:show("body"); window:invalidate(true)
         drawn = {}
         window.body.pointer = nil
+        -- Tall enough that every row is drawn, not only the ones in view.
+        local height = window.body.height
+        window.body.height = window.body.contentHeight + 100
         window.body:prerender()
+        window.body.height = height
         local texts = {}
         for _, item in ipairs(drawn) do
             texts[item.text] = true
@@ -672,16 +677,29 @@ do
     assert(leg.buttons[1].tip:find("1. Take the old dressing off", 1, true) and leg.tip:find("4 steps, uses Tweezers", 1, true))
     local hand = rows(window, "wound")[2]
     assert(hand.sub == "Needs a suture needle, or a needle and thread, none nearby." and hand.buttons[1].text == "Dressing")
-    -- 2900 in-game minutes is 2 days and 20 minutes; at the default hour-long day, 2 h 1 min real.
+    -- Coloured spans read as one line of text.
+    local function joined(spans) local out = {} for _, span in ipairs(spans or {}) do out[#out + 1] = span[1] end return table.concat(out) end
+    -- 2900 in-game minutes is 48 h 20 min, so 2d; at the default hour-long day, 120.8 real minutes, so 2h 1m.
     local timeline = rows(window, "event")
-    assert(timeline[1].text == "Strong Mindfulness fades a tier" and timeline[1].right == "12 min, 30 s real", "soonest first, from every card")
+    assert(timeline[1].text == "Strong Mindfulness fades a tier" and joined(timeline[1].rightSpans) == "12m (30s real)", "soonest first, from every card")
     local under
     for _, event in ipairs(timeline) do if event.text == "Underweight" then under = under or event end end
-    assert(under.right == "2 d, 2 h 1 min real", under.right)
+    assert(joined(under.rightSpans) == "2d (2h 1m real)", joined(under.rightSpans))
     local headline = rows(window, "headline")[1]
-    assert(headline.big == "76.4 kg" and headline.right == "-0.40 kg/day" and headline.sub:find("^Underweight in 2 d, 2 h 1 min real"), headline.sub)
-    local calories = rows(window, "meter")[1]
-    assert(calories.ghost == 80 and calories.right == "-640 kcal  to 80", "the hovered food's ghost on the scale")
+    assert(headline.big == "76.4 kg" and headline.right == "-0.40 kg/day"
+        and joined(headline.subSpans) == "Underweight in 2d (2h 1m real) if you rest and eat nothing.", joined(headline.subSpans))
+    -- The weight on every one of the game's bands, with a week's forecast.
+    local scale = rows(window, "meter")[1]
+    assert(scale.label == "Weight band" and #scale.zones == #Nutrition.bands and scale.ghost == 73.6
+        and joined(scale.rightSpans) == "in 7 days: 73.6 kg", joined(scale.rightSpans))
+    local calories = rows(window, "meter")[2]
+    assert(calories.ghost == 80 and joined(calories.rightSpans) == "-640 kcal to 80 kcal", joined(calories.rightSpans))
+    -- The game's lines and multipliers, never typed in: protein at 30 g is below the bonus, which is drawn green.
+    local gauges = rows(window, "gauges")[1].cells
+    local p = Nutrition.rules.protein
+    assert(gauges[3].note == "No XP bonus" and gauges[3].zones[2].color == colors.good and gauges[3].tip:find(string.format("x%g", p.bonusXp), 1, true))
+    -- Fat at 410 g is past the rich line: weight goes on twice as fast, against a balanced goal.
+    assert(gauges[2].note == "Gain x" .. Nutrition.rules.gain.richBoost and gauges[2].noteColor == colors.warn)
     -- One click treats the part; Treat all treats everything.
     click(window, leg.buttons[1]); assert(asked[#asked].part == wounds.list[1].part and not asked[#asked].choice)
     -- Folding a card hides its rows; a card in danger opens itself again.
@@ -694,6 +712,31 @@ do
     window:show("now")
 end
 passed("the Body tab: every card's rows fit at every font size and say what to do")
+
+do
+    -- Coloured spans read like the sentence they make: spaces where the text has
+    -- them, punctuation on its word, and a word never split from what sticks to it.
+    local Theme = require "AutoMindful/Theme"
+    charWidth = 7
+    local function line(spans, width)
+        local out = {}
+        for _, words in ipairs(Theme.wrapSpans(spans, width or 10000)) do
+            local text, at = "", 0
+            for _, word in ipairs(words) do text = text .. string.rep(" ", (word.x - at) / charWidth) .. word.text; at = word.x + #word.text * charWidth end
+            out[#out + 1] = text
+        end
+        return table.concat(out, "|")
+    end
+    assert(line({{"Healthy weight"}, {" in "}, {"8d 4h"}, {" (12h real)"}, {" if you rest."}}) == "Healthy weight in 8d 4h (12h real) if you rest.")
+    assert(line({{"in 7 days: "}, {"85.8 kg"}}) == "in 7 days: 85.8 kg" and line({{"1h real"}, {"."}}) == "1h real.")
+    assert(line({{"abc de"}, {"."}}, 6 * charWidth) == "abc|de.", "a word and its full stop wrap together")
+    assert(Theme.spansWidth({{"in "}, {"8d"}}) == 5 * charWidth)
+    assert(Theme.number(2200) == "2,200" and Theme.number(-2176.4) == "-2,176" and Theme.number(-0.4) == "0" and Theme.number(1234567) == "1,234,567")
+    -- The game's tooltip parser trims text between tags: a space at a colour change gets <SPACE>.
+    local rich = Theme.rich({{{"Protein: "}, {"-500 g", Theme.colors.bad}, {"."}}, false, "plain"})
+    assert(select(2, rich:gsub("<SPACE>", "")) == 1 and rich:find("<LINE>", 1, true) and rich:find("plain", 1, true), rich)
+end
+passed("coloured text keeps its spaces, punctuation and wrapping")
 
 -- Right-click menu ---------------------------------------------------------------
 local function worldMenu(objects, p)

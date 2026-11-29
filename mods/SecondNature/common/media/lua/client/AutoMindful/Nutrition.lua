@@ -9,23 +9,60 @@ local rules = {
     calories = {low = -2200, high = 3700}, macros = {low = -500, high = 1000},
     decay = {carbs = 0.0035, fat = 0.00113, protein = 0.00086},
     burn = {asleep = 0.003, resting = 0.016, walking = 0.078, running = 0.13, sprinting = 0.169},
-    gain = {line = 1000, slow = 700, fast = 1800, perKg = 40, rate = 1.3e-5, full = 4000, rich = 400, richer = 700},
+    -- richBoost/richerBoost: how much faster weight goes on with carbs or fat past rich/richer.
+    gain = {line = 1000, slow = 700, fast = 1800, perKg = 40, rate = 1.3e-5, full = 4000, rich = 400, richer = 700,
+        richBoost = 2, richerBoost = 3, slowBelow = 90, fastAbove = 70},
     loss = {perKg = 30, from = 70, rate = 8.5e-6, full = 2500},
-    protein = {bonus = 50, bonusTop = 300, penalty = -300},
-    weight = {floor = 35},
+    -- bonusXp/penaltyXp: the Strength XP multiplier inside the bonus band and below the penalty line.
+    protein = {bonus = 50, bonusTop = 300, penalty = -300, bonusXp = 1.5, penaltyXp = 0.7},
+    -- reference: the weight the game's burn and gain line are scaled around.
+    weight = {floor = 35, reference = 80},
 }
 Nutrition.rules = rules
+-- How far ahead "where a week of this leaves you" looks, in in-game days.
+Nutrition.weekDays = 7
 
 -- Weight bands, lightest first: the trait the game gives at each weight.
 -- upTo: the heaviest weight in the band (inclusive), as applyTraitFromWeight.
+-- trait: the game's translation key for that trait's name ("..desc" its description).
 Nutrition.bands = {
-    {id = "emaciated", label = "Emaciated", upTo = 50, tone = "bad"},
-    {id = "veryUnderweight", label = "Very underweight", upTo = 65, tone = "bad"},
-    {id = "underweight", label = "Underweight", upTo = 75, tone = "warn"},
+    {id = "emaciated", label = "Emaciated", upTo = 50, tone = "bad", trait = "UI_trait_emaciated"},
+    {id = "veryUnderweight", label = "Very underweight", upTo = 65, tone = "bad", trait = "UI_trait_veryunderweight"},
+    {id = "underweight", label = "Underweight", upTo = 75, tone = "warn", trait = "UI_trait_underweight"},
     {id = "healthy", label = "Healthy weight", upTo = 85, below = true, tone = "good"},
-    {id = "overweight", label = "Overweight", upTo = 100, below = true, tone = "warn"},
-    {id = "obese", label = "Obese", upTo = math.huge, tone = "bad"},
+    {id = "overweight", label = "Overweight", upTo = 100, below = true, tone = "warn", trait = "UI_trait_overweight"},
+    {id = "obese", label = "Obese", upTo = math.huge, tone = "bad", trait = "UI_trait_obese"},
 }
+
+-- The game's own name and description for a band's trait, in the player's
+-- language; nil for the healthy band or when the game has no such text.
+function Nutrition.trait(band)
+    if not band or not band.trait or not getText then return nil end
+    local function text(key)
+        local ok, value = pcall(getText, key)
+        if ok and type(value) == "string" and value ~= "" and value ~= key then return value end
+    end
+    local name = text(band.trait)
+    if name then return name, text(band.trait .. "desc") end
+end
+
+-- The healthy band's index (the good one, as Diet reads it).
+function Nutrition.healthy()
+    for index, band in ipairs(Nutrition.bands) do if band.tone == "good" then return index end end
+end
+
+-- What to call a band: the game's own trait name in the player's language, or
+-- ours for the healthy band, which has no trait.
+function Nutrition.name(band)
+    return Nutrition.trait(band) or band.label
+end
+
+-- The lightest and heaviest weight a band covers, for showing its range.
+function Nutrition.range(index)
+    local band = Nutrition.bands[index]
+    local below = Nutrition.bands[index - 1]
+    return below and below.upTo or rules.weight.floor, band and band.upTo
+end
 
 local function real(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
 local function read(fn, fallback)
@@ -49,9 +86,9 @@ end
 function Nutrition.lines(weight, slow, fast)
     local g = rules.gain
     local gain = g.line
-    if slow and weight < 90 then gain = g.slow end
-    if fast and weight > 70 then gain = g.fast end
-    gain = gain + (weight - 80) * g.perKg
+    if slow and weight < g.slowBelow then gain = g.slow end
+    if fast and weight > g.fastAbove then gain = g.fast end
+    gain = gain + (weight - rules.weight.reference) * g.perKg
     return gain, math.min(0, (weight - rules.loss.from) * rules.loss.perKg)
 end
 
@@ -60,7 +97,7 @@ function Nutrition.rate(weight, calories, carbs, fat, slow, fast)
     local gainLine, lossLine = Nutrition.lines(weight, slow, fast)
     if calories > gainLine then
         local g, boost = rules.gain, 1
-        if carbs > g.richer or fat > g.richer then boost = 3 elseif carbs > g.rich or fat > g.rich then boost = 2 end
+        if carbs > g.richer or fat > g.richer then boost = g.richerBoost elseif carbs > g.rich or fat > g.rich then boost = g.richBoost end
         return g.rate * boost * math.min(calories / g.full, 1), boost
     end
     if calories < lossLine then
@@ -100,7 +137,7 @@ end
 function Nutrition.burn(kind, weight, warmth, factor)
     local rate = rules.burn[kind] or rules.burn.resting
     if kind == "asleep" or kind == "resting" then rate = rate * (warmth or 1) * (factor or 1) end
-    return rate * weight / 80
+    return rate * weight / rules.weight.reference
 end
 
 -- The live state, or nil when this survivor has no nutrition (sandbox off).
@@ -163,7 +200,7 @@ function Nutrition.project(s, days)
         local rate = Nutrition.rate(w, cal, carbs, fat, s.slow, s.fast)
         w = math.max(rules.weight.floor, w + rate * step)
         t = t + step
-        if not week and t >= 7 * 86400 then week = w end
+        if not week and t >= Nutrition.weekDays * 86400 then week = w end
         if startRate > 0 and rate <= 0 then event("gainStops", "Stops gaining weight", t, "muted") end
         if startRate >= 0 and rate < 0 then event("lossStarts", "Starts losing weight", t, "warn") end
         if wasRich and startRate > 0 and rate > 0 and carbs <= rules.gain.rich and fat <= rules.gain.rich then
@@ -175,7 +212,7 @@ function Nutrition.project(s, days)
         if not wasPenalty and protein < p.penalty then event("penaltyStarts", "Low protein starts slowing Strength XP", t, "bad") end
         local band, index = Nutrition.band(w)
         if index ~= startBand then
-            event("band" .. index, band.label, t, band.tone)
+            event("band" .. index, Nutrition.name(band), t, band.tone)
             startBand = index
         end
         -- Everything at its floor: weight now falls at one steady rate, so the
@@ -183,12 +220,12 @@ function Nutrition.project(s, days)
         if cal <= rules.calories.low and carbs <= rules.macros.low and fat <= rules.macros.low and protein <= rules.macros.low then
             local fall = -Nutrition.rate(w, cal, carbs, fat, s.slow, s.fast)
             if fall > 0 then
-                if not week then week = math.max(rules.weight.floor, w - fall * (7 * 86400 - t)) end
+                if not week then week = math.max(rules.weight.floor, w - fall * (Nutrition.weekDays * 86400 - t)) end
                 for lower = index - 1, 1, -1 do
                     local edge = Nutrition.bands[lower].upTo
                     local at = t + (w - edge) / fall
                     if edge >= rules.weight.floor and at <= limit then
-                        event("band" .. lower, Nutrition.bands[lower].label, at, Nutrition.bands[lower].tone)
+                        event("band" .. lower, Nutrition.name(Nutrition.bands[lower]), at, Nutrition.bands[lower].tone)
                     end
                 end
             end

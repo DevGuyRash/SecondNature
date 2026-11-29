@@ -1310,10 +1310,7 @@ end
 
 -- What the Kitchen tab shows: each heat source nearby and what it needs, the
 -- food the kitchen could cook, and where leftovers would keep. Plain data.
-local function duration(minutes)
-    if minutes >= 90 then return math.floor(minutes / 60 + 0.5) .. " h" end
-    return math.floor(minutes) .. " min"
-end
+local duration = require("AutoMindful/Clock").game
 
 -- Everything a fire is missing, or more wood when all of it is there but not enough.
 local function fireNeeds(found)

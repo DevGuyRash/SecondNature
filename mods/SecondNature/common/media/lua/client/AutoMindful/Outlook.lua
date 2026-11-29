@@ -184,9 +184,9 @@ end
 -- Real time is what matters to someone deciding whether to walk away.
 function Outlook.duration(gameHours)
     local real = Outlook.realHours(gameHours)
-    if real >= 48 then return string.format("%d days", math.floor(real / 24)) end
-    if real >= 1 then return string.format("%d h", math.floor(real)) end
-    return string.format("%d min", math.floor(real * 60))
+    if real >= 48 then return string.format("%dd", math.floor(real / 24)) end
+    if real >= 1 then return string.format("%dh", math.floor(real)) end
+    return string.format("%dm", math.floor(real * 60))
 end
 
 function Outlook.forget(player) rates[player] = nil end

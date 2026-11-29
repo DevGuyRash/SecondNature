@@ -38,7 +38,7 @@ function Panel.summary(player)
     local s = Nutrition.read(player)
     if not s then return nil end
     local weight = string.format("%.1f kg", s.weight)
-    local banded = weight .. ", " .. s.band.label:lower()
+    local banded = weight .. ", " .. Nutrition.name(s.band):lower()
     local full = s.perDay ~= 0 and (banded .. string.format(", %s%.2f kg a day", s.perDay > 0 and "+" or "-", math.abs(s.perDay))) or banded
     return {full, banded, weight}, s.band.tone
 end

@@ -51,11 +51,18 @@ function Zen.countdown(player, name)
     if name == "Zen" then timer = Info.zenCountdown(player, Clock.untilTick(10))
     else timer = Info.mindfulnessCountdown(player, (Clock.minuteOfDay() or 0) % 1) end
     if not timer then return nil end
-    local function span(minutes) return Clock.game(minutes) .. " (" .. Clock.real(Clock.realSeconds(minutes)) .. " real)" end
     local nextName = name == "Zen" and zenNames[timer.next] or timer.nextName
-    local rows = {{text = (nextName and ("Drops to " .. nextName) or "Ends") .. " in " .. span(timer.left)}}
-    rows[#rows + 1] = {bar = math.max(0, math.min(1, timer.left / timer.span))}
-    if nextName then rows[#rows + 1] = {text = "Gone in " .. span(timer.gone), muted = true} end
+    local rows
+    if timer.held then
+        -- Meditating keeps the tier where it is; the clock starts when it stops.
+        rows = {{text = "Held while you meditate", color = Theme.colors.meditation},
+            {bar = 1, color = Theme.colors.meditation},
+            {text = "Lasts " .. Clock.both(timer.left) .. " after you stop", muted = true}}
+    else
+        rows = {{text = (nextName and ("Drops to " .. nextName) or "Ends") .. " in " .. Clock.both(timer.left)},
+            {bar = math.max(0, math.min(1, timer.left / timer.span))}}
+    end
+    if nextName then rows[#rows + 1] = {text = "Gone in " .. Clock.both(timer.gone), muted = true} end
     return rows, timer
 end
 
@@ -95,7 +102,7 @@ local function draw(ui, player, name, title, description)
         if row.text then
             local wrapped = {}
             wrap(wrapped, tm, font, row.text, maxWidth)
-            for _, text in ipairs(wrapped) do timer[#timer + 1] = {text = text, muted = row.muted} end
+            for _, text in ipairs(wrapped) do timer[#timer + 1] = {text = text, muted = row.muted, color = row.color} end
         else timer[#timer + 1] = row end
     end
     local width = 0
@@ -114,12 +121,13 @@ local function draw(ui, player, name, title, description)
     local cy = top + pad + #lines * lineHeight + 4
     for _, row in ipairs(timer) do
         if row.bar then
-            local c = Theme.timeLeft(row.bar)
+            local c = row.color or Theme.timeLeft(row.bar)
             ui:drawRect(right - pad - width, cy + 2, width, barHeight, 0.35, 1, 1, 1)
             ui:drawRect(right - pad - width, cy + 2, width * row.bar, barHeight, 1, c.r, c.g, c.b)
             cy = cy + barHeight + 6
         else
-            ui:drawTextRight(row.text, right - pad, cy, 1, 1, 1, row.muted and 0.6 or 1, font)
+            local c = row.color or Theme.colors.text
+            ui:drawTextRight(row.text, right - pad, cy, c.r, c.g, c.b, row.muted and 0.6 or 1, font)
             cy = cy + lineHeight
         end
     end

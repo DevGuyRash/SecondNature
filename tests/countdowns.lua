@@ -21,9 +21,9 @@ local Clock = require "AutoMindful/Clock"
 do
     -- A 90 real-minute day: an in-game hour is 3.75 real minutes.
     assert(Clock.dayMinutes() == 90 and near(Clock.realSeconds(60), 225))
-    assert(Clock.game(45) == "45 min" and Clock.game(125) == "2 h 5 min" and Clock.game(1500) == "1 d 1 h" and Clock.game(1440) == "1 d")
-    assert(Clock.real(40) == "40 s" and Clock.real(3725) == "1 h 2 min" and Clock.real(600) == "10 min")
-    assert(Clock.column(60) == "1 h, 4 min real", Clock.column(60))
+    assert(Clock.game(45) == "45m" and Clock.game(125) == "2h 5m" and Clock.game(1500) == "1d 1h" and Clock.game(1440) == "1d")
+    assert(Clock.real(40) == "40s" and Clock.real(3725) == "1h 2m" and Clock.real(600) == "10m" and Clock.real(86400) == "1d")
+    assert(Clock.both(60) == "1h (4m real)", Clock.both(60))
     -- 09:30 in game: Lifestyle's next ten-minute tick is at 09:40.
     assert(near(Clock.untilTick(10), 10)); timeOfDay = 9 + 37 / 60; assert(near(Clock.untilTick(10), 3))
     minutesPerDay = 0; assert(Clock.dayMinutes() == 60, "a broken setting falls back to the default hour"); minutesPerDay = 90
@@ -66,10 +66,36 @@ do
     assert(t.tier == 2 and t.left == 26 and t.gone == 56 and t.next == 1, t.tier .. " " .. t.left .. " " .. t.gone)
     disciplined = true
     assert(Info.mindfulnessCountdown(survivor, 0.5).gone == 25.5 + 60, "Disciplined doubles it at rank 6")
+    -- A meditation that earned the tier holds it: Lifestyle's action keeps the
+    -- counter false and the minute tick refills it to 60, over and over. Once it
+    -- stops, the next tick refills to 60 without counting, then 59..0 by minute
+    -- 61, and it drops on minute 62; Mindfulness lasts its 60 more.
+    local meditation = {Type = "LSMeditateAction", holdTime = true}
+    ISTimedActionQueue = {getTimedActionQueue = function() return {queue = {meditation}} end}
+    for _, counter in ipairs({false, 60, false, 60}) do
+        data.MindfulnessMinutes = counter
+        local held = Info.mindfulnessCountdown(survivor, 0)
+        assert(held and held.held and held.tier == 2 and held.left == 62 and held.gone == 122,
+            "held the same whichever way the counter flips: " .. tostring(counter))
+    end
+    assert(Info.mindfulnessCountdown(survivor, 0.5).left == 61.5, "part of this minute already gone")
+    meditation.holdTime = false
+    data.MindfulnessMinutes = 60
+    assert(not Info.mindfulnessCountdown(survivor, 0).held, "a meditation that has not earned a tier holds nothing")
+    ISTimedActionQueue = nil
     data.MindfulnessMinutes = false
-    assert(Info.mindfulnessCountdown(survivor, 0) == nil, "no countdown until Lifestyle starts one")
+    local stopped = Info.mindfulnessCountdown(survivor, 0)
+    assert(stopped and not stopped.held and stopped.left == 62, "just stopped: counting from the next refill, not vanishing")
+    data.MindfulnessMinutes = nil
+    assert(Info.mindfulnessCountdown(survivor, 0).left == 62, "before Lifestyle's first tick it is the same")
+    -- The minute at 0: the tier still shows and drops at the next tick.
+    data.MindfulnessMinutes = 0
+    local last = Info.mindfulnessCountdown(survivor, 0.25)
+    assert(last and last.left == 0.75 and last.tier == 2, "the last minute of a tier still has its timer")
+    data.MindfulnessMinutes, data.LSMoodles.MindfulState.Value = 0, 0
+    assert(Info.mindfulnessCountdown(survivor, 0) == nil, "no tier, no timer")
 end
-print("PASS Mindfulness counts down a minute at a time, then a tier at a time")
+print("PASS Mindfulness counts down a minute at a time, then a tier at a time, and holds while meditating")
 
 do
     local Theme = require "AutoMindful/Theme"

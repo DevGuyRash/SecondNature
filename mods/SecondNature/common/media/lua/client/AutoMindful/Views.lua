@@ -77,9 +77,7 @@ local function skillBars(rows, status)
             local elapsed = status.elapsed
             if change and change.amount and change.amount > 0 and elapsed and elapsed >= 120000 and not progress.capped then
                 local minutes = math.ceil((progress.required - progress.current) / (change.amount / elapsed) / 60000)
-                local text = minutes > 7 * 1440 and "over a week" or minutes < 60 and (minutes .. " min")
-                    or minutes < 1440 and (math.floor(minutes / 60) .. " h " .. (minutes % 60) .. " min")
-                    or (math.floor(minutes / 1440) .. " d " .. math.floor(minutes % 1440 / 60) .. " h")
+                local text = minutes > 7 * 1440 and "over a week" or Clock.real(minutes * 60)
                 rows[#rows + 1] = {kind="text", text="About " .. text .. " to level " .. (progress.level + 1) .. " at this pace.", color=colors.muted}
             end
         end
@@ -496,7 +494,8 @@ function Views.body(window)
         for index, event in ipairs(events) do
             all[#all + 1] = Clock.game(event.minutes) .. ": " .. event.text
             if index <= 5 then
-                rows[#rows + 1] = {kind="event", text=event.text, right=Clock.column(event.minutes),
+                local game, realTime = Clock.parts(event.minutes)
+                rows[#rows + 1] = {kind="event", text=event.text, rightSpans={{game, colors.text}, {" (" .. realTime .. " real)", colors.faint}},
                     color=tones[event.tone] or colors.muted, tip="In " .. Clock.both(event.minutes) .. " at normal speed."}
             end
         end

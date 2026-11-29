@@ -45,7 +45,12 @@ do
     end
     ISButton = {new = function(_, x, y, w, h, title) local b = widget(x, y, w, h); b.title = title; return b end}
     ISToolTip = {new = function() return {initialise = function() end, setVisible = function() end} end}
-    function getText() return "Right click to show Treatment menu" end
+    -- The game's English text for the keys this reads (Translate/EN/UI.json).
+    function getText(key)
+        if key == "UI_trait_underweight" then return "Low Weight" end
+        if key == "UI_trait_underweightdesc" then return "Low strength, low endurance and prone to injury." end
+        return "Right click to show Treatment menu"
+    end
     function getCore() return {getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end} end
     local lines = 0
     ISHealthPanel = {}
@@ -83,7 +88,8 @@ do
     assert(panel.line == "72.0 kg", panel.line)
     panel.width = 600; lines = 0; ISHealthPanel.render(panel)
     -- Losing at -400 kcal: 8.5e-6 x (400 / 2500) x 86400 = 0.1175 kg a day.
-    assert(panel.line == "72.0 kg, underweight, -0.12 kg a day", panel.line)
+    -- The band named as the game names the trait.
+    assert(panel.line == "72.0 kg, low weight, -0.12 kg a day", panel.line)
     ISHealthPanel.update(panel)
     assert(panel.width >= panel.secondNature:getRight() + 8, "the tab widens to show it")
     panel.otherPlayer = {}

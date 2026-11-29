@@ -96,7 +96,7 @@ tools/logview.py --ev menu transfer
 
 ## Tests
 
-`lua5.1 tests/run.lua [the game's media folder] [one spec]` runs every file in `tests/spec`, each in a Lua process of its own, so the stand-ins for the game, the loaded modules and the globals one file puts in place cannot reach another. A spec file prints `N passed, M failed` as its last line; one that stops before that line is reported as not finished. `tools/check.py` runs them all, with the game's media when it finds the game.
+`lua5.1 tests/run.lua [the game's media folder] [one spec]` runs every file in `tests/spec`, each in a Lua process of its own, so the stand-ins for the game, the loaded modules and the globals one file puts in place cannot reach another. Each spec file starts with `tests/lib.lua` (the harness: `test`, `eq`, `near`, `finish`) and puts in place only the stand-ins it needs. `lib.lua` offers the ones many areas share as functions that install a fresh copy (`installGame`: an in-memory file system, mod data and the server's reset number; `installFonts`; the small world of `index`, `town2` and `build`), and keeps no state of its own. Run one area with `lua5.1 tests/run.lua [media] util_json`. A spec file prints `N passed, M failed` as its last line (`finish()` does) and exits non-zero on a failure; one that stops before that line is reported as not finished. With `KA_TEST_NAMES` set to a file, each test's name is appended to it as it starts. `tools/check.py` runs them all, with the game's media when it finds the game.
 
 ## A disposable game
 

@@ -16,7 +16,7 @@ T.quietLog()
 local files = {}
 T.installGame({ files = function() return files end })
 T.installFonts()
--- The text of a key with what was put in it: "UI_KnoxAtlas_sourcesProblem:1".
+-- The text of a key with what was put in it: "UI_KnoxAtlas_sourcesProblemOne:1" (one source is off: the key for one, since lab batch 8).
 getText = function(key, ...) return key .. (select("#", ...) > 0 and (":" .. table.concat({ ... }, "|")) or "") end
 local function none() return nil end
 local root = setmetatable({}, { __index = function() return none end })
@@ -99,19 +99,19 @@ test("a result that a source not in use would have given may be missing: the sea
     local nails = false
     for _, title in ipairs(titles) do if string.find(title, "Nails", 1, true) then nails = true end end
     eq(nails, true, "the search found nails (items), none of them listed places")
-    eq(has(titles, "UI_KnoxAtlas_sourcesProblem:1"), true, "and says that one source is off")
+    eq(has(titles, "UI_KnoxAtlas_sourcesProblemOne:1"), true, "and says that one source is off")
     -- A query a listed place cannot answer (only items are asked for) has nothing missing to say.
     titles = rowsFor("kind:item nails")
-    eq(has(titles, "UI_KnoxAtlas_sourcesProblem:1"), false, "kind:item cannot have listed places among its answers")
+    eq(has(titles, "UI_KnoxAtlas_sourcesProblemOne:1"), false, "kind:item cannot have listed places among its answers")
     -- Nothing found: still said.
     titles = rowsFor("zzzzqq")
-    eq(has(titles, "UI_KnoxAtlas_sourcesProblem:1"), true, "nothing found: said")
+    eq(has(titles, "UI_KnoxAtlas_sourcesProblemOne:1"), true, "nothing found: said")
     -- Every source in use: nothing to say.
     step = Packs.setOn("beta", true)
     while not step() do end
     eq(#Packs.problems(), 0)
     titles = rowsFor("nails")
-    eq(has(titles, "UI_KnoxAtlas_sourcesProblem:1"), false, "all sources in use: not said")
+    eq(has(titles, "UI_KnoxAtlas_sourcesProblemOne:1"), false, "all sources in use: not said")
     Packs.reset()
 end)
 
@@ -317,8 +317,8 @@ test("a query that leaves out the places a source not in use lists does not say 
     eq(asked("nails -source:alpha"), true)
     local titles, job = rowsFor("nails evidence:likely")
     eq(#job.results > 0, true, "the search found items the loot tables give")
-    eq(has(titles, "UI_KnoxAtlas_sourcesProblem:1"), false, "found, and no listed place could be among them")
-    eq(has(rowsFor("nails source:beta"), "UI_KnoxAtlas_sourcesProblem:1"), true)
+    eq(has(titles, "UI_KnoxAtlas_sourcesProblemOne:1"), false, "found, and no listed place could be among them")
+    eq(has(rowsFor("nails source:beta"), "UI_KnoxAtlas_sourcesProblemOne:1"), true)
     Packs.reset()
 end)
 

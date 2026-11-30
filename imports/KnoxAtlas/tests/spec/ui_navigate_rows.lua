@@ -199,7 +199,7 @@ test("the road menu offers a part of a stretch from two clicks, and the best leg
         now2.best.children()[1].run()
         eq(#asked >= 2, true)
         local text = asked[#asked].text
-        eq(string.find(text, "bestViaAsk(", 1, true) ~= nil, true, text)
+        eq(string.find(text, "bestViaAskOne(", 1, true) ~= nil, true, text)
         eq(string.find(text, "bestViaKept", 1, true) ~= nil, true, "the order is kept, said")
         Route.clear() Route.resetUndo()
     end)
@@ -269,10 +269,10 @@ test("the route says what a quiet route goes by: both layers, the sightings, or 
         eq(none.title, "quietNoSightings()") eq(none.sub, "quietNoSightingsTag()") eq(none.explain[1], "quietNoSightingsHelp()")
         Sightings.see({ 100, 100, 101, 100 }, 90)
         local row = Navigate.riskRow()
-        eq(row.title, "quietSightings(1)") eq(row.sub, "quietSightingsTag(10 h 00 min)") eq(row.explain[1], "quietSightingsHelp(10 h 00 min)")
+        eq(row.title, "quietSightingsOne(1)") eq(row.sub, "quietSightingsTag(10 h 00 min)") eq(row.explain[1], "quietSightingsHelp(10 h 00 min)")
         Options.world.riskMap = false
         row = Navigate.riskRow()
-        eq(row.title, "quietSightingsOnly(1)") eq(row.sub, "quietSightingsTag(10 h 00 min)")
+        eq(row.title, "quietSightingsOnlyOne(1)") eq(row.sub, "quietSightingsTag(10 h 00 min)")
         -- Nothing to go by: with the sightings on but none seen, "not seen lately" is true; with them off it is not what is said.
         Sightings.reset()
         row = Navigate.riskRow()

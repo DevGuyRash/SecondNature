@@ -243,6 +243,34 @@ do
         eq(box.chooseWhenReady, false, "emptied: no longer waiting to take one")
         tearDown()
     end)
+    -- Lab batch 8: the text size was changed (Options, then Theme.apply) with search results open, and the rows' heights and the chips' places were not worked out
+    -- again until the text or the width changed. By hand: one frame lays the answer out again once for a new Theme.version, with the rows and chips it has, the scroll kept,
+    -- and the next frames do not.
+    test("a change of text size lays the open answer out again, once, and keeps what is on show", function()
+        setUp()
+        local Theme = require "KnoxAtlas/ui/Theme"
+        isGamePaused = isGamePaused or function() return false end
+        local box = newBox()
+        answered(box)
+        Game.ready = true
+        local rows, chips = box.list.rows, box.chips.all
+        local laid, chipped, kept = 0, 0, nil
+        box.list.setRows = function(self, r, keep) laid = laid + 1 kept = keep eq(r, rows, "the same rows") end
+        box.chips.setChips = function(self, c) chipped = chipped + 1 eq(c, chips, "the same chips") end
+        frame(box)
+        eq(laid, 1, "the first frame lays it out for the text size it has") eq(chipped, 1) eq(kept, true, "with the scroll kept")
+        frame(box) frame(box)
+        eq(laid, 1, "no change: not laid out again") eq(chipped, 1)
+        Theme.apply(true, false)
+        frame(box)
+        eq(laid, 2, "the text size changed: laid out again") eq(chipped, 2) eq(kept, true)
+        frame(box)
+        eq(laid, 2) eq(chipped, 2)
+        Theme.apply(false, false)
+        frame(box)
+        eq(laid, 3, "and again for the size before") eq(chipped, 3)
+        tearDown()
+    end)
 end
 
 T.finish()

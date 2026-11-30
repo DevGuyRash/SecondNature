@@ -232,7 +232,7 @@ function Actions.bestVia(edge, reorder)
             return
         end
         local now, fromElsewhere = Actions.previewNow(p)
-        local text = t("bestViaAsk", street, p.stop.name, Game.distance(p.length), Game.distance(now), tostring(p.tried))
+        local text = t(p.tried == 1 and "bestViaAskOne" or "bestViaAsk", street, p.stop.name, Game.distance(p.length), Game.distance(now), tostring(p.tried))
         -- Each sentence is its own line of the dialog (a full stop is not read as the end of one: "St." is in names).
         text = text .. "\n" .. (p.reordered and t("bestViaOrder") or t("bestViaKept"))
         if fromElsewhere then text = text .. "\n" .. fromElsewhere end
@@ -805,7 +805,7 @@ Actions.routeChildren = function()
             local rows = {}
             for i, d in ipairs(Route.drafts) do
                 local first = d.stops[1] and d.stops[1].name or "?"
-                rows[#rows + 1] = { id = "draft" .. i, label = t("routeDraft", first, tostring(#d.stops)), run = function()
+                rows[#rows + 1] = { id = "draft" .. i, label = t(#d.stops == 1 and "routeDraftOne" or "routeDraft", first, tostring(#d.stops)), run = function()
                     local ok = Route.restoreDraft(i)
                     if ok and Actions.showTrip then Actions.showTrip() end
                     return ok
@@ -1062,7 +1062,7 @@ local remindHere = { id = "remind", icon = "map_exclamation", label = function()
     children = function(ctx)
         local rows = {}
         for _, days in ipairs({ 1, 3, 7 }) do
-            rows[#rows + 1] = { id = "d" .. days, label = t("remindIn", tostring(days)), run = function()
+            rows[#rows + 1] = { id = "d" .. days, label = t(days == 1 and "remindInOne" or "remindIn", tostring(days)), run = function()
                 local Journal = require "KnoxAtlas/Journal"
                 local r = Journal.remind(ctx.target.name, ctx.target.x, ctx.target.y, getGameTime():getWorldAgeHours() + days * 24)
                 return r ~= nil and ("in " .. days .. " days") or false, "too many reminders"
@@ -1223,7 +1223,10 @@ end
 
 -- A length of time: hours under two days, else days.
 function Actions.span(hours)
-    if hours < 48 then return t("spanHours", tostring(math.floor(hours))) end
+    if hours < 48 then
+        local n = math.floor(hours)
+        return t(n == 1 and "spanHoursOne" or "spanHours", tostring(n))
+    end
     return t("spanDays", tostring(math.floor(hours / 24)))
 end
 
@@ -1295,9 +1298,9 @@ end
 function Actions.searchedText(id)
     local total = Memory.totals(id)
     local seen, known = tostring(total.looked), tostring(total.known)
-    if total.complete then return t("searchedOf", seen, known) end
+    if total.complete then return t(total.known == 1 and "searchedOfOne" or "searchedOf", seen, known) end
     if total.missing > 0 then return t("searchedOfBelow", seen, known) end
-    return t("searchedOfKnown", seen, known)
+    return t(total.known == 1 and "searchedOfKnownOne" or "searchedOfKnown", seen, known)
 end
 
 -- The whole sentence behind "2 of 5+, basement unread": nil unless a basement was never counted.
@@ -1305,7 +1308,7 @@ function Actions.searchedWhy(id)
     local total = Memory.totals(id)
     -- Nothing counted yet: nothing to say of a basement (the status row hides itself the same way).
     if total.complete or total.missing <= 0 or (total.known or 0) <= 0 then return nil end
-    return t("searchedOfBelowWhy", tostring(total.looked), tostring(total.known))
+    return t(total.known == 1 and "searchedOfBelowWhyOne" or "searchedOfBelowWhy", tostring(total.looked), tostring(total.known))
 end
 
 local function containerChildren(ctx)
@@ -1318,7 +1321,7 @@ local function containerChildren(ctx)
         Memory.setFlag(now, name, not now[name])
     end
     return {
-        { id = "seen", info = true, label = function() return t("lastSeen", ago(getGameTime():getWorldAgeHours() - record.at), tostring(record.count)) end,
+        { id = "seen", info = true, label = function() return t(record.count == 1 and "lastSeenOne" or "lastSeen", ago(getGameTime():getWorldAgeHours() - record.at), tostring(record.count)) end,
             tip = function()
                 local lines = Actions.contentLines(Memory.itemsOf(record), 14)
                 if #lines == 0 then lines[1] = t("empty") end
@@ -1392,7 +1395,7 @@ function Actions.routePicked(replace)
     -- One change: planned, not started, and one undo brings back what was there.
     local added = Route.addMany(stops, replace or not Route.exists())
     if Actions.showTrip then Actions.showTrip() end
-    if open > 0 then Game.tell("pickedOpen", tostring(open)) end
+    if open > 0 then Game.tell(open == 1 and "pickedOpenOne" or "pickedOpen", tostring(open)) end
     if added < #stops then Game.tell("routeFull", tostring(added)) end
     return tostring(added) .. " stops"
 end
@@ -1428,8 +1431,8 @@ Actions.picked = {
             if not Places.save() then Game.tell("saveFailed") end
             local skipped = 0
             for _, e in ipairs(Picked.list) do if e.kind ~= "saved" then skipped = skipped + 1 end end
-            if skipped > 0 then Game.tell("tagsOnlyPlaces", tostring(skipped)) end
-            if full > 0 then Game.tell("tagsFull", tostring(full)) end
+            if skipped > 0 then Game.tell(skipped == 1 and "tagsOnlyPlacesOne" or "tagsOnlyPlaces", tostring(skipped)) end
+            if full > 0 then Game.tell(full == 1 and "tagsFullOne" or "tagsFull", tostring(full)) end
         end)
         return "asked for tags"
     end },
@@ -1475,7 +1478,7 @@ function Actions.sourceState(id, short)
         return t("source_errorShort")
     end
     local version = p.manifest and tostring(p.manifest.version) or "?"
-    if p.state == "ok" then return t("source_ok", tostring(p.cols.n), version) .. (p.keptFailed and ("  -  " .. t("source_keptFailed")) or "") end
+    if p.state == "ok" then return t(p.cols.n == 1 and "source_okOne" or "source_ok", tostring(p.cols.n), version) .. (p.keptFailed and ("  -  " .. t("source_keptFailed")) or "") end
     if p.state == "stale" or p.state == "older" then return t("source_" .. p.state, p.why or "", version) end
     if p.state == "quarantined" then return t("source_quarantined", p.why or "") end
     if p.state == "unapproved" then return t("source_unapproved", p.why or "") end
@@ -1493,7 +1496,10 @@ function Actions.sourceLedger(id)
     if not p or not l then return lines end
     local now = getTimestamp()
     local function days(at) return at and math.max(0, math.floor((now - at) / 86400)) or nil end
-    lines[#lines + 1] = t("source_ledgerFrom", l.mod or "?", l.workshop or "-", tostring(days(l.since) or "?"), tostring(days(l.read) or "?"))
+    -- A number of days as the words for it ("1 day ago", "5 days ago"; "?" when it is not known).
+    local function daysAgoText(n) return t(n == 1 and "daysAgoOne" or "daysAgo", tostring(n or "?")) end
+    local function daysText(n) return t(n == 1 and "daysCountOne" or "daysCount", tostring(n or "?")) end
+    lines[#lines + 1] = t("source_ledgerFrom", l.mod or "?", l.workshop or "-", daysAgoText(days(l.since)), daysAgoText(days(l.read)))
     if l.approved == "earlier" then lines[#lines + 1] = t("source_accessEarlier")
     elseif l.approved then lines[#lines + 1] = t("source_accessAllowed", l.access or "-")
     elseif l.access then lines[#lines + 1] = t("source_accessStated", l.access)
@@ -1503,7 +1509,7 @@ function Actions.sourceLedger(id)
         lines[#lines + 1] = t("source_schema", tostring(m.schema or 1), tostring(Packs.SCHEMA))
         local keep = Packs.keepDays(m)
         if keep == 0 then lines[#lines + 1] = t("source_keepNone")
-        else lines[#lines + 1] = t(m.retention and "source_keepStated" or "source_keepDefault", tostring(keep)) end
+        else lines[#lines + 1] = t(m.retention and "source_keepStated" or "source_keepDefault", daysText(keep)) end
     end
     return lines
 end
@@ -1620,7 +1626,7 @@ local function findChildren(ctx, job)
         if row.d > 4 then
             local target = Targets.container(row.record)
             rows[#rows + 1] = { id = "seen" .. tostring(i), icon = "map_eye", label = t("findSeen", tostring(row.count), target.name, Game.distance(row.d)),
-                tip = function() return t("lastSeen", ago(getGameTime():getWorldAgeHours() - row.record.at), tostring(row.record.count)) end,
+                tip = function() return t(row.record.count == 1 and "lastSeenOne" or "lastSeen", ago(getGameTime():getWorldAgeHours() - row.record.at), tostring(row.record.count)) end,
                 run = function() return Actions.openMap(target.x, target.y, function() Select.item(ctx.group) end) end }
         end
     end

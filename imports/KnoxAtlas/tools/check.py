@@ -470,6 +470,11 @@ def check_text():
     # Keys a pure module passes to the `say` it is given, and the loot tags Why names one by one.
     used |= {k for k in re.findall(r'(?<![\w.])say\("(\w+)"\s*[,)]', text)} | {k for k in re.findall(r'"(lootTag_\w+)"', text)}
     used |= {k for k in re.findall(r'"UI_KnoxAtlas_(\w+)"', text)} | {k for k in re.findall(r'Game\.tel{1,2}d?\("(\w+)"', text)} | {k for k in re.findall(r'Game\.told\("(\w+)"', text)}
+    # What is said of exactly one (key + "One", chosen where the count is known: `n == 1 and "xOne" or "x"`) is used with the text for any other number.
+    for one, many in re.findall(r'== 1 and "(\w+)" or "(\w+)"', text):
+        used |= {one, many}
+    ones = {k for k in re.findall(r'"(\w+One)"', text) if "UI_KnoxAtlas_" + k in table}
+    used |= ones | {k.removesuffix("One") for k in ones if "UI_KnoxAtlas_" + k.removesuffix("One") in table}
     used = {k for k in used if k not in DYNAMIC}
     for key in sorted(used):
         if "UI_KnoxAtlas_" + key not in table:

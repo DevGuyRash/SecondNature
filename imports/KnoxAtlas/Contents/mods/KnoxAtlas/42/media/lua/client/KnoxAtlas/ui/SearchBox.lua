@@ -513,8 +513,8 @@ function SearchBox:show(text, job, began)
     elseif problem == "uncovered" then
         -- Some part no stop could supply: unknown stops are said, not counted as "no".
         local unknown = (job.unknownStops or 0) > 0
-        rows[#rows + 1] = { title = t("searchUncovered", job.detail or ""), sub = unknown and t("searchUncoveredUnknown", tostring(job.unknownStops)) or nil,
-            explain = unknown and { t("searchUncoveredUnknownWhy", tostring(job.unknownStops)) } or nil }
+        rows[#rows + 1] = { title = t("searchUncovered", job.detail or ""), sub = unknown and t(job.unknownStops == 1 and "searchUncoveredUnknownOne" or "searchUncoveredUnknown", tostring(job.unknownStops)) or nil,
+            explain = unknown and { t(job.unknownStops == 1 and "searchUncoveredUnknownWhyOne" or "searchUncoveredUnknownWhy", tostring(job.unknownStops)) } or nil }
     elseif problem then rows[#rows + 1] = { title = t("searchMoreLetters") }
     elseif #results == 0 and not cx then rows[#rows + 1] = { title = t("searchNone"), lines = { t("searchHelp") } } end
     self:showChips(job, text)
@@ -563,7 +563,7 @@ function SearchBox:show(text, job, began)
             if result.kind == "recipe" then parts = { result.recipe.build and t("recipe_build") or t("recipe_craft"), Recipes.categoryLabel(result.recipe) } end
             subtitle(row, why(result, parts))
             if result.kind == "place" then
-                row.right = result.count > 0 and t("placesCount", tostring(result.count)) or t("noneKnown")
+                row.right = result.count > 0 and t(result.count == 1 and "placesCountOne" or "placesCount", tostring(result.count)) or t("noneKnown")
                 local category = Names.category(result.room)
                 if category then row.icon = category.icon end
             elseif result.kind == "search" then
@@ -639,10 +639,10 @@ function SearchBox:show(text, job, began)
     if total and total > #results then rows[#rows + 1] = { title = t("searchMore", tostring(total - #results)) } end
     if not problem and #results > 0 and Game.loaded then rows[#rows + 1] = { title = t("saveSearch"), icon = "map_star", run = function() Actions.saveSearch(text) end } end
     -- Unknown is not no: say how many were left out for want of a value.
-    if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t("searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
+    if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t(job.unknown == 1 and "searchUnknownOne" or "searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
     if job.hidden and job.hidden > 0 then rows[#rows + 1] = { title = t("unexploredMore", tostring(job.hidden)) } end
     -- A trip is judged on the stops that stand in or beside a building; the others are not known.
-    if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = { title = t("tripUnknownStops", tostring(job.unknownStops)), explain = { t("tripUnknownStopsWhy", tostring(job.unknownStops)) } } end
+    if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = { title = t(job.unknownStops == 1 and "tripUnknownStopsOne" or "tripUnknownStops", tostring(job.unknownStops)), explain = { t(job.unknownStops == 1 and "tripUnknownStopsWhyOne" or "tripUnknownStopsWhy", tostring(job.unknownStops)) } } end
     -- Listed places come only from the sources in use: say which are not.
     local Packs = require "KnoxAtlas/Packs"
     local missing = #Packs.problems()
@@ -666,7 +666,7 @@ function SearchBox:show(text, job, began)
     -- Shown when nothing was found, and whenever the query could have had listed places among its
     -- results (Search.job's listedAsked): a source not in use may have given one that is not here.
     if missing > 0 and (#results == 0 or job.listedAsked) then
-        rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()
+        rows[#rows + 1] = { title = t(missing == 1 and "sourcesProblemOne" or "sourcesProblem", tostring(missing)), icon = "map_book", run = function()
             -- The field searches again by itself once its text changes.
             self.entry:setText("kind:source")
         end }
@@ -683,6 +683,14 @@ function SearchBox:show(text, job, began)
         if text == self.entry:getInternalText() then self:choose(self:firstRow()) end
     end
     Log.info("search", { query = text, problem = problem, total = total, ms = getTimestampMs() - began, top = top, because = because, unknown = job.unknown, hidden = job.hidden })
+end
+
+-- The rows (their heights, the lines broken to fit them) and the chips of the answer on show and of the bar above it, laid out
+-- again with the fonts as they are now; what is on show stays (the scroll, the rows, the chips), and nothing is asked again.
+function SearchBox:layoutAgain()
+    self.list:setRows(self.list.rows, true)
+    if self.chips.all then self.chips:setChips(self.chips.all) end
+    if self.bar.all then self.bar:setChips(self.bar.all) end
 end
 
 function SearchBox:prerender()
@@ -703,6 +711,13 @@ function SearchBox:prerender()
     self:setHeight(Theme.button + 8)
     self.entry:setHeight(Theme.button)
     self.entry:setWidth(w - 32)
+    -- What was laid out by the font it had (the rows' heights and lines broken to fit, where each chip goes) is laid out again
+    -- when the text size changes (Theme.apply, from the option's watcher): until then the rows and chips of an answer on show
+    -- kept the sizes of the old font, until the text or the width changed.
+    if self.themeSeen ~= Theme.version then
+        self.themeSeen = Theme.version
+        self:layoutAgain()
+    end
     self.backgroundColor.a = (active or self:isMouseOver()) and 0.92 or 0.75
     ISPanelJoypad.prerender(self)
     self:drawTextureScaledAspect(getTexture("media/ui/Search_Icon_On.png"), 7, (self.height - 16) / 2, 16, 16, 0.9, 1, 1, 1)

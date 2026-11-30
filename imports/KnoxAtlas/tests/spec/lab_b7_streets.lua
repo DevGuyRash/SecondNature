@@ -118,7 +118,7 @@ end)
 
 test("streets: a step also ends when the clock says a millisecond has gone, and the streets are the same", function()
     local clock, real = 0, getTimestampMs
-    -- Every look at the clock is a millisecond: a step looks at it every 4th line (and at its own start and end), so it reads 4 lines at most.
+    -- Every look at the clock is a millisecond: a step looks at it after every line (the first look never says stop, so a step does a line before it asks, and then asks after each), so it reads 2 lines at most (lab batch 8: it was every 4th line, so 4).
     getTimestampMs = function() clock = clock + 1 return clock end
     local out, streets = run()
     getTimestampMs = real
@@ -127,7 +127,7 @@ test("streets: a step also ends when the clock says a millisecond has gone, and 
         local n = step:match("^line:(%d+)")
         if n and tonumber(n) > most then most = tonumber(n) end
     end
-    eq(most <= 4, true, "a step read " .. most .. " lines")
+    eq(most <= 2, true, "a step read " .. most .. " lines")
     eq(#streets, 4) eq(streets[2].name, "Ohio Dr") eq(table.concat(streets[2].pts, ","), "1.5,2.5,3,4") eq(streets[3].width, 5)
     eq(streets[1].width, 8) eq(table.concat(streets[1].pts, ","), "10961,6635,10961,6734.5") eq(streets[4].width, 6)
 end)

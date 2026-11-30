@@ -216,7 +216,10 @@ local function itemView(sel)
         for i = #names, 5, -1 do names[i] = nil end
         other[#other + 1] = t("onZombies", table.concat(names, ", "))
     end
-    if not Util.isEmpty(w.sources.vehicles) then other[#other + 1] = t("inVehicles", tostring(Util.count(w.sources.vehicles))) end
+    if not Util.isEmpty(w.sources.vehicles) then
+        local kinds = Util.count(w.sources.vehicles)
+        other[#other + 1] = t(kinds == 1 and "inVehiclesOne" or "inVehicles", tostring(kinds))
+    end
     if not Util.isEmpty(w.sources.bags) then
         local names = {}
         for bag in pairs(w.sources.bags) do names[#names + 1] = Items.name("Base." .. bag) end
@@ -239,7 +242,7 @@ local function roomsView(sel)
     for i = 1, math.min(#sel.list, Select.SHOWN) do
         local b = sel.list[i].building
         local progress = Memory.progress(b)
-        local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t("roomsCount", tostring(World.roomTotal(b))), Game.distance(Util.dist(x, y, b.cx, b.cy)))
+        local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t(World.roomTotal(b) == 1 and "roomsCountOne" or "roomsCount", tostring(World.roomTotal(b))), Game.distance(Util.dist(x, y, b.cx, b.cy)))
         r.faded = Memory.finished(b)
         rows[#rows + 1] = r
     end
@@ -257,7 +260,7 @@ local function buildingRows(b, rows, sel)
     end
     local _, list = Actions.contentLines(totals, 1)
     if #list > 0 then
-        rows[#rows + 1] = { header = true, title = t("seenHere", tostring(#records)) }
+        rows[#rows + 1] = { header = true, title = t(#records == 1 and "seenHereOne" or "seenHere", tostring(#records)) }
         for i = 1, math.min(#list, 40) do
             local group = Items.byType[list[i].item]
             rows[#rows + 1] = { title = list[i].name, right = "x" .. tostring(list[i].n), script = group and group.script, run = group and function() Select.item(group) end or nil }
@@ -265,7 +268,7 @@ local function buildingRows(b, rows, sel)
     end
     local changed = 0
     for _, record in ipairs(records) do if record.change then changed = changed + 1 end end
-    if changed > 0 then rows[#rows + 1] = { title = t("changedHere", tostring(changed)), color = Theme.accent } end
+    if changed > 0 then rows[#rows + 1] = { title = t(changed == 1 and "changedHereOne" or "changedHere", tostring(changed)), color = Theme.accent } end
     if not contents then
         rows[#rows + 1] = { header = true, title = t("couldBeHere") }
         rows[#rows + 1] = { title = Select.waitText(sel) }
@@ -440,7 +443,7 @@ local function memoryView(sel)
     local function add(row, extra)
         local r = row.record
         local target = Targets.container(r)
-        local sub = Actions.ago(now - r.at) .. "  -  " .. t("itemsCount", tostring(r.count))
+        local sub = Actions.ago(now - r.at) .. "  -  " .. t(r.count == 1 and "itemsCountOne" or "itemsCount", tostring(r.count))
         -- What changed (or may have restocked) on a line of its own, broken to the list's width,
         -- and when and how many under it: none of it cut (as the journal's rows).
         rows[#rows + 1] = { title = target.name, sub = not extra and sub or nil, lines = extra and { extra, sub } or nil, icon = r.mine and "map_house" or "map_lock",
@@ -493,7 +496,7 @@ local function memoryView(sel)
         rows[#rows + 1] = { header = true, title = t("memoryNearest") }
         for _, row in ipairs(m.nearest) do add(row) end
     else rows[#rows + 1] = { title = t("memoryNothing"), explain = { t("memoryNothingWhy") } } end
-    return { title = t("memory"), sub = t("memorySummary", tostring(m.containers), tostring(m.entered), tostring(m.searched)), rows = rows, icon = "map_eye" }
+    return { title = t("memory"), sub = t("memorySummary", t(m.containers == 1 and "containersCountOne" or "containersCount", tostring(m.containers)), t(m.entered == 1 and "buildingsCountOne" or "buildingsCount", tostring(m.entered)), tostring(m.searched)), rows = rows, icon = "map_eye" }
 end
 Dock.memoryView = memoryView -- the tests build its rows
 

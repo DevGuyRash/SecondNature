@@ -198,8 +198,11 @@ local function streetReader(raw)
     end
     -- Up to Game.STREET_TAGS lines a step, each given to the parser on its own (it is strict: whatever is not the shape of the game's own file it gives
     -- up on, and the engine reads the file). An error from the stream (another mod's endFileInput() closes the one shared static stream) is the same.
+    -- A line is the unit and the clock is looked at after each one: a line of the real file is read a byte at a time from an
+    -- unbuffered stream (a call into the game for each), so looking at every 4th was up to three lines past the millisecond, which
+    -- was a step of 2 ms in 37 of 452 in lab batch 8 (a step then took 1.05 ms on average).
     local function lines(budget)
-        local over = Util.slice(4)
+        local over = Util.slice(1)
         local ok, why = pcall(function()
             while budget > 0 and not parser.fallback do
                 local text = stream:readLine()
@@ -1570,6 +1573,8 @@ end
 -- positions always; notes, tags, folders, hidden places and the searches behind
 -- collections only if they say so, since a file can be passed on.
 local IMPORT = "import.txt"
+-- A count with its noun, as the words for that number (UI_KnoxAtlas_<one> for 1, UI_KnoxAtlas_<many> for any other), each with the number in it.
+local function counted(n, one, many) return getText("UI_KnoxAtlas_" .. (n == 1 and one or many), tostring(n)) end
 function Game.exportPlaces()
     local Ask = require "KnoxAtlas/ui/Ask"
     local name = string.format("export-%d.txt", getTimestamp())
@@ -1589,7 +1594,7 @@ function Game.exportPlaces()
     end
     local places, routes, collections = count(Places.exportRows(false))
     local all = count(Places.exportRows(true))
-    Ask.choose("places.export", getText("UI_KnoxAtlas_exportAsk", tostring(places), tostring(routes), tostring(collections), tostring(all - places)),
+    Ask.choose("places.export", getText("UI_KnoxAtlas_exportAsk", counted(places, "placesCountOne", "placesCount"), counted(routes, "routesCountOne", "routesCount"), counted(collections, "collectionsCountOne", "collectionsCount"), counted(all - places, "hiddenPlacesCountOne", "hiddenPlacesCount")),
         getText("UI_KnoxAtlas_exportPlain"), function() return write(false) end, getText("UI_KnoxAtlas_exportFull"), function() return write(true) end)
 end
 
@@ -1606,7 +1611,7 @@ function Game.importPlaces()
     local plan = Places.importPlan(rows, unreadable)
     if plan.notOurs then Ask.tell("places.import", getText("UI_KnoxAtlas_importNotOurs")) return end
     if plan.newer then Ask.tell("places.import", getText("UI_KnoxAtlas_importNewer")) return end
-    Ask.confirm("places.import", getText("UI_KnoxAtlas_importAsk", tostring(#plan.places), tostring(#plan.routes), tostring(#plan.collections), tostring(plan.already), tostring(plan.bad)), function()
+    Ask.confirm("places.import", getText("UI_KnoxAtlas_importAsk", counted(#plan.places, "placesCountOne", "placesCount"), counted(#plan.routes, "routesCountOne", "routesCount"), counted(#plan.collections, "collectionsCountOne", "collectionsCount"), counted(plan.already, "importAlreadyOne", "importAlready"), counted(plan.bad, "importBadOne", "importBad")), function()
         local ok = Places.importApply(plan)
         if not ok then Game.tell("saveFailed") end
         return ok
@@ -1795,7 +1800,7 @@ function Game.reloadPacks()
     if not Game.loaded then return false end
     Work.add("packs", Game.packsJob(true), function()
         local Packs = require "KnoxAtlas/Packs"
-        Game.told("sourcesReloaded", tostring(#Packs.list))
+        Game.told(#Packs.list == 1 and "sourcesReloadedOne" or "sourcesReloaded", tostring(#Packs.list))
     end)
     return true
 end

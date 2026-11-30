@@ -638,7 +638,13 @@ do
             squares[x .. "," .. y .. ",0"] = s
             return s
         end
-        local function put(sq, o) o.getSquare = function() return sq end sq.objects[#sq.objects + 1] = o return o end
+        -- As the game: the object keeps its square when it is taken off (RemoveTileObject), and its index among the square's objects is then -1.
+        local function put(sq, o)
+            o.getSquare = function() return sq end
+            o.getObjectIndex = function() for i, x in ipairs(sq.objects) do if x == o then return i - 1 end end return -1 end
+            sq.objects[#sq.objects + 1] = o
+            return o
+        end
         -- A lock is not seen by looking: asking a stand-in for one fails the test.
         local function noLock() error("a lock was read", 2) end
         local function door(t)
@@ -763,14 +769,14 @@ do
         local function window(sq, north)
             local o = { classes = { IsoObject = true, IsoWindow = true }, isNorth = function() return north end, isOpen = function() return false end, isLocked = noLock,
                 isPermaLocked = noLock, isSmashed = function() return false end, isGlassRemoved = function() return false end, isBarricaded = function() return false end,
-                isExterior = function() return true end, getSquare = function() return sq end }
+                isExterior = function() return true end, getSquare = function() return sq end, getObjectIndex = function() return 0 end }
             sq.special[#sq.special + 1] = o
             return o
         end
         -- No isExterior: a frame has none, so asking one fails the test.
         local function frame(sq, north, barricaded)
             local o = { classes = { IsoObject = true, IsoWindowFrame = true }, isNorth = function() return north end, isBarricaded = function() return barricaded == true end,
-                getSquare = function() return sq end }
+                getSquare = function() return sq end, getObjectIndex = function() return 0 end }
             o.hasWindow = function()
                 for _, w in ipairs(sq.special) do if w.classes.IsoWindow and w.isNorth() == north then return true end end
                 return false
@@ -780,7 +786,7 @@ do
         end
         local function door(sq, north, part)
             local o = { classes = { IsoObject = true, IsoDoor = true }, part = part, isNorth = function() return north end, isOpen = function() return false end,
-                isLockedByKey = noLock, isLocked = noLock, isBarricaded = function() return false end, isExterior = function() return true end, getSquare = function() return sq end }
+                isLockedByKey = noLock, isLocked = noLock, isBarricaded = function() return false end, isExterior = function() return true end, getSquare = function() return sq end, getObjectIndex = function() return 0 end }
             sq.special[#sq.special + 1] = o
             return o
         end
@@ -788,7 +794,7 @@ do
         local function built(sq, north, barricaded)
             local o = { classes = { IsoObject = true, IsoThumpable = true }, isDoor = function() return false end, isWindow = function() return true end,
                 isNorth = function() return north end, isBarricaded = function() return barricaded == true end, isOpen = function() error("a built window's open was read", 2) end,
-                isLocked = noLock, isLockedByKey = noLock, isLockedByPadlock = noLock, getLockedByCode = noLock, getSquare = function() return sq end }
+                isLocked = noLock, isLockedByKey = noLock, isLockedByPadlock = noLock, getLockedByCode = noLock, getSquare = function() return sq end, getObjectIndex = function() return 0 end }
             sq.special[#sq.special + 1] = o
             return o
         end

@@ -6,6 +6,7 @@ local Log = require "KnoxAtlas/Log"
 local Snap = require "KnoxAtlas/Snap"
 local Options = require "KnoxAtlas/Options"
 local Game = require "KnoxAtlas/Game"
+local Work = require "KnoxAtlas/Work"
 local Route = require "KnoxAtlas/Route"
 local Trip = require "KnoxAtlas/Trip"
 local Watch = require "KnoxAtlas/Watch"
@@ -524,6 +525,8 @@ function Install.run()
     Events.OnNewGame.Add(function() Store.newGame = true end)
     Events.OnGameStart.Add(onStart)
     if Events.OnTickEvenPaused then Events.OnTickEvenPaused.Add(onTick) else Events.OnTick.Add(onTick) end
+    -- The end of a frame's drawing (UIManager.render fires it last): the next frame's jobs are counted from here (Work).
+    if Events.OnPostUIDraw then Events.OnPostUIDraw.Add(Log.guarded("work:frame", Work.endFrame)) end
     Events.OnSave.Add(Log.guarded("onSave", function() Game.save("game saved") end))
     Events.OnDisconnect.Add(Log.guarded("onDisconnect", function() Game.save("disconnected") end))
     Events.OnPlayerDeath.Add(Log.guarded("onDeath", function(player)

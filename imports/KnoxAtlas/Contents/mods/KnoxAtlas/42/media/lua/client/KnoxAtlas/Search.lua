@@ -48,19 +48,6 @@ local function keeper(limit)
     end, function() return total end
 end
 
--- Calls fn(index) for every name in a block that contains the word.
-local function hits(block, word, fn)
-    local at, i = 1, 1
-    while true do
-        local from = string.find(block.text, word, at, true)
-        if not from then return end
-        while i < block.count and block.starts[i + 1] <= from do i = i + 1 end
-        fn(block.first + i - 1)
-        if i >= block.count then return end
-        at = block.starts[i + 1]
-    end
-end
-
 local function lowerAll(list)
     local out = {}
     for i, v in ipairs(list) do out[i] = string.lower(v) end
@@ -229,12 +216,13 @@ local STEP_UNITS, COST = Search.STEP_UNITS, Search.COST
 
 -- What one step has spent: the units charged, and the pattern work done since the step began
 -- (begin). full() says the step is spent: its units are, or the time it has had is (Util.slice, looked at every
--- 4th call: the units are a count of calls and what a call costs in the game depends on the record, which a search for
--- one letter made 4 to 8 ms a step in lab batch 4; a step still does 3 things before it first looks at the clock).
+-- 2nd call: the units are a count of calls and what a call costs in the game depends on the record, which a search for
+-- one letter made 4 to 8 ms a step in lab batch 4, and 4 ms still in batch 8 with the look at every 4th call and a block
+-- of 200 names one unit; a step does one thing before it first looks at the clock, and at most two).
 local function meter()
     local m = { units = 0, at = Regex.work }
     local over = nil
-    function m.begin() m.units, m.at, over = 0, Regex.work, Util.slice(4) end
+    function m.begin() m.units, m.at, over = 0, Regex.work, Util.slice(2) end
     function m.charge(n) m.units = m.units + n end
     function m.full()
         local w = Regex.work
@@ -332,6 +320,11 @@ local SAMPLE = 30
 local function itemScan(tree, ctx, memo, batch, fn, full)
     local anchors = not memo and Query.anchors(tree) or nil
     local b, i, names = 1, 1, nil
+    -- The block being read for the names that hold an anchor: the block, the names found, and where the look for the anchor
+    -- (w) has got to: the position in the text and the entry it is in. A block is made in steps (Items.blockStep), then read in
+    -- steps: one find in its text and one name taken is a unit, with a look at the step's clock after it (an anchor of one
+    -- letter is in nearly every one of a block's 200 names, which was a step of up to 4 ms in the game, lab batch 8).
+    local block, found, seen, w, at, entry = nil, nil, nil, 1, 1, 1
     local function try(group)
         local record = itemRecord(group, ctx)
         local ok, score, why = Query.eval(tree, record, memo)
@@ -350,16 +343,28 @@ local function itemScan(tree, ctx, memo, batch, fn, full)
             return false
         end
         if not names then
-            local block = Items.block(b)
-            if not block then return true end
-            b = b + 1
-            local seen = {}
-            names, i = {}, 1
-            for _, word in ipairs(anchors) do
-                hits(block, word, function(index)
-                    if not seen[index] then seen[index] = true names[#names + 1] = index end
-                end)
+            if not block then
+                local made, past = Items.blockStep(b, full)
+                if past then return true end
+                if not made then return false end
+                block, found, seen, w, at, entry = made, {}, {}, 1, 1, 1
+                return false
             end
+            while anchors[w] do
+                local from = string.find(block.text, anchors[w], at, true)
+                if not from then
+                    w, at, entry = w + 1, 1, 1
+                else
+                    while entry < block.count and block.starts[entry + 1] <= from do entry = entry + 1 end
+                    local index = block.first + entry - 1
+                    if not seen[index] then seen[index] = true found[#found + 1] = index end
+                    if entry >= block.count then w, at, entry = w + 1, 1, 1 else at = block.starts[entry + 1] end
+                end
+                if full and full() then return false end
+            end
+            names, i = found, 1
+            block, found, seen = nil, nil, nil
+            b = b + 1
             return false
         end
         for _ = 1, batch do
@@ -610,6 +615,9 @@ function Search.job(text, x, y, limit, env)
                     end
                 end
                 i = i + 1
+                -- A building asks the game whether it is discovered (env.knownBuilding) and, with a region or ways in asked for,
+                -- is judged on both: up to 40 of them were a step with no look at the clock.
+                if full() then break end
             end
             return false
         end

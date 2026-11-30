@@ -841,15 +841,33 @@ function Watch.passage(player)
 end
 
 -- One look round the player as a job: the ground floor's squares within REACH tiles (ways in
--- are on the ground floor; an upper window is reached only with a rope or a ladder), a few a
--- step (STEP, and never past a millisecond of a step), then the buildings kept whose box lies
--- within reach (NEAR entries of the map's grid a step), then the ways found handed to Access a
--- building at a time, and the ways kept for the buildings in reach (those found, and those kept
--- in reach) that were not found looked at again, PROBES a step and never past a millisecond:
--- one whose square is loaded and seen and has no door or window on that edge any more was
--- removed (a door broken down leaves its doorway). Cost grows with REACH, never with what is known.
--- PROBES and NEAR are not measured in the game: a probe asks the game about two squares (STEP
--- squares a step is the scan's), an entry of the grid is plain Lua.
+-- are on the ground floor; an upper window is reached only with a rope or a ladder), then the buildings kept whose box lies
+-- within reach (NEAR entries of the map's grid a step), then each building found, a few stages at a time, then the ways found
+-- handed to Access, and the ways kept for the buildings in reach (those found, and those kept in reach) that were not
+-- found looked at again: one whose square is loaded and seen and has no door or window on that edge any more was removed (a
+-- door broken down leaves its doorway). Cost grows with REACH, never with what is known.
+--
+-- A step is made of units and ends when it has had a millisecond (Util.slice, looked at after every unit; a step does at least
+-- one) or has done its units (below). Lab batch 8 timed the look at 3, 4 and 1 ms for its dearest step, 40 steps of 7, 8 and 3 ms
+-- in all, and could not say which; the units were a square with every way on it (up to a dozen calls into the game for the
+-- square and about 25 for each way: the building and its def, the square across, two looks at what the player sees), a probe of
+-- a way gone (up to 3 + 21 squares), and the stages of a building, each one parse of up to Access.WAYS ways (a table each) or
+-- the look at all of them for the one to give way. Each is its own unit now:
+--   a square                       asks the game for it and for its ways (getGridSquare, getSpecialObjects, size and get for each,
+--                                  hasWindowFrame, and with a window frame getObjects with an instanceof for each object on it): at most
+--                                  4 calls and 1 for each object on the square
+--   a way found on it              Watch.wayOf: the state (2 to 5 calls), the square across (4), what the player sees (2), the buildings
+--                                  (4): about 20 calls, and the square asked for again with the way's own (2)
+--   an edge of a probe             3 cost, about 6 calls; each square of the band round a double door 2, about 4 calls
+--   an entry of the map's grid     plain Lua (NEAR a step)
+--   building, `open`/`ways`        Access.value (one parse, O(WAYS), once for each change of the building) / Access.ways (one parse and a table a way)
+--   building, `begin`              Access.seeBegin: one parse, O(WAYS)
+--   building, `apply`              one way found into the list, O(WAYS) at the most (the look for the shut one seen longest ago)
+--   building, `end`                Access.seeEnd: one serialisation, O(WAYS), and the heap, O(log n)
+--   building, `tally`, `say`       Access.value (one parse) / when the value changed, Access.summary (one more) and the log
+-- A step is bounded by STEP of its units too (the scan's squares and the ways on them), by PROBES probes and by 2 * STEP - 46 of
+-- the probes' cost (the cost of a probe is the squares it asks the game about: 3, and 2 each). PROBES, NEAR and the stages are
+-- not timed in the game: a stage is plain Lua, the engine calls are the scan's and the probes'.
 Watch.REACH, Watch.STEP, Watch.PROBES, Watch.NEAR = 20, 48, 16, 64
 function Watch.waysJob(player)
     local Access = require "KnoxAtlas/Access"
@@ -859,7 +877,15 @@ function Watch.waysJob(player)
     local x, y, found, order, squares, seen = x0, y0, {}, {}, 0, 0
     local b, stats = 1, { buildings = 0, ways = 0, changed = 0, removed = 0, let = 0 }
     local now = getGameTime():getWorldAgeHours()
-    local here -- the square being read by scan
+    -- What had been written to ways when the look began: a way written after that is not written over by what the look saw before (Access.seeBegin).
+    local began = Access.seq
+    -- The ways on the last square read that are not taken yet (the objects, with the square's coordinates), and the next of them. A square of the
+    -- game is not held from one step to the next (IsoGridSquare.discard returns a square to a cache that is used again): it is asked for again
+    -- when a way is taken, and a way that is no longer on it is left out. Taking a way off a square (RemoveTileObject, removeFromSquare) does not clear the
+    -- object's square field (javap, 42.22.2), but its index among the square's objects is -1 once it is removed (getObjectIndex), and a square handed back by
+    -- the cache can be another's (its coordinates differ).
+    local pending, pi, px, py = nil, 1, 0, 0
+    local here -- the square asked for again, for the way being taken
     local function take(o)
         local building, way = Watch.wayOf(o, here, cell, pn)
         if building then
@@ -870,63 +896,93 @@ function Watch.waysJob(player)
             seen = seen + 1
         end
     end
-    local function scan()
-        local began = getTimestampMs()
+    local function collect(o)
+        pending = pending or {}
+        pending[#pending + 1] = o
+    end
+    -- A square, or one way on the square last read, at a time.
+    local function scan(over)
         for _ = 1, Watch.STEP do
-            if y > y1 then return true end
-            local sq = cell:getGridSquare(x, y, z)
-            if sq then
-                squares = squares + 1
-                here = sq
-                eachWay(sq, take)
+            if pending then
+                local o = pending[pi]
+                pi = pi + 1
+                if pi > #pending then pending = nil end
+                local sq = cell:getGridSquare(px, py, z)
+                if sq then
+                    local on = o:getSquare()
+                    if on and on:getX() == px and on:getY() == py and o:getObjectIndex() >= 0 then
+                        here = sq
+                        take(o)
+                    end
+                else
+                    pending = nil
+                end
+            else
+                if y > y1 then return true end
+                local sq = cell:getGridSquare(x, y, z)
+                if sq then
+                    squares = squares + 1
+                    pi, px, py = 1, x, y
+                    eachWay(sq, collect)
+                end
+                x = x + 1
+                if x > x1 then x, y = x0, y + 1 end
             end
-            x = x + 1
-            if x > x1 then x, y = x0, y + 1 end
-            if getTimestampMs() - began >= 1 then return false end
+            if over() then return false end
         end
         return false
     end
-    -- Is there still a door or window (or an empty frame) on that edge of the square? nil when
-    -- it cannot be told: the square not loaded or not in sight, or, for a door, a part of a
-    -- double door within 3 tiles (its leaves swing to the square beside, at most one tile each
-    -- way, and the four parts span 4 tiles: IsoDoor's DoubleDoor*Offset tables), which is not "gone".
-    local function still(w)
-        local sq = cell:getGridSquare(w.x, w.y, w.z)
-        if not sq then return nil end
-        local north = w.edge == "N"
-        local other = across(cell, sq, north)
-        if not (sq:isCanSee(pn) or (other and other:isCanSee(pn))) then return nil end
-        local there = false
-        eachWay(sq, function(o) if not there and wayCode(o) and o:isNorth() == north then there = true end end)
-        if there then return true, 3 end
-        local cost = 3
-        if string.find("OCBX", w.code, 1, true) then
+    -- Is there still a door or window (or an empty frame) on that edge of the square? A probe is made of two kinds of unit:
+    -- the edge and, for a way that was a door, the squares of the band where a double door's leaves can be, one at a time
+    -- (a call of stillStep). It gives finished and, when it is, the answer: true; false (it is gone); nil when it cannot be
+    -- told: the square not loaded or not in sight, or, for a door, a part of a double door within 3 tiles (its leaves swing to
+    -- the square beside, at most one tile each way, and the four parts span 4 tiles: IsoDoor's DoubleDoor*Offset tables),
+    -- which is not "gone". `cost` is what it asked the game so far (3 for the edge, 2 for each square of the band).
+    local function stillBegin(w) return { w = w, stage = "edge", cost = 0 } end
+    local function stillStep(p, over)
+        local w = p.w
+        if p.stage == "edge" then
+            p.cost = p.cost + 3
+            local sq = cell:getGridSquare(w.x, w.y, w.z)
+            if not sq then return true, nil end
+            local north = w.edge == "N"
+            local other = across(cell, sq, north)
+            if not (sq:isCanSee(pn) or (other and other:isCanSee(pn))) then return true, nil end
+            local there = false
+            eachWay(sq, function(o) if not there and wayCode(o) and o:isNorth() == north then there = true end end)
+            if there then return true, true end
+            if not string.find("OCBX", w.code, 1, true) then return true, false end
             -- A double door's parts lie along its wall (4 tiles) and a leaf opened or shut moves
             -- one tile off it: a band 7 tiles along the wall and 3 across, not every square around.
-            local along, across = 3, 1
-            local rx, ry = north and along or across, north and across or along
-            for dy = -ry, ry do
-                for dx = -rx, rx do
-                    local near = cell:getGridSquare(w.x + dx, w.y + dy, w.z)
-                    cost = cost + 2
-                    if near then
-                        local list = near:getSpecialObjects()
-                        for i = 0, list:size() - 1 do
-                            if doubleDoor(list:get(i)) then return nil, cost end
-                        end
-                    end
+            local along, beside = 3, 1
+            p.rx, p.ry = north and along or beside, north and beside or along
+            p.dx, p.dy, p.stage = -p.rx, -p.ry, "band"
+            return false
+        end
+        repeat
+            local near = cell:getGridSquare(w.x + p.dx, w.y + p.dy, w.z)
+            p.cost = p.cost + 2
+            if near then
+                local list = near:getSpecialObjects()
+                for i = 0, list:size() - 1 do
+                    if doubleDoor(list:get(i)) then return true, nil end
                 end
             end
-        end
-        return false, cost
+            p.dx = p.dx + 1
+            if p.dx > p.rx then p.dx, p.dy = -p.rx, p.dy + 1 end
+            if p.dy > p.ry then return true, false end
+        until over()
+        return false
     end
     local scanned, nearStep, near = false, nil, false
-    -- The building being looked at: its id, what was found of it, its value before, the ways
-    -- kept for it, the next of them to look at again, and those seen removed.
+    -- The building being looked at: its id, what was found of it, its stage, its value before, the ways
+    -- kept for it, the next of them to look at again, the probe being made, those seen removed, and the
+    -- look (Access.seeBegin) being made of it.
     local cur = nil
     return function()
+        local over = Util.slice(1)
         if not scanned then
-            scanned = scan()
+            scanned = scan(over)
             return false
         end
         if not near then
@@ -949,43 +1005,82 @@ function Watch.waysJob(player)
                 return true
             end
             b = b + 1
-            cur = { id = id, f = found[id], before = Access.value(id), ways = Access.ways(id), w = 1, removed = {} }
+            cur = { id = id, f = found[id], stage = "open", w = 1, removed = {} }
         end
-        -- The ways kept for it that this look did not find, on this floor and within reach.
-        local f, began, probes, work = cur.f, getTimestampMs(), 0, 0
-        while true do
-            local w = cur.ways[cur.w]
-            if not w then break end
-            cur.w = cur.w + 1
-            local key = tostring(w.x) .. "," .. tostring(w.y) .. "," .. tostring(w.z) .. w.edge
-            if not f.keys[key] and w.z == z and w.x >= x0 and w.x <= x1 and w.y >= y0 and w.y <= y1 and w.code ~= "X" and w.code ~= "x" then
-                local there, cost = still(w)
-                if there == false then
-                    local door = string.find("OCBX", w.code, 1, true) ~= nil
-                    cur.removed[#cur.removed + 1] = { x = w.x, y = w.y, z = w.z, edge = w.edge, code = door and "X" or "x" }
+        local f, id = cur.f, cur.id
+        if cur.stage == "open" then
+            cur.before, cur.stage = Access.value(id), "ways"
+        elseif cur.stage == "ways" then
+            cur.ways, cur.stage = Access.ways(id), "probe"
+        elseif cur.stage == "probe" then
+            -- The ways kept for it that this look did not find, on this floor and within reach.
+            local probes, work = 0, 0
+            while true do
+                local p = cur.probe
+                if not p then
+                    local w = cur.ways[cur.w]
+                    if not w then cur.stage = "begin" break end
+                    cur.w = cur.w + 1
+                    local key = tostring(w.x) .. "," .. tostring(w.y) .. "," .. tostring(w.z) .. w.edge
+                    if not f.keys[key] and w.z == z and w.x >= x0 and w.x <= x1 and w.y >= y0 and w.y <= y1 and w.code ~= "X" and w.code ~= "x" then
+                        cur.probe = stillBegin(w)
+                    end
+                else
+                    local was = p.cost
+                    local finished, there = stillStep(p, over)
+                    -- What each probe asked the game, counted against the same budget as a scan step
+                    -- (2 * STEP calls): a probe of a door gone looks along its wall for a double door.
+                    work = work + (p.cost - was)
+                    if finished then
+                        local w = p.w
+                        if there == false then
+                            local door = string.find("OCBX", w.code, 1, true) ~= nil
+                            cur.removed[#cur.removed + 1] = { x = w.x, y = w.y, z = w.z, edge = w.edge, code = door and "X" or "x" }
+                        end
+                        cur.probe = nil
+                        probes = probes + 1
+                    end
+                    if probes >= Watch.PROBES or work >= 2 * Watch.STEP - 46 then return false end
                 end
-                -- What each probe asked the game, counted against the same budget as a scan step
-                -- (2 * STEP calls): a probe of a door gone looks along its wall for a double door.
-                probes = probes + 1
-                work = work + (cost or 3)
-                if probes >= Watch.PROBES or work >= 2 * Watch.STEP - 46 or getTimestampMs() - began >= 1 then return false end
+                if over() then return false end
             end
-        end
-        local id, before, removed = cur.id, cur.before, cur.removed
-        cur = nil
-        for _, w in ipairs(removed) do f.ways[#f.ways + 1] = w end
-        local changed, let = Access.see(id, f.ways, now)
-        stats.buildings, stats.changed, stats.removed = stats.buildings + 1, stats.changed + changed, stats.removed + #removed
-        if let then stats.let = stats.let + 1 Log.debug("access", { what = "let go to make room", id = let, most = Access.MOST }) end
-        local after = Access.value(id)
-        if before ~= after then
-            local s = Access.summary(id)
-            Log.info("access", { what = "ways in changed", id = id, title = World.title(f.b), before = before, after = after, ways = s and s.n, open = s and s.open, shut = s and s.shut,
-                removed = #removed > 0 and #removed or nil })
+        elseif cur.stage == "begin" then
+            for _, w in ipairs(cur.removed) do f.ways[#f.ways + 1] = w end
+            cur.look, cur.n, cur.stage = Access.seeBegin(id, f.ways, now, began), 1, "apply"
+            if not cur.look then cur.changed, cur.let, cur.stage = 0, nil, "tally" end
+        elseif cur.stage == "apply" then
+            local look = cur.look
+            while cur.n <= #look.ways do
+                Access.seeSome(look, cur.n, cur.n)
+                cur.n = cur.n + 1
+                if over() then return false end
+            end
+            cur.stage = "end"
+        elseif cur.stage == "end" then
+            cur.changed, cur.let = Access.seeEnd(cur.look)
+            -- Overtaken between the parts (nothing was written): the look is begun again from what is kept now and goes on a way at a time.
+            if cur.changed == nil then
+                cur.look, cur.n, cur.stage = Access.seeBegin(id, cur.look.ways, now, began), 1, "apply"
+                if not cur.look then cur.changed, cur.let, cur.stage = 0, nil, "tally" end
+            else
+                cur.stage = "tally"
+            end
+        elseif cur.stage == "tally" then
+            stats.buildings, stats.changed, stats.removed = stats.buildings + 1, stats.changed + cur.changed, stats.removed + #cur.removed
+            if cur.let then stats.let = stats.let + 1 Log.debug("access", { what = "let go to make room", id = cur.let, most = Access.MOST }) end
+            cur.after, cur.stage = Access.value(id), "say"
+        else
+            if cur.before ~= cur.after then
+                local removed, s = cur.removed, Access.summary(id)
+                Log.info("access", { what = "ways in changed", id = id, title = World.title(f.b), before = cur.before, after = cur.after, ways = s and s.n, open = s and s.open, shut = s and s.shut,
+                    removed = #removed > 0 and #removed or nil })
+            end
+            cur = nil
         end
         return false
     end
 end
+
 
 -- A door, window or empty frame leaving its square (RemoveTileObject fires OnObjectAboutToBeRemoved
 -- with it still there; a destroyed door is removed this way): the way in is a gap now. In 42.22.2

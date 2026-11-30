@@ -107,20 +107,55 @@ end
 
 -- Starts at once: most of what a player asks for is ready before the frame is over, and
 -- nothing has to say "working".
+--
+-- What a frame spends on jobs is bounded in total, not only for each call: Work.now runs its first
+-- milliseconds in whatever event the player's input came in (a key typed, a click), and Work.tick runs its
+-- slice in the same frame, so several of them in one frame (a search, a card, a route preview) stacked 3 ms
+-- each on the tick's slice. A frame is what the game does between two ends of drawing. One pass of the game's loop
+-- (GameWindow.logic, javap 42.22.2) does GameKeyboard.update and UIManager.update (keys, clicks, the menus: the
+-- first slices of Work.now), then GameStateMachine.update (OnTickEvenPaused: Work.tick), then the frame is drawn
+-- (UIManager.render: the panels' prerender, which may start jobs too) and OnPostUIDraw fires at its end:
+-- `Work.endFrame` is that, and begins the next frame (`used` 0). Every run of jobs in a frame, the tick's and the first slices
+-- of Work.now whether before the tick or after it, is counted once in `used`: the outermost run adds what it took when it ends,
+-- and a run begun inside another (a job's `done` asking for another job with Work.now) counts what the outer one has taken
+-- so far (`spentNow`), so it is not left out until the outer run returns nor counted twice. The tick says the front budget
+-- (`cap`, 3 to 15 ms) and has what is left of it, a first slice what is left of it too (3 ms at the most); each call gets at
+-- least a step, so a job is never starved, and a frame is over its budget by a step of each call that has none left,
+-- never by a slice. Where the end of a frame is never said (the event does not exist), a tick begins a frame itself.
 local FIRST_MS = 3
+local cap, used, depth, outerFrom, ended = FIRST_MS, 0, 0, 0, false
+local function spentNow() return used + (depth > 0 and getTimestampMs() - outerFrom or 0) end
+local function counted(list, budgetMs, quiet)
+    if depth == 0 then outerFrom = getTimestampMs() end
+    depth = depth + 1
+    run(list, budgetMs, quiet)
+    depth = depth - 1
+    if depth == 0 then used = used + (getTimestampMs() - outerFrom) end
+end
+
+-- The frame is over (OnPostUIDraw): the next begins.
+function Work.endFrame()
+    used, ended = 0, true
+end
+
 function Work.now(key, step, done, failed)
     Work.cancel(key)
     local list = { job(key, step, done, failed) }
-    run(list, FIRST_MS, true)
+    counted(list, math.max(0, math.min(FIRST_MS, cap - spentNow())), true)
     local j = list[1]
     if j and not j.cancelled then Work.front[#Work.front + 1] = j end
 end
 
 function Work.tick(frontMs, backMs)
+    -- Never inside a run: an error that got out of one (outside the guard of a job) left `depth` raised, and it is not kept.
+    depth = 0
+    cap = frontMs
+    if not ended then used = 0 end
+    ended = false
     if Work.front[1] then
-        run(Work.front, frontMs, true)
+        counted(Work.front, math.max(0, frontMs - used), true)
     elseif Work.queue[1] then
-        run(Work.queue, backMs, false)
+        counted(Work.queue, math.max(0, backMs - used), false)
     end
 end
 

@@ -221,7 +221,7 @@ local function choose(label1, label2)
         return b
     end }
     Theme.small = UIFont.Small
-    local ok, why = pcall(Ask.choose, "test.choose", english("UI_KnoxAtlas_exportAsk", "5", "2", "1", "3"), label1, function() end, label2, function() end)
+    local ok, why = pcall(Ask.choose, "test.choose", english("UI_KnoxAtlas_exportAsk", "5 places", "2 routes", "1 collection", "3 hidden places"), label1, function() end, label2, function() end)
     ISPanel, ISButton = realPanel, realButton
     if not ok then error(why, 0) end
     return panel

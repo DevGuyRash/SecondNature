@@ -30,7 +30,13 @@
 -- `heap` holds the ids with the one seen longest ago first (a binary heap on `at`, then the id),
 -- `slot` each id's place in it: letting one go, or seeing one again, moves a few of them (about
 -- log2 of how many are kept), never looks at all of them.
-local Access = { byId = {}, at = {}, more = {}, count = 0, dirty = false, version = 0, values = {}, heap = {}, slot = {}, used = {} }
+-- `seq` counts the writes made to ways since the game began (in memory, never saved) and `lastWrite[id .. "|" .. key]` is the number of the
+-- latest write to a way, for the last RECENT writes (`ring`): a look made in steps says which write it began at, and does not write over a way that
+-- was written after that, whatever the clock says (a clock goes back when a world is restored; two writes can be within one tenth of an hour).
+local Access = { byId = {}, at = {}, more = {}, count = 0, dirty = false, version = 0, values = {}, heap = {}, slot = {}, used = {},
+    seq = 0, lastWrite = {}, ringKey = {}, ringSeq = {}, ringAt = 0 }
+Access.RECENT = 256
+Access.NOTE_MOST = 4 -- a write of more ways than this is a sweep's (one look at a time) and is not noted: what overtakes a look is a passage or a removal, a way or two
 
 Access.MOST = 2000 -- buildings kept at most
 Access.WAYS = 64   -- ways in kept for one building at most
@@ -49,6 +55,19 @@ Access.SHUT = { C = true, B = true, c = true, b = true }
 local floor = math.floor
 
 local function bump() Access.version = Access.version + 1 Access.dirty = true end
+
+-- A write to a way (its key in the building): the next number, kept for the latest RECENT writes. A write that has gone out of them is not
+-- known to a look that began before it, which then takes its own sight (the look is a few seconds at the most).
+local function wrote(id, key)
+    Access.seq = Access.seq + 1
+    local k = id .. "|" .. key
+    Access.lastWrite[k] = Access.seq
+    Access.ringAt = Access.ringAt % Access.RECENT + 1
+    local at = Access.ringAt
+    local old = Access.ringKey[at]
+    if old and Access.lastWrite[old] == Access.ringSeq[at] then Access.lastWrite[old] = nil end
+    Access.ringKey[at], Access.ringSeq[at] = k, Access.seq
+end
 
 -- The corner of the building's box, from its id ("x,y,x2,y2", a basement's with ":b<z>").
 local function origin(id)
@@ -144,26 +163,48 @@ end
 -- marked `more`: some ways seen were not kept, so "every way seen was closed" is never claimed
 -- of it again (what was left out may have been open).
 -- Returns how many ways are new or changed state, and the building let go to make room, if any.
-function Access.see(id, ways, now)
+--
+-- In three parts, so that a look made in steps can do each in a step of its own (the building's ways are up to WAYS, and a way
+-- seen when WAYS are kept looks through them all for the shut one seen longest ago): `Access.seeBegin(id, ways, now)` reads
+-- what is kept (one parse, O(WAYS)) and gives the state of the look (nil when there is nothing to do), `Access.seeSome(s,
+-- from, to)` takes ways `from` to `to` of the list into it (O(WAYS) each at the most), `Access.seeEnd(s)` writes it (one
+-- serialisation, O(WAYS), and the heap, O(log n)). Access.see is the three in a row. A way written after the look began (`began`, the
+-- write count then: Access.seq, or what the job took when it started) is not taken over: a look made in steps is older than what
+-- overtook it (the player went through a door, a way was seen removed) and must not write its older sight over the newer, by the
+-- order of the writes, not the time they say (a clock goes back; two writes can be in one tenth of an hour). Every write that is not
+-- overtaken applies, whatever time it says.
+-- A look can be overtaken between its parts: the kept string is then no longer the one read, `seeEnd` writes nothing and says so
+-- (nil), and the caller begins again from what is kept now (`Access.seeBegin` with the same ways, time and `began`) and goes on in steps.
+function Access.seeBegin(id, ways, now, began)
     local ox, oy = origin(id)
-    if not ox or #ways == 0 then return 0, nil end
-    local t = floor(now * 10)
+    if not ox or #ways == 0 then return nil end
     local list = parse(Access.byId[id])
     local index = {}
     for i, w in ipairs(list) do index[w.key] = i end
-    local changed, let = 0, nil
-    for _, way in ipairs(ways) do
+    return { id = id, ways = ways, now = now, ox = ox, oy = oy, t = floor(now * 10), was = Access.byId[id], list = list, index = index, changed = 0,
+        began = began or Access.seq, touched = {} }
+end
+
+function Access.seeSome(s, from, to)
+    local list, index, id, t = s.list, s.index, s.id, s.t
+    for n = from, math.min(to, #s.ways) do
+        local way = s.ways[n]
         local code = way.code
         if type(code) == "string" and #code == 1 and string.find(Access.CODES, code, 1, true) and (way.edge == "N" or way.edge == "W") then
-            local key = tostring(way.x - ox) .. "," .. tostring(way.y - oy) .. "," .. tostring(way.z) .. way.edge
+            local key = tostring(way.x - s.ox) .. "," .. tostring(way.y - s.oy) .. "," .. tostring(way.z) .. way.edge
             local i = index[key]
+            local newer = Access.lastWrite[id .. "|" .. key]
             if i then
-                if list[i].code ~= code then changed = changed + 1 end
-                list[i].code, list[i].t = code, t
+                if not (newer and newer > s.began) then
+                    if list[i].code ~= code then s.changed = s.changed + 1 end
+                    list[i].code, list[i].t = code, t
+                    s.touched[#s.touched + 1] = key
+                end
             elseif #list < Access.WAYS then
+                s.touched[#s.touched + 1] = key
                 list[#list + 1] = { key = key, code = code, t = t }
                 index[key] = #list
-                changed = changed + 1
+                s.changed = s.changed + 1
             else
                 local replace = nil
                 if Access.OPEN[code] then
@@ -172,16 +213,26 @@ function Access.see(id, ways, now)
                     end
                 end
                 if replace then
+                    s.touched[#s.touched + 1] = key
                     index[list[replace].key] = nil
                     list[replace] = { key = key, code = code, t = t }
                     index[key] = replace
-                    changed = changed + 1
+                    s.changed = s.changed + 1
                 end
-                Access.more[id] = true
+                s.more = true
             end
         end
     end
+end
+
+function Access.seeEnd(s)
+    local id, list, t = s.id, s.list, s.t
+    -- Overtaken: what was read is not what is kept now. Nothing is written.
+    if Access.byId[id] ~= s.was then return nil, nil end
     if #list == 0 then return 0, nil end
+    -- Left out ways are marked on the building only in the pass that is written (a building let go between the parts took its mark with it).
+    if s.more then Access.more[id] = true end
+    local let = nil
     if not Access.byId[id] then
         if Access.count >= Access.MOST then let = evict() end
         Access.count = Access.count + 1
@@ -192,8 +243,19 @@ function Access.see(id, ways, now)
         placed(id)
     end
     Access.values[id] = nil
+    if #s.touched <= Access.NOTE_MOST then for _, key in ipairs(s.touched) do wrote(id, key) end end
     bump()
-    return changed, let
+    return s.changed, let
+end
+
+function Access.see(id, ways, now)
+    while true do
+        local s = Access.seeBegin(id, ways, now)
+        if not s then return 0, nil end
+        Access.seeSome(s, 1, #ways)
+        local changed, let = Access.seeEnd(s)
+        if changed ~= nil then return changed, let end
+    end
 end
 
 -- The ways kept for a building, with map coordinates: { x, y, z, edge, code, at } (at in world
@@ -392,6 +454,7 @@ end
 function Access.reset()
     Access.byId, Access.at, Access.more, Access.count, Access.values, Access.dirty, Access.used = {}, {}, {}, 0, {}, false, {}
     Access.heap, Access.slot = {}, {}
+    Access.lastWrite, Access.ringKey, Access.ringSeq, Access.ringAt = {}, {}, {}, 0
     Access.version = Access.version + 1
 end
 

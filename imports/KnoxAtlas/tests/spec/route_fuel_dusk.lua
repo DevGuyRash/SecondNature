@@ -581,7 +581,7 @@ test("a station only partly on loaded squares says so: squares not there are cou
     local out = run(nil)
     local s = out.list[1]
     eq(s.loaded, true) eq(s.squares, 484) eq(s.skipped, 132)
-    eq(Gas.pumpsText(s, say), "gasPumps(1,1,0,0); gasPartly(132,484)")
+    eq(Gas.pumpsText(s, say), "gasPumpsOne(1,1,0,0); gasPartly(132,484)")
     -- Nothing found on a part of the squares is not nothing found.
     loaded = { { x1 = 394, y1 = 34, x2 = 410, y2 = 56 } }
     out = run(nil)

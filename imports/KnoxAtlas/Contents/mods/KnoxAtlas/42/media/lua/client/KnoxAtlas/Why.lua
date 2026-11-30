@@ -29,7 +29,7 @@ function Why.reasons(list, say)
             said[reason] = true
             local code, detail = Why.split(reason)
             if OWN[code] then out[#out + 1] = say("why_" .. code, detail or "")
-            elseif UNIT[code] and detail then out[#out + 1] = say("why_f_" .. code, detail)
+            elseif UNIT[code] and detail then out[#out + 1] = say((code == "seen" and detail == "1") and "why_f_seenOne" or ("why_f_" .. code), detail)
             else out[#out + 1] = say("why_field", code, detail or "") end
             codes[#codes + 1] = code
             -- A value not known and a value known are states: they have a shorter wording for a row with no room for the sentence.

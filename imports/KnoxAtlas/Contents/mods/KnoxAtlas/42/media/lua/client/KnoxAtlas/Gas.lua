@@ -373,7 +373,7 @@ function Gas.pumpsText(station, say)
     local c = Gas.count(station)
     local text
     if c.pumps == 0 then text = say("gasNoPumps")
-    else text = say("gasPumps", tostring(c.pumps), tostring(c.fuel), tostring(c.empty), tostring(c.unknown)) end
+    else text = say(c.pumps == 1 and "gasPumpsOne" or "gasPumps", tostring(c.pumps), tostring(c.fuel), tostring(c.empty), tostring(c.unknown)) end
     if station.skipped and station.skipped > 0 then text = text .. "; " .. say("gasPartly", tostring(station.skipped), tostring(station.squares)) end
     return text
 end

@@ -51,7 +51,7 @@ end
 function Navigate.lines(view, width, font)
     if view.off and not view.direct then return t("offRoute"), t("toStop", view.stop.name, Game.distance(view.remaining)) end
     local sub = t("toStop", view.stop.name, Game.distance(view.remaining)) .. "  -  " .. Util.duration(view.seconds)
-    if view.more > 0 then sub = sub .. "  " .. t("moreStops", tostring(view.more)) end
+    if view.more > 0 then sub = sub .. "  " .. t(view.more == 1 and "moreStopsOne" or "moreStops", tostring(view.more)) end
     -- A street the player has not discovered is not named.
     if view.turn then
         local street = Game.known(view.turn.x, view.turn.y) and view.turn.street or t("theRoad")
@@ -115,7 +115,7 @@ function Navigate.riskRow()
     if seen then n, newest = Sightings.summary(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end
     if n > 0 then
         local ago = Util.duration(newest * 3600)
-        local title = map and t("quietSightings", tostring(n)) or t("quietSightingsOnly", tostring(n))
+        local title = map and t(n == 1 and "quietSightingsOne" or "quietSightings", tostring(n)) or t(n == 1 and "quietSightingsOnlyOne" or "quietSightingsOnly", tostring(n))
         return { title = title, sub = t("quietSightingsTag", ago), explain = { t("quietSightingsHelp", ago) }, icon = "map_skull" }
     end
     -- The sentence says which of the two is why: sightings off, or on and none seen lately.

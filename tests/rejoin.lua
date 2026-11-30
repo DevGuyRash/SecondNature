@@ -452,4 +452,43 @@ do
     assert(Rejoin.load().newCharacter == "1")
 end
 print("PASS our join settled on the way in still notices a dead character")
+
+do
+    -- The server's own password changed: a retry will not fix it. A kick that says the
+    -- server is restarting (restart tools kick everyone first) is a restart, retried.
+    assert(Rejoin.refusal("Wrong server password given") == "login" and Rejoin.refusal("An account password is required") == "login")
+    assert(Rejoin.refusal("You have been kicked from this server for the following reason: Server restart in progress") == nil)
+    -- Respawned on the server after a death: rejoining is back.
+    client = true
+    local data = Rejoin.load(); data.newCharacter = "1"; Rejoin.save(data)
+    Rejoin.playerCreated(0, {isDead = function() return false end})
+    client = false
+    assert(Rejoin.load().newCharacter == nil)
+end
+print("PASS a changed server password stops it, a restart kick does not, a respawn lifts the death hold")
+
+do
+    -- Tries left over from a launch long ago (the game closed while the server was
+    -- down) start again; recent ones (Lua starting between tries) carry on.
+    local data = Rejoin.load()
+    data.held, data.told, data.pip, data.tries, data.since, data.last = nil, nil, nil, "12", "0", tostring(now - 3 * 3600000)
+    Rejoin.save(data)
+    reload()
+    assert(Rejoin.load().tries == nil and Rejoin.load().since == nil, "a cold streak starts again")
+    data = Rejoin.load(); data.tries, data.since, data.last = "3", tostring(now - 60000), tostring(now - 20000); Rejoin.save(data)
+    reload()
+    assert(Rejoin.load().tries == "3", "a warm one carries on")
+    data = Rejoin.load(); data.tries, data.since, data.last = nil, nil, nil; Rejoin.save(data)
+    -- With "Retry every" as long as "Keep trying for", one retry still happens.
+    intervalS, forMinutes = 300, 5
+    assert(not Rejoin.outOfTime({tries = "1", since = "0"}, 300000) and Rejoin.outOfTime({tries = "2", since = "0"}, 600000))
+    intervalS, forMinutes = 30, 60
+    -- A join-at-once unused because the menu was busy (Options open) does not fire later.
+    reload()
+    data = Rejoin.load(); data.goNow = "1"; Rejoin.save(data)
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = false, false
+    Rejoin.tick()
+    assert(not Rejoin.goNow and Rejoin.load().goNow == nil)
+end
+print("PASS a cold streak starts again, one retry always happens, an unused join-at-once is dropped")
 print("Rejoin PASS")

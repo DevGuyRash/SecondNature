@@ -30,7 +30,8 @@ local FILE = "AutoMindful/rejoin.txt"
 -- pok: the game said the join under way connected (the evidence menuStart needs).
 -- lastAuto: whether the last join settled was ours (for OnConnected, should
 -- menuStart have settled it first).
-local KEYS = {"ip", "port", "name", "user", "tries", "since", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "lastAuto"}
+-- last: when the last try began (a streak long cold starts again).
+local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "lastAuto"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -105,13 +106,19 @@ end
 local refusals = {
     kick = {keys = {"UI_Policy_Ban", "UI_Policy_BanReason", "UI_Policy_Kick", "UI_Policy_KickReason", "UI_GameLoad_KickChecksum",
         "UI_OnConnectFailed_Banned", "UI_OnConnectFailed_BannedReason", "UI_servers_SteamIDBanned"}, words = {"kicked", "banned"}},
-    login = {keys = {"UI_OnConnectFailed_InvalidUsernamePassword", "UI_OnConnectFailed_UnknownUsername", "UI_OnConnectFailed_ClientVersionMismatch"},
-        words = {"wrong username or password", "unknown account", "does not match server version"}},
+    login = {keys = {"UI_OnConnectFailed_InvalidUsernamePassword", "UI_OnConnectFailed_UnknownUsername", "UI_OnConnectFailed_ClientVersionMismatch",
+        "UI_OnConnectFailed_InvalidServerPassword", "UI_servers_InvalidServerPassword", "UI_OnConnectFailed_UserPasswordRequired",
+        "UI_OnConnectFailed_InvalidUsername", "UI_OnConnectFailed_ModRequired", "UI_OnConnectFailed_DebugNotAllowed"},
+        words = {"wrong username or password", "unknown account", "does not match server version", "wrong server password",
+            "account password is required", "invalid username", "debug connection is not allowed"}},
 }
+-- A kick for a restart (restart tools kick everyone first) is a restart, not the server's say.
+local restartWords = {"restart", "reboot", "shut down", "shutdown", "maintenance", "update"}
 function Rejoin.refusal(reason)
     reason = tostring(reason or "")
     if reason == "" then return nil end
     local lower = reason:lower()
+    for _, word in ipairs(restartWords) do if lower:find(word, 1, true) then return nil end end
     for _, kind in ipairs({"kick", "login"}) do
         local set = refusals[kind]
         for _, word in ipairs(set.words) do if lower:find(word, 1, true) then return kind end end
@@ -143,7 +150,8 @@ end
 function Rejoin.outOfTime(data, now)
     local limit = Options.rejoinForMs()
     local since = tonumber(data.since)
-    return limit > 0 and (tonumber(data.tries) or 0) > 0 and since ~= nil and now - since >= limit
+    -- At least one retry, whatever the two settings.
+    return limit > 0 and (tonumber(data.tries) or 0) >= 2 and since ~= nil and now - since >= limit
 end
 
 -- ------------------------------------------------------------ where we are
@@ -180,7 +188,7 @@ function Rejoin.join(target, data)
     local list = main.multiplayer
     local tries = tonumber(data.tries) or 0
     if tries == 0 or not data.since then data.since = tostring(getTimestampMs()) end
-    data.tries = tostring(tries + 1)
+    data.tries, data.last = tostring(tries + 1), tostring(getTimestampMs())
     Rejoin.save(data)
     Rejoin.joining = true
     Rejoin.deadline, Rejoin.goNow = nil, nil
@@ -252,7 +260,7 @@ local function promote(data)
     data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat, data.pok = nil, nil, nil, nil, nil, nil, nil
     data.lastAuto = auto and "1" or nil
     -- A join the player made themselves: a fresh start, whatever held it.
-    if not auto then data.tries, data.since, data.held, data.told = nil, nil, nil, nil end
+    if not auto then data.tries, data.since, data.last, data.held, data.told = nil, nil, nil, nil, nil end
     return true, auto
 end
 Rejoin.promote = promote
@@ -278,7 +286,7 @@ function Rejoin.inGame()
     if not isClient() then return end
     local data = Rejoin.load()
     promote(data)
-    data.tries, data.since, data.newCharacter, data.held, data.told = nil, nil, nil, nil, nil
+    data.tries, data.since, data.last, data.newCharacter, data.held, data.told = nil, nil, nil, nil, nil, nil
     Rejoin.save(data)
 end
 
@@ -289,11 +297,20 @@ end
 function Rejoin.menuStart()
     if isClient() then return end
     local data = Rejoin.load()
-    if not data.pip then return end
+    if not data.pip then
+        -- A streak of tries long cold (the game was closed while a server was down)
+        -- starts again rather than being counted against "Keep trying for".
+        local last = tonumber(data.last)
+        if data.tries and (not last or getTimestampMs() - last > Options.rejoinIntervalMs() + 120000) then
+            data.tries, data.since, data.last = nil, nil, nil
+            Rejoin.save(data)
+        end
+        return
+    end
     if data.pok ~= "1" then Rejoin.dropPending(); return end
     local began = tonumber(data.pat)
     local promoted, auto = promote(data)
-    if promoted and auto and began and getTimestampMs() - began >= 300000 then data.tries, data.since = nil, nil end
+    if promoted and auto and began and getTimestampMs() - began >= 300000 then data.tries, data.since, data.last = nil, nil, nil end
     Rejoin.save(data)
 end
 
@@ -306,6 +323,14 @@ function Rejoin.died(player)
     if not data.ip then return end
     data.newCharacter = "1"
     Rejoin.save(data)
+end
+
+-- A new character on the server (respawned there after a death): rejoining is back.
+function Rejoin.playerCreated(index, player)
+    if not isClient() then return end
+    if player and read(function() return player:isDead() end, false) then return end
+    local data = Rejoin.load()
+    if data.newCharacter then data.newCharacter = nil; Rejoin.save(data) end
 end
 
 -- ------------------------------------------------------------------ the tick
@@ -325,7 +350,7 @@ function Rejoin.tick()
         local kind = Rejoin.refusal(ConnectToServer.instance.failMessage or read(function() return ConnectToServer.instance.connectLabel.name end, nil))
         if kind then hold(data, kind) end
     end
-    if not failed and not Rejoin.onMenu() then Rejoin.deadline = nil; Rejoin.hide(); return end
+    if not failed and not Rejoin.onMenu() then Rejoin.deadline, Rejoin.goNow = nil, nil; Rejoin.hide(); return end
     local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
     -- A note, once (until its reason changes), with nothing to join.
     local function note(key, line, color)
@@ -342,7 +367,6 @@ function Rejoin.tick()
     if not target then return note(whyKey or "missing", "The account " .. tostring(data.user) .. ": " .. tostring(why) .. ".", colors.warn) end
     local now = getTimestampMs()
     local tries = tonumber(data.tries) or 0
-    if Rejoin.outOfTime(data, now) then hold(data, "tries"); return end
     if not Rejoin.deadline and Rejoin.goNow then
         Rejoin.goNow = nil
         if tries == 0 then Rejoin.deadline = now end
@@ -350,6 +374,8 @@ function Rejoin.tick()
     Rejoin.deadline = Rejoin.deadline or (now + Rejoin.delayMs(tries))
     local left = Rejoin.deadline - now
     if left <= 0 then
+        -- Due: unless "Keep trying for" has run out.
+        if Rejoin.outOfTime(data, now) then hold(data, "tries"); Rejoin.deadline = nil; return end
         -- A failed try first goes back, as its Back button does.
         if failed then
             Rejoin.pressingBack = true
@@ -520,6 +546,7 @@ function Rejoin.install()
     end
     Events.OnGameStart.Add(Rejoin.inGame)
     if Events.OnPlayerDeath then Events.OnPlayerDeath.Add(function(player) pcall(Rejoin.died, player) end) end
+    if Events.OnCreatePlayer then Events.OnCreatePlayer.Add(function(index, player) pcall(Rejoin.playerCreated, index, player) end) end
 end
 
 return Rejoin

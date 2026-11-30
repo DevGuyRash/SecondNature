@@ -162,6 +162,55 @@ end
 print("PASS bags are placed where the game accepts them, and remembered across a reload")
 
 do
+    -- On a server the server places the bag; it leaves the client's inventory and the
+    -- client's place action is then stopped though it ran to the end (its isValid wants
+    -- the item still carried). That is a placement, not a drop to pick back up.
+    local pack = item("InventoryContainer", 4, 44)
+    local player = survivor(0, 10, {{item = pack, slot = "Back"}})
+    queued = {}
+    local receipt = BagPark.queuePlace(player, BagPark.plan(player, "yoga"), nil)
+    local place = queued[2]
+    player.worn = {}
+    lay(pack, place.sq)
+    place.autoMindfulStopped, place.action = true, {getJobDelta = function() return 1 end}
+    picked = nil
+    assert(BagPark.settle(player, receipt) == nil and picked == nil and not receipt.bags[1].settling and receipt.notice == nil,
+        "stopped at full progress: placed, not picked up again")
+    -- Stopped part way (the player moved): not placed.
+    assert(not BagPark.finished({autoMindfulStopped = true, action = {getJobDelta = function() return 0.4 end}}))
+    -- A fanny pack on a dextrous survivor places in under a tick: no progress to read.
+    assert(BagPark.finished({autoMindfulStopped = true, maxTime = 0, action = {getJobDelta = function() return 0 end}}))
+    place.sq.worlds = {}
+end
+print("PASS a placement the server finished counts, though the client's action was stopped")
+
+do
+    -- A clear square before one with a chair, and never a potted plant first.
+    local pot = {kind = "IsoObject", getSprite = function() return {getName = function() return "vegetation_indoor_01_8" end} end}
+    local chair = {kind = "IsoObject", getSprite = function() return {getName = function() return "furniture_seating_indoor_01_0" end} end}
+    local function objects(list) return function() return {size = function() return #list end, get = function(_, i) return list[i + 1] end} end end
+    square(9, 9).getObjects, square(9, 10).getObjects = objects({pot}), objects({chair})
+    assert(BagPark.clutter(square(9, 9)) == 2 and BagPark.clutter(square(9, 10)) == 1 and BagPark.clutter(square(9, 11)) == 0)
+    -- Grass is ground (a lawn stays a fine spot); a bush is a plant, by name or by the game's flag.
+    local grass = {kind = "IsoObject", getSprite = function() return {getName = function() return "e_newgrass_1_12" end} end}
+    local bush = {kind = "IsoObject", getSprite = function() return {getName = function() return "f_bushes_1_3" end} end}
+    local flagged = {kind = "IsoObject", getSprite = function() return {getName = function() return "x_unnamed_1" end} end,
+        getProperties = function() return {has = function(_, flag) return flag == "veg" end} end}
+    IsoFlagType = {vegitation = "veg"}
+    assert(BagPark.clutter({getObjects = objects({grass})}) == 0 and BagPark.clutter({getObjects = objects({bush})}) == 2
+        and BagPark.clutter({getObjects = objects({flagged})}) == 2)
+    IsoFlagType = nil
+    local pack = item("InventoryContainer", 4, 44)
+    local player = survivor(0, 10, {{item = pack, slot = "Back"}})
+    queued = {}
+    BagPark.queuePlace(player, BagPark.plan(player, "yoga"), nil)
+    assert(queued[2].sq == square(9, 11), "the first clear square, not the plant or the chair: " .. queued[2].sq.x .. "," .. queued[2].sq.y)
+    square(9, 9).getObjects, square(9, 10).getObjects = nil, nil
+    BagPark.forget(player, nil)
+end
+print("PASS bags go on clear floor, never into a plant while there is room")
+
+do
     -- Right after setting down. Placed by our action: done.
     local pack = item("InventoryContainer", 4, 44)
     local player = survivor(0, 10, {{item = pack, slot = "Back"}})

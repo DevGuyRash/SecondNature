@@ -87,16 +87,52 @@ end
 -- lands on the survivor's own square, so beside them a placed bag and a dropped
 -- one are told apart by where they lie, even on a server, which keeps the
 -- placed flag to itself.
+-- How cluttered a square is for a bag lying there: 0 clear floor, 1 something
+-- else stands on it, 2 a plant or vegetation (a bag in a bush or a potted
+-- plant is hard to see). Walls, doors and windows on its edges, grass, and
+-- items lying there do not count.
+function BagPark.clutter(square)
+    local objects = read(function() return square:getObjects() end, nil)
+    local floor = read(function() return square:getFloor() end, nil)
+    local worst = 0
+    for index = 0, objects and objects:size() - 1 or -1 do
+        local object = objects:get(index)
+        local kind = read(function() return object:getType() end, nil)
+        local name = tostring(read(function() return object:getSprite():getName() end, "")):lower()
+        local edge = instanceof(object, "IsoDoor") or instanceof(object, "IsoWindow")
+            or (instanceof(object, "IsoThumpable") and read(function() return object:isDoor() or object:isWindow() end, false))
+            or (IsoObjectType ~= nil and (kind == IsoObjectType.wall or kind == IsoObjectType.doorFrN or kind == IsoObjectType.doorFrW))
+        -- Grass is ground, not something in the way; items lying there are not either.
+        local ground = object == floor or name:find("grass", 1, true) ~= nil or instanceof(object, "IsoWorldInventoryObject")
+        if not edge and not ground then
+            local props = read(function() return object:getProperties() end, nil)
+            if instanceof(object, "IsoTree") or name:find("vegetation", 1, true) or name:find("plant", 1, true) or name:find("bush", 1, true)
+                    or (props ~= nil and read(function() return props:has(IsoFlagType.vegitation) end, false)) then
+                return 2
+            end
+            worst = 1
+        end
+    end
+    return worst
+end
+
 local function placeAction(player, item, used)
     local here = player:getCurrentSquare()
     if not here then return nil end
-    local candidates = {}
+    -- Clear floor first, then squares with something on them, then plants;
+    -- the survivor's own square last (where a bag the game drops lands).
+    local ranked = {{}, {}, {}}
     for dx = -1, 1 do
         for dy = -1, 1 do
             local square = (dx ~= 0 or dy ~= 0) and getCell():getGridSquare(here:getX() + dx, here:getY() + dy, here:getZ())
-            if square and square:isFree(false) and not square:isBlockedTo(here) then candidates[#candidates + 1] = square end
+            if square and square:isFree(false) and not square:isBlockedTo(here) then
+                local rank = ranked[BagPark.clutter(square) + 1]
+                rank[#rank + 1] = square
+            end
         end
     end
+    local candidates = {}
+    for _, rank in ipairs(ranked) do for _, square in ipairs(rank) do candidates[#candidates + 1] = square end end
     candidates[#candidates + 1] = here
     for _, square in ipairs(candidates) do
         if not used[square] then
@@ -208,9 +244,19 @@ local function findOnFloor(player, entry)
     end
 end
 
+-- Whether our place action put the bag down. On a server the server places
+-- it: the bag leaves the client's inventory, and the client's action then
+-- fails its check (ISDropWorldItemAction:isValid wants the item still carried)
+-- and is stopped, though it ran to the end. So a stop at full progress counts.
 local function finished(action)
-    return action and action.autoMindfulFinished and not action.autoMindfulStopped
+    if not action then return false end
+    if action.autoMindfulFinished and not action.autoMindfulStopped then return true end
+    if action.autoMindfulStopped ~= true then return false end
+    -- A light bag (a fanny pack) places in under a tick: its progress never moves.
+    if (tonumber(action.maxTime) or 1) < 1 then return true end
+    return read(function() return action.action:getJobDelta() end, 0) >= 0.99
 end
+BagPark.finished = finished
 
 -- left: the bag stays on the floor, so it stays protected and remembered.
 local function release(player, receipt, entry, notice, left)

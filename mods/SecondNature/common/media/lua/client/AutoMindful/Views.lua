@@ -143,7 +143,7 @@ local function notices(player, status, report, startError, said)
         if not (said and (said.food or said.water)) then add(status.careNotice) end
         add(status.painNotice)
     end
-    add(status.returnNotice)
+    add(status.returnNotice, nil, Theme.placeSpans(status.returnNotice, colors.warn))
     -- Borrowing is routine while a job runs; it matters when it is left over.
     if not status.active then
         for _, loan in ipairs(Controller.loans(player)) do
@@ -312,7 +312,9 @@ function Views.supplies(window)
     if #loans > 0 then
         head(rows, "Borrowed")
         for _, loan in ipairs(loans) do rows[#rows + 1] = {kind="columns", label=loan.name, cells={{text=""}, {text=loan.from}}} end
-        if window.status.returnNotice then rows[#rows + 1] = {kind="text", text=window.status.returnNotice, color=colors.warn} end
+        if window.status.returnNotice then
+            rows[#rows + 1] = {kind="text", text=window.status.returnNotice, color=colors.warn, spans=Theme.placeSpans(window.status.returnNotice, colors.warn)}
+        end
     end
     local warnings = report.warnings or {}
     if #warnings > 0 then

@@ -32,6 +32,9 @@ local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 
 Revisit.BUCKETS = { 24, 72, 168, 720 } -- hours: under a day, three days, a week, a month, more
 Revisit.WINDOW = 24 -- hours: revisits in one building within one window are one outcome
 Revisit.GATE = { outcomes = 100, buildings = 20, windows = 5 }
+-- Revisits of one kind (a group) before there is anything to say of it, short of what other kinds
+-- of room lend (Revisit.advice).
+Revisit.LEAST = 10
 Revisit.MOST_GROUPS = 400
 Revisit.MOST_SEEN = 2000 -- building/window pairs remembered for the correlation rule
 Revisit.MOST_COVER = 300 -- buildings and windows counted towards the gate, each
@@ -304,6 +307,20 @@ function Revisit.calibrated(key)
     return sc.brier < sc.base
 end
 
+-- How far the evidence is from letting a percentage be shown for a group's scope (the rules
+-- generation and mode; Revisit.calibrated asks the same things): the outcomes, buildings and windows
+-- (days) counted so far against Revisit.GATE, whether those counts are met, and, once they are,
+-- whether the forecasts have done better than always saying a half. `done` is Revisit.calibrated.
+-- A scope with nothing counted has zeros.
+function Revisit.progress(key)
+    local gate, sc = Revisit.GATE, Revisit.scores[Revisit.scopeOf(key or "")]
+    local out = { outcomes = sc and sc.n or 0, buildings = sc and sc.nb or 0, windows = sc and sc.nw or 0, need = gate }
+    out.counts = out.outcomes >= gate.outcomes and out.buildings >= gate.buildings and out.windows >= gate.windows
+    if out.counts then out.beats = sc.brier < sc.base end
+    out.done = out.counts and out.beats == true
+    return out
+end
+
 -- How well the revisit forecasts did, for the scope of a group: outcomes scored, Brier
 -- score against always saying a half, and per fifth of forecasts the mean forecast and
 -- how often new contents were found. nil before any outcome.
@@ -330,19 +347,20 @@ function Revisit.advice(key)
         if v <= 0.2 then return "unlikely" end
         return "mixed"
     end
-    if n < 10 then
+    if n < Revisit.LEAST then
         if pool.state == "split" then return { text = "revisit_conflict", n = n, conflict = true } end
         if pool.state == "pooled" and pool.outcomes + n >= Revisit.POOL.advice then
             return { text = "revisit_pooled_" .. word(p), n = pool.outcomes + n, pooled = true }
         end
-        return { text = "revisit_sparse", n = n }
+        return { text = "revisit_sparse", n = n, need = Revisit.LEAST }
     end
     local out = { n = n, text = "revisit_" .. word(p) }
     if pool.state == "split" then
         out.conflict = true
         return out
     end
-    if Revisit.calibrated(key) then out.p, out.raw = math.floor(p * 100 + 0.5), p end
+    if Revisit.calibrated(key) then out.p, out.raw = math.floor(p * 100 + 0.5), p
+    else out.progress = Revisit.progress(key) end
     return out
 end
 

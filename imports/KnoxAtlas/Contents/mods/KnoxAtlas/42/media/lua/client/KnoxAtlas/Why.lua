@@ -145,6 +145,20 @@ function Why.lines(result, env)
     return out
 end
 
+-- Why there is no percentage for a revisit yet (Revisit.progress): how many revisits were counted,
+-- in how many buildings and on how many days, each against what the gate asks (Revisit.GATE), or,
+-- once the counts are met, that the forecasts have not yet done better than saying a half. Nil when
+-- nothing is missing. The counts are the whole scope's (the rules in force and the mode), not this
+-- kind of room's alone: the gate is that wide.
+function Why.revisitProgress(p, say)
+    if not p or p.done then return nil end
+    if not p.counts then
+        return say("revisitProgress", tostring(p.outcomes), tostring(p.need.outcomes), tostring(p.buildings), tostring(p.need.buildings),
+            tostring(p.windows), tostring(p.need.windows))
+    end
+    return say("revisitNoBeat")
+end
+
 -- The words of each state of a way in (Access.CODES), each "...: %1" with how many.
 Why.WAYS = { O = "doorOpen", C = "doorClosed", B = "doorBarricaded", X = "doorRemoved",
     o = "windowOpen", c = "windowClosed", s = "windowBroken", g = "windowCleared", b = "windowBarricaded", x = "windowRemoved" }
@@ -175,10 +189,19 @@ function Why.access(result, say, ago)
         if s.codes[code] then parts[#parts + 1] = say("way_" .. Why.WAYS[code], tostring(s.codes[code])) end
     end
     local what = table.concat(parts, ", ")
-    if s.value == "open" then out[1] = say("why_accessOpen", a.title, what, ago(s.since))
+    if s.value == "open" and s.open > 0 then out[1] = say("why_accessOpen", a.title, what, ago(s.since))
+    -- Open on the player's own passage alone: every way seen since was closed or barricaded.
+    elseif s.value == "open" then out[1] = say("why_accessOpenUsed", a.title, what)
     elseif s.value == "closed" then out[1] = say("why_accessClosed", a.title, tostring(s.n), what, ago(s.since))
     else out[1] = say("why_accessPartial", a.title, tostring(s.n), what, ago(s.since)) end
     if s.more then out[#out + 1] = say("why_accessMore", tostring(Access.WAYS)) end
+    -- The strongest evidence, the player's own passage through a door or window of it.
+    local u = s.used
+    if u then
+        out[#out + 1] = say("why_accessUsed", a.title, say(u.kind == "d" and "way_usedDoor" or "way_usedWindow"), say(u.dir == "i" and "way_usedIn" or "way_usedOut"), ago(u.t))
+        if u.barred then out[#out + 1] = say("why_accessUsedBarred")
+        elseif u.shut then out[#out + 1] = say("why_accessUsedShut") end
+    end
     return out
 end
 

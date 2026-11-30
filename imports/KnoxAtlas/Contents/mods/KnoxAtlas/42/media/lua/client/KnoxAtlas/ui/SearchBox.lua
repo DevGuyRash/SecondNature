@@ -492,6 +492,8 @@ function SearchBox:show(text, job, began)
             -- and age.
             row.sub = table.concat(why(result, { Items.categoryName(result.group) or t("kind_item") }), "  -  ")
             if result.seen > 0 then row.right = t("seenCount", tostring(result.seen)) end
+            -- Tell me when I see this, and stop telling me (the watch list).
+            row.menu = function(_, sx, sy, list) open(Actions.item, { surface = "results", group = result.group, focus = list }, sx, sy) end
         elseif result.parts then
             row.icon = KIND_ICON[result.kind]
             local bits = {}

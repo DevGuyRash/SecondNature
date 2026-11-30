@@ -9,6 +9,8 @@
 -- better. The answer is words over a range, or nothing, never a number of hours.
 local Hypotheses = {}
 
+-- Revisits weighed before a range is said (the default of Hypotheses.range).
+Hypotheses.LEAST = 10
 Hypotheses.CANDIDATES = { 24, 48, 72, 168, 336, 720 } -- hours
 Hypotheses.ROLL = 0.5 -- chance a due refill shows new contents
 Hypotheses.STRAY = 0.05 -- chance of new contents with no refill due (others, mods)
@@ -62,7 +64,7 @@ end
 -- ("sparse"), when no respawn is likelier than any interval ("never"), or when
 -- "something else" holds a third or more ("other").
 function Hypotheses.range(h, mass, least)
-    if h.n < (least or 10) then return nil, "sparse" end
+    if h.n < (least or Hypotheses.LEAST) then return nil, "sparse" end
     local c = Hypotheses.CANDIDATES
     if h.w[Hypotheses.ELSE] >= 1 / 3 then return nil, "other" end
     local inside, top = 0, 0

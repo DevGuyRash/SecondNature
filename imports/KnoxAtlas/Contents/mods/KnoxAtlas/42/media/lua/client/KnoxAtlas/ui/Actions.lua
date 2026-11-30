@@ -27,6 +27,7 @@ local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"
 local Picked = require "KnoxAtlas/Picked"
 local Why = require "KnoxAtlas/Why"
+local Watched = require "KnoxAtlas/Watched"
 local Actions = {}
 local t = Theme.t
 
@@ -1002,8 +1003,11 @@ function Actions.restockText(record)
         -- The rules cannot be read: what revisits say about the interval, as a range in
         -- words, or that they do not say enough.
         local Hyp = require "KnoxAtlas/Hypotheses"
-        local range, why = Hyp.range(require("KnoxAtlas/Revisit").hypo, 0.8, 10)
+        local hypo = require("KnoxAtlas/Revisit").hypo
+        local range, why = Hyp.range(hypo, 0.8, Hyp.LEAST)
         if range then return t("restockRange", Actions.span(range[1]), Actions.span(range[2])), status end
+        -- Too few revisits weighed: how many of how many (Hypotheses.range's own count).
+        if why == "sparse" then return t("restockSparse", tostring(hypo.n), tostring(Hyp.LEAST)), status end
         if why == "other" then return t("restockOther"), status end
         if why == "never" then return t("restockNever"), status end
         return t("restockUnknown"), status
@@ -1028,7 +1032,7 @@ function Actions.revisitText(record)
     local cat = record.room and Names.category(record.room)
     local hours = getGameTime():getWorldAgeHours() - record.at
     local a = Revisit.advice(Revisit.groupKey(Revisit.generation(Restock.rules()), isClient(), cat and cat.id, hours))
-    local text = t(a.text, tostring(a.n))
+    local text = t(a.text, tostring(a.n), tostring(a.need or ""))
     -- Other kinds of room disagree: said, not smoothed over.
     if a.conflict and a.text ~= "revisit_conflict" then text = text .. "  -  " .. t("revisitConflict") end
     if a.p then text = text .. "  -  " .. t("revisitPercent", tostring(a.p)) end
@@ -1046,7 +1050,9 @@ function Actions.revisitText(record)
             end
         end
     end
-    return text
+    -- Past ten revisits of its own kind and still no percentage: how far the evidence is from the gate
+    -- (a line of its own: the second thing returned).
+    return text, a.progress and Why.revisitProgress(a.progress, t) or nil
 end
 
 -- In multiplayer: another player was seen in or near this container's building since it was last
@@ -1469,6 +1475,70 @@ Actions.inventory = {
             return false, off and "seen nowhere, and loot is off (multiplier 0)" or "spawns nowhere and seen nowhere"
         end,
         children = findChildren },
+}
+
+-- The watch list --------------------------------------------------------------
+
+-- The ID an item is kept under: the one already on the list for any ID of its name's group, else the
+-- first of them (the language does not change it).
+local function watchedId(group)
+    for _, id in ipairs(group.types) do
+        if Watched.has(id) then return id, true end
+    end
+    return group.types[1], false
+end
+
+-- Takes an item off the list. `name` is what it was called when this was asked, for the log and the player.
+function Actions.unwatch(id, name)
+    if not Watched.remove(id) then return false, "not on the list" end
+    local saved = Game.saveWatched()
+    if not saved then Game.tell("saveFailed") end
+    Log.info("watched", { what = "removed", item = id, name = name, listed = Watched.count, saved = saved })
+    return "stopped watching " .. tostring(name)
+end
+
+-- The entry of one watched item in the list in "What I remember" (ui/Dock): stop telling about it.
+function Actions.unwatchEntry(id, name)
+    return { id = "unwatch", label = function() return t("watchStop") end,
+        when = function() if not Game.loaded then return false, "still loading" end return Watched.has(id), "not on the list" end,
+        run = function() return Actions.unwatch(id, name) end }
+end
+
+-- On a search result for an item: ask to be told when a container looked into holds one (Watch.watchedHere),
+-- and ask to stop. The list is shown, with a way to remove each entry, in "What I remember".
+Actions.item = {
+    { id = "watch", icon = "map_eye", label = function(ctx) return t("watchItem") end,
+        when = function(ctx)
+            if not Game.loaded then return false, "still loading" end
+            if not ctx.group then return false, "not one kind of item" end
+            local _, listed = watchedId(ctx.group)
+            if listed then return false, "already on the list" end
+            return true
+        end,
+        run = function(ctx)
+            local id = watchedId(ctx.group)
+            local ok, why = Watched.add(id, getGameTime():getWorldAgeHours())
+            if not ok then
+                if why == "full" then Game.tell("watchFull", tostring(Watched.MOST))
+                elseif why == "bad" then Game.tell("watchBad") end
+                Log.info("watched", { what = "not added", item = id, name = ctx.group.name, why = why, listed = Watched.count })
+                return false, why
+            end
+            local saved = Game.saveWatched()
+            if not saved then Game.tell("saveFailed") end
+            Log.info("watched", { what = "added", item = id, name = ctx.group.name, listed = Watched.count, most = Watched.MOST, saved = saved })
+            Game.told("watchAdded", ctx.group.name)
+            return "watching " .. ctx.group.name
+        end },
+    { id = "unwatch", icon = "map_eye", label = function(ctx) return t("watchStop") end,
+        when = function(ctx)
+            if not Game.loaded then return false, "still loading" end
+            if not ctx.group then return false, "not one kind of item" end
+            local _, listed = watchedId(ctx.group)
+            if not listed then return false, "not on the list" end
+            return true
+        end,
+        run = function(ctx) return Actions.unwatch((watchedId(ctx.group)), ctx.group.name) end },
 }
 
 return Actions

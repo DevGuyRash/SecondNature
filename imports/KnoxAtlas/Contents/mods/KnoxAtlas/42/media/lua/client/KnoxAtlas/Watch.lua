@@ -12,9 +12,11 @@ local Work = require "KnoxAtlas/Work"
 local Vehicles = require "KnoxAtlas/Vehicles"
 local Revisit = require "KnoxAtlas/Revisit"
 local Others = require "KnoxAtlas/Others"
+local Items = require "KnoxAtlas/Items"
+local Watched = require "KnoxAtlas/Watched"
 local Watch = { visit = nil }
 
-function Watch.reset() Watch.visit, Watch.visits, Watch.inside, Watch.recheck = nil, {}, nil, nil end
+function Watch.reset() Watch.visit, Watch.visits, Watch.inside, Watch.recheck, Watch.was = nil, {}, nil, nil, {} end
 -- Each local player's look into a container (split screen: players 1 to 3 have loot windows too);
 -- Watch.visit is player 0's, for the log.
 Watch.visits = {}
@@ -425,6 +427,28 @@ function Watch.unsynced(container, key)
     Log.info("seen", { why = "contents never arrived", key = key, container = Snap.container(container), since = old and old.at or nil, journal = e ~= nil })
 end
 
+-- What on the watch list (Watched) is in the container the player has just looked into, said once a
+-- visit (`visit.told`: the visit ends when the container is closed or another is shown, so looking at
+-- the same one later is another visit). Reads only what the look found (`record.items`, the counts by
+-- ID that Memory kept), once, and asks the list, never the container's items again. Said through
+-- Watch.onWatched with the number of the player whose window it was (Game says it above that player's head).
+function Watch.watchedHere(record, visit, pn)
+    if visit.told then return end
+    visit.told = true
+    if Watched.count == 0 then return end
+    local hits = Watched.hits(record.items, function(id)
+        local group = Items.byType[id]
+        return group and group.types or nil
+    end)
+    if #hits == 0 then
+        Log.debug("watched", { what = "nothing on the list here", key = record.key, listed = Watched.count })
+        return
+    end
+    local told = Watch.onWatched ~= nil
+    if told then Watch.onWatched(hits, record, pn) end
+    Log.info("watched", { what = "on the list, seen here", key = record.key, hits = hits, told = told, listed = Watched.count, player = pn })
+end
+
 -- Called a few times a second.
 function Watch.tick(player)
     local pn = player:getPlayerNum()
@@ -461,6 +485,7 @@ function Watch.tick(player)
     local first = not visit.counted
     local record, change = see(container, first and "opened" or "still open", first)
     visit.counted, visit.items, visit.checked = true, size, now
+    if first and record then Log.guard("watched", Watch.watchedHere, record, visit, pn) end
     if first and record and record.building then
         Memory.markBuilding(record.building, "last", record.at)
         local state = Memory.building(record.building)
@@ -716,13 +741,14 @@ local function doubleDoor(o)
 end
 
 -- A way into a building, or nil: the building (World's) and { x, y, z, edge, code }. `pn` is
--- the player whose sight counts: the way's square or the one across it must have been seen.
+-- the player whose sight counts: the way's square or the one across it must have been seen (a nil
+-- `pn` asks for no sight at all: the player is going through it, Watch.passage).
 function Watch.wayOf(o, sq, cell, pn)
     local code, rule = wayCode(o)
     if not code then return nil, nil end
     local north = o:isNorth()
     local other = across(cell, sq, north)
-    if not (sq:isCanSee(pn) or (other and other:isCanSee(pn))) then return nil, nil end
+    if pn ~= nil and not (sq:isCanSee(pn) or (other and other:isCanSee(pn))) then return nil, nil end
     local inside, outside = sq:getBuilding(), other and other:getBuilding()
     if rule == "exterior" then
         if not o:isExterior() then return nil, nil end
@@ -735,6 +761,77 @@ function Watch.wayOf(o, sq, cell, pn)
     local b = building and World.fromDef(building:getDef())
     if not b then return nil, nil end
     return b, { x = sq:getX(), y = sq:getY(), z = sq:getZ(), edge = north and "N" or "W", code = code }
+end
+
+-- The strongest evidence of a way in (Access.passed): the player went through it. Called for each
+-- local player beside Watch.tick, in Game's fast tick (a quarter of a second); all it does while the player stays on their square is read
+-- the square and compare three numbers. When the square has changed, the edges crossed from the last
+-- square are worked out (Access.steps: one edge for a step, up to Access.JUMP for a run between two
+-- looks, none for a diagonal, a level change or a longer jump, which is a teleport or a fall and
+-- crossed nothing known), and for each, the doors, windows and empty frames on that edge of its square
+-- (`eachWay`, the way the look round the player finds them: the game keeps an edge element on the square
+-- with the greater coordinate, as IsoGridSquare.getEdgeElementTo takes it) that are a way into a building
+-- (Watch.wayOf, with no sight asked for) are the one passed through. It counts only if the way was a way
+-- through as the player crossed (open or broken, or an empty frame: a closed or barricaded one cannot
+-- have been crossed, so the square change was something else); in a vehicle, nothing counts, and the first
+-- look after leaving it has no square to compare with. Ground floor only, as the ways in are. In or out is
+-- whether the square the player came to is in a building. Not found: a doorway whose door was taken off its
+-- square (nothing is on its edge any more; the building reads open once the gap has been seen), and the
+-- middle of an open double door (the game moves its leaves to the squares beside, IsoDoor.toggleDoubleDoorObject).
+-- Found with javap -c in 42.22.2: IsoMovingObject.getCurrentSquare is a field read, and a climb through
+-- a window is the character sliding across it (ClimbThroughWindowState.slideX and slideY), so the square
+-- changes as it does for a step. Not yet run in the game.
+Watch.was = {}
+function Watch.passage(player)
+    local pn = player:getPlayerNum()
+    local sq = nil
+    if Options.get("remember") and World.ready and not player:isDead() and not player:getVehicle() then sq = player:getCurrentSquare() end
+    local was = Watch.was[pn]
+    if not sq then Watch.was[pn] = nil return end
+    local x, y, z = sq:getX(), sq:getY(), sq:getZ()
+    if was and was[1] == x and was[2] == y and was[3] == z then return end
+    local fx, fy, fz = was and was[1], was and was[2], was and was[3]
+    if not was then was = {} Watch.was[pn] = was end
+    was[1], was[2], was[3] = x, y, z
+    if not fx or z ~= 0 then return end
+    local Access = require "KnoxAtlas/Access"
+    local steps = Access.steps(fx, fy, fz, x, y, z)
+    if not steps then
+        if math.abs(x - fx) + math.abs(y - fy) > Access.JUMP and fz == z then
+            Log.debug("access", { what = "no way passed through counted", why = "moved too far between two looks", from = tostring(fx) .. "," .. tostring(fy), x = x, y = y, z = z })
+        end
+        return
+    end
+    local cell = getCell()
+    for _, st in ipairs(steps) do
+        local edge = cell:getGridSquare(st.ex, st.ey, z)
+        local to = cell:getGridSquare(st.tx, st.ty, z)
+        local done = false
+        if edge then
+            eachWay(edge, function(o)
+                if done or not wayCode(o) or o:isNorth() ~= st.north then return end
+                local b, way = Watch.wayOf(o, edge, cell, nil)
+                if not b then return end
+                done = true
+                local door = instanceof(o, "IsoDoor") or (instanceof(o, "IsoThumpable") and o:isDoor())
+                local fields = { id = b.id, title = World.title(b), x = way.x, y = way.y, z = way.z, edge = way.edge, code = way.code, kind = door and "door" or "window" }
+                if not to then
+                    fields.what, fields.why = "went through a way in, not counted", "the square on the other side is not loaded, so in or out is not known"
+                    Log.debug("access", fields)
+                elseif not Access.OPEN[way.code] then
+                    fields.what, fields.why = "went through a way in, not counted", "it was seen closed or barricaded as the player crossed, so the square change was something else"
+                    Log.debug("access", fields)
+                else
+                    local before = Access.value(b.id)
+                    local inward = to:getBuilding() ~= nil
+                    if Access.passed(b.id, way, door and "d" or "w", inward and "i" or "o", getGameTime():getWorldAgeHours()) then
+                        fields.what, fields.dir, fields.before, fields.after = "went through a way in", inward and "in" or "out", before, Access.value(b.id)
+                        Log.info("access", fields)
+                    end
+                end
+            end)
+        end
+    end
 end
 
 -- One look round the player as a job: the ground floor's squares within REACH tiles (ways in

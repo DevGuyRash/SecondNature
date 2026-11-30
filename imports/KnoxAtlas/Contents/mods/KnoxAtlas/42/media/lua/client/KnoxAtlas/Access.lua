@@ -20,10 +20,17 @@
 -- building and MOST buildings; the building seen longest ago is let go first. Only the
 -- ground floor's ways are ways in (an upper window is reached only with a rope or a ladder).
 -- `values` keeps each building's facet value once worked out (a string, or false), nothing more.
+--
+-- The strongest evidence is the player's own: a door or window of the building they went through,
+-- in or out (Watch.passage finds it; Access.steps and Access.passed are the plain-Lua part). Only the
+-- latest one is kept for a building, `used[id] = { key, kind, dir, t }` (the way's key as above, kind
+-- d door or w window, dir i in or o out, t as above), and is a field `u` of the building's row: the
+-- sweeps of Watch.waysJob rewrite the state of every way they find, so it could not live in a way's
+-- state, and a version before this one reads the row without it (and writes it back without it).
 -- `heap` holds the ids with the one seen longest ago first (a binary heap on `at`, then the id),
 -- `slot` each id's place in it: letting one go, or seeing one again, moves a few of them (about
 -- log2 of how many are kept), never looks at all of them.
-local Access = { byId = {}, at = {}, more = {}, count = 0, dirty = false, version = 0, values = {}, heap = {}, slot = {} }
+local Access = { byId = {}, at = {}, more = {}, count = 0, dirty = false, version = 0, values = {}, heap = {}, slot = {}, used = {} }
 
 Access.MOST = 2000 -- buildings kept at most
 Access.WAYS = 64   -- ways in kept for one building at most
@@ -124,7 +131,7 @@ local function evict()
     heap[n] = nil
     Access.slot[oldest] = nil
     if n > 1 then down(1) end
-    Access.byId[oldest], Access.at[oldest], Access.more[oldest], Access.values[oldest] = nil, nil, nil, nil
+    Access.byId[oldest], Access.at[oldest], Access.more[oldest], Access.values[oldest], Access.used[oldest] = nil, nil, nil, nil, nil
     Access.count = Access.count - 1
     return oldest
 end
@@ -203,14 +210,67 @@ function Access.ways(id)
     return out
 end
 
+-- The squares a player may have crossed between two looks at where they stand, one edge each:
+-- a list of { fx, fy, tx, ty, ex, ey, north }, from (fx, fy) to (tx, ty), the edge being the
+-- west (north false) or north (north true) side of the square (ex, ey), which is how the game
+-- keeps a door or window (the greater coordinate of the two squares, as IsoGridSquare's own
+-- getEdgeElementTo takes it). Only a straight run along one axis on one level, of at most JUMP
+-- squares (the looks are a quarter of a second apart, so a runner may be a square or two on):
+-- anything else (no move, a diagonal, a change of level, a longer jump: a teleport, a fall) is not
+-- known to have crossed any edge, and gives nil.
+Access.JUMP = 3
+function Access.steps(x0, y0, z0, x1, y1, z1)
+    if z0 ~= z1 then return nil end
+    local dx, dy = x1 - x0, y1 - y0
+    if (dx ~= 0) == (dy ~= 0) then return nil end
+    local n = math.abs(dx) + math.abs(dy)
+    if n > Access.JUMP then return nil end
+    local sx = dx > 0 and 1 or (dx < 0 and -1 or 0)
+    local sy = dy > 0 and 1 or (dy < 0 and -1 or 0)
+    local out = {}
+    for i = 0, n - 1 do
+        local fx, fy = x0 + sx * i, y0 + sy * i
+        local tx, ty = fx + sx, fy + sy
+        out[#out + 1] = { fx = fx, fy = fy, tx = tx, ty = ty, ex = math.max(fx, tx), ey = math.max(fy, ty), north = dy ~= 0 }
+    end
+    return out
+end
+
+-- The player went through a way into a building, `dir` "i" (in) or "o" (out), `kind` "d" (a door)
+-- or "w" (a window, a frame, or a climb through one), at `now` (world hours). `way` is as Access.see
+-- takes it ({ x, y, z, edge, code }), the state it was in as the player went through, which can only
+-- be a way through (Access.OPEN: open, broken, or gone; Watch.passage finds only open and broken ones
+-- and empty frames, since a door taken off its square leaves nothing on its edge to find): it is kept as
+-- seen, and the passage with it. Only the latest passage of a building is kept. Returns whether it was kept.
+function Access.passed(id, way, kind, dir, now)
+    if (kind ~= "d" and kind ~= "w") or (dir ~= "i" and dir ~= "o") or type(way) ~= "table" or not Access.OPEN[way.code] then return false end
+    local ox, oy = origin(id)
+    if not ox or type(now) ~= "number" or (way.edge ~= "N" and way.edge ~= "W") then return false end
+    Access.see(id, { way }, now)
+    if not Access.byId[id] then return false end
+    local t = floor(now * 10)
+    local old = Access.used[id]
+    if old and old.t > t then return true end
+    Access.used[id] = { key = tostring(way.x - ox) .. "," .. tostring(way.y - oy) .. "," .. tostring(way.z) .. way.edge, kind = kind, dir = dir, t = t }
+    Access.values[id] = nil
+    bump()
+    return true
+end
+
 -- What is known of a building's ways in, or nil when none was seen:
---   value    "open" (a way seen open, broken or gone), "closed" (every way seen closed or
+--   value    "open" (a way seen open, broken or gone, or one the player went through), "closed" (every way seen closed or
 --            barricaded; whether a closed one is locked is not known), or nil when some ways
 --            seen were not kept and none kept is open: then whether every one was closed is not known
 --   n        ways kept; open, shut: how many of each; codes[code] = how many
 --   newest, oldest  when the latest and the earliest of them were seen (world hours)
---   since    when what the value rests on was seen: the latest open way for "open", the
---            earliest of the shut ones for "closed" (all of them must hold)
+--   since    when what the value rests on was seen: the latest open way seen (or, with none
+--            open now, the passage) for "open", the earliest of the shut ones for "closed" (all of
+--            them must hold)
+--   used     the latest passage: { t (world hours), kind, dir, shut, barred }: shut when that way
+--            was seen closed since (the usual reason is the player closing it behind them: it
+--            is no proof of a lock, so it stays open to them), barred when it was seen barricaded
+--            since, which a passage cannot outweigh (a barricade is put up on purpose): then the
+--            passage no longer makes the building open
 --   more     more ways were seen than are kept, so not all of them were counted
 -- Worked out when asked (Why this result); the facet asks Access.value, which keeps its answer.
 function Access.summary(id)
@@ -218,8 +278,16 @@ function Access.summary(id)
     if not s then return nil end
     local out = { n = 0, open = 0, shut = 0, codes = {}, more = Access.more[id] == true }
     local lastOpen, firstForced = nil, nil
+    local u = Access.used[id]
+    if u then out.used = { t = u.t / 10, kind = u.kind, dir = u.dir } end
     for _, w in ipairs(parse(s)) do
         local t = w.t / 10
+        -- Seen in a state of its own at or after the passage's tenth of an hour (the passage left it open,
+        -- so a shut state with the same time was seen after it).
+        if u and w.key == u.key and w.t >= u.t then
+            if w.code == "B" or w.code == "b" then out.used.barred = true
+            elseif Access.SHUT[w.code] then out.used.shut = true end
+        end
         out.n = out.n + 1
         out.codes[w.code] = (out.codes[w.code] or 0) + 1
         if not out.newest or t > out.newest then out.newest = t end
@@ -233,7 +301,9 @@ function Access.summary(id)
         end
     end
     if out.n == 0 then return nil end
+    local usable = out.used and not out.used.barred
     if out.open > 0 then out.value, out.since = "open", lastOpen
+    elseif usable then out.value, out.since = "open", out.used.t
     elseif not out.more then out.value, out.since = "closed", firstForced
     else out.since = firstForced end
     return out
@@ -255,13 +325,24 @@ end
 -- Kept with the world, a row to a building (see Game.KEPT).
 function Access.rows()
     local rows = {}
-    for id, s in pairs(Access.byId) do rows[#rows + 1] = { t = "b", id = id, w = s, at = Access.at[id], more = Access.more[id] or nil } end
+    for id, s in pairs(Access.byId) do
+        local u = Access.used[id]
+        rows[#rows + 1] = { t = "b", id = id, w = s, at = Access.at[id], more = Access.more[id] or nil, u = u and (u.key .. u.kind .. u.dir .. tostring(u.t)) or nil }
+    end
     table.sort(rows, function(a, b)
         local ta, tb = Access.at[a.id] or 0, Access.at[b.id] or 0
         if ta ~= tb then return ta < tb end
         return a.id < b.id
     end)
     return rows
+end
+
+-- The passage of a row's `u`: "<way key><d or w><i or o><t>", or nil when it is not one.
+local function parseUsed(s)
+    if type(s) ~= "string" then return nil end
+    local key, kind, dir, t = string.match(s, "^(%-?%d+,%-?%d+,%-?%d+[NW])([dw])([io])(%d+)$")
+    if not key then return nil end
+    return { key = key, kind = kind, dir = dir, t = tonumber(t) }
 end
 
 -- A row is taken only whole: an id with a box, and every character of its ways a way.
@@ -271,6 +352,7 @@ function Access.accept(row)
     if string.gsub(row.w, WAY, "") ~= "" then return nil end
     for _, w in ipairs(parse(row.w)) do if not string.find(Access.CODES, w.code, 1, true) then return nil end end
     if row.more ~= nil and row.more ~= true then return nil end
+    if row.u ~= nil and not parseUsed(row.u) then return nil end
     if row.at ~= nil and (type(row.at) ~= "number" or row.at ~= floor(row.at) or row.at < 0) then return nil end
     return row
 end
@@ -279,7 +361,7 @@ end
 -- nothing is parsed again here, so a whole world's worth goes in at once. A row without its
 -- time (`at`) has it worked out from its ways.
 function Access.load(rows)
-    Access.byId, Access.at, Access.more, Access.count, Access.values, Access.heap, Access.slot = {}, {}, {}, 0, {}, {}, {}
+    Access.byId, Access.at, Access.more, Access.count, Access.values, Access.heap, Access.slot, Access.used = {}, {}, {}, 0, {}, {}, {}, {}
     for _, row in ipairs(rows or {}) do
         if type(row) == "table" and type(row.id) == "string" and type(row.w) == "string" and #row.w > 0 then
             local newest = row.at
@@ -293,6 +375,7 @@ function Access.load(rows)
                 Access.count = Access.count + 1
             end
             Access.byId[row.id], Access.at[row.id], Access.more[row.id] = row.w, newest, row.more == true or nil
+            Access.used[row.id] = parseUsed(row.u)
             placed(row.id)
         end
     end
@@ -301,7 +384,7 @@ function Access.load(rows)
 end
 
 function Access.reset()
-    Access.byId, Access.at, Access.more, Access.count, Access.values, Access.dirty = {}, {}, {}, 0, {}, false
+    Access.byId, Access.at, Access.more, Access.count, Access.values, Access.dirty, Access.used = {}, {}, {}, 0, {}, false, {}
     Access.heap, Access.slot = {}, {}
     Access.version = Access.version + 1
 end

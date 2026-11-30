@@ -161,6 +161,13 @@ Revisit.observe(Revisit.groupKey("1/1/1", mp, "kitchen", 24.5), "b-" .. tag, age
 -- Other players seen came with format 4, in multiplayer only.
 local hasOthers, Others = pcall(require, "KnoxAtlas/Others")
 if mp and hasOthers and Others.saw then Others.saw(mode == "write" and 100 or 7000, 100, nil, age) end
+-- The watch list and the way into a building the player went through came with 2.4.0; an older tree has neither
+-- (a row of the access file with a passage, `u`, is read by an older tree without it and written back, if it is
+-- written at all, without it: nothing here makes an older tree write that file).
+local hasWatched, Watched = pcall(require, "KnoxAtlas/Watched")
+if hasWatched and Watched.add then Watched.add(mode == "write" and "Base.Sledgehammer" or "Base.Axe", age) end
+local hasAccess, Access = pcall(require, "KnoxAtlas/Access")
+if hasAccess and Access.passed then Access.passed("100,200,110,210", { x = 102, y = 200, z = 0, edge = "N", code = "O" }, "d", "i", age) end
 age = age + 1
 Game.save("test")
 settle()

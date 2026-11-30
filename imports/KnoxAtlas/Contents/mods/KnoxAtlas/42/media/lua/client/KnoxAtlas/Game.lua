@@ -24,6 +24,7 @@ local Restock = require "KnoxAtlas/Restock"
 local Revisit = require "KnoxAtlas/Revisit"
 local Journal = require "KnoxAtlas/Journal"
 local Others = require "KnoxAtlas/Others"
+local Watched = require "KnoxAtlas/Watched"
 local Game = { ready = false }
 
 function Game.player() return getSpecificPlayer(0) end
@@ -620,6 +621,8 @@ Game.KEPT = {
     { name = "sightings", module = Sightings,
         after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end },
     { name = "access", module = require "KnoxAtlas/Access" },
+    -- What the player asked to be told about when they see it (the watch list).
+    { name = "watched", module = Watched },
     -- Where other players were seen; a file only a multiplayer world has.
     { name = "others", module = Others,
         -- What the sightings on disk are up to: this session has seen nothing before now.
@@ -716,6 +719,30 @@ end
 function Game.tell(key, ...)
     local player = Game.player()
     if player then HaloTextHelper.addBadText(player, getText("UI_KnoxAtlas_" .. key, ...)) end
+end
+
+-- The watch list, said above the player's head when a container they look into holds something on it
+-- (Watch.watchedHere): the first few names, the rest counted.
+Watch.onWatched = function(hits, record, pn)
+    local names, more = Watched.names(hits, Items.name, 3)
+    local text = table.concat(names, ", ")
+    if more > 0 then text = text .. " " .. getText("UI_KnoxAtlas_andMore", tostring(more)) end
+    -- Over the head of the player who looked (split screen has up to four), not always the first.
+    local player = getSpecificPlayer(pn or 0)
+    if player then HaloTextHelper.addGoodText(player, getText("UI_KnoxAtlas_watchedHere", text)) end
+end
+
+-- The list is the player's own choice and a few rows: written as soon as it changes, not left for the
+-- next save of the game. Returns whether it is on disk (a world that is not loaded, or that this
+-- version may not write, keeps it in memory until it can be).
+function Game.saveWatched()
+    if not Watched.dirty then return true end
+    if not (Game.loaded and Store.world) then return false end
+    if Store.save("watched", Watched.rows()) then
+        Watched.dirty = false
+        return true
+    end
+    return false
 end
 
 function Game.load(done)
@@ -1359,7 +1386,11 @@ function Game.tick()
             -- Every player on this machine (split screen) has a loot window of their own.
             for i = 0, getNumActivePlayers() - 1 do
                 local p = getSpecificPlayer(i)
-                if p then Log.guard("watch", Watch.tick, p) end
+                if p then
+                    Log.guard("watch", Watch.tick, p)
+                    -- Which doors and windows the player goes through, from where they stand and stood a look ago.
+                    Log.guard("passage", Watch.passage, p)
+                end
             end
             Log.guard("rechecks", Watch.rechecks)
         end

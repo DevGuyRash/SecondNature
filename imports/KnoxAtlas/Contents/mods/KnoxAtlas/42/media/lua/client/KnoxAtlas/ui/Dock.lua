@@ -305,11 +305,13 @@ local function targetView(sel)
         if record.gone then rows[#rows + 1] = { title = t("containerGone"), color = Theme.bad } end
         local change, restock = Actions.changeText(record), Actions.restockText(record)
         if change then rows[#rows + 1] = { title = change, color = Theme.accent } end
-        if restock then rows[#rows + 1] = { title = restock } end
+        -- A claim that says how far it is from enough runs long: broken to the list's width, none cut.
+        if restock then for _, line in ipairs(Theme.wrap(restock, 360)) do rows[#rows + 1] = { title = line } end end
         local others = Actions.othersSince(record)
         if others then rows[#rows + 1] = { title = others, color = Theme.accent } end
-        local revisit = Actions.revisitText(record)
+        local revisit, progress = Actions.revisitText(record)
         if revisit then rows[#rows + 1] = { title = revisit, color = Theme.dim } end
+        if progress then for _, line in ipairs(Theme.wrap(progress, 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end end
         local _, list = Actions.contentLines(record.items, 1)
         for _, item in ipairs(list) do
             local group = Items.byType[item.item]
@@ -432,6 +434,18 @@ local function memoryView(sel)
             local due = left <= 0 and t("reminderNow") or (left < 48 and t("reminderInHours", tostring(math.ceil(left))) or t("reminderInDays", tostring(math.ceil(left / 24))))
             rows[#rows + 1] = { title = r.name, sub = due, icon = "map_exclamation", color = r.due <= now and Theme.accent or nil, run = function() Actions.centerOn(r.x, r.y) end,
                 menu = function(_, sx, sy, list2) Menus.open({ { id = "dismiss", label = t("reminderDismiss"), run = function() return Journal.dismiss(r) end } }, { surface = "card", focus = list2 }, sx, sy) end }
+        end
+    end
+    -- What the player asked to be told about when they see it, each with a way to stop.
+    local Watched = require "KnoxAtlas/Watched"
+    if Watched.count > 0 then
+        rows[#rows + 1] = { header = true, title = t("watchList", tostring(Watched.count), tostring(Watched.MOST)) }
+        for _, e in ipairs(Watched.entries()) do
+            local id, group = e.id, Items.byType[e.id]
+            local name = Items.name(id)
+            rows[#rows + 1] = { title = name, sub = t("watchSince", Actions.ago(now - e.at)), icon = "map_eye", script = group and group.script,
+                run = group and function() Select.item(group) end or nil,
+                menu = function(_, sx, sy, list2) Menus.open({ Actions.unwatchEntry(id, name) }, { surface = "card", focus = list2 }, sx, sy) end }
         end
     end
     if #Journal.entries > 0 then
@@ -580,7 +594,7 @@ end
 local function stamp(dock)
     local sel = Select.current
     -- Text size, the journal (reminders), and the hour, for "due in" to move on.
-    local look = tostring(Theme.version) .. ":" .. tostring(require("KnoxAtlas/Journal").version) .. ":" .. tostring(math.floor(getGameTime():getWorldAgeHours()))
+    local look = tostring(Theme.version) .. ":" .. tostring(require("KnoxAtlas/Journal").version) .. "w" .. tostring(require("KnoxAtlas/Watched").version) .. ":" .. tostring(math.floor(getGameTime():getWorldAgeHours()))
     if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) .. tostring(require("KnoxAtlas/Others").version) end
     local v = Trip.view
     local nav = ""

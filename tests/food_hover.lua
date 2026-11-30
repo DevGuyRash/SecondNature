@@ -210,9 +210,19 @@ do
     lines = Hover.fullLines({}, stew)
     assert(find(lines, "Contains: Carrots x2, Salt") and find(lines, "Better hot."), table.concat(texts(lines), " | "))
     -- Cooking takes unhappiness away only where the game's script says so: a potato, not a pie.
-    local potato = food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return "Base.Potato" end})
-    local pie = food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return "Base.PieWhole" end})
+    -- Read from the script bodies the game keeps for each item (mod, body, mod, body...,
+    -- in load order); the last value set wins, as when the game applies them.
+    local function scripted(fullType, bodies)
+        return food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return fullType end,
+            getScriptItem = function() return {getLoadedScriptBodies = function() return list(bodies) end} end})
+    end
+    local potato = scripted("Base.Potato", {"pz-vanilla", "{ DisplayName = Potato, RemoveUnhappinessWhenCooked = true, UnhappyChange = 5, }"})
+    local pie = scripted("Base.PieWhole", {"pz-vanilla", "{ DisplayName = Pie, UnhappyChange = 5, }"})
     assert(find(Hover.fullLines({}, potato), "Cook to remove happiness malus.") and not find(Hover.fullLines({}, pie), "happiness malus"))
+    -- A modded item, any letter case; and a mod overriding a vanilla item to false.
+    local fish = scripted("MyMod.Eel", {"mymod", "{ removeunhappinesswhencooked=TRUE }"})
+    local squash = scripted("Base.Squash", {"pz-vanilla", "{ RemoveUnhappinessWhenCooked = true, }", "othermod", "{ RemoveUnhappinessWhenCooked = false, }"})
+    assert(Hover.removesUnhappiness(fish) and not Hover.removesUnhappiness(squash))
     -- The item's own script tooltip, translated.
     getText = function(key) return key == "Tooltip_CanOpener" and "Needs a can opener to be opened." or key end
     assert(find(Hover.fullLines({}, food({getTooltip = function() return "Tooltip_CanOpener" end})), "Needs a can opener to be opened."))

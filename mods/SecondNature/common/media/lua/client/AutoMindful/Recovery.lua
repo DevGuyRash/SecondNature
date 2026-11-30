@@ -716,25 +716,51 @@ end
 
 -- ------------------------------------------------------------------- water
 
+-- Worn, or hanging on a belt or other attachment point.
+local function wornOrAttached(item)
+    if item.isWorn and item:isWorn() then return true end
+    local slot = item.getAttachedSlot and item:getAttachedSlot()
+    return type(slot) == "number" and slot >= 0
+end
+
+-- An empty container meant for carrying drinking water: a bottle, canteen,
+-- flask, thermos, water bag or hydration pack by name, or one the game files
+-- as water that is worn or on a belt (another mod's water pouch). The game
+-- files cups and glasses as water too, so loose or held ones are left empty,
+-- like pots and sprayers.
+local waterWords = {"bottle", "canteen", "flask", "thermos", "hydration", "waterbag", "waterskin"}
+function Recovery.forWater(item)
+    local name = string.lower(item:getFullType())
+    for _, word in ipairs(waterWords) do
+        if name:find(word, 1, true) then return true end
+    end
+    local category = item.getDisplayCategory and item:getDisplayCategory()
+    return (category == "Water" or category == "WaterContainer") and wornOrAttached(item)
+end
+
 local function waterVessel(player, state, item)
     local fluid = Fluids.container(item)
     if not fluid or item:isSealed() or (Grid.favorite(item) and fluid:isEmpty()) then return nil end
     if not Fluids.drinkable(item, fluid) or fluid:isInputLocked() then return nil end
     state.vessels = state.vessels or {}
     if fluid:isEmpty() then
-        local name = item:getFullType()
-        if not state.vessels[item:getID()] and not (name:find("Bottle") or name:find("Canteen") or name:find("Flask")
-                or name:find("Thermos")) then return nil end
+        if not state.vessels[item:getID()] and not Recovery.forWater(item) then return nil end
         return Fluids.emptyVessel(item) and fluid or nil
     end
     if not fluid:isPureFluid(Fluid.Water) or not Fluids.safe(fluid) then return nil end
-    state.vessels[item:getID()] = true
+    if Recovery.forWater(item) then state.vessels[item:getID()] = true end
     return fluid
 end
 
--- The game sips from bottles in the main inventory by itself. A full one keeps
+-- The game sips from bottles in the main inventory by itself, which holds what
+-- is worn (a western canteen, a water bag, a hydration pack) and what hangs on
+-- a belt as well as what is carried; not what is inside a bag. A full one keeps
 -- a survivor alive when no path works and nothing else may be done.
-function Recovery.bottle(player, state)
+-- The vessel with the most room worth filling (a tenth of it or more) that
+-- `fits(item, room)` allows, the room in it, and the water carried in all.
+-- Water in a pot or sprayer counts as carried (the game drinks it too) but
+-- only a vessel meant for water is ever filled.
+function Recovery.bottle(player, state, fits)
     local items = player:getInventory():getItems()
     local best, free, carried = nil, 0, 0
     for index = 0, items:size() - 1 do
@@ -743,23 +769,37 @@ function Recovery.bottle(player, state)
         if fluid then
             carried = carried + fluid:getAmount()
             local room = fluid:getCapacity() - fluid:getAmount()
-            if room > fluid:getCapacity() * 0.1 and room > free then best, free = item, room end
+            if (fluid:isEmpty() or Recovery.forWater(item)) and room > fluid:getCapacity() * 0.1 and room > free
+                    and (not fits or fits(item, room)) then
+                best, free = item, room
+            end
         end
     end
     return best, free, carried
 end
 
-local function light(player, kilograms)
+-- Whether filling adds no more weight than the survivor can take. What is worn
+-- or held counts at the game's worn factor (0.3, as ISTakeWaterAction counts
+-- it); what hangs on a belt at most 0.7, the game's attached factor.
+local function light(player, kilograms, item)
     local inventory = player:getInventory()
     if not inventory.getCapacityWeight or not player.getMaxWeight then return true end
+    if item and ((item.isWorn and item:isWorn()) or (item.isEquipped and item:isEquipped())) then
+        local factor = ZomboidGlobals and tonumber(ZomboidGlobals.EquippedOrWornEncumbranceMultiplier)
+        kilograms = kilograms * (factor and factor > 0 and factor or 1)
+    elseif item and wornOrAttached(item) then
+        kilograms = kilograms * 0.7
+    end
     return inventory:getCapacityWeight() + kilograms <= player:getMaxWeight()
 end
+
+local function fitsFor(player) return function(item, room) return light(player, room, item) end end
 
 function Recovery.refill(player, state, now, object)
     if not state.recovery or not Options.refill() or Fluids.allowTainted then return false end
     if state.refillNext and now < state.refillNext and state.refillNext - now <= refillRetryMs then return false end
-    local item, room = Recovery.bottle(player, state)
-    if not item or not light(player, room) then state.refillNext = now + refillRetryMs; return false end
+    local item, room = Recovery.bottle(player, state, fitsFor(player))
+    if not item then state.refillNext = now + refillRetryMs; return false end
     local source = WaterSources.choose(player, state.rejected, object)
     if not source then state.refillNext = now + 15000; return false end
     local queued = P.ownBatch(player, state, "refilling", "Filling " .. item:getDisplayName() .. ".", function()
@@ -1017,8 +1057,8 @@ end
 function Recovery.fetchWater(player, state, now)
     if not Options.refill() or not Options.searchNearby() or state.excursion or Recovery.backingOff(state, now) then return false end
     if state.fetchNext and now < state.fetchNext and state.fetchNext - now <= bedRetryMs then return false end
-    local item, room, carried = Recovery.bottle(player, state)
-    if not item or carried >= 0.5 or not light(player, room) then return false end
+    local item, room, carried = Recovery.bottle(player, state, fitsFor(player))
+    if not item or carried >= 0.5 then return false end
     state.fetchNext = now + bedRetryMs
     local started = P.fetchWater(player, state)
     Log.event(player, "refill.trip", "carriedLiters", carried, "started", started)

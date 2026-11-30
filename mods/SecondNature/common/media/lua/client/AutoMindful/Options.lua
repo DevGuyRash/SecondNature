@@ -159,7 +159,7 @@ for _, row in ipairs({
         "First aid", "Stops bleeding, then pulls glass and bullets, disinfects, stitches, splints and dresses wounds with what is carried or nearby, and puts borrowed supplies back. Also during training."},
     {"recoveryBetween", "Autopilot: eat and drink between your actions", "While you or another mod keep the action queue busy, a carried bite or sip goes between two actions.",
         "Eat and drink between actions", "While you or another mod keep the queue busy, a carried bite or sip goes between two actions."},
-    {"recoveryRefill", "Autopilot: keep carried bottles full", "Refills bottles you carry at clean water. The game drinks from them by itself.",
+    {"recoveryRefill", "Autopilot: keep carried bottles full", "Refills the bottles, canteens and water bags you carry, wear or hang on a belt (not ones inside a bag) at clean water. The game drinks from them by itself.",
         "Keep carried bottles full", "The game drinks from carried bottles by itself, so a full one keeps the survivor going when nothing else works."},
     {"recoveryBeds", "Autopilot: sleep in a bed when one is near", "Walks to a bed within the search radius and back afterwards. Off: sleeps on the spot.",
         "Sleep in a nearby bed", "Walks there and back. Off: sleeps on the spot."},

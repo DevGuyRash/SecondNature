@@ -15,7 +15,7 @@ Second Nature (formerly AutoMindful) looks after your survivor: food, water, rea
 [*][b]First aid.[/b] Wounds are treated in the order of the game's doctor menu, the most dangerous first: bleeding, glass and bullets, infections, deep wounds, fractures, burns and dirty dressings. Tweezers, disinfectant, needle and thread, a splint and clean or sterile dressings are fetched first, and stitches and splints come off when the game allows. Between wounds it washes dirty bandages and sterilizes clean ones with alcohol or, with none around, by boiling them in the largest pot nearby on any heat the kitchen can use. Everything borrowed goes back where it came from.
 [*][b]One-click first aid.[/b] Treat one wound, or all of them, in one click from the Body tab or the Health tab's right-click menu, or replace a dressing with the clean one you choose. Everything it needs is fetched first.
 [*][b]Looks ahead.[/b] Shows how long known food and drink last in real time and what would go wrong first, warns you as you leave, and plays a sound only you hear when it cannot keep the survivor safe.
-[*][b]Water on the survivor.[/b] Keeps carried bottles full; the game drinks from them by itself.
+[*][b]Water on the survivor.[/b] Keeps bottles, canteens and water bags full, worn or on a belt too; the game drinks from them by itself.
 [*][b]Sleeps in a bed[/b] in the same building and walks back.
 [*][b]Never quietly gives up.[/b] Only Stop or death ends it. Problems back off and retry, and it carries on after you load in again.
 [*][b]Diet goal.[/b] Auto keeps a healthy weight; or prefer high protein, more or fewer calories, low carb or low fat when choices are close.
@@ -29,7 +29,7 @@ Each of these has a switch under Settings > Autopilot.
 
 [h2]Body, food and health at a glance[/h2]
 [list]
-[*][b]Body tab.[/b] Wounds, nutrition, moodles and what is coming up, read live from the game: each wound's next step and the item it needs, in colour; the weight on the game's own weight bands with an arrow for the way it is moving; carbs, fat and protein with the multiplier on every stretch; every moodle showing, other mods' too, with when it gets worse or clears; a timeline of what changes next, in game and real time.
+[*][b]Body tab.[/b] Wounds, nutrition, moodles and what is coming up, read live from the game: each wound's next step and the item it needs; the weight on the game's own weight bands with an arrow for its trend; carbs, fat and protein with the multiplier on every stretch; every moodle showing, other mods' too, with when it gets worse or clears; a timeline of what changes next, in game and real time.
 [*][b]Food tooltips.[/b] Its own tooltip for food: fresh, stale or rotten and when it turns, cooking and burning times measured as it heats, what eating it does in the game's numbers, and what it does to this survivor's weight and macros. A bait or lure lists the fish it brings in and each one's share of the catch, for your Fishing level.
 [*][b]Autocook.[/b] Right-click an oven or microwave: set from the game's own knobs, each dish taken out the moment it is cooked, off once nothing is left to cook, never burnt. Stoves you turn on yourself are watched too.
 [*][b]Rejoin.[/b] On the main menu, or when a server goes away, it rejoins the last server with the same account after a countdown you can cancel. Never after a kick or ban.

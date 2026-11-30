@@ -71,7 +71,7 @@ GAME_GLOBALS = {"getTimestampMs", "getGameTime", "getText", "isClient", "getCore
     "ISWorldObjectContextMenu", "ISToolTip", "ISTextEntryBox", "ISTextBox", "isServer", "IsoObjectPicker",
     "isMouseButtonDown", "isCtrlKeyDown", "isShiftKeyDown", "getNumActivePlayers", "getSoundManager", "getPlayerVehicleDashboard", "getPlayerLoot",
     "getPlayerHotbar", "getMouseYScaled", "getMouseXScaled", "getModFileReader", "getLotDirectories", "getFileWriter",
-    "getFileReader", "getAverageFPS", "getActivatedMods", "fileExists", "ISMoveableSpriteProps", "ISInventoryPane", "getCell",
+    "getFileReader", "getGameFilesInput", "getAverageFPS", "getActivatedMods", "fileExists", "ISMoveableSpriteProps", "ISInventoryPane", "getCell",
     "getOnlinePlayers", "IsoDoor", "getClimateManager", "SandboxVars", "Fluid", "CharacterTraitDefinition",
     "CharacterProfessionDefinition", "PerkFactory"}
 
@@ -413,7 +413,7 @@ def check_world_calls(game, listing):
 # The oracle of lab/oracle.lua reads the engine's truth and compares it with what the mod says (REL-03). It may use only
 # the mod's public read-only surface, may write nothing, and no shipped Lua may name it, so what it knows cannot reach
 # what the mod observes or keeps. (The run-time half, the mod's whole state the same before and after, is lab/oracle.lua.)
-ORACLE_SURFACE = {"Memory": {"find", "holding", "cells", "total", "buildings"}, "World": {"at", "fromDef"}, "Restock": {"rules", "verdict"}}
+ORACLE_SURFACE = {"Memory": {"find", "holding", "cells", "total", "buildings", "itemsOf", "countOf"}, "World": {"at", "fromDef", "roomsOf", "roomCount", "roomTotal"}, "Restock": {"rules", "verdict"}}
 ORACLE_BANNED = ("getFileWriter", "getFileOutput", "ModData.getOrCreate", "ModData.add", "ModData.create", "ModData.transmit", "ModData.remove",
                  "writeLog", "sendClientCommand", "sendServerCommand", "Events.", "rawset", "setmetatable", "loadstring", "debug.", "os.", "io.")
 

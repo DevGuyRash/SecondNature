@@ -145,39 +145,184 @@ local function sandbox(name, fallback)
     return v
 end
 
--- Streets from every loaded map, mod maps included, read through a private map object
--- so the player's own map is never touched. The engine reads a file in one go; copying
--- it out is a street per step.
+-- Streets from every loaded map, mod maps included, as the game's own map reads them. The engine's call for it (WorldMap.addStreetData,
+-- which parses the whole file: 93 to 104 ms in one call in the game, lab batch 3, against the 2 ms a step should take; javap, 42.22.2)
+-- cannot be split. It keeps what it parsed (WorldMapStreets.s_fileNameToData, by file), so a second read of a file is a lookup, but Lua
+-- cannot ask whether a file was read already, and at load the player's own map has not been opened (ISWorldMap reads the same files
+-- when it first is), so the first read is the whole parse. So the file is read here, a few tags a step, by StreetsXml, which
+-- follows the engine's parser field for field (getGameFilesInput gives the file the engine would read: the lookup that finds a mod's map;
+-- it is a DataInputStream over an unbuffered file, so a byte is a system call there: not timed in the game).
+-- A line is read with one call (readLine), whose cost is its length, so the first line is read a byte at a time, 256 bytes a step, and a file
+-- whose first line is over 1,024 bytes (a minified file), that is over 4 MiB (available), or that has a line over 4,096 bytes later, is read by the
+-- engine, with the file named in the log. (A long line after a short first line is still one call for that line: not bounded, not measured.)
+-- The engine reads a file, as it did before, wherever this cannot: no stream for it, anything that is not the one shape the game's own file has
+-- (StreetsXml is strict: its header says the shape; it does not say what is wrong with a file, the engine does), an error from the stream (it is a
+-- static one shared with every mod that reads a file: another mod's endFileInput() closes it), a file over those bounds. That read is the old one in steps of its own, one call that can take long to a step (the map object, its
+-- interface, the streets interface, the editor's, the file's streets read, the editor's copy and their count; then 16 points of a street a step).
+-- A cancelled job closes the stream it holds. Each stage's time is in the log ("streets", what "read": the ms of each stage and the slowest
+-- step), and a step over 10 ms is said as it happens, so that the next game log names the slow one.
+Game.STREET_POINTS = 16
+-- Tags and lines a step of reading a file reads, bytes of the first line a step, the longest first line, line and file.
+Game.STREET_TAGS = 20
+Game.STREET_PROBE = 256
+Game.STREET_FIRST_LINE = 1024
+Game.STREET_LINE = 4096
+Game.STREET_FILE = 4 * 1024 * 1024
 local function streetReader(raw)
-    local api, editor, dirs, d, i, count = nil, nil, nil, 0, 0, 0
-    return function()
-        if not api then
-            api = UIWorldMap.new({}):getAPIv3():getStreetsAPI()
-            editor = api:getEditorAPI()
-            dirs = getLotDirectories()
-            return false
-        end
-        if i < count then
-            local street = editor:getStreetByIndex(i)
-            i = i + 1
-            local pts = {}
-            for p = 0, street:getNumPoints() - 1 do
+    local StreetsXml = require "KnoxAtlas/StreetsXml"
+    local ui, v3, api, editor, dirs, d, i, count = nil, nil, nil, nil, nil, 0, 0, 0
+    local file, stage = nil, "dirs"
+    -- The street being copied from the engine's editor: its handle, how many points it has and the ones copied.
+    local street, n, p, pts = nil, 0, 0, nil
+    -- The file being read here: its stream, its parser, how many streets were in `raw` before it, and the bytes of its first line so far.
+    local stream, parser, before, first = nil, nil, 0, nil
+    local times, counts, own, engine, slow, fallbacks = {}, {}, 0, 0, nil, {}
+    local function clock() return getTimestampMs and getTimestampMs() or 0 end
+    local function closeStream()
+        if stream then pcall(stream.close, stream) end
+        stream = nil
+    end
+    local function drop(why)
+        -- Nothing of this file is kept: the engine reads it whole instead.
+        Log.info("streets", { what = "read by the engine", file = file, why = why })
+        fallbacks[#fallbacks + 1] = tostring(file)
+        for k = #raw, before + 1, -1 do raw[k] = nil end
+        closeStream()
+        parser, first, stage = nil, nil, "engine"
+    end
+    -- Up to Game.STREET_TAGS lines a step, each given to the parser on its own (it is strict: whatever is not the shape of the game's own file it gives
+    -- up on, and the engine reads the file). An error from the stream (another mod's endFileInput() closes the one shared static stream) is the same.
+    local function lines()
+        local ok, why = pcall(function()
+            local budget = Game.STREET_TAGS
+            while budget > 0 and not parser.fallback do
+                local text = stream:readLine()
+                budget = budget - 1
+                if text == nil then
+                    parser:finish()
+                    if not parser.fallback then
+                        closeStream()
+                        parser, stage, own = nil, "next", own + 1
+                    end
+                    return
+                end
+                if #text > Game.STREET_LINE then
+                    parser:giveUp("a line of " .. #text .. " bytes (over " .. Game.STREET_LINE .. ")")
+                    return
+                end
+                parser:line(text)
+            end
+        end)
+        if not ok then drop("the stream failed: " .. tostring(why))
+        elseif parser and parser.fallback then drop(parser.why or "text it cannot read as the engine would") end
+    end
+    -- The first line, a byte at a time (the stream is not buffered): up to Game.STREET_PROBE bytes a step, Game.STREET_FIRST_LINE in all.
+    local function probe()
+        local ok, why = pcall(function()
+            first = first or {}
+            for _ = 1, Game.STREET_PROBE do
+                local byte = stream:read()
+                if byte == nil or byte < 0 or byte == 10 then
+                    parser:line(table.concat(first))
+                    first = nil
+                    stage = "lines"
+                    return
+                end
+                if byte > 127 then
+                    parser:giveUp("a byte above 127 (UTF-8 or a byte order mark)")
+                    return
+                end
+                first[#first + 1] = string.char(byte)
+                if #first > Game.STREET_FIRST_LINE then
+                    parser:giveUp("a first line over " .. Game.STREET_FIRST_LINE .. " bytes (a file with no line breaks)")
+                    return
+                end
+            end
+        end)
+        if not ok then drop("the stream failed: " .. tostring(why))
+        elseif parser.fallback then drop(parser.why) end
+    end
+    local function step()
+        if street then
+            local last = math.min(n, p + Game.STREET_POINTS)
+            while p < last do
                 pts[#pts + 1] = street:getPointX(p)
                 pts[#pts + 1] = street:getPointY(p)
+                p = p + 1
             end
-            raw[#raw + 1] = { name = street:getTranslatedText(), width = street:getWidth(), pts = pts }
+            if p >= n then
+                raw[#raw + 1] = { name = street:getTranslatedText(), width = street:getWidth(), pts = pts }
+                street, pts = nil, nil
+            end
             return false
         end
-        if d >= dirs:size() then return true end
-        local file = "media/maps/" .. dirs:get(d) .. "/streets.xml"
-        d, i, count = d + 1, 0, 0
-        if fileExists(file) then
-            api:addStreetData(file)
-            editor:setStreetData(file)
-            count = editor:getStreetCount()
+        if stage == "lines" then lines()
+        elseif stage == "probe" then probe()
+        elseif stage == "dirs" then dirs, stage = getLotDirectories(), "next"
+        elseif stage == "open" then
+            local ok, opened = pcall(getGameFilesInput, file)
+            if ok and opened then
+                before, stream = #raw, opened
+                -- The size of the file, to say no to one too large to be what this is for.
+                local size = select(2, pcall(opened.available, opened))
+                if type(size) == "number" and size > Game.STREET_FILE then
+                    stage = "engine"
+                    Log.info("streets", { what = "read by the engine", file = file, why = "a file of " .. size .. " bytes (over " .. Game.STREET_FILE .. ")" })
+                    fallbacks[#fallbacks + 1] = tostring(file)
+                    closeStream()
+                else
+                    parser = StreetsXml.new(function(name, width, points) raw[#raw + 1] = { name = getText(name), width = width, pts = points } end)
+                    stage = "probe"
+                end
+            else
+                Log.info("streets", { what = "read by the engine", file = file, why = ok and "no stream for the file" or tostring(opened) })
+                fallbacks[#fallbacks + 1] = tostring(file)
+                stage = "engine"
+            end
+        elseif stage == "engine" then stage, engine = editor and "add" or "map", engine + 1
+        elseif stage == "map" then ui, stage = UIWorldMap.new({}), "v3"
+        elseif stage == "v3" then v3, stage = ui:getAPIv3(), "api"
+        elseif stage == "api" then api, stage = v3:getStreetsAPI(), "editor"
+        elseif stage == "editor" then editor, stage = api:getEditorAPI(), "add"
+        elseif stage == "add" then api:addStreetData(file) stage = "set"
+        elseif stage == "set" then editor:setStreetData(file) stage = "count"
+        elseif stage == "count" then count, i, stage = editor:getStreetCount(), 0, "copy"
+        elseif stage == "copy" and i < count then
+            street = editor:getStreetByIndex(i)
+            i = i + 1
+            n, p, pts = street:getNumPoints(), 0, {}
+        elseif stage == "next" or stage == "copy" then
+            if d >= dirs:size() then return true end
+            file = "media/maps/" .. dirs:get(d) .. "/streets.xml"
+            d = d + 1
+            stage = fileExists(file) and "open" or "next"
         end
         return false
     end
+    local ended = false
+    -- "read" when it ended (or failed), "cancelled" when the job was stopped before it did: the ms and steps are of what was done.
+    local function report(what)
+        if ended then return end
+        ended = true
+        Log.info("streets", { what = what or "read", streets = #raw, filesHere = own, filesByEngine = engine, byEngine = fallbacks, ms = times, steps = counts, slowest = slow })
+    end
+    local function stop()
+        closeStream()
+        stream, parser = nil, nil
+        report("cancelled")
+    end
+    return function()
+        local was = street and "copy" or stage
+        local from = clock()
+        local ok, done = pcall(step)
+        local spent = clock() - from
+        times[was], counts[was] = (times[was] or 0) + spent, (counts[was] or 0) + 1
+        if not slow or spent > slow.ms then slow = { stage = was, ms = spent } end
+        if spent >= 10 then Log.warn("streets", { what = "a step took long", stage = was, ms = spent, file = file }) end
+        if not ok then closeStream() report() error(done, 0) end
+        if done then report() end
+        return done
+    end, stop
 end
 
 -- The sandbox options the loot index is read under (every loot option 42.22.2's SandboxOptions has
@@ -366,7 +511,8 @@ local function registerPartitions()
     end
     S.roads = function(done, failed)
         local raw = {}
-        Work.add("streets", streetReader(raw), nil, failed)
+        local step, stop = streetReader(raw)
+        Work.add("streets", step, nil, failed, stop)
         Work.add("roads", lazily(function() return Roads.builder(raw) end), function()
             raw = nil
             done()

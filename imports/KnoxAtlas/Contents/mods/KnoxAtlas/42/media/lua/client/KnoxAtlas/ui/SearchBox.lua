@@ -4,6 +4,7 @@ require "ISUI/ISPanelJoypad"
 require "ISUI/ISTextEntryBox"
 local Theme = require "KnoxAtlas/ui/Theme"
 local Rows = require "KnoxAtlas/ui/Rows"
+local Recipes = require "KnoxAtlas/Recipes"
 local Menus = require "KnoxAtlas/ui/Menus"
 local Actions = require "KnoxAtlas/ui/Actions"
 local Select = require "KnoxAtlas/ui/Select"
@@ -277,11 +278,25 @@ local function agoText(newest) return Actions.ago(getGameTime():getWorldAgeHours
 
 -- What a result says about itself: for each condition what it matched, then where the
 -- evidence comes from and how long ago it was seen (QRY-08).
-local function why(result, parts)
-    for _, text in ipairs(Why.reasons(result.why, t)) do parts[#parts + 1] = text end
-    local evidence = Why.evidence(result, t, agoText)
-    if evidence then parts[#parts + 1] = evidence end
-    return parts
+-- The parts of a row's subtitle: what the caller gave, what each condition matched, and its evidence and age. Also which of them are states
+-- (a value not known or known, the evidence) and the shorter wording of the evidence, for Rows.subText, which keeps the states whole.
+local function why(result, parts, states, short)
+    states, short = states or {}, short or {}
+    local reasons, codes, shorts = Why.reasons(result.why, t)
+    for i, text in ipairs(reasons) do
+        parts[#parts + 1] = text
+        if codes[i] == "unknown" or codes[i] == "known" then states[#parts], short[#parts] = true, shorts[i] end
+    end
+    local full, brief = Why.evidenceParts(result, t, agoText), Why.evidenceParts(result, t, agoText, true)
+    for i, text in ipairs(full or {}) do
+        parts[#parts + 1] = text
+        states[#parts], short[#parts] = true, brief[i]
+    end
+    return parts, states, short
+end
+-- A row's subtitle from them.
+local function subtitle(row, parts, states, short)
+    row.sub, row.subParts, row.subState, row.subShort = table.concat(parts, Rows.SUB_SEP), parts, states, short
 end
 
 -- A menu of a result, or of what picking one opens: which opening it was is kept (rowMenu), so
@@ -510,7 +525,7 @@ function SearchBox:show(text, job, began)
             row.script = result.group.script
             -- Why it is here: its kind, then what each condition matched, then its evidence
             -- and age.
-            row.sub = table.concat(why(result, { Items.categoryName(result.group) or t("kind_item") }), "  -  ")
+            subtitle(row, why(result, { Items.categoryName(result.group) or t("kind_item") }))
             if result.seen > 0 then row.right = t("seenCount", tostring(result.seen)) end
             -- Tell me when I see this, and stop telling me (the watch list).
             row.menu = function(_, sx, sy, list) open(Actions.item, { surface = "results", group = result.group, focus = list }, sx, sy) end
@@ -518,24 +533,34 @@ function SearchBox:show(text, job, began)
             row.icon = KIND_ICON[result.kind]
             local bits = {}
             if result.kind == "stop" then bits[1] = t("stopSupplies", table.concat(result.here, ", "))
-            else bits[1] = (result.seenHere and t("seenTogether") or t("couldTogether", t("chance" .. Loot.word(result.chance)))) .. ": " .. table.concat(result.parts, ", ") end
+            else
+                -- Whether they were seen together or could be, and how likely, is a state; which they are is what goes first.
+                bits[1] = result.seenHere and t("seenTogether") or t("couldTogether", t("chance" .. Loot.word(result.chance)))
+                bits[2] = table.concat(result.parts, ", ")
+            end
             if result.radius then bits[#bits + 1] = t("withinTiles", tostring(result.radius), tostring(math.floor(result.apart or 0))) end
             if result.seenParts and result.seenParts > 0 and not result.seenHere then bits[#bits + 1] = t("seenOfParts", tostring(result.seenParts), tostring(#result.parts)) end
-            local evidence = Why.evidence(result, t, agoText)
-            if evidence then bits[#bits + 1] = evidence end
-            row.sub = table.concat(bits, "  -  ")
+            -- What is together, whether it was seen, and its evidence are states; how near together is what goes first.
+            local states, short = { true }, {}
+            if result.seenParts and result.seenParts > 0 and not result.seenHere then states[#bits] = true end
+            local full, brief = Why.evidenceParts(result, t, agoText), Why.evidenceParts(result, t, agoText, true)
+            for i, text in ipairs(full or {}) do
+                bits[#bits + 1] = text
+                states[#bits], short[#bits] = true, brief[i]
+            end
+            subtitle(row, bits, states, short)
             if result.d then row.right = Game.distance(result.d) end
         else
             row.icon = result.kind == "saved" and result.place.icon or KIND_ICON[result.kind]
             local parts = { t("kind_" .. result.kind) }
-            if result.kind == "recipe" then parts = { result.recipe.build and t("recipe_build") or t("recipe_craft"), result.recipe.catList[2] } end
-            row.sub = table.concat(why(result, parts), "  -  ")
+            if result.kind == "recipe" then parts = { result.recipe.build and t("recipe_build") or t("recipe_craft"), Recipes.categoryLabel(result.recipe) } end
+            subtitle(row, why(result, parts))
             if result.kind == "place" then
                 row.right = result.count > 0 and t("placesCount", tostring(result.count)) or t("noneKnown")
                 local category = Names.category(result.room)
                 if category then row.icon = category.icon end
             elseif result.kind == "search" then
-                row.sub = result.search.query
+                row.sub, row.subParts = result.search.query, nil
                 -- Made with other mods, another version or language, the same words may mean other things.
                 if not Actions.sameMade(result.search.made) then row.right = t("otherMods") end
                 row.menu = function(_, sx, sy, list) open(Actions.savedSearch(result.search), { surface = "results", focus = list }, sx, sy) end
@@ -555,24 +580,26 @@ function SearchBox:show(text, job, began)
             elseif result.kind == "setting" then
                 local id = result.setting
                 local parts = { t("kind_setting"), t("opt_group_" .. Options.byId[id].group) }
-                if Options.source(id) == "world" then parts[#parts + 1] = t("settingThisWorld") end
-                row.sub = table.concat(why(result, parts), "  -  ")
+                local states = {}
+                if Options.source(id) == "world" then parts[#parts + 1] = t("settingThisWorld") states[#parts] = true end
+                subtitle(row, why(result, parts, states))
                 row.right = Options.text(id)
                 row.menu = function(_, sx, sy, list) open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "listed" then
                 local v = result.listed
-                -- Short, so that the age is never cut off: its tag first, then the category. Which
-                -- sources, whether they agree and the dates they give are in Why this result.
+                -- The kind (which is its evidence class: listed, not seen, not likely) and the age are states, said whole; the category is
+                -- the first to go where the line does not fit, and then the two are said short (Rows.subText). Which sources, whether they
+                -- agree and the dates they give are in Why this result.
                 local parts = { t("kind_listed"), Why.listedTag(v, getTimestamp(), t) }
                 if v.cat then parts[#parts + 1] = v.cat end
-                row.sub = table.concat(parts, "  -  ")
+                subtitle(row, parts, { true, true }, { t("kind_listedShort"), Why.listedTagShort(v, getTimestamp(), t) })
                 row.right = Game.distance(result.d)
                 row.menu = function(_, sx, sy, list)
                     local target = Targets.listed(v)
                     open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
                 end
             elseif result.kind == "source" then
-                row.sub = table.concat(why(result, { t("kind_source"), Actions.sourceState(result.source) }), "  -  ")
+                subtitle(row, why(result, { t("kind_source"), Actions.sourceState(result.source) }, { [2] = true }, { [2] = Actions.sourceState(result.source, true) }))
                 row.menu = function(_, sx, sy, list) open(Actions.sourceMenu(result.source), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "collection" then
                 row.right = t("membersCount", tostring(#result.collection.members))

@@ -5,9 +5,41 @@ local Names = require "KnoxAtlas/Names"
 local Util = require "KnoxAtlas/Util"
 local World = { ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
 
+-- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Util.packCounts) where it can be:
+-- a table of them was a table and a field each in the game, about a quarter of what a building cost (docs/developing.md, Memory
+-- budget). A table stays where a name or count cannot be kept in one, so a building may hold either; these three read both.
+-- World.roomsOf is a table for the question that needs the whole, to be thrown away and not changed.
+function World.roomsOf(b)
+    local rooms = b.rooms
+    if type(rooms) == "table" then return rooms end
+    return Util.unpackCounts(rooms)
+end
+-- How many rooms of a kind (0 if none), without making a table.
+function World.roomCount(b, name)
+    local rooms = b.rooms
+    if type(rooms) == "table" then return rooms[name] or 0 end
+    return Util.packedCount(rooms, name)
+end
+-- How many rooms in all.
+function World.roomTotal(b)
+    local rooms, n = b.rooms, 0
+    if type(rooms) == "table" then
+        for _, c in pairs(rooms) do n = n + c end
+    else
+        for c in string.gmatch(rooms, "=(%d+)") do n = n + tonumber(c) end
+    end
+    return n
+end
+
+-- A building's middle is worked out from its box where it is asked for, not kept in two fields of each of 10,000 buildings (225 bytes each in the game).
+local BUILDING = { __index = function(b, k)
+    if k == "cx" then return (b.x + b.x2) / 2 elseif k == "cy" then return (b.y + b.y2) / 2 end
+    return nil
+end }
+
 local function nameOf(b)
     local best, bestDf = nil, nil
-    for room in pairs(b.rooms) do
+    for room in pairs(World.roomsOf(b)) do
         if not Names.generic[room] then
             local df = World.frequency[room] or 1
             local known = Names.category(room) ~= nil
@@ -60,13 +92,15 @@ function World.builder(list)
         if n > 0 then
             local x, y, x2, y2 = def:getX(), def:getY(), def:getX2(), def:getY2()
             local b = { index = #st.buildings + 1, id = World.idOf(def, st.shared),
-                x = x, y = y, x2 = x2, y2 = y2, cx = (x + x2) / 2, cy = (y + y2) / 2, rooms = rooms, roomCount = n, minZ = level }
+                x = x, y = y, x2 = x2, y2 = y2, rooms = Util.packCounts(rooms) or rooms }
+            setmetatable(b, BUILDING)
             -- BuildingDef.isBasement() in 42.22.2 is "the first room is below ground" (javap -c). A
             -- basement is a building of its own (Basements.createBasementBuildingDefs), put
             -- under another one; nothing in the def says which.
-            b.firstZ = defs:get(0):getZ()
-            if b.firstZ < 0 then
-                b.basement = true
+            -- Kept only for a basement, which names its box by it below.
+            local firstZ = defs:get(0):getZ()
+            if firstZ < 0 then
+                b.basement, b.firstZ = true, firstZ
                 st.basements = st.basements + 1
             end
             -- A box both a basement and a building above ground have: the one above keeps the
@@ -78,7 +112,7 @@ function World.builder(list)
                 local base, above = b, other
                 if not b.basement then base, above = other, b end
                 -- The level of its first room, as World.idOf reads it, so a lookup finds it.
-                base.id = box .. ":b" .. tostring(base.firstZ or base.minZ)
+                base.id = box .. ":b" .. tostring(base.firstZ)
                 st.byId[base.id] = base
                 st.byId[box] = above
             else
@@ -168,9 +202,9 @@ function World.title(b)
     end
     local kind = World.kind(b)
     if kind then b.title = Names.room(kind)
-    elseif b.rooms.bedroom or b.rooms.livingroom then b.title = getText and getText("UI_KnoxAtlas_House") or "House"
-    elseif b.rooms.garagestorage or b.rooms.garage then b.title = Names.room("garagestorage")
-    elseif b.rooms.office then b.title = getText and getText("UI_KnoxAtlas_Offices") or "Offices"
+    elseif World.roomCount(b, "bedroom") > 0 or World.roomCount(b, "livingroom") > 0 then b.title = getText and getText("UI_KnoxAtlas_House") or "House"
+    elseif World.roomCount(b, "garagestorage") > 0 or World.roomCount(b, "garage") > 0 then b.title = Names.room("garagestorage")
+    elseif World.roomCount(b, "office") > 0 then b.title = getText and getText("UI_KnoxAtlas_Offices") or "Offices"
     else b.title = getText and getText("UI_KnoxAtlas_Building") or "Building" end
     return b.title
 end
@@ -384,7 +418,7 @@ function World.icon(b)
     local kind = World.kind(b)
     local category = kind and Names.category(kind)
     if category then return category.icon end
-    return (b.rooms.bedroom and not kind) and "map_house" or "map_skyscraper"
+    return (World.roomCount(b, "bedroom") > 0 and not kind) and "map_house" or "map_skyscraper"
 end
 
 function World.fromDef(def)
@@ -478,7 +512,8 @@ function World.nearest(rooms, x, y, accept)
         if list then
             for i = 1, #list do
                 local b = World.buildings[list[i]]
-                local d = Util.dist(x, y, b.cx, b.cy)
+                -- The middle is worked out here, not asked of the building (its metatable would make the read 13 instructions each: 1.56 times the loop).
+                local d = Util.dist(x, y, (b.x + b.x2) / 2, (b.y + b.y2) / 2)
                 if (not bestD or d < bestD) and (not accept or accept(b)) then best, bestD = b, d end
             end
         end
@@ -517,7 +552,7 @@ function World.withRoomsJob(rooms, x, y, limit, accept, keep)
                 elseif accept and not accept(b) then job.hidden = job.hidden + 1
                 else
                     job.total = job.total + 1
-                    local d, found = Util.dist(x, y, b.cx, b.cy), job.list
+                    local d, found = Util.dist(x, y, (b.x + b.x2) / 2, (b.y + b.y2) / 2), job.list
                     local n = #found
                     if not limit or n < limit or d < found[n].d then
                         local at = (not limit or n < limit) and n + 1 or n

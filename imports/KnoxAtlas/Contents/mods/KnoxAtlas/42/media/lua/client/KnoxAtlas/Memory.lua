@@ -8,7 +8,7 @@ local Store = require "KnoxAtlas/Store"
 local Json = require "KnoxAtlas/Json"
 local Log = require "KnoxAtlas/Log"
 local Util = require "KnoxAtlas/Util"
-local Memory = { cells = {}, buildings = {}, buildingList = {}, vehicles = {}, dirtyCells = {}, dirty = false, byItem = {}, version = 0, total = 0,
+local Memory = { cells = {}, buildings = {}, buildingList = {}, vehicles = {}, dirtyCells = {}, dirty = false, byItem = {}, itemTotals = {}, itemNewest = {}, itemNewestStale = {}, version = 0, total = 0,
     -- Basements under each building, by id; what the map is, not what was seen, so reset() leaves it.
     under = {} }
 -- Counts the resets (and so the loads): a save round that began before one is over (see Memory.saveJob).
@@ -27,6 +27,7 @@ local function cellOf(x, y) return tostring(math.floor(x / CELL)) .. "_" .. tost
 
 function Memory.reset()
     Memory.cells, Memory.buildings, Memory.vehicles, Memory.dirtyCells, Memory.byItem = {}, {}, {}, {}, {}
+    Memory.itemTotals, Memory.itemNewest, Memory.itemNewestStale = {}, {}, {}
     Memory.dirty, Memory.version, Memory.total, Memory.cellNames = false, 0, 0, {}
     Memory.buildingList = {}
     Memory.carried, Memory.carriedOrder = {}, {}
@@ -90,17 +91,158 @@ local function mutate(part, key)
 end
 Memory.gen = {}
 
+-- What a container holds, kept as one string when it can be: "|Base.Axe=1|Base.Nails=20|" in `held` (the names in order, a bar
+-- either side so that an item is found by its name and an equals sign), not a table of the items (which cost a table and a field
+-- each in the game, about a quarter of all a remembered container costs: docs/developing.md, Memory budget). A table is the one
+-- place something unusual stays: a name with a bar or an equals sign in it, a count that is not a whole number. The file's rows
+-- are written and read as before ("Base.Axe=1|Base.Nails=20", the bars of this left off: stored, restored).
+-- Memory.itemsOf is the table for the question that needs the whole, made to be thrown away; Memory.countOf and
+-- Memory.itemCount answer from the string.
+local NAMES = "|([^|=]+)="
+function Memory.itemsOf(record)
+    local held = record.held
+    if not held then return record.items end
+    return Util.unpackCounts(held)
+end
+-- How many of an item (0 if none).
+function Memory.countOf(record, item)
+    local held = record.held
+    if not held then return record.items[item] or 0 end
+    return Util.packedCount(held, item)
+end
+-- The count of one item in many records: made once for the item, it finds the count with one pattern match and one tonumber where
+-- Memory.countOf builds a needle and does a find, a match and a tonumber each time. A reader that asks of every record holding an
+-- item (a search, a card, the nearest holding) makes it once per item type.
+function Memory.counter(item)
+    -- Every punctuation mark of the name taken literally (a "." or a "-" in a type is a character, not a pattern).
+    local pattern = "|" .. (string.gsub(item, "%p", function(c) return "%" .. c end)) .. "=(%d+)"
+    return function(record)
+        local held = record.held
+        if not held then return record.items[item] or 0 end
+        return tonumber(string.match(held, pattern)) or 0
+    end
+end
+-- How many kinds of item.
+function Memory.itemCount(record)
+    local held = record.held
+    if held then return Util.packedSize(held) end
+    local n = 0
+    for _ in pairs(record.items or {}) do n = n + 1 end
+    return n
+end
+-- What a record keeps of its last change (`change`: { at, since, added, removed, became, others }) and of what the game says some of its
+-- food turns into (`becomes`): the maps in them as strings of the same kind as `held`, where they can be, since a table for each cost a table
+-- and a field for each entry in the game too. A map that cannot be kept in one stays a table, so each of them may be either:
+-- Memory.changeOf and Memory.becomesOf are the tables, made for the question that needs them.
+local CHANGE_MAPS = { "added", "removed", "became" }
+local function packChange(change)
+    local any = false
+    for _, f in ipairs(CHANGE_MAPS) do if type(change[f]) == "table" then any = true end end
+    if not any then return change end
+    local out = {}
+    for k, v in pairs(change) do out[k] = v end
+    for _, f in ipairs(CHANGE_MAPS) do
+        if type(change[f]) == "table" then out[f] = Util.packCounts(change[f]) or change[f] end
+    end
+    return out
+end
+-- The change as a table of tables, as the file has it and as the readers were written for.
+function Memory.changeOf(record)
+    local change = record.change
+    if type(change) ~= "table" then return change end
+    local any = false
+    for _, f in ipairs(CHANGE_MAPS) do if type(change[f]) == "string" then any = true end end
+    if not any then return change end
+    local out = {}
+    for k, v in pairs(change) do out[k] = v end
+    for _, f in ipairs(CHANGE_MAPS) do
+        if type(change[f]) == "string" then out[f] = Util.unpackCounts(change[f]) end
+    end
+    return out
+end
+-- { [type] = type it becomes } as "|from=to|from=to|", nil where a name has a bar or an equals sign in it.
+local function packBecomes(becomes)
+    local out = {}
+    for from, to in pairs(becomes) do
+        if type(from) ~= "string" or type(to) ~= "string" or string.find(from, "[=|]") or string.find(to, "[=|]") then return nil end
+        out[#out + 1] = from .. "=" .. to
+    end
+    table.sort(out)
+    return "|" .. table.concat(out, "|") .. "|"
+end
+function Memory.becomesOf(record)
+    local becomes = record.becomes
+    if type(becomes) ~= "string" then return becomes end
+    local out = {}
+    for from, to in string.gmatch(becomes, "|([^|=]+)=([^|=]+)") do out[from] = to end
+    return out
+end
+-- The record's items, its change and its becomes as strings, in place of the tables, where they can be.
+function Memory.compact(record)
+    local items = record.items
+    if type(items) == "table" then
+        local packed = Util.packCounts(items)
+        if packed then record.held, record.items = packed, nil end
+    end
+    if type(record.change) == "table" then record.change = packChange(record.change) end
+    if type(record.becomes) == "table" then record.becomes = packBecomes(record.becomes) or record.becomes end
+end
+
+-- The by-item index: for each item type, the records holding it by key (a table by key: an entry is O(1) to put in and to take out, which an
+-- array in key order was not: one record seen again was 144,000 slots moved with 6,000 containers of a dozen shared items), and what is asked of it
+-- most, kept as records come and go so that no reader walks the containers for it: how many of the item are in them all (`totals`) and the newest
+-- look at one of them (`newest`, which is wrong high only after the record it was is let go: then `newestStale` says it is looked for again, when
+-- asked, in the set). A record is in a set once, whatever the number of calls, and what leaves is taken out of the totals by what it held.
+-- The record holding `item` under this key, or nil.
+function Memory.holder(item, key)
+    local set = Memory.byItem[item]
+    return set and set[key] or nil
+end
+
 local function index(record, on)
     if record.ignored or record.gone then on = false end
-    for item in pairs(record.items) do
+    local key = record.key
+    local function put(item, n)
         local set = Memory.byItem[item]
+        local was = set and set[key]
         if on then
+            if was == record then return end
             if not set then set = {} Memory.byItem[item] = set end
-            set[record.key] = record
-        elseif set then
-            set[record.key] = nil
+            -- Another record in the slot is let go of first (it was never expected to be there).
+            if was then
+                Memory.itemTotals[item] = (Memory.itemTotals[item] or 0) - Memory.countOf(was, item)
+                if was.at >= (Memory.itemNewest[item] or -1) then Memory.itemNewestStale[item] = true end
+            end
+            set[key] = record
+            Memory.itemTotals[item] = (Memory.itemTotals[item] or 0) + n
+            -- A look as new as the newest known is the newest, whatever was let go before it: nothing is left to look for.
+            local newest = Memory.itemNewest[item]
+            if not newest or record.at >= newest then Memory.itemNewest[item], Memory.itemNewestStale[item] = record.at, nil end
+        elseif was then
+            set[key] = nil
+            Memory.itemTotals[item] = (Memory.itemTotals[item] or 0) - Memory.countOf(was, item)
+            if was.at >= (Memory.itemNewest[item] or -1) then Memory.itemNewestStale[item] = true end
         end
     end
+    if record.held then
+        for item, n in string.gmatch(record.held, "|([^|=]+)=(%d+)") do put(item, tonumber(n)) end
+    else
+        for item, n in pairs(record.items) do put(item, n) end
+    end
+end
+
+-- How many of an item are in the remembered containers, and the newest look at one holding it (nil if none): from the index, with no
+-- walk of the containers unless the newest was let go (then one walk of the item's records, once).
+function Memory.seenOf(item)
+    local count = Memory.itemTotals[item] or 0
+    if Memory.itemNewestStale[item] then
+        local newest = nil
+        for _, record in pairs(Memory.byItem[item] or {}) do
+            if not newest or record.at > newest then newest = record.at end
+        end
+        Memory.itemNewest[item], Memory.itemNewestStale[item] = newest, nil
+    end
+    return count, Memory.itemNewest[item]
 end
 
 local function touch(record)
@@ -179,7 +321,7 @@ function Memory.observe(seen, fresh)
     -- what a differently generated world put there, so it is not a baseline to compare with.
     local rebased = old ~= nil and (old.epoch or 0) ~= (seen.epoch or 0)
     if old then
-        local added, removed, became = Memory.settle(old.items, seen.items, old.becomes)
+        local added, removed, became = Memory.settle(Memory.itemsOf(old), Memory.itemsOf(seen), Memory.becomesOf(old))
         local differs = not (Util.isEmpty(added) and Util.isEmpty(removed) and Util.isEmpty(became))
         if rebased then
             seen.change = nil
@@ -206,6 +348,7 @@ function Memory.observe(seen, fresh)
         end
     end
     mutate(cellPart(cellKey), seen.key)
+    Memory.compact(seen)
     cell[seen.key] = seen
     index(seen, true)
     touch(seen)
@@ -352,34 +495,78 @@ function Memory.lower(token, seens)
     return out
 end
 
--- The nearest records holding any of these item types, and how many there are in all.
-function Memory.holding(types, x, y, limit)
-    local seen, rows = {}, {}
-    for _, item in ipairs(types) do
-        for key, record in pairs(Memory.byItem[item] or {}) do
-            local row = seen[key]
-            if not row then
-                row = { record = record, count = 0, d = Util.dist(x, y, record.x, record.y) }
-                seen[key] = row
-                rows[#rows + 1] = row
-            end
-            row.count = row.count + record.items[item]
-        end
-    end
-    local best = {}
+-- The nearest remembered containers holding any of these item types, and how many there are in all, in steps: `step()` is true when
+-- done, and `rows` ({ record, count, d }, nearest first, at most `limit`) and `total` are then there. Each type's holders are put in an array in
+-- one step (Kahlua has no `next`), which is looked at `Memory.HOLDING_STEP` records a step (a distance each, no string work); what each of the
+-- nearest holds is counted at the end, for those rows only. If a record comes or goes meanwhile (Memory.version) it starts again.
+Memory.HOLDING_STEP = 100
+function Memory.holdingJob(types, x, y, limit)
     limit = limit or 60
-    for _, row in ipairs(rows) do
-        local n = #best
-        if n < limit or row.d < best[n].d then
-            local at = n < limit and n + 1 or n
-            while at > 1 and best[at - 1].d > row.d do
-                best[at] = best[at - 1]
-                at = at - 1
+    local job = { rows = nil, total = 0 }
+    local ti, pool, at, seen, total, best, version
+    local function restart() ti, pool, at, seen, total, best, version = 1, nil, 1, {}, 0, {}, Memory.version end
+    restart()
+    job.step = function()
+        if job.rows then return true end
+        if version ~= Memory.version then restart() end
+        local item = types[ti]
+        if item == nil then
+            -- What each of the nearest holds, counted for them only.
+            local counters = {}
+            for _, row in ipairs(best) do
+                for _, t in ipairs(types) do
+                    local countOf = counters[t]
+                    if not countOf then countOf = Memory.counter(t) counters[t] = countOf end
+                    row.count = row.count + countOf(row.record)
+                end
             end
-            best[at] = row
+            job.rows, job.total = best, total
+            return true
         end
+        -- Kahlua has no `next`: a table by key cannot be walked a part at a time, so a type's holders are put in an array in one step first (about 4
+        -- instructions each, 24,035 for 6,000), which is walked a hundred at a time (a change meanwhile starts it again).
+        if not pool then
+            pool, at = {}, 1
+            local n = 0
+            for _, record in pairs(Memory.byItem[item] or {}) do
+                n = n + 1
+                pool[n] = record
+            end
+            return false
+        end
+        local last = math.min(#pool, at + Memory.HOLDING_STEP - 1)
+        for i = at, last do
+            local record = pool[i]
+            local key = record.key
+            if #types == 1 or not seen[key] then
+                if #types > 1 then seen[key] = true end
+                total = total + 1
+                local d = Util.dist(x, y, record.x, record.y)
+                local n = #best
+                if n < limit or d < best[n].d then
+                    -- Its place among the nearest so far, found by halving (a record at a time, the first sixty or so go in at once).
+                    local lo, hi = 1, n + 1
+                    while lo < hi do
+                        local mid = math.floor((lo + hi) / 2)
+                        if best[mid].d <= d then lo = mid + 1 else hi = mid end
+                    end
+                    table.insert(best, lo, { record = record, count = 0, d = d })
+                    if n >= limit then table.remove(best) end
+                end
+            end
+        end
+        at = last + 1
+        if at > #pool then ti, pool = ti + 1, nil end
+        return false
     end
-    return best, #rows
+    return job
+end
+
+-- The same at once, for a caller that is not in a job (a test).
+function Memory.holding(types, x, y, limit)
+    local job = Memory.holdingJob(types, x, y, limit)
+    while not job.step() do end
+    return job.rows, job.total
 end
 
 function Memory.inBuilding(b)
@@ -570,15 +757,38 @@ local function intern(s)
 end
 
 stored = function(record)
-    local packed = pack(record.items)
-    if not packed then return record end
+    local held, change = record.held, record.change
+    -- What is kept as a string is written as the tables the file has always had.
+    local packedChange = type(change) == "table" and (type(change.added) == "string" or type(change.removed) == "string" or type(change.became) == "string")
+    local packedBecomes = type(record.becomes) == "string"
+    if not held and not packedChange and not packedBecomes then
+        local packed = pack(record.items)
+        if not packed then return record end
+        local row = {}
+        for k, v in pairs(record) do if k ~= "items" then row[k] = v end end
+        row.held = packed
+        return row
+    end
     local row = {}
-    for k, v in pairs(record) do if k ~= "items" then row[k] = v end end
-    row.held = packed
+    for k, v in pairs(record) do row[k] = v end
+    if held then
+        if held == "" then row.held, row.items = nil, {} else row.held = string.sub(held, 2, -2) end
+    else
+        local packed = pack(record.items)
+        if packed then row.items, row.held = nil, packed end
+    end
+    if packedChange then row.change = Memory.changeOf(record) end
+    if packedBecomes then row.becomes = Memory.becomesOf(record) end
     return row
 end
 
-local function restored(row)
+-- `cargo`: a record inside a vehicle's row, which is written as it is, so its items stay a table.
+-- A row's `held` (the file's text of the items) is a string or it is not there: anything else is a row that makes no sense, which the
+-- store keeps aside as it does an unreadable line (this was a cargo record with `held` true and a table of items, which made loading throw).
+local function heldOk(row) return row.held == nil or type(row.held) == "string" end
+
+local function restored(row, cargo)
+    if not heldOk(row) then return nil end
     if type(row.key) ~= "string" or type(row.x) ~= "number" or type(row.y) ~= "number" or type(row.type) ~= "string" then return nil end
     if type(row.held) == "string" then
         row.items = {}
@@ -613,6 +823,8 @@ local function restored(row)
         end
         row.becomes = becomes
     end
+    -- Its items, change and becomes kept as strings (Memory.compact), but not in a vehicle's cargo, which is written as it is.
+    if not cargo then Memory.compact(row) end
     return row
 end
 
@@ -627,6 +839,10 @@ local ACCEPT = {
     cells = function(row) return type(row.cell) == "string" and row or nil end,
     vehicles = function(row)
         if type(row.key) ~= "string" or type(row.x) ~= "number" or type(row.y) ~= "number" or (row.cargo ~= nil and type(row.cargo) ~= "table") then return nil end
+        -- A cargo record that makes no sense takes its vehicle's row aside with it, whole, so that nothing of it is lost.
+        for _, record in pairs(row.cargo or {}) do
+            if type(record) == "table" and not heldOk(record) then return nil end
+        end
         return row
     end,
 }
@@ -655,7 +871,7 @@ function Memory.loadJob()
                 Memory.vehicles[row.key] = row
                 local cargo = {}
                 for part, record in pairs(row.cargo or {}) do
-                    record = type(record) == "table" and restored(record) or nil
+                    record = type(record) == "table" and restored(record, true) or nil
                     if record then
                         cargo[part] = record
                         index(record, true)
@@ -730,20 +946,15 @@ end
 
 -- What it costs to turn a row into its line, in units a step is budgeted in (measured: docs/developing.md): a container
 -- by its items, a vehicle by the cargo it carries, the rest a few fields. Walking past a row, or ending a part, is one.
-local function count(t)
-    local n = 0
-    for _ in pairs(t or {}) do n = n + 1 end
-    return n
-end
 local function weight(part, row)
     if part == "cells" then return 2 end
     if part == "buildings" then return 3 end
     if part == "vehicles" then
         local w = 4
-        for _, record in pairs(row.cargo or {}) do w = w + 3 + count(record.items) end
+        for _, record in pairs(row.cargo or {}) do w = w + 3 + Memory.itemCount(record) end
         return w
     end
-    return 3 + count(row.items)
+    return 3 + Memory.itemCount(row)
 end
 
 -- What is waiting to be written now, to be given to saveJob: the parts (every dirty cell, and the cells' names, the

@@ -23,7 +23,7 @@ local UNIT = { age = true, weight = true, seen = true, count = true, along = tru
 
 -- The sentences for a list of reasons, each reason once.
 function Why.reasons(list, say)
-    local out, said = {}, {}
+    local out, said, codes, shorts = {}, {}, {}, {}
     for _, reason in ipairs(list or {}) do
         if not said[reason] then
             said[reason] = true
@@ -31,9 +31,15 @@ function Why.reasons(list, say)
             if OWN[code] then out[#out + 1] = say("why_" .. code, detail or "")
             elseif UNIT[code] and detail then out[#out + 1] = say("why_f_" .. code, detail)
             else out[#out + 1] = say("why_field", code, detail or "") end
+            codes[#codes + 1] = code
+            -- A value not known and a value known are states: they have a shorter wording for a row with no room for the sentence.
+            if code == "unknown" then shorts[#codes] = say("why_unknownShort", detail or "")
+            elseif code == "known" then shorts[#codes] = say("why_knownShort", detail or "") end
         end
     end
-    return out
+    -- The code of each reason as well, so that a row can tell the ones that are a state ("no known age", "has a known age") from the rest,
+    -- and the shorter wording of those.
+    return out, codes, shorts
 end
 
 -- The evidence classes of a result as one phrase, with its age where it has one:
@@ -48,6 +54,21 @@ function Why.evidence(result, say, ago)
         else out[#out + 1] = say("ev_" .. e) end
     end
     return table.concat(out, ", ")
+end
+
+-- The same in fewer words, for a row with no room for them (Rows.subText): "Seen 2 h ago", "In loot tables".
+-- The evidence one class at a time, in full or short, so that a row can break a line between two of them and never inside one.
+function Why.evidenceParts(result, say, ago, short)
+    local list = result.evidence
+    if type(list) ~= "table" or #list == 0 then return nil end
+    local out = {}
+    for _, e in ipairs(list) do
+        if e == "seen" then
+            if short then out[#out + 1] = result.newest and say("ev_seenShort", ago(result.newest)) or say("ev_seenNoAgeShort")
+            else out[#out + 1] = result.newest and say("ev_seen", ago(result.newest)) or say("ev_seenNoAge") end
+        else out[#out + 1] = say("ev_" .. e .. (short and "Short" or "")) end
+    end
+    return out
 end
 
 -- What the game's loot multiplier is where a chance was worked out, where that is not simply the
@@ -149,6 +170,12 @@ end
 function Why.listedTag(v, now, say)
     local days = Why.listedAge(v, now)
     return days and say("listedAge", say("listedDays", tostring(days))) or say("listedAgeNone")
+end
+
+-- The tag in fewer words: "9 d old", "age ?".
+function Why.listedTagShort(v, now, say)
+    local days = Why.listedAge(v, now)
+    return days and say("listedAgeShort", say("listedDays", tostring(days))) or say("listedAgeNoneShort")
 end
 
 -- One source's date, as a line of Why this result: what it says, or why its age is not known.

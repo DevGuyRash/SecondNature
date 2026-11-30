@@ -368,12 +368,12 @@ do
         -- The player's items are not on the way yet: the crate still shows the axe.
         Watch.expect(crate, "transfer", function() return Watch.arrival(mine, { axe }) end, 1000, 5000)
         now = now + 1100 Watch.rechecks()
-        eq(Memory.find("3,4,0:crate:0", 3, 4).items["Base.Axe"], 1, "not confirmed: the old baseline stands")
+        eq(Memory.countOf(Memory.find("3,4,0:crate:0", 3, 4), "Base.Axe"), 1, "not confirmed: the old baseline stands")
         -- It arrives: the crate is empty and the baseline is what the player left.
         table.remove(crate.list, 1) table.insert(mine.list, axe)
         now = now + 250 Watch.rechecks()
         local r = Memory.find("3,4,0:crate:0", 3, 4)
-        eq(r.items["Base.Axe"], nil) eq(r.count, 0) eq(r.change, nil, "the player's own: not a change") eq(Watch.recheck, nil)
+        eq(Memory.countOf(r, "Base.Axe"), 0) eq(r.count, 0) eq(r.change, nil, "the player's own: not a change") eq(Watch.recheck, nil)
         -- Never arrives: nothing is taken, and it stops waiting.
         table.insert(crate.list, item("Base.Nails"))
         Watch.expect(crate, "transfer", function() return "none" end, 1000, 5000)
@@ -450,7 +450,7 @@ do
             take(players[2], crate.list[1])
             now = now + 300 Watch.rechecks()
             local r = Memory.find("3,4,0:crate:0", 3, 4)
-            eq(r.items["Base.Axe"], nil, "slot 1's own transfer moved the baseline") eq(r.count, 2) eq(r.change, nil)
+            eq(Memory.countOf(r, "Base.Axe"), 0, "slot 1's own transfer moved the baseline") eq(r.count, 2) eq(r.change, nil)
             -- The first player the saw: the same.
             take(players[1], crate.list[1])
             now = now + 300 Watch.rechecks()
@@ -587,7 +587,7 @@ test("what 2.0 saved is still read", function()
     files[dir .. "seen-0_0.txt"] = '{"at":12,"building":"b1","count":3,"key":"10,10,0:crate:0","items":{"Base.Axe":1,"Base.Nails":2},"type":"crate","x":10,"y":10,"z":0}\n#end'
     Memory.load() eq(Memory.total, 1) eq(Memory.holding({ "Base.Nails" }, 0, 0)[1].count, 2)
     Memory.setFlag(Memory.find("10,10,0:crate:0", 10, 10), "mine", true) Memory.save() Memory.load()
-    local r = Memory.find("10,10,0:crate:0", 10, 10) eq(r.items["Base.Axe"], 1) eq(r.mine, true) eq(r.count, 3)
+    local r = Memory.find("10,10,0:crate:0", 10, 10) eq(Memory.countOf(r, "Base.Axe"), 1) eq(r.mine, true) eq(r.count, 3)
 end)
 test("unreadable files are kept aside and what can be read is used", function()
     files = {} Store.open(1) local dir = "KnoxAtlas/" .. Store.world .. "/"
@@ -836,7 +836,7 @@ test("what the game declared a container's food becomes is kept with it and read
     files = {} Store.open(1) Memory.reset()
     Memory.observe(seen({ Ice = 2 }, 1, { becomes = { Ice = "Melted" } }), true)
     Memory.save() Memory.load()
-    eq(Memory.find("10,10,0:crate:0", 10, 10).becomes.Ice, "Melted")
+    eq(Memory.becomesOf(Memory.find("10,10,0:crate:0", 10, 10)).Ice, "Melted")
     local row = { key = "k", x = 1, y = 1, type = "crate", items = { Ice = 1 }, becomes = { Ice = 5 }, at = 1 }
     local dir = "KnoxAtlas/" .. Store.world .. "/"
     files[dir .. "cells.txt"] = '{"cell":"0_0"}\n#end'

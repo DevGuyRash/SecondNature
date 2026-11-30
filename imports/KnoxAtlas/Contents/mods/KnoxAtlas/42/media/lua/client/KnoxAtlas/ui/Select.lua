@@ -177,7 +177,7 @@ local function compareJob(entries)
             end
         end
         local seen = 0
-        for _, t in ipairs(group.types) do for _, record in pairs(Memory.byItem[t] or {}) do seen = seen + record.items[t] end end
+        for _, t in ipairs(group.types) do seen = seen + Memory.seenOf(t) end
         local ok, weight = pcall(function() return group.script:getActualWeight() end)
         -- The chance is a kind of room's from the tables, no one building's: where the game's loot
         -- differs somewhere (diminishing loot under a Region zone with no name), said as for a
@@ -234,7 +234,7 @@ end
 -- What a building could hold, a room type at a time.
 local function contentsJob(b)
     local best, rooms, r, step, rows = {}, {}, 1, nil, nil
-    for room in pairs(b.rooms) do rooms[#rooms + 1] = room end
+    for room in pairs(World.roomsOf(b)) do rooms[#rooms + 1] = room end
     local out = {}
     return function()
         if not rooms[r] then

@@ -145,6 +145,12 @@ function Recipes.builder(craft, build)
     end
 end
 
+-- The category of a recipe as it is shown: the game's own name for it, lower case, or the category where it has none.
+function Recipes.categoryLabel(entry)
+    local label = getTextOrNull and getTextOrNull("IGUI_CraftCategory_" .. (entry.cat or ""))
+    return label and string.lower(label) or string.lower(entry.cat or "")
+end
+
 -- The plain version for tests.
 function Recipes.load(craft, build)
     local step = Recipes.builder(craft, build)

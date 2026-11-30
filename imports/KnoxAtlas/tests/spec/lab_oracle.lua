@@ -83,4 +83,28 @@ test("a fingerprint follows a cycle once, sees a shared table as its contents, a
     eq(O.fingerprint({ m = { f = function() end } }), O.fingerprint({ m = { f = function() return 1 end } }))
 end)
 
+test("records and buildings the real modules made are judged through their accessors (a record keeps its items, a building its rooms, as one string)", function()
+    local Memory, World = require "KnoxAtlas/Memory", require "KnoxAtlas/World"
+    local function list(rows) return { size = function() return #rows end, get = function(_, i) return rows[i + 1] end } end
+    local function room(name) return { getName = function() return name end, getZ = function() return 0 end } end
+    local def = { getRooms = function() return list({ room("kitchen"), room("bedroom"), room("kitchen") }) end,
+        getX = function() return 0 end, getY = function() return 0 end, getX2 = function() return 10 end, getY2 = function() return 10 end }
+    local step = World.builder(list({ def }))
+    while not step() do end
+    Memory.reset()
+    Memory.observe({ key = "c1", x = 3, y = 3, z = 0, type = "counter", building = World.buildings[1].id, room = "kitchen", rid = "0,0,5,5,0",
+        items = { ["Base.Nails"] = 2, ["Base.Hammer"] = 1 }, count = 3, at = 8 }, true)
+    local record, b = Memory.find("c1", 3, 3), World.buildings[1]
+    eq(record.items, nil, "the record holds no items table")
+    eq(type(b.rooms), "string", "the building holds its rooms as a string")
+    local read = { items = Memory.itemsOf, rooms = World.roomsOf, roomTotal = World.roomTotal }
+    -- Two kitchens and a bedroom make three rooms; two nails and a hammer.
+    eq(O.judge({ explored = true, items = { ["Base.Nails"] = 2, ["Base.Hammer"] = 1 }, building = b.id, type = "counter" }, record, read), "match")
+    local verdict, problems = O.judge({ explored = true, items = { ["Base.Nails"] = 3, ["Base.Hammer"] = 1 }, building = b.id, type = "counter" }, record, read)
+    eq(verdict, "differs") eq(problems[1], "Base.Nails 2 seen, 3 there")
+    eq(O.judgeBuilding({ id = b.id, rooms = { kitchen = 2, bedroom = 1 }, roomCount = 3 }, b, read), "match")
+    local bv, bp = O.judgeBuilding({ id = b.id, rooms = { kitchen = 1, bedroom = 1 }, roomCount = 2 }, b, read)
+    eq(bv, "differs") eq(bp[1], "rooms: kitchen 2 seen, 1 there") eq(bp[2], "room count 3 against 2")
+end)
+
 T.finish()

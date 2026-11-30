@@ -3,6 +3,9 @@
 --     tick? = { on = function, flip = function } for a tick box in front,
 --     lines? = { text, ... } said in full under the title, each broken into as many lines as
 --     the row's width needs (instead of `sub`, which is one line cut to fit),
+--     subParts? = { text, ... } with subState? = { [i] = true for a state } and subShort? = { [i] = the state in fewer words }: `sub` is the
+--     parts joined (Rows.SUB_SEP) and is what is shown where it fits; where it does not, what is not a state goes from the last and then the
+--     states are said short (Rows.subText), never a state dropped or cut in two,
 --     explain? = { sentence, ... } the full sentences behind the row's short tag, opened as a
 --     menu of information rows by the row's menu key, right click or controller (a row with a
 --     `menu` of its own keeps that) }
@@ -38,10 +41,87 @@ function Rows.textSpan(row, width, height)
     return x, width - Theme.pad - 4
 end
 
+-- Between the parts of a subtitle.
+Rows.SUB_SEP = "  -  "
+Rows.SUB_SEP_SHORT = " - "
+
+-- The subtitle of a row in `width`. A row with parts (`subParts`, joined by SUB_SEP) says which of them are states (`subState[i]`: its
+-- evidence, its age, a value not known, a scope) and, for some, a shorter wording (`subShort[i]`, the same state in fewer words: the Wording
+-- rule). Where the whole does not fit, the parts that are not states go from the last, and then the states are said in their short wording
+-- from the first, and last of all with the parts closer together (Rows.SUB_SEP_SHORT): no state is dropped and none is cut in two. A row with
+-- no parts shows `sub` as it is. (If even that is too wide, Rows.layout breaks it into lines between the parts, Rows.subLines, and the row is taller.)
+function Rows.subText(row, width)
+    local parts = row.subParts
+    if not parts then return row.sub end
+    local state, short = row.subState or {}, row.subShort or {}
+    local n = #parts
+    local kept, shortened = {}, {}
+    for i = 1, n do kept[i] = true end
+    local sep = Rows.SUB_SEP
+    local function pieces()
+        local out = {}
+        for i = 1, n do
+            if kept[i] then out[#out + 1] = shortened[i] and short[i] or parts[i] end
+        end
+        return out
+    end
+    local function text() return table.concat(pieces(), sep) end
+    local current = text()
+    if Theme.width(current) <= width then return current end
+    for i = n, 1, -1 do
+        if not state[i] then
+            kept[i] = false
+            current = text()
+            if Theme.width(current) <= width then return current end
+        end
+    end
+    for i = 1, n do
+        if state[i] and short[i] then
+            shortened[i] = true
+            current = text()
+            if Theme.width(current) <= width then return current end
+        end
+    end
+    sep = Rows.SUB_SEP_SHORT
+    return text(), pieces()
+end
+
+-- The subtitle in lines, broken between parts: the parts that fit a line go together, closer; a single part wider than the line (a state
+-- too) is broken at its spaces, as a last resort, so a state's words are split across lines only then.
+function Rows.subLines(row, width)
+    local text, pieces = Rows.subText(row, width)
+    if Theme.width(text) <= width or not pieces then return { text } end
+    local lines, line = {}, nil
+    for _, piece in ipairs(pieces) do
+        local try = line and (line .. Rows.SUB_SEP_SHORT .. piece) or piece
+        if line and Theme.width(try) > width then
+            lines[#lines + 1] = line
+            line = piece
+        else line = try end
+    end
+    if line then lines[#lines + 1] = line end
+    local out = {}
+    for _, l in ipairs(lines) do
+        if Theme.width(l) <= width then out[#out + 1] = l
+        else for _, w in ipairs(Theme.wrap(l, width)) do out[#out + 1] = w end end
+    end
+    return out
+end
+
 -- A row's height in a list `width` wide. A row with `lines` has them broken to fit now
 -- (row.wrapped), one line of text under the title for each.
 function Rows.layout(row, width)
     if row.header then return Theme.smallH + 10 end
+    -- A subtitle of parts whose states do not fit one line even in their short wording goes on a second line, whole, not cut (Rows.subText).
+    if row.subParts then
+        local x, right = Rows.textSpan(row, width, Theme.row)
+        local text = Rows.subText(row, right - x)
+        if Theme.width(text) > right - x then
+            row.wrapped = Rows.subLines(row, right - x)
+            return math.max(Theme.row, 8 + Theme.smallH * (1 + #row.wrapped))
+        end
+        row.wrapped = nil
+    end
     if row.lines then
         local x, right = Rows.textSpan(row, width, Theme.row)
         local wrapped = {}
@@ -150,7 +230,7 @@ function Rows:drawRow(i, row, y)
     elseif row.sub then
         self:drawText(Theme.fit(row.title, right - x), x, y + 4, c[1], c[2], c[3], fade, Theme.small)
         local subRight = self.width - Theme.pad - 4
-        self:drawText(Theme.fit(row.sub, subRight - x), x, y + 4 + Theme.smallH, Theme.dim[1], Theme.dim[2], Theme.dim[3], fade, Theme.small)
+        self:drawText(Theme.fit(Rows.subText(row, subRight - x), subRight - x), x, y + 4 + Theme.smallH, Theme.dim[1], Theme.dim[2], Theme.dim[3], fade, Theme.small)
     else
         self:drawText(Theme.fit(row.title, right - x), x, y + (row.height - Theme.smallH) / 2, c[1], c[2], c[3], fade, Theme.small)
     end

@@ -18,13 +18,14 @@ local Access = require "KnoxAtlas/Access"
 local Search = {}
 
 -- How many of a group have been seen, and how long ago the latest look was (nil if never).
+-- Read from what Memory keeps for each item type (its total and its newest look, kept as records come and go), not from the containers: a
+-- common item is in thousands of them, and a result asks twice.
 local function seenInfo(group)
     local n, newest = 0, nil
     for _, t in ipairs(group.types) do
-        for _, record in pairs(Memory.byItem[t] or {}) do
-            n = n + record.items[t]
-            if not newest or record.at > newest then newest = record.at end
-        end
+        local count, at = Memory.seenOf(t)
+        n = n + count
+        if at and (not newest or at > newest) then newest = at end
     end
     return n, newest
 end
@@ -77,9 +78,10 @@ end
 Search.freshness = freshness
 
 local function itemRecord(group, ctx)
-    if not group.ids then group.ids = lowerAll(group.types) end
+    -- The lower case IDs are made as the group is looked at and let go, not kept on it (a table for each of 5,000 groups).
+    local ids = lowerAll(group.types)
     local seen, newest = seenInfo(group)
-    local record = { text = group.lower, ids = group.ids, seen = seen, alias = group.tags }
+    local record = { text = group.lower, ids = ids, seen = seen, alias = group.tags }
     record.field = function(name)
         if name == "kind" then return "item" end
         if name == "name" then return group.lower end
@@ -109,10 +111,10 @@ local function itemRecord(group, ctx)
         end
         if name == "mod" then
             local mods = {}
-            for _, t in ipairs(group.ids) do mods[#mods + 1] = string.match(t, "^[^.]+") end
+            for _, t in ipairs(ids) do mods[#mods + 1] = string.match(t, "^[^.]+") end
             return mods
         end
-        if name == "id" then return group.ids end
+        if name == "id" then return ids end
         if name == "in" then
             local found = {}
             for value, types in pairs(ctx.rooms) do
@@ -271,22 +273,16 @@ end
 
 -- What a recipe offers the query model: its name and ID, category, mod, and what it makes
 -- and needs (item names and IDs). The words of both lists are also searchable text, as
--- "makes" and "needs". The lists are made once per recipe and kept on it.
+-- "makes" and "needs". The lists are made as the recipe is looked at and let go: they were kept on each recipe, six tables a recipe (game test
+-- batch 3 counted 10,506 tables under Recipes for 1,405 recipes, 7.5 a recipe, once the recipes had been searched), which is memory for what
+-- a recipe search makes in microseconds.
 local function recipeRecord(entry, env)
-    if not entry.more then
-        local cat = string.lower(entry.cat or "")
-        local label = getTextOrNull and getTextOrNull("IGUI_CraftCategory_" .. (entry.cat or ""))
-        entry.catList = { cat, label and string.lower(label) or cat }
-        entry.idList = { string.lower(entry.key) }
-        entry.modList = { string.lower(entry.mod or "") }
-        entry.makesList = { entry.outNames, string.lower(entry.outs) }
-        entry.needsList = { entry.insNames, string.lower(entry.ins) }
-        entry.more = { { entry.outNames, "makes" }, { entry.insNames, "needs" } }
-    end
-    local extra = { id = entry.idList, cat = entry.catList, mod = entry.modList, makes = entry.makesList, needs = entry.needsList, evidence = EVIDENCE.definition,
+    local idList = { string.lower(entry.key) }
+    local extra = { id = idList, cat = { string.lower(entry.cat or ""), Recipes.categoryLabel(entry) }, mod = { string.lower(entry.mod or "") },
+        makes = { entry.outNames, string.lower(entry.outs) }, needs = { entry.insNames, string.lower(entry.ins) }, evidence = EVIDENCE.definition,
         -- Free to anyone, learned from a book or magazine, or not yet: the player's own state.
         state = function() return env.recipeState and env.recipeState(entry.script) or nil end }
-    return otherRecord("recipe", entry.lower, extra, entry.idList, nil, entry.more)
+    return otherRecord("recipe", entry.lower, extra, idList, nil, { { entry.outNames, "makes" }, { entry.insNames, "needs" } })
 end
 
 -- What a definition of the game that is none of the above (a fluid, trait, profession or skill: Defs) offers the query
@@ -761,7 +757,7 @@ function Search.job(text, x, y, limit, env)
                 take("recipe", ok, (score or 5 + #entry.lower / 100) + 0.6, why, function() return { title = entry.name, recipe = entry } end, function()
                     if entry.cat and entry.cat ~= "" then
                         count(job.facets.cat, entry.cat)
-                        job.labels[entry.cat] = entry.catList[2]
+                        job.labels[entry.cat] = Recipes.categoryLabel(entry)
                     end
                 end, record)
                 if full() then break end
@@ -1200,9 +1196,14 @@ function Search.togetherJob(job, tree, x, y, limit, env)
         end
     end
     -- Remembered containers holding something of every part, a few at a time.
+    local counters = {}
     local function holds(record, part)
         for _, group in ipairs(part) do
-            for _, t in ipairs(group.types) do if (record.items[t] or 0) > 0 then return true end end
+            for _, t in ipairs(group.types) do
+                local countOf = counters[t]
+                if not countOf then countOf = Memory.counter(t) counters[t] = countOf end
+                if countOf(record) > 0 then return true end
+            end
         end
         return false
     end
@@ -1369,9 +1370,10 @@ function Search.togetherJob(job, tree, x, y, limit, env)
     -- The best chance a room of this kind in a building gives one group: the best container
     -- of the room's own table (less those a neighbouring room displaces), a container that
     -- needs a room the building has, or a quarter of the best fixture only some qualify for.
-    local function roomTop(info, room, present)
+    local function roomTop(info, room, b)
         local top = info.chance
         if Loot.forced[room] then
+            local present = World.roomsOf(b)
             top = 0
             for container, c in pairs(info.containers) do
                 if c > top and not Loot.displaced(room, container, present) then top = c end
@@ -1379,7 +1381,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
         end
         for _, need in ipairs(info.needs) do
             for _, other in ipairs(need.rooms) do
-                if present[other] and need.chance > top then top = need.chance end
+                if World.roomCount(b, other) > 0 and need.chance > top then top = need.chance end
             end
         end
         if info.special * SPECIAL > top then top = info.special * SPECIAL end
@@ -1416,7 +1418,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
                     local miss = 1
                     for _, rooms in ipairs(roomInfos[k] or {}) do
                         local info = rooms[room]
-                        if info then miss = miss * (1 - Loot.rescale(roomTop(info, room, b.rooms), factor)) end
+                        if info then miss = miss * (1 - Loot.rescale(roomTop(info, room, b), factor)) end
                     end
                     if miss >= 1 then chance = nil break end
                     chance = chance * (1 - miss)
@@ -1628,11 +1630,11 @@ function Search.whereJob(group, x, y, accept, limit)
 
     local function visit(index)
         local building = World.buildings[index]
-        local present = building.rooms
         -- Where the game's multiplier differs from the tables', scaled to it (Search.lootAt).
         local factor, zone = lootAt(building)
         local found, chance, top = info, nil, nil
-        local count = present[room] or 1
+        local count = World.roomCount(building, room)
+        if count == 0 then count = 1 end
         if count > 6 then count = 6 end
         if plain then
             chance, top = plain[count], info.top
@@ -1644,6 +1646,7 @@ function Search.whereJob(group, x, y, accept, limit)
             local containers, special
             top, containers, special = info.chance, info.containers, false
             if Loot.forced[room] then
+                local present = World.roomsOf(building)
                 top, containers = 0, {}
                 for container, c in pairs(info.containers) do
                     if not Loot.displaced(room, container, present) then
@@ -1654,7 +1657,7 @@ function Search.whereJob(group, x, y, accept, limit)
             end
             for _, need in ipairs(info.needs) do
                 for _, other in ipairs(need.rooms) do
-                    if present[other] and need.chance > top then top, containers, special = need.chance, { [need.container] = need.chance }, false end
+                    if World.roomCount(building, other) > 0 and need.chance > top then top, containers, special = need.chance, { [need.container] = need.chance }, false end
                 end
             end
             -- Only some fixtures of the kind qualify, and which ones is not known
@@ -1739,7 +1742,7 @@ function Search.whereJob(group, x, y, accept, limit)
         return false
     end
 
-    local stage = 1
+    local stage, holdingJob = 1, nil
     job.step = function()
         if stage == 1 then
             if sourceStep() then stage = 2 end
@@ -1748,7 +1751,10 @@ function Search.whereJob(group, x, y, accept, limit)
         elseif stage == 3 then
             if ranking() then stage = 4 end
         else
-            local seen, seenTotal = Memory.holding(group.types, x, y)
+            -- The nearest remembered containers holding it, in steps (Memory.holdingJob).
+            holdingJob = holdingJob or Memory.holdingJob(group.types, x, y)
+            if not holdingJob.step() then return false end
+            local seen, seenTotal = holdingJob.rows, holdingJob.total
             job.chances, job.touched, job.lootZones = chances, touched, lootZones
             job.result = { seen = seen, seenTotal = seenTotal, likely = likely, hidden = hidden, total = total, sources = sources }
             return true

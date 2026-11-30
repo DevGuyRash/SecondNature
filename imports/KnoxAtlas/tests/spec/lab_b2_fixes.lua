@@ -220,9 +220,10 @@ test("the stretch under a car is found in a bounded number of steps on a long ro
     -- The most one lookup may do: Roads.UNDER_CAP (400) projections, each some 100 instructions taken one at a time (a projection
     -- alone is 53, counted by `instructions` below; the call and the loop about it the rest), so under 400 * 110.
     local ceiling = Roads.UNDER_CAP * 110
-    -- The old way (Roads.at, every segment of the stretch): about 735,000 instructions, measured here for the record.
+    -- The old way (Roads.at projected onto every segment of the stretch): about 735,000 instructions, measured here for the record.
+    -- It looks outwards by cell now (Roads.onEdge, lab batch 3), so it is held to the same bound.
     local old = instructions(Roads.at, 5000.5, 103, 12)
-    eq(old > 100 * ceiling / 40, true, "the old lookup, " .. old .. " instructions, is many times the bound")
+    eq(old < ceiling, true, "Roads.at, " .. old .. " instructions, is under the bound " .. ceiling)
     -- With the last place found: the few segments about it. The car at x 5001.5 is on the segment from x 5001 to 5002, the 5002nd.
     local n, found, seg = instructions(Roads.under, 5001.5, 103, 12, { edge = edge, seg = 5001, confirmed = true })
     eq(found, edge) eq(seg, 5002)

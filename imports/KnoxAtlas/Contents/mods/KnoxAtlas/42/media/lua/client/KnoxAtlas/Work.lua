@@ -14,12 +14,21 @@ local Work = { queue = {}, front = {} }
 -- The job being run right now, and the one that started it, if any.
 local running = {}
 
-local function job(name, step, done, failed)
-    return { name = name, step = step, done = done, failed = failed, ms = 0, slices = 0, longest = 0 }
+local function job(name, step, done, failed, onCancel)
+    return { name = name, step = step, done = done, failed = failed, ms = 0, slices = 0, longest = 0, onCancel = onCancel }
 end
 
-function Work.add(name, step, done, failed)
-    Work.queue[#Work.queue + 1] = job(name, step, done, failed)
+-- A job that holds something open (a file) says how to let it go: `onCancel` is called once, when the job is cancelled.
+local function released(j)
+    local f = j.onCancel
+    if f then
+        j.onCancel = nil
+        Log.guard("work:" .. j.name .. ":cancel", f)
+    end
+end
+
+function Work.add(name, step, done, failed, onCancel)
+    Work.queue[#Work.queue + 1] = job(name, step, done, failed, onCancel)
 end
 
 function Work.routine(name, step, done, failed)
@@ -34,6 +43,7 @@ function Work.cancel(key)
         for i = #list, 1, -1 do
             if list[i].name == key then
                 list[i].cancelled = true
+                released(list[i])
                 table.remove(list, i)
             end
         end
@@ -48,6 +58,7 @@ function Work.cancelLike(prefix)
         for i = #list, 1, -1 do
             if string.sub(list[i].name, 1, n) == prefix then
                 list[i].cancelled = true
+                released(list[i])
                 table.remove(list, i)
             end
         end
@@ -81,6 +92,7 @@ local function run(list, budgetMs, quiet)
         j.ms, j.slices = j.ms + spent, j.slices + 1
         if spent > j.longest then j.longest = spent end
         if j.cancelled then
+            released(j)
             if list[1] == j then table.remove(list, 1) end
         else
             if ok and not finished then return end

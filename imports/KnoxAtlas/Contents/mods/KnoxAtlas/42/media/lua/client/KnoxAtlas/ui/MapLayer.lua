@@ -434,7 +434,8 @@ local function index()
         Grid.at = Grid.at + 1
         local b = World.byId[id]
         if b then
-            local k = math.floor(b.cx / SQUARE) * 1000 + math.floor(b.cy / SQUARE)
+            -- The middle of the box worked out here, not asked of the building (a metatable read, 13 instructions, twice a building).
+            local k = math.floor((b.x + b.x2) / 2 / SQUARE) * 1000 + math.floor((b.y + b.y2) / 2 / SQUARE)
             Grid.cells[k] = Grid.cells[k] or {}
             table.insert(Grid.cells[k], b)
         end
@@ -462,7 +463,7 @@ local function drawBuildings(map, to)
             local list = Grid.cells[cx * 1000 + cy]
             for i = 1, list and #list or 0 do
                 local b = list[i]
-                local x, y = to(b.cx, b.cy)
+                local x, y = to((b.x + b.x2) / 2, (b.y + b.y2) / 2)
                 if x > -10 and y > -10 and x < w + 10 and y < h + 10 then
                     -- One mark to a spot: more would only cover each other.
                     local k = math.floor(x / 14) * 1000 + math.floor(y / 14)

@@ -236,7 +236,7 @@ local function roomsView(sel)
     for i = 1, math.min(#sel.list, Select.SHOWN) do
         local b = sel.list[i].building
         local progress = Memory.progress(b)
-        local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t("roomsCount", tostring(b.roomCount)), Game.distance(Util.dist(x, y, b.cx, b.cy)))
+        local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t("roomsCount", tostring(World.roomTotal(b))), Game.distance(Util.dist(x, y, b.cx, b.cy)))
         r.faded = Memory.finished(b)
         rows[#rows + 1] = r
     end
@@ -250,7 +250,7 @@ local function buildingRows(b, rows, sel)
     local records = Memory.inBuilding(b)
     local totals = {}
     for _, record in ipairs(records) do
-        if not record.ignored then for item, n in pairs(record.items) do totals[item] = (totals[item] or 0) + n end end
+        if not record.ignored then for item, n in pairs(Memory.itemsOf(record)) do totals[item] = (totals[item] or 0) + n end end
     end
     local _, list = Actions.contentLines(totals, 1)
     if #list > 0 then
@@ -322,7 +322,7 @@ local function targetView(sel)
         local revisit, progress = Actions.revisitText(record)
         if revisit then rows[#rows + 1] = { title = revisit, color = Theme.dim } end
         if progress then for _, line in ipairs(Theme.wrap(progress, 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end end
-        local _, list = Actions.contentLines(record.items, 1)
+        local _, list = Actions.contentLines(Memory.itemsOf(record), 1)
         for _, item in ipairs(list) do
             local group = Items.byType[item.item]
             rows[#rows + 1] = { title = item.name, right = "x" .. tostring(item.n), script = group and group.script, run = group and function() Select.item(group) end or nil }
@@ -346,7 +346,7 @@ local function targetView(sel)
         for _, record in pairs(v.cargo or {}) do
             if record.count > 0 then
                 rows[#rows + 1] = { header = true, title = Targets.container(record).name }
-                local _, list = Actions.contentLines(record.items, 1)
+                local _, list = Actions.contentLines(Memory.itemsOf(record), 1)
                 for _, item in ipairs(list) do
                     local group = Items.byType[item.item]
                     rows[#rows + 1] = { title = item.name, right = "x" .. tostring(item.n), script = group and group.script, run = group and function() Select.item(group) end or nil }

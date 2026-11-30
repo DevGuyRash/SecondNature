@@ -14,9 +14,12 @@ function T.test(name, fn)
         local out = io.open(namesFile, "a")
         if out then out:write(name, "\n") out:close() end
     end
-    local ok, why = xpcall(fn, debug.traceback)
+    local ok, why = xpcall(fn, function(e) if type(e) == "table" and e.skip then return e end return debug.traceback(e) end)
     if ok then
         T.passed = T.passed + 1
+    elseif type(why) == "table" and why.skip then
+        -- Not run, so not passed: said here, and again by tests/run.lua at the end.
+        io.write("SKIP " .. name .. ": " .. why.skip .. "\n")
     else
         T.failed = T.failed + 1
         io.write("FAIL " .. name .. "\n     " .. tostring(why) .. "\n")
@@ -30,6 +33,9 @@ end
 function T.near(got, want, tolerance, what)
     if not got or math.abs(got - want) > (tolerance or 1e-6) then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
 end
+
+-- A test that cannot run here (it needs the game's media folder, say) calls this: it is reported as skipped, not as passed.
+function T.skip(why) error({ skip = why }, 0) end
 
 -- The last line a spec prints, and its exit status.
 function T.finish()

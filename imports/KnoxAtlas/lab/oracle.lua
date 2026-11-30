@@ -7,8 +7,8 @@
 -- The oracle reads the truth from the engine directly (what a container holds, which building a square
 -- is in and what rooms it has, the loot respawn options of the world) and compares it with what the
 -- mod says, through the mod's public read-only surface only:
---   KnoxAtlas/Memory   find, holding, cells, total, buildings   (what the player has seen)
---   KnoxAtlas/World    at, fromDef                              (the buildings the engine has)
+--   KnoxAtlas/Memory   find, holding, cells, total, buildings, itemsOf, countOf   (what the player has seen)
+--   KnoxAtlas/World    at, fromDef, roomsOf, roomCount, roomTotal               (the buildings the engine has)
 --   KnoxAtlas/Restock  rules, verdict                           (the respawn rules the mod reads)
 -- tools/check.py holds this file to that list (`check_oracle`): no other call into the mod, no
 -- assignment to anything of the mod's, no file or mod-data writer, no event handler. And the other way:
@@ -54,10 +54,19 @@ end
 
 -- One container: nil record is "not seen" (the mod makes no claim); an engine container whose contents are
 -- not generated yet is "not generated" and is not compared (what it will hold is not known, to either side).
-function O.judge(truth, record)
+--
+-- `read` is how the mod's record is read: { items = function(record), rooms = function(building), roomTotal = function(building) }. The game
+-- passes the mod's own accessors (Memory.itemsOf, World.roomsOf, World.roomTotal), since a record keeps its items and a building its rooms
+-- as one string where it can; with none, the plain tables a record may also hold are read.
+local plain = {
+    items = function(record) return record.items end,
+    rooms = function(b) return b.rooms end,
+    roomTotal = function(b) return b.roomCount end,
+}
+function O.judge(truth, record, read)
     if not truth.explored then return "not generated" end
     if not record then return "not seen" end
-    local problems = O.diff(truth.items, record.items)
+    local problems = O.diff(truth.items, (read or plain).items(record))
     if record.building ~= truth.building then problems[#problems + 1] = "building " .. tostring(record.building) .. " seen, " .. tostring(truth.building) .. " there" end
     if record.type ~= truth.type then problems[#problems + 1] = "type " .. tostring(record.type) .. " seen, " .. tostring(truth.type) .. " there" end
     if #problems > 0 then return "differs", problems end
@@ -65,12 +74,14 @@ function O.judge(truth, record)
 end
 
 -- A building: the engine's box and rooms against the mod's.
-function O.judgeBuilding(truth, b)
+function O.judgeBuilding(truth, b, read)
     if not b then return "missing", { "the mod has no building at " .. truth.id } end
     local problems = {}
     if b.id ~= truth.id then problems[#problems + 1] = "id " .. tostring(b.id) .. " against " .. truth.id end
-    for _, d in ipairs(O.diff(truth.rooms, b.rooms)) do problems[#problems + 1] = "rooms: " .. d end
-    if b.roomCount ~= truth.roomCount then problems[#problems + 1] = "room count " .. tostring(b.roomCount) .. " against " .. truth.roomCount end
+    read = read or plain
+    for _, d in ipairs(O.diff(truth.rooms, read.rooms(b))) do problems[#problems + 1] = "rooms: " .. d end
+    local total = read.roomTotal(b)
+    if total ~= truth.roomCount then problems[#problems + 1] = "room count " .. tostring(total) .. " against " .. truth.roomCount end
     if #problems > 0 then return "differs", problems end
     return "match"
 end
@@ -139,6 +150,7 @@ local radius = ORACLE_RADIUS or 30
 local Memory = require "KnoxAtlas/Memory"
 local World = require "KnoxAtlas/World"
 local Restock = require "KnoxAtlas/Restock"
+local read = { items = Memory.itemsOf, rooms = World.roomsOf, roomTotal = World.roomTotal }
 
 -- What the mod holds, all of it, as the roots of a fingerprint. The game has no package.loaded to list the mod's
 -- modules from, so the driver (lab/oracle_run.py) passes the names of the files the mod ships (ORACLE_MODULES);
@@ -216,7 +228,7 @@ local unseenTypes, seenTypes = {}, {}
 for _, key in ipairs(order) do
     local t = truth[key]
     local record = Memory.find(key, t.x, t.y)
-    local verdict, problems = O.judge(t, record)
+    local verdict, problems = O.judge(t, record, read)
     tally[verdict] = tally[verdict] + 1
     if verdict == "differs" then fail("container", key, table.concat(problems, "; ")) end
     -- A container the mod holds a record of, right or not, is one it saw: its types are not "only in containers not seen".
@@ -263,10 +275,10 @@ local bn, bd, atBad = 0, 0, 0
 for _, id in ipairs(keysOf(buildings)) do
     local t = buildings[id]
     bn = bn + 1
-    local verdict, problems = O.judgeBuilding(t, World.fromDef(t.def))
+    local verdict, problems = O.judgeBuilding(t, World.fromDef(t.def), read)
     if verdict ~= "match" then bd = bd + 1 fail("building by its def", id, table.concat(problems, "; ")) end
     local at = World.at(t.px + 0.5, t.py + 0.5)
-    local atVerdict, atProblems = O.judgeBuilding(t, at)
+    local atVerdict, atProblems = O.judgeBuilding(t, at, read)
     if atVerdict ~= "match" then atBad = atBad + 1 fail("building by a point on the map", id, "at", t.px .. "," .. t.py, table.concat(atProblems, "; ")) end
 end
 say(string.format("buildings: %d seen on loaded squares; by their defs %d agree with the mod's list (box id, rooms by name, room count) and %d do not; by a point of the map %d agree and %d do not",

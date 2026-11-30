@@ -12,6 +12,7 @@ local Trip = require "KnoxAtlas/Trip"
 local Roads = require "KnoxAtlas/Roads"
 local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
+local Recipes = require "KnoxAtlas/Recipes"
 local Vehicles = require "KnoxAtlas/Vehicles"
 local Search = require "KnoxAtlas/Search"
 local Query = require "KnoxAtlas/Query"
@@ -954,7 +955,7 @@ function Actions.recipeMenu(entry, searchFor)
             rows[#rows + 1] = { id = prefix .. i, label = t("recipe_find", name), run = function() searchFor(Query.term("id", { string.lower(list[i]) })) return list[i] end }
         end
     end
-    rows[#rows + 1] = { id = "about", info = true, label = (entry.build and t("recipe_build") or t("recipe_craft")) .. "  -  " .. (entry.catList and entry.catList[2] or entry.cat or "") }
+    rows[#rows + 1] = { id = "about", info = true, label = (entry.build and t("recipe_build") or t("recipe_craft")) .. "  -  " .. Recipes.categoryLabel(entry) }
     itemRows("makes", entry.outs)
     itemRows("needs", entry.ins)
     return rows
@@ -1222,19 +1223,20 @@ end
 
 local function changeText(record)
     if not record.change then return nil end
+    local change = Memory.changeOf(record)
     local parts = {}
     local added, removed = 0, 0
-    for _, n in pairs(record.change.added) do added = added + n end
-    for _, n in pairs(record.change.removed) do removed = removed + n end
+    for _, n in pairs(change.added) do added = added + n end
+    for _, n in pairs(change.removed) do removed = removed + n end
     if added > 0 then parts[#parts + 1] = t("changeAdded", tostring(added)) end
     if removed > 0 then parts[#parts + 1] = t("changeRemoved", tostring(removed)) end
     local turned = 0
-    for _, n in pairs(record.change.became or {}) do turned = turned + n end
+    for _, n in pairs(change.became or {}) do turned = turned + n end
     if turned > 0 then parts[#parts + 1] = t("changeBecame", tostring(turned)) end
     -- Another player was near between the two visits: possibly theirs; or what was seen of other
     -- players then was let go (multiplayer only). Short: this is one line among others.
-    if record.change.others == "seen" then parts[#parts + 1] = t("changeOthers") end
-    if record.change.others == "lost" then parts[#parts + 1] = t("changeOthersLost") end
+    if change.others == "seen" then parts[#parts + 1] = t("changeOthers") end
+    if change.others == "lost" then parts[#parts + 1] = t("changeOthersLost") end
     return table.concat(parts, ", ")
 end
 Actions.changeText = changeText
@@ -1312,7 +1314,7 @@ local function containerChildren(ctx)
     return {
         { id = "seen", info = true, label = function() return t("lastSeen", ago(getGameTime():getWorldAgeHours() - record.at), tostring(record.count)) end,
             tip = function()
-                local lines = Actions.contentLines(record.items, 14)
+                local lines = Actions.contentLines(Memory.itemsOf(record), 14)
                 if #lines == 0 then lines[1] = t("empty") end
                 local change, restock = changeText(record), Actions.restockText(record)
                 if change then lines[#lines + 1] = " " lines[#lines + 1] = change end
@@ -1450,11 +1452,22 @@ function Actions.savedSearch(saved)
     end } }
 end
 -- A snapshot pack's provider: what it gives and why, and the player's choices about it.
-function Actions.sourceState(id)
+-- `short`: the state in fewer words, for a row with no room for the sentence (Rows.subText).
+function Actions.sourceState(id, short)
     local Packs = require "KnoxAtlas/Packs"
     local p = Packs.providers[id]
     if not p then return "" end
     if Packs.settings.off[id] and p.cols then return t("source_off") end
+    if short then
+        if p.state == "ok" then return p.keptFailed and t("source_okKeptFailedShort") or t("source_okShort") end
+        if p.state == "stale" then return t("source_staleShort") end
+        if p.state == "older" then return t("source_olderShort") end
+        if p.state == "quarantined" then return t("source_quarantinedShort", p.why or "") end
+        if p.state == "unapproved" then return t("source_unapprovedShort") end
+        if p.state == "incompatible" then return t("source_incompatibleShort") end
+        if p.state == "absent" then return t("source_absentShort") end
+        return t("source_errorShort")
+    end
     local version = p.manifest and tostring(p.manifest.version) or "?"
     if p.state == "ok" then return t("source_ok", tostring(p.cols.n), version) .. (p.keptFailed and ("  -  " .. t("source_keptFailed")) or "") end
     if p.state == "stale" or p.state == "older" then return t("source_" .. p.state, p.why or "", version) end

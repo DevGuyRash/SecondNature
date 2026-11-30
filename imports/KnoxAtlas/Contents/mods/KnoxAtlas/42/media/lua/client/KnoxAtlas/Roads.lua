@@ -50,6 +50,8 @@ function Roads.builder(raw)
     local streets, segs, segGrid = {}, {}, {}
     local nodes, nodeGrid = {}, {}
     local edges, edgeGrid = {}, {}
+    -- The first and last column and row of cells that hold any stretch (Roads.gridBounds): what lies outside them is empty.
+    local gx0, gy0, gx1, gy1 = nil, nil, nil, nil
 
     local function addStreet(r)
         if #r.pts < 4 or Roads.isRail(r.name) then return end
@@ -157,8 +159,22 @@ function Roads.builder(raw)
         if b ~= a then b.edges[#b.edges + 1] = edge end
         -- A long stretch keeps, for each cell it crosses, which of its segments do, so that what is under a vehicle is found
         -- among those and not among all of them (Roads.under).
+        local lox, loy, hix, hiy = pts[1], pts[2], pts[1], pts[2]
+        for i = 2, #pts / 2 do
+            local px, py = pts[i * 2 - 1], pts[i * 2]
+            if px < lox then lox = px elseif px > hix then hix = px end
+            if py < loy then loy = py elseif py > hiy then hiy = py end
+        end
+        local ex0, ey0, ex1, ey1 = math.floor(lox / CELL), math.floor(loy / CELL), math.floor(hix / CELL), math.floor(hiy / CELL)
+        if not gx0 then gx0, gy0, gx1, gy1 = ex0, ey0, ex1, ey1
+        else gx0, gy0, gx1, gy1 = math.min(gx0, ex0), math.min(gy0, ey0), math.max(gx1, ex1), math.max(gy1, ey1) end
         local long = #pts / 2 - 1 > Roads.UNDER_INDEX
-        if long then edge.cellSegs = {} end
+        if long then
+            edge.cellSegs = {}
+            -- The cells the stretch's segments cover, as the first and last column and row (Roads.onEdge looks outwards from the
+            -- cell of a point, and starts at the first ring that holds any of them).
+            edge.cx0, edge.cy0, edge.cx1, edge.cy1 = ex0, ey0, ex1, ey1
+        end
         for i = 1, #pts / 2 - 1 do
             local o = i * 2
             cellsOf(pts[o - 1], pts[o], pts[o + 1], pts[o + 2], 0, function(k)
@@ -215,6 +231,7 @@ function Roads.builder(raw)
                 local n = nodes[nextNode]
                 if not n then
                     Roads.nodes, Roads.edges, Roads.streets, Roads.grid, Roads.main, Roads.parts = nodes, edges, streets, edgeGrid, biggest, size
+                    Roads.gridBounds = gx0 and { gx0, gy0, gx1, gy1 } or nil
                     Roads.ready = true
                     return true
                 end
@@ -263,51 +280,254 @@ function Roads.pointAlong(pts, cum, at)
     return pts[o - 3] + t * (pts[o - 1] - pts[o - 3]), pts[o - 2] + t * (pts[o] - pts[o - 2])
 end
 
-function Roads.onEdge(edge, x, y)
-    local best, bx, by, at = nil, nil, nil, nil
-    for i = 1, #edge.pts / 2 - 1 do
+-- The nearest point of a stretch to (x, y): its distance, the point, and how far along the stretch it is. A short stretch is
+-- projected onto whole (at most Roads.UNDER_INDEX segments). A long one has, for each cell, the segments whose box touches it
+-- (edge.cellSegs, made with the roads), so the cells are looked at in rings round the cell of the point, from the first ring
+-- that holds any of the stretch's, nearer first: a segment in no cell of rings 0 to r lies wholly outside that square of cells,
+-- which the point is inside, so it is at least r cells (r * CELL) away; the look ends when the best found is no farther than
+-- that, and the answer is the same as projecting onto every segment (the first of equal ones, as that does), at the cost of the
+-- segments in the cells looked at, not of the stretch's length. Only the ring's cells that the stretch's own box holds are asked.
+--
+-- It is made as a scanner that can be stopped: `run(budget)` projects onto at most `budget` segments (a cell looked at is an
+-- eighth of one), and says how many it used and whether it is done; where a cell holds thousands of segments (a street sampled
+-- every hundredth of a tile) it goes on in the next call, with the same answer. Roads.onEdge is a scanner run to its end.
+local CELL_WORK = 0.125
+local function scanner(edge, x, y)
+    local pts, cum = edge.pts, edge.cum
+    local s = { done = false }
+    local best, bi, bx, by, bt = nil, nil, nil, nil, nil
+    -- A segment whose box is farther from the point than the best so far cannot be nearer (by more than rounding): not projected onto, which
+    -- is a fifth of the work where thousands of segments are in one cell. The cut is a hair past the best, so that an equal one is still looked at.
+    local cut = nil
+    local function look(i)
         local o = i * 2
-        local d, px, py, t = Util.project(x, y, edge.pts[o - 1], edge.pts[o], edge.pts[o + 1], edge.pts[o + 2])
-        if not best or d < best then best, bx, by, at = d, px, py, edge.cum[i] + t * (edge.cum[i + 1] - edge.cum[i]) end
+        local ax, ay, qx, qy = pts[o - 1], pts[o], pts[o + 1], pts[o + 2]
+        if cut then
+            local dx = (ax < qx and ax or qx) - x
+            if dx < 0 then dx = x - (ax > qx and ax or qx) if dx < 0 then dx = 0 end end
+            local dy = (ay < qy and ay or qy) - y
+            if dy < 0 then dy = y - (ay > qy and ay or qy) if dy < 0 then dy = 0 end end
+            if dx * dx + dy * dy > cut then return end
+        end
+        local d, px, py, t = Util.project(x, y, ax, ay, qx, qy)
+        if not best or d < best or (d == best and i < bi) then
+            best, bi, bx, by, bt = d, i, px, py, t
+            cut = d * d * (1 + 1e-9) + 1e-12
+        end
     end
-    return best, bx, by, at
+    local function finish()
+        s.done = true
+        s.d, s.x, s.y = best, bx, by
+        s.at = best and cum[bi] + bt * (cum[bi + 1] - cum[bi]) or nil
+    end
+    local cellSegs = edge.cellSegs
+    if not cellSegs then
+        local i, n = 1, #pts / 2 - 1
+        function s.run(budget)
+            local used = 0
+            while i <= n and used < budget do look(i) i, used = i + 1, used + 1 end
+            if i > n then finish() return used, true end
+            return used, false
+        end
+        return s
+    end
+    local cx, cy = math.floor(x / CELL), math.floor(y / CELL)
+    local x0, y0, x1, y1 = edge.cx0, edge.cy0, edge.cx1, edge.cy1
+    local first = math.max(x0 - cx, cx - x1, y0 - cy, cy - y1, 0)
+    local last = math.max(cx - x0, x1 - cx, cy - y0, y1 - cy, first)
+    local did = {}
+    local r, cells, ci, list, m = first, nil, 1, nil, 1
+    -- The cells of ring r that the stretch's box holds.
+    local function ring(r)
+        local out = {}
+        local xa, xb = math.max(cx - r, x0), math.min(cx + r, x1)
+        if cy - r >= y0 and cy - r <= y1 then for i = xa, xb do out[#out + 1] = key(i, cy - r) end end
+        if r > 0 then
+            if cy + r >= y0 and cy + r <= y1 then for i = xa, xb do out[#out + 1] = key(i, cy + r) end end
+            local ya, yb = math.max(cy - r + 1, y0), math.min(cy + r - 1, y1)
+            if cx - r >= x0 and cx - r <= x1 then for j = ya, yb do out[#out + 1] = key(cx - r, j) end end
+            if cx + r >= x0 and cx + r <= x1 then for j = ya, yb do out[#out + 1] = key(cx + r, j) end end
+        end
+        return out
+    end
+    function s.run(budget)
+        local used = 0
+        while true do
+            if list then
+                while m <= #list and used < budget do
+                    local seg = list[m]
+                    m = m + 1
+                    -- Every entry of a list is charged, one already looked at too (a segment is in every cell its box touches): an eighth of a segment.
+                    if did[seg] then used = used + CELL_WORK else did[seg] = true look(seg) used = used + 1 end
+                end
+                if m <= #list then return used, false end
+                list = nil
+            end
+            if not cells then cells, ci = ring(r), 1 end
+            if ci <= #cells then
+                list, m = cellSegs[cells[ci]], 1
+                ci = ci + 1
+                used = used + CELL_WORK
+            else
+                -- The ring is done: what is left is at least r cells away.
+                if (best and best <= r * CELL) or r >= last then
+                    if not best then
+                        -- Nothing in any cell (not expected): every segment, so that the answer is still the exact one.
+                        local i, n = 1, #pts / 2 - 1
+                        while i <= n do look(i) i = i + 1 end
+                    end
+                    finish()
+                    return used, true
+                end
+                r, cells = r + 1, nil
+            end
+            if used >= budget and not list then return used, false end
+        end
+    end
+    return s
+end
+
+function Roads.onEdge(edge, x, y)
+    local s = scanner(edge, x, y)
+    s.run(math.huge)
+    return s.d, s.x, s.y, s.at
 end
 
 -- Nearest places on the network: the closest few edges, always including one on
--- the main network when it is within reach.
-function Roads.near(x, y, limit, reach)
+-- the main network when it is within reach. `nearJob` is that as a job: `step()` does at most
+-- Roads.NEAR_STEP segments' worth of looking (a stretch is scanned a cell at a time; one dense cell in several steps) and is true when
+-- done, with `hits` then there; the answer is the same as one call's. Roads.near runs it to the end.
+Roads.NEAR_STEP = 120
+function Roads.nearJob(x, y, limit, reach)
     limit, reach = limit or 3, reach or 1500
     local cx, cy = math.floor(x / CELL), math.floor(y / CELL)
-    local seen, found, main = {}, {}, nil
+    -- Only what can be answered is kept while looking: the `limit` nearest (by insertion into a short list, so that the end is not a sort of every
+    -- stretch found) and, apart, the nearest on the main network.
+    local seen, kept, main = {}, {}, nil
     local rings = math.ceil(reach / CELL)
-    for ring = 0, rings do
-        for i = cx - ring, cx + ring do
-            for j = cy - ring, cy + ring do
-                if math.max(math.abs(i - cx), math.abs(j - cy)) == ring then
-                    for _, edge in ipairs(Roads.grid[key(i, j)] or {}) do
-                        if not seen[edge.id] then
-                            seen[edge.id] = true
-                            local d, px, py, at = Roads.onEdge(edge, x, y)
-                            if d <= reach then
-                                local hit = { edge = edge, d = d, x = px, y = py, at = at }
-                                found[#found + 1] = hit
-                                if edge.a.part == Roads.main and (not main or d < main.d) then main = hit end
-                            end
+    local grid = Roads.grid
+    local job = { hits = nil }
+    -- No ring past the farthest column or row that holds any stretch has anything in it.
+    if Roads.gridBounds then
+        local b = Roads.gridBounds
+        rings = math.min(rings, math.max(cx - b[1], b[3] - cx, cy - b[2], b[4] - cy, 0))
+    else
+        rings = 0
+    end
+    -- The cells of a ring one at a time, in the order the square of cells was walked in (a column at a time, a row up), and only those in the
+    -- columns and rows that hold any stretch (Roads.gridBounds): where it is, so that a ring of a hundred cells is not a table of a hundred.
+    local bounds = Roads.gridBounds
+    local gx0, gy0, gx1, gy1 = 0, 0, -1, -1
+    if bounds then gx0, gy0, gx1, gy1 = bounds[1], bounds[2], bounds[3], bounds[4] end
+    local ri, rj, rje, rib, span, pair = 0, 0, 0, -1, false, 0
+    local function setColumn(ring)
+        if ring == 0 or ri == cx - ring or ri == cx + ring then
+            span, rj, rje = true, math.max(cy - ring, gy0), math.min(cy + ring, gy1)
+        else
+            span, pair = false, 1
+        end
+    end
+    local function startRing(ring)
+        ri, rib = math.max(cx - ring, gx0), math.min(cx + ring, gx1)
+        setColumn(ring)
+    end
+    local function nextCell(ring)
+        while ri <= rib do
+            if span then
+                if rj <= rje then
+                    local k = key(ri, rj)
+                    rj = rj + 1
+                    return k
+                end
+            else
+                if pair == 1 then
+                    pair = 2
+                    if cy - ring >= gy0 and cy - ring <= gy1 then return key(ri, cy - ring) end
+                end
+                if pair == 2 then
+                    pair = 3
+                    if cy + ring >= gy0 and cy + ring <= gy1 then return key(ri, cy + ring) end
+                end
+            end
+            ri = ri + 1
+            setColumn(ring)
+        end
+        return nil
+    end
+    local ring, inRing, list, li, scan = 0, false, nil, 1, nil
+    local function finish()
+        -- The nearest, and those within 12 tiles of it among the `limit` nearest, and the nearest on the main network.
+        local out = {}
+        for i = 1, #kept do
+            if i == 1 or kept[i].d <= kept[1].d + 12 then out[#out + 1] = kept[i] end
+        end
+        if main and not Util.indexOf(out, main) then out[#out + 1] = main end
+        job.hits = out
+        return true
+    end
+    function job.step()
+        if job.hits then return true end
+        local used, budget = 0, Roads.NEAR_STEP
+        while used < budget do
+            if scan then
+                local spent, done = scan.run(budget - used)
+                used = used + spent
+                if not done then return false end
+                local edge = scan.edge
+                if scan.d <= reach then
+                    local hit = { edge = edge, d = scan.d, x = scan.x, y = scan.y, at = scan.at }
+                    local n = #kept
+                    if n < limit or hit.d < kept[n].d then
+                        local lo, hi = 1, n + 1
+                        while lo < hi do
+                            local mid = math.floor((lo + hi) / 2)
+                            if kept[mid].d <= hit.d then lo = mid + 1 else hi = mid end
                         end
+                        table.insert(kept, lo, hit)
+                        if n >= limit then table.remove(kept) end
                     end
+                    if edge.a.part == Roads.main and (not main or scan.d < main.d) then main = hit end
+                end
+                scan = nil
+            elseif list and li <= #list then
+                local edge = list[li]
+                li = li + 1
+                -- Every entry is charged, one already seen too (a stretch is in every cell it crosses): an eighth of a segment.
+                used = used + CELL_WORK
+                if not seen[edge.id] then
+                    seen[edge.id] = true
+                    scan = scanner(edge, x, y)
+                    scan.edge = edge
+                end
+            else
+                local k = inRing and nextCell(ring)
+                if k then
+                    list, li = grid[k], 1
+                    used = used + CELL_WORK
+                else
+                    if inRing then
+                        -- Anything in a later ring is at least this far away, so it is out of the answer when that is more than 12 beyond the nearest, or
+                        -- no nearer than the farthest of the `limit` kept; and it is not the nearest on the main network when that is found and nearer.
+                        local reach_ = ring * CELL
+                        local best = kept[1]
+                        local settled = best and (reach_ > best.d + 12 or (#kept >= limit and reach_ >= kept[#kept].d))
+                        if (settled and main and reach_ > main.d) or ring >= rings then return finish() end
+                        ring = ring + 1
+                    end
+                    inRing, list = true, nil
+                    startRing(ring)
                 end
             end
         end
-        -- Anything in a later ring is at least this far away.
-        if #found >= limit and main and ring * CELL > main.d then break end
+        return false
     end
-    Util.sortBy(found, function(h) return h.d end)
-    local out = {}
-    for i = 1, math.min(limit, #found) do
-        if i == 1 or found[i].d <= found[1].d + 12 then out[#out + 1] = found[i] end
-    end
-    if main and not Util.indexOf(out, main) then out[#out + 1] = main end
-    return out
+    return job
+end
+
+function Roads.near(x, y, limit, reach)
+    local job = Roads.nearJob(x, y, limit, reach)
+    while not job.step() do end
+    return job.hits
 end
 
 -- Tiles per second a car keeps on each width, used to prefer faster roads before
@@ -650,25 +870,35 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
         out.route = route
     end
 
+    -- The two nearest-stretch looks are jobs of their own (Roads.nearJob: a step looks at Roads.NEAR_STEP segments at most), one step or more
+    -- each, so that no step of the route search does the two of them whole.
+    local nearFrom, nearTo
     local function begin()
-        from = { x = x1, y = y1, hits = Roads.near(x1, y1) }
-        -- Only inside a stretch: at a junction (a chosen road's end) the way on may take any
-        -- stretch meeting there, as the planner does (Claude's review: forcing one made a detour).
-        local inside = heading and from.hits[1] and from.hits[1].at > 1 and from.hits[1].at < from.hits[1].edge.length - 1
-        if inside then
-            -- The nearest stretch, in the direction travelled: 1 is from its first end to its last.
-            local hit = from.hits[1]
-            local e = hit.edge
-            local along = (e.b.x - e.a.x) * heading[1] + (e.b.y - e.a.y) * heading[2]
-            local dir = along >= 0 and 1 or 2
-            -- A stretch that bends: the direction along it at the start point.
-            local ax, ay = Roads.pointAlong(e.pts, e.cum, math.max(hit.at - 1, 0))
-            local bx, by = Roads.pointAlong(e.pts, e.cum, math.min(hit.at + 1, e.length))
-            local local_ = (bx - ax) * heading[1] + (by - ay) * heading[2]
-            if local_ ~= 0 then dir = local_ > 0 and 1 or 2 end
-            from.hits = { { edge = e, d = hit.d, x = hit.x, y = hit.y, at = hit.at, dir = dir } }
+        if not from then
+            nearFrom = nearFrom or Roads.nearJob(x1, y1)
+            if not nearFrom.step() then return false end
+            from = { x = x1, y = y1, hits = nearFrom.hits }
+            -- Only inside a stretch: at a junction (a chosen road's end) the way on may take any
+            -- stretch meeting there, as the planner does (Claude's review: forcing one made a detour).
+            local inside = heading and from.hits[1] and from.hits[1].at > 1 and from.hits[1].at < from.hits[1].edge.length - 1
+            if inside then
+                -- The nearest stretch, in the direction travelled: 1 is from its first end to its last.
+                local hit = from.hits[1]
+                local e = hit.edge
+                local along = (e.b.x - e.a.x) * heading[1] + (e.b.y - e.a.y) * heading[2]
+                local dir = along >= 0 and 1 or 2
+                -- A stretch that bends: the direction along it at the start point.
+                local ax, ay = Roads.pointAlong(e.pts, e.cum, math.max(hit.at - 1, 0))
+                local bx, by = Roads.pointAlong(e.pts, e.cum, math.min(hit.at + 1, e.length))
+                local local_ = (bx - ax) * heading[1] + (by - ay) * heading[2]
+                if local_ ~= 0 then dir = local_ > 0 and 1 or 2 end
+                from.hits = { { edge = e, d = hit.d, x = hit.x, y = hit.y, at = hit.at, dir = dir } }
+            end
+            return false
         end
-        to = { x = x2, y = y2, hits = Roads.near(x2, y2) }
+        nearTo = nearTo or Roads.nearJob(x2, y2)
+        if not nearTo.step() then return false end
+        to = { x = x2, y = y2, hits = nearTo.hits }
         if #from.hits == 0 or #to.hits == 0 then out.why = "no road nearby" return true end
         -- states[i] = best way to be at each end of the last via, having driven it.
         states = { { place = from, cost = 0, parts = {} } }
@@ -857,11 +1087,21 @@ function Roads.keyOf(edge)
     return { street = edge.street.name, x = Util.round(x), y = Util.round(y) }
 end
 
+-- The stretch a saved road choice is. Worked out once for a key and kept until the roads are made again (or 300 keys): a plan's choices
+-- are asked for again by every look at the route, each a look at the map (Roads.near).
+local keyMemo, keyMemoFor, keyMemoCount = {}, nil, 0
 function Roads.fromKey(k)
+    if keyMemoFor ~= Roads.edges then keyMemo, keyMemoFor, keyMemoCount = {}, Roads.edges, 0 end
+    local id = tostring(k.street) .. "|" .. tostring(k.x) .. "|" .. tostring(k.y)
+    local known = keyMemo[id]
+    if known ~= nil then return known or nil end
+    local found = false
     for _, hit in ipairs(Roads.near(k.x, k.y, 6, 40)) do
-        if hit.edge.street.name == k.street and hit.d < 12 then return hit.edge end
+        if hit.edge.street.name == k.street and hit.d < 12 then found = hit.edge break end
     end
-    return nil
+    if keyMemoCount >= 300 then keyMemo, keyMemoCount = {}, 0 end
+    keyMemo[id], keyMemoCount = found, keyMemoCount + 1
+    return found or nil
 end
 
 return Roads

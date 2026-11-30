@@ -299,7 +299,7 @@ test("a container seen under another world generation is a new baseline, not a c
     Memory.reset()
     Memory.observe(seen({ Axe = 1 }, 10), true)
     local r, change, old, rebased = Memory.observe(seen({ Nail = 5 }, 50, { epoch = 1 }), true)
-    eq(change, nil) eq(rebased, true) eq(r.epoch, 1) eq(r.change, nil) eq(old.items.Axe, 1)
+    eq(change, nil) eq(rebased, true) eq(r.epoch, 1) eq(r.change, nil) eq(Memory.countOf(old, "Axe"), 1)
     r, change, old, rebased = Memory.observe(seen({ Nail = 7 }, 90, { epoch = 1 }), true)
     eq(rebased, false) eq(change.added.Nail, 2, "compared again from the visit after")
     Memory.reset()

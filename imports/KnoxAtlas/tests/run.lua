@@ -8,7 +8,7 @@ local files = {}
 for path in list:lines() do files[#files + 1] = path end
 list:close()
 table.sort(files)
-local passed, failed, broken = 0, 0, {}
+local passed, failed, broken, skipped = 0, 0, {}, {}
 for _, path in ipairs(files) do
     local name = path:match("([^/]+)%.lua$")
     if not only or only == name then
@@ -16,7 +16,12 @@ for _, path in ipairs(files) do
         local run = io.popen(command)
         local last = nil
         for line in run:lines() do
-            if line:match("^%d+ passed, %d+ failed$") then last = line else io.write(line, "\n") end
+            if line:match("^%d+ passed, %d+ failed$") then last = line
+            else
+                io.write(line, "\n")
+                -- A test that could not run says "SKIP <what>: <why>": counted, and said again at the end, not passed.
+                if line:match("^SKIP ") then skipped[#skipped + 1] = name .. ": " .. line end
+            end
         end
         run:close()
         local p, f = nil, nil
@@ -30,5 +35,6 @@ for _, path in ipairs(files) do
     end
 end
 if #broken > 0 then io.write("failing or did not finish: ", table.concat(broken, ", "), "\n") end
-io.write(string.format("%d passed, %d failed\n", passed, failed))
+for _, line in ipairs(skipped) do io.write("skipped ", line, "\n") end
+io.write(string.format("%d passed, %d failed%s\n", passed, failed, #skipped > 0 and (", " .. #skipped .. " skipped") or ""))
 os.exit((failed == 0 and #broken == 0) and 0 or 1)

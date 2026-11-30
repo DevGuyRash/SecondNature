@@ -207,7 +207,7 @@ local function seeCargo(container, why, fresh)
     local old = v.cargo and v.cargo[part:getId()]
     local change = nil
     if old and fresh then
-        local added, removed = Memory.diff(old.items, counts)
+        local added, removed = Memory.diff(Memory.itemsOf(old), counts)
         if not (Util.isEmpty(added) and Util.isEmpty(removed)) then change = { at = getGameTime():getWorldAgeHours(), since = old.at, added = added, removed = removed } end
     end
     local record = Memory.observeCargo(v, part:getId(), { key = "v" .. v.key .. ":" .. part:getId(), x = v.x, y = v.y, z = 0, type = container:getType(), vehicle = v.key,
@@ -228,7 +228,11 @@ local function see(container, why, fresh)
     local others, otherAt = nil, nil
     if fresh and old and not rebased and isClient() then
         others, otherAt = Others.near(record.x, record.y, record.building, old.at, record.at)
-        if change then change.others = others end
+        if change then
+            change.others = others
+            -- What the record kept of the change is a copy (Memory.compact): it says it too.
+            if record.change and record.change ~= change then record.change.others = others end
+        end
     end
     -- What the journal and the revisits make of this look. Made from the same baseline before ("kept", "replaced", "again"):
     -- found again after a crash that kept them but not the container memory.
@@ -261,7 +265,7 @@ local function see(container, why, fresh)
             Log.debug("revisit", { key = key, found = found, outcome = outcome, hours = Util.round(record.at - old.at), container = record.key, others = others })
         end
     end
-    local sameAsBefore = old and old.count == record.count and not change and Util.isEmpty((Memory.diff(old.items, record.items)))
+    local sameAsBefore = old and old.count == record.count and not change and Util.isEmpty((Memory.diff(Memory.itemsOf(old), Memory.itemsOf(record))))
     if fresh or not sameAsBefore then
         Log.write(change and "I" or "D", "seen", { why = why, key = key, fresh = fresh, container = Snap.container(container), room = record.room, building = record.building,
             hoursSince = old and (record.at - old.at), change = change and { added = change.added, removed = change.removed, became = change.became } or nil, rebased = rebased or nil,
@@ -431,14 +435,14 @@ end
 
 -- What on the watch list (Watched) is in the container the player has just looked into, said once a
 -- visit (`visit.told`: the visit ends when the container is closed or another is shown, so looking at
--- the same one later is another visit). Reads only what the look found (`record.items`, the counts by
+-- the same one later is another visit). Reads only what the look found (`Memory.itemsOf(record)`, the counts by
 -- ID that Memory kept), once, and asks the list, never the container's items again. Said through
 -- Watch.onWatched with the number of the player whose window it was (Game says it above that player's head).
 function Watch.watchedHere(record, visit, pn)
     if visit.told then return end
     visit.told = true
     if Watched.count == 0 then return end
-    local hits = Watched.hits(record.items, function(id)
+    local hits = Watched.hits(Memory.itemsOf(record), function(id)
         local group = Items.byType[id]
         return group and group.types or nil
     end)
@@ -507,7 +511,7 @@ function Watch.position(player)
         local first = not (state and state.entered)
         Memory.markBuilding(b.id, "entered", (state and state.entered) or getGameTime():getWorldAgeHours())
         Watch.survey(sq)
-        Log.debug("building", { what = "entered", first = first, title = World.title(b), id = b.id, rooms = b.roomCount, known = state and state.known, seen = state and state.seen })
+        Log.debug("building", { what = "entered", first = first, title = World.title(b), id = b.id, rooms = World.roomTotal(b), known = state and state.known, seen = state and state.seen })
     elseif Watch.inside then
         Log.debug("building", { what = "left", title = World.title(Watch.inside), id = Watch.inside.id })
     end

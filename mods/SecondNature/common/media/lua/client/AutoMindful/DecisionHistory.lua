@@ -10,7 +10,7 @@ local labels = {
     travelling="Walking for supplies or care", scouting="Checking supplies", returning="Returning borrowed supplies",
     transferring="Preparing a drink", preparing="Opening a supply", collecting="Collecting a supply",
     sitting="Sitting down", standing="Standing up", between="Leaving an opening for other actions",
-    ["restoring-mask"]="Putting the mask back on", ["parking-bags"]="Setting bags down before practice", ["restoring-bags"]="Putting bags back on", ["return-wait"]="Waiting to retry the way back", care="Taking a care break",
+    ["restoring-mask"]="Putting the mask back on", ["parking-bags"]="Setting bags down before practice", ["restoring-bags"]="Putting bags back on", ["bags-placed"]="Bag set down", ["return-wait"]="Waiting to retry the way back", care="Taking a care break",
     resuming="Rechecking after a pause", stopped="Second Nature stopped", complete="Mode complete",
     ["current-action"]="Waiting for your current action", walking="Waiting for movement to settle",
     ["manual-input"]="Waiting for your controls to settle", ["recovery-danger"]="Careful: not safe here",
@@ -73,8 +73,8 @@ local function record(state, code, reason)
     log.revision=log.revision+1
 end
 
-function Decisions.note(state, code)
-    record(state,code,nil)
+function Decisions.note(state, code, reason)
+    record(state,code,reason)
 end
 
 -- Only the stock gate receipt can supply localized free text. Repeated

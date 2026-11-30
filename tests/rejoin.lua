@@ -237,4 +237,56 @@ do
     assert(quit == 1, "a kick is never rejoined")
 end
 print("PASS the dropped server's screen counts down and goes back to the menu, never after a kick")
+
+do
+    -- Our join connected, reloaded Lua, then failed (the server refused the mods, or
+    -- was full): the flag that it was ours comes back from the file, so it retries.
+    reload()
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
+    joins, now = {}, 2000000
+    local data = Rejoin.load(); data.tries, data.goNow, data.refused = nil, nil, nil; Rejoin.save(data)
+    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    assert(#joins == 1 and Rejoin.load().pauto == "1")
+    reload()
+    ConnectToServer.instance.shown, ConnectToServer.instance.connecting, ConnectToServer.instance.backBtn.title = true, false, "Back"
+    assert(Rejoin.failedTry(), "still ours after the reload")
+    Rejoin.tick()
+    assert(text(shown.lines[2]):find("did not connect", 1, true))
+    ConnectToServer.instance.shown = false
+end
+print("PASS a join of ours that fails after the reload is still retried")
+
+do
+    -- Kicked: the dropped server's screen is left to the player, and the menu does
+    -- not rejoin either, until the player joins again themselves.
+    reload()
+    local ui = {update = function() end, onToMainMenu = function() end}
+    Rejoin.disconnectScreen(ui, "You have been kicked from this server.")
+    assert(Rejoin.load().refused == "1")
+    reload()
+    MainScreen.instance.bottomPanel.shown = true
+    joins, now = {}, 3000000
+    Rejoin.tick(); now = now + 60000; Rejoin.tick()
+    assert(#joins == 0 and text(shown.lines[2]):find("kicked or banned", 1, true))
+    ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    Rejoin.connected()
+    assert(Rejoin.load().refused == nil, "joined by hand: rejoining is back")
+end
+print("PASS a kick or ban holds rejoining until the player joins again")
+
+do
+    -- Died on the server, then the game's own Exit to the menu: no rejoin into
+    -- character creation.
+    reload()
+    client = true
+    Rejoin.died({isLocalPlayer = function() return true end})
+    client = false
+    assert(Rejoin.load().newCharacter == "1")
+    reload()
+    MainScreen.instance.bottomPanel.shown = true
+    joins, now = {}, 4000000
+    Rejoin.tick(); now = now + 60000; Rejoin.tick()
+    assert(#joins == 0 and text(shown.lines[2]):find("died", 1, true))
+end
+print("PASS a death on the server holds rejoining")
 print("Rejoin PASS")

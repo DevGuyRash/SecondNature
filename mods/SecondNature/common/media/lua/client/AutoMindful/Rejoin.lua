@@ -21,7 +21,9 @@ local FILE = "AutoMindful/rejoin.txt"
 -- reloads all Lua with the server's mods before it connects, so it is kept here).
 -- goNow: we left a dropped server's screen for the menu ourselves after a
 -- countdown, so the menu joins without a second one.
-local KEYS = {"ip", "port", "name", "user", "tries", "newCharacter", "goNow", "pip", "pport", "pname", "puser", "pauto"}
+-- refused: kicked or banned; newCharacter: the character there died. Either
+-- holds rejoining until the player joins again themselves.
+local KEYS = {"ip", "port", "name", "user", "tries", "newCharacter", "refused", "goNow", "pip", "pport", "pname", "puser", "pauto"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -188,6 +190,8 @@ function Rejoin.connected()
     -- rejoining waits until the player has joined again themselves.
     local exists = read(function() return checkSavePlayerExists() end, true)
     data.newCharacter = (auto and not exists) and "1" or nil
+    -- A join the player made themselves: whatever held rejoining is over.
+    if not auto then data.refused = nil end
     Rejoin.save(data)
 end
 
@@ -201,18 +205,35 @@ function Rejoin.inGame()
     Rejoin.save(data)
 end
 
+-- The character died on the server: the game's own Exit leads to the menu,
+-- where a new character is the player's to make, not a rejoin's.
+function Rejoin.died(player)
+    if not isClient() then return end
+    if player and read(function() return player:isLocalPlayer() end, true) == false then return end
+    local data = Rejoin.load()
+    if not data.ip then return end
+    data.newCharacter = "1"
+    Rejoin.save(data)
+end
+
 -- ------------------------------------------------------------------ the tick
 
 function Rejoin.tick()
     if not Options.autoRejoin() or Rejoin.cancelled then Rejoin.hide(); return end
     local failed = Rejoin.failedTry()
     if failed and Rejoin.refused(ConnectToServer.instance.failMessage or read(function() return ConnectToServer.instance.connectLabel.name end, nil)) then
-        Rejoin.show({{"Not rejoining", colors.text}}, {{"The server refused this account.", colors.bad}}, false)
-        return
+        local data = Rejoin.data or Rejoin.load()
+        if not data.refused then data.refused = "1"; Rejoin.save(data) end
+        Rejoin.data = data
     end
     if not failed and not Rejoin.onMenu() then Rejoin.deadline = nil; Rejoin.hide(); return end
     local data = Rejoin.data or Rejoin.load()
     Rejoin.data = data
+    if data.refused then
+        Rejoin.show({{"Not rejoining " .. (data.name ~= "" and data.name or "the server"), colors.text}},
+            {{"The server kicked or banned this account: join yourself when you mean to.", colors.bad}}, false)
+        return
+    end
     if data.newCharacter then
         Rejoin.show({{"Not rejoining " .. (data.name ~= "" and data.name or "the server"), colors.text}},
             {{"Your character there has died: join once yourself to make a new one.", colors.muted}}, false)
@@ -315,7 +336,13 @@ end
 -- (ServerDisconnectState: Lua events are cleared there, the UI still updates):
 -- the same countdown, then its own "Quit to menu", so the menu can rejoin.
 function Rejoin.disconnectScreen(ui, reason)
-    if not ui or not Options.autoRejoin() or Rejoin.refused(reason) then return end
+    if not ui or not Options.autoRejoin() then return end
+    if Rejoin.refused(reason) then
+        -- Kicked or banned: held until the player joins again themselves.
+        local data = Rejoin.load()
+        if data.ip then data.refused = "1"; Rejoin.save(data) end
+        return
+    end
     -- The game's server list cannot be read here (its account store is closed
     -- on this screen): a remembered server is enough; the menu checks the rest.
     local data = Rejoin.load()
@@ -358,6 +385,9 @@ end
 function Rejoin.install()
     Rejoin.hook()
     Rejoin.hookDisconnect()
+    -- A join of ours that fails after connecting reloaded Lua first: its own
+    -- flag went with it, so it comes back from the file.
+    if Rejoin.auto == nil then Rejoin.auto = Rejoin.load().pauto == "1" end
     if Rejoin.installed then return end
     Rejoin.installed = true
     if Events.OnFETick then
@@ -370,6 +400,7 @@ function Rejoin.install()
         end)
     end
     Events.OnGameStart.Add(Rejoin.inGame)
+    if Events.OnPlayerDeath then Events.OnPlayerDeath.Add(function(player) pcall(Rejoin.died, player) end) end
 end
 
 return Rejoin

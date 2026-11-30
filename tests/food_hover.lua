@@ -209,6 +209,14 @@ do
         isGoodHot = function() return true end})
     lines = Hover.fullLines({}, stew)
     assert(find(lines, "Contains: Carrots x2, Salt") and find(lines, "Better hot."), table.concat(texts(lines), " | "))
+    -- Cooking takes unhappiness away only where the game's script says so: a potato, not a pie.
+    local potato = food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return "Base.Potato" end})
+    local pie = food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return "Base.PieWhole" end})
+    assert(find(Hover.fullLines({}, potato), "Cook to remove happiness malus.") and not find(Hover.fullLines({}, pie), "happiness malus"))
+    -- The item's own script tooltip, translated.
+    getText = function(key) return key == "Tooltip_CanOpener" and "Needs a can opener to be opened." or key end
+    assert(find(Hover.fullLines({}, food({getTooltip = function() return "Tooltip_CanOpener" end})), "Needs a can opener to be opened."))
+    getText = nil
     local hidden = food({hasTag = function(_, tag) return tag == "hide" end})
     assert(Hover.effects(hidden)[1] == nil or Hover.effects(hidden)[1].label ~= "Hunger")
     -- Drawn where the game draws its own: from a controller's menu, at that player's corner.

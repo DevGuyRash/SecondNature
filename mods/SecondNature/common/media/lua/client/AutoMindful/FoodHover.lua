@@ -136,7 +136,7 @@ function Hover.foodLines(player, item, mode)
     if goalWords[goal] and math.abs(fit) >= 0.15 then
         lines[#lines + 1] = {text = (fit > 0 and "Suits " or "Works against ") .. goalWords[goal] .. ".", color = fit > 0 and colors.good or colors.warn}
     end
-    if food.hunger > 0.001 then
+    if food.hunger > 0.001 and not read(function() return item:hasTag(ItemTag.HIDE_HUNGER_CHANGE) end, false) then
         -- As the game prints it: 7.5 reads 7, as on its own tooltip.
         local points = truncated(food.hunger)
         if points >= 1 then
@@ -532,9 +532,19 @@ local function itemNames(types)
     return table.concat(order, ", ")
 end
 
--- Everything else the game's food tooltip says (Food.DoTooltip and
--- InventoryItem.DoTooltipEmbedded), under the same conditions, so hiding it
--- loses nothing.
+-- The vanilla items with RemoveUnhappinessWhenCooked = true (media/scripts).
+local removesUnhappiness = {}
+for _, name in ipairs({"Acorn", "AligatorGar", "BaitFish", "BlackCrappie", "BlueCatfish", "Bluegill", "BrusselSprouts", "ChannelCatfish",
+        "DeadBird", "DeadRabbit", "DeadSquirrel", "Eggplant", "FlatheadCatfish", "FreshwaterDrum", "GreenSunfish", "HalloweenPumpkin",
+        "LargemouthBass", "Leek", "Muskellunge", "OpenBeans", "Paddlefish", "Potato", "Pumpkin", "PumpkinSeed", "PumpkinSmashed",
+        "RedearSunfish", "Sauger", "SmallmouthBass", "SpottedBass", "Squash", "StripedBass", "SweetPotato", "Walleye", "WhiteBass",
+        "WhiteCrappie", "YellowPerch"}) do
+    removesUnhappiness["Base." .. name] = true
+end
+
+-- Everything else the game's food tooltip says (Food.DoTooltip,
+-- InventoryItem.DoTooltipEmbedded and DoTooltip), under the same conditions,
+-- so hiding it loses nothing. Contents and seasoning are named, not drawn as icons.
 function Hover.gameLines(player, item, frozen)
     local lines = {}
     local function add(spans) lines[#lines + 1] = {spans = spans} end
@@ -567,10 +577,9 @@ function Hover.gameLines(player, item, frozen)
             add({{"Dangerous uncooked: ", colors.bad}, {"cook it before eating.", colors.text}})
         end
     end
-    -- Cooking takes the unhappiness away (the game's flag, else what it implies).
-    local removes = read(function() return item:getScriptItem().removeUnhappinessWhenCooked end, nil)
-    if removes == nil then removes = read(function() return item:isCookable() end, false) and read(function() return item:getUnhappyChange() end, 0) > 0 end
-    if removes and not cooked and not burnt then
+    -- Cooking takes the unhappiness away: the script's RemoveUnhappinessWhenCooked,
+    -- which Lua cannot read (a field, no getter), so the game's own list.
+    if removesUnhappiness[read(function() return item:getFullType() end, "")] and not cooked and not burnt then
         add({{say("Tooltip_food_CookToRemoveUnhappiness", "Cook to remove happiness malus."), colors.warn}})
     end
     if (read(function() return item:isGoodHot() end, false) or read(function() return item:isBadCold() end, false))
@@ -582,7 +591,9 @@ function Hover.gameLines(player, item, frozen)
     elseif read(function() return item:isBadInMicrowave() end, false) and not cooked then
         add({{"A microwave spoils it: ", colors.warn}, {"unhappiness and boredom once cooked there.", colors.muted}})
     end
-    -- Tainted, only where the server shows tainted water: metal goes in an oven or a fire, the rest a microwave.
+    -- Tainted, only where the server shows tainted water. The game's own pick of the
+    -- two texts is the other way round (metal: "sterilize in a microwave"); here
+    -- metal goes in an oven or a fire and the rest in a microwave, as is safe.
     if read(function() return item:isTainted() end, false)
         and read(function() return getSandboxOptions():getOptionByName("EnableTaintedWaterText"):getValue() end, false) then
         local metal = read(function() return item:hasMetal() end, false)
@@ -599,6 +610,20 @@ function Hover.gameLines(player, item, frozen)
     if read(function() return item:isFishingLure() end, false) then
         add({{say("Tooltip_IsFishingLure", "Can be used as fishing lure."), colors.muted}})
     end
+    if read(function() return item:isWet() end, false) then add({{say("Tooltip_Wetness", "Wetness"), colors.recovery}}) end
+    if read(function() return item:isNoRecipes(player) end, false) then
+        add({{say("Tooltip_NoRecipes_More", "This item has been flagged to be unusable for any recipes."), colors.warn}})
+    end
+    if read(function() return item:isUnwanted(player) end, false) then
+        add({{say("Tooltip_Unwanted_More", "All instances of this item have been flagged as unwanted."), colors.warn}})
+    end
+    -- Which mod it comes from, where the game's option shows that.
+    if read(function() return getCore():getOptionShowItemModInfo() end, false) and not read(function() return item:isVanilla() end, true) then
+        add({{"Mod: ", colors.muted}, {read(function() return item:getModName() end, "?"), colors.recovery}})
+    end
+    -- The item's own tooltip text from its script ("Needs a can opener", herb uses...).
+    local own = read(function() return item:getTooltip() end, nil)
+    if own then add({{say(own, own), colors.text}}) end
     return lines
 end
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0
+
+In progress: the entries below are added as each part is merged.
+
 ## 2.3.1
 
 - A journal file that cannot be written three save rounds running no longer holds the container memory back: the span since its rows were last taken is kept in a small file of its own (at most 20 spans, the oldest merged, never dropped, kept as long as the journal keeps entries) and shown in the journal as a gap when the world is read again ("not recorded: changes found then could not be saved"); the gap is shown from that file, never written into the journal, so an older version does not set it aside. This session's spans go once the journal is written; an earlier session's stay. Revisit counts that cannot be written leave fewer pairs counted and no gap. A full save treats a file that cannot be written at all (read only, or blocked) as the periodic save does. Sightings marked lost start when this session last wrote them or when it began, not at hour 0. The search field's loot-off row says "outside regions with no name" where that is the case, and a menu opened from an answer is closed when the index is read again quickly. Building entered and left are logged at debug level. Unit tests.

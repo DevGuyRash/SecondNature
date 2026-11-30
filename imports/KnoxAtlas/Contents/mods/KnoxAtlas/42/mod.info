@@ -1,6 +1,6 @@
 name=KnoxAtlas
 id=KnoxAtlas
 author=DevGuyRash
-modversion=2.3.1
+modversion=2.4.0
 description=Search the map for anything, plan and follow a route, and remember what you saw in every container. Client only.
 versionMin=42.22

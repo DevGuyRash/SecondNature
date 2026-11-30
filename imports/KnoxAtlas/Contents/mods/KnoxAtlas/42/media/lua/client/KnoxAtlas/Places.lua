@@ -228,7 +228,7 @@ local copy = Util.copy
 -- file that is not the player's own is rebuilt from these alone, and an export is written from these
 -- alone, so a field this version does not know is neither kept nor handed on. Left out on purpose,
 -- because they describe the live trip or are worked out again: a plan's `active` and `draftWhy`, a
--- road choice's `lost`, and what Places.template takes out of a saved route (a stop's done, skipped and
+-- road choice's `lost`, and what Places.template takes out of a saved route (a stop's done, skipped, byHand and
 -- withoutRoad, a road choice's passed). Values of the wrong type are left out, never turned into something
 -- else. Names and notes to read are cut to LONGEST (`str`); what is looked up by (a street's name, a
 -- building's id, the keys of a picked result) is kept whole (`whole`), as a cut one would find nothing.
@@ -558,7 +558,7 @@ end
 local function template(plan)
     local t = copy(plan)
     t.active = nil
-    for _, s in ipairs(t.stops or {}) do s.done, s.skipped, s.withoutRoad = nil, nil, nil end
+    for _, s in ipairs(t.stops or {}) do s.done, s.skipped, s.withoutRoad, s.byHand = nil, nil, nil, nil end
     for _, v in ipairs(t.vias or {}) do v.passed = nil end
     return t
 end

@@ -478,6 +478,8 @@ end
 function World.withRoomsJob(rooms, x, y, limit, accept, keep)
     local job, seen = { list = {}, total = 0, hidden = 0 }, {}
     local r, i = 1, 1
+    -- A step keeps about as much work as at 40 rows: a longer list costs more to insert into.
+    local perStep = limit and math.max(1, math.floor(40 * 40 / math.max(limit, 40))) or 40
     job.step = function()
         local list = rooms[r] and World.byRoom[rooms[r]]
         if not list then
@@ -485,7 +487,7 @@ function World.withRoomsJob(rooms, x, y, limit, accept, keep)
             r, i = r + 1, 1
             return false
         end
-        for _ = 1, 40 do
+        for _ = 1, perStep do
             local index = list[i]
             if not index then
                 r, i = r + 1, 1

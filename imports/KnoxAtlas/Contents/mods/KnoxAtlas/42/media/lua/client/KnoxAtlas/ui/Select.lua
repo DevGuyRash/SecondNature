@@ -190,12 +190,19 @@ local function compareJob(entries)
 end
 
 local SHOWN = 60
-local MOST_PINS = 120
+local WHERE = 40
+-- How long the cards' lists stay (the dock shows no more than these, whatever the pins setting).
+Select.SHOWN, Select.WHERE = SHOWN, WHERE
+
+-- The player's bound on the pins of a search (the `pins` setting) is the bound of every kind of
+-- pin: what the jobs find is at least that many, so the setting is what limits the map, not 40
+-- (an item) or 60 (a kind of room).
+local function mostPins() return Options.get("pins") end
 
 local function pinsFor(sel)
     local pins = {}
     if sel.kind == "item" and sel.where then
-        local most = Options.get("pins")
+        local most = mostPins()
         for i, row in ipairs(sel.where.seen) do
             if i > most then break end
             pins[#pins + 1] = { target = Targets.container(row.record), color = Theme.good, label = "x" .. tostring(row.count), seen = true }
@@ -205,13 +212,18 @@ local function pinsFor(sel)
             pins[#pins + 1] = { target = Targets.building(row.building), color = Theme.accent, row = row }
         end
     elseif sel.kind == "rooms" and sel.list then
-        for i = 1, math.min(#sel.list, Options.get("pins")) do pins[#pins + 1] = { target = Targets.building(sel.list[i].building), color = Theme.accent } end
+        for i = 1, math.min(#sel.list, mostPins()) do pins[#pins + 1] = { target = Targets.building(sel.list[i].building), color = Theme.accent } end
     elseif sel.kind == "picked" and sel.found then
+        -- What the setting leaves out is counted, for the card to say.
+        sel.unpinned = 0
         for _, found in ipairs(sel.found) do
+            local taken = 0
             for _, p in ipairs(found.pins) do
-                if #pins >= MOST_PINS then break end
+                if #pins >= mostPins() then break end
                 pins[#pins + 1] = p
+                taken = taken + 1
             end
+            if taken < #found.pins then sel.unpinned = sel.unpinned + 1 end
         end
     elseif sel.kind == "target" and sel.target.kind ~= "stop" then
         pins[1] = { target = sel.target, color = Theme.accent }
@@ -265,7 +277,7 @@ local function build(sel, done)
     local step, finish
     local accept = Game.discovered()
     if sel.kind == "item" then
-        local job = Search.whereJob(sel.group, x, y, accept, 40)
+        local job = Search.whereJob(sel.group, x, y, accept, math.max(WHERE, mostPins()))
         step, finish = job.step, function() sel.where = job.result end
     elseif sel.kind == "rooms" then
         -- Buildings outside the regions asked for are not part of the answer; they are not
@@ -278,7 +290,7 @@ local function build(sel, done)
             for _, r in ipairs(sel.regions) do set[r] = true end
             keep = function(b) return set[World.regionOf(b) or ""] == true end
         end
-        local job = World.withRoomsJob(sel.rooms, x, y, SHOWN, accept, keep)
+        local job = World.withRoomsJob(sel.rooms, x, y, math.max(SHOWN, mostPins()), accept, keep)
         step, finish = job.step, function() sel.list, sel.total, sel.hidden = job.list, job.total, job.hidden end
     elseif sel.kind == "picked" then
         local inner, out = pickedJob(Picked.copy(), x, y, accept)

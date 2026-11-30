@@ -552,15 +552,10 @@ function SearchBox:show(text, job, began)
                 row.menu = function(_, sx, sy, list) open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "listed" then
                 local v = result.listed
-                local Packs = require "KnoxAtlas/Packs"
-                local function name(id) local p = Packs.providers[id] return p and p.manifest and p.manifest.name or id end
-                local parts = { t("kind_listed") }
+                -- Short, so that the age is never cut off: its tag first, then the category. Which
+                -- sources, whether they agree and the dates they give are in Why this result.
+                local parts = { t("kind_listed"), Why.listedTag(v, getTimestamp(), t) }
                 if v.cat then parts[#parts + 1] = v.cat end
-                parts[#parts + 1] = #v.sources > 1 and t("listedMore", name(v.nameFrom or v.sources[1]), tostring(#v.sources - 1)) or t("listedFrom", name(v.sources[1]))
-                if v.independent > 1 then parts[#parts + 1] = t("listedAgree", tostring(v.independent)) end
-                for _, o in ipairs(v.others) do if o.field == "name" then parts[#parts + 1] = t("listedOther", name(o.from), o.value) end end
-                if v.z == nil then parts[#parts + 1] = t("listedNoFloor") end
-                for _, text in ipairs(Why.reasons(result.why, t)) do parts[#parts + 1] = text end
                 row.sub = table.concat(parts, "  -  ")
                 row.right = Game.distance(result.d)
                 row.menu = function(_, sx, sy, list)
@@ -620,8 +615,9 @@ function SearchBox:show(text, job, began)
     local itemsFound = job.facets and job.facets.kind and (job.facets.kind.item or 0) > 0
     local off = (job.lootAsked or itemsFound) and Search.lootOff() or nil
     if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), explain = { Why.lootOff(off, t) } } end
-    -- Shown when listed places were found, and when nothing was: either may be missing some.
-    if missing > 0 and (#results == 0 or (job.facets and job.facets.kind and job.facets.kind.listed)) then
+    -- Shown when nothing was found, and whenever the query could have had listed places among its
+    -- results (Search.job's listedAsked): a source not in use may have given one that is not here.
+    if missing > 0 and (#results == 0 or job.listedAsked) then
         rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()
             -- The field searches again by itself once its text changes.
             self.entry:setText("kind:source")

@@ -442,6 +442,8 @@ function Packs.view(id, i)
     v.cat, v.catFrom = pick("cat", function(c, at) return c.cat[at] end)
     local where, from = pick("place", function(c, at) return { c.x[at], c.y[at], c.z[at] } end)
     v.placeFrom = from
+    -- The date each source in use gives for its data, if any (by source id): the listing's age.
+    v.dates = {}
     if where then
         v.x, v.y = where[1], where[2]
         if where[3] ~= false then v.z = where[3] end
@@ -451,6 +453,7 @@ function Packs.view(id, i)
         if Packs.usable(m.id) then
             local p, c = Packs.providers[m.id], Packs.providers[m.id].cols
             v.sources[#v.sources + 1] = m.id
+            v.dates[m.id] = p.manifest and p.manifest.updated or false
             v.names[#v.names + 1] = c.lower[m.i]
             if c.name[m.i] ~= v.name then v.others[#v.others + 1] = { field = "name", value = c.name[m.i], from = m.id } else agree[p.manifest.lineage] = true end
             if c.cat[m.i] and c.cat[m.i] ~= v.cat then v.others[#v.others + 1] = { field = "cat", value = c.cat[m.i], from = m.id } end

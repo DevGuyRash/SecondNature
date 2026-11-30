@@ -101,6 +101,63 @@ end
 -- word of a chance (Loot.word), source(id) = the name of a source }.
 local SEEABLE = { item = true, model = true }
 
+-- How many whole days before `now` (real seconds) a source's date was: the manifest's `updated`,
+-- "2026-11-20" or an ISO date-time ("2026-11-20T08:00:00Z", of which the date is read and the time
+-- and zone are not). A date has no time of day, so the days are counted from the midnight (UTC)
+-- that starts it, and the age is right to within a day. Where it cannot be had it is nil and why:
+-- "none" (no date given), "unread" (given, but not a calendar day in that form), "future" (a day
+-- after today) or "clock" (no clock). Nothing is made up for any of them.
+local MONTH = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+function Why.dateDays(date, now)
+    if date == nil or date == false or date == "" then return nil, "none" end
+    if type(date) ~= "string" then return nil, "unread" end
+    local y, m, d, rest = string.match(date, "^(%d%d%d%d)-(%d%d)-(%d%d)(.*)$")
+    if not y or (rest ~= "" and not string.match(rest, "^T%d%d:%d%d")) then return nil, "unread" end
+    y, m, d = tonumber(y), tonumber(m), tonumber(d)
+    if y < 1970 or m < 1 or m > 12 then return nil, "unread" end
+    local leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0
+    if d < 1 or d > (m == 2 and leap and 29 or MONTH[m]) then return nil, "unread" end
+    if type(now) ~= "number" then return nil, "clock" end
+    -- Days from 1970-01-01 to that day (the civil calendar's own count).
+    local yy = m <= 2 and y - 1 or y
+    local era = math.floor(yy / 400)
+    local yoe = yy - era * 400
+    local doy = math.floor((153 * (m + (m > 2 and -3 or 9)) + 2) / 5) + d - 1
+    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+    local days = era * 146097 + doe - 719468
+    local age = math.floor((now - days * 86400) / 86400)
+    if age < 0 then return nil, "future" end
+    return age
+end
+
+-- The age of a listed place's data: the oldest of the dates its sources in use give (v.dates, by
+-- source), in days, or nil when any of them gives none that can be read: then it is not known.
+function Why.listedAge(v, now)
+    local oldest = nil
+    for _, id in ipairs(v.sources or {}) do
+        local days = Why.dateDays(v.dates and v.dates[id] or nil, now)
+        if not days then return nil end
+        if not oldest or days > oldest then oldest = days end
+    end
+    return oldest
+end
+
+-- The short tag of a row: "data 9 d old", or "age not known".
+function Why.listedTag(v, now, say)
+    local days = Why.listedAge(v, now)
+    return days and say("listedAge", say("listedDays", tostring(days))) or say("listedAgeNone")
+end
+
+-- One source's date, as a line of Why this result: what it says, or why its age is not known.
+local function dateLine(name, date, now, say)
+    local days, why = Why.dateDays(date, now)
+    if days then return say("why_listedAge", name, date, say("listedDays", tostring(days))) end
+    if why == "unread" then return say("why_listedAgeUnread", name, tostring(date)) end
+    if why == "future" then return say("why_listedAgeFuture", name, tostring(date)) end
+    if why == "clock" then return say("why_listedAgeClock") end
+    return say("why_listedAgeNone", name)
+end
+
 function Why.lines(result, env)
     local say, out = env.say, {}
     out[#out + 1] = say("why_kind", say("kind_" .. tostring(result.kind)))
@@ -133,6 +190,8 @@ function Why.lines(result, env)
             if o.field == "name" then out[#out + 1] = say("why_listedNote", say("listedOther", name(o.from), tostring(o.value))) end
         end
         if v.z == nil then out[#out + 1] = say("why_listedNote", say("listedNoFloor")) end
+        -- How old the listing is: what each source in use says of its data, or that it gives none.
+        for _, id in ipairs(sources) do out[#out + 1] = dateLine(name(id), v.dates and v.dates[id] or nil, env.now, say) end
     end
     for _, line in ipairs(Why.access(result, say, env.ago)) do out[#out + 1] = line end
     local seen = false

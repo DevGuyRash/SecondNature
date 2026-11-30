@@ -421,7 +421,8 @@ local function changed(reason)
 end
 
 -- Reaching a stop is not an edit: undo and redo bring back the plan, not the trip, so
--- stops reached since stay reached (and roads driven, driven).
+-- stops reached since stay reached (and roads driven, driven). A stop passed over (skipped)
+-- is not a stop reached: it is a change of the plan, so undo puts it back.
 local function keepProgress(restored, live)
     -- Only within one trip: another route's stop 1 is not this one's.
     if not restored or not live or restored.trip == nil or restored.trip ~= live.trip then return false end
@@ -429,11 +430,15 @@ local function keepProgress(restored, live)
     -- The name it is saved under now, if it was renamed since.
     restored.name, restored.from = live.name, live.from
     local reached, passed = {}, {}
-    for _, s in ipairs(live.stops) do if s.done then reached[s.id] = s end end
+    -- A stop marked reached by hand (Route.setDone, `byHand` on the stop itself, so that every
+    -- plan kept in undo and redo knows it) is an edit, which undo takes back: only a stop the trip
+    -- reached is progress.
+    for _, s in ipairs(live.stops) do if s.done and not s.skipped and not s.byHand then reached[s.id] = s end end
     for _, v in ipairs(live.vias or {}) do if v.passed then passed[v.stop .. ":" .. v.key.x .. "," .. v.key.y] = true end end
     for _, s in ipairs(restored.stops) do
         local r = reached[s.id]
-        if r and not s.done then s.done, s.skipped, s.withoutRoad, changedAny = true, r.skipped, r.withoutRoad, true end
+        -- Open, or only skipped in the plan restored: it was reached since, and that stays.
+        if r and (not s.done or s.skipped) then s.done, s.skipped, s.withoutRoad, changedAny = true, nil, r.withoutRoad, true end
     end
     for _, v in ipairs(restored.vias or {}) do
         if passed[v.stop .. ":" .. v.key.x .. "," .. v.key.y] and not v.passed then v.passed, changedAny = true, true end
@@ -1304,6 +1309,7 @@ function Route.setDone(stop, done, skipped)
         if bad then return false, "after" end
     end
     remember()
+    Route.plan.stops[i].byHand = (done and not skipped) and true or nil
     Route.plan.stops[i].done = done or nil
     Route.plan.stops[i].skipped = done and skipped or nil
     if not done then
@@ -1814,7 +1820,7 @@ end
 function Route.start()
     if not Route.exists() then return false end
     if not Route.nextStop() then
-        for _, s in ipairs(Route.plan.stops) do s.done, s.skipped, s.withoutRoad = nil, nil, nil end
+        for _, s in ipairs(Route.plan.stops) do s.done, s.skipped, s.withoutRoad, s.byHand = nil, nil, nil, nil end
         for _, v in ipairs(Route.plan.vias) do v.passed = nil end
     end
     Route.plan.active = true
@@ -1851,7 +1857,7 @@ function Route.load(plan, how)
     Route.plan.objective = Route.plan.objective or Route.objective or "fast"
     Route.plan.nextId = Route.plan.nextId or (#Route.plan.stops + 1)
     Route.plan.active = false
-    for _, s in ipairs(Route.plan.stops) do s.done, s.skipped, s.withoutRoad = nil, nil, nil end
+    for _, s in ipairs(Route.plan.stops) do s.done, s.skipped, s.withoutRoad, s.byHand = nil, nil, nil, nil end
     for _, v in ipairs(Route.plan.vias) do v.passed = nil end
     local x, y = Route.env.position()
     for _, s in ipairs(Route.plan.stops) do if s.back then s.x, s.y = math.floor(x), math.floor(y) end end

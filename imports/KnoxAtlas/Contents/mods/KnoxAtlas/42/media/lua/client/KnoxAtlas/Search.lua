@@ -438,6 +438,17 @@ function Search.job(text, x, y, limit, env)
     -- tables'). A query with neither asks about loot only if it finds items (SearchBox looks at
     -- the kind facet for that).
     job.lootAsked = (kinds ~= nil and looks("item")) or fields.evidence ~= nil
+    -- Whether a place a source lists could be among the answers (no kind condition rules them
+    -- out), so that sources not in use are worth naming: what they would list is not known.
+    -- An evidence condition that must hold and does not allow `listed`, or a source condition that
+    -- names only sources in use, leaves them out too.
+    job.listedAsked = looks("listed") and Query.couldBe(tree, "evidence", { "listed" })
+    if job.listedAsked then
+        local Packs = require "KnoxAtlas/Packs"
+        local off = {}
+        for _, id in ipairs(Packs.list) do if not Packs.usable(id) then off[#off + 1] = string.lower(id) end end
+        job.listedAsked = Query.couldBe(tree, "source", off)
+    end
     -- A pattern's work is charged as it is done (COST.regexWork), so it needs no smaller batch.
     local batch = 20
 
@@ -1649,8 +1660,10 @@ function Search.whereJob(group, x, y, accept, limit)
 
     -- A better chance is worth a longer trip, with diminishing returns. Only the
     -- best few are ever shown, so they are kept in order as they are found.
+    -- A step keeps about as much work as at 40 rows: a longer list costs more to insert into.
+    local perStep = math.max(1, math.floor(40 * 40 / math.max(limit, 40)))
     local function ranking()
-        for _ = 1, 40 do
+        for _ = 1, perStep do
             local index = touched[n]
             if not index then return true end
             n = n + 1

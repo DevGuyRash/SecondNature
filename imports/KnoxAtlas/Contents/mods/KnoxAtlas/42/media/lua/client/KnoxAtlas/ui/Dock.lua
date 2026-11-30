@@ -183,7 +183,8 @@ local function itemView(sel)
     end
     if #w.likely > 0 then
         rows[#rows + 1] = { header = true, title = t("likelyHeader") }
-        for _, row in ipairs(w.likely) do
+        for k, row in ipairs(w.likely) do
+            if k > Select.WHERE then break end
             local b = row.building
             local progress = Memory.progress(b)
             local word = row.special and t("someFixtures") or t("chance" .. Loot.word(row.top))
@@ -232,7 +233,7 @@ local function roomsView(sel)
     local x, y = Game.position()
     local rows = {}
     if not sel.list then return { title = sel.title, rows = { { title = Select.waitText(sel) } }, icon = sel.icon } end
-    for i = 1, #sel.list do
+    for i = 1, math.min(#sel.list, Select.SHOWN) do
         local b = sel.list[i].building
         local progress = Memory.progress(b)
         local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t("roomsCount", tostring(b.roomCount)), Game.distance(Util.dist(x, y, b.cx, b.cy)))
@@ -392,6 +393,10 @@ local function pickedView(sel)
             row.menu = placeMenu(target)
         elseif group then row.run = function() Select.item(group) end end
         rows[#rows + 1] = row
+    end
+    -- Picked places the pins setting leaves off the map: said, not left to be noticed.
+    if (sel.unpinned or 0) > 0 then
+        rows[#rows + 1] = { title = t("pickedNotPinned", tostring(sel.unpinned)), icon = "map_eye", explain = { t("pickedNotPinnedWhy", tostring(Options.get("pins"))) } }
     end
     if #rows == 0 then rows[1] = { title = t("noneKnown") } end
     return { title = t("picked"), sub = t("pickedCount", tostring(#Picked.list)), rows = rows, icon = "map_checkmark", picked = true }
@@ -774,5 +779,8 @@ function Dock:prerender()
 end
 
 Dock.prerender = Log.guarded("dock:draw", Dock.prerender)
+
+-- The cards' content, for the tests.
+Dock.pickedView, Dock.itemView, Dock.roomsView = pickedView, itemView, roomsView
 
 return Dock

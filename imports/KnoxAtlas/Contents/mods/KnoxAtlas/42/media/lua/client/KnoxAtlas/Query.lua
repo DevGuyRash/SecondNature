@@ -1090,6 +1090,48 @@ function Query.eval(tree, record, memo)
     return false
 end
 
+-- Whether a thing whose `field` is one of the values in `have` (and whatever its other fields are)
+-- could meet the whole query: a condition on the field, at the top, in a group, in either or under
+-- NOT, is taken as it would be of each value (values match as parts, as Query.eval does).
+function Query.couldBe(tree, field, have)
+    local function match(node, h)
+        for _, want in ipairs(node.values) do if string.find(h, want, 1, true) then return true end end
+        return false
+    end
+    -- Could `node` be true of such a thing, and could it be false of one.
+    local function can(node)
+        local op = node.op
+        if op == "has" and node.field == field then
+            local yes, no = false, false
+            for _, h in ipairs(have) do
+                if match(node, h) then yes = true else no = true end
+            end
+            return yes, no
+        elseif op == "not" then
+            local yes, no = can(node.node)
+            return no, yes
+        elseif op == "and" then
+            local yes, no = true, false
+            for _, child in ipairs(node.list) do
+                local y, n = can(child)
+                yes = yes and y
+                no = no or n
+            end
+            return yes, no
+        elseif op == "or" then
+            local yes, no = false, true
+            for _, child in ipairs(node.list) do
+                local y, n = can(child)
+                yes = yes or y
+                no = no and n
+            end
+            return yes, no
+        end
+        return true, true
+    end
+    return (can(tree))
+end
+
 -- Is there anything to search for?
 function Query.empty(tree) return tree.op == "and" and #tree.list == 0 end
 

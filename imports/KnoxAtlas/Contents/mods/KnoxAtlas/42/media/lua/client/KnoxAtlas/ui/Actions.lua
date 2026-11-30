@@ -939,7 +939,7 @@ end
 function Actions.whyThis(result)
     return { id = "why", icon = "map_question", label = function() return t("whyThis") end, children = function()
         local Packs = require "KnoxAtlas/Packs"
-        local lines = Why.lines(result, { say = t, ago = function(newest) return Actions.ago(getGameTime():getWorldAgeHours() - newest) end, chance = Loot.word,
+        local lines = Why.lines(result, { say = t, now = getTimestamp(), ago = function(newest) return Actions.ago(getGameTime():getWorldAgeHours() - newest) end, chance = Loot.word,
             source = function(id) local p = Packs.providers[id] return p and p.manifest and p.manifest.name or id end })
         local rows = {}
         for i, line in ipairs(lines) do rows[#rows + 1] = { id = "why" .. tostring(i), info = true, label = line } end

@@ -37,7 +37,7 @@ Manifest fields, all required unless marked:
 - `domains`: what the pack holds. This version reads `places`; others are named to the player as not read.
 - `builds`: game versions the data is for, such as `"42"` or `"42.22"`. A pack for another build is not used.
 - `maps`: the maps it is for, as the game names them (`"Muldraugh, KY"`), or `"*"` for any. A pack for maps that are not loaded is not used.
-- `updated` (optional): the date of the data.
+- `updated` (optional): the date of the data, written `2026-11-20` (year, month, day; an ISO date-time such as `2026-11-20T08:00:00Z` is also read, by its date: the time and zone are ignored). It gives a listed place its age ("data 9 d old"), counted in whole days from the midnight (UTC) that starts the date, so it is right to within a day. Left out, not a real calendar day, or after today, the age is said not to be known, with which of the three in Why this result. Where several sources list a place, the row shows the oldest of their dates, and not known if any of them gives none that can be read; Why this result gives each source's.
 - `schema` (optional): the version of the records and fields, a whole number. Left out, it is 1. This version reads schema 1; a pack in a newer one is not used (the kept copy of an older version is, marked stale) and the source says why.
 - `access` (optional, at most 160 characters): on what basis the data may be used, such as "own survey" or "published by its owner under the licence above". Without it the source waits for the player to allow it from its menu; it is not used until then.
 - `retention` (optional): how many days, from 0 to 3650, a copy may be kept after the pack was last read. 0 means no copy at all. Left out, KnoxAtlas keeps one for 90 days.

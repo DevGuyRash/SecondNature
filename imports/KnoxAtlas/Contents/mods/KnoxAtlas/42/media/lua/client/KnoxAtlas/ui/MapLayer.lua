@@ -534,7 +534,9 @@ function MapLayer.draw(map)
 
     -- Pins that would overlap are merged into one with a count.
     local groups, order = {}, {}
-    for _, p in ipairs(Select.pins) do
+    -- Never more than the player's setting, whatever was pinned before it changed.
+    for i = 1, math.min(#Select.pins, Options.get("pins")) do
+        local p = Select.pins[i]
         local x, y = to(p.target.x, p.target.y)
         if inside(map, x, y, SIZE) then
             local k = math.floor(x / (SIZE + 4)) * 1000 + math.floor(y / (SIZE + 4))
@@ -615,7 +617,7 @@ function MapLayer.drawMini(map)
         local ux, uy = to(x, y)
         if ux > 8 and uy > 8 and ux < map.width - 8 and uy < map.height - 8 then pin(map, ux, uy, icon, c, 14) end
     end
-    for i = 1, math.min(#Select.pins, 30) do dot(Select.pins[i].target.x, Select.pins[i].target.y, Select.pins[i].target.icon, Select.pins[i].color) end
+    for i = 1, math.min(#Select.pins, Options.get("pins"), 30) do dot(Select.pins[i].target.x, Select.pins[i].target.y, Select.pins[i].target.icon, Select.pins[i].color) end
     local stop = Route.nextStop()
     if stop then dot(stop.x, stop.y, "map_target", { 0.55, 0.75, 1 }) end
 end

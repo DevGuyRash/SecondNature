@@ -315,16 +315,17 @@ do
         eq(lines({ kind = "fixture", parts = { "A" }, evidence = { "likely" } }), "why_kind:kind_fixture;A;why_evidence:ev_likely", "no chance given: not made up")
         local listed = { sources = { "a", "b" }, nameFrom = "a", independent = 2, others = { { field = "name", from = "b", value = "Hall" }, { field = "cat", from = "b", value = "x" } } }
         eq(lines({ kind = "listed", why = { "name=hall" }, listed = listed, evidence = { "listed" } }),
-            "why_kind:kind_listed;why_matched:why_name:hall;why_listed:listedMore:A|1;why_listedNote:listedAgree:2;why_listedNote:listedOther:B|Hall;why_listedNote:listedNoFloor;why_evidence:ev_listed",
+            "why_kind:kind_listed;why_matched:why_name:hall;why_listed:listedMore:A|1;why_listedNote:listedAgree:2;why_listedNote:listedOther:B|Hall;why_listedNote:listedNoFloor;why_listedAgeNone:A;why_listedAgeNone:B;why_evidence:ev_listed",
             "two sources, they agree, one calls it another name, no floor; the other field is not a name")
         listed = { sources = { "a" }, independent = 1, others = {}, z = 0 }
-        eq(lines({ kind = "listed", why = { "name=hall" }, listed = listed, evidence = { "listed" } }), "why_kind:kind_listed;why_matched:why_name:hall;why_listed:listedFrom:A;why_evidence:ev_listed")
+        eq(lines({ kind = "listed", why = { "name=hall" }, listed = listed, evidence = { "listed" } }), "why_kind:kind_listed;why_matched:why_name:hall;why_listed:listedFrom:A;why_listedAgeNone:A;why_evidence:ev_listed", "no date from the source: its age is said not to be known, for each source")
     end)
     test("why this result is an entry of every result's menu, with a row for each line", function()
         index()
         UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
         getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
         getText = getText or function(k) return k end
+        getTimestamp = getTimestamp or function() return 1700000000 end
         local Actions = require "KnoxAtlas/ui/Actions"
         local result = { kind = "item", why = { "name=hammer", "cat=tool" }, evidence = { "seen" }, newest = 90 }
         local before = #Actions.place

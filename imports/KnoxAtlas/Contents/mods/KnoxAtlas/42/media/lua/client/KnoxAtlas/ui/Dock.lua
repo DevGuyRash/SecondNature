@@ -477,6 +477,8 @@ local function tripView()
     local rows, number = {}, 0
     local view, legs = Trip.view, {}
     for _, leg in ipairs(Route.legs) do legs[leg.stop.id] = leg end
+    -- Whether each stop and the end are reached in daylight (by the time estimated for each).
+    local light, lightEnd = Navigate.dusk(Route.etas(view and view.remaining or nil, nil))
     for _, stop in ipairs(Route.plan.stops) do
         local target = Targets.stop(stop)
         local leg, sub = legs[stop.id], nil
@@ -496,6 +498,8 @@ local function tripView()
             elseif #via > 0 then sub = sub .. "  -  " .. t("viaRoads", table.concat(via, ", ")) end
             if leg.missing then sub = t("withoutChosen") .. "  -  " .. sub end
         end
+        -- Whether it is reached in daylight, on a line of its own under the rest (the subtitle is one line cut to fit).
+        local dusk = (not stop.done and leg and not leg.pending) and light[stop.id] or nil
         -- The rules the player set for it, before what is worked out.
         local rules = {}
         if stop.locked and not stop.back then rules[#rules + 1] = t("ruleLocked") end
@@ -508,7 +512,7 @@ local function tripView()
         if stop.dwell then rules[#rules + 1] = t("ruleDwell", tostring(stop.dwell)) end
         if stop.approach then rules[#rules + 1] = t("ruleApproach", Game.distance(Util.dist(stop.x, stop.y, stop.approach.x, stop.approach.y))) end
         if #rules > 0 then sub = table.concat(rules, ", ") .. ((sub and sub ~= "") and ("  -  " .. sub) or "") end
-        rows[#rows + 1] = { title = stop.name, sub = sub or "", number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
+        rows[#rows + 1] = { title = stop.name, sub = not dusk and (sub or "") or nil, lines = dusk and { sub or "", dusk } or nil, number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
             menu = placeMenu(target), run = function() Actions.centerOn(stop.x, stop.y) end }
     end
     -- An order rule the stops break (a saved route that could not be put right): kept,
@@ -576,17 +580,17 @@ local function tripView()
     if lo then sub = sub .. " " .. t("etaRange", Util.duration(lo), Util.duration(hi)) end
     if steady then sub = sub .. "  -  " .. t("etaSteady", Util.duration(steady)) end
     if dwell > 0 then sub = sub .. "  -  " .. t("etaDwell", Util.duration(dwell)) end
-    local player = Game.player()
-    local range, _, rangeLo, rangeHi = nil, nil, nil, nil
-    if player then range, _, rangeLo, rangeHi = Vehicles.range(player) end
-    if range then
-        -- Short of fuel is said when even the hopeful end falls short; may be, when only the low end does.
-        if (rangeHi or range) < total then rows[#rows + 1] = { title = t("fuelShort", Game.distance(total - range)), color = Theme.bad, icon = "map_fuel",
-            run = function() Actions.nearestFuel() end }
-        elseif rangeLo and rangeLo < total then rows[#rows + 1] = { title = t("fuelMaybeShort", Game.distance(rangeLo), Game.distance(rangeHi)), color = Theme.accent, icon = "map_fuel",
-            run = function() Actions.nearestFuel() end }
-        else sub = sub .. "  -  " .. (rangeLo and t("fuelRangeBetween", Game.distance(rangeLo), Game.distance(rangeHi)) or t("fuelRange", Game.distance(range))) end
+    -- The fuel the rest of the route needs against the tank, for the vehicle the player is in, and whether
+    -- the end is reached in daylight: each on a row of its own, the verdict first and the rest under it
+    -- broken to the row's width. The fuel row opens the nearest gas stations, its menu the gas stations
+    -- along the way (when it may not reach or is unsure) and the reasons.
+    local fuelRow = Navigate.fuelRow()
+    if fuelRow then
+        fuelRow.run = function() Actions.nearestFuel() end
+        fuelRow.menu = function(_, sx, sy, list) Menus.open(Actions.fuelChildren(), { surface = "trip", focus = list }, sx, sy) end
+        rows[#rows + 1] = fuelRow
     end
+    if lightEnd then rows[#rows + 1] = Navigate.lightRow(lightEnd) end
     return { title = Route.plan.name or t("route"), sub = sub, rows = rows, icon = "map_arroweast", trip = true }
 end
 
@@ -600,8 +604,13 @@ local function stamp(dock)
     local nav = ""
     -- The maneuver, the street and being off the route change what Navigate says.
     if dock.nav then nav = "n" .. tostring(v and v.turn) .. tostring(v and v.off) .. tostring(v and v.street) .. tostring(v and v.waiting) .. tostring(Trip.follow) .. tostring(Options.get("voice")) end
-    return look .. "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "") .. nav
+    -- The route and Navigate views also say how much light is left (the time in ten-minute steps) and what the
+    -- fuel needs (the vehicle the player is in and its tank to the nearest per cent: a refuel changes it).
+    local light = tostring(math.floor(getGameTime():getWorldAgeHours() * 6)) .. Vehicles.stamp(Game.player())
+    return look .. light .. "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Util.round(v.remaining / 10)) or "") .. nav
 end
+
+Dock.stamp, Dock.tripView = stamp, tripView -- the tests read them
 
 local function actionButton(b, action, ctx, label)
     b.action, b.ctx, b.open = action, ctx, nil

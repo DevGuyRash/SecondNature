@@ -7,6 +7,7 @@ local Navigate = require "KnoxAtlas/ui/Navigate"
 local Trip = require "KnoxAtlas/Trip"
 local Route = require "KnoxAtlas/Route"
 local Vehicles = require "KnoxAtlas/Vehicles"
+local Fuel = require "KnoxAtlas/Fuel"
 local Options = require "KnoxAtlas/Options"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
@@ -82,8 +83,8 @@ function Hud:prerender()
     self:announce(view)
     local main, sub = self:lines(view)
     local player = Game.player()
-    local range = player and Vehicles.range(player)
-    local warn = range and range < view.total and t("fuelShort", Game.distance(view.total - range)) or nil
+    local fuel = player and Vehicles.assess(player, view.total)
+    local warn = fuel and Fuel.hud(fuel, t) or nil
     local w = math.max(Theme.width(main, Theme.medium), Theme.width(sub), warn and Theme.width(warn) or 0) + 72
     w = Util.clamp(w, 260, getCore():getScreenWidth() * 0.5)
     local h = Theme.mediumH + Theme.smallH * (warn and 2 or 1) + 14

@@ -25,6 +25,8 @@ local Revisit = require "KnoxAtlas/Revisit"
 local Journal = require "KnoxAtlas/Journal"
 local Others = require "KnoxAtlas/Others"
 local Watched = require "KnoxAtlas/Watched"
+local Dusk = require "KnoxAtlas/Dusk"
+local Gas = require "KnoxAtlas/Gas"
 local Game = { ready = false }
 
 function Game.player() return getSpecificPlayer(0) end
@@ -1330,6 +1332,30 @@ end
 Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, priorOn = function() return Options.get("riskMap") end, sightings = sightedNow, later = function(step, done, failed) Work.now("route", step, done, failed) end,
     background = function(step, done, failed, key) Work.now(key or "routePreview", step, done, failed) end }
 Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end, offMs = function() return Options.get("reroute") * 1000 end }
+
+-- Today's dawn and dusk and the time now, as the game's own foraging code reads them
+-- (forageSystem.getTimeOfDay: getClimateManager():getSeason():getDawn() / :getDusk(), against
+-- getGameTime():getTimeOfDay()). Nil, with why, where any of it cannot be read: a day that never ends
+-- or never begins is said as such, and a clock or length of day that is not a sane number is not used.
+function Game.daylight()
+    local time, climate = getGameTime(), getClimateManager()
+    local season = climate and climate:getSeason()
+    if not (time and season) then return nil, "noDusk" end
+    -- A world where the sun never sets (or never rises) is read as that, not as unknown.
+    if season:isEndlessDay() then return { endless = "day" } end
+    if season:isEndlessNight() then return { endless = "night" } end
+    local tod, dawn, dusk, perDay = time:getTimeOfDay(), season:getDawn(), season:getDusk(), time:getMinutesPerDay()
+    if not (Util.num(tod, 0, 24) and Util.num(dawn, 0, 24) and Util.num(dusk, 0, 24) and dawn < dusk and Util.num(perDay, 1e-3, 1e6) and perDay > 0) then return nil, "noDusk" end
+    -- minutesPerDay is the real minutes in a game day at normal speed: a game day is 24 hours.
+    return { tod = tod, dawn = dawn, dusk = dusk, perSecond = 24 / (perDay * 60) }
+end
+Dusk.env = { read = function() return Game.daylight() end }
+Gas.env = {
+    square = function(x, y, z) local cell = getCell() return cell and cell:getGridSquare(x, y, z) or nil end,
+    infinite = function() return SandboxVars ~= nil and SandboxVars.FuelStationGasInfinite == true end,
+    lineStepper = Route.lineStepper, progress = Route.progress, busy = Route.working, position = Game.position,
+    -- The route and its legs: a leg finished by Route.calculate bumps only legSerial.
+    version = function() return tostring(Route.version) .. ":" .. tostring(Route.legSerial or 0) end }
 
 Snap.extra.route = function() return Route.summary() end
 Snap.extra.trip = function()

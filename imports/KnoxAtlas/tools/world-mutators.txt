@@ -888,7 +888,9 @@ emptyIt	ItemContainer
 emptyLiquid	InventoryItem
 fillContainer	ItemPickerJava
 fillContainerType	ItemPickerJava
+getModData	IsoObject
 getOrCreate	ModData
+getPipedFuelAmount	IsoObject
 lockServerUpdate	BaseVehicle
 luautils.equipItems	vanilla shared/luautils.lua
 luautils.walk	vanilla shared/luautils.lua

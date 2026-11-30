@@ -72,7 +72,7 @@ GAME_GLOBALS = {"getTimestampMs", "getGameTime", "getText", "isClient", "getCore
     "isMouseButtonDown", "isCtrlKeyDown", "isShiftKeyDown", "getNumActivePlayers", "getSoundManager", "getPlayerVehicleDashboard", "getPlayerLoot",
     "getPlayerHotbar", "getMouseYScaled", "getMouseXScaled", "getModFileReader", "getLotDirectories", "getFileWriter",
     "getFileReader", "getAverageFPS", "getActivatedMods", "fileExists", "ISMoveableSpriteProps", "ISInventoryPane", "getCell",
-    "getOnlinePlayers", "IsoDoor"}
+    "getOnlinePlayers", "IsoDoor", "getClimateManager", "SandboxVars"}
 
 
 def check_global_reads():

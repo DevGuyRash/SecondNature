@@ -48,6 +48,10 @@ test("Navigate shows the next maneuver, the street, the stops with both time mea
     Game.distance = function(d) return tostring(math.floor(d)) .. "m" end
     Game.known = function() return true end
     Game.steadySpeed = function() return 10 end
+    -- The view also asks for the player's vehicle (fuel) and the game's dusk: no player, no dusk here.
+    local splayer, sdaylight = Game.player, Game.daylight
+    Game.player = function() return nil end
+    Game.daylight = function() return nil, "noDusk" end
     local ok, why = pcall(function()
     town2() px, py, now, driving = 100, 60, 0, true
     Game.position = function() return px, py, 0 end
@@ -64,15 +68,17 @@ test("Navigate shows the next maneuver, the street, the stops with both time mea
     eq(string.find(v.title, "turnIn", 1, true) ~= nil, true, "the next turn is the first thing said")
     eq(v.rows[1].title, "navOn(A St)", "the street the player is on")
     -- Every stop still to go, nearest first, with how far and how long, each meaning of the time.
+    -- The distance and the time are a stop row's subtitle, or its first line when the light is said on a second one.
+    local function said(row) return row.sub or row.lines[1] end
     local stops = {}
     for _, row in ipairs(v.rows) do if row.number then stops[#stops + 1] = row end end
     eq(#stops, 2) eq(stops[1].title, "One") eq(stops[2].title, "Two")
-    eq(string.find(stops[1].sub, "etaExpected", 1, true) ~= nil, true, "the expected time")
-    eq(string.find(stops[1].sub, "etaSteady", 1, true) ~= nil, true, "the time at the steady speed")
-    eq(string.find(stops[1].sub, "etaDwell", 1, true), nil, "no stay before the first")
-    eq(string.find(stops[2].sub, "etaDwell(600 s", 1, true) ~= nil or string.find(stops[2].sub, "etaDwell(10 min", 1, true) ~= nil, true, "ten minutes at the first stop, apart")
+    eq(string.find(said(stops[1]), "etaExpected", 1, true) ~= nil, true, "the expected time")
+    eq(string.find(said(stops[1]), "etaSteady", 1, true) ~= nil, true, "the time at the steady speed")
+    eq(string.find(said(stops[1]), "etaDwell", 1, true), nil, "no stay before the first")
+    eq(string.find(said(stops[2]), "etaDwell(600 s", 1, true) ~= nil or string.find(said(stops[2]), "etaDwell(10 min", 1, true) ~= nil, true, "ten minutes at the first stop, apart")
     -- The distance to the first stop is what is left of its leg: the view's, not the leg's whole length.
-    eq(stops[1].sub:find("^" .. tostring(math.floor(Trip.view.remaining)) .. "m") ~= nil, true)
+    eq(said(stops[1]):find("^" .. tostring(math.floor(Trip.view.remaining)) .. "m") ~= nil, true)
     -- Off the route: said, with how far.
     px, py = 180, 50 now = 1500 Trip.update(px, py, 0)
     v = Navigate.view(nil, nil)
@@ -90,6 +96,7 @@ test("Navigate shows the next maneuver, the street, the stops with both time mea
     Route.pace.drive = pace
     Route.clear() Route.resetUndo()
     end)
+    Game.player, Game.daylight = splayer, sdaylight
     Game.position, Game.distance, Game.known, Game.steadySpeed, getText = sp, sd, sk, ss, sg
     if not ok then error(why, 0) end
 end)

@@ -9,6 +9,10 @@ local Route = require "KnoxAtlas/Route"
 local Trip = require "KnoxAtlas/Trip"
 local Game = require "KnoxAtlas/Game"
 local Sightings = require "KnoxAtlas/Sightings"
+local Vehicles = require "KnoxAtlas/Vehicles"
+local Fuel = require "KnoxAtlas/Fuel"
+local Dusk = require "KnoxAtlas/Dusk"
+local Travel = require "KnoxAtlas/Travel"
 local Options = require "KnoxAtlas/Options"
 local Util = require "KnoxAtlas/Util"
 local Navigate = {}
@@ -27,6 +31,36 @@ function Navigate.lines(view)
     if view.direct then return t("headFor", view.compass, Game.distance(view.remaining)), sub end
     local x, y = Game.position()
     return t("continueOn", view.street and Game.known(x, y) and view.street or t("theRoad")), sub
+end
+
+-- What the rest of the route needs in fuel against the tank of the vehicle the player is in: the
+-- assessment (Fuel.assess) and its words ({ row, tone, why }), or nil when the player is in no vehicle.
+function Navigate.fuel()
+    local player = Game.player()
+    local a = player and Vehicles.assess(player, Vehicles.tilesToGo())
+    if not a then return nil end
+    return a, Fuel.lines(a, t, Game.distance)
+end
+
+-- The row for what the fuel needs, the verdict as its title and the rest in lines under it (which
+-- Rows breaks to the width of the list, where a subtitle would be cut), or nil when there is no
+-- vehicle or no route left. Colored when it may not reach or is unsure.
+function Navigate.fuelRow()
+    local _, fuel = Navigate.fuel()
+    if not (fuel and fuel.title) then return nil end
+    return { title = fuel.title, lines = fuel.lines, icon = "map_fuel", color = fuel.tone == "bad" and Theme.bad or (fuel.tone == "maybe" and Theme.accent or nil) }
+end
+
+-- The row for whether the end of the route is reached in daylight (`text` from Navigate.dusk).
+function Navigate.lightRow(text) return { title = t("duskEndTitle"), lines = { text } } end
+
+-- Whether each of `etas` (Route.etas) is reached in daylight, in words (nil for a stop whose way is
+-- still being worked out), by the stop's id; and the last one's, the end of the route. The driving
+-- time is a range once earlier trips have been timed (Travel.interval).
+function Navigate.dusk(etas)
+    local list, byStop = Dusk.stops(etas, Travel.interval), {}
+    for i, d in ipairs(list) do byStop[etas[i].stop.id] = Dusk.text(d, t) end
+    return byStop, etas[#etas] and byStop[etas[#etas].stop.id] or nil
 end
 
 -- How far and how long to a stop, in words: the expected time, the time at the speed the
@@ -80,12 +114,19 @@ function Navigate.view(placeMenu, centerOn)
     end
     local risk = Navigate.riskRow()
     if risk then rows[#rows + 1] = risk end
+    -- The fuel the rest of the route needs, said once there is a vehicle and a route.
+    local fuelRow = Navigate.fuelRow()
+    if fuelRow then rows[#rows + 1] = fuelRow end
     local etas = Route.etas(view and view.remaining or nil, Game.steadySpeed())
     if #etas > 0 then
+        local light = Navigate.dusk(etas)
         rows[#rows + 1] = { header = true, title = t("navStops", tostring(#etas)) }
         for i, e in ipairs(etas) do
+            e.dusk = light[e.stop.id]
             local target = Targets.stop(e.stop)
-            rows[#rows + 1] = { title = e.stop.name, sub = Navigate.etaText(e), number = tostring(i), menu = placeMenu and placeMenu(target) or nil,
+            -- The light on a line of its own: the subtitle is one line, cut to fit.
+            local text = Navigate.etaText(e)
+            rows[#rows + 1] = { title = e.stop.name, sub = not e.dusk and text or nil, lines = e.dusk and { text, e.dusk } or nil, number = tostring(i), menu = placeMenu and placeMenu(target) or nil,
                 run = centerOn and function() centerOn(e.stop.x, e.stop.y) end or nil }
         end
     end

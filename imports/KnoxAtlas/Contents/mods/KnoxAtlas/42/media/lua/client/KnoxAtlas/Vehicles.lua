@@ -5,6 +5,7 @@ local Log = require "KnoxAtlas/Log"
 local Snap = require "KnoxAtlas/Snap"
 local Util = require "KnoxAtlas/Util"
 local Travel = require "KnoxAtlas/Travel"
+local Fuel = require "KnoxAtlas/Fuel"
 local Vehicles = { fuel = {}, sample = nil }
 
 local function title(v)
@@ -128,24 +129,51 @@ function Vehicles.tick(player, now)
     end
 end
 
--- Tiles the current vehicle can still cover, or nil when nothing is known yet; with
--- enough drives also a low and high end, from the spread of what was learned.
-function Vehicles.range(player)
-    local v = player:getVehicle()
+-- What the rest of the route needs in fuel against what the tank of the vehicle the player is in
+-- holds (Fuel.assess), from the rate learned for this vehicle in this context. nil when the player
+-- is in no vehicle. `tiles` is the distance still to go.
+function Vehicles.assess(player, tiles)
+    local v = player and player:getVehicle()
     if not v then return nil end
-    local fuel = tank(v)
-    if not fuel then return nil end
+    local fuel, capacity = tank(v)
     local state = Vehicles.state(v)
-    local s = Travel.fuelFor(v:getScriptName(), state.towing and state.trailer or false, state.load)
-    if not s then
+    local script = v:getScriptName()
+    -- What it tows is part of the context.
+    local towing = state.towing and state.trailer or false
+    local input = { tiles = tiles, tank = fuel, capacity = capacity, min = Travel.MIN, towing = state.towing or false, n = 0,
+        -- A leg still being worked out is a placeholder: the distance is not final.
+        working = Route.working() }
+    local s, from = Travel.fuelFor(script, towing, state.load)
+    if s and s.mean > 0 then
+        input.n, input.mean, input.from = s.n, s.mean, from
+        input.sd = s.n >= Travel.MIN and Travel.sd(s) or nil
+        -- The vehicle alone stands in for a context with too few drives: learned without this load.
+        input.other = from == "vehicle" and Travel.context(script, towing, state.load) ~= script
+    elseif not s then
+        local own = Travel.fuel[Travel.context(script, towing, state.load)]
+        input.n = own and own.n or 0
         -- From before the statistics were kept: one figure, no spread, and never for towing.
-        if state.towing then return nil end
-        local per = Vehicles.fuel[v:getScriptName()]
-        if not per or per <= 0 then return nil end
-        return fuel / per, fuel
+        local per = Vehicles.fuel[script]
+        if not state.towing and per and per > 0 then input.n, input.mean, input.from = nil, per, "legacy" end
+    else
+        input.n = s.n
     end
-    local est, lo, hi = Travel.range(fuel, s)
-    return est, fuel, lo, hi
+    return Fuel.assess(input)
+end
+
+-- The vehicle the player is in and how full its tank is, to the nearest per cent: what changes
+-- when the vehicle changes or is refuelled, for the panels that say what the fuel needs.
+function Vehicles.stamp(player)
+    local v = player and player:getVehicle()
+    if not v then return "" end
+    local fuel, capacity = tank(v)
+    return tostring(v:getKeyId()) .. ":" .. ((fuel and capacity and capacity > 0) and tostring(Util.round(fuel / capacity * 100)) or "?")
+end
+
+-- The distance still to go on the route, in tiles: what is left while it is followed, else all of it.
+function Vehicles.tilesToGo()
+    local left = Route.remaining and Route.remaining() or nil
+    return left or Route.length or 0
 end
 
 return Vehicles

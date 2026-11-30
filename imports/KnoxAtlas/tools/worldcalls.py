@@ -48,8 +48,11 @@ VERBS = ("set add remove transmit send sync request spawn put clear delete destr
          "dump damage burn kill explode empty take give move teleport reset change apply consume break repair unlock "
          "lock open close toggle center").split()
 VERB = re.compile(r"^(" + "|".join(VERBS) + r")($|[A-Z_0-9])", re.I)
-# Not caught by a verb: creates the table in the save's ModData.
-EXTRA = {"getOrCreate": "ModData"}
+# Not caught by a verb: creates the table in the save's ModData; rolls a pump's fuel the first time it
+# is asked, which draws random numbers, may add a sign object to a neighbouring square, writes the level
+# into the object's mod data and transmits it (javap of IsoObject.getPipedFuelAmount); makes the object's
+# mod data table where it has none.
+EXTRA = {"getOrCreate": "ModData", "getPipedFuelAmount": "IsoObject", "getModData": "IsoObject"}
 VANILLA_SENDS = re.compile(r"\bsendClientCommand\s*\(|\bsendServerCommand\s*\(|[:.]transmit\w*\s*\(|\bISTimedActionQueue\.add(After)?\s*\(")
 VANILLA_EXTRA = {"ISTimedActionQueue.add": "queues a timed action for the player",
                  "ISTimedActionQueue.addAfter": "queues a timed action for the player",
@@ -58,6 +61,7 @@ VANILLA_EXTRA = {"ISTimedActionQueue.add": "queues a timed action for the player
 # Calls on the list that the shipped Lua makes, and why each is allowed: (file under
 # KnoxAtlas/, name) -> reason. An entry that no longer matches a call is a problem too.
 ALLOWED = {
+    ("Gas.lua", "getModData"): "read only, and only after hasModData() says the pump's table is there, so none is made; the pump's level is never asked for with getPipedFuelAmount",
     ("ui/Ask.lua", "addChild"): "ISUIElement:addChild on the mod's own dialog, not IsoObject",
     ("ui/Dock.lua", "addChild"): "ISUIElement:addChild on the mod's own panel",
     ("ui/SearchBox.lua", "addChild"): "ISUIElement:addChild on the mod's own search panel",

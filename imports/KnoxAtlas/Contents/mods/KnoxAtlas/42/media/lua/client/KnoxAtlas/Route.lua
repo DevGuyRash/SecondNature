@@ -1927,6 +1927,65 @@ end
 -- Makes a leg's boxes now (Route.calculate does, as each leg is worked out).
 function Route.prepareLeg(l) if #l.pts >= 4 then boxesOf(l) end end
 
+-- The route still to go as one line of flat points { x1, y1, x2, y2, ... }: the legs in order, the
+-- first from where the player is on it while it is being followed (Trip keeps `at`, `index` and
+-- `cum` on the leg), so road already driven is not in it. Not followed, it is the whole route.
+-- A point equal to the one before it is left out (the player standing on a vertex, a leg that ends
+-- where the next begins), so no segment is of no length. Made a few points at a time:
+-- Route.lineStepper(limit)() gives the next table of at most `limit` points (flat), nil at the end.
+function Route.lineStepper()
+    local i, p, lastX, lastY = 1, nil, nil, nil
+    return function(limit)
+        local out = {}
+        local function push(x, y)
+            if x == lastX and y == lastY then return end
+            out[#out + 1], out[#out + 2], lastX, lastY = x, y, x, y
+        end
+        while #out < limit * 2 do
+            local l = Route.legs[i]
+            if not l then break end
+            local pts = l.pts
+            local n = #pts / 2
+            if not p then
+                p = 1
+                if n >= 2 and i == 1 and l.index and l.cum and l.at and Route.plan and Route.plan.active then
+                    local bi = math.min(math.max(l.index, 1), n - 1)
+                    local span = l.cum[bi + 1] - l.cum[bi]
+                    local t = span > 0 and Util.clamp((l.at - l.cum[bi]) / span, 0, 1) or 0
+                    push(pts[bi * 2 - 1] + t * (pts[bi * 2 + 1] - pts[bi * 2 - 1]), pts[bi * 2] + t * (pts[bi * 2 + 2] - pts[bi * 2]))
+                    p = bi + 1
+                end
+            end
+            if p > n then i, p = i + 1, nil
+            else
+                push(pts[p * 2 - 1], pts[p * 2])
+                p = p + 1
+            end
+        end
+        if #out == 0 then return nil end
+        return out
+    end
+end
+
+function Route.remainingLine()
+    return Route.lineStepper()(math.huge) or {}
+end
+
+-- How far along the leg being followed the player is, in tiles: what has been driven of it. Nothing
+-- when the route is not being followed. The line still to go starts here.
+function Route.progress()
+    local l = Route.legs[1]
+    if l and l.at and Route.plan and Route.plan.active then return l.at end
+    return 0
+end
+
+-- Whether any leg is still being worked out: what the route says of the distance is not final.
+function Route.working()
+    if Route.busy then return true end
+    for _, l in ipairs(Route.legs) do if l.pending or l.waiting then return true end end
+    return false
+end
+
 -- How far a point is from the route still to go, or nil when there is none. Also the work it
 -- took (boxes looked at, segments measured, boxes made), for a caller that budgets it. The
 -- nearest group of chunks is looked into first, then every group and chunk nearer than the best

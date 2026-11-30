@@ -532,14 +532,56 @@ local function itemNames(types)
     return table.concat(order, ", ")
 end
 
--- The vanilla items with RemoveUnhappinessWhenCooked = true (media/scripts).
-local removesUnhappiness = {}
-for _, name in ipairs({"Acorn", "AligatorGar", "BaitFish", "BlackCrappie", "BlueCatfish", "Bluegill", "BrusselSprouts", "ChannelCatfish",
-        "DeadBird", "DeadRabbit", "DeadSquirrel", "Eggplant", "FlatheadCatfish", "FreshwaterDrum", "GreenSunfish", "HalloweenPumpkin",
-        "LargemouthBass", "Leek", "Muskellunge", "OpenBeans", "Paddlefish", "Potato", "Pumpkin", "PumpkinSeed", "PumpkinSmashed",
-        "RedearSunfish", "Sauger", "SmallmouthBass", "SpottedBass", "Squash", "StripedBass", "SweetPotato", "Walleye", "WhiteBass",
-        "WhiteCrappie", "YellowPerch"}) do
-    removesUnhappiness["Base." .. name] = true
+-- Whether cooking takes this food's unhappiness away: its script's
+-- RemoveUnhappinessWhenCooked. Lua cannot read that field, but the game keeps
+-- every script body it loaded for an item (BaseScriptObject:getLoadedScriptBodies:
+-- mod, body, mod, body..., the game's own then each mod's override, in load order),
+-- so it is read from there as the game reads it: a parameter counts only once a
+-- comma ends it (ScriptParser), at the item's own level (not inside a nested
+-- block), key before the first "=" compared whole and in any case, and only the
+-- value "true" (any case) is true (Item.DoParam, Boolean.parseBoolean). The last
+-- one set wins. Cached per type and script version (a script reload starts again).
+-- Not seen: a mod that changes the flag from Lua at run time (Item:DoParam, as
+-- item-tweaker mods do) leaves no script body behind.
+local function lastFlag(text, key, current)
+    -- The item's own level: inside its block, which opens at the first brace
+    -- (a body reads "item Potato { ... }"); nested blocks come later.
+    local base = text:find("{", 1, true) and 1 or 0
+    local depth, start = 0, 1
+    for index = 1, #text do
+        local c = text:sub(index, index)
+        if c == "{" then
+            depth, start = depth + 1, index + 1
+        elseif c == "}" then
+            depth, start = depth - 1, index + 1
+        elseif c == "," then
+            if depth == base then
+                local param = text:sub(start, index - 1)
+                local name, value = param:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+                if name and name:lower() == key then current = value:lower() == "true" end
+            end
+            start = index + 1
+        end
+    end
+    return current
+end
+Hover.lastFlag = lastFlag
+
+local removesCache = {}
+function Hover.removesUnhappiness(item)
+    local fullType = read(function() return item:getFullType() end, nil)
+    local script = read(function() return item:getScriptItem() end, nil)
+    if not fullType or not script then return false end
+    local version = tostring(read(function() return script:getScriptVersion() end, ""))
+    local cached = removesCache[fullType]
+    if cached and cached.version == version then return cached.removes end
+    local removes = false
+    local bodies = read(function() return script:getLoadedScriptBodies() end, nil)
+    for index = 0, bodies and bodies:size() - 1 or -1 do
+        removes = lastFlag(tostring(bodies:get(index) or ""), "removeunhappinesswhencooked", removes)
+    end
+    removesCache[fullType] = {version = version, removes = removes}
+    return removes
 end
 
 -- Everything else the game's food tooltip says (Food.DoTooltip,
@@ -577,9 +619,8 @@ function Hover.gameLines(player, item, frozen)
             add({{"Dangerous uncooked: ", colors.bad}, {"cook it before eating.", colors.text}})
         end
     end
-    -- Cooking takes the unhappiness away: the script's RemoveUnhappinessWhenCooked,
-    -- which Lua cannot read (a field, no getter), so the game's own list.
-    if removesUnhappiness[read(function() return item:getFullType() end, "")] and not cooked and not burnt then
+    -- Cooking takes the unhappiness away (the script says so).
+    if Hover.removesUnhappiness(item) and not cooked and not burnt then
         add({{say("Tooltip_food_CookToRemoveUnhappiness", "Cook to remove happiness malus."), colors.warn}})
     end
     if (read(function() return item:isGoodHot() end, false) or read(function() return item:isBadCold() end, false))

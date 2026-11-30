@@ -210,9 +210,38 @@ do
     lines = Hover.fullLines({}, stew)
     assert(find(lines, "Contains: Carrots x2, Salt") and find(lines, "Better hot."), table.concat(texts(lines), " | "))
     -- Cooking takes unhappiness away only where the game's script says so: a potato, not a pie.
-    local potato = food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return "Base.Potato" end})
-    local pie = food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return "Base.PieWhole" end})
+    -- Read from the script bodies the game keeps for each item (mod, body, mod, body...,
+    -- in load order); the last value set wins, as when the game applies them.
+    local function scripted(fullType, bodies)
+        return food({cookable = true, cook = 20, burn = 60, unhappy = 5, getFullType = function() return fullType end,
+            getScriptItem = function() return {getLoadedScriptBodies = function() return list(bodies) end} end})
+    end
+    -- (A body as the game keeps it: "item Potato { ... }", the item's header included.)
+    local potato = scripted("Base.Potato", {"pz-vanilla", "item Potato\n{\n DisplayName = Potato,\n RemoveUnhappinessWhenCooked = true,\n UnhappyChange = 5,\n}"})
+    local pie = scripted("Base.PieWhole", {"pz-vanilla", "{ DisplayName = Pie, UnhappyChange = 5, }"})
     assert(find(Hover.fullLines({}, potato), "Cook to remove happiness malus.") and not find(Hover.fullLines({}, pie), "happiness malus"))
+    -- A modded item, any letter case; and a mod overriding a vanilla item to false.
+    local fish = scripted("MyMod.Eel", {"mymod", "{ removeunhappinesswhencooked=TRUE, }"})
+    local squash = scripted("Base.Squash", {"pz-vanilla", "{ RemoveUnhappinessWhenCooked = true, }", "othermod", "{ RemoveUnhappinessWhenCooked = false, }"})
+    assert(Hover.removesUnhappiness(fish) and not Hover.removesUnhappiness(squash))
+    -- As the game parses it (ScriptParser, Item.DoParam, Boolean.parseBoolean): a value
+    -- counts only once a comma ends it; only "true" is true, so "0" or "true1" set false;
+    -- the key is matched whole; a nested block's own parameters are not the item's.
+    local flag = function(text) return Hover.lastFlag(text, "removeunhappinesswhencooked", false) end
+    assert(not flag("{ RemoveUnhappinessWhenCooked = true }"), "no comma: never read")
+    assert(not flag("{ RemoveUnhappinessWhenCooked = true1, }") and not flag("{ RemoveUnhappinessWhenCooked = yes, }"))
+    assert(not flag("{ RemoveUnhappinessWhenCooked = true, RemoveUnhappinessWhenCooked = 0, }"), "a later 0 sets false")
+    assert(not flag("{ NoRemoveUnhappinessWhenCooked = true, }"), "a longer key is another key")
+    assert(not flag("{ component X { RemoveUnhappinessWhenCooked = true, } }"), "inside a nested block")
+    assert(not flag("item Pie { component X { RemoveUnhappinessWhenCooked = true, } Weight = 1, }"), "nested, with the header")
+    assert(flag("{ component X { A = 1, } RemoveUnhappinessWhenCooked = True, }"))
+    -- A script reload (a new version) is read again, not taken from the cache.
+    local version, bodies = 1, {"pz-vanilla", "{ RemoveUnhappinessWhenCooked = true, }"}
+    local leek = food({getFullType = function() return "Base.Leek" end,
+        getScriptItem = function() return {getScriptVersion = function() return version end, getLoadedScriptBodies = function() return list(bodies) end} end})
+    assert(Hover.removesUnhappiness(leek))
+    bodies, version = {"pz-vanilla", "{ RemoveUnhappinessWhenCooked = false, }"}, 2
+    assert(not Hover.removesUnhappiness(leek), "reloaded: read again")
     -- The item's own script tooltip, translated.
     getText = function(key) return key == "Tooltip_CanOpener" and "Needs a can opener to be opened." or key end
     assert(find(Hover.fullLines({}, food({getTooltip = function() return "Tooltip_CanOpener" end})), "Needs a can opener to be opened."))

@@ -24,6 +24,8 @@ Options.windowText = {
     foodTooltip = {"Food tooltip", "Whose tooltip food shows: Second Nature's, with freshness, cooking times and effects, or the game's with ours under it."},
     cookTraining = {"Cooking practice", "When nobody is hungry, cooks raw food from the cupboards for Cooking XP and puts it back cold. What you carry is left alone."},
     logLevel = {"Log detail"},
+    autoRejoin = {"Rejoin the last server", "Back on the main menu or the server list, joins the server you last played on with the same account (its character) after a short countdown you can cancel."},
+    rejoinDelay = {"Rejoin after"},
 }
 
 -- Settings with a list of choices: their entries ({label, short, help}) and
@@ -52,6 +54,28 @@ local search = settings:getOption("searchNearby") or settings:addTickBox("search
 local guardOption = settings:getOption("autocookGuard") or settings:addTickBox("autocookGuard",
     "Watch stoves you turn on", true, "With food inside, an oven or microwave you switch on is switched off once everything is cooked, before anything burns.")
 function Options.autocookGuard() return guardOption:getValue() == true end
+local rejoinOption = settings:getOption("autoRejoin") or settings:addTickBox("autoRejoin",
+    "Rejoin the last server", true, "On the main menu or the server list, join the server you last played on with the same account (and so its character) after a countdown you can cancel. Needs the account's password saved.")
+function Options.autoRejoin() return rejoinOption:getValue() == true end
+
+-- PZ stores the combo's index. Keep this order stable.
+Options.rejoinSeconds = {0, 5, 10, 15, 30, 60}
+local rejoinEntries = {}
+for index, seconds in ipairs(Options.rejoinSeconds) do
+    rejoinEntries[index] = seconds == 0 and {label = "At once (0 seconds)", short = "At once"}
+        or {label = seconds .. " seconds", short = seconds .. " s"}
+end
+local rejoinDelay = settings:getOption("rejoinDelay")
+if not rejoinDelay then
+    rejoinDelay = settings:addComboBox("rejoinDelay", "Rejoin after", "How long the main menu or server list waits before rejoining. At once: no countdown.")
+    for _, entry in ipairs(rejoinEntries) do rejoinDelay:addItem(entry.label) end
+    rejoinDelay:setValue(3)
+end
+function Options.rejoinDelayIndex()
+    local index = tonumber(rejoinDelay:getValue())
+    return index and Options.rejoinSeconds[index] and index or 3
+end
+function Options.rejoinDelayMs() return Options.rejoinSeconds[Options.rejoinDelayIndex()] * 1000 end
 local practice = settings:getOption("practiceCare") or settings:addTickBox("practiceCare",
     "Use Yoga or Meditation for relief when useful", true,
     "When a suitable practice is likely to help, take a bounded care break without using up a training turn. Food, water, medicine and ready reading still take priority.")
@@ -215,6 +239,7 @@ function Options.foodTooltipIndex()
     return index and tooltips[index] and index or 1
 end
 choices("foodTooltip", tooltips, Options.foodTooltipIndex)
+choices("rejoinDelay", rejoinEntries, Options.rejoinDelayIndex)
 function Options.foodTooltip() return tooltips[Options.foodTooltipIndex()].id end
 
 function Options.cycleIndex()

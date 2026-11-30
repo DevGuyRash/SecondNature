@@ -14,6 +14,7 @@ require "XpSystem/ISUI/ISHealthPanel"
 local FoodHover = require "AutoMindful/FoodHover"
 local Autocook = require "AutoMindful/Autocook"
 local HealthPanel = require "AutoMindful/HealthPanel"
+require("AutoMindful/Rejoin").install()
 FoodHover.install()
 HealthPanel.install()
 Log.setLevelSource(Options.logLevel)

@@ -1,0 +1,365 @@
+-- Lifestyle takes worn bags off before Yoga, and before Meditation below rank
+-- 3, unless its sandbox keeps them on (ZenWellnessContextMenu.Options.*.onAction);
+-- Meditation also empties both hands for the session and refills them after.
+-- Off the body a bag weighs its full weight in the main inventory, so taking
+-- it off can overload the survivor, and a heavy one the game drops on the spot
+-- (IsoGameCharacter.setWornItem, when the inventory has no room for it). A
+-- dropped item counts for the world-item cleanup and can vanish while the
+-- player is away; a *placed* one does not (ISDropWorldItemAction). So when
+-- taking the bags off would overload the survivor (ISHotbar's own test,
+-- willBeOverMaxWeight), each is first taken off and placed on the floor, as the
+-- game's place cursor does it. A bag the game drops as it comes off is picked
+-- straight back up and placed. Once the job ends the bags go back on.
+local Fetch = require "AutoMindful/Fetch"
+local Grid = require "AutoMindful/Grid"
+
+local BagPark = {}
+-- Steps each bag may take (pick up, place or walk, wear, each with a retry)
+-- before it is left to the player.
+local maxSteps = 6
+-- Item IDs of the bags lying on the floor for us: nothing else may take them,
+-- or what is inside them.
+local placedIds = {}
+local saveKey = "SecondNatureBags"
+
+local function read(fn, fallback)
+    local ok, value = pcall(fn)
+    if ok and value ~= nil then return value end
+    return fallback
+end
+
+-- Whether Lifestyle will take worn bags off before this kind of session.
+function BagPark.strips(player, kind)
+    local vars = SandboxVars and SandboxVars[kind == "yoga" and "Yoga" or "Meditation"]
+    if vars and vars.KeepBags then return false end
+    if kind == "yoga" then return true end
+    return read(function() return player:getPerkLevel(Perks.Meditation) end, 0) < 3
+end
+
+-- The worn bags: {item, slot}.
+local function wornBags(player)
+    local list = {}
+    local worn = read(function() return player:getWornItems() end, nil)
+    for index = 0, worn and worn:size() - 1 or -1 do
+        local entry = worn:get(index)
+        local item = entry:getItem()
+        if item and instanceof(item, "InventoryContainer") then list[#list + 1] = {item = item, slot = entry:getLocation()} end
+    end
+    return list
+end
+
+-- The carried weight once this session starts: each item leaving the body
+-- weighs its unequipped weight instead of its equipped one (IsoGameCharacter
+-- getInventoryWeight), as ISHotbar works it out.
+function BagPark.weightAfter(player, kind, bags)
+    local inventory = player:getInventory()
+    local weight = inventory:getCapacityWeight()
+    local leaving = {}
+    for _, bag in ipairs(bags) do leaving[#leaving + 1] = bag.item end
+    if kind == "meditation" then
+        local primary, secondary = player:getPrimaryHandItem(), player:getSecondaryHandItem()
+        if primary then leaving[#leaving + 1] = primary end
+        if secondary and secondary ~= primary then leaving[#leaving + 1] = secondary end
+    end
+    for _, item in ipairs(leaving) do weight = weight - item:getEquippedWeight() + item:getUnequippedWeight() end
+    return weight, inventory:getMaxWeight()
+end
+
+-- The bags to set down before this session, {bags = {{item, slot}}, after,
+-- limit}, or nil when the session takes none off or carrying them is fine.
+function BagPark.plan(player, kind)
+    if not BagPark.strips(player, kind) then return nil end
+    local bags = wornBags(player)
+    if #bags == 0 or read(function() return player:isUnlimitedCarry() end, false) then return nil end
+    local after, limit = BagPark.weightAfter(player, kind, bags)
+    if after <= limit then return nil end
+    return {bags = bags, after = after, limit = limit}
+end
+
+-- The open squares around the survivor, then their own: the first where the
+-- game's place action accepts this bag. One bag to a square, so the game's own
+-- check of the weight already lying there holds for each. A bag the game drops
+-- lands on the survivor's own square, so beside them a placed bag and a dropped
+-- one are told apart by where they lie, even on a server, which keeps the
+-- placed flag to itself.
+local function placeAction(player, item, used)
+    local here = player:getCurrentSquare()
+    if not here then return nil end
+    local candidates = {}
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local square = (dx ~= 0 or dy ~= 0) and getCell():getGridSquare(here:getX() + dx, here:getY() + dy, here:getZ())
+            if square and square:isFree(false) and not square:isBlockedTo(here) then candidates[#candidates + 1] = square end
+        end
+    end
+    candidates[#candidates + 1] = here
+    for _, square in ipairs(candidates) do
+        if not used[square] then
+            local x, y, z = ISTransferAction.GetDropItemOffset(player, square, item)
+            local action = ISDropWorldItemAction:new(player, item, square, x, y, z, 0, false)
+            action.isPlaceItem = true
+            if action:isValid() then
+                used[square] = true
+                return action, square
+            end
+        end
+    end
+end
+
+-- A body slot is a game object, which mod data cannot keep: by name instead.
+local function slotName(slot) return slot ~= nil and tostring(slot) or nil end
+
+-- Whether this bag is worn, and what else is worn where it goes.
+local function wornState(player, entry)
+    local worn = read(function() return player:getWornItems() end, nil)
+    local occupant
+    for index = 0, worn and worn:size() - 1 or -1 do
+        local slot = worn:get(index)
+        local item = slot:getItem()
+        if item and item:getID() == entry.id then return true end
+        if item and slotName(slot:getLocation()) == entry.slot then occupant = item end
+    end
+    return false, occupant
+end
+
+local function plain(entry)
+    return {id = entry.id, fullType = entry.fullType, slot = entry.slot, at = entry.at, left = entry.left}
+end
+
+-- The receipt lives in the survivor's mod data too, so a reload still puts the
+-- bags back on and keeps them safe from the fire.
+function BagPark.save(player, receipt)
+    local data = read(function() return player:getModData() end, nil)
+    if not data then return end
+    local bags = {}
+    for _, entry in ipairs(receipt and receipt.bags or {}) do
+        -- A bag left on the floor stays known, so what is in it stays safe.
+        if not entry.done or entry.left then bags[#bags + 1] = plain(entry) end
+    end
+    data[saveKey] = #bags > 0 and {bags = bags} or nil
+end
+
+-- keepLeft: bags already left to the player stay closed (not tried again).
+function BagPark.load(player, keepLeft)
+    local data = read(function() return player:getModData() end, nil)
+    local saved = data and data[saveKey]
+    if type(saved) ~= "table" or type(saved.bags) ~= "table" or #saved.bags == 0 then return nil end
+    local receipt = {bags = {}}
+    for _, entry in ipairs(saved.bags) do
+        if entry.id and entry.fullType and entry.slot then
+            local copy = plain(entry)
+            if keepLeft and copy.left then copy.done = true else copy.left = nil end
+            receipt.bags[#receipt.bags + 1] = copy
+            if entry.at then placedIds[entry.id] = true end
+        end
+    end
+    return #receipt.bags > 0 and receipt or nil
+end
+
+-- Queues taking each bag off and placing it, and records each in the receipt.
+-- Returns the receipt, or nil when a bag has nowhere to go (nothing queued).
+function BagPark.queuePlace(player, plan, receipt)
+    local used, steps, entries = {}, {}, {}
+    for _, bag in ipairs(plan.bags) do
+        local place, square = placeAction(player, bag.item, used)
+        if not place then return nil end
+        steps[#steps + 1] = ISUnequipAction:new(player, bag.item, 50, "place")
+        steps[#steps + 1] = place
+        entries[#entries + 1] = {id = bag.item:getID(), fullType = bag.item:getFullType(), slot = slotName(bag.slot),
+            at = {x = square:getX(), y = square:getY(), z = square:getZ()}, settling = true, place = place}
+    end
+    for _, action in ipairs(steps) do ISTimedActionQueue.add(action) end
+    receipt = receipt or BagPark.load(player, true) or {bags = {}}
+    for _, entry in ipairs(entries) do
+        placedIds[entry.id] = true
+        receipt.bags[#receipt.bags + 1] = entry
+    end
+    BagPark.save(player, receipt)
+    return receipt
+end
+
+-- What lies within a step of the survivor or of where it was left.
+local function findOnFloor(player, entry)
+    local seen = {}
+    local function look(square)
+        if not square or seen[square] then return nil end
+        seen[square] = true
+        local worlds = square:getWorldObjects()
+        for index = 0, worlds and worlds:size() - 1 or -1 do
+            local world = worlds:get(index)
+            local item = world.getItem and world:getItem()
+            if item and item:getID() == entry.id and item:getFullType() == entry.fullType then return world, item, square end
+        end
+    end
+    local at = entry.at and getCell():getGridSquare(entry.at.x, entry.at.y, entry.at.z)
+    local world, item, square = look(at)
+    if world then return world, item, square end
+    local here = player:getCurrentSquare()
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            world, item, square = look(here and getCell():getGridSquare(here:getX() + dx, here:getY() + dy, here:getZ()))
+            if world then return world, item, square end
+        end
+    end
+end
+
+local function finished(action)
+    return action and action.autoMindfulFinished and not action.autoMindfulStopped
+end
+
+-- left: the bag stays on the floor, so it stays protected and remembered.
+local function release(player, receipt, entry, notice, left)
+    placedIds[entry.id] = left and true or nil
+    entry.done, entry.left = true, left or nil
+    if notice then receipt.notice = receipt.notice or notice end
+    BagPark.save(player, receipt)
+end
+
+local function where(square)
+    return string.format("%d, %d", square:getX(), square:getY())
+end
+
+-- Right after the bags were set down: a bag our place action put down is done.
+-- One the game dropped as it came off (the place action then had nothing to
+-- place) is picked back up and placed. The flag that keeps a placed item from
+-- the cleanup is not sent to clients, so what decides is whether our place
+-- action finished. Returns a function that queues the next fix, or nil.
+function BagPark.settle(player, receipt)
+    for _, entry in ipairs(receipt and receipt.bags or {}) do
+        if entry.settling and not entry.done then
+            local inventory = player:getInventory()
+            local wearing = wornState(player, entry)
+            local carried = inventory:getItemById(entry.id)
+            local world, item, square = findOnFloor(player, entry)
+            entry.attempts = (entry.attempts or 0) + 1
+            if wearing then
+                -- Never came off: the next session plans again.
+                release(player, receipt, entry)
+            elseif entry.attempts > maxSteps then
+                entry.settling = nil
+                if world then
+                    receipt.notice = receipt.notice or ("Your bag lies at " .. where(square) .. "; Second Nature could not place it properly.")
+                    BagPark.save(player, receipt)
+                else release(player, receipt, entry, "A bag could not be set down safely. Check your equipment.") end
+            elseif carried and carried:getContainer() == inventory then
+                local place, at = placeAction(player, carried, {})
+                if not place then
+                    release(player, receipt, entry, "There was no room nearby to set your bag down, so it is in your inventory.")
+                else
+                    entry.place, entry.at = place, {x = at:getX(), y = at:getY(), z = at:getZ()}
+                    return function() ISTimedActionQueue.add(place) end
+                end
+            elseif world and finished(entry.place) and (not entry.at or (square:getX() == entry.at.x and square:getY() == entry.at.y)) then
+                entry.settling, entry.place = nil, nil
+                entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
+                BagPark.save(player, receipt)
+            elseif world then
+                -- Dropped, not placed: back into the inventory, then placed.
+                entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
+                if not inventory:hasRoomFor(player, item) then
+                    entry.settling = nil
+                    receipt.notice = receipt.notice or ("The game dropped your bag at " .. where(square)
+                        .. " and it is too heavy to pick back up with what you carry.")
+                    BagPark.save(player, receipt)
+                else
+                    local pick = Fetch.entry(item, nil, world)
+                    return function() Fetch.queue(player, pick) end
+                end
+            else
+                release(player, receipt, entry, "A bag Second Nature set down is no longer where it was left.")
+            end
+        end
+    end
+end
+
+function BagPark.placed(item)
+    if not item then return false end
+    local id = read(function() return item:getID() end, nil)
+    if id ~= nil and placedIds[id] then return true end
+    -- Or inside one: the planks in a pack set down are not fuel.
+    local holder = read(function() return item:getContainer():getContainingItem() end, nil)
+    local outer = holder and read(function() return holder:getID() end, nil)
+    return outer ~= nil and placedIds[outer] == true
+end
+
+-- The next step for one bag: "done", "manual" (with a reason), or a step to
+-- queue: "walk" (square), "pick" (Fetch entry), "wear" (action).
+local function step(player, entry)
+    local inventory = player:getInventory()
+    local wearing, worn = wornState(player, entry)
+    if wearing then return "done" end
+    local carried = inventory:getItemById(entry.id)
+    if carried and carried:getFullType() == entry.fullType and carried:getContainer() == inventory then
+        if worn then return "manual", "Something else is worn where a bag goes, so the bag stays in your inventory." end
+        if carried:isEquipped() then return "manual", "A bag is in your hands, so Second Nature left it there." end
+        local action = ISWearClothing:new(player, carried, 50)
+        if not action:isValid() then return "manual", "A bag could not be put back on." end
+        return "wear", action
+    end
+    local world, item, square = findOnFloor(player, entry)
+    if not world then return "manual", "A bag Second Nature set down is no longer where it was left." end
+    local here = player:getCurrentSquare()
+    if here ~= square and not square:isAdjacentTo(here) then
+        -- Only as far as Second Nature looks for supplies: further off, it is the player's call.
+        local reach = BagPark.reach and BagPark.reach()
+        if square:getZ() ~= here:getZ() or reach and (math.abs(square:getX() - here:getX()) > reach or math.abs(square:getY() - here:getY()) > reach) then
+            return "left", "Your bag is still on the floor at " .. where(square) .. ". Placed items are not cleaned up."
+        end
+        return "walk", square
+    end
+    if not Grid.reachable(here, square) then
+        return "left", "Your bag is still on the floor at " .. where(square) .. ", out of reach."
+    end
+    if not inventory:hasRoomFor(player, item) then
+        return "left", "Your bag is still on the floor at " .. where(square) .. ": too heavy to pick up with what you carry."
+    end
+    return "pick", Fetch.entry(item, nil, world)
+end
+
+-- Called at a quiet queue boundary once the job has ended. Returns the next
+-- step's kind and a function that queues it, or "done" once every bag is back
+-- on or left to the player (receipt.notice then says why).
+function BagPark.next(player, receipt)
+    for _, entry in ipairs(receipt.bags) do
+        if not entry.done then
+            local kind, detail = step(player, entry)
+            entry.attempts = (entry.attempts or 0) + 1
+            if kind ~= "done" and kind ~= "manual" and kind ~= "left" and entry.attempts > maxSteps then
+                local _, _, square = findOnFloor(player, entry)
+                if square then kind, detail = "left", "Your bag is still on the floor at " .. where(square) .. ". Placed items are not cleaned up."
+                else kind, detail = "manual", "A bag could not be put back on. Check your equipment." end
+            end
+            if kind == "done" or kind == "manual" or kind == "left" then
+                release(player, receipt, entry, kind ~= "done" and detail or nil, kind == "left")
+            else
+                return kind, function()
+                    if kind == "walk" then luautils.walkAdj(player, detail, true)
+                    elseif kind == "pick" then Fetch.queue(player, detail)
+                    else ISTimedActionQueue.add(detail) end
+                end
+            end
+        end
+    end
+    return "done"
+end
+
+-- Before the receipt is closed for good: a restore now begins counting afresh.
+function BagPark.restart(receipt)
+    for _, entry in ipairs(receipt and receipt.bags or {}) do entry.attempts, entry.settling, entry.place = nil, nil, nil end
+end
+
+-- The job's bags are back on or left to the player: only those still lying
+-- on the floor stay known and protected.
+function BagPark.close(player, receipt)
+    for _, entry in ipairs(receipt and receipt.bags or {}) do
+        if not entry.left then placedIds[entry.id] = nil end
+    end
+    BagPark.save(player, receipt)
+end
+
+function BagPark.forget(player, receipt)
+    for _, entry in ipairs(receipt and receipt.bags or {}) do placedIds[entry.id] = nil end
+    if player then BagPark.save(player, nil) end
+end
+
+return BagPark

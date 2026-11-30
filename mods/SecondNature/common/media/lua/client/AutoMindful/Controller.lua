@@ -23,6 +23,9 @@ local Options = require "AutoMindful/Options"
 local Tiers = require "AutoMindful/TierTargets"
 local ActionYield = require "AutoMindful/ActionYield"
 local MaskRestore = require "AutoMindful/MaskRestore"
+local BagPark = require "AutoMindful/BagPark"
+-- A bag set down is walked back to only as far as supplies are looked for.
+BagPark.reach = function() return Options.searchRadius() end
 local Endurance = require "AutoMindful/Endurance"
 local PainCare = require "AutoMindful/PainCare"
 local LifestyleCare = require "AutoMindful/LifestyleCare"
@@ -776,6 +779,27 @@ function Controller.restoreMask(player, state, now)
     end
     state.maskRestore=nil
     if status=="manual" then state.maskNotice="Second Nature could not safely restore the mask. Check your equipment." end
+    return false
+end
+
+-- Once the job has ended, the bags its sessions took off go back on, picked
+-- up first from where they were set down.
+function Controller.restoreBags(player, state, now)
+    local receipt = state.bagPark
+    if not receipt or state.active then return false end
+    if player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return true end
+    if not receipt.restoring then BagPark.restart(receipt); receipt.restoring = true end
+    local kind, queue = BagPark.next(player, receipt)
+    if kind ~= "done" then
+        local message = kind == "wear" and "Putting your bag back on." or kind == "walk" and "Walking to the bag you set down."
+            or "Picking up the bag you set down."
+        -- A refused step is tried again next time; each bag's steps are counted.
+        ownBatch(player,state,"restoring-bags",message,queue)
+        return true
+    end
+    state.bagPark, state.bagNotice = nil, receipt.notice
+    BagPark.close(player, receipt)
+    Log.event(player,"bags.restored","notice",receipt.notice)
     return false
 end
 
@@ -2343,6 +2367,28 @@ local function train(player, state, kind, bridge, course)
     -- Lifestyle's onAction clears the stock queue. Check at admission too,
     -- not just at the beginning of the controller tick.
     if #queueFor(player) > 0 or ActionYield.nativeBusy(player) then yieldToPlayer(player, state); return end
+    -- Lifestyle is about to take the worn bags off. Too heavy to carry off the
+    -- body, they are set down first, in a batch of their own: Lifestyle's
+    -- onAction clears the queue. The session starts at the next boundary.
+    -- A bag the game dropped as it came off is picked up and placed first.
+    local fix = not course and BagPark.settle(player, state.bagPark)
+    if state.bagPark and state.bagPark.notice then state.bagNotice = state.bagPark.notice end
+    if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
+    local bags = not course and BagPark.plan(player, kind)
+    if bags then
+        local receipt
+        local queued = ownBatch(player, state, "parking-bags", "Setting your bags down first: taking them off would overload you.",
+            function() receipt = BagPark.queuePlace(player, bags, state.bagPark) end)
+        if receipt then
+            state.bagPark = receipt
+            Log.event(player,"bags.placed","count",#bags.bags,"weight",bags.after,"limit",bags.limit)
+            return queued
+        end
+        -- Lifestyle would take them off and the game might drop them: not this session.
+        Controller.giveUp(player, "There is no floor space nearby to set your bags down, and taking them off would overload you. "
+            .. "Move somewhere with room, or take a bag off yourself.", "bags")
+        return false
+    end
     local cycle=state.cycle
     local target=not course and not bridge and (state.tierGoal or state.turnTier)
     if target and target.kind==kind then
@@ -3604,7 +3650,7 @@ local function finishPending(player, state, now)
         state.pending=nil
         return false
     end
-    if state.phase=="restoring-mask" then
+    if state.phase=="restoring-mask" or state.phase=="restoring-bags" or state.phase=="parking-bags" then
         -- A canceled cleanup doesn't invalidate a supply or count as a
         -- failed training action. Only the observed worn slot is its receipt.
         state.pending=nil
@@ -4270,7 +4316,7 @@ function Controller.update(player)
     if not state or not player:isLocalPlayer() then return end
     ActionYield.finishHandoff(player)
     if state.switchTo and Controller.continueSwitch(player,state) then return end
-    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore then return end
+    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark then return end
     local now = getTimestampMs()
     local queue = queueFor(player)
     Controller.observeMaskRestore(player,state,queue)
@@ -4406,7 +4452,7 @@ function Controller.update(player)
         end
         return
     end
-    if not state.active and #state.loans == 0 and not state.maskRestore then return end
+    if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark then return end
     if state.aimStarted then state.idleSince = nil; return end
     if busy then
         state.mindfulnessWatch=nil
@@ -4745,6 +4791,7 @@ function Controller.update(player)
         and not state.excursion and not state.collectingItem and not state.preparation
     if state.pending and finishPending(player, state, now) then return end
     if Controller.restoreMask(player,state,now) then return end
+    if Controller.restoreBags(player,state,now) then return end
     if state.active and endedRecovery and not state.pending then
         state.cooperativePending={}
         if Controller.waitCooperativeWindow(player,state,now) then return end
@@ -4829,9 +4876,10 @@ local function begin(player, mode, collectNearby, tier, switching)
     if player:getSquare() then ActionYield.rememberPosition(state, player) end
     -- A one-off First aid job leaves a remembered Autopilot to resume.
     if mode~="treat" then Recovery.remember(player,recovery) end
+    -- A job the player just chose starts at once: the opening left for other
+    -- actions is for the gaps between them, not for this first choice.
     if mode=="treat" then
         state.recovery=true
-        state.cooperativePending={}
         state.message="Seeing to the wounds you asked about."
     elseif recovery then
         state.recovery=true
@@ -4845,7 +4893,6 @@ local function begin(player, mode, collectNearby, tier, switching)
         if atSkillGoal(player,state) then
             state.backgroundPractice=true
             state.cycle.policy="alternate"
-            state.cooperativePending={}
             state.message="Practicing at max rank when idle. Other actions take priority."
         end
     end
@@ -4855,6 +4902,9 @@ local function begin(player, mode, collectNearby, tier, switching)
     end
     state.loans, state.returnNotice = old.loans or {}, old.returnNotice
     state.maskRestore, state.maskNotice = old.maskRestore, old.maskNotice
+    state.bagPark = old.bagPark
+    -- A restore the new job interrupts starts counting afresh when it resumes.
+    if state.bagPark then state.bagPark.restoring = nil end
     state.scoutMemory = old.scoutMemory or {}
     state.decisionLog,state.scoutTraceSerial=old.decisionLog,old.scoutTraceSerial
     Decisions.transition(state,"starting")
@@ -4985,7 +5035,7 @@ function Controller.status(player)
         switching = state.switchTo ~= nil,
         away = state.active and state.recovery and Recovery.away(player,getTimestampMs()) or false, guard = state.active and state.guard or nil,
         alerts = state.active and state.recovery and Recovery.alerts(player) or nil, aidNotice = state.active and state.aidNotice or nil, aidFocus = state.active and state.aidFocus or nil, kitchen = state.active and Recovery.kitchen(player, state) or nil, boxedIn = state.active and state.boxedIn or nil,
-        returnNotice = state.maskNotice or state.returnNotice or state.fluidNotice, careNotice = (state.practiceCareNoticeUntil and getTimestampMs()<state.practiceCareNoticeUntil and state.practiceCareNotice) or tierNotice or state.careNotice or state.lifestyleNotice, painNotice = state.painNotice, pendingReturns = #state.loans}
+        returnNotice = state.maskNotice or state.bagNotice or state.returnNotice or state.fluidNotice, careNotice = (state.practiceCareNoticeUntil and getTimestampMs()<state.practiceCareNoticeUntil and state.practiceCareNotice) or tierNotice or state.careNotice or state.lifestyleNotice, painNotice = state.painNotice, pendingReturns = #state.loans}
 end
 
 -- "I am going AFK": full care from now, not after the waiting time.
@@ -5053,11 +5103,19 @@ function Controller.resumeAfterLoad(player)
     if not started and at.tries<6 then resumed[player]={at=now,tries=at.tries+1} end
 end
 
+local bagsLoaded = {}
+
 local function onPlayerUpdate(player)
+    -- Bags set down before a reload still go back on, and stay safe meanwhile.
+    if not bagsLoaded[player] and player:isLocalPlayer() then
+        bagsLoaded[player] = true
+        local receipt = not (states[player] and states[player].bagPark) and BagPark.load(player)
+        if receipt then stateFor(player).bagPark = receipt end
+    end
     local state = states[player]
     if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
-            and not state.switchTo) then return end
+            and not state.bagPark and not state.switchTo) then return end
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end
     local ok, message, trace = pcall(Controller.update, player)
     if not ok then
@@ -5100,10 +5158,12 @@ Events.OnPlayerDeath.Add(function(player)
     if states[player] then
         states[player].scoutMemory=nil
         states[player].maskRestore=nil
+        BagPark.forget(player, states[player].bagPark)
+        states[player].bagPark=nil
         Controller.stop(player, "Stopped because the survivor died.")
     end
 end)
-Events.OnGameStart.Add(function() states, resumed = {}, {} end)
+Events.OnGameStart.Add(function() states, resumed, bagsLoaded = {}, {}, {} end)
 
 Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFor, setPhase=setPhase, ownBatch=ownBatch, supply=supply, loanFor=loanFor,
     care=care, lifestyleCare=lifestyleCare, lifestyleReady=lifestyleReady, painAvailable=painAvailable, earlySupply=earlyRecoverySupply,

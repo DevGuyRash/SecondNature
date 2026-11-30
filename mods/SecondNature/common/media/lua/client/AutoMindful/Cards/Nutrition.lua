@@ -37,7 +37,7 @@ local function direction(goal) return goal == "more" and 1 or goal == "fewer" an
 function Card.read(player)
     local s = Nutrition.read(player)
     if not s then return nil end
-    s.events, s.week = project(player, s)
+    s.events = project(player, s)
     s.goal = Diet.goal(player)
     s.setGoal = Options.dietGoal and Options.dietGoal() or "auto"
     local hover = AutoMindful and AutoMindful.FoodHover and AutoMindful.FoodHover.recent(player)
@@ -48,6 +48,8 @@ end
 local function kcal(value) return number(value) .. " kcal" end
 local function grams(value) return number(value) .. " g" end
 local function factor(value) return string.format("x%g", value) end
+-- A stretch of a macro bar with no effect is named too: x1, unchanged.
+local function plain(from, to) return {from = from, to = to, color = colors.muted, alpha = 0.16, label = factor(1)} end
 
 local function trendText(s)
     if s.perDay == 0 then return "Steady" end
@@ -189,7 +191,7 @@ local function macros(s, rows)
     -- The zones stay quiet for a macro that is not setting the boost right now.
     local function richZones(value)
         local quiet = not sets(value)
-        return {{from = g.rich, to = g.richer, color = richTone, alpha = 0.25, label = factor(g.richBoost), quiet = quiet},
+        return {plain(r.low, g.rich), {from = g.rich, to = g.richer, color = richTone, alpha = 0.25, label = factor(g.richBoost), quiet = quiet},
             {from = g.richer, to = r.high, color = richTone, alpha = 0.5, label = factor(g.richerBoost), quiet = quiet}}
     end
     local function richTip(name, value, tone)
@@ -212,7 +214,8 @@ local function macros(s, rows)
         soonLine(s, "bonusEnds", "The bonus ends") or soonLine(s, "penaltyStarts", "The penalty starts") or soonLine(s, "bonusStarts", "The bonus starts"),
     })
     local proteinZones = {{from = r.low, to = p.penalty, color = colors.bad, alpha = 0.45, label = factor(p.penaltyXp)},
-        {from = p.bonus, to = p.bonusTop, color = colors.good, alpha = 0.45, label = factor(p.bonusXp)}}
+        plain(p.penalty, p.bonus), {from = p.bonus, to = p.bonusTop, color = colors.good, alpha = 0.45, label = factor(p.bonusXp)},
+        plain(p.bonusTop, r.high)}
     local proteinMarks = {{value = p.penalty, text = number(p.penalty)}, {value = p.bonus, text = number(p.bonus)}, {value = p.bonusTop, text = number(p.bonusTop)}}
     local hover = s.hover and s.hover.food
     local carbEffect, carbColor = richEffect(s.carbs)
@@ -240,18 +243,18 @@ local function macros(s, rows)
     end
 end
 
--- The weight on the game's bands, zoomed to the survivor, and where a week of
--- resting without food would leave them (the hollow marker).
+-- The weight on the game's bands, zoomed to the survivor, with an arrow on
+-- the marker for the way it is moving. (The rate and when the next band
+-- comes are in the line above, so the bar carries no second marker.)
 local function weightScale(s)
-    local low = math.floor(math.min(s.weight, s.week or s.weight) - scaleReach)
-    local high = math.ceil(math.max(s.weight, s.week or s.weight) + scaleReach)
+    local low = math.floor(s.weight - scaleReach)
+    local high = math.ceil(s.weight + scaleReach)
     local zones, from = {}, Nutrition.rules.weight.floor
     for _, band in ipairs(Nutrition.bands) do
         local to = math.min(band.upTo, high)
         zones[#zones + 1] = {from = from, to = to, color = tones[band.tone], label = Nutrition.name(band), alpha = 0.45}
         from = to
     end
-    local weekBand = s.week and Nutrition.band(s.week)
     local _, description = Nutrition.trait(s.band)
     local floor, top = Nutrition.range(s.bandIndex)
     local range = top < math.huge and string.format("%g to %g kg", floor, top) or string.format("over %g kg", floor)
@@ -268,11 +271,9 @@ local function weightScale(s)
         if band.upTo > low and band.upTo < high then marks[#marks + 1] = {value = band.upTo, text = string.format("%g", band.upTo)} end
     end
     local legend = {{spans = {{"now ", colors.muted}, {string.format("%.1f kg", s.weight), tones[s.band.tone]}}}}
-    if s.week then
-        legend[2] = {ghost = true, spans = {{"in " .. weekDays .. " days ", colors.muted}, {string.format("%.1f kg", s.week), tones[weekBand.tone]}}}
-    end
-    tip[#tip + 1] = {{"The solid marker is now; the hollow one is where " .. weekDays .. " days of rest without food would leave you.", colors.faint}}
-    return {kind = "meter", label = "Weight band", low = low, high = high, value = s.weight, ghost = s.week, zones = zones,
+    local trend = s.perDay > 0 and 1 or s.perDay < 0 and -1 or 0
+    if trend ~= 0 then tip[#tip + 1] = {{"The arrow shows which way your weight is moving: ", colors.faint}, {trendText(s), trendTone(s)}, {".", colors.faint}} end
+    return {kind = "meter", label = "Weight band", low = low, high = high, value = s.weight, trend = trend, zones = zones,
         color = tones[s.band.tone], marks = marks, legend = legend, tip = Theme.rich(tip)}
 end
 

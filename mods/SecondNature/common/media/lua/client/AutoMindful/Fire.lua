@@ -7,6 +7,7 @@
 -- with the game's own actions, the least wasteful way there is: tinder and the
 -- cheapest starter (matches before a lighter), else petrol and a starter, else
 -- a notched plank worked with a stick. Put out only if lit here.
+local BagPark = require "AutoMindful/BagPark"
 local Grid = require "AutoMindful/Grid"
 
 local Fire = {policy = {margin = 30, kindleTries = 3}}
@@ -38,7 +39,8 @@ local tinders = {Twigs = true, Splinters = true, Pinecone = true, Newspaper = tr
     TongueDepressor = true, RippedSheetsDirty = true, RippedSheets = true, Sheet = true}
 
 local function spare(item)
-    if not item or Grid.favorite(item) then return false end
+    -- A bag set down for practice is the survivor's, waiting to go back on.
+    if not item or Grid.favorite(item) or BagPark.placed(item) then return false end
     local ok, worn = pcall(function() return item:isEquipped() end)
     return not (ok and worn)
 end

@@ -154,11 +154,12 @@ do
     for _, e in ipairs(Card.events(model)) do events[e.text] = e.minutes end
     assert(near(events["Hungry gets worse"], 140) and near(events["Moderate Exertion clears"], 20) and events["Zen I ends"] == 40
         and events["Strong Mindfulness fades a tier"] == 12, "timeline events")
-    -- Only the two soonest game moodle changes go on the timeline.
+    -- Two game moodle changes go on the timeline: one getting worse first
+    -- (A, though later), then the soonest of the rest (B easing at 5).
     local many = {{label = "A", level = 1, worse = 30}, {label = "B", level = 2, ease = 5, gone = 50}, {label = "C", level = 1, gone = 10}}
     local soonest = {}
     for _, e in ipairs(Card.events(many)) do soonest[#soonest + 1] = e.text end
-    assert(table.concat(soonest, ",") == "B eases a tier,C clears", table.concat(soonest, ","))
+    assert(table.concat(soonest, ",") == "A gets worse,B eases a tier", table.concat(soonest, ","))
     -- Before five minutes of watching, a timed moodle says so instead of guessing.
     MoodleClock.forget(player)
     zen.Zen, zen.MindfulState = nil, nil

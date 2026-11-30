@@ -81,6 +81,13 @@ do
     assert(text:find("^Strength Level 6 <LINE><LINE> Second Nature: going untrained"), text)
     assert(text:find("Losing XP about every 20h: next in 6h 40m (17m real).", 1, true), text)
     assert(text:find("2.5 XP above level 5's line; none is lost while asleep.", 1, true), text)
+    -- A new survivor's level sits right on its line: the next loss takes it.
+    xp = 1000
+    Bar.updateTooltip(bar, 5)
+    assert(plain(bar.message):find("Right on level 5's line: the next loss takes the level (none is lost while asleep).", 1, true), plain(bar.message))
+    xp = 1002.5
+    Bar.updateTooltip(bar, 5)
+    text = plain(bar.message)
     -- While losing, a little training only moves the timer back over losses already taken.
     assert(text:find("Each Strength XP gain winds the timer back 2d 2h: a little only repeats losses already taken, enough stops them.", 1, true), text)
     -- Not losing yet: when it starts.

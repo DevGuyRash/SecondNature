@@ -42,8 +42,9 @@ function Card.pill(m)
     return {text = first.label, tone = "good"}
 end
 
--- Lifestyle's next drop each, and the two soonest changes among the game's
--- moodles, so everyday ones do not push other cards out of Coming up.
+-- Lifestyle's next drop each, and two changes among the game's moodles (a
+-- moodle getting worse before one easing, then the soonest), so everyday ones
+-- do not push other cards out of Coming up.
 function Card.events(m)
     local list, game = {}, {}
     for _, entry in ipairs(m) do
@@ -54,13 +55,16 @@ function Card.events(m)
                 list[#list + 1] = {text = entry.label .. (t.next > 0 and " fades a tier" or " ends"), minutes = t.left, tone = "muted"}
             end
         elseif entry.worse then
-            game[#game + 1] = {text = entry.label .. " gets worse", minutes = entry.worse, tone = entry.good and "muted" or "warn"}
+            game[#game + 1] = {text = entry.label .. " gets worse", minutes = entry.worse, tone = entry.good and "muted" or "warn", worse = true}
         elseif entry.gone then
             if entry.level > 1 then game[#game + 1] = {text = entry.label .. " eases a tier", minutes = entry.ease, tone = "muted"}
             else game[#game + 1] = {text = entry.label .. " clears", minutes = entry.gone, tone = "muted"} end
         end
     end
-    table.sort(game, function(a, b) return a.minutes < b.minutes end)
+    table.sort(game, function(a, b)
+        if a.worse ~= b.worse then return a.worse == true end
+        return a.minutes < b.minutes
+    end)
     for index = 1, math.min(2, #game) do list[#list + 1] = game[index] end
     return list
 end

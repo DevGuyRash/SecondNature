@@ -125,7 +125,12 @@ function SkillDecay.tooltip(f)
         lines[#lines + 1] = rgb(c.text) .. "Starts losing XP in " .. both(f.next) .. ", then about every " .. every .. " for a week."
     end
     if f.over and f.level >= 1 and f.next then
-        lines[#lines + 1] = rgb(f.over < 10 and c.warn or c.muted) .. string.format("%.1f XP above level %d's line; none is lost while asleep.", f.over, f.level)
+        -- Right on the line (where a new survivor's starting levels sit), any loss takes the level.
+        if f.over < 0.05 then
+            lines[#lines + 1] = rgb(c.bad) .. string.format("Right on level %d's line: the next loss takes the level (none is lost while asleep).", f.level)
+        else
+            lines[#lines + 1] = rgb(f.over < 10 and c.warn or c.muted) .. string.format("%.1f XP above level %d's line; none is lost while asleep.", f.over, f.level)
+        end
     end
     if f.losing then
         lines[#lines + 1] = rgb(c.faint) .. "Each " .. f.skill .. " XP gain winds the timer back " .. Clock.game(SkillDecay.trained)

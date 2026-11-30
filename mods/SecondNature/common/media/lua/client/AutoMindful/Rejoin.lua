@@ -27,7 +27,10 @@ local FILE = "AutoMindful/rejoin.txt"
 -- character there died. told: the note already shown (Close), so it is not
 -- shown on every visit to the menu. pat: when the join under way began.
 -- since: when the first of the tries in a row began (for "Keep trying for").
-local KEYS = {"ip", "port", "name", "user", "tries", "since", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat"}
+-- pok: the game said the join under way connected (the evidence menuStart needs).
+-- lastAuto: whether the last join settled was ours (for OnConnected, should
+-- menuStart have settled it first).
+local KEYS = {"ip", "port", "name", "user", "tries", "since", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "lastAuto"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -129,13 +132,11 @@ local function hold(data, why)
 end
 Rejoin.hold = hold
 
--- The wait: the chosen delay at first; after a try that did not connect, the
--- retry interval (never less than the delay, never "at once": a server that is
--- restarting is not hammered).
+-- The wait: "Rejoin after" at first; after a try that did not connect, "Retry
+-- every" (never "at once": a server that is restarting is not hammered).
 function Rejoin.delayMs(tries)
-    local chosen = Options.rejoinDelayMs()
-    if tries <= 0 then return chosen end
-    return math.max(chosen, Options.rejoinIntervalMs())
+    if tries <= 0 then return Options.rejoinDelayMs() end
+    return Options.rejoinIntervalMs()
 end
 
 -- Whether tries in a row have gone on longer than "Keep trying for" allows.
@@ -201,7 +202,7 @@ function Rejoin.hook()
         local data = Rejoin.load()
         data.pip, data.pport, data.pname, data.puser = tostring(ip or ""), tostring(port or ""), tostring(serverName or ""), tostring(userName or "")
         data.pauto = Rejoin.auto and "1" or nil
-        data.pat = tostring(getTimestampMs())
+        data.pat, data.pok = tostring(getTimestampMs()), nil
         Rejoin.save(data)
         return connect(self, previousScreen, serverName, userName, password, ip, localIP, port, ...)
     end
@@ -213,6 +214,21 @@ function Rejoin.hook()
         Rejoin.auto = false
         return back(self, ...)
     end end
+    -- The game's word on the join under way: connected (evidence for menuStart),
+    -- or failed (it is dropped; whether it was ours stays, for the retry).
+    local stateChanged = ConnectToServer.OnConnectionStateChanged
+    if stateChanged then ConnectToServer.OnConnectionStateChanged = function(self, state, ...)
+        if state == "Connected" then pcall(function()
+            local data = Rejoin.load()
+            if data.pip then data.pok = "1"; Rejoin.save(data) end
+        end) end
+        return stateChanged(self, state, ...)
+    end end
+    local failed = ConnectToServer.OnConnectFailed
+    if failed then ConnectToServer.OnConnectFailed = function(self, ...)
+        pcall(Rejoin.dropPending)
+        return failed(self, ...)
+    end end
     local onConnected = ConnectToServer.OnConnected
     ConnectToServer.OnConnected = function(self, ...)
         pcall(Rejoin.connected)
@@ -220,12 +236,21 @@ function Rejoin.hook()
     end
 end
 
+-- A join that did not connect: not the server to remember.
+function Rejoin.dropPending()
+    local data = Rejoin.load()
+    if not data.pip then return end
+    data.pip, data.pport, data.pname, data.puser, data.pat, data.pok = nil, nil, nil, nil, nil, nil
+    Rejoin.save(data)
+end
+
 -- The join under way connected: it becomes the server to rejoin.
 local function promote(data)
     if not data.pip or data.pip == "" or not data.puser or data.puser == "" then return false end
     data.ip, data.port, data.name, data.user = data.pip, data.pport, data.pname, data.puser
     local auto = data.pauto == "1"
-    data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat = nil, nil, nil, nil, nil, nil
+    data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat, data.pok = nil, nil, nil, nil, nil, nil, nil
+    data.lastAuto = auto and "1" or nil
     -- A join the player made themselves: a fresh start, whatever held it.
     if not auto then data.tries, data.since, data.held, data.told = nil, nil, nil, nil end
     return true, auto
@@ -235,7 +260,11 @@ Rejoin.promote = promote
 function Rejoin.connected()
     local data = Rejoin.load()
     local promoted, auto = promote(data)
-    if not promoted then return end
+    if not promoted then
+        -- Settled already (Lua started on the way in): the last join is this one.
+        if not data.ip then return end
+        auto = data.lastAuto == "1"
+    end
     -- Our try found no character (it died): the game asks for a new one, and
     -- rejoining waits until the player has joined again themselves.
     local exists = read(function() return checkSavePlayerExists() end, true)
@@ -253,14 +282,15 @@ function Rejoin.inGame()
     Rejoin.save(data)
 end
 
--- Lua starting on the menu with a join still under way: it connected (a
--- connect that fails does not reload Lua), on a server that may not list
--- Second Nature (none of it ran there to say so). It is the server to rejoin;
--- a join that held for five minutes or more counts as having worked.
+-- Lua starting on the menu with a join the game said connected: on a server
+-- that may not list Second Nature (none of it ran there to say so), it is the
+-- server to rejoin; one that held five minutes or more counts as having worked.
+-- A join with no such word (the game closed while connecting) is dropped.
 function Rejoin.menuStart()
     if isClient() then return end
     local data = Rejoin.load()
     if not data.pip then return end
+    if data.pok ~= "1" then Rejoin.dropPending(); return end
     local began = tonumber(data.pat)
     local promoted, auto = promote(data)
     if promoted and auto and began and getTimestampMs() - began >= 300000 then data.tries, data.since = nil, nil end

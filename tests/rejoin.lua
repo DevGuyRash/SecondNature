@@ -60,6 +60,8 @@ local connected = {}
 ConnectToServer = {instance = panel(false)}
 function ConnectToServer:connect(previous, name, user, password, ip, localIP, port) connected[#connected + 1] = {ip = ip, port = port, user = user} end
 function ConnectToServer:OnConnected() end
+function ConnectToServer:OnConnectionStateChanged() end
+function ConnectToServer:OnConnectFailed() end
 function ConnectToServer:onBackButton() self.shown = false end
 ConnectToServer.instance.connect = function(self, ...) return ConnectToServer.connect(self, ...) end
 ConnectToServer.instance.onBackButton = function(self, ...) return ConnectToServer.onBackButton(self, ...) end
@@ -91,10 +93,12 @@ ISPanel.derive = function(...) local class = realDerive(...) local new = class.n
 -- Joining or leaving a server reloads all Lua: the game's screens come back
 -- as they were (no hook of ours), and so does this module.
 local originalConnect, originalOnConnected, originalBack = ConnectToServer.connect, ConnectToServer.OnConnected, ConnectToServer.onBackButton
+local originalState, originalFailed = ConnectToServer.OnConnectionStateChanged, ConnectToServer.OnConnectFailed
 local Rejoin
 local function reload()
     ConnectToServer.connect, ConnectToServer.OnConnected, ConnectToServer.secondNatureRejoin = originalConnect, originalOnConnected, nil
     ConnectToServer.onBackButton = originalBack
+    ConnectToServer.OnConnectionStateChanged, ConnectToServer.OnConnectFailed = originalState, originalFailed
     package.loaded["AutoMindful/Rejoin"] = nil
     Rejoin = require "AutoMindful/Rejoin"
     Rejoin.install()
@@ -110,7 +114,7 @@ do
     assert(Rejoin.delayMs(0) == 0, "0 seconds: at once")
     assert(Rejoin.delayMs(1) == 30000, "but a server that did not answer is not hammered")
     delayIndex, intervalS = 6, 10
-    assert(Rejoin.delayMs(1) == 60000, "never sooner than the chosen delay")
+    assert(Rejoin.delayMs(0) == 60000 and Rejoin.delayMs(1) == 10000, "Rejoin after first, then Retry every as chosen")
     delayIndex, intervalS = 3, 30
     -- Keep trying for an hour: a streak that began an hour ago is over; Forever never is.
     assert(Rejoin.outOfTime({tries = "4", since = "0"}, 3600000) and not Rejoin.outOfTime({tries = "4", since = "0"}, 3599999))
@@ -128,6 +132,7 @@ do
     -- A join the player makes is remembered once it connects, though connecting
     -- reloads all Lua in between (only the file carries it across).
     ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    ConnectToServer.OnConnectionStateChanged(ConnectToServer.instance, "Connected")
     reload()
     Rejoin.connected()
     local data = Rejoin.load()
@@ -409,9 +414,42 @@ do
     local data = Rejoin.load()
     data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat = "10.0.0.7", "16300", "Other", "alice", nil, tostring(now)
     Rejoin.save(data)
+    ConnectToServer.OnConnectionStateChanged(ConnectToServer.instance, "Connected")
     reload()
     data = Rejoin.load()
     assert(data.ip == "10.0.0.7" and data.port == "16300" and data.name == "Other" and not data.pip, "the server last joined, though it ran none of this mod")
+    -- A connect that failed (then the game restarted) is not remembered, and lifts no hold.
+    data.held = "kick"
+    Rejoin.save(data)
+    ConnectToServer.instance:connect(multiplayer, "Third", "alice", "x", "10.0.0.8", "", "16400")
+    ConnectToServer.OnConnectFailed(ConnectToServer.instance, "Connection Failed")
+    reload()
+    data = Rejoin.load()
+    assert(data.ip == "10.0.0.7" and data.held == "kick" and not data.pip, "a failed connect changes nothing")
+    -- Nor is one the game never said connected (closed while connecting).
+    ConnectToServer.instance:connect(multiplayer, "Third", "alice", "x", "10.0.0.8", "", "16400")
+    reload()
+    data = Rejoin.load()
+    assert(data.ip == "10.0.0.7" and not data.pip)
 end
 print("PASS a server without the mod is still the one remembered")
+
+do
+    -- Our join, settled as Lua started on the way in (before the game's OnConnected),
+    -- still sees that the character there died.
+    reload()
+    local data = Rejoin.load(); data.held, data.told, data.newCharacter, data.tries, data.since, data.ip, data.port = nil, nil, nil, nil, nil, "10.0.0.5", "16261"; Rejoin.save(data)
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
+    joins, now = {}, 20000000
+    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    assert(#joins == 1)
+    ConnectToServer.OnConnectionStateChanged(ConnectToServer.instance, "Connected")
+    reload()
+    assert(Rejoin.load().lastAuto == "1" and not Rejoin.load().pip)
+    savedPlayer = false
+    Rejoin.connected()
+    savedPlayer = true
+    assert(Rejoin.load().newCharacter == "1")
+end
+print("PASS our join settled on the way in still notices a dead character")
 print("Rejoin PASS")

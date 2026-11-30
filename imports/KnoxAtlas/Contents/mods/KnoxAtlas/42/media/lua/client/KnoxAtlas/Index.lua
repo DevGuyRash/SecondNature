@@ -21,6 +21,8 @@ Index.PARTS = {
     { name = "items", needs = { "game", "mods" }, jobs = { "items" } },
     { name = "recipes", needs = { "game", "mods" }, after = { "items" }, jobs = { "recipes" } },
     { name = "models", needs = { "game", "mods" }, jobs = { "models" } },
+    -- Fluids, traits, professions and skills (Defs).
+    { name = "definitions", needs = { "game", "mods" }, jobs = { "definitions" } },
     { name = "buildings", needs = { "game", "mods", "map" }, jobs = { "buildings" } },
     { name = "basements", needs = {}, after = { "buildings" }, jobs = { "basements" } },
     { name = "loot", needs = { "game", "mods", "loot", "lootScale" }, jobs = { "loot" } },

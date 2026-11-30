@@ -51,6 +51,7 @@ local ONE_LINE = {
     { "part of the index not read", say("indexMissing", "roads, loot") },
     { "vehicle models", say("modelsMissing") },
     { "recipes", say("recipesMissing") },
+    { "fluids, traits and skills", say("defsMissing") },
     { "loot is off", say("lootOffShort") },
     { "loot is off outside regions with no name", say("lootOffShortNameless") },
     { "stops no building holds, in a route search", say("searchUncoveredUnknown", "12") },

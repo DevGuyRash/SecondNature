@@ -35,6 +35,9 @@ local Journal = require "KnoxAtlas/Journal"
 local Sightings = require "KnoxAtlas/Sightings"
 local Access = require "KnoxAtlas/Access"
 local Revisit = require "KnoxAtlas/Revisit"
+local Defs = require "KnoxAtlas/Defs"
+local Search = require "KnoxAtlas/Search"
+local Travel = require "KnoxAtlas/Travel"
 
 local media = arg and arg[1] ~= "" and arg[1] or nil
 
@@ -63,6 +66,8 @@ local BUDGET = {
     sightings = 210,   -- Sightings.MOST areas
     access = 570,      -- Access.MOST buildings with six ways each
     revisit = 680,     -- Revisit.MOST_GROUPS groups and the counted pairs
+    definitions = 3000, -- fluids, traits, professions and skills: Defs.FLAT as tables and Defs.TEXT as text of each kind, every table searched once
+    roadfuel = 350,    -- Travel.ROAD_CONTEXTS fuel statistics, one per vehicle context and class of road
 }
 local TOTAL = 0
 local measured = {}
@@ -263,6 +268,66 @@ test("the revisit counts at their most", function()
     note("revisit", size, Revisit.MOST_GROUPS, Revisit.MOST_GROUPS .. " groups, " .. Revisit.seenCount .. " counted pairs")
     within("revisit", size)
     Revisit.reset()
+end)
+
+-- What the game defines, from its script files (media/scripts/generated: 41 fluids, 97 trait definitions, 25 profession definitions)
+-- and PerkFactory.init (42 AddPerk calls: 7 groups with the parent None, which are not kept, and 35 skills). The names are made up, as above.
+test("the fluids, traits, professions and skills at the game's size, and at their limit", function()
+    math.randomseed(7)
+    local function kind(n, make)
+        local rows = {}
+        for i = 1, n do rows[i] = make(i) end
+        return list(rows)
+    end
+    local function sources(n)
+        local fluids, traits, professions, skills = n and n or 41, n and n or 97, n and n or 25, n and n or 35
+        return {
+            fluid = kind(fluids, function(i) local id, nm = "Fluid" .. i, name(2) return { getFluidTypeString = function() return id end, getDisplayName = function() return nm end } end),
+            trait = kind(traits, function(i) local id, nm = "base:" .. name(1) .. i, name(2) return { getType = function() return { toString = function() return id end } end, getLabel = function() return nm end } end),
+            profession = kind(professions, function(i) local id, nm = "base:" .. name(1) .. i, name(2) return { getType = function() return { toString = function() return id end } end, getUIName = function() return nm end } end),
+            skill = kind(skills, function(i) local id, nm = "Skill" .. i, name(1) return { getId = function() return id end, getName = function() return nm end, getParent = function() return { getId = function() return "Crafting" end } end } end),
+        }
+    end
+    -- A search that matches every one makes the ID list each keeps once it is looked at.
+    local function searchedOnce()
+        local rows = Search.run("kind:fluid,trait,profession,skill", 0, 0, 1, { now = 0 })
+        return rows
+    end
+    local game = sources()
+    -- Once with nothing to find, so that what the search itself sets up the first time is not counted as the definitions'.
+    searchedOnce()
+    local size = measure(function()
+        Defs.load(game)
+        searchedOnce()
+        return Defs.list
+    end)
+    local total = Defs.count("fluid") + Defs.count("trait") + Defs.count("profession") + Defs.count("skill")
+    eq(total, 41 + 97 + 25 + 35, "the game's own definitions are all kept")
+    note("defs (game)", size, total, total .. " definitions of the game's own size (Kahlua, by the costs probed in the game, a table of 3 fields 664 bytes and of 12 fields 1,678: about 1.5 KB for an entry and its ID list, so about " .. string.format("%.0f", total * 1.5) .. " KiB)")
+    Defs.reset()
+    local limit = sources(Defs.FLAT + Defs.TEXT)
+    local sizeMost = measure(function()
+        Defs.load(limit)
+        searchedOnce()
+        return Defs.list
+    end)
+    total = Defs.count("fluid") + Defs.count("trait") + Defs.count("profession") + Defs.count("skill")
+    eq(total, 4 * (Defs.FLAT + Defs.TEXT), "every one of the bound is kept") eq(Defs.failed, 0)
+    note("definitions", sizeMost, total, total .. " definitions: Defs.FLAT as tables and Defs.TEXT as text of each kind, a mod adding thousands")
+    within("definitions", sizeMost)
+    Defs.reset()
+end)
+
+test("the fuel statistics of each road class at their limit", function()
+    Travel.RoadFuel.reset()
+    local size = measure(function()
+        for i = 1, Travel.ROAD_CONTEXTS do Travel.RoadFuel.add("Base.Vehicle" .. i .. "|tow:Base.Trailer|heavy", ({ "wide", "main", "ordinary", "narrow" })[i % 4 + 1], 0.001 * i, 1, 1) end
+        return Travel.RoadFuel.stats
+    end)
+    eq(#Travel.RoadFuel.rows(), Travel.ROAD_CONTEXTS)
+    note("roadfuel", size, Travel.ROAD_CONTEXTS, Travel.ROAD_CONTEXTS .. " statistics, one per vehicle context and class of road")
+    within("roadfuel", size)
+    Travel.RoadFuel.reset()
 end)
 
 test("everything together: what was measured is within what is declared, and what is declared leaves room", function()

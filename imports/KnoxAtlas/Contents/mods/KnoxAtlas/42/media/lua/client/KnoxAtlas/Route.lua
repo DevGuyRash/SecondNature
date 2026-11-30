@@ -234,7 +234,7 @@ end
 function Route.weigh(leg, budget)
     local t = leg.timed
     if not (t and t.pts == leg.pts and t.roads == leg.roads) then
-        t = { pts = leg.pts, roads = leg.roads, i = 1, r = 1, cum = { 0 }, wcum = { 0 } }
+        t = { pts = leg.pts, roads = leg.roads, i = 1, r = 1, cum = { 0 }, wcum = { 0 }, sp = {} }
         leg.timed = t
     end
     if t.done then return true end
@@ -245,7 +245,12 @@ function Route.weigh(leg, budget)
         local len = Util.dist(pts[i * 2 - 1], pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2])
         while roads[t.r] and roads[t.r].to <= i do t.r = t.r + 1 end
         local road, w = roads[t.r], 1
-        if road and road.from <= i then w = Roads.REFERENCE_SPEED / Roads.speed(road.street) end
+        if road and road.from <= i then
+            local speed = Roads.speed(road.street)
+            w = Roads.REFERENCE_SPEED / speed
+            -- The tiles of the leg on each speed (TEL-05), added up in the steps that walk it anyway (Route.mix).
+            t.sp[speed] = (t.sp[speed] or 0) + len
+        end
         t.cum[i + 1], t.wcum[i + 1] = t.cum[i] + len, t.wcum[i] + len * w
         t.i, steps = i + 1, steps + 1
     end
@@ -2215,6 +2220,47 @@ function Route.progress()
     local l = Route.legs[1]
     if l and l.at and Route.plan and Route.plan.active then return l.at end
     return 0
+end
+
+-- The route still to go by the class of road it is on (TEL-05): { by = { class = tiles }, total = tiles } for the `tiles` that are
+-- left, which is what the caller multiplies the rates by (Trip's remaining distance, or the route's length when it is not followed),
+-- and `classOf(speed)` names the class of a road speed (Roads.speed; nil: none). `total` is always `tiles`: what the legs do not
+-- put on a class of road (the stretches between a stop and its road, a leg that is a straight line, a street of no class, and
+-- whatever navigation counts that the legs' own lengths do not) is the rest, in no class, and if the classes would come to more
+-- than `tiles` they are scaled down to it, so the weights and the distance they are applied to always agree.
+-- The tiles of each leg on each speed are added up when the leg is weighed (Route.weigh keeps `timed.sp`), so a leg not being
+-- followed costs a step for each of its four speeds; the leg being followed is counted from its roads, less what is driven of it
+-- (Route.progress, the progress navigation itself uses), a step for each of its roads. nil when a leg has not been weighed yet:
+-- nothing is said of a route not worked out.
+function Route.mix(classOf, tiles)
+    if #Route.legs == 0 then return nil end
+    local by = {}
+    local driven = Route.progress()
+    for index, leg in ipairs(Route.legs) do
+        if not leg.direct then
+            local t = leg.timed
+            if not (t and t.done and t.pts == leg.pts and t.sp) then return nil end
+            if index == 1 and driven > 0 then
+                for _, road in ipairs(leg.roads or {}) do
+                    local from, to = t.cum[road.from], t.cum[road.to]
+                    local class = from and to and classOf(Roads.speed(road.street)) or nil
+                    local left = class and math.max(to - math.max(from, driven), 0) or 0
+                    if left > 0 then by[class] = (by[class] or 0) + left end
+                end
+            else
+                for speed, n in pairs(t.sp) do
+                    local class = classOf(speed)
+                    if class and n > 0 then by[class] = (by[class] or 0) + n end
+                end
+            end
+        end
+    end
+    local sum = 0
+    for _, n in pairs(by) do sum = sum + n end
+    if sum > tiles and sum > 0 then
+        for class, n in pairs(by) do by[class] = n * tiles / sum end
+    end
+    return { by = by, total = tiles }
 end
 
 -- Whether any leg is still being worked out: what the route says of the distance is not final.

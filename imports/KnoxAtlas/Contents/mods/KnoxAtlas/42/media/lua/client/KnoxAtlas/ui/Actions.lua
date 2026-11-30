@@ -975,6 +975,16 @@ function Actions.modelMenu(result, searchFor)
     return rows
 end
 
+-- A fluid, trait, profession or skill found by search (`result.def`: kind, ID, name): what it is and that it has no
+-- place (a fluid's places are not looked up). There is nothing to go to or to find from it, so the menu only says what it is.
+function Actions.definitionMenu(result)
+    local def = result.def
+    return {
+        { id = "about", info = true, label = t("def_about", t("kind_" .. def.kind), def.id) },
+        { id = "noPlace", info = true, label = def.kind == "fluid" and t("def_fluidWhere") or t("def_noPlace") },
+    }
+end
+
 -- "Why this result" in the menu of a result: every reason, the evidence and the age as rows
 -- to read (Why.lines), where the row on the list can say only a line cut to fit (PRD QRY-08).
 function Actions.whyThis(result)

@@ -7,6 +7,7 @@ local Util = require "KnoxAtlas/Util"
 local Items = require "KnoxAtlas/Items"
 local Recipes = require "KnoxAtlas/Recipes"
 local Models = require "KnoxAtlas/Models"
+local Defs = require "KnoxAtlas/Defs"
 local Loot = require "KnoxAtlas/Loot"
 local World = require "KnoxAtlas/World"
 local Roads = require "KnoxAtlas/Roads"
@@ -295,6 +296,22 @@ local function registerPartitions()
     S.models = function(done, failed)
         Work.add("models", lazily(function() return Models.builder(getScriptManager():getAllVehicleScripts()) end), done, failed)
     end
+    -- Fluids, traits, professions and skills: the lists the game's own screens read (Defs says which), a few a step. A
+    -- registry that cannot be read is a kind not read, said in a search, and does not fail the partition.
+    S.definitions = function(done, failed)
+        Work.add("definitions", lazily(function()
+            local function read(what, fn)
+                local ok, got = pcall(fn)
+                if not ok or not got then Log.warn("defs", { what = "could not get the list", kind = what, why = ok and "none given" or tostring(got) }) return nil end
+                return got
+            end
+            return Defs.builder({
+                fluid = read("fluid", function() return Fluid.getAllFluids() end),
+                trait = read("trait", function() return CharacterTraitDefinition.getTraits() end),
+                profession = read("profession", function() return CharacterProfessionDefinition.getProfessions() end),
+                skill = read("skill", function() return PerkFactory.PerkList end) })
+        end), done, failed)
+    end
     S.buildings = function(done, failed)
         Work.add("buildings", lazily(function() return World.builder(getWorld():getMetaGrid():getBuildings()) end), function()
             -- New buildings have no basements linked: until the linking is done (or if it fails) a
@@ -385,7 +402,7 @@ Index.fresh[#Index.fresh + 1] = function(names, epoch, failed)
     if failed and #failed > 0 then Log.warn("index", { what = "ready without", failed = failed, ready = Game.ready }) end
     local roads = false
     for _, n in ipairs(names) do if n == "roads" or n == "buildings" then roads = true end end
-    Log.info("index", { what = "ready", rebuilt = names, items = #Items.groups, recipes = #Recipes.list, models = #Models.list, buildings = World.count, streets = #Roads.streets, junctions = #Roads.nodes,
+    Log.info("index", { what = "ready", rebuilt = names, items = #Items.groups, recipes = #Recipes.list, models = #Models.list, fluids = #Defs.list.fluid, traits = #Defs.list.trait, professions = #Defs.list.profession, skills = #Defs.list.skill, buildings = World.count, streets = #Roads.streets, junctions = #Roads.nodes,
         roadParts = #(Roads.parts or {}), lootLists = #Loot.order, lootItems = Util.count(Loot.byItem) })
     -- A route being worked out that the rebuild cancelled is asked again as it was asked (only
     -- the way in, say); one the rebuild left running (the loot is not read by it) goes on. Not on
@@ -669,6 +686,8 @@ Game.KEPT = {
     { name = "travel", module = require "KnoxAtlas/Travel" },
     -- The statistics of the estimate that counts road speed: a file an older version does not know (Travel.Road).
     { name = "roadtravel", module = require("KnoxAtlas/Travel").Road },
+    -- Fuel per tile on each class of road (Travel.RoadFuel): a file an older version does not know either.
+    { name = "roadfuel", module = require("KnoxAtlas/Travel").RoadFuel },
     { name = "drafts", module = Route.Drafts },
     { name = "sightings", module = Sightings,
         after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end },

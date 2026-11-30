@@ -134,6 +134,7 @@ IDENTITY_ALLOWED = {
     ("Recipes.lua", "getFullName"): "a recipe input or output item's module.name, not a player's",
     ("Snap.lua", "getDisplayName"): "an inventory item's name in a log line, not a player's",
     ("Models.lua", "getFullName"): "a vehicle script's module.name, not a player's",
+    ("Defs.lua", "getDisplayName"): "a fluid's translated name (Fluid:getDisplayName), not a player's",
     ("Game.lua", "getOnlinePlayers"): "Game.others reads only where other players stand (getX, getY, the building of their square) and whether they are dead or in a vehicle; no name, id or account is read or kept (Others.lua stores places and times only)",
 }
 

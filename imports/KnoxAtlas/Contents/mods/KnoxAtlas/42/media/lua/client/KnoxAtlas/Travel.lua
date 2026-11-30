@@ -19,6 +19,8 @@ local Travel = { fuel = {}, eta = nil, dirty = false,
     kept = {} }
 
 Travel.CAP = 50
+-- Bumped whenever fuel statistics change (learned or loaded): what a priced route is cached against (Vehicles.assess).
+Travel.version = 0
 Travel.MIN = 3 -- samples before a spread is shown
 Travel.CONTEXTS = 200
 
@@ -51,6 +53,24 @@ function Travel.context(script, towing, loadKg)
     return script .. tow .. ((loadKg or 0) >= 100 and "|heavy" or "")
 end
 
+-- The class of the road under a vehicle, from the speed Roads.speed gives its street (width 13 and over 22, 8 to 12 16,
+-- 5 to 7 12, narrower 8): the same four classes the router prices roads by. nil for any other number: not a class.
+Travel.ROAD_SPEEDS = { [22] = "wide", [16] = "main", [12] = "ordinary", [8] = "narrow" }
+function Travel.roadClass(speed) return Travel.ROAD_SPEEDS[speed] end
+
+-- A fuel sample is of a road class when that class carries at least this share of the distance driven for it, the
+-- stretches with no road found or a look cut short counting against it: a mixed run is not of any class.
+Travel.ROAD_SHARE = 0.8
+
+-- The class that carries ROAD_SHARE of `total` tiles, from `byRoad` (class to tiles), or nil.
+function Travel.dominantRoad(byRoad, total)
+    if not total or total <= 0 then return nil end
+    for class, tiles in pairs(byRoad or {}) do
+        if tiles >= total * Travel.ROAD_SHARE then return class end
+    end
+    return nil
+end
+
 function Travel.addFuel(context, perTile)
     local s = Travel.fuel[context]
     if not s then
@@ -62,6 +82,7 @@ function Travel.addFuel(context, perTile)
     end
     Travel.add(s, perTile)
     Travel.dirty = true
+    Travel.version = Travel.version + 1
     return s
 end
 
@@ -257,6 +278,7 @@ function Travel.accept(row)
     return nil
 end
 function Travel.load(rows)
+    Travel.version = Travel.version + 1
     Travel.fuel, Travel.eta, Travel.offs, Travel.pending, Travel.legacy, Travel.kept = {}, nil, {}, nil, nil, {}
     Travel.cover = { n = 0, hit = 0 }
     local contexts = 0
@@ -318,5 +340,139 @@ function Travel.Road.olderRan()
     return waiting.trip
 end
 function Travel.Road.reset() Travel.Road.load({}) end
+
+-- Fuel per tile of a vehicle context on one class of road (TEL-05), learned beside Travel.fuel from the same drives but not in
+-- the same way. Kept in a file of its own ("roadfuel", Game.KEPT) a row each, `{ t = "fuel", key = context .. "|road:" .. class,
+-- n, mean, m2 }`, which an older version does not know and leaves alone, so what it keeps of the contexts is untouched by these
+-- (and never crowded out of its own limit by them).
+--
+-- The unit of the statistic is the drive, not the sample: one long drive on one road gives many samples that are not independent
+-- of each other (the same driver, the same traffic and weather), and fed one by one they would let that drive stand for all the
+-- rest. So the samples of one drive are added up (the fuel and the tiles of each) and the drive is ONE value, its fuel over its
+-- tiles, in the running mean and spread; `n` is the number of drives. A drive is what Vehicles counts (`Vehicles.driveNo`: it
+-- ends when the player leaves the vehicle or the vehicle stands still for Vehicles.STOP seconds). The drive in progress is `cur`;
+-- it counts as the last of the drives when a rate is asked for (RoadFuel.get) or written (rows), and is closed into the mean when
+-- a sample of another drive comes. Travel.fuel, which an older version reads and writes, stays as it was: a value for each sample.
+-- A class is not used for an estimate until it has Travel.ROAD_DRIVES drives (Travel.priceRoute).
+--
+-- At most ROAD_CONTEXTS of them. When one more is wanted the least recently learned is let go, and the add says which, for the
+-- log: the vehicles and loads driven lately keep their classes. The rows are written oldest first, so the order of a file is the
+-- order of letting go once it is read again.
+Travel.ROAD_CONTEXTS = 400
+Travel.ROAD_DRIVES = 3
+Travel.ROAD_ORDER = { "wide", "main", "ordinary", "narrow" }
+Travel.RoadFuel = { stats = {}, dirty = false, clock = 0 }
+local RoadFuel = Travel.RoadFuel
+function RoadFuel.key(context, class) return context .. "|road:" .. class end
+
+-- The statistics of the drives, the one in progress included, as a table of its own: { n, mean, m2 }.
+local function withCurrent(s)
+    local out = { n = s.n, mean = s.mean, m2 = s.m2 }
+    if s.cur and s.cur.tiles > 0 then Travel.add(out, s.cur.fuel / s.cur.tiles) end
+    return out
+end
+function RoadFuel.get(context, class)
+    local s = RoadFuel.stats[RoadFuel.key(context, class)]
+    return s and withCurrent(s) or nil
+end
+
+-- Adds what a sample of fuel used over tiles driven learned, in drive number `drive` (nil: not known, a drive of its own).
+-- Returns the statistics of the drives and, when a place was made by letting one go, the key that was let go.
+function RoadFuel.add(context, class, fuel, tiles, drive)
+    local key = RoadFuel.key(context, class)
+    local s = RoadFuel.stats[key]
+    local gone = nil
+    if not s then
+        local n, oldest, at = 0, nil, nil
+        for k, other in pairs(RoadFuel.stats) do
+            n = n + 1
+            if not at or (other.last or 0) < at then oldest, at = k, other.last or 0 end
+        end
+        if n >= Travel.ROAD_CONTEXTS then
+            RoadFuel.stats[oldest] = nil
+            gone = oldest
+        end
+        s = Travel.new()
+        RoadFuel.stats[key] = s
+    end
+    -- Another drive: the one in progress is closed into the mean.
+    if s.cur and (drive == nil or s.cur.drive ~= drive) then
+        Travel.add(s, s.cur.fuel / s.cur.tiles)
+        s.cur = nil
+    end
+    s.cur = s.cur or { drive = drive, fuel = 0, tiles = 0 }
+    s.cur.fuel, s.cur.tiles = s.cur.fuel + fuel, s.cur.tiles + tiles
+    RoadFuel.clock = RoadFuel.clock + 1
+    s.last = RoadFuel.clock
+    RoadFuel.dirty = true
+    Travel.version = Travel.version + 1
+    return withCurrent(s), gone
+end
+function RoadFuel.accept(row)
+    if row.t == "fuel" and type(row.key) == "string" and string.find(row.key, "|road:", 1, true) and ok(row) and row.mean >= 0 then return row end
+    return nil
+end
+function RoadFuel.load(rows)
+    RoadFuel.stats, RoadFuel.clock = {}, 0
+    local n = 0
+    for _, row in ipairs(rows or {}) do
+        if RoadFuel.accept(row) and n < Travel.ROAD_CONTEXTS then
+            n = n + 1
+            -- The order of the file stands for how lately each was learned.
+            RoadFuel.stats[row.key] = { n = row.n, mean = row.mean, m2 = row.m2, last = n }
+        end
+    end
+    RoadFuel.clock = n
+    RoadFuel.dirty = false
+    Travel.version = Travel.version + 1
+end
+function RoadFuel.rows()
+    local rows = {}
+    for key, s in pairs(RoadFuel.stats) do
+        local v = withCurrent(s)
+        rows[#rows + 1] = { t = "fuel", key = key, n = v.n, mean = v.mean, m2 = v.m2, last = s.last or 0 }
+    end
+    table.sort(rows, function(x, y) if x.last ~= y.last then return x.last < y.last end return x.key < y.key end)
+    for _, row in ipairs(rows) do row.last = nil end
+    return rows
+end
+function RoadFuel.reset() RoadFuel.load({}) end
+
+-- The rate for what is left of a route, priced by its own roads (TEL-05): each class of road at the rate learned on it for this
+-- vehicle context once it has ROAD_DRIVES drives, else at the rate of the context `base` (the statistics Travel.fuelFor
+-- gave: the context or the vehicle) on any road, which is also the rate for what is on no road (a gap, a straight line); the rates
+-- are weighted by the share of the distance on each. `mix` = { by = { class = tiles }, total } (Route.mix: `total` is the distance
+-- the rate is applied to). The spread is the sum over the shares of each rate's spread, as if the classes' errors moved together
+-- (the wider answer); where a rate used has none (the context has too few drives for a spread) there is none. Returns
+-- { mean, sd, used = { { class, drives } }, fell = { { class, drives } }, baseShare, need } or nil when there is no mix to weigh by:
+-- the context's rate then stands as it is. `baseShare` is the share priced at the context's rate: the classes that fell back and
+-- what is on no road.
+function Travel.priceRoute(context, base, mix)
+    if not base or not mix or not mix.total or mix.total <= 0 then return nil end
+    local baseSd = base.n >= Travel.MIN and Travel.sd(base) or nil
+    local mean, sd, covered, fellShare = 0, 0, 0, 0
+    local used, fell = {}, {}
+    for _, class in ipairs(Travel.ROAD_ORDER) do
+        local tiles = mix.by and mix.by[class] or 0
+        if tiles > 0 then
+            local share = tiles / mix.total
+            covered = covered + tiles
+            local r = RoadFuel.get(context, class)
+            local rsd = r and r.n >= Travel.MIN and Travel.sd(r) or nil
+            if r and r.n >= Travel.ROAD_DRIVES and r.mean > 0 and rsd then
+                used[#used + 1] = { class = class, drives = r.n }
+                mean, sd = mean + share * r.mean, sd and sd + share * rsd
+            else
+                fell[#fell + 1] = { class = class, drives = r and r.n or 0 }
+                fellShare = fellShare + share
+                mean, sd = mean + share * base.mean, (sd and baseSd) and sd + share * baseSd or nil
+            end
+        end
+    end
+    -- What is on no road found (a gap, a straight line) is the context's rate too.
+    local rest = math.max(mix.total - covered, 0) / mix.total
+    if rest > 0 then mean, sd = mean + rest * base.mean, (sd and baseSd) and sd + rest * baseSd or nil end
+    return { mean = mean, sd = sd, used = used, fell = fell, baseShare = fellShare + rest, need = Travel.ROAD_DRIVES }
+end
 
 return Travel

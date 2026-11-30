@@ -115,7 +115,7 @@ function SearchBox:close()
     if self.list.joyfocus then setJoypadFocus(0, self.map) end
 end
 
-local KIND_ICON = { recipe = "map_hammer", room = "map_house", stop = "map_target", setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", model = "map_steeringwheel", route = "map_target", listed = "map_diamond", source = "map_book" }
+local KIND_ICON = { recipe = "map_hammer", room = "map_house", stop = "map_target", setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", model = "map_steeringwheel", fluid = "map_fuel", trait = "map_diamond", profession = "map_shirt", skill = "map_book", route = "map_target", listed = "map_diamond", source = "map_book" }
 
 function SearchBox:pick(result, how)
     local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
@@ -147,6 +147,11 @@ function SearchBox:pick(result, how)
     elseif result.kind == "model" then
         -- A vehicle model is looked at from its own menu, opened where the result was.
         self:openRowMenu(Actions.modelMenu(result, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
+        trace:finish(true, "menu")
+        return
+    elseif result.def then
+        -- A fluid, trait, profession or skill has no place: it is looked at from its own menu, opened where the result was.
+        self:openRowMenu(Actions.definitionMenu(result), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
         trace:finish(true, "menu")
         return
     elseif result.kind == "container" then
@@ -543,6 +548,10 @@ function SearchBox:show(text, job, began)
                 row.menu = function(_, sx, sy, list)
                     open(Actions.modelMenu(result, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = list }, sx, sy)
                 end
+            elseif result.def then
+                row.menu = function(_, sx, sy, list)
+                    open(Actions.definitionMenu(result), { surface = "results", focus = list }, sx, sy)
+                end
             elseif result.kind == "setting" then
                 local id = result.setting
                 local parts = { t("kind_setting"), t("opt_group_" .. Options.byId[id].group) }
@@ -606,6 +615,11 @@ function SearchBox:show(text, job, began)
     if job.packsBusy then rows[#rows + 1] = { title = t("sourcesBusy"), icon = "map_book" } end
     if job.recipesMissing then rows[#rows + 1] = { title = t("recipesMissing"), explain = { t("recipesMissingWhy") } } end
     if job.modelsMissing then rows[#rows + 1] = { title = t("modelsMissing"), explain = { t("modelsMissingWhy") } } end
+    if job.defsMissing then
+        local kinds = {}
+        for _, kind in ipairs(job.defsMissingKinds or {}) do kinds[#kinds + 1] = t("kind_" .. kind) end
+        rows[#rows + 1] = { title = t("defsMissing"), explain = { t("defsMissingWhy", table.concat(kinds, ", ")) } }
+    end
     -- A part of the index that could not be read is not "nothing there".
     local failedParts = require("KnoxAtlas/Index").failedNames()
     if #failedParts > 0 then rows[#rows + 1] = { title = t("indexMissing", table.concat(failedParts, ", ")), explain = { t("indexMissingWhy", table.concat(failedParts, ", ")) } } end

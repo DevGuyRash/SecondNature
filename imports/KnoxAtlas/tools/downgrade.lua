@@ -209,6 +209,10 @@ for i = 1, 7 do
     if Travel.finishTrip then Travel.finishTrip() end
 end
 if Travel.finishTrip then Travel.addLeg(100, 130, tag .. "waiting") end
+-- Fuel learned for a vehicle context and, with this version (TEL-05), on a class of road: the road rows are a file of their own,
+-- "roadfuel", which an older tree does not know and leaves alone; the context row is in travel.txt as it always was.
+Travel.addFuel("Base.CarNormal", 0.002)
+if Travel.RoadFuel then Travel.RoadFuel.add("Base.CarNormal", "wide", 0.0021 * 250, 250, 1) end
 age = age + 1
 Game.save("test")
 settle()

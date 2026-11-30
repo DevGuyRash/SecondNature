@@ -55,7 +55,7 @@ local function chips(rows, player)
     if #list > 0 then rows[#rows + 1] = {kind="chips", chips=list} end
 end
 
-local skillNames = {yoga="Yoga ", meditation="Meditation ", cooking="Cooking "}
+local skillKeys = {yoga="Yoga", meditation="Meditation", cooking="Cooking"}
 
 local function skillBars(rows, status)
     for _, kind in ipairs({"yoga", "meditation", "cooking"}) do
@@ -69,7 +69,7 @@ local function skillBars(rows, status)
         if trained and progress then
             local change = Progress.change(status.startProgress and status.startProgress[kind], progress)
             local gain = change and (change.amount and (Progress.number(change.amount) .. " XP") or (change.levels .. " level")) or nil
-            rows[#rows + 1] = {kind="bar", label=skillNames[kind] .. progress.level,
+            rows[#rows + 1] = {kind="bar", label=Theme.skillName(skillKeys[kind]) .. " " .. progress.level,
                 right=progress.capped and "Max" or string.format("%s / %s XP", Progress.number(progress.current), Progress.number(progress.required)),
                 fraction=progress.capped and 1 or progress.fraction, color=colors[kind] or colors.warn,
                 gain=gain and ((change.positive and "+" or "") .. gain), loss=change and not change.positive}

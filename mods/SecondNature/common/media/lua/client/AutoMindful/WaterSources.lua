@@ -18,7 +18,8 @@ end
 
 function WaterSources.inspect(player, object, part)
     part = part or object
-    if part:getMasterObject() ~= object or not reachable(player, part) then return nil end
+    -- Most things on a square hold no fluid: that is the cheap question, asked first.
+    if part:getMasterObject() ~= object or object:getFluidAmount() <= 0 or not reachable(player, part) then return nil end
     local square = object:getSquare()
     if not square then return nil end
     local ground = instanceof(object, "IsoWorldInventoryObject")
@@ -54,11 +55,23 @@ function WaterSources.inspect(player, object, part)
     end
     local remaining = object:getFluidAmount()
     if direct then
-        description = {fluid = fluid, remainingLiters = remaining, hungerEffect = 0, thirstEffect = remaining / 2,
-            hungerRelief = 0, thirstRelief = remaining / 2, food = false, water = true, calories = 0}
+        local quench = remaining * WaterSources.thirstPerLiter()
+        description = {fluid = fluid, remainingLiters = remaining, hungerEffect = 0, thirstEffect = quench,
+            hungerRelief = 0, thirstRelief = quench, food = false, water = true, calories = 0}
     end
     return {object = object, part = part, item = item, square = square, remainingLiters = remaining,
         description = description, directDrink = direct}
+end
+
+-- How much thirst a litre of water takes away, as the game's water says
+-- (the script's -50 reads back already scaled, as -0.5 a litre). A reading
+-- outside any sensible range keeps the installed game's 0.5.
+local perLiter
+function WaterSources.thirstPerLiter()
+    if perLiter then return perLiter end
+    local ok, change = pcall(function() return Fluid.Water:getProperties():getThirstChange() end)
+    perLiter = ok and type(change) == "number" and -change >= 0.05 and -change <= 5 and -change or 0.5
+    return perLiter
 end
 
 function WaterSources.scan(player)

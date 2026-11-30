@@ -33,11 +33,6 @@ local ranks = {
     -- Building material: only when nothing else will do.
     Plank = 6, Log = 7,
 }
--- Of those, what lights a fire as the game allows.
-local tinders = {Twigs = true, Splinters = true, Pinecone = true, Newspaper = true, PaperBag = true, Paperbag_Jays = true,
-    GroceryBag1 = true, GroceryBag2 = true, GroceryBag3 = true, GroceryBag4 = true, Plasticbag = true, PaperNapkins2 = true,
-    TongueDepressor = true, RippedSheetsDirty = true, RippedSheets = true, Sheet = true}
-
 local function spare(item)
     -- A bag set down for practice is the survivor's, waiting to go back on.
     if not item or Grid.favorite(item) or BagPark.placed(item) then return false end
@@ -85,7 +80,8 @@ function Fire.candidate(item)
         or tagged(item, "PETROL")
 end
 function Fire.isFuel(item) return ranks[typeOf(item) or ""] ~= nil and spare(item) and camping("isValidFuel", item) end
-function Fire.isTinder(item) return tinders[typeOf(item) or ""] == true and spare(item) and camping("isValidTinder", item) end
+-- Of the ranked fuel, what lights a fire is the game's call (ISCampingMenu.isValidTinder).
+function Fire.isTinder(item) return ranks[typeOf(item) or ""] ~= nil and spare(item) and camping("isValidTinder", item) end
 function Fire.isStarter(item)
     -- A lighter in the hand is still a lighter; a favourite is kept.
     if not item or Grid.favorite(item) then return false end

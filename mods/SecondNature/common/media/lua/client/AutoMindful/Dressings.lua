@@ -5,7 +5,7 @@
 local Fluids = require "AutoMindful/Fluids"
 local FirstAid = require "AutoMindful/FirstAid"
 
-local Dressings = {policy = {washLiters = 0.5, keepLiters = 0.5, spiritLiters = 0.1, spare = 1}}
+local Dressings = {policy = {keepLiters = 0.5, spare = 1}}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -19,20 +19,84 @@ local function fluidOf(item)
     return world and world:getFluidContainer() or read(function() return item:getFluidContainer() end)
 end
 
--- CleanBandage's inputs, and DisinfectRag's and DisinfectBandage's.
--- Dressings only: denim and leather strips are kept for tailoring.
-local washable = {BandageDirty = true, RippedSheetsDirty = true}
-local sterilizable = {Bandage = true, RippedSheets = true}
-local spirits = {RubbingAlcohol = 1, Vodka = 2, Whiskey = 2}
+-- What the game's recipes take, read from their scripts once the game has
+-- them: the dressing each uses up (its first item input, the items that can
+-- bandage; not tailoring material such as denim and leather strips), and its
+-- fluid and how much. Without the scripts (or a recipe changed past reading),
+-- the values the recipes have in the installed game.
+local fallback = {
+    CleanBandage = {items = {BandageDirty = true, RippedSheetsDirty = true}, liters = 0.5},
+    DisinfectRag = {items = {Bandage = true, RippedSheets = true}, fluids = {RubbingAlcohol = true, Vodka = true, Whiskey = true}, liters = 0.1},
+    DisinfectBandage = {items = {Bandage = true, RippedSheets = true}, liters = 0.5},
+}
+local known = {}
+
+local function readRecipe(name)
+    local recipe = getScriptManager():getCraftRecipe(name)
+    local inputs = recipe and recipe:getInputs()
+    if not inputs then return nil end
+    local found = {items = {}, fluids = nil, liters = nil}
+    local dressing = false
+    local function fluidInput(input)
+        found.liters = input:getAmount()
+        local list = input:getPossibleInputFluids()
+        if list and list:size() > 0 then
+            found.fluids = {}
+            for k = 0, list:size() - 1 do found.fluids[list:get(k):getFluidTypeString()] = true end
+        end
+    end
+    for index = 0, inputs:size() - 1 do
+        local input = inputs:get(index)
+        -- A "-fluid" line belongs to the item input before it (the bottle or
+        -- pot it is poured from), as the game's own recipe panel reads it.
+        local consumed = input.hasConsumeFromItem and input:hasConsumeFromItem() and input:getConsumeFromItemScript()
+        if consumed and consumed:getResourceType() == ResourceType.Fluid then fluidInput(consumed) end
+        if input:getResourceType() == ResourceType.Fluid then
+            fluidInput(input)
+        elseif input:getResourceType() == ResourceType.Item and not dressing then
+            local list = input:getPossibleInputItems()
+            for k = 0, list:size() - 1 do
+                local script = list:get(k)
+                if script:isCanBandage() and script:getDisplayCategory() ~= "Material" then
+                    found.items[script:getName()] = true
+                    dressing = true
+                end
+            end
+        end
+    end
+    if not dressing or not found.liters then return nil end
+    return found
+end
+
+function Dressings.recipe(name)
+    if known[name] then return known[name] end
+    local ok, found = pcall(readRecipe, name)
+    if ok and found then known[name] = found; return found end
+    -- The scripts are there but say something else: the installed values,
+    -- remembered, and said once in the console.
+    if getScriptManager and ok then
+        known[name] = fallback[name]
+        print("[AutoMindful] Could not read the " .. name .. " recipe; using the installed game's values.")
+    end
+    return fallback[name]
+end
+
+-- Rubbing alcohol before a drink; a drink only when nothing else is there.
+local spiritOrder = {RubbingAlcohol = 1}
+local function spiritGrade(fluidType)
+    local fluids = Dressings.recipe("DisinfectRag").fluids or fallback.DisinfectRag.fluids
+    if not fluids[fluidType] then return nil end
+    return spiritOrder[fluidType] or 2
+end
 
 Dressings.roles = {
-    dirty = {match = function(item) return washable[kind(item)] == true end, consumed = true},
-    plain = {match = function(item) return sterilizable[kind(item)] == true end, consumed = true},
+    dirty = {match = function(item) return Dressings.recipe("CleanBandage").items[kind(item)] == true end, consumed = true},
+    plain = {match = function(item) return Dressings.recipe("DisinfectRag").items[kind(item)] == true end, consumed = true},
     -- Clean water to wash in, with some left to drink afterwards.
     water = {match = function(item)
         local fluid = fluidOf(item)
         return fluid ~= nil and read(function()
-            return fluid:getAmount() >= Dressings.policy.washLiters + Dressings.policy.keepLiters
+            return fluid:getAmount() >= Dressings.recipe("CleanBandage").liters + Dressings.policy.keepLiters
                 and Fluids.isWater(fluid) and not fluid:isTainted()
         end, false) == true
     end, grade = function(item) return -fluidOf(item):getAmount() end},
@@ -41,9 +105,9 @@ Dressings.roles = {
     spirit = {match = function(item)
         local fluid = fluidOf(item)
         return fluid ~= nil and read(function()
-            return fluid:getAmount() >= Dressings.policy.spiritLiters and spirits[fluid:getPrimaryFluid():getFluidTypeString()] ~= nil
+            return fluid:getAmount() >= Dressings.recipe("DisinfectRag").liters and spiritGrade(fluid:getPrimaryFluid():getFluidTypeString()) ~= nil
         end, false) == true
-    end, grade = function(item) return spirits[fluidOf(item):getPrimaryFluid():getFluidTypeString()] end},
+    end, grade = function(item) return spiritGrade(fluidOf(item):getPrimaryFluid():getFluidTypeString()) end},
 }
 
 local recipes = {wash = "CleanBandage", spirit = "DisinfectRag", boil = "DisinfectBandage"}
@@ -85,7 +149,7 @@ function Dressings.logic(player, name, anchor, extra)
         local items = read(function() return logic:getRecipeData():getAllInputItems() end)
         for index = 0, items and items:size() - 1 or -1 do
             local fluid = fluidOf(items:get(index))
-            if fluid and fluid:getAmount() < Dressings.policy.washLiters + Dressings.policy.keepLiters then return nil, "last-drink" end
+            if fluid and fluid:getAmount() < Dressings.recipe("CleanBandage").liters + Dressings.policy.keepLiters then return nil, "last-drink" end
         end
     end
     return logic

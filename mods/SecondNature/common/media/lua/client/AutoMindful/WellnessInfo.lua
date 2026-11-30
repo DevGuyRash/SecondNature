@@ -308,7 +308,7 @@ local function meditationRankChanges(lines, rank, player)
             readableTime(duration[traitSlot] * scale, true), " in-game per tier" .. scope)
     end
     addSessionChange(lines, rank, player)
-    if rank == Facts.meditationUnlocks[1] and not options.KeepBags then
+    if rank == Facts.meditationKeepsBags and not options.KeepBags then
         appendNote(lines, "Worn bags: removed" .. changeSeparator .. "can stay on")
     end
     if buffEnabled and duration then
@@ -574,14 +574,14 @@ function Info.guide(player, progress)
     local meditationOptions = settings("Meditation")
     local meditation = {
         "Direct relief: Reduces stress and, for smokers, nicotine withdrawal while you meditate. It can also ease unhappiness. The rate varies with focus, mood, traits and settings.",
-        "Trade-offs: Boredom and neck pain can build. Boredom above 30/100 blocks starting, and high boredom reduces Meditation XP.",
+        "Trade-offs: Boredom and neck pain can build. Boredom above " .. Facts.meditationBoredomGate .. "/100 blocks starting, and high boredom reduces Meditation XP.",
         "Focus and traits: Uninterrupted practice builds focus. Disciplined reaches Mindfulness sooner; Couch Potato makes Meditation less effective.",
         "Endurance: Autopilot makes room for normal rest when you are idle. Lifestyle meditation does not directly refill endurance.",
     }
     if meditationOptions.KeepBags then
         meditation[#meditation + 1] = "Bags: Your settings keep worn bags on at all ranks. Heavy items in your hands may still be put down."
     else
-        meditation[#meditation + 1] = "Bags: Worn bags can stay on from rank 3. Heavy items in your hands may still be put down."
+        meditation[#meditation + 1] = "Bags: Worn bags can stay on from rank " .. Facts.meditationKeepsBags .. ". Heavy items in your hands may still be put down."
     end
 
     local unlocks = Facts.meditationUnlocks

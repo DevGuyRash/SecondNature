@@ -10,6 +10,7 @@
 -- willBeOverMaxWeight), each is first taken off and placed on the floor, as the
 -- game's place cursor does it. A bag the game drops as it comes off is picked
 -- straight back up and placed. Once the job ends the bags go back on.
+local Facts = require "AutoMindful/WellnessFacts"
 local Fetch = require "AutoMindful/Fetch"
 local Grid = require "AutoMindful/Grid"
 
@@ -29,11 +30,15 @@ local function read(fn, fallback)
 end
 
 -- Whether Lifestyle will take worn bags off before this kind of session.
-function BagPark.strips(player, kind)
+-- At a given rank: Lifestyle's own rule, read from its source at build time.
+function BagPark.stripsAt(kind, rank)
     local vars = SandboxVars and SandboxVars[kind == "yoga" and "Yoga" or "Meditation"]
     if vars and vars.KeepBags then return false end
-    if kind == "yoga" then return true end
-    return read(function() return player:getPerkLevel(Perks.Meditation) end, 0) < 3
+    return kind == "yoga" or (rank or 0) < Facts.meditationKeepsBags
+end
+
+function BagPark.strips(player, kind)
+    return BagPark.stripsAt(kind, kind == "meditation" and read(function() return player:getPerkLevel(Perks.Meditation) end, 0) or nil)
 end
 
 -- The worn bags: {item, slot}.

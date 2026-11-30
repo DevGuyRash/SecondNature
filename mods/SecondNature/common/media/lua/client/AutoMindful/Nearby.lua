@@ -45,11 +45,15 @@ function Nearby.waterObject(player, target)
     return master
 end
 
+-- A radius scan is kept this long, unless something the job did clears it
+-- (Nearby.invalidate); what it finds is checked again before any trip.
+local snapshotMs = 3000
+
 function Nearby.invalidate(player)
     snapshots[player] = nil
 end
 
-function Nearby.scan(player, originSquare, radius, force)
+local function scanNearby(player, originSquare, radius, force)
     local result = {food = {}, water = {}, literature = {}, pain = {}, waterSources = {},
         unknownTargets = {}, containerCount = 0, unloadedSquares = 0, cooldownLiterature = 0, potentialBulk = 0}
     local here = player:getSquare()
@@ -59,7 +63,7 @@ function Nearby.scan(player, originSquare, radius, force)
     result.radius, result.scannedAt = radius, now
     local cached = snapshots[player]
     if not force and cached and cached.originKey == originKey and cached.radius == radius
-            and cached.client == isClient() and now >= cached.time and now - cached.time < 1000 then
+            and cached.client == isClient() and now >= cached.time and now - cached.time < snapshotMs then
         return cached.result
     end
     local seenContainers, seenItems, seenWater, seenVehicles = {}, {}, {}, {}
@@ -239,6 +243,12 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if best then return best end
     -- Pain care only scouts known medicine; never rummage blind for a dose.
     if kind ~= "pain" and not onlyWorldWater then return choose(snapshot.unknownTargets, true) end
+end
+
+-- One scan is one batch for Consumables: what every item in it shares is looked up once.
+function Nearby.scan(...)
+    if Consumables.scan then return Consumables.scan(scanNearby, ...) end
+    return scanNearby(...)
 end
 
 return Nearby

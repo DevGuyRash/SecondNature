@@ -18,6 +18,7 @@ PINS = {
     "client/LSEffects/LSPerTenMinutes.lua": "d4555e319a83042f8e1179a5f0aa593c1c33cdee942b0632b57fafa92ded1dbd",
     "client/LSEffects/LSPerMinute.lua": "fb4a5ea5f617554bfd88e8340ee35ae4a42eb299f4f39eb64d61bf53c23d9afd",
     "client/LSMoodleManager.lua": "7fd07315ac820143f47db01ac8f3c4fc8f5f7b80241ddb4da47c69a362ac8eee",
+    "client/ZLSUpdate.lua": "c58b35124994912441577e6fa66c704adec5a5844193290b1392662c9ee27d2b",
 }
 
 
@@ -38,7 +39,7 @@ def derive(root):
         if hashlib.sha256(contents).hexdigest() != digest:
             raise ValueError(f"Unverified upstream source: {name}")
         source.append(contents.decode("utf-8-sig").replace("\r\n", "\n"))
-    mind, meditation, menu, yoga, util, ten_minutes, one_minute, moodles = source
+    mind, meditation, menu, yoga, util, ten_minutes, one_minute, moodles, update = source
 
     block = exact(r"local function getMeditationLevelTable\(\)\s+return \{\s*(.*?)\n\s*\}\s*end",
                   mind, "Mindfulness duration table", re.S)
@@ -64,6 +65,49 @@ def derive(root):
                       meditation, "Perfect Mindfulness rank"))
     if not 3 <= first < second < third <= 10:
         raise ValueError("Invalid Mindfulness unlock order")
+    # Worn bags: Meditation takes them off below this rank, Yoga at every rank,
+    # unless the sandbox keeps them on.
+    bags_rank = int(exact(r"if thisPlayer:getPerkLevel\(Perks\.Meditation\) < (\d+) and not SandboxVars\.Meditation\.KeepBags "
+                          r"then doRemoveBags\(thisPlayer\); end", menu, "Meditation bag rank"))
+    exact(r"(if not SandboxVars\.Yoga\.KeepBags then doRemoveBags\(thisPlayer\); end)", menu, "Yoga bag rule")
+    if not 0 < bags_rank <= 10:
+        raise ValueError("Invalid Meditation bag rank")
+    # How often Lifestyle applies mood effects: each MoodUpdate option in
+    # minutes, the option each day length picks, and the failsafe.
+    mood_block = exact(r"\['MoodUpdate'\] = \{\s*(.*?)\n\s*\},", update, "MoodUpdate timers", re.S)
+    mood_minutes, scale = {}, {"min": 1, "10min": 10, "hour": 60}
+    for line in mood_block.splitlines():
+        match = re.fullmatch(r'\s*\[(\d+)\] = \{count=0,total=(\d+),unit="(min|10min|hour)"\},.*', line)
+        if not match:
+            raise ValueError("Unrecognized MoodUpdate row")
+        mood_minutes[int(match.group(1))] = int(match.group(2)) * scale[match.group(3)]
+    mood_default = int(exact(r"if not optionMood or optionMood == 1 then optionMood = (\d+); end", update, "MoodUpdate failsafe"))
+    day_block = exact(r"local function getDayLengthTable\(\)\s+return \{\s*(.*?)\n\s*\}\s*end", update, "day length table", re.S)
+    day_mood = {}
+    for line in day_block.splitlines():
+        match = re.fullmatch(r"\s*\[(\d+)\] = \{mood=(\d+),data=\d+\},\s*", line)
+        if not match:
+            raise ValueError("Unrecognized day length row")
+        day_mood[int(match.group(1))] = int(match.group(2))
+    kept = exact(r"if dayLength >= (\d+) and dayLength <= (\d+) then return; end", update, "default day lengths")
+    beyond = int(exact(r"if not dayLengthData then dayLengthData = dayLengthTable\[(\d+)\]; end", update, "longest day length"))
+    if mood_default not in mood_minutes or beyond not in day_mood or any(m not in mood_minutes for m in day_mood.values()):
+        raise ValueError("MoodUpdate options do not line up")
+    # Meditation refuses to start above this boredom.
+    boredom_gate = int(exact(r"if boredom > (\d+) then isBored = true; end", menu, "Meditation boredom gate"))
+    if not 0 < boredom_gate < 100:
+        raise ValueError("Invalid Meditation boredom gate")
+    # Yoga mats: each half, the other half and the side it lies on (getMat).
+    mat_block = exact(r"local function getMat\(key\)\s+local t =\{\s*(.*?)\n\s*\}\s*return t\[key\]",
+                      menu, "yoga mat table", re.S)
+    mats = {}
+    for line in mat_block.splitlines():
+        match = re.fullmatch(r'\s*(\w+) = \{"(\w+)","(get[NSEW])"\},\s*', line)
+        if not match:
+            raise ValueError("Unrecognized yoga mat row")
+        mats[match.group(1)] = (match.group(2), match.group(3))
+    if not mats or any(other not in mats or mats[other][0] != half for half, (other, _) in mats.items()):
+        raise ValueError("Yoga mat halves do not pair up")
     duration = exact(r"if durationSO == 1 then\s+MindfulDurationMultiplier = ([\d.]+)\s+"
                      r"elseif durationSO == 3 then\s+MindfulDurationMultiplier = ([\d.]+)",
                      mind, "sandbox duration mode")
@@ -269,6 +313,14 @@ def derive(root):
         "return {",
         f'    version="{VERSION}",',
         f"    meditationUnlocks={{{first},{second},{third}}},",
+        f"    meditationKeepsBags={bags_rank},",
+        f"    meditationBoredomGate={boredom_gate},",
+        f"    moodMinutes={lua_dict(mood_minutes)},",
+        f"    moodDefault={mood_default},",
+        f"    moodByDayLength={lua_dict(day_mood)},",
+        f"    moodDefaultDays={{{kept[0]},{kept[1]}}},",
+        f"    moodBeyondDays={beyond},",
+        "    yogaMats={" + ",".join(f'{half}={{"{other}","{side}"}}' for half, (other, side) in sorted(mats.items())) + "},",
         f"    durationScale={{{duration[0]},1,{duration[1]}}},",
         "    duration={",
     ]

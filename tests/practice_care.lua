@@ -318,6 +318,8 @@ test("passive deadlines follow the pinned mood flush, not a fixed 15 seconds or 
     assert(Care.receiptMinutes("hunger",1,1)==122)
     assert(Care.receiptMinutes("pain",1,5)==12)
     assert(Care.receiptMinutes("withdrawal",1,24)==3)
+    -- Past Lifestyle's longest listed day (27) it uses that one: every minute.
+    assert(Care.receiptMinutes("pain",1,30)==3)
     assert(Care.receiptMinutes("health",9,1)==3)
 end)
 

@@ -135,14 +135,27 @@ local function lureTables()
     return lure
 end
 
+-- The fishing table is filled once the game has loaded and not changed
+-- after, so what it says is kept per item type (and Fishing level), keyed to
+-- the table itself in case another mod swaps it.
+local known = {}
+local function memory(lure)
+    if known.lure ~= lure or known.fishes ~= Fishing.fishes then known = {lure = lure, fishes = Fishing.fishes, bait = {}, catches = {}} end
+    return known
+end
+
 function Hover.isBait(item)
     local lure = lureTables()
     local fullType = lure and read(function() return item:getFullType() end, nil)
     if not fullType then return false end
-    for name, list in pairs(lure) do
-        if name ~= "All" and type(list) == "table" and list[fullType] then return true end
+    local seen = memory(lure).bait
+    if seen[fullType] == nil then
+        seen[fullType] = false
+        for name, list in pairs(lure) do
+            if name ~= "All" and type(list) == "table" and list[fullType] then seen[fullType] = true end
+        end
     end
-    return false
+    return seen[fullType]
 end
 
 local function fishName(config)
@@ -153,6 +166,13 @@ end
 -- {name, share, predator} sorted by share, for fish living in this water.
 function Hover.catches(item, level, water)
     local fullType = item:getFullType()
+    local key = fullType .. ":" .. tostring(level) .. ":" .. water
+    local cache = memory(Fishing.lure).catches
+    if not cache[key] then cache[key] = Hover.listCatches(fullType, level, water) end
+    return cache[key]
+end
+
+function Hover.listCatches(fullType, level, water)
     local limit = Fishing.Utils and Fishing.Utils.skillSizeLimit and Fishing.Utils.skillSizeLimit[level]
     local list, total = {}, 0
     for _, config in ipairs(Fishing.fishes) do

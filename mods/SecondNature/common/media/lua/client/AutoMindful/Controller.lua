@@ -2290,8 +2290,7 @@ local function careGearSafe(player,kind,rank)
         return not item or (item.isForceDropHeavyItem and item:isForceDropHeavyItem()==false)
     end
     if not safe(player:getPrimaryHandItem()) or not safe(player:getSecondaryHandItem()) then return false end
-    local vars=SandboxVars and SandboxVars[kind=="yoga" and "Yoga" or "Meditation"]
-    if kind=="meditation" and rank>=3 or vars and vars.KeepBags==true then return true end
+    if not BagPark.stripsAt(kind,rank) then return true end
     if not player.getWornItems or not instanceof then return false end
     local worn=player:getWornItems()
     if not worn then return false end
@@ -4293,6 +4292,7 @@ function Controller.abandonCare(player,state,course,now)
 end
 
 function Controller.traceBeat(player,state)
+    if Log.heartbeatDue and not Log.heartbeatDue(player) then return end
     local trip,course=state.excursion,state.practiceCare
     Log.heartbeat(player,"mode",state.mode,"phase",state.phase,"practice",state.trainingKind,"relief",course and course.need,
         "trip",trip and (tostring(trip.traceId)..":"..tostring(trip.stage)),"supply",state.supplyKind,"loans",#state.loans,

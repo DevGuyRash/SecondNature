@@ -21,18 +21,32 @@ local FirstAid = require "AutoMindful/FirstAid"
 -- hot: the game's own threshold; heatMs: how long water may take to heat;
 -- tries: steps that change nothing before it gives up; steps and cuts bound a
 -- whole plan, so it never holds the kitchen's only ledger for ever.
-local Boil = {policy = {liters = 0.5, hot = 1.6, heatMs = 900000, tries = 3, retryMs = 600000, steps = 200, cuts = 6,
+local Boil = {policy = {hot = 1.6, heatMs = 900000, tries = 3, retryMs = 600000, steps = 200, cuts = 6,
     fireMinutes = 40}}
 local K, P
 local sources = {}
 
 function Boil.bind(kitchen, parts) K, P = kitchen, parts end
 
+-- Water one dressing takes, as DisinfectBandage says.
+function Boil.liters() return Dressings.recipe("DisinfectBandage").liters end
+
 local stages = {["boil-fetch"] = true, ["boil-fill"] = true, ["boil-place"] = true, ["boil-heat"] = true, ["boil-make"] = true,
     ["boil-off"] = true}
 function Boil.handles(stage) return stages[stage] == true end
 -- With the pot on the heat: what the kitchen counts as lit.
 function Boil.hot(stage) return stage == "boil-heat" or stage == "boil-make" or stage == "boil-off" end
+
+-- Hot enough for the recipe: the recipe's own test when the game has it
+-- (RecipeCodeOnTest.hotFluidContainer), else the same threshold.
+function Boil.isHot(pot, player)
+    local test = RecipeCodeOnTest and RecipeCodeOnTest.hotFluidContainer
+    if test then
+        local ok, result = pcall(test, pot, player)
+        if ok and type(result) == "boolean" then return result end
+    end
+    return pot:getItemHeat() > Boil.policy.hot
+end
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -54,18 +68,28 @@ Boil.roles = {pot = {anywhere = true, match = function(item)
     return fluid ~= nil and read(function()
         -- Not a petrol can or a paint bucket, whatever the game lets go on a heat.
         return item:hasTag(ItemTag.COOKABLE) and not item:hasTag(ItemTag.PETROL) and not string.find(item:getType(), "Paint", 1, true)
-            and fluid:getCapacity() >= Boil.policy.liters
+            and fluid:getCapacity() >= Boil.liters()
             and (fluid:isEmpty() or fluid:isPureFluid(Fluid.Water)) and not fluid:isInputLocked()
     end, false) == true
 end, grade = function(item) return -fluidOf(item):getCapacity() end}}
 FirstAid.addRoles(Boil.roles)
 
 -- Enough water for one more dressing, give or take the game's rounding.
-local function enough(amount, liters) return amount + 0.005 >= (liters or Boil.policy.liters) end
+local function enough(amount, liters) return amount + 0.005 >= (liters or Boil.liters()) end
 
 local function plain(player)
     local inventory = player:getInventory()
-    return inventory:getFirstTypeRecurse("RippedSheets") or inventory:getFirstTypeRecurse("Bandage")
+    -- The weaker dressing first (the game's bandage power), keeping the better one.
+    local best, bestPower
+    for kind in pairs(Dressings.recipe("DisinfectBandage").items) do
+        local found = inventory:getFirstTypeRecurse(kind)
+        if found then
+            local ok, power = pcall(function() return found:getBandagePower() end)
+            power = ok and type(power) == "number" and power or 0
+            if not best or power < bestPower or power == bestPower and kind > best:getType() then best, bestPower = found, power end
+        end
+    end
+    return best
 end
 
 local function adjacent(player, square) return Grid.reachable(player:getSquare(), square) end
@@ -297,7 +321,7 @@ function Boil.step(player, state, now, entry, stove)
         local fluid = fluidOf(pot)
         if not fluid or not (fluid:isEmpty() or fluid:isPureFluid(Fluid.Water)) then return fail(player, state, now, entry, stove, "not-water") end
         -- A little over what is left to sterilize, so the last one still has its half litre.
-        local need = math.min(fluid:getCapacity(), Boil.policy.liters * remaining + 0.1)
+        local need = math.min(fluid:getCapacity(), Boil.liters() * remaining + 0.1)
         local tap, square = tapAt(source and source.taps and source.taps[1])
         -- Dry or gone: the next tap before settling for less water.
         if not tap and source and source.taps and #source.taps > 1 then table.remove(source.taps, 1); return Boil.step(player, state, now, entry, stove) end
@@ -357,7 +381,7 @@ function Boil.step(player, state, now, entry, stove)
 
     if entry.stage == "boil-heat" or entry.stage == "boil-make" then
         if not inside then return fail(player, state, now, entry, stove, "pot-lost") end
-        local hot = inside:getItemHeat() > Boil.policy.hot
+        local hot = Boil.isHot(inside, player)
         local on = K.isOn(stove) or (entry.grace ~= nil and now < entry.grace)
         local late = entry.placedAt and (now < entry.placedAt or now - entry.placedAt > Boil.policy.heatMs)
         local fluid = fluidOf(inside)

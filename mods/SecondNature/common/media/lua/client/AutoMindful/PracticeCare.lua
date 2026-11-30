@@ -50,7 +50,8 @@ function PracticeCare.nativeTier(value, level)
     -- Under rank 3 Lifestyle clears even an old saved badge. At >=3 its
     -- ongoing effects use the *active* tier, not a second unlock check.
     if level < Facts.meditationUnlocks[1] then return 0 end
-    return value>=0.6 and 3 or value>=0.4 and 2 or value>=0.2 and 1 or 0
+    local at = Facts.mindfulnessActivation
+    return value>=at[4] and 3 or value>=at[3] and 2 or value>=at[2] and 1 or 0
 end
 
 local function course(kind, need, maxMs)
@@ -66,7 +67,7 @@ local function yogaBudget(level)
 end
 
 local function calmMeditation(boredom, pain)
-    return boredom and boredom <= 5 and pain and pain <= 5
+    return boredom and boredom <= Facts.meditationEarlyStress[4] and pain and pain <= 5
 end
 
 -- Lower start thresholds belong to passive Recovery only. Keep the same
@@ -84,7 +85,7 @@ function PracticeCare.needsRelief(need,kind,level,value,recovery,sleepBlocked)
     if need=="stiffness" then return value>=(level>=3 and (recovery and 10 or 12.5) or (recovery and 15 or 20)) end
     if need=="boredom" then
         if recovery then return value>=(level>=3 and 18 or 24) end
-        return value>30 or (level>=3 and value>=25)
+        return value>Facts.meditationBoredomGate or (level>=3 and value>=25)
     end
     return false
 end
@@ -137,7 +138,7 @@ local function mindfulness(input, m, y, yogaPain, boredom, pain, canStart)
     local hunger, panic, health = measure(input, "hunger"), measure(input, "panic"), measure(input, "health")
     local stress, withdrawal = measure(input, "stress"), measure(input, "withdrawal")
     local safeStart = canStart and m and input.preferTraining ~= "meditation"
-        and boredom and boredom <= 5 and pain and pain < 20 and hunger and hunger <= 0.30
+        and boredom and boredom <= Facts.meditationEarlyStress[4] and pain and pain < 20 and hunger and hunger <= 0.30
     local function match(need, applies, acquire)
         if not applies then return nil end
         local effect = effects[need]
@@ -292,18 +293,20 @@ function PracticeCare.improved(attempt, readings)
     return changed(attempt.need, attempt.before, readings, 0)
 end
 
--- Pinned Lifestyle ZLSUpdate.lua: automatic mode follows the day-length
--- preset; explicit MoodUpdate controls the accumulator flush. Perfect's
--- general-health effect uses its own per-minute callback, not this batch.
-local configuredMinutes = {false,1,2,5,10,15,30,60,120}
+-- Lifestyle's ZLSUpdate.lua (read at build time): mood effects are applied in
+-- batches, every few minutes as MoodUpdate sets, or by day length when it is
+-- left on automatic. Perfect's general-health effect uses its own per-minute
+-- callback, not this batch.
 function PracticeCare.receiptMinutes(target, moodUpdate, dayLength)
     if target=="health" then return 3 end
-    local configured = configuredMinutes[moodUpdate]
+    local configured = Facts.moodMinutes[moodUpdate]
     if configured then return configured + 2 end
-    local day = number(dayLength, 27) or 4
-    local automatic = day==1 and 120 or day==2 and 30 or day==3 and 15 or day<=6 and 10
-        or day<=14 and 5 or day<=22 and 2 or 1
-    return automatic + 2
+    local day, kept = tonumber(dayLength) or Facts.moodDefaultDays[1], Facts.moodDefaultDays
+    local option = Facts.moodDefault
+    if day < kept[1] or day > kept[2] then
+        option = Facts.moodByDayLength[day] or Facts.moodByDayLength[Facts.moodBeyondDays]
+    end
+    return (Facts.moodMinutes[option] or Facts.moodMinutes[Facts.moodDefault]) + 2
 end
 
 return PracticeCare

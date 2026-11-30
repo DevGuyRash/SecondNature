@@ -99,6 +99,21 @@ function Theme.moodle(need)
     return moodles[need] and Theme.file("media/ui/Moodles/48/" .. moodles[need] .. ".png")
 end
 
+-- A skill's name as the game (or Lifestyle, for its hidden Yoga) shows it:
+-- translated where a translation exists, the English name otherwise.
+function Theme.skillName(name)
+    local perk = Perks and Perks[name]
+    if perk and PerkFactory and PerkFactory.getPerkName then
+        local ok, text = pcall(PerkFactory.getPerkName, perk)
+        if ok and type(text) == "string" and text ~= "" then return text end
+    end
+    if getTextOrNull then
+        local ok, text = pcall(getTextOrNull, "IGUI_perks_" .. name)
+        if ok and type(text) == "string" and text ~= "" then return text end
+    end
+    return name
+end
+
 function Theme.line(font) return getTextManager():getFontHeight(font or UIFont.Small) end
 function Theme.width(text, font) return getTextManager():MeasureStringX(font or UIFont.Small, text) end
 
@@ -161,8 +176,26 @@ local function words(spans)
     return list
 end
 
+-- Rows are rebuilt twice a second and drawn every frame: a span list keeps its
+-- wrapped lines on itself (per font, line height and width), so a frame only
+-- reads them and they go when the list does. The game's Lua keeps no weak
+-- tables, so nothing is held anywhere else. A font change gives another line
+-- height, and so a fresh layout.
+local layoutKey = "__layout"
+
 -- Lines of placed words: each word {text, color, x}. Wraps only at spaces.
+-- The result is shared: read it, never change it.
 function Theme.wrapSpans(spans, width, font)
+    local key = tostring(font or UIFont.Small) .. ":" .. Theme.line(font) .. ":" .. tostring(width)
+    local known = spans[layoutKey]
+    if known and known[key] then return known[key] end
+    local lines = Theme.layoutSpans(spans, width, font)
+    if not known then known = {}; spans[layoutKey] = known end
+    known[key] = lines
+    return lines
+end
+
+function Theme.layoutSpans(spans, width, font)
     -- A word and whatever sticks to it ("kcal" + ",") wrap as one group.
     local groups = {}
     for _, word in ipairs(words(spans)) do

@@ -81,6 +81,23 @@ do
     assert(week < 80 and week > 75, week)
     for index = 2, #events do assert(events[index].minutes >= events[index - 1].minutes, "soonest first") end
 end
+do
+    -- Already starving, carbs and fat at the floor, protein at 1000 g: only
+    -- protein moves, 3.096 g/h, so it enters the bonus band (below 300) after
+    -- 700 / 3.096 = 226.1 h and the penalty (below -300) after 1300 / 3.096 =
+    -- 419.9 h. No bonus was active at the start, so none "ends".
+    local s = {weight = 80, calories = -2200, carbs = -500, fat = -500, protein = 1000, warmth = 1}
+    s.band, s.bandIndex = Nutrition.band(80)
+    local at = {}
+    for _, e in ipairs((Nutrition.project(s, 30))) do at[e.id] = e.minutes / 60 end
+    assert(near(at.bonusStarts, 226.1, 0.17), at.bonusStarts)
+    assert(near(at.penaltyStarts, 419.9, 0.17), at.penaltyStarts)
+    assert(at.bonusEnds == nil, "no bonus to end")
+    -- Beyond the horizon nothing is claimed: at 10 days the penalty is not reached.
+    at = {}
+    for _, e in ipairs((Nutrition.project(s, 10))) do at[e.id] = e.minutes / 60 end
+    assert(at.bonusStarts and at.penaltyStarts == nil, "nothing past the days asked for")
+end
 print("PASS the forecast runs the game's rules forward to each line")
 
 do

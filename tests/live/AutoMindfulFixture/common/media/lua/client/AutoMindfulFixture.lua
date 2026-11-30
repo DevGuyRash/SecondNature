@@ -971,6 +971,44 @@ Events.OnPlayerUpdate.Add(function(player)
                 player:getStats():set(CharacterStat.THIRST, 0)
                 player:getStats():set(CharacterStat.BOREDOM, 40)
                 player:getNutrition():setCalories(1000)
+            elseif command == "bench" then
+                -- Times the mod's costly paths in the live game: each run n times, ms per call.
+                local function time(label, n, fn)
+                    local ok, failure = pcall(fn)
+                    if not ok then print("[AutoMindfulFixture] BENCH " .. label .. " failed: " .. tostring(failure)); return end
+                    local started = getTimestampMs()
+                    for _ = 1, n do fn() end
+                    local spent = getTimestampMs() - started
+                    print(string.format("[AutoMindfulFixture] BENCH %-22s %8.3f ms/call (%d calls, %d ms)", label, spent / n, n, spent))
+                end
+                local Supplies = require "AutoMindful/Supplies"
+                local NearbyScan = require "AutoMindful/Nearby"
+                local NutritionModel = require "AutoMindful/Nutrition"
+                local Hover = require "AutoMindful/FoodHover"
+                local JobList = require "AutoMindful/Jobs"
+                local radius = Options.searchRadius()
+                local inventory = player:getInventory()
+                local beans = inventory:getFirstType("TinnedBeans") or inventory:AddItem("Base.TinnedBeans")
+                local worm = inventory:getFirstType("Worm") or inventory:AddItem("Base.Worm")
+                local crisps = inventory:getFirstType("Crisps") or inventory:AddItem("Base.Crisps")
+                local sock = inventory:getFirstType("Socks_Ankle") or inventory:AddItem("Base.Socks_Ankle")
+                time("supplies.scan", 20, function() Supplies.scan(player, true, true) end)
+                time("supplies.choose food", 20, function() Supplies.choose(player, "food", true, {}) end)
+                time("nearby.scan forced", 10, function() NearbyScan.scan(player, player:getSquare(), radius, true) end)
+                time("controller.status", 200, function() Controller.status(player) end)
+                time("jobs.list", 50, function() JobList.list(player, Controller.status(player)) end)
+                time("nutrition.project", 10, function() NutritionModel.project(NutritionModel.read(player), 60) end)
+                time("hover food", 200, function() Hover.lines(player, crisps) end)
+                time("hover can", 200, function() Hover.lines(player, beans) end)
+                time("hover bait", 200, function() Hover.lines(player, worm) end)
+                time("hover other", 1000, function() Hover.lines(player, sock) end)
+                local window = AutoMindful.UI.open(player)
+                for _, tab in ipairs({"now", "body", "supplies", "kitchen"}) do
+                    window:show(tab)
+                    time("refresh " .. tab, 20, function() window:refresh() end)
+                    time("draw " .. tab, 50, function() window.body:prerender() end)
+                end
+                window:close()
             elseif command == "snapshot" then
                 local scout = PZAPI.ModOptions:getOptions("AutoMindful"):getOption("searchNearby")
                 print("[AutoMindfulFixture] SNAPSHOT xp=" .. tostring(player:getXp():getXP(Perks.Meditation))

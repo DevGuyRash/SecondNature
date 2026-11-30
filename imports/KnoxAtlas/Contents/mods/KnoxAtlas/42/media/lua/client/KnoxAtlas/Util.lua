@@ -83,6 +83,83 @@ function Util.slice(every, ms)
     end
 end
 
+-- The rows of what a module keeps in tables, made in steps (the file is written by a job, and a table of thousands made into rows and put in order in one
+-- call is what a step must not be). Kahlua has no next(), so a table cannot be walked across steps: its keys are taken in one step (a table at a step),
+-- the rows a few hundred at a step, and `less`, if there is one, puts them in order by a merge sort that does Util.SORT_STEP moves a step (bottom up, stable,
+-- so the order is the one table.sort(rows, less) gives when `less` is a total order, which a pair of keys makes of it). A key whose value is let go
+-- before its turn, or that `make` answers nil for, is left out; what is added meanwhile is not taken (the module marks itself to be written again).
+--   parts: { { tbl = table, make = function(key, value) -> row or nil }, ... }, in the order of their rows before the sort
+--   returns step, out; the step returns true when it is over and `out.rows` is then the rows
+Util.ROWS_STEP = 100
+Util.SORT_STEP = 100
+function Util.rowsJob(parts, less)
+    local out, rows = {}, {}
+    local part, keys, i = 1, nil, 1
+    local phase = "rows"
+    local src, dst, width, lo, from, mid, hi, to, a, b
+    local n
+    local function sorting()
+        n = #rows
+        src, dst, width, lo = rows, {}, 1, 1
+        phase = "sort"
+    end
+    return function()
+        if phase == "rows" then
+            local p = parts[part]
+            if not p then
+                if less and #rows > 1 then sorting() return false end
+                out.rows = rows
+                return true
+            end
+            if not keys then
+                keys, i = {}, 1
+                for k in pairs(p.tbl) do keys[#keys + 1] = k end
+                return false
+            end
+            local over = Util.slice(8)
+            local stop = math.min(#keys, i + Util.ROWS_STEP - 1)
+            while i <= stop do
+                local v = p.tbl[keys[i]]
+                if v ~= nil then
+                    local row = p.make(keys[i], v)
+                    if row ~= nil then rows[#rows + 1] = row end
+                end
+                i = i + 1
+                if over() then break end
+            end
+            if i > #keys then part, keys = part + 1, nil end
+            return false
+        end
+        local work = Util.SORT_STEP
+        while work > 0 do
+            if lo > n then
+                -- A pass is over: what was written is the source of the next.
+                src, dst = dst, src
+                width, lo = width * 2, 1
+                if width >= n then
+                    out.rows = src
+                    return true
+                end
+            elseif not from then
+                from, mid, hi = lo, math.min(lo + width, n + 1), math.min(lo + 2 * width, n + 1)
+                a, b, to = from, mid, from
+            else
+                if a < mid and (b >= hi or not less(src[b], src[a])) then
+                    dst[to] = src[a]
+                    a = a + 1
+                else
+                    dst[to] = src[b]
+                    b = b + 1
+                end
+                to = to + 1
+                work = work - 1
+                if to >= hi then lo, from = hi, nil end
+            end
+        end
+        return false
+    end, out
+end
+
 -- An identifier unlikely to be given twice: the clock and a counter.
 local uids = 0
 function Util.uid()

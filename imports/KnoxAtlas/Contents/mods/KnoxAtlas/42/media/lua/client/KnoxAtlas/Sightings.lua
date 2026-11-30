@@ -126,15 +126,21 @@ function Sightings.each(now, life, fn)
 end
 
 -- Kept with the world, a row to an area (see Game.KEPT).
+local function rowOf(_, c) return { t = "cell", cx = c.cx, cy = c.cy, n = c.n, at = c.at, from = c.from } end
+local function rowBefore(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    if a.cx ~= b.cx then return a.cx < b.cx end
+    return a.cy < b.cy
+end
 function Sightings.rows()
     local rows = {}
-    for _, c in pairs(Sightings.cells) do rows[#rows + 1] = { t = "cell", cx = c.cx, cy = c.cy, n = c.n, at = c.at, from = c.from } end
-    table.sort(rows, function(a, b)
-        if a.at ~= b.at then return a.at < b.at end
-        if a.cx ~= b.cx then return a.cx < b.cx end
-        return a.cy < b.cy
-    end)
+    for _, c in pairs(Sightings.cells) do rows[#rows + 1] = rowOf(nil, c) end
+    table.sort(rows, rowBefore)
     return rows
+end
+-- The same rows, in the same order, as a job for the periodic save (Util.rowsJob): step, and a table that then holds `rows`.
+function Sightings.rowsJob()
+    return require("KnoxAtlas/Util").rowsJob({ { tbl = Sightings.cells, make = rowOf } }, rowBefore)
 end
 
 local function whole(v, lo, hi) return type(v) == "number" and v == floor(v) and v >= lo and v <= hi end

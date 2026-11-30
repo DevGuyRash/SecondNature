@@ -96,8 +96,18 @@ local function locate(leg, x, y)
     local t = span > 0 and (at - cum[bi]) / span or 0
     px = leg.pts[bi * 2 - 1] + t * (leg.pts[bi * 2 + 1] - leg.pts[bi * 2 - 1])
     py = leg.pts[bi * 2] + t * (leg.pts[bi * 2 + 2] - leg.pts[bi * 2])
-    return Util.dist(x, y, px, py), at
+    return Util.dist(x, y, px, py), at, px, py
 end
+
+-- A departure from the planned way (TEL-08) is counted once. It is open from the reroute that counted it until the player has followed
+-- the way worked out then (on it, FOLLOWED tiles of it driven), or the route is worked out again for any other reason (a stop, a road
+-- or an area changed, a vehicle entered, the index rebuilt: `Route.version` moved). While it is open the reroutes of a car that keeps
+-- driving away (one every few seconds) go on, since the player needs a way, and are not counted. A leg the player was never on (they
+-- began off it, or never joined the way worked out) is not left: such a reroute is not counted either. `lastOn` is the place of the
+-- leg the player was last on, where a departure is counted: the planned road, not the one driven instead. `version` is the route's own
+-- after the reroute, `from` how far along the way worked out the player first was while on it.
+Trip.departure, Trip.lastOn = nil, nil
+local FOLLOWED = 60
 
 local function currentStreet(leg)
     for _, r in ipairs(leg.roads) do
@@ -155,9 +165,9 @@ end
 
 -- Called a few times a second. Returns the view the HUD draws, or nil.
 function Trip.update(x, y, z)
-    if not (Route.plan and Route.plan.active) then Trip.view = nil return nil end
+    if not (Route.plan and Route.plan.active) then Trip.view, Trip.departure = nil, nil return nil end
     local stop = Route.nextStop()
-    if not stop then Trip.view = nil return nil end
+    if not stop then Trip.view, Trip.departure = nil, nil return nil end
     local now = Trip.env.now()
     if arrived(stop, x, y, z) then
         local trace = Log.begin("trip.arrive", { stop = stop.name, at = { math.floor(x), math.floor(y), z } })
@@ -198,12 +208,25 @@ function Trip.update(x, y, z)
     if not leg or leg.stop.id ~= stop.id then Route.calculate("leg missing") leg = Route.legs[1] end
     if not leg then return nil end
     if Trip.leg ~= leg then Trip.leg, Trip.turns, Trip.offSince = leg, Trip.maneuvers(leg), nil end
-    local off, at = locate(leg, x, y)
+    local off, at, plannedX, plannedY = locate(leg, x, y)
     local total = leg.cum[#leg.cum]
     -- Getting to the road, and the last stretch from it, are off it by design.
     local beginning = at < 5 and Util.dist(x, y, leg.pts[1], leg.pts[2]) <= leg.startGap + 10
     local ending = total - at < 5 and Util.dist(x, y, stop.x, stop.y) <= leg.endGap + 15
     local limit = Route.env.driving() and OFF_DRIVE or OFF_WALK
+    local d = Trip.departure
+    if d then
+        local why = nil
+        if d.version ~= Route.version then why = "the route was worked out again"
+        elseif off <= limit and not leg.waiting then
+            d.from = d.from or at
+            if at - d.from >= FOLLOWED then why = "the way worked out was followed" end
+        else d.from = nil end
+        if why then
+            Log.step("departure over", { why = why, stop = stop.name })
+            Trip.departure = nil
+        end
+    end
     local isOff = not leg.direct and off > limit and not beginning and not ending
     if leg.direct then isOff = off > 60 end
     -- A new way is being worked out: nothing to be off yet, or to tick off.
@@ -212,17 +235,32 @@ function Trip.update(x, y, z)
         Trip.offSince = Trip.offSince or now
         if now - Trip.offSince > (Trip.env.offMs and Trip.env.offMs() or 2500) and now - (Trip.rerouted or -1e9) > REROUTE_MS then
             Trip.rerouted, Trip.offSince = now, nil
-            local trace = Log.begin("trip.reroute", { off = Util.round(off), from = { math.floor(x), math.floor(y) }, stop = stop.name })
-            require("KnoxAtlas/Travel").leftRoute(x, y)
+            -- The place counted is where the planned way was left: the last place of the planned leg the player was on (else its nearest
+            -- point to them), so the proposal names the road that was planned, not the one driven instead; and once a departure, however
+            -- many reroutes it takes.
+            local lastOn = Trip.lastOn
+            local was = lastOn and lastOn.leg == leg
+            local counted = not Trip.departure and was and true or false
+            local trace = Log.begin("trip.reroute", { off = Util.round(off), from = { math.floor(x), math.floor(y) }, left = was and { math.floor(lastOn.x), math.floor(lastOn.y) } or nil, stop = stop.name,
+                counted = counted, notCounted = not counted and (Trip.departure and "the same departure" or "the player was never on this leg") or nil })
+            if counted then require("KnoxAtlas/Travel").leftRoute(lastOn.x, lastOn.y) end
             Route.calculate("left the route")
-            trace:finish(true, "rerouted", { length = Util.round(Route.length) })
+            -- A departure is open only where one was counted (or already open): a leg never joined opens none.
+            Trip.departure = (counted or Trip.departure) and { version = Route.version } or nil
+            trace:finish(true, "rerouted", { length = Util.round(Route.length), counted = counted })
             leg = Route.legs[1]
             Trip.leg, Trip.turns = leg, Trip.maneuvers(leg)
-            off, at = locate(leg, x, y)
+            off, at, plannedX, plannedY = locate(leg, x, y)
             total = leg.cum[#leg.cum]
         end
     else
         Trip.offSince = nil
+    end
+    -- Where on the planned leg the player last was (TEL-08: the place a departure is counted at).
+    if off <= limit and not leg.waiting then
+        local on = Trip.lastOn or {}
+        on.leg, on.x, on.y = leg, plannedX, plannedY
+        Trip.lastOn = on
     end
     -- Off the route, the last sample on it says nothing of what lies between.
     if isOff or leg.waiting then leg.prevOn = false end

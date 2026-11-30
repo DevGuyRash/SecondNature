@@ -253,10 +253,24 @@ end
 
 function Travel.reset() Travel.load({}) end
 
+local function offRow(key, o) return { t = "off", key = key, n = o.n, x = o.x, y = o.y, dismissed = o.dismissed } end
+local function fuelRow(key, s) return { t = "fuel", key = key, n = s.n, mean = s.mean, m2 = s.m2 } end
+-- The same rows as a job for the periodic save (Util.rowsJob): step, and a table that then holds `rows`. What an older version wrote and the
+-- estimate of plain distance are a few rows, added at the end.
+function Travel.rowsJob()
+    local step, out = require("KnoxAtlas/Util").rowsJob({ { tbl = Travel.offs, make = offRow }, { tbl = Travel.fuel, make = fuelRow } })
+    return function()
+        if not step() then return false end
+        local rows = out.rows
+        if Travel.legacy then rows[#rows + 1] = { t = "eta", n = Travel.legacy.n, mean = Travel.legacy.mean, m2 = Travel.legacy.m2 } end
+        for _, row in ipairs(Travel.kept) do rows[#rows + 1] = row end
+        return true
+    end, out
+end
 function Travel.rows()
     local rows = {}
-    for key, o in pairs(Travel.offs) do rows[#rows + 1] = { t = "off", key = key, n = o.n, x = o.x, y = o.y, dismissed = o.dismissed } end
-    for key, s in pairs(Travel.fuel) do rows[#rows + 1] = { t = "fuel", key = key, n = s.n, mean = s.mean, m2 = s.m2 } end
+    for key, o in pairs(Travel.offs) do rows[#rows + 1] = offRow(key, o) end
+    for key, s in pairs(Travel.fuel) do rows[#rows + 1] = fuelRow(key, s) end
     if Travel.legacy then rows[#rows + 1] = { t = "eta", n = Travel.legacy.n, mean = Travel.legacy.mean, m2 = Travel.legacy.m2 } end
     -- What an older version wrote of the estimate: as it was.
     for _, row in ipairs(Travel.kept) do rows[#rows + 1] = row end
@@ -426,15 +440,26 @@ function RoadFuel.load(rows)
     RoadFuel.dirty = false
     Travel.version = Travel.version + 1
 end
+local function fuelRowOf(key, s)
+    local v = withCurrent(s)
+    return { t = "fuel", key = key, n = v.n, mean = v.mean, m2 = v.m2, last = s.last or 0 }
+end
+local function lastBefore(x, y) if x.last ~= y.last then return x.last < y.last end return x.key < y.key end
 function RoadFuel.rows()
     local rows = {}
-    for key, s in pairs(RoadFuel.stats) do
-        local v = withCurrent(s)
-        rows[#rows + 1] = { t = "fuel", key = key, n = v.n, mean = v.mean, m2 = v.m2, last = s.last or 0 }
-    end
-    table.sort(rows, function(x, y) if x.last ~= y.last then return x.last < y.last end return x.key < y.key end)
+    for key, s in pairs(RoadFuel.stats) do rows[#rows + 1] = fuelRowOf(key, s) end
+    table.sort(rows, lastBefore)
     for _, row in ipairs(rows) do row.last = nil end
     return rows
+end
+-- The same rows, in the same order (the order of the file stands for how lately each was learned), as a job for the periodic save.
+function RoadFuel.rowsJob()
+    local step, out = require("KnoxAtlas/Util").rowsJob({ { tbl = RoadFuel.stats, make = fuelRowOf } }, lastBefore)
+    return function()
+        if not step() then return false end
+        for _, row in ipairs(out.rows) do row.last = nil end
+        return true
+    end, out
 end
 function RoadFuel.reset() RoadFuel.load({}) end
 

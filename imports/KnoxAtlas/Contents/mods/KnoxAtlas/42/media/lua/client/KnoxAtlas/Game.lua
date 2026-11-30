@@ -161,6 +161,10 @@ end
 -- (StreetsXml is strict: its header says the shape; it does not say what is wrong with a file, the engine does), an error from the stream (it is a
 -- static one shared with every mod that reads a file: another mod's endFileInput() closes it), a file over those bounds. That read is the old one in steps of its own, one call that can take long to a step (the map object, its
 -- interface, the streets interface, the editor's, the file's streets read, the editor's copy and their count; then 16 points of a street a step).
+-- The first use of an engine call can cost far more than the next (lab batch 7: the busiest step was 9 to 11 ms in cold loads, 2 ms warm), and no code of the mod
+-- can split a call, so each is alone in its step: the file is opened (stage open), its size asked (size), one byte of its first line read (probe1), then up to
+-- Game.STREET_PROBE of them a step (probe), one line (lines1), then up to Game.STREET_TAGS lines a step (lines). The probe and the lines also end when 1 ms has
+-- passed (Util.slice). Not timed in the game since.
 -- A cancelled job closes the stream it holds. Each stage's time is in the log ("streets", what "read": the ms of each stage and the slowest
 -- step), and a step over 10 ms is said as it happens, so that the next game log names the slow one.
 Game.STREET_POINTS = 16
@@ -194,9 +198,9 @@ local function streetReader(raw)
     end
     -- Up to Game.STREET_TAGS lines a step, each given to the parser on its own (it is strict: whatever is not the shape of the game's own file it gives
     -- up on, and the engine reads the file). An error from the stream (another mod's endFileInput() closes the one shared static stream) is the same.
-    local function lines()
+    local function lines(budget)
+        local over = Util.slice(4)
         local ok, why = pcall(function()
-            local budget = Game.STREET_TAGS
             while budget > 0 and not parser.fallback do
                 local text = stream:readLine()
                 budget = budget - 1
@@ -213,21 +217,24 @@ local function streetReader(raw)
                     return
                 end
                 parser:line(text)
+                if over() then return end
             end
         end)
         if not ok then drop("the stream failed: " .. tostring(why))
-        elseif parser and parser.fallback then drop(parser.why or "text it cannot read as the engine would") end
+        elseif parser and parser.fallback then drop(parser.why or "text it cannot read as the engine would")
+        elseif parser and stage == "lines1" then stage = "lines" end
     end
     -- The first line, a byte at a time (the stream is not buffered): up to Game.STREET_PROBE bytes a step, Game.STREET_FIRST_LINE in all.
-    local function probe()
+    local function probe(budget)
+        local over = Util.slice(16)
         local ok, why = pcall(function()
             first = first or {}
-            for _ = 1, Game.STREET_PROBE do
+            for _ = 1, budget do
                 local byte = stream:read()
                 if byte == nil or byte < 0 or byte == 10 then
                     parser:line(table.concat(first))
                     first = nil
-                    stage = "lines"
+                    stage = "lines1"
                     return
                 end
                 if byte > 127 then
@@ -239,10 +246,12 @@ local function streetReader(raw)
                     parser:giveUp("a first line over " .. Game.STREET_FIRST_LINE .. " bytes (a file with no line breaks)")
                     return
                 end
+                if over() then return end
             end
         end)
         if not ok then drop("the stream failed: " .. tostring(why))
-        elseif parser.fallback then drop(parser.why) end
+        elseif parser.fallback then drop(parser.why)
+        elseif stage == "probe1" then stage = "probe" end
     end
     local function step()
         if street then
@@ -258,28 +267,32 @@ local function streetReader(raw)
             end
             return false
         end
-        if stage == "lines" then lines()
-        elseif stage == "probe" then probe()
+        if stage == "lines" then lines(Game.STREET_TAGS)
+        elseif stage == "lines1" then lines(1)
+        elseif stage == "probe" then probe(Game.STREET_PROBE)
+        elseif stage == "probe1" then probe(1)
         elseif stage == "dirs" then dirs, stage = getLotDirectories(), "next"
         elseif stage == "open" then
             local ok, opened = pcall(getGameFilesInput, file)
             if ok and opened then
                 before, stream = #raw, opened
-                -- The size of the file, to say no to one too large to be what this is for.
-                local size = select(2, pcall(opened.available, opened))
-                if type(size) == "number" and size > Game.STREET_FILE then
-                    stage = "engine"
-                    Log.info("streets", { what = "read by the engine", file = file, why = "a file of " .. size .. " bytes (over " .. Game.STREET_FILE .. ")" })
-                    fallbacks[#fallbacks + 1] = tostring(file)
-                    closeStream()
-                else
-                    parser = StreetsXml.new(function(name, width, points) raw[#raw + 1] = { name = getText(name), width = width, pts = points } end)
-                    stage = "probe"
-                end
+                stage = "size"
             else
                 Log.info("streets", { what = "read by the engine", file = file, why = ok and "no stream for the file" or tostring(opened) })
                 fallbacks[#fallbacks + 1] = tostring(file)
                 stage = "engine"
+            end
+        elseif stage == "size" then
+            -- The size of the file, to say no to one too large to be what this is for.
+            local size = select(2, pcall(stream.available, stream))
+            if type(size) == "number" and size > Game.STREET_FILE then
+                stage = "engine"
+                Log.info("streets", { what = "read by the engine", file = file, why = "a file of " .. size .. " bytes (over " .. Game.STREET_FILE .. ")" })
+                fallbacks[#fallbacks + 1] = tostring(file)
+                closeStream()
+            else
+                parser = StreetsXml.new(function(name, width, points) raw[#raw + 1] = { name = getText(name), width = width, pts = points } end)
+                stage = "probe1"
             end
         elseif stage == "engine" then stage, engine = editor and "add" or "map", engine + 1
         elseif stage == "map" then ui, stage = UIWorldMap.new({}), "v3"
@@ -1136,6 +1149,30 @@ end
 local OWN = { rounds = true, unsaved = true, otherslost = true }
 for _, name in ipairs(Rounds.FILES) do OWN[name] = true end
 
+-- The files of what the player and the drives taught the mod that the container memory has no part in (the travel statistics, fuel by road
+-- class, the sightings of the cells watched, the ways in), written by every round right after its own files and before its ledger: a crash then loses a
+-- couple of minutes of them, not what was learned since the game last saved, and a crash among them is not one between the ledger that says the memory is begun
+-- and the memory (a false gap, and the cut held longer). They are not in the ledger (no entry or count is made from a container's baseline for them, so no crash
+-- point leaves one newer or older than the memory in a way that has to be said), and are written the way every file is (Store.saveJob: a copy beside the old one, read back, then the other; none of it where
+-- the store is read-only or the file is blocked, which is left dirty and not asked again every round). The drafts have a routine of their own, and the watch list
+-- is written by Game.saveWatched as soon as it changes, and by the round calling that same function when it is still dirty (one writer, synchronous: no snapshot that can be older than the list).
+local function keptFiles()
+    local list = {}
+    for _, k in ipairs(Game.KEPT) do
+        if not OWN[k.name] and k.name ~= "drafts" and k.name ~= "watched" and k.module.dirty and not Store.readOnly and not Store.blocked[k.name] then
+            local file = { name = k.name, module = k.module }
+            if k.module.rowsJob then
+                file.rowsStep, file.rowsOut = k.module.rowsJob()
+            else
+                file.rows = k.module.rows()
+            end
+            k.module.dirty = false
+            list[#list + 1] = file
+        end
+    end
+    return list
+end
+
 -- Whether the container memory has anything to write (Kahlua has no next()).
 local function frozenDirty(frozen)
     return #frozen.names > 0
@@ -1245,14 +1282,17 @@ local function saveDerived()
     local phase, i, step, out = "files", 1, nil, nil
     local row, ledgerStep, ledger = nil, nil, nil
     local mirrors, mi, mstep, mout = {}, 1, nil, nil
+    local kept, ki, kstep, kout, keptWaits = nil, 1, nil, nil, {}
     local waits = {}
     -- Given up halfway (the full save, the world starting over, a fault): the files not written are kept to write.
     local function release()
         if out then out.stop() end
         if ledger then ledger.stop() end
         if mout then mout.stop() end
+        if kout then kout.stop() end
         frozen.stop()
         for j = i, #files do files[j].module.dirty = true end
+        if kept then for j = ki, #kept do kept[j].module.dirty = true end end
     end
     derivedSaving = { stop = release }
     Work.routine("derivedSave", function()
@@ -1263,7 +1303,7 @@ local function saveDerived()
         if phase == "files" then
             local file = files[i]
             if not file then
-                phase = needed and "ledger" or "done"
+                phase = "kept"
                 return false
             end
             if file.rowsStep then
@@ -1315,6 +1355,36 @@ local function saveDerived()
             if mout.ok then m.module.wrote(m.ours) else markerFailed(m.name) end
             mstep, mout, mi = nil, nil, mi + 1
             return false
+        elseif phase == "kept" then
+            if not kept then
+                -- The watch list has one writer, Game.saveWatched, called here too so that a write that failed is tried again (it is called
+                -- only when the list changes): synchronous, at most 50 rows, and always the list as it is now.
+                if Watched.dirty then Game.saveWatched() end
+                kept = keptFiles()
+                return false
+            end
+            local file = kept[ki]
+            if not file then
+                phase = needed and "ledger" or "done"
+                return false
+            end
+            if file.rowsStep then
+                if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
+                return false
+            end
+            if not kstep then
+                kstep, kout = Store.saveJob(file.name, file.rows)
+                return false
+            end
+            if not kstep() then return false end
+            if kout.ok then
+                Log.debug("save", { what = "kept file written", file = file.name, rows = #file.rows, round = round })
+            else
+                file.module.dirty = true
+                keptWaits[#keptWaits + 1] = file.name
+            end
+            kstep, kout, ki = nil, nil, ki + 1
+            return false
         end
         return true
     end, function()
@@ -1323,6 +1393,7 @@ local function saveDerived()
             if out then out.stop() end
             if ledger then ledger.stop() end
             if mout then mout.stop() end
+            if kout then kout.stop() end
             frozen.stop()
             Log.warn("save", { what = "the memory was read again during a save round; the round is over", round = round })
             return
@@ -1330,6 +1401,9 @@ local function saveDerived()
         local whole = #waits == 0
         if whole == false then
             Log.warn("save", { what = "not written; they are older than the container memory until they are", files = waits, round = round })
+        end
+        if #keptWaits > 0 then
+            Log.warn("save", { what = "not written; they are written again with the next round", files = keptWaits, round = round })
         end
         local recorded = not ledger or ledger.ok
         if not mayWriteMemory(recorded) then

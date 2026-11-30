@@ -323,18 +323,24 @@ function Access.value(id)
 end
 
 -- Kept with the world, a row to a building (see Game.KEPT).
+local function rowOf(id, s)
+    local u = Access.used[id]
+    return { t = "b", id = id, w = s, at = Access.at[id], more = Access.more[id] or nil, u = u and (u.key .. u.kind .. u.dir .. tostring(u.t)) or nil }
+end
+local function rowBefore(a, b)
+    local ta, tb = a.at or 0, b.at or 0
+    if ta ~= tb then return ta < tb end
+    return a.id < b.id
+end
 function Access.rows()
     local rows = {}
-    for id, s in pairs(Access.byId) do
-        local u = Access.used[id]
-        rows[#rows + 1] = { t = "b", id = id, w = s, at = Access.at[id], more = Access.more[id] or nil, u = u and (u.key .. u.kind .. u.dir .. tostring(u.t)) or nil }
-    end
-    table.sort(rows, function(a, b)
-        local ta, tb = Access.at[a.id] or 0, Access.at[b.id] or 0
-        if ta ~= tb then return ta < tb end
-        return a.id < b.id
-    end)
+    for id, s in pairs(Access.byId) do rows[#rows + 1] = rowOf(id, s) end
+    table.sort(rows, rowBefore)
     return rows
+end
+-- The same rows, in the same order, as a job for the periodic save (Util.rowsJob): step, and a table that then holds `rows`.
+function Access.rowsJob()
+    return require("KnoxAtlas/Util").rowsJob({ { tbl = Access.byId, make = rowOf } }, rowBefore)
 end
 
 -- The passage of a row's `u`: "<way key><d or w><i or o><t>", or nil when it is not one.

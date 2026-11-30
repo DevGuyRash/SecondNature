@@ -687,9 +687,10 @@ local function currentReach()
     return a and a.reach or nil
 end
 local function gasJob(ctx) return Gas.job(Game.discovered()) end
--- One line of an information row is as long as the menu allows: a sentence is broken to fit.
+-- One line of an information row is as long as the menu allows: a sentence is broken to fit, measured in the font the
+-- game draws the menu in (Theme.menuFont, Theme.menuLine).
 local function infoRows(prefix, text, rows)
-    for _, piece in ipairs(Theme.wrap(text, 420)) do rows[#rows + 1] = { id = prefix .. tostring(#rows), info = true, label = piece } end
+    for _, piece in ipairs(Theme.wrap(text, Theme.menuLine(), Theme.menuFont())) do rows[#rows + 1] = { id = prefix .. tostring(#rows), info = true, label = piece } end
 end
 -- The full sentences behind a row's short tag, as the rows of a menu (Rows `explain`).
 function Actions.explainActions(sentences)
@@ -751,7 +752,7 @@ local function aboutChildren()
     local rows = {}
     local function say(lines)
         for _, line in ipairs(lines) do
-            for _, piece in ipairs(Theme.wrap(line, 420)) do rows[#rows + 1] = { id = "about" .. tostring(#rows), info = true, label = piece } end
+            for _, piece in ipairs(Theme.wrap(line, Theme.menuLine(), Theme.menuFont())) do rows[#rows + 1] = { id = "about" .. tostring(#rows), info = true, label = piece } end
         end
     end
     local a, fuel = Navigate.fuel()
@@ -1525,15 +1526,17 @@ function Actions.sourceMenu(id)
         Select.refresh()
         return what
     end
-    rows[#rows + 1] = { id = "state", info = true, label = Actions.sourceState(id) }
+    -- What is said of the source is broken into lines the menu has room for (infoRows): the retention line was an entry
+    -- wider than a 960 px screen (lab batch 9a), and the provider's own words (its name, licence, lineage) can be as long.
+    infoRows("state", Actions.sourceState(id), rows)
     if m then
-        rows[#rows + 1] = { id = "by", info = true, label = t("source_by", m.attribution) }
-        rows[#rows + 1] = { id = "license", info = true, label = t("source_license", m.license) }
-        rows[#rows + 1] = { id = "lineage", info = true, label = t("source_lineage", m.lineage) }
-        if #m.unsupported > 0 then rows[#rows + 1] = { id = "unsupported", info = true, label = t("source_unsupported", table.concat(m.unsupported, ", ")) } end
+        infoRows("by", t("source_by", m.attribution), rows)
+        infoRows("license", t("source_license", m.license), rows)
+        infoRows("lineage", t("source_lineage", m.lineage), rows)
+        if #m.unsupported > 0 then infoRows("unsupported", t("source_unsupported", table.concat(m.unsupported, ", ")), rows) end
     end
     -- The ledger: where it came from, how its data may be used, its schema and how long a copy is kept.
-    for _, line in ipairs(Actions.sourceLedger(id)) do rows[#rows + 1] = { id = "ledger", info = true, label = line } end
+    for _, line in ipairs(Actions.sourceLedger(id)) do infoRows("ledger", line, rows) end
     rows[#rows + 1] = { id = "allow", label = t("source_allow"),
         when = function()
             local l = Packs.ledger[id]

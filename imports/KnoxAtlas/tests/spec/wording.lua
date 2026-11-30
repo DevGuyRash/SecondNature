@@ -232,7 +232,8 @@ test("a row with an explanation opens it as information rows, the whole sentence
     for _, action in ipairs(opened.actions) do
         eq(action.info, true, "every row is information")
         said[#said + 1] = action.label
-        assert(Theme.width(action.label) <= 420, "a line is cut: " .. action.label)
+        -- A line of a menu is at most 560 px in the menu's font (Medium by default, ISContextMenu:setFontFromOption) on a wide screen.
+        assert(Theme.width(action.label, UIFont.Medium) <= 560, "a line is wider than a menu line: " .. action.label)
     end
     eq((string.gsub(table.concat(said, " "), "%s+", " ")), sentence, "every word, in order")
     assert(#said > 1, "a long sentence is broken into lines")

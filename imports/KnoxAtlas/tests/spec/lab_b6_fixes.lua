@@ -82,7 +82,7 @@ do
 end
 
 local screenWidth = 1600
-getCore = function() return { getScreenWidth = function() return screenWidth end, getScreenHeight = function() return 900 end } end
+getCore = function() return { getScreenWidth = function() return screenWidth end, getScreenHeight = function() return 900 end, getOptionContextMenuFont = function() return "Medium" end } end
 local made
 local nothing = { __index = function() return function() end end }
 ISModalDialog = {
@@ -95,6 +95,8 @@ ISModalDialog = {
     end,
 }
 JoypadState = { players = {} }
+-- The key codes the game's Keyboard class holds (LWJGL), which a question now reads for its keys (Ask.keys).
+Keyboard = { KEY_ESCAPE = 1, KEY_1 = 2, KEY_2 = 3, KEY_RETURN = 28, KEY_NUMPADENTER = 156, isKeyDown = function() return false end }
 
 local function linesOf(text)
     local out = {}
@@ -221,8 +223,11 @@ local function choose(label1, label2)
         return b
     end }
     Theme.small = UIFont.Small
+    -- The mod's own words in the mod's English (each answer's button says the key that gives it: Ask.choose); the game's (Cancel) by key.
+    local realText = getText
+    getText = function(key, ...) if string.find(key, "^UI_KnoxAtlas_") then return english(key, ...) end return key end
     local ok, why = pcall(Ask.choose, "test.choose", english("UI_KnoxAtlas_exportAsk", "5 places", "2 routes", "1 collection", "3 hidden places"), label1, function() end, label2, function() end)
-    ISPanel, ISButton = realPanel, realButton
+    ISPanel, ISButton, getText = realPanel, realButton, realText
     if not ok then error(why, 0) end
     return panel
 end
@@ -233,7 +238,7 @@ for _, px in ipairs({ STAND, GAME }) do
             useFont(px)
             screenWidth = screen
             local panel = choose(english("UI_KnoxAtlas_exportPlain"), english("UI_KnoxAtlas_exportFull"))
-            eq(panel.buttons[1].label, "Names and positions only") eq(panel.buttons[2].label, "Everything") eq(panel.buttons[3].label, "UI_Cancel", "the stand-in getText says the key")
+            eq(panel.buttons[1].label, "1. Names and positions only") eq(panel.buttons[2].label, "2. Everything") eq(panel.buttons[3].label, "UI_Cancel", "the stand-in getText says the key")
             assert(panel.width <= screen - 40, "the panel is " .. panel.width .. " px")
             eq(panel.x + panel.width / 2, screen / 2, "centred")
             for _, b in ipairs(panel.buttons) do
@@ -249,9 +254,9 @@ end
 
 test("buttons that cannot be three in a row on the screen are stacked, whole, one under another", function()
     useFont(STAND)
-    screenWidth = 400 -- "Names and positions only" is 168 + 24 = 192 px a button: three and 40 px of padding need 616 px, the screen less 40 has 360
+    screenWidth = 400 -- "1. Names and positions only" is 189 + 24 = 213 px a button: three and 40 px of padding need 679 px, the screen less 40 has 360
     local panel = choose(english("UI_KnoxAtlas_exportPlain"), english("UI_KnoxAtlas_exportFull"))
-    eq(panel.buttons[1].label, "Names and positions only")
+    eq(panel.buttons[1].label, "1. Names and positions only")
     assert(panel.width <= 360, "the panel is " .. panel.width)
     for i, b in ipairs(panel.buttons) do
         assert(b.x >= 0 and b.x + b.bw <= panel.width, "a button is outside the panel")
@@ -263,9 +268,9 @@ end)
 
 test("a label is cut only when it cannot fit the screen at all", function()
     useFont(STAND)
-    screenWidth = 400 -- one button can be 400 - 80 = 320 px, its label 296 px, which is 42 characters at 7 px
-    local fits = string.rep("a", 42)
-    eq(choose(fits, "Second").buttons[1].label, fits)
+    screenWidth = 400 -- one button can be 400 - 80 = 320 px, its label 296 px, which is 42 characters at 7 px: "1. " and 39
+    local fits = string.rep("a", 39)
+    eq(choose(fits, "Second").buttons[1].label, "1. " .. fits)
     local panel = choose(string.rep("a", 60), "Second")
     assert(string.find(panel.buttons[1].label, "...", 1, true), "cut")
     assert(panel.buttons[1].bw <= 320)
@@ -450,7 +455,7 @@ for _, px in ipairs({ STAND, GAME }) do
         useFont(px)
         local row = shown("state:foo")
         eq(row.title, "state:foo can't be searched for")
-        eq(row.lines[1], "state takes free, learned, locked, shown, hidden, default, changed, world, ok, off, stale, older, quarantined, absent or error")
+        eq(row.lines[1], "state takes free, learned, locked, shown, hidden, default, changed, world, ok, off, stale, older, quarantined, absent, error, incompatible or unapproved")
         assert(#row.lines[1] > 100, "longer than a row's title can be")
         composedRow(row)
     end)

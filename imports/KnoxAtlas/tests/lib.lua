@@ -90,6 +90,9 @@ function T.installFonts()
     UIFont = { Small = 1, Medium = 2, Large = 3 }
     getTextManager = function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
     getText = function(k) return k end
+    -- The screen and the context menu's font option the game's core gives (a 1920 px screen; the menu's default font, Medium).
+    getCore = function() return { getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end,
+        getOptionContextMenuFont = function() return "Medium" end, getOptionMeasurementFormat = function() return "Metric" end } end
 end
 
 -- Loads a module that loads Game, which sets Route.env and Trip.env of its own, and puts back

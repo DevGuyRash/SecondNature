@@ -181,7 +181,8 @@ function FilterMenu.add(tree, job, apply)
     end
     rows[#rows + 1] = facet("evidence", t("flt_evidence"), { "seen", "likely", "listed", "saved", "map", "definition" }, function(v) return t("facet_evidence_" .. v) end)
     rows[#rows + 1] = facet("fresh", t("flt_fresh"), { "day", "week", "older" }, function(v) return t("facet_fresh_" .. v) end)
-    rows[#rows + 1] = facet("state", t("flt_state"), { "free", "learned", "locked", "shown", "hidden", "default", "changed", "world", "ok", "off", "stale", "older", "quarantined", "absent", "error" }, function(v) return t("facet_state_" .. v) end)
+    -- Every state the query language knows (Query.FIELDS.state.order), so the menu and typing cannot differ.
+    rows[#rows + 1] = facet("state", t("flt_state"), Query.FIELDS.state.order, function(v) return t("facet_state_" .. v) end)
     -- How far off the route (bands of the distance from the line still to drive), counted over
     -- the results that have a point; with no route there is none to measure.
     rows[#rows + 1] = { id = "detour", label = t("flt_detour"), when = function() return Route.exists(), "no route" end, children = function()

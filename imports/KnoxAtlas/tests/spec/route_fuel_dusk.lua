@@ -350,6 +350,7 @@ end)
 -- The game's clock ------------------------------------------------------------------------------------------
 UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }
 getTextManager = getTextManager or function() return { getFontHeight = function() return 12 end, MeasureStringX = function(_, _, x) return #x * 7 end } end
+getCore = getCore or function() return { getScreenWidth = function() return 1920 end, getOptionContextMenuFont = function() return "Medium" end } end
 local routeEnv = Route.env
 local Game = require "KnoxAtlas/Game"
 local Trip = require "KnoxAtlas/Trip"

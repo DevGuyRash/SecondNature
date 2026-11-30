@@ -61,7 +61,7 @@ LUA_GLOBALS = {"ipairs", "pairs", "string", "math", "table", "require", "tostrin
     "error", "select", "setmetatable", "getmetatable", "unpack", "next", "rawget", "rawset", "print", "os", "assert", "loadstring"}
 GAME_GLOBALS = {"getTimestampMs", "getGameTime", "getText", "isClient", "getCore", "ISWorldMap_instance", "ISWorldMap",
     "instanceof", "getWorld", "Events", "KnoxAtlas", "ISPanelJoypad", "getTextOrNull", "JoypadState", "setJoypadFocus",
-    "Keyboard", "ISTimedActionQueue", "ISPanel", "isGamePaused", "getPlayerMiniMap", "getPlayer", "PZAPI", "Joypad",
+    "Keyboard", "GameKeyboard", "ISTimedActionQueue", "ISPanel", "isGamePaused", "getPlayerMiniMap", "getPlayer", "PZAPI", "Joypad",
     "ISMiniMapInner", "ISInventoryTransferAction", "ISBaseTimedAction", "getTimestamp", "getSandboxOptions",
     "getPlayerContextMenu", "UIFont", "ISContextMenu", "getTexture", "getTextManager", "getMouseY", "getMouseX", "getDebug",
     "wasMouseActiveMoreRecentlyThanJoypad", "ISButton", "HaloTextHelper", "getServerOptions", "getScriptManager",
@@ -291,7 +291,7 @@ SERVICES = {"getTimestampMs", "getTimestamp", "getText", "getTextOrNull", "getGa
             "instanceof", "KnoxAtlas"}
 TOOLKIT = {"ISWorldMap", "ISWorldMap_instance", "ISPanel", "ISPanelJoypad", "ISButton", "ISModalDialog", "ISTextBox",
            "ISTextEntryBox", "ISToolTip", "ISContextMenu", "ISMiniMapInner", "UIFont", "getTexture", "getTextManager",
-           "Keyboard", "Joypad", "JoypadState", "setJoypadFocus", "getMouseX", "getMouseY", "getMouseXScaled",
+           "Keyboard", "GameKeyboard", "Joypad", "JoypadState", "setJoypadFocus", "getMouseX", "getMouseY", "getMouseXScaled",
            "getMouseYScaled", "isCtrlKeyDown", "isShiftKeyDown", "isMouseButtonDown", "getSoundManager", "getPlayerHotbar",
            "getPlayerVehicleDashboard", "getPlayerContextMenu", "getPlayerLoot", "wasMouseActiveMoreRecentlyThanJoypad",
            "getCore", "Translator", "OnScreenKeyboard", "getPlayerMiniMap", "HaloTextHelper", "getAverageFPS"}

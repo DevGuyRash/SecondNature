@@ -31,7 +31,7 @@ for _, name in ipairs({ "ISPanelJoypad", "ISPanel", "ISTextEntryBox", "ISButton"
     package.preload["ISUI/" .. name] = function() _G[name] = root:derive(name) end
 end
 getTexture = function() return {} end
-Keyboard = { KEY_ESCAPE = 1, KEY_INSERT = 210, KEY_APPS = 221, KEY_F10 = 68, KEY_RETURN = 28, KEY_NUMPADENTER = 156, KEY_UP = 200, KEY_DOWN = 208 }
+Keyboard = { KEY_ESCAPE = 1, KEY_INSERT = 210, KEY_APPS = 221, KEY_F10 = 68, KEY_RETURN = 28, KEY_NUMPADENTER = 156, KEY_UP = 200, KEY_DOWN = 208, isKeyDown = function() return false end }
 Joypad = { AButton = 1, BButton = 2, XButton = 3, YButton = 4 }
 isShiftKeyDown = function() return false end
 isCtrlKeyDown = function() return false end

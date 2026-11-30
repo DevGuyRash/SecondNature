@@ -3,6 +3,8 @@
 --     tick? = { on = function, flip = function } for a tick box in front,
 --     lines? = { text, ... } said in full under the title, each broken into as many lines as
 --     the row's width needs (instead of `sub`, which is one line cut to fit),
+--     wrap? = true: the title itself is broken into as many lines as the row's width needs, in the
+--     row's colour, instead of one line cut to fit (a sentence on a card, such as the revisit forecast),
 --     subParts? = { text, ... } with subState? = { [i] = true for a state } and subShort? = { [i] = the state in fewer words }: `sub` is the
 --     parts joined (Rows.SUB_SEP) and is what is shown where it fits; where it does not, what is not a state goes from the last and then the
 --     states are said short (Rows.subText), never a state dropped or cut in two,
@@ -112,6 +114,13 @@ end
 -- (row.wrapped), one line of text under the title for each.
 function Rows.layout(row, width)
     if row.header then return Theme.smallH + 10 end
+    -- A title that is a sentence: broken to the room it has now (the text size and the dock's width), none of it cut.
+    if row.wrap then
+        local x, right = Rows.textSpan(row, width, Theme.row)
+        if row.right then right = right - Theme.width(row.right) - 8 end
+        row.wrapped = Theme.wrap(row.title or "", right - x)
+        return math.max(Theme.smallH + 12, 8 + Theme.smallH * #row.wrapped)
+    end
     -- A subtitle of parts whose states do not fit one line even in their short wording goes on a second line, whole, not cut (Rows.subText).
     if row.subParts then
         local x, right = Rows.textSpan(row, width, Theme.row)
@@ -221,7 +230,12 @@ function Rows:drawRow(i, row, y)
     local c = row.color or Theme.text
     local fade = row.faded and 0.5 or 1
     x = Rows.textSpan(row, self.width, row.height)
-    if row.wrapped then
+    if row.wrap and row.wrapped then
+        local top = y + (row.height - Theme.smallH * #row.wrapped) / 2
+        for k, line in ipairs(row.wrapped) do
+            self:drawText(Theme.fit(line, right - x), x, top + Theme.smallH * (k - 1), c[1], c[2], c[3], fade, Theme.small)
+        end
+    elseif row.wrapped then
         self:drawText(Theme.fit(row.title, right - x), x, y + 4, c[1], c[2], c[3], fade, Theme.small)
         local subRight = self.width - Theme.pad - 4
         for k, line in ipairs(row.wrapped) do

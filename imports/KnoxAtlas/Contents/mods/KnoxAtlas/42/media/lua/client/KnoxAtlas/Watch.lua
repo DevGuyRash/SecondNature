@@ -109,9 +109,14 @@ Watch.roomId = roomId
 local function describe(container, key, sq, parent)
     local counts, n, becomes = contents(container)
     local room, building = sq:getRoom(), sq:getBuilding()
-    local b = building and World.fromDef(building:getDef()) or nil
+    local def = building and building:getDef() or nil
+    local b = def and World.fromDef(def) or nil
+    -- Looked into before the index has read the buildings (the first minute after the world loads): the building is still
+    -- known, by its box, when it is above ground. Left out, the container would be recorded as outdoors (lab batch 5).
+    local buildingId = b and b.id or nil
+    if not buildingId and def and not World.ready then buildingId = World.groundId(def) end
     return { key = key, x = sq:getX(), y = sq:getY(), z = sq:getZ(), type = container:getType(),
-        name = container:getCustomName() or nil, room = room and room:getName() or nil, rid = roomId(room), building = b and b.id or nil, items = counts, count = n, becomes = becomes, epoch = Revisit.worldEpoch > 0 and Revisit.worldEpoch or nil,
+        name = container:getCustomName() or nil, room = room and room:getName() or nil, rid = roomId(room), building = buildingId, items = counts, count = n, becomes = becomes, epoch = Revisit.worldEpoch > 0 and Revisit.worldEpoch or nil,
         rs = Revisit.rulesSerial > 0 and Revisit.rulesSerial or nil,
         at = getGameTime():getWorldAgeHours(), looted = looted(container), playerMade = instanceof(parent, "IsoThumpable") or instanceof(parent, "IsoCompost") or nil }
 end

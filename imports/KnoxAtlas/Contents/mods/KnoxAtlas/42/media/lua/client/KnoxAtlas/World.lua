@@ -372,6 +372,14 @@ function World.idOf(def, shared)
     return box
 end
 
+-- The id of a building above ground without the index: its box, whatever else shares it (a building above ground
+-- always keeps the plain box). nil for a basement, whose id depends on what shares its box, which only the index
+-- knows: that stays unknown, not "no building".
+function World.groundId(def)
+    if def and levelOf(def) >= 0 then return boxOf(def) end
+    return nil
+end
+
 function World.icon(b)
     local kind = World.kind(b)
     local category = kind and Names.category(kind)
@@ -450,7 +458,15 @@ end
 
 function World.at(x, y)
     if not getWorld then return nil end
-    return World.fromDef(getWorld():getMetaGrid():getBuildingAt(math.floor(x), math.floor(y)))
+    local def = getWorld():getMetaGrid():getBuildingAt(math.floor(x), math.floor(y))
+    -- The meta grid hands back the basement for a point over a building whose box a basement shares (4 on the
+    -- 42.22.2 map; seen in lab batch 5), but a point on the map is on the ground floor: the building above, which
+    -- keeps the plain box as its id (World.idOf). A basement with no building of its box above it is its own.
+    if def and levelOf(def) < 0 then
+        local above = World.byId[boxOf(def)]
+        if above then return above end
+    end
+    return World.fromDef(def)
 end
 
 -- The closest building with any of the rooms. `accept` may be costly, so it is

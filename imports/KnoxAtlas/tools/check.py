@@ -410,6 +410,81 @@ def check_world_calls(game, listing):
     print(f"world calls: none refused; {len(allowed)} allowed, each with its reason (--list-allowed)")
 
 
+# The oracle of lab/oracle.lua reads the engine's truth and compares it with what the mod says (REL-03). It may use only
+# the mod's public read-only surface, may write nothing, and no shipped Lua may name it, so what it knows cannot reach
+# what the mod observes or keeps. (The run-time half, the mod's whole state the same before and after, is lab/oracle.lua.)
+ORACLE_SURFACE = {"Memory": {"find", "holding", "cells", "total", "buildings"}, "World": {"at", "fromDef"}, "Restock": {"rules", "verdict"}}
+ORACLE_BANNED = ("getFileWriter", "getFileOutput", "ModData.getOrCreate", "ModData.add", "ModData.create", "ModData.transmit", "ModData.remove",
+                 "writeLog", "sendClientCommand", "sendServerCommand", "Events.", "rawset", "setmetatable", "loadstring", "debug.", "os.", "io.")
+
+
+def oracle_problems(text):
+    """What in the text of an oracle breaks the rules above."""
+    found = []
+    code = "\n".join(line.split("--")[0] for line in text.splitlines())
+    aliases = {}
+    for alias, module in re.findall(r'^local (\w+) = require "KnoxAtlas/(\w+)"', code, re.M):
+        aliases[alias] = module
+        if module not in ORACLE_SURFACE:
+            found.append(f"requires KnoxAtlas/{module}, which is not in the read-only surface")
+    for line in code.splitlines():
+        if re.search(r"\brequire\b", line) and not re.match(r'local \w+ = require "KnoxAtlas/\w+"$', line.strip()) and "pcall(require, name)" not in line:
+            found.append("a require that is not one of the listed modules: " + line.strip())
+    for alias, module in aliases.items():
+        for use in re.findall(r"\b%s\.(\w+)" % alias, code):
+            if use not in ORACLE_SURFACE.get(module, set()):
+                found.append(f"{alias}.{use} is not in the read-only surface of {module}")
+        if re.search(r"\b%s\s*[:\[]" % alias, code):
+            found.append(f"{alias} is indexed or called as a method")
+        if re.search(r"\b%s\.[\w.\[\]\"']*\s*=[^=]" % alias, code):
+            found.append(f"assigns to something of {module}")
+        if re.search(r"table\.(insert|remove|sort)\(\s*%s\b" % alias, code):
+            found.append(f"changes a table of {module}")
+    for banned in ORACLE_BANNED:
+        if banned in code:
+            found.append("uses " + banned)
+    return found
+
+
+def check_oracle():
+    path = ROOT / "lab/oracle.lua"
+    for text in oracle_problems(path.read_text()):
+        problem(f"lab/oracle.lua: {text}")
+    # The rules catch what they are for.
+    good = 'local Memory = require "KnoxAtlas/Memory"\nlocal r = Memory.find(k, 1, 2)\nlocal n = Memory.total\nif Memory.total == 3 then end\n'
+    mem = 'local Memory = require "KnoxAtlas/Memory"\n'
+    bad = {
+        mem + "Memory.observe(a, b)\n": "a call outside the surface",
+        mem + "Memory.total = 3\n": "an assignment",
+        mem + 'Memory.cells["1_1"].x = 3\n': "an assignment through the surface",
+        'local Log = require "KnoxAtlas/Log"\n': "a module outside the surface",
+        mem + "table.insert(Memory.cells, 1)\n": "a change of a table",
+        'local w = getFileWriter("x", true, false)\n': "a file writer",
+        'local d = ModData.getOrCreate("KnoxAtlas")\n': "mod data created",
+        "local m = require(name)\n": "an unlisted require",
+        mem + 'local f = Memory["observe"]\n': "an index by a string",
+    }
+    if oracle_problems(good):
+        problem("oracle rules refuse a read of the surface: " + "; ".join(oracle_problems(good)))
+    for text, what in bad.items():
+        if not oracle_problems(text):
+            problem("oracle rules do not catch " + what)
+    # The lab's Lua parses, and the explorer's driver turns a failure into a regression (REL-04).
+    for name in ("oracle.lua", "explore.lua", "membytes.lua"):
+        result = subprocess.run(["luac5.1", "-p", str(ROOT / "lab" / name)], capture_output=True, text=True)
+        if result.returncode:
+            problem(f"lab/{name}: {result.stderr.strip()}")
+    result = subprocess.run([sys.executable, str(ROOT / "lab/explore_run.py"), "--selftest"], capture_output=True, text=True)
+    if result.returncode:
+        problem("lab/explore_run.py self-test\n" + result.stdout + result.stderr)
+    # And no shipped Lua may name it.
+    for path in sources() + sorted((LUA / "shared").rglob("*.lua")):
+        text = path.read_text(errors="replace")
+        for marker in ("oracle", "ORACLE_"):
+            if marker in text:
+                problem(f"{path.relative_to(ROOT)}: names {marker}, the lab's ground truth")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--game", type=pathlib.Path)
@@ -433,6 +508,7 @@ def main():
         check_mechanics(args.game.expanduser())
     check_tests(args.game.expanduser() if args.game else None)
     check_regex_fuzz()
+    check_oracle()
     # Test-only data stays out of what ships: no shipped Lua may reach the lab's REPL,
     # its explorer or its test packs (REL-03).
     for path in (MOD / "42/media/lua").rglob("*.lua"):

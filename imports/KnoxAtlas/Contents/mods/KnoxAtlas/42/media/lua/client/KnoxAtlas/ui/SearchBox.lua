@@ -498,7 +498,14 @@ function SearchBox:show(text, job, began)
     if problem == "pattern" then rows[#rows + 1] = { title = t("searchBad"), sub = job.detail or "" }
     elseif problem == "slow" then rows[#rows + 1] = { title = t("searchSlow"), explain = { t("searchSlowWhy") } }
     elseif problem == "field" then rows[#rows + 1] = { title = t("searchBadField", job.detail or ""), lines = { t("searchFields") } }
-    elseif problem == "value" then rows[#rows + 1] = { title = t("searchBadValue", job.detail or "") }
+    elseif problem == "value" then
+        -- A field that takes only some words (detour: near, short, long, far) says which, whatever was given it.
+        local field, words = Query.valuesOf(job.detail)
+        if field then
+            local list = #words > 1 and t("searchValuesList", table.concat(words, ", ", 1, #words - 1), words[#words]) or words[1]
+            -- The title is short (a long list is cut to the row); the words are lines under it, as for a field that does not exist.
+            rows[#rows + 1] = { title = t("searchBadValue", job.detail or ""), lines = { t("searchBadValues", field, list) } }
+        else rows[#rows + 1] = { title = t("searchBadValue", job.detail or "") } end
     elseif problem == "syntax" then rows[#rows + 1] = { title = t("searchBadSyntax", job.detail or "") }
     elseif problem == "nothing" then rows[#rows + 1] = { title = t("searchNothingCalled", job.detail or "") }
     elseif problem == "broad" then rows[#rows + 1] = { title = t("searchTooBroad", job.detail or ""), explain = { t("searchTooBroadWhy", job.detail or "") } }

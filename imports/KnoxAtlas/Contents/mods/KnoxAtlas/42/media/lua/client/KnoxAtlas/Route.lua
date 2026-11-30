@@ -16,6 +16,7 @@ local Route = { plan = nil, legs = {}, undo = {}, redo = {}, pace = { drive = 11
 Route.env = { position = function() return 0, 0 end, driving = function() return false end, risk = nil, priorOn = nil, later = nil, sightings = nil }
 
 Route.DIRECT = 140 -- on foot, closer than this is a straight line
+Route.FOOT_WAY = 2.2 -- on foot, a way by road longer than this many times the straight line is a straight line
 
 local copy = Util.copy
 
@@ -175,7 +176,7 @@ local function rawLegJob(input, opts)
         local found = result.route
         if not found then out.leg = direct(input, result.why == "no connected road" and opts.avoiding and "avoided roads" or result.why)
         -- Walking two sides of a field to use a road nobody needs.
-        elseif onFoot and found.length + found.startGap + found.endGap > straight * 2.2 then out.leg = direct(input, "shorter on foot")
+        elseif onFoot and found.length + found.startGap + found.endGap > straight * Route.FOOT_WAY then out.leg = direct(input, "shorter on foot")
         else
             found.stop, found.vias, found.sig = input.stop, input.choices, input.sig
             -- What it was made from (its own start and target, road choices): Route.rework asks the router again with it.

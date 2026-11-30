@@ -121,18 +121,21 @@ function Dock:showTrip()
     self.version = nil
 end
 
--- `result` (optional): what the row stands for, given "Why this result" in its menu.
-local function placeMenu(target, result)
-    return function(_, sx, sy, list)
-        Menus.open(result and Actions.withWhy(Actions.place, result) or Actions.place, { surface = "card", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
-    end
-end
-
 -- A row's own menu with the sentences behind its tag in front, as information rows.
 local function explained(sentences, actions)
     local out = Actions.explainActions(sentences)
     for _, action in ipairs(actions) do out[#out + 1] = action end
     return out
+end
+
+-- `result` (optional): what the row stands for, given "Why this result" in its menu.
+-- `sentences` (optional): the full sentences behind the row's tag, in front of the menu as information rows.
+local function placeMenu(target, result, sentences)
+    return function(_, sx, sy, list)
+        local actions = result and Actions.withWhy(Actions.place, result) or Actions.place
+        if sentences then actions = explained(sentences, actions) end
+        Menus.open(actions, { surface = "card", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+    end
 end
 
 -- The surface a list's menus are logged under, by the view it shows.
@@ -358,7 +361,14 @@ local function targetView(sel)
 end
 
 -- Why a leg is a straight line, where the player can do something about it.
-local WHY = { ["inside a no-go area"] = "whyArea", ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen" }
+-- A straight leg for a reason that is not a fault (close by, shorter on foot) says it in its own short words,
+-- with the sentence in the stop's menu (WHY_SENTENCE).
+local WHY = { ["close"] = "whyClose", ["shorter on foot"] = "whyFoot", ["inside a no-go area"] = "whyArea", ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen" }
+
+local WHY_SENTENCE = {
+    ["close"] = function() return t("whyCloseWhy", Game.distance(Route.DIRECT)) end,
+    ["shorter on foot"] = function() return t("whyFootWhy", tostring(Route.FOOT_WAY)) end,
+}
 
 local KIND_ICON = { item = "map_question", place = "map_skyscraper", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", route = "map_target",
     building = "map_skyscraper", container = "map_lock", fixture = "map_lock", search = "map_question", collection = "map_star" }
@@ -495,7 +505,7 @@ local function tripView()
     local light, lightEnd = Navigate.dusk(Route.etas(view and view.remaining or nil, nil))
     for _, stop in ipairs(Route.plan.stops) do
         local target = Targets.stop(stop)
-        local leg, sub = legs[stop.id], nil
+        local leg, sub, reasonLine = legs[stop.id], nil, nil
         if not stop.done then number = number + 1 end
         if stop.done then sub = stop.skipped and t("stopSkipped") or (stop.withoutRoad and t("stopReachedWithoutRoad") or t("stopReached"))
         elseif leg then
@@ -508,12 +518,16 @@ local function tripView()
             end
             sub = Game.distance(d) .. "  -  " .. Util.duration(Route.seconds(Route.timeOf(leg, d)))
             if leg.pending then sub = t("working")
+            -- Close by and shorter on foot: the reason is a line of its own (it is a state, and the line it would end is cut to fit).
+            elseif leg.direct and WHY_SENTENCE[leg.why] then reasonLine = t(WHY[leg.why])
             elseif leg.direct then sub = sub .. "  -  " .. (WHY[leg.why] and t(WHY[leg.why]) or t("straightLine"))
             elseif #via > 0 then sub = sub .. "  -  " .. t("viaRoads", table.concat(via, ", ")) end
             if leg.missing then sub = t("withoutChosen") .. "  -  " .. sub end
         end
         -- Whether it is reached in daylight, on a line of its own under the rest (the subtitle is one line cut to fit).
         local dusk = (not stop.done and leg and not leg.pending) and light[stop.id] or nil
+        -- The sentence behind a straight leg's short reason, where it has one.
+        local why = (not stop.done and leg and not leg.pending and leg.direct and WHY_SENTENCE[leg.why]) and { WHY_SENTENCE[leg.why]() } or nil
         -- The rules the player set for it, before what is worked out.
         local rules = {}
         if stop.locked and not stop.back then rules[#rules + 1] = t("ruleLocked") end
@@ -526,8 +540,14 @@ local function tripView()
         if stop.dwell then rules[#rules + 1] = t("ruleDwell", tostring(stop.dwell)) end
         if stop.approach then rules[#rules + 1] = t("ruleApproach", Game.distance(Util.dist(stop.x, stop.y, stop.approach.x, stop.approach.y))) end
         if #rules > 0 then sub = table.concat(rules, ", ") .. ((sub and sub ~= "") and ("  -  " .. sub) or "") end
-        rows[#rows + 1] = { title = stop.name, sub = not dusk and (sub or "") or nil, lines = dusk and { sub or "", dusk } or nil, number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
-            menu = placeMenu(target), run = function() Actions.centerOn(stop.x, stop.y) end }
+        local rowLines
+        if dusk or reasonLine then
+            rowLines = { sub or "" }
+            if reasonLine then rowLines[#rowLines + 1] = reasonLine end
+            if dusk then rowLines[#rowLines + 1] = dusk end
+        end
+        rows[#rows + 1] = { title = stop.name, sub = not (dusk or reasonLine) and (sub or "") or nil, lines = rowLines, number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
+            explain = why, menu = placeMenu(target, nil, why), run = function() Actions.centerOn(stop.x, stop.y) end }
     end
     -- An order rule the stops break (a saved route that could not be put right): kept,
     -- and said for as long as it lasts.

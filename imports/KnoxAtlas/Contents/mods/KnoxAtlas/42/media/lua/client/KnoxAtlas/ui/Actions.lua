@@ -233,9 +233,10 @@ function Actions.bestVia(edge, reorder)
         end
         local now, fromElsewhere = Actions.previewNow(p)
         local text = t("bestViaAsk", street, p.stop.name, Game.distance(p.length), Game.distance(now), tostring(p.tried))
-        text = text .. " " .. (p.reordered and t("bestViaOrder") or t("bestViaKept"))
-        if fromElsewhere then text = text .. " " .. fromElsewhere end
-        if p.unsure then text = text .. " " .. t("previewUnsure") end
+        -- Each sentence is its own line of the dialog (a full stop is not read as the end of one: "St." is in names).
+        text = text .. "\n" .. (p.reordered and t("bestViaOrder") or t("bestViaKept"))
+        if fromElsewhere then text = text .. "\n" .. fromElsewhere end
+        if p.unsure then text = text .. "\n" .. t("previewUnsure") end
         Ask.confirm("route.preview", text, function() return Actions.installPreview("best via", p) end)
     end)
     return ok and "previewing" or false, why
@@ -475,11 +476,12 @@ function Actions.preview(label, change, adding, start, edit)
         local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(now)) or t("previewSame", label, Game.distance(p.length), Game.distance(now))
         if edit then
             text = t("editAsk", label, Game.distance(p.length), Game.distance(now))
-            if p.reordered then text = text .. " " .. t("editReordered") end
+            if p.reordered then text = text .. "\n" .. t("editReordered") end
         end
-        if fromElsewhere then text = text .. " " .. fromElsewhere end
+        if fromElsewhere then text = text .. "\n" .. fromElsewhere end
         -- A leg this change leaves without a road is said first: a shorter straight line is
         -- not a better route.
+        local broke
         if p.broke then
             local b = p.broke[1]
             local reason
@@ -489,7 +491,7 @@ function Actions.preview(label, change, adding, start, edit)
             elseif b.why == "inside a no-go area" then reason = t("brokeArea")
             elseif b.why == "roads not ready" then reason = t("brokeNotReady")
             else reason = t("brokeNoRoad") end
-            text = t("brokeAsk", b.stop or "?", reason, tostring(#p.broke)) .. " " .. text
+            broke = #p.broke == 1 and t("brokeAsk", b.stop or "?", reason) or t("brokeAskMany", b.stop or "?", reason, tostring(#p.broke))
             Log.step("preview leaves a leg without a road", { label = label, legs = #p.broke, why = b.why, stop = b.stop })
         end
         -- A stop added: how much longer, by road, and in time.
@@ -500,9 +502,13 @@ function Actions.preview(label, change, adding, start, edit)
             local seconds = Route.previewSeconds(p)
             if p.straight then text = t("detourAskStraight", label, Game.distance(extra), Util.duration(seconds))
             else text = t("detourAsk", label, Game.distance(extra), Util.duration(seconds)) end
+            -- Where the comparison was made from is said as it is for the other questions.
+            if fromElsewhere then text = text .. "\n" .. fromElsewhere end
         end
         -- What it is compared with was still being worked out: said, not passed off as known.
-        if p.unsure then text = text .. " " .. t("previewUnsure") end
+        if p.unsure then text = text .. "\n" .. t("previewUnsure") end
+        -- The warning stays first whatever the question became (a stop added replaces the question, not the warning).
+        if broke then text = broke .. "\n" .. text end
         Ask.confirm("route.preview", text, function() return apply(p) end)
     end)
     if not ok and why == "after" then Game.tell("stopOrderRule") end

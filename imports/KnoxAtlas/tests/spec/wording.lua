@@ -58,6 +58,10 @@ local ONE_LINE = {
     { "stops no building holds, in a trip", say("tripUnknownStops", "12") },
     { "pattern too slow", say("searchSlow") },
     { "too broad", say("searchTooBroad", "kind:item") },
+    -- A value a field does not take: the title is short, the words the field takes are lines under it.
+    { "a value a field does not take", say("searchBadValue", "evidence:rumour") },
+    { "a straight leg that is close by", say("whyClose"), true },
+    { "a straight leg that is shorter on foot", say("whyFoot"), true },
     { "coordinates", say("coordsSub"), true },
     -- The Navigate view and the route panel: what the quietest route goes by.
     { "fewest zombies, map and sightings", say("quietSightings", "12"), true },

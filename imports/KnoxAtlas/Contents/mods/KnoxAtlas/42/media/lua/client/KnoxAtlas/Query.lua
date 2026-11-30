@@ -26,7 +26,7 @@ Query.FIELDS = {
     source = { text = true },
     -- Worked out for the values asked about, so "has:in" or "in:?" would mean nothing.
     ["in"] = { text = true, relation = true },
-    is = { text = true, values = { seen = true, saved = true } },
+    is = { text = true, order = { "seen", "saved" } },
     seen = { number = true }, age = { number = true }, weight = { number = true }, count = { number = true },
     -- Metres from the line of the route still to drive: a distance on the map, not the
     -- extra driving a stop there would take (the place's menu works that out).
@@ -34,29 +34,37 @@ Query.FIELDS = {
     -- The same distance in bands (near: under 100, short: under 300, long: under 1000, far:
     -- more), for a facet. Only where a route exists and the result has a point; with no route
     -- it does not apply.
-    detour = { text = true, values = { near = true, short = true, long = true, far = true } },
+    detour = { text = true, order = { "near", "short", "long", "far" } },
     -- The floor, where a place has one (0 the ground, below ground negative).
     floor = { number = true },
     -- Where the evidence for a result comes from: seen by the player, in the loot tables
     -- the game is running, listed by a source, saved by the player, drawn on the map.
     -- "definition" is an item the game defines that has neither been seen nor is in any table.
-    evidence = { text = true, values = { seen = true, likely = true, listed = true, saved = true, map = true, definition = true } },
+    evidence = { text = true, order = { "seen", "likely", "listed", "saved", "map", "definition" } },
     -- How long ago the player last saw one (day: within 24 hours, week: within 168, older).
-    fresh = { text = true, values = { day = true, week = true, older = true } },
+    fresh = { text = true, order = { "day", "week", "older" } },
     -- Where a record has a state of its own: a recipe (free, learned, locked), a saved place
     -- (shown, hidden), a setting (default, changed, world), a source (ok, off, stale, ...).
-    state = { text = true, values = { free = true, learned = true, locked = true, shown = true, hidden = true, default = true, changed = true, world = true,
-        ok = true, off = true, stale = true, older = true, quarantined = true, absent = true, error = true } },
+    state = { text = true, order = { "free", "learned", "locked", "shown", "hidden", "default", "changed", "world", "ok", "off", "stale", "older", "quarantined", "absent", "error" } },
     -- The map's own named region (the game's "Region" zones), where the game gives one.
     region = { text = true },
     -- The ways into a building as this client has seen them (Access): open, a door or window
     -- seen open, broken or gone; closed, every one seen closed or barricaded (whether locked is
     -- not seen by looking, and ways not seen may be open). Nothing seen is not known (access:?).
     -- For buildings, kinds of room (any of their buildings), and places whose point is in a building.
-    access = { text = true, values = { open = true, closed = true } },
+    access = { text = true, order = { "open", "closed" } },
     -- What a recipe makes and what it needs, by item name or ID.
     makes = { text = true }, needs = { text = true },
 }
+
+-- A field that takes only some words lists them once, in `order` (the order they are said in); the set the
+-- parser checks against is made from that list, so the two cannot differ.
+for _, spec in pairs(Query.FIELDS) do
+    if spec.order then
+        spec.values = {}
+        for _, v in ipairs(spec.order) do spec.values[v] = true end
+    end
+end
 
 -- Where ALL_OF looks for every part: one container, one room, one building, within a
 -- number of tiles (area, 100 unless written area:N), or among the stops of the route.
@@ -159,6 +167,18 @@ local function valueList(rest)
         end
     end
     return out
+end
+
+-- For the word a "value" problem names (detail: "field:value" or the word as typed): the field, when it takes
+-- only a set of words, and those words (in the field's `order`). Nil for
+-- a field that takes numbers or any text, which is no help to name.
+function Query.valuesOf(detail)
+    local f = string.match(string.lower(tostring(detail)), "^(%a+)[:<>=]")
+    local spec = f and Query.FIELDS[f]
+    if not (spec and spec.values) then return nil end
+    local out = {}
+    for _, v in ipairs(spec.order) do out[#out + 1] = v end
+    return f, out
 end
 
 local function fieldTerm(word)

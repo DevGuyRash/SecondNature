@@ -2,7 +2,10 @@
 --   { title, sub?, right?, icon? | script?, color?, header?, run?, menu?, stop?,
 --     tick? = { on = function, flip = function } for a tick box in front,
 --     lines? = { text, ... } said in full under the title, each broken into as many lines as
---     the row's width needs (instead of `sub`, which is one line cut to fit) }
+--     the row's width needs (instead of `sub`, which is one line cut to fit),
+--     explain? = { sentence, ... } the full sentences behind the row's short tag, opened as a
+--     menu of information rows by the row's menu key, right click or controller (a row with a
+--     `menu` of its own keeps that) }
 -- Mouse, wheel, keyboard and controller all work; `reorder` turns on dragging. A list
 -- clicked takes the keyboard (Rows.focused) until Escape, a click on the map or another
 -- list: Up and Down move the highlight, Enter does what a click does, Shift+F10 or the
@@ -112,7 +115,7 @@ function Rows:drawRow(i, row, y)
         return
     end
     local active = (i == self.hover and not ISContextMenu.instance) or i == self.index or (i == self.hover)
-    if active and (row.run or row.menu) then self:drawRect(0, y, self.width, row.height, 0.35, 0.45, 0.5, 0.55) end
+    if active and (row.run or row.menu or row.explain) then self:drawRect(0, y, self.width, row.height, 0.35, 0.45, 0.5, 0.55) end
     local x, size = Theme.pad, math.min(row.height - 8, 28)
     if row.tick then
         local box, top = TICK - 4, y + (row.height - TICK + 4) / 2
@@ -264,13 +267,24 @@ end
 
 function Rows:activate(i)
     local row = self.rows[i]
-    if row and row.run then Log.guard("rows:run", row.run, row) end
+    if row and row.run then Log.guard("rows:run", row.run, row)
+    -- A row that only explains itself: a click, Enter and the A button open the explanation.
+    elseif row and row.explain and not row.menu then self:openMenu(i) end
 end
 
 function Rows:openMenu(i)
     local row = self.rows[i]
-    if not (row and row.menu) then return end
-    Log.guard("rows:menu", row.menu, row, self:getAbsoluteX() + 40, self:getAbsoluteY() + row.top - self.scroll + row.height, self)
+    if not (row and (row.menu or row.explain)) then return end
+    Log.guard("rows:menu", row.menu or Rows.explainMenu, row, self:getAbsoluteX() + 40, self:getAbsoluteY() + row.top - self.scroll + row.height, self)
+end
+
+-- The menu of a row that has only `explain`: its sentences as information rows. A list whose menus
+-- are tracked (the search field closes the one an older answer opened) sets `open(actions, ctx, x, y)`.
+function Rows.explainMenu(row, sx, sy, list)
+    local actions = require("KnoxAtlas/ui/Actions").explainActions(row.explain)
+    local ctx = { surface = list and list.surface or "card", focus = list }
+    if list and list.openActions then return list.openActions(actions, ctx, sx, sy) end
+    return require("KnoxAtlas/ui/Menus").open(actions, ctx, sx, sy)
 end
 
 -- Moves the highlighted row, skipping headers.
@@ -280,7 +294,7 @@ function Rows:step(delta)
         i = i + delta
         local row = self.rows[i]
         if not row then return false end
-        if not row.header and (row.run or row.menu) then break end
+        if not row.header and (row.run or row.menu or row.explain) then break end
     end
     self.index = i
     self:showRow(i)

@@ -223,6 +223,80 @@ end
 
 local copy = Util.copy
 
+-- The fields of a route and of a collection, as the mod uses them today: a plan (Route.lua) with its
+-- stops, road choices and areas, and a picked result (Picked.lua). A route or collection read from a
+-- file that is not the player's own is rebuilt from these alone, and an export is written from these
+-- alone, so a field this version does not know is neither kept nor handed on. Left out on purpose,
+-- because they describe the live trip or are worked out again: a plan's `active` and `draftWhy`, a
+-- road choice's `lost`, and what Places.template takes out of a saved route (a stop's done, skipped and
+-- withoutRoad, a road choice's passed). Values of the wrong type are left out, never turned into something
+-- else. Names and notes to read are cut to LONGEST (`str`); what is looked up by (a street's name, a
+-- building's id, the keys of a picked result) is kept whole (`whole`), as a cut one would find nothing.
+-- Nothing from a file is longer than Store's LONGEST_LINE, 20000 bytes a line (a longer line is not read), so
+-- a string kept whole is at most that; no name the engine gives comes near it.
+local function str(v) return type(v) == "string" and string.sub(v, 1, LONGEST) or nil end
+local function whole(v) return type(v) == "string" and v or nil end
+local function num(v) return Util.num(v) and v or nil end
+local function flag(v) if type(v) == "boolean" then return v end return nil end
+-- A road: the street's name and a point on it (Roads.keyOf).
+local function road(k)
+    if type(k) ~= "table" then return nil end
+    return { street = whole(k.street), x = num(k.x), y = num(k.y) }
+end
+
+local STOP_FLAGS = { "locked", "optional", "back" }
+function Places.cleanRoute(r)
+    local out = { name = str(r.name), rid = whole(r.rid), from = whole(r.from), trip = whole(r.trip), objective = str(r.objective),
+        avoidHighways = r.avoidHighways == true, nextId = num(r.nextId), floorsKnown = r.floorsKnown == true or nil,
+        stops = {}, vias = {}, avoid = {}, prefer = {}, areas = {} }
+    if type(r.tags) == "table" then
+        local text = {}
+        for _, tag in ipairs(r.tags) do if type(tag) == "string" then text[#text + 1] = tag end end
+        local tags = Places.tagsFrom(table.concat(text, ","))
+        out.tags = #tags > 0 and tags or nil
+    end
+    for _, s in ipairs(r.stops or {}) do
+        local c = { id = num(s.id), name = str(s.name), x = num(s.x), y = num(s.y), z = num(s.z), building = whole(s.building), after = num(s.after), dwell = num(s.dwell) }
+        if type(s.box) == "table" and num(s.box[1]) and num(s.box[2]) and num(s.box[3]) and num(s.box[4]) then c.box = { s.box[1], s.box[2], s.box[3], s.box[4] } end
+        if type(s.approach) == "table" then c.approach = { x = num(s.approach.x), y = num(s.approach.y) } end
+        for _, name in ipairs(STOP_FLAGS) do c[name] = flag(s[name]) end
+        out.stops[#out.stops + 1] = c
+    end
+    for _, v in ipairs(r.vias or {}) do
+        if type(v) == "table" and type(v.key) == "table" then
+            local c = { key = road(v.key), stop = num(v.stop), heading = whole(v.heading) }
+            if type(v.part) == "table" then c.part = { x1 = num(v.part.x1), y1 = num(v.part.y1), x2 = num(v.part.x2), y2 = num(v.part.y2) } end
+            out.vias[#out.vias + 1] = c
+        end
+    end
+    for _, k in ipairs(r.avoid or {}) do
+        local c = road(k)
+        if c then
+            c.soft = k.soft == true or nil
+            out.avoid[#out.avoid + 1] = c
+        end
+    end
+    for _, k in ipairs(r.prefer or {}) do
+        local c = road(k)
+        if c then out.prefer[#out.prefer + 1] = c end
+    end
+    for _, a in ipairs(r.areas or {}) do
+        if type(a) == "table" then out.areas[#out.areas + 1] = { x = num(a.x), y = num(a.y), r = num(a.r), hard = a.hard == true or nil } end
+    end
+    return out
+end
+
+function Places.cleanCollection(c)
+    local out = { name = str(c.name), query = str(c.query), total = num(c.total), members = {} }
+    for _, m in ipairs(c.members or {}) do
+        if type(m) == "table" then
+            out.members[#out.members + 1] = { key = whole(m.key), kind = whole(m.kind), title = str(m.title), x = num(m.x), y = num(m.y),
+                id = (type(m.id) == "number" and num(m.id)) or whole(m.id) }
+        end
+    end
+    return out
+end
+
 -- Everything the player made, as rows to write: { t = "place" | "route" | "collection" |
 -- "folder", ... }. `full` false leaves out notes, tags, folders, places hidden from the
 -- map and the searches collections came from: names and positions only. A route's tags
@@ -241,13 +315,13 @@ function Places.exportRows(full)
         end
     end
     for _, r0 in ipairs(Places.routes) do
-        local r = copy(r0)
+        local r = Places.cleanRoute(r0)
         if not full then r.tags, r.rid, r.trip, r.from = nil, nil, nil, nil end
         r.t = "route"
         rows[#rows + 1] = r
     end
     for _, c in ipairs(Places.collections) do
-        local r = copy(c)
+        local r = Places.cleanCollection(c)
         if not full then
             r.query = nil
             -- A hidden place is not given away by a collection either.
@@ -305,13 +379,13 @@ function Places.importPlan(rows, unreadable)
                 routes[r.name] = true
                 r.name = string.sub(r.name, 1, LONGEST)
                 for _, stop in ipairs(r.stops) do stop.name = string.sub(stop.name, 1, LONGEST) end
-                plan.routes[#plan.routes + 1] = r
+                plan.routes[#plan.routes + 1] = Places.cleanRoute(r)
             end
         elseif t == "collection" then
             local ok = type(row.name) == "string" and row.name ~= "" and type(row.members) == "table" and #row.members <= 2000
             for _, m in ipairs(ok and row.members or {}) do
                 if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" or (m.title ~= nil and type(m.title) ~= "string") then ok = false
-                else m.key, m.title = string.sub(m.key, 1, LONGEST), m.title and string.sub(m.title, 1, LONGEST) end
+                end
             end
             if not ok then plan.bad = plan.bad + 1
             elseif collections[row.name] then plan.already = plan.already + 1
@@ -319,7 +393,7 @@ function Places.importPlan(rows, unreadable)
                 collections[row.name] = true
                 row.name = string.sub(row.name, 1, LONGEST)
                 row.query = type(row.query) == "string" and string.sub(row.query, 1, LONGEST) or nil
-                plan.collections[#plan.collections + 1] = row
+                plan.collections[#plan.collections + 1] = Places.cleanCollection(row)
             end
         elseif t == "folder" and type(row.folder) == "string" then
             plan.folders[#plan.folders + 1] = string.sub(row.folder, 1, LONGEST)
@@ -349,7 +423,11 @@ function Places.importApply(plan)
         end
         collections[#collections + 1] = c
     end
-    for _, r in ipairs(plan.routes) do routes[#routes + 1] = r end
+    -- A route from a file is its own saving: it takes none of the other person's ids for a saving or a trip.
+    for _, r in ipairs(plan.routes) do
+        r.rid, r.trip, r.from = Util.uid(), nil, nil
+        routes[#routes + 1] = r
+    end
     for _, p in ipairs(list) do p.from = nil end
     Util.sortBy(routes, function(r) return string.lower(r.name) end)
     Util.sortBy(collections, function(r) return string.lower(r.name) end)

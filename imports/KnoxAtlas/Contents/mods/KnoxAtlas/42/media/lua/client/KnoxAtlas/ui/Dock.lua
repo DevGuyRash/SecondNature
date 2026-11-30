@@ -128,6 +128,16 @@ local function placeMenu(target, result)
     end
 end
 
+-- A row's own menu with the sentences behind its tag in front, as information rows.
+local function explained(sentences, actions)
+    local out = Actions.explainActions(sentences)
+    for _, action in ipairs(actions) do out[#out + 1] = action end
+    return out
+end
+
+-- The surface a list's menus are logged under, by the view it shows.
+function Dock.surfaceOf(view) return view.trip and "trip" or (view.navigate and "navigate" or (view.picked and "picked" or "card")) end
+
 local function placeRow(target, sub, right, result)
     return { title = target.name, sub = sub, right = right, icon = target.icon, menu = placeMenu(target, result), run = function()
         Actions.centerOn(target.x, target.y)
@@ -192,9 +202,7 @@ local function itemView(sel)
     if w.hidden > 0 then rows[#rows + 1] = moreRow(w.hidden) end
     -- Loot off: no likely place because nothing spawns, not because none was found (Search.lootOff).
     local off = Search.lootOff()
-    if off then
-        for _, line in ipairs(Theme.wrap(Why.lootOff(off, t), 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end
-    end
+    if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), color = Theme.dim, explain = { Why.lootOff(off, t) } } end
     local other = {}
     if not Util.isEmpty(w.sources.anywhere) then other[#other + 1] = t("anyRoom", containerNames(w.sources.anywhere)) end
     if not Util.isEmpty(w.sources.zombies) then
@@ -263,12 +271,13 @@ local function buildingRows(b, rows, sel)
         -- nothing left to list, only where that is why (all of it in a region with no name).
         local loot = Why.loot(contents.loot, t)
         if loot then
-            for _, line in ipairs(Theme.wrap(loot, 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end
+            local tag = Why.lootTag(contents.loot, t)
+            if tag then rows[#rows + 1] = { title = t("lootHere", tag), color = Theme.dim, explain = { loot } }
+            else for _, line in ipairs(Theme.wrap(loot, 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end end
         end
         -- Loot off: nothing listed because nothing spawns (Search.lootOff), said as that.
         local off = Search.lootOff()
-        if off then
-            for _, line in ipairs(Theme.wrap(Why.lootOff(off, t), 360)) do rows[#rows + 1] = { title = line, color = Theme.dim } end
+        if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), color = Theme.dim, explain = { Why.lootOff(off, t) } }
         elseif #contents == 0 then rows[#rows + 1] = { title = t("couldBeNothing") } end
         local used, n = {}, 0
         for _, row in ipairs(contents) do
@@ -468,7 +477,7 @@ local function memoryView(sel)
     if #m.nearest > 0 then
         rows[#rows + 1] = { header = true, title = t("memoryNearest") }
         for _, row in ipairs(m.nearest) do add(row) end
-    else for _, line in ipairs(Theme.wrap(t("memoryNothing"), 360)) do rows[#rows + 1] = { title = line } end end
+    else rows[#rows + 1] = { title = t("memoryNothing"), explain = { t("memoryNothingWhy") } } end
     return { title = t("memory"), sub = t("memorySummary", tostring(m.containers), tostring(m.entered), tostring(m.searched)), rows = rows, icon = "map_eye" }
 end
 Dock.memoryView = memoryView -- the tests build its rows
@@ -519,7 +528,7 @@ local function tripView()
     -- and said for as long as it lasts.
     local bad, need = Route.orderProblem(Route.plan.stops)
     if bad then
-        rows[#rows + 1] = { title = t("orderBroken", bad.name, need.name), sub = t("orderBrokenHelp"), color = Theme.bad, icon = "map_exclamation",
+        rows[#rows + 1] = { title = t("orderBroken", bad.name, need.name), sub = t("orderBrokenTag"), explain = { t("orderBrokenWhy", bad.name, need.name), t("orderBrokenHelp") }, color = Theme.bad, icon = "map_exclamation",
             run = function() Actions.centerOn(bad.x, bad.y) end }
     end
     -- A chosen road that the roads never driven keep out of reach: shown with the ways
@@ -527,7 +536,7 @@ local function tripView()
     for _, leg in ipairs(Route.legs) do
         if leg.direct and leg.why == "the chosen road cannot be reached" then
             local stop = leg.stop
-            rows[#rows + 1] = { title = t("conflict"), sub = t("conflictHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
+            rows[#rows + 1] = { title = t("conflict"), sub = t("conflictTag"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
                 menu = function(_, sx, sy, list)
                     local choices = { { id = "soften", label = t("conflictSoften"), when = function() return Route.plan ~= nil and (#Route.plan.avoid + #(Route.plan.areas or {})) > 0, "nothing avoided" end,
                         run = function() return Actions.edit(t("conflictSoften"), function() return Route.softenAvoided() end) end } }
@@ -538,6 +547,8 @@ local function tripView()
                             end }
                         end
                     end
+                    -- What keeps the road out of reach, said once, before the choices.
+                    choices = explained({ t("conflictHelp") }, choices)
                     Menus.open(choices, { surface = "trip", focus = list }, sx, sy)
                 end }
         end
@@ -551,21 +562,21 @@ local function tripView()
     -- Where the player keeps leaving the planned way: a proposal, never applied by itself.
     for _, p in ipairs(require("KnoxAtlas/Travel").proposals()) do
         local Roads = require "KnoxAtlas/Roads"
-        rows[#rows + 1] = { title = t("offProposal", tostring(p.n)), sub = t("offProposalHelp"), icon = "map_question", run = function() Actions.centerOn(p.x, p.y) end,
+        rows[#rows + 1] = { title = t("offProposal", tostring(p.n)), sub = t("offProposalTag"), icon = "map_question", run = function() Actions.centerOn(p.x, p.y) end,
             menu = function(_, sx, sy, list)
-                Menus.open({
+                Menus.open(explained({ t("offProposalHelp") }, {
                     { id = "soft", label = t("road_soft"), when = function() return Roads.ready and Roads.at(p.x, p.y, 30) ~= nil, "no road here" end,
                         run = function()
                             local edge = Roads.at(p.x, p.y, 30)
                             return Actions.edit(t("road_soft") .. "  -  " .. Actions.roadName(Roads.keyOf(edge)), function() return Route.chooseRoad(edge, "soft") end, function() require("KnoxAtlas/Travel").dismiss(p.key) end)
                         end },
                     { id = "dismiss", label = t("offDismiss"), run = function() return require("KnoxAtlas/Travel").dismiss(p.key) end },
-                }, { surface = "trip", focus = list }, sx, sy)
+                }), { surface = "trip", focus = list }, sx, sy)
             end }
     end
     for _, key in ipairs(Route.lostRoads()) do
-        rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostHelp"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,
-            menu = function(_, sx, sy, list) Menus.open(Actions.lostRoads(), { surface = "trip", focus = list }, sx, sy) end }
+        rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostTag"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,
+            menu = function(_, sx, sy, list) Menus.open(explained({ t("roadLostHelp") }, Actions.lostRoads()), { surface = "trip", focus = list }, sx, sy) end }
     end
     local total = (view and view.total) or Route.length or 0
     -- Two estimates, each saying what it assumes.
@@ -642,6 +653,7 @@ function Dock:rebuild()
     local keep = self.view and self.view.title == view.title
     self.view = view
     self.list:setRows(view.rows, keep)
+    self.list.surface = Dock.surfaceOf(view)
     self.list.reorder = view.trip == true
     for _, b in ipairs(self.buttons) do b:setVisible(false) end
     local n = 0

@@ -53,6 +53,9 @@ function SearchBox:createChildren()
             -- Ticks the highlighted result without leaving the keyboard.
             local row = self.list.rows[self.list.index]
             if row and row.tick then row.tick.flip(row) end
+        -- The menu key opens the highlighted row's menu, as in a list that has the keyboard (Rows.onKey).
+        elseif key == Keyboard.KEY_APPS or (key == Keyboard.KEY_F10 and isShiftKeyDown()) then
+            if self.list.index > 0 then self.list:openMenu(self.list.index) end
         end
     end
     self.entry.onMouseWheel = function(_, del) return self.list:onMouseWheel(del) end
@@ -78,6 +81,9 @@ function SearchBox:createChildren()
     self.list = Rows:new(1, 4, 98, 92)
     self.list:initialise()
     self.list.onBack = function() self:close() end
+    -- The menu of a row's explanation is tracked like the menus of results (openRowMenu).
+    self.list.surface = "results"
+    self.list.openActions = function(actions, ctx, sx, sy) return self:openRowMenu(actions, ctx, sx, sy) end
     self.panel:addChild(self.list)
 end
 
@@ -193,13 +199,18 @@ end
 
 -- Enter takes the first result, which must be one for what the field says now.
 function SearchBox:choose(i)
+    -- A notice that the field is waiting (the roads could not be read) is the answer to what is typed now:
+    -- Enter opens what it explains, and queues no choice of a result.
+    local shown = self.list.rows[i]
+    if self.waiting and shown and shown.explain and not shown.run and not shown.result then self.list:openMenu(i) return end
     if self.shownFor ~= self.entry:getInternalText() then
         self.chooseWhenReady = true
         return
     end
     local row = self.list.rows[i]
     if row and row.result then self:pick(row.result, "keyboard")
-    elseif row and row.run then Log.guard("search:command", row.run, row) end
+    elseif row and row.run then Log.guard("search:command", row.run, row)
+    elseif row and row.explain and not row.menu then self.list:openMenu(i) end
 end
 
 -- Every setting with its name and the words of its explanation, for search.
@@ -281,7 +292,7 @@ end
 function SearchBox:showWaiting(text, stuck)
     self.waiting, self.waitingStuck = true, stuck
     self.lastText, self.shownFor, self.shown = text, nil, nil
-    if stuck then self.list:setRows({ { title = t("roadsMissing") } })
+    if stuck then self.list:setRows({ { title = t("roadsMissing"), explain = { t("roadsMissingWhy") } } })
     else self.list:setRows({ { title = t("gettingReady") } }) end
     self.chips:setChips({})
     Menus.isOpenFrom(self.menuOpen, true)
@@ -463,18 +474,20 @@ function SearchBox:show(text, job, began)
         problem = nil
     end
     if problem == "pattern" then rows[#rows + 1] = { title = t("searchBad"), sub = job.detail or "" }
-    elseif problem == "slow" then rows[#rows + 1] = { title = t("searchSlow") }
-    elseif problem == "field" then rows[#rows + 1] = { title = t("searchBadField", job.detail or ""), sub = t("searchFields") }
+    elseif problem == "slow" then rows[#rows + 1] = { title = t("searchSlow"), explain = { t("searchSlowWhy") } }
+    elseif problem == "field" then rows[#rows + 1] = { title = t("searchBadField", job.detail or ""), lines = { t("searchFields") } }
     elseif problem == "value" then rows[#rows + 1] = { title = t("searchBadValue", job.detail or "") }
     elseif problem == "syntax" then rows[#rows + 1] = { title = t("searchBadSyntax", job.detail or "") }
     elseif problem == "nothing" then rows[#rows + 1] = { title = t("searchNothingCalled", job.detail or "") }
-    elseif problem == "broad" then rows[#rows + 1] = { title = t("searchTooBroad", job.detail or "") }
+    elseif problem == "broad" then rows[#rows + 1] = { title = t("searchTooBroad", job.detail or ""), explain = { t("searchTooBroadWhy", job.detail or "") } }
     elseif problem == "notrip" then rows[#rows + 1] = { title = t("searchNoTrip") }
     elseif problem == "uncovered" then
         -- Some part no stop could supply: unknown stops are said, not counted as "no".
-        rows[#rows + 1] = { title = t("searchUncovered", job.detail or ""), sub = (job.unknownStops or 0) > 0 and t("searchUncoveredUnknown", tostring(job.unknownStops)) or nil }
+        local unknown = (job.unknownStops or 0) > 0
+        rows[#rows + 1] = { title = t("searchUncovered", job.detail or ""), sub = unknown and t("searchUncoveredUnknown", tostring(job.unknownStops)) or nil,
+            explain = unknown and { t("searchUncoveredUnknownWhy", tostring(job.unknownStops)) } or nil }
     elseif problem then rows[#rows + 1] = { title = t("searchMoreLetters") }
-    elseif #results == 0 and not cx then rows[#rows + 1] = { title = t("searchNone"), sub = t("searchHelp") } end
+    elseif #results == 0 and not cx then rows[#rows + 1] = { title = t("searchNone"), lines = { t("searchHelp") } } end
     self:showChips(job, text)
     self.shown = results
     for _, result in ipairs(results) do
@@ -589,22 +602,22 @@ function SearchBox:show(text, job, began)
     if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t("searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
     if job.hidden and job.hidden > 0 then rows[#rows + 1] = { title = t("unexploredMore", tostring(job.hidden)) } end
     -- A trip is judged on the stops that stand in or beside a building; the others are not known.
-    if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = { title = t("tripUnknownStops", tostring(job.unknownStops)) } end
+    if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = { title = t("tripUnknownStops", tostring(job.unknownStops)), explain = { t("tripUnknownStopsWhy", tostring(job.unknownStops)) } } end
     -- Listed places come only from the sources in use: say which are not.
     local Packs = require "KnoxAtlas/Packs"
     local missing = #Packs.problems()
     if job.packsBusy then rows[#rows + 1] = { title = t("sourcesBusy"), icon = "map_book" } end
-    if job.recipesMissing then rows[#rows + 1] = { title = t("recipesMissing") } end
-    if job.modelsMissing then rows[#rows + 1] = { title = t("modelsMissing") } end
+    if job.recipesMissing then rows[#rows + 1] = { title = t("recipesMissing"), explain = { t("recipesMissingWhy") } } end
+    if job.modelsMissing then rows[#rows + 1] = { title = t("modelsMissing"), explain = { t("modelsMissingWhy") } } end
     -- A part of the index that could not be read is not "nothing there".
     local failedParts = require("KnoxAtlas/Index").failedNames()
-    if #failedParts > 0 then rows[#rows + 1] = { title = t("indexMissing", table.concat(failedParts, ", ")) } end
+    if #failedParts > 0 then rows[#rows + 1] = { title = t("indexMissing", table.concat(failedParts, ", ")), explain = { t("indexMissingWhy", table.concat(failedParts, ", ")) } } end
     -- Loot off, for a search that asks about the loot tables or found items (Search.job's
     -- lootAsked, the kind facet): no likely place is among them because nothing spawns, which
     -- "nothing found" alone hides. A street or saved place found by name says nothing of loot.
     local itemsFound = job.facets and job.facets.kind and (job.facets.kind.item or 0) > 0
     local off = (job.lootAsked or itemsFound) and Search.lootOff() or nil
-    if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), sub = Why.lootOff(off, t) } end
+    if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), explain = { Why.lootOff(off, t) } } end
     -- Shown when listed places were found, and when nothing was: either may be missing some.
     if missing > 0 and (#results == 0 or (job.facets and job.facets.kind and job.facets.kind.listed)) then
         rows[#rows + 1] = { title = t("sourcesProblem", tostring(missing)), icon = "map_book", run = function()

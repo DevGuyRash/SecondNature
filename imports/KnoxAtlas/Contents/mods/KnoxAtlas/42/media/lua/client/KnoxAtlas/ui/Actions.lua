@@ -150,6 +150,9 @@ local function buildingChildren(ctx)
     local state = Memory.building(b.id)
     return {
         { id = "open", label = t("openCard"), run = function() Select.target(Targets.building(b)) end },
+        -- What "2 of 5+, basement unread" in the card's header says in full.
+        { id = "searchedWhy", info = true, label = function() return Actions.searchedWhy(b.id) end,
+            when = function() return Actions.searchedWhy(b.id) ~= nil, "every container counted, none missing, or none counted yet" end },
         { id = "done", label = t("markDone"), when = function() return not (state and state.done), "already marked" end,
             run = function() Memory.markBuilding(b.id, "done", true) Select.refresh() return "marked" end },
         { id = "undone", label = t("markNotDone"), when = function() return state ~= nil and state.done == true, "not marked" end,
@@ -645,6 +648,12 @@ local function gasJob(ctx) return Gas.job(Game.discovered()) end
 -- One line of an information row is as long as the menu allows: a sentence is broken to fit.
 local function infoRows(prefix, text, rows)
     for _, piece in ipairs(Theme.wrap(text, 420)) do rows[#rows + 1] = { id = prefix .. tostring(#rows), info = true, label = piece } end
+end
+-- The full sentences behind a row's short tag, as the rows of a menu (Rows `explain`).
+function Actions.explainActions(sentences)
+    local rows = {}
+    for _, text in ipairs(sentences or {}) do infoRows("explain", text, rows) end
+    return rows
 end
 local function gasChildren(ctx, out)
     local rows, logged = {}, {}
@@ -1232,6 +1241,14 @@ function Actions.searchedText(id)
     return t("searchedOfKnown", seen, known)
 end
 
+-- The whole sentence behind "2 of 5+, basement unread": nil unless a basement was never counted.
+function Actions.searchedWhy(id)
+    local total = Memory.totals(id)
+    -- Nothing counted yet: nothing to say of a basement (the status row hides itself the same way).
+    if total.complete or total.missing <= 0 or (total.known or 0) <= 0 then return nil end
+    return t("searchedOfBelowWhy", tostring(total.looked), tostring(total.known))
+end
+
 local function containerChildren(ctx)
     local record = ctx.record
     -- The loot window may replace the record while the menu is open.
@@ -1275,6 +1292,8 @@ local function doorChildren(ctx)
     return {
         { id = "status", info = true, label = function() return Actions.searchedText(b.id) end,
             when = function() return state ~= nil and (state.known or 0) > 0, "nothing counted yet" end },
+        { id = "statusWhy", info = true, label = function() return Actions.searchedWhy(b.id) end,
+            when = function() return Actions.searchedWhy(b.id) ~= nil, "every container counted or none missing" end },
         { id = "done", label = t("markDone"), when = function() return not (state and state.done), "already marked" end, run = function() Memory.markBuilding(b.id, "done", true) end },
         { id = "undone", label = t("markNotDone"), when = function() return state ~= nil and state.done == true, "not marked" end, run = function() Memory.markBuilding(b.id, "done", nil) end },
         { id = "map", label = t("showOnMap"), run = function() return Actions.openMap(b.cx, b.cy, function() Select.target(Targets.building(b)) end) end },

@@ -80,13 +80,13 @@ function Fuel.lines(a, say, distance)
     if a.state == "noTank" then
         out.title = say("fuelTitleNoTank")
         lines[1] = say("fuelNoTank")
-        why[#why + 1] = lines[1]
+        why[#why + 1] = say("fuelWhyNoTank")
         return out
     end
     if a.state == "working" then
         out.title = say("fuelTitleWorking")
         lines[1] = say("fuelWorking")
-        why[#why + 1] = lines[1]
+        why[#why + 1] = say("fuelWhyWorking")
         return out
     end
     local have = amount(a, a.tank, say)
@@ -95,7 +95,8 @@ function Fuel.lines(a, say, distance)
         if a.towing then lines[1] = say("fuelUnlearnedTow", tostring(a.n or 0), tostring(a.min))
         else lines[1] = say("fuelUnlearned", tostring(a.n or 0), tostring(a.min)) end
         lines[2] = say("fuelRowTank", have)
-        why[#why + 1] = lines[1]
+        if a.towing then why[#why + 1] = say("fuelWhyUnlearnedTow", tostring(a.n or 0), tostring(a.min))
+        else why[#why + 1] = say("fuelWhyUnlearned", tostring(a.n or 0), tostring(a.min)) end
         why[#why + 1] = say("fuelWhyLearn", tostring(a.min))
         return out
     end

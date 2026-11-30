@@ -75,6 +75,7 @@ end
 
 -- What the quiet route is going by, said as it is: the map's own danger, and the zombies
 -- the player saw (how many places still count, how long ago the newest was), kept apart.
+-- The title and the subtitle are tags; the sentence behind them is the row's `explain`.
 -- Nil unless the route is a quiet one.
 function Navigate.riskRow()
     if not (Route.plan and Route.plan.objective == "quiet") then return nil end
@@ -82,13 +83,17 @@ function Navigate.riskRow()
     local n, newest = 0, nil
     if seen then n, newest = Sightings.summary(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end
     if n > 0 then
-        local help = t("quietSightingsHelp", Util.duration(newest * 3600))
-        if map then return { title = t("quietSightings", tostring(n)), sub = help, icon = "map_skull" } end
-        return { title = t("quietSightingsOnly", tostring(n)), sub = help, icon = "map_skull" }
+        local ago = Util.duration(newest * 3600)
+        local title = map and t("quietSightings", tostring(n)) or t("quietSightingsOnly", tostring(n))
+        return { title = title, sub = t("quietSightingsTag", ago), explain = { t("quietSightingsHelp", ago) }, icon = "map_skull" }
     end
-    if not map then return { title = t("quietNone"), sub = t("quietNoneHelp"), icon = "map_skull" } end
-    if not seen then return { title = t("quietMapOnly"), sub = t("quietMapOnlyHelp"), icon = "map_skull" } end
-    return { title = t("quietNoSightings"), sub = t("quietNoSightingsHelp"), icon = "map_skull" }
+    -- The sentence says which of the two is why: sightings off, or on and none seen lately.
+    if not map then
+        local why = seen and t("quietNoneHelp") or t("quietNoneOffHelp")
+        return { title = t("quietNone"), sub = t("quietNoneTag"), explain = { why }, icon = "map_skull" }
+    end
+    if not seen then return { title = t("quietMapOnly"), sub = t("quietMapOnlyTag"), explain = { t("quietMapOnlyHelp") }, icon = "map_skull" } end
+    return { title = t("quietNoSightings"), sub = t("quietNoSightingsTag"), explain = { t("quietNoSightingsHelp") }, icon = "map_skull" }
 end
 
 -- { title, sub, rows, icon, navigate = true } for the dock. `placeMenu(target)` gives a
@@ -126,7 +131,7 @@ function Navigate.view(placeMenu, centerOn)
             local target = Targets.stop(e.stop)
             -- The light on a line of its own: the subtitle is one line, cut to fit.
             local text = Navigate.etaText(e)
-            rows[#rows + 1] = { title = e.stop.name, sub = not e.dusk and text or nil, lines = e.dusk and { text, e.dusk } or nil, number = tostring(i), menu = placeMenu and placeMenu(target) or nil,
+            rows[#rows + 1] = { title = e.stop.name, lines = e.dusk and { text, e.dusk } or { text }, number = tostring(i), menu = placeMenu and placeMenu(target) or nil,
                 run = centerOn and function() centerOn(e.stop.x, e.stop.y) end or nil }
         end
     end

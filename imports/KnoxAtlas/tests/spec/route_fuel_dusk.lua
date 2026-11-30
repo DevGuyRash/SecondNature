@@ -1190,4 +1190,31 @@ test("a station row keeps to the name, how far ahead and whether the tank reache
     has(off, "1499 m") has(Gas.pumpsText(station1, say2), "132 of 484")
 end)
 
+test("the order warning names both stops in its explanation, whatever the length of their names", function()
+    Route.env.position = function() return 0, 0 end
+    Route.env.driving = function() return true end
+    Route.clear() Route.resetUndo()
+    local first = Route.goTo({ name = "Warehouse South Distribution Centre", x = 100, y = 0 })
+    local second = Route.addStop({ name = "Riverside Community Clinic and Pharmacy", x = 200, y = 0 }, "last")
+    -- A route that could not be put right: the first stop has to come after the second.
+    first.after = second.id
+    local savedText, savedDistance, savedPlayer, savedRead = getText, Game.distance, Game.player, Dusk.env.read
+    getText = realText
+    Game.distance = function(d) return string.format("%d m", math.floor(d + 0.5)) end
+    Game.player = function() return nil end
+    Dusk.env.read = function() return nil end
+    local ok, why = pcall(function()
+        local view = Dock.tripView()
+        local warning
+        for _, row in ipairs(view.rows) do if row.icon == "map_exclamation" then warning = row end end
+        assert(warning, "the order warning is shown")
+        -- The title is cut to the room it has; the explanation holds the whole relationship, with both names.
+        eq(warning.explain[1], "Warehouse South Distribution Centre is before Riverside Community Clinic and Pharmacy, which it has to come after")
+        eq(warning.explain[2], "A locked stop is in the way. Unlock it or change the rule from the stop's menu.")
+    end)
+    getText, Game.distance, Game.player, Dusk.env.read = savedText, savedDistance, savedPlayer, savedRead
+    Route.clear() Route.resetUndo()
+    if not ok then error(why, 0) end
+end)
+
 T.finish()

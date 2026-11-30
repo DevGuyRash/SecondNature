@@ -86,7 +86,7 @@ function Zen.countdown(player, name)
         rows = {{text = (nextName and ("Drops to " .. nextName) or "Ends") .. " in " .. Clock.both(timer.left)},
             {bar = math.max(0, math.min(1, timer.left / timer.span))}}
     end
-    if nextName then rows[#rows + 1] = {text = "Gone in " .. Clock.both(timer.gone), muted = true} end
+    if nextName then rows[#rows + 1] = {text = "All tiers gone in " .. Clock.both(timer.gone), muted = true} end
     return rows, timer
 end
 

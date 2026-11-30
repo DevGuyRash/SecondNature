@@ -319,8 +319,9 @@ kinds.headline = {
 
 -- One value on a scale: the scale's zones shaded and named inside the bar,
 -- the game's lines numbered under it, and the value as a solid marker. A
--- hollow "ghost" marks where the value would be after something (a week of
--- rest, the food being hovered). The legend ties each marker to its number.
+-- hollow "ghost" marks where the value would be after something (the food
+-- being hovered), and trend (1 or -1) puts an arrow on the marker for the way
+-- the value is moving. The legend ties each marker to its number.
 -- zones: {from, to, color, label, alpha, quiet}; marks: {value, text};
 -- legend: {{ghost = bool, spans = {...}}, ...}. compact: the label left of the
 -- bar and the value right of it, for a stack of related scales. A quiet zone
@@ -374,6 +375,19 @@ end
 local function marker(self, mx, top, height, c)
     self:drawRect(mx - 2, top, 5, height, 1, 0, 0, 0)
     self:drawRect(mx - 1, top + 1, 3, height - 2, 1, c.r, c.g, c.b)
+end
+
+-- A small solid triangle beside the marker, pointing the way the value moves.
+local arrowGap, arrowLength = 4, 4
+local function arrow(self, mx, middle, dir, c)
+    for i = 0, arrowLength do
+        local x = mx + dir * (arrowGap + arrowLength + 1 - i)
+        self:drawRect(x, middle - i - 1, 1, 2 * i + 3, 0.9, 0, 0, 0)
+    end
+    for i = 0, arrowLength - 1 do
+        local x = mx + dir * (arrowGap + arrowLength - i)
+        self:drawRect(x, middle - i, 1, 2 * i + 1, 1, c.r, c.g, c.b)
+    end
 end
 
 local function ghost(self, gx, top, height)
@@ -432,6 +446,9 @@ kinds.meter = {
         end
         local vx = scaleX(row, bx, bw, row.value)
         local gx = row.ghost and scaleX(row, bx, bw, row.ghost)
+        local trend = (row.trend == 1 or row.trend == -1) and row.trend or nil
+        -- Zone names keep clear of the arrow as of the markers.
+        local avoid = {vx, gx or vx, trend and vx + trend * (arrowGap + arrowLength) or vx}
         self:drawRect(bx, by, bw, bh, color(colors.line))
         local zoneText = by + math.floor((bh - line) / 2)
         for _, zone in ipairs(row.zones or {}) do
@@ -440,7 +457,7 @@ kinds.meter = {
                 local alpha = (zone.alpha or 0.32) * (zone.quiet and 0.45 or 1)
                 self:drawRect(zx, by, zr - zx, bh, alpha, zone.color.r, zone.color.g, zone.color.b)
                 -- The zone holding the value reads brightest, unless it does not apply now.
-                local tx = zone.label and zoneLabelX(zone.label, zx, zr, {vx, gx or vx})
+                local tx = zone.label and zoneLabelX(zone.label, zx, zr, avoid)
                 if tx then
                     local inside = not zone.quiet and row.value >= zone.from and row.value <= zone.to
                     self:text(zone.label, tx, zoneText, inside and colors.text or zone.quiet and colors.faint or colors.muted)
@@ -457,6 +474,7 @@ kinds.meter = {
             ghost(self, gx, by - 2, bh + 4)
         end
         marker(self, vx, by - 3, bh + 6, row.color or colors.text)
+        if trend then arrow(self, vx, by + math.floor(bh / 2), trend, row.color or colors.text) end
         for _, mark in ipairs((placeMarks(row, bx, bw))) do
             self:text(mark.text, mark.x, by + bh + 2 + (mark.lane - 1) * line, mark.color or colors.faint)
         end

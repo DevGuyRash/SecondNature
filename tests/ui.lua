@@ -631,7 +631,7 @@ do
     local band = Nutrition.band(76.4)
     local nutrition = {weight=76.4, calories=-640, carbs=-120, fat=410, protein=30, lossLine=-30, gainLine=880, perDay=-0.4,
         band=band, bandIndex=4, goal="balanced", setGoal="auto", restHour=55, burnHour=55, activity="resting", warmth=1.2,
-        week=73.6, slow=true, fast=false, fitnessBlocked=true, proteinEffect=nil,
+        slow=true, fast=false, fitnessBlocked=true, proteinEffect=nil,
         hover={food={calories=720, carbs=72, fat=45, protein=5}},
         events={{id="band3", text="Underweight", minutes=2900, tone="warn"}, {id="penaltyStarts", text="Low protein starts slowing Strength XP", minutes=7000, tone="bad"},
             {id="band2", text="Very underweight", minutes=25000, tone="bad"}}}
@@ -688,16 +688,17 @@ do
     local headline = rows(window, "headline")[1]
     assert(headline.big == "76.4 kg" and headline.right == "-0.40 kg/day"
         and joined(headline.subSpans) == "Underweight in 2d (2h 1m real) if you rest and eat nothing.", joined(headline.subSpans))
-    -- The weight on every one of the game's bands, with a week's forecast. The
-    -- scale shows 15 kg either side: 73.6 - 15 = 58.6 down to 58, 76.4 + 15 = 91.4
-    -- up to 92, so the band lines at 65, 75 and 85 are numbered. The legend says
-    -- which marker is which.
+    -- The weight on every one of the game's bands and nothing else: one marker,
+    -- with an arrow for the way it moves (-0.40 kg/day: down). The scale shows
+    -- 15 kg either side: 76.4 - 15 = 61.4 down to 61, 76.4 + 15 = 91.4 up to 92,
+    -- so the band lines at 65, 75 and 85 are numbered.
     local function marks(row) local out = {} for _, m in ipairs(row.marks) do out[#out + 1] = m.text end return table.concat(out, ",") end
     local function legend(row) local out = {} for _, item in ipairs(row.legend) do out[#out + 1] = (item.ghost and "hollow " or "solid ") .. joined(item.spans) end return table.concat(out, "; ") end
     local scale = rows(window, "meter")[1]
-    assert(scale.label == "Weight band" and #scale.zones == #Nutrition.bands and scale.ghost == 73.6 and scale.low == 58 and scale.high == 92)
+    assert(scale.label == "Weight band" and #scale.zones == #Nutrition.bands and scale.ghost == nil and scale.low == 61 and scale.high == 92)
+    assert(scale.trend == -1 and scale.tip:find("-0.40 kg/day", 1, true), "the arrow points down and the tip says how fast")
     assert(marks(scale) == "65,75,85", marks(scale))
-    assert(legend(scale) == "solid now 76.4 kg; hollow in 7 days 73.6 kg", legend(scale))
+    assert(legend(scale) == "solid now 76.4 kg", legend(scale))
     -- The survivor's own lines (-30 and 880) are numbered; the hovered food lifts -640 to 80.
     local calories = rows(window, "meter")[2]
     assert(calories.ghost == 80 and legend(calories) == "solid -640 kcal; hollow after eating 80 kcal", legend(calories))
@@ -710,9 +711,17 @@ do
     assert(carbs.labelWidth == 49 and fat.valueWidth == 42, carbs.labelWidth .. " " .. fat.valueWidth)
     -- Fat at 410 g is past the 400 g line, but at -640 kcal nothing is being gained,
     -- so the x2 zone stays quiet and no effect is written by the value.
-    assert(marks(fat) == "400,700" and fat.zones[1].label == "x2" and fat.zones[1].quiet and joined(fat.rightSpans) == "410 g", joined(fat.rightSpans))
+    assert(marks(fat) == "400,700" and fat.zones[2].label == "x2" and fat.zones[2].quiet and joined(fat.rightSpans) == "410 g", joined(fat.rightSpans))
+    -- Every stretch of every macro bar names its multiplier, x1 where nothing
+    -- changes: the zones run end to end from -500 to 1,000 without a gap.
+    for _, bar in ipairs({carbs, fat, protein}) do
+        local at, labels = bar.low, {}
+        for _, zone in ipairs(bar.zones) do assert(zone.from == at, bar.label .. " gap at " .. at); at = zone.to; labels[#labels + 1] = zone.label end
+        assert(at == bar.high, bar.label .. " ends at " .. at)
+        assert(table.concat(labels, ",") == (bar == protein and "x0.7,x1,x1.5,x1" or "x1,x2,x3"), table.concat(labels, ","))
+    end
     -- Protein at 30 g sits between the penalty (-300) and the bonus (50): no effect, drawn plain.
-    assert(marks(protein) == "-300,50,300" and protein.zones[2].color == colors.good and protein.zones[2].label == "x1.5"
+    assert(marks(protein) == "-300,50,300" and protein.zones[3].color == colors.good and protein.zones[3].label == "x1.5"
         and protein.color == colors.text and joined(protein.rightSpans) == "30 g" and protein.tip:find("x1.5", 1, true), marks(protein))
     -- The hovered food adds 5 g protein: a hollow marker at 35. A food adding none leaves none.
     assert(protein.ghost == 35)
@@ -738,7 +747,7 @@ do
     nutrition.calories, nutrition.protein, nutrition.proteinEffect = 1000, 175, "bonus"
     local list = render()
     fat, protein = rows(window, "meter")[4], rows(window, "meter")[5]
-    assert(joined(fat.rightSpans) == "410 g x2" and fat.color == colors.warn and not fat.zones[1].quiet, joined(fat.rightSpans))
+    assert(joined(fat.rightSpans) == "410 g x2" and fat.color == colors.warn and not fat.zones[2].quiet, joined(fat.rightSpans))
     -- Carbs at -120 g set nothing: only fat's boost applies, so only fat shows it.
     assert(joined(rows(window, "meter")[3].rightSpans) == "-120 g", joined(rows(window, "meter")[3].rightSpans))
     assert(joined(protein.rightSpans) == "175 g x1.5" and protein.color == colors.good, joined(protein.rightSpans))
@@ -747,7 +756,7 @@ do
     nutrition.carbs, nutrition.fat = 500, 820
     render()
     assert(joined(rows(window, "meter")[3].rightSpans) == "500 g" and joined(rows(window, "meter")[4].rightSpans) == "820 g x3")
-    assert(rows(window, "meter")[3].zones[1].quiet and not rows(window, "meter")[4].zones[2].quiet, "the bars agree with the values")
+    assert(rows(window, "meter")[3].zones[2].quiet and not rows(window, "meter")[4].zones[3].quiet, "the bars agree with the values")
     nutrition.carbs, nutrition.fat = -120, 410
     list = render()
     -- The marker sits at the middle of the 50 to 300 zone, so an "x1.5" inside the

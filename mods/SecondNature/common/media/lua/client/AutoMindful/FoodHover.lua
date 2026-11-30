@@ -44,6 +44,15 @@ local function kcal(value) return string.format("%d", math.floor(value + 0.5)) e
 function Hover.lines(player, item)
     local mode = Options.foodHover()
     if mode == "off" then return nil end
+    local bait = read(function() return Hover.bait(player, item) end, nil)
+    local lines = Hover.foodLines(player, item, mode)
+    if not bait then return lines end
+    lines = lines or {}
+    for _, line in ipairs(bait) do lines[#lines + 1] = line end
+    return lines
+end
+
+function Hover.foodLines(player, item, mode)
     if mode == "label" and not Hover.readable(player, item) then return nil end
     local food = Nutrition.food(item)
     if not food or (food.calories == 0 and food.carbs == 0 and food.fat == 0 and food.protein == 0) then return nil end
@@ -112,6 +121,83 @@ function Hover.lines(player, item)
     return lines
 end
 
+-- What a bait or lure catches, from the game's fishing table (Fishing.fishes,
+-- shared/Fishing/fishing_properties.lua). With a bait on the hook the game
+-- picks among the fish it can land in that water, each in proportion to how
+-- much it likes the bait (Fishing.Fish), so that share is what is shown: for
+-- this survivor's Fishing level (heavier fish need more), with a reel (the
+-- predators bite only on one). Nil when the item is no bait.
+local baitShown = 3
+
+local function lureTables()
+    local lure = Fishing and Fishing.lure
+    if type(lure) ~= "table" or type(Fishing.fishes) ~= "table" then return nil end
+    return lure
+end
+
+function Hover.isBait(item)
+    local lure = lureTables()
+    local fullType = lure and read(function() return item:getFullType() end, nil)
+    if not fullType then return false end
+    for name, list in pairs(lure) do
+        if name ~= "All" and type(list) == "table" and list[fullType] then return true end
+    end
+    return false
+end
+
+local function fishName(config)
+    local script = read(function() return getScriptManager():FindItem(config.itemType) end, nil)
+    return script and read(function() return script:getDisplayName() end, nil) or (tostring(config.itemType):gsub("^.*%.", ""))
+end
+
+-- {name, share, predator} sorted by share, for fish living in this water.
+function Hover.catches(item, level, water)
+    local fullType = item:getFullType()
+    local limit = Fishing.Utils and Fishing.Utils.skillSizeLimit and Fishing.Utils.skillSizeLimit[level]
+    local list, total = {}, 0
+    for _, config in ipairs(Fishing.fishes) do
+        local liking = config.lure and config.lure[fullType]
+        local lives = water == "river" and config.isRiver or water == "lake" and config.isLake
+        if lives and liking and liking > 0 and (not limit or not config.maxWeight or config.maxWeight <= limit) then
+            list[#list + 1] = {name = fishName(config), liking = liking, predator = config.isPredator == true}
+            total = total + liking
+        end
+    end
+    for _, fish in ipairs(list) do fish.share = fish.liking / total end
+    table.sort(list, function(a, b) if a.share ~= b.share then return a.share > b.share end return a.name < b.name end)
+    return list
+end
+
+local function catchText(list)
+    local parts = {}
+    for index = 1, math.min(baitShown, #list) do
+        local fish = list[index]
+        parts[#parts + 1] = string.format("%s %d%%", fish.name, math.floor(fish.share * 100 + 0.5)) .. (fish.predator and " (reel)" or "")
+    end
+    if #list > baitShown then parts[#parts + 1] = "+" .. (#list - baitShown) .. " more" end
+    return table.concat(parts, ", ")
+end
+
+function Hover.bait(player, item)
+    if not Hover.isBait(item) then return nil end
+    if instanceof(item, "Food") and read(function() return item:isCooked() end, false) then
+        return {{text = "Cooked, so it is no longer fishing bait.", color = colors.muted}}
+    end
+    local level = read(function() return player:getPerkLevel(Perks.Fishing) end, 0)
+    local river, lake = Hover.catches(item, level, "river"), Hover.catches(item, level, "lake")
+    local riverText, lakeText = catchText(river), catchText(lake)
+    local lines = {{text = "As bait on a rod with a reel, of the fish you catch at Fishing " .. level .. ":", color = colors.muted}}
+    if riverText == "" and lakeText == "" then
+        lines[#lines + 1] = {text = "None that you can land yet takes it.", color = colors.warn}
+    elseif riverText == lakeText then
+        lines[#lines + 1] = {text = riverText, color = colors.text}
+    else
+        lines[#lines + 1] = {text = "Rivers: " .. (riverText ~= "" and riverText or "none"), color = colors.text}
+        lines[#lines + 1] = {text = "Lakes: " .. (lakeText ~= "" and lakeText or "none"), color = colors.text}
+    end
+    return lines
+end
+
 -- The food under the pointer a moment ago, for the Body tab's "after" markers.
 function Hover.recent(player)
     local last = Hover.last
@@ -135,7 +221,7 @@ end
 function Hover.draw(tip)
     if ISContextMenu.instance and ISContextMenu.instance.visibleCheck then return end
     local item = tip.item
-    if not item or not instanceof(item, "Food") then return end
+    if not item or not (instanceof(item, "Food") or Hover.isBait(item)) then return end
     local player = read(function() return tip.tooltip:getCharacter() end, nil) or (getPlayer and getPlayer())
     if not player then return end
     local lines = Hover.lines(player, item)

@@ -160,6 +160,18 @@ end
 print("PASS a countdown never goes up while its moodle is unchanged")
 
 do
+    -- Two times on a tier above the first: when it drops a tier, and when every
+    -- tier has run out, said as such so the two are not read as the same thing.
+    local Moodle = require "AutoMindful/ZenMoodle"
+    data.LSMoodles.Zen.Value = 0.65
+    local rows = Moodle.countdown(survivor, "Zen")
+    local texts = {}
+    for _, row in ipairs(rows) do if row.text then texts[#texts + 1] = row.text end end
+    assert(texts[1]:find("^Drops to ") and texts[2]:find("^All tiers gone in "), table.concat(texts, " / "))
+end
+print("PASS the moodle says when it drops a tier and when all of it is gone")
+
+do
     local Theme = require "AutoMindful/Theme"
     local full, empty, half = Theme.timeLeft(1), Theme.timeLeft(0), Theme.timeLeft(0.5)
     assert(full.g > full.r and full.g > 0.7, "strong green when fresh")

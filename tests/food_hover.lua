@@ -61,4 +61,46 @@ do
     assert(Hover.recent(nil) == nil)
 end
 print("PASS the food hover says what eating it does to this survivor now")
+-- ------------------------------------------------------------------ bait
+do
+    local Hover = require "AutoMindful/FoodHover"
+    -- A small fishing table in the game's shape. With a bait on the hook the game
+    -- picks among the fish it can land in that water, each by how much it likes
+    -- the bait, so a fish's share is its liking over the sum of them.
+    local function fish(itemType, liking, maxWeight, river, lake, predator)
+        return {itemType = itemType, lure = {["Base.Worm"] = liking}, maxWeight = maxWeight, isRiver = river, isLake = lake, isPredator = predator}
+    end
+    Fishing = {lure = {Worms = {["Base.Worm"] = {}}, ArtificalLure = {["Base.JigLure"] = {}}, All = {}},
+        Utils = {skillSizeLimit = {[0] = 1.4, [8] = 27}},
+        fishes = {fish("Base.Perch", 0.6, 1, true, true), fish("Base.Gill", 0.3, 1, true, true), fish("Base.Cat", 0.1, 1, true, true, true),
+            fish("Base.Pike", 0.9, 5, true, true), fish("Base.Carp", 0.5, 1, false, true), fish("Base.Gar", 0, 1, true, true)}}
+    local names = {["Base.Perch"] = "Yellow Perch"}
+    function getScriptManager() return {FindItem = function(_, t) return names[t] and {getDisplayName = function() return names[t] end} end} end
+    Perks = {Fishing = "Fishing"}
+    local level = 0
+    local angler = {getPerkLevel = function() return level end}
+    local worm = {kind = "Food", getFullType = function() return "Base.Worm" end, isCooked = function() return false end,
+        getCalories = function() return 0 end, getCarbohydrates = function() return 0 end, getLipids = function() return 0 end,
+        getProteins = function() return 0 end, getHungerChange = function() return 0 end}
+    local function texts(lines) local out = {} for _, line in ipairs(lines or {}) do if line.text then out[#out + 1] = line.text end end return table.concat(out, " / ") end
+    -- Fishing 0 lands up to 1.4 kg: no Pike (5 kg). Rivers: 0.6, 0.3 and 0.1 of 1.0.
+    -- Lakes add Carp: 0.6, 0.5, 0.3 of 1.5 (40%, 33%, 20%) and Cat after them. Gar
+    -- does not like worms at all, so it is no catch.
+    assert(texts(Hover.lines(angler, worm)) == "As bait on a rod with a reel, of the fish you catch at Fishing 0: / Rivers: Yellow Perch 60%, Gill 30%, Cat 10% (reel)"
+        .. " / Lakes: Yellow Perch 40%, Carp 33%, Gill 20%, +1 more", texts(Hover.lines(angler, worm)))
+    -- Fishing 8 lands the Pike: in rivers 0.9 of 1.9 is 47%, 0.6 is 32%, 0.3 is 16%.
+    level = 8
+    assert(Hover.bait(angler, worm)[2].text == "Rivers: Pike 47%, Yellow Perch 32%, Gill 16%, +1 more", Hover.bait(angler, worm)[2].text)
+    -- Cooked, the game no longer lets it go on a hook.
+    worm.isCooked = function() return true end
+    assert(texts(Hover.bait(angler, worm)) == "Cooked, so it is no longer fishing bait.")
+    -- A lure that is not food still gets the line, even when no fish takes it.
+    local jig = {kind = "Normal", getFullType = function() return "Base.JigLure" end}
+    assert(Hover.isBait(jig) and texts(Hover.lines(angler, jig)) == "As bait on a rod with a reel, of the fish you catch at Fishing 8: / None that you can land yet takes it.")
+    -- Not bait: nothing added.
+    assert(not Hover.isBait({getFullType = function() return "Base.Bread" end}) and Hover.bait(angler, {getFullType = function() return "Base.Bread" end}) == nil)
+    Fishing = nil
+    assert(not Hover.isBait(worm), "without the game's fishing table, nothing is claimed")
+end
+print("PASS a bait says which fish it brings in, by the game's own odds")
 print("Food hover PASS")

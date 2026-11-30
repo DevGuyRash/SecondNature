@@ -11,6 +11,7 @@ local Jobs = require "AutoMindful/Jobs"
 local Grid = require "AutoMindful/Grid"
 local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
+local Facts = require "AutoMindful/WellnessFacts"
 local Theme = require "AutoMindful/Theme"
 local Window = require "AutoMindful/Window"
 
@@ -141,28 +142,28 @@ function Menu.install()
     ZenWellnessContextMenu.doBuildMenu = Menu.wrapper
 end
 
--- Lifestyle accepts a mat only with both halves in place.
-local halves = {[48]={49,"getN"}, [49]={48,"getS"}, [50]={51,"getN"}, [51]={50,"getS"}, [52]={53,"getE"}, [53]={52,"getW"},
-    [54]={55,"getN"}, [55]={54,"getS"}, [56]={57,"getE"}, [57]={56,"getW"}, [58]={59,"getN"}, [59]={58,"getS"}}
+-- Lifestyle accepts a mat only with both halves in place: each half, its other
+-- half and the side that one lies on, read from Lifestyle's getMat at build time.
+local halves = Facts.yogaMats
 
-local function tileOf(object)
+local function spriteOf(object)
     local name = object and object.getSpriteName and object:getSpriteName()
-    return type(name) == "string" and tonumber(name:match("^floors_rugs_01_(%d+)$")) or nil
+    return type(name) == "string" and name or nil
 end
 
-local function has(square, tile)
+local function has(square, sprite)
     local objects = square and square.getObjects and square:getObjects()
     if not objects then return false end
     for index = 0, objects:size() - 1 do
-        local found = tileOf(objects:get(index))
-        if found and (found == tile or tile == nil and halves[found]) then return found end
+        local found = spriteOf(objects:get(index))
+        if found and (found == sprite or sprite == nil and halves[found]) then return found end
     end
     return false
 end
 
 local function completeMat(square)
-    local tile = has(square)
-    local half = tile and halves[tile]
+    local sprite = has(square)
+    local half = sprite and halves[sprite]
     return half and square[half[2]] and has(square[half[2]](square), half[1]) and true or false
 end
 

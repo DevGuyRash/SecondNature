@@ -191,12 +191,17 @@ function Nutrition.project(s, days)
     local p = rules.protein
     local wasBonus, wasPenalty = protein > p.bonus and protein < p.bonusTop, protein < p.penalty
     local t, week = 0, nil
+    local calories, macros, decay = rules.calories, rules.macros, rules.decay
+    -- The band is looked up again only once the weight leaves its edges.
+    local _, index = Nutrition.band(w)
+    local function edges(at) return Nutrition.bands[at].upTo, at > 1 and Nutrition.bands[at - 1].upTo or -math.huge end
+    local top, bottom = edges(index)
     while t < limit do
         local burn = Nutrition.burn("resting", w, s.warmth)
-        cal = clamp(cal - burn * step, rules.calories)
-        carbs = clamp(carbs - rules.decay.carbs * step, rules.macros)
-        fat = clamp(fat - rules.decay.fat * step, rules.macros)
-        protein = clamp(protein - rules.decay.protein * step, rules.macros)
+        cal = clamp(cal - burn * step, calories)
+        carbs = clamp(carbs - decay.carbs * step, macros)
+        fat = clamp(fat - decay.fat * step, macros)
+        protein = clamp(protein - decay.protein * step, macros)
         local rate = Nutrition.rate(w, cal, carbs, fat, s.slow, s.fast)
         w = math.max(rules.weight.floor, w + rate * step)
         t = t + step
@@ -210,14 +215,33 @@ function Nutrition.project(s, days)
         if wasBonus and not bonus then event("bonusEnds", "Protein bonus to Strength XP ends", t, "warn") end
         if not wasBonus and protein > p.bonus and bonus then event("bonusStarts", "Protein bonus to Strength XP starts", t, "good") end
         if not wasPenalty and protein < p.penalty then event("penaltyStarts", "Low protein starts slowing Strength XP", t, "bad") end
-        local band, index = Nutrition.band(w)
-        if index ~= startBand then
-            event("band" .. index, Nutrition.name(band), t, band.tone)
-            startBand = index
+        if w >= top or w <= bottom then
+            local band
+            band, index = Nutrition.band(w)
+            top, bottom = edges(index)
+            if index ~= startBand then
+                event("band" .. index, Nutrition.name(band), t, band.tone)
+                startBand = index
+            end
         end
-        -- Everything at its floor: weight now falls at one steady rate, so the
-        -- rest is worked out directly instead of stepped through.
-        if cal <= rules.calories.low and carbs <= rules.macros.low and fat <= rules.macros.low and protein <= rules.macros.low then
+        -- Calories at their floor: weight now falls at one steady rate (losing
+        -- weight, carbs and fat no longer count; they only speed up a gain),
+        -- and protein falls at another, so the rest is worked out directly
+        -- instead of stepped through.
+        if cal <= rules.calories.low then
+            local drop = rules.decay.protein
+            local function crossing(line)
+                local at = t + (protein - line) / drop
+                if drop > 0 and line > rules.macros.low and at <= limit then return at end
+            end
+            if protein > p.bonus then
+                local starts = protein >= p.bonusTop and crossing(p.bonusTop)
+                if starts and not wasBonus then event("bonusStarts", "Protein bonus to Strength XP starts", starts, "good") end
+                local ends = wasBonus and crossing(p.bonus)
+                if ends then event("bonusEnds", "Protein bonus to Strength XP ends", ends, "warn") end
+            end
+            local penalty = not wasPenalty and protein >= p.penalty and crossing(p.penalty)
+            if penalty then event("penaltyStarts", "Low protein starts slowing Strength XP", penalty, "bad") end
             local fall = -Nutrition.rate(w, cal, carbs, fat, s.slow, s.fast)
             if fall > 0 then
                 if not week then week = math.max(rules.weight.floor, w - fall * (Nutrition.weekDays * 86400 - t)) end

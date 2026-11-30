@@ -355,7 +355,18 @@ end
 -- Numbers at the game's lines, each centred on its line and kept inside the
 -- bar. One that would touch its neighbour drops to the next line down, so every
 -- line keeps its number. Returns the placed numbers and how many lines they use.
+local layoutMarks
+
 local function placeMarks(row, bx, bw)
+    -- Measured with the row and drawn every frame: placed once per position.
+    local key = bx .. ":" .. bw .. ":" .. Theme.line()
+    if row.placedMarks and row.placedMarks.key == key then return row.placedMarks.placed, row.placedMarks.lanes end
+    local placed, lanes = layoutMarks(row, bx, bw)
+    row.placedMarks = {key = key, placed = placed, lanes = lanes}
+    return placed, lanes
+end
+
+layoutMarks = function(row, bx, bw)
     local marks = {}
     for _, mark in ipairs(row.marks or {}) do marks[#marks + 1] = mark end
     table.sort(marks, function(a, b) return a.value < b.value end)

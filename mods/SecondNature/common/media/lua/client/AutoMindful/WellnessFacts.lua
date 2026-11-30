@@ -2,6 +2,14 @@
 return {
     version="0.4.0.3",
     meditationUnlocks={3,6,10},
+    meditationKeepsBags=3,
+    meditationBoredomGate=30,
+    moodMinutes={[2]=1,[3]=2,[4]=5,[5]=10,[6]=15,[7]=30,[8]=60,[9]=120},
+    moodDefault=5,
+    moodByDayLength={[1]=9,[2]=7,[3]=6,[7]=4,[8]=4,[9]=4,[10]=4,[11]=4,[12]=4,[13]=4,[14]=4,[15]=3,[16]=3,[17]=3,[18]=3,[19]=3,[20]=3,[21]=3,[22]=3,[23]=2,[24]=2,[25]=2,[26]=2,[27]=2},
+    moodDefaultDays={4,6},
+    moodBeyondDays=27,
+    yogaMats={floors_rugs_01_48={"floors_rugs_01_49","getE"},floors_rugs_01_49={"floors_rugs_01_48","getW"},floors_rugs_01_50={"floors_rugs_01_51","getN"},floors_rugs_01_51={"floors_rugs_01_50","getS"},floors_rugs_01_52={"floors_rugs_01_53","getE"},floors_rugs_01_53={"floors_rugs_01_52","getW"},floors_rugs_01_54={"floors_rugs_01_55","getN"},floors_rugs_01_55={"floors_rugs_01_54","getS"},floors_rugs_01_56={"floors_rugs_01_57","getE"},floors_rugs_01_57={"floors_rugs_01_56","getW"},floors_rugs_01_58={"floors_rugs_01_59","getN"},floors_rugs_01_59={"floors_rugs_01_58","getS"}},
     durationScale={0.5,1,2},
     duration={
         [3]={10,20},

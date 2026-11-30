@@ -1093,8 +1093,12 @@ do
     shelf.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return shelf end}}
     T.add(shelf,food({name="Chicken",rotsAt=1}))
     T.add(shelf,material("Log"))
+    -- As the game judges it (ISCampingMenu.isValidTinder): a log is fuel, not tinder.
+    local anyTinder=ISCampingMenu.isValidTinder
+    ISCampingMenu.isValidTinder=function(item) return item:getType()~="Log" end
     Options.makeSoup=function() return true end
     local summary=Kitchen.summary(p,1000)
+    ISCampingMenu.isValidTinder=anyTinder
     Options.makeSoup=function() return false end
     assert(summary.dishes and #summary.dishes==0 and summary.reason=="no pot, pan, bowl, bread or crust nearby","No dish, and why: no base")
     local states={}

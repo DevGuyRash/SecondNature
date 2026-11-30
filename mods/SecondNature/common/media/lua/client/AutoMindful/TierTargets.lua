@@ -24,15 +24,17 @@ function Tiers.providerMismatch()
     return getModInfoByID ~= nil and getModInfoByID("LifestyleHobbies") ~= nil and not Tiers.providerCompatible()
 end
 
+-- Where each tier starts, as Lifestyle sets it (read from its source at build time).
+local mindful = Facts.mindfulnessActivation
 local kinds = {
     meditation = {
-        key="MindfulState", thresholds={0.2, 0.4, 0.6}, ranks=Facts.meditationUnlocks,
+        key="MindfulState", thresholds={mindful[2], mindful[3], mindful[4]}, ranks=Facts.meditationUnlocks,
         names={"Mindfulness", "Strong Mindfulness", "Perfect Mindfulness"},
         icons={"MindfulState.png", "MindfulState1.png", "MindfulState2.png"},
         fallback="media/ui/meditation_icon.png", atlas={"FavoriteStar", "Item_Candle"},
     },
     yoga = {
-        key="Zen", thresholds={0.15, 0.30, 0.50, 0.70}, ranks={},
+        key="Zen", thresholds=Facts.zenDecay.levels, ranks={},
         names={"I", "II", "III", "IV"}, icons={"Zen.png"},
         fallback="media/ui/yoga_icon.png", atlas={"Item_Dumbbell"},
     },

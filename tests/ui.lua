@@ -879,6 +879,12 @@ assert(walk and walk.square:getX() == 30, "Walk onto that mat first")
 local count = #launches; walk.done(); assert(#launches == count + 1 and launches[#launches].mode == "yoga")
 state.active, state.mode = false, nil
 context = worldMenu({at(30, 30, "floors_rugs_01_10")}); assert(names(context) == "Wellness", "Other rugs are just rugs")
+-- Lifestyle lays the 48/49 mat east to west (getMat: 48 -> 49 on getE), as it
+-- does 52/53: read from Lifestyle, not copied, so that mat counts too.
+context = worldMenu({at(31, 30, "floors_rugs_01_48", "floors_rugs_01_49")})
+assert(named(context, "Second Nature") and names(context:getSubMenu(named(context, "Second Nature").subOption)) == "Train Yoga here|Show window",
+    "the 48/49 mat is a whole mat")
+state.active, state.mode = false, nil
 Options.set("generalContextMenu", true)
 context = worldMenu({far}); assert(names(context) == "Wellness|Second Nature")
 Options.set("generalContextMenu", false)

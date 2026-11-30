@@ -211,6 +211,13 @@ function Log.change(player, name, signature, ...)
     return true
 end
 
+-- Whether a heartbeat would be written now: callers check before building one.
+function Log.heartbeatDue(player)
+    if not Log.enabled(EVERYTHING) then return false end
+    local beat, now = context(player).beat, getTimestampMs()
+    return not (beat and now >= beat and now - beat < heartbeatMs)
+end
+
 function Log.heartbeat(player, ...)
     if not Log.enabled(EVERYTHING) then return end
     local entry, now = context(player), getTimestampMs()

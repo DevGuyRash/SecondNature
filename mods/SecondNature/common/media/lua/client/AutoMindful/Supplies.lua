@@ -118,7 +118,7 @@ local function transferCompatible(player, source, vessel)
     return true
 end
 
-function Supplies.scan(player, includeNearby, useNearbyTools)
+local function scanSupplies(player, includeNearby, useNearbyTools)
     if useNearbyTools == nil then useNearbyTools = includeNearby end
     local result = {food = {}, water = {}, literature = {}, pain = {}, vessels = {}, waterSources = {},
         cooldownLiterature = 0, nearbyCooldownLiterature = 0, worldFluidSourceCount = 0}
@@ -945,6 +945,12 @@ function Supplies.report(player, includeNearby, collectNearby, area, collectArea
     lines[#lines + 1] = "Unread literature is used first, then eligible rereads from oldest to newest. Native cooldowns still apply."
     report.message = table.concat(lines, "\n")
     return report
+end
+
+-- One scan is one batch for Consumables: what every item in it shares is looked up once.
+function Supplies.scan(...)
+    if Consumables.scan then return Consumables.scan(scanSupplies, ...) end
+    return scanSupplies(...)
 end
 
 return Supplies

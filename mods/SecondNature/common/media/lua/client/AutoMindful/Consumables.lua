@@ -16,6 +16,40 @@ local function safeScriptFood(script)
         and not script:isAlcoholic() and not script:isDangerousUncooked()
 end
 
+-- The craft surface and the containers an opener may come from are the same
+-- for every sealed item in one scan: inside Consumables.scan they are looked
+-- up once for the scan, and outside one each time, as before.
+-- No pcall, so an error keeps its own trace: a batch belongs to the moment it
+-- began, and one left behind by an error is simply not that moment.
+local places, placesAt = nil, nil
+function Consumables.scan(fn, ...)
+    local now = getTimestampMs and getTimestampMs() or 0
+    local outer = places == nil or placesAt ~= now
+    if outer then places, placesAt = {}, now end
+    local a, b, c = fn(...)
+    if outer then places = nil end
+    return a, b, c
+end
+
+local function surroundings(player, logic, includeNearby)
+    local key = includeNearby and "near" or "carried"
+    local byPlayer = places and places[player]
+    if byPlayer and byPlayer[key] then return byPlayer[key] end
+    local containers = ArrayList.new()
+    local available = ISInventoryPaneContextMenu.getContainers(player)
+    local inventory = player:getInventory()
+    for index = 0, available:size() - 1 do
+        local container = available:get(index)
+        if includeNearby or container:getOutermostContainer() == inventory then containers:add(container) end
+    end
+    local place = {surface = logic:findCraftSurface(player, 2), containers = containers}
+    if places then
+        places[player] = byPlayer or {}
+        places[player][key] = place
+    end
+    return place
+end
+
 local function opening(player, item, includeNearby, holder)
     local name = item:getOpeningRecipe()
     local recipe = name and getScriptManager():getCraftRecipe(name)
@@ -24,16 +58,15 @@ local function opening(player, item, includeNearby, holder)
         return nil, nil, "This opening recipe needs a separate crafting surface. Open the item before training."
     end
     local logic = HandcraftLogic.new(player, nil, nil)
-    logic:setIsoObject(logic:findCraftSurface(player, 2))
-    local containers = ArrayList.new()
-    local available = ISInventoryPaneContextMenu.getContainers(player)
-    local inventory = player:getInventory()
-    for index = 0, available:size() - 1 do
-        local container = available:get(index)
-        if includeNearby or container:getOutermostContainer() == inventory then containers:add(container) end
-    end
+    local place = surroundings(player, logic, includeNearby)
+    logic:setIsoObject(place.surface)
+    local containers = place.containers
     -- The opener lying beside the can counts, wherever that cupboard is.
-    if holder and not containers:contains(holder) then containers:add(holder) end
+    if holder and not containers:contains(holder) then
+        containers = ArrayList.new()
+        containers:addAll(place.containers)
+        containers:add(holder)
+    end
     logic:setContainers(containers)
     logic:setRecipeFromContextClick(recipe, item)
     if not logic:canPerformCurrentRecipe() then

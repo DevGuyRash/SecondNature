@@ -228,6 +228,10 @@ end
 -- then: a widget is only wrapped once.
 local lookMs, lookedAt = 2000, nil
 local function look()
+    -- Both widgets wrapped and Lifestyle's factory hooked: any it makes later
+    -- (after a death) pass through the hook, so there is nothing to look for.
+    local manager = LSMoodleManager
+    if attached >= 2 and type(manager) == "table" and wrappedFactories[manager.newType] then return end
     local now = getTimestampMs and getTimestampMs() or 0
     if lookedAt and now >= lookedAt and now - lookedAt < lookMs then return end
     lookedAt = now

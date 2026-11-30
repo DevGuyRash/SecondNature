@@ -113,3 +113,43 @@ do
     assert(Dressings.logic(p, "CleanBandage", dirty) ~= nil)
 end
 print("PASS only dressings are washed, and never in the last drink")
+
+do
+    -- What a recipe takes is read from the game's script: the dressings among
+    -- its first item input (not tailoring material) and its fluid and amount.
+    local Dressings = require "AutoMindful/Dressings"
+    ResourceType = {Item = "item", Fluid = "fluid"}
+    local function script(name, bandage, category)
+        return {getName = function() return name end, isCanBandage = function() return bandage end,
+            getDisplayCategory = function() return category end}
+    end
+    local function list(values) return {size = function() return #values end, get = function(_, i) return values[i + 1] end} end
+    local function fluid(name) return {getFluidTypeString = function() return name end} end
+    local recipes = {
+        CleanBandage = list({
+            {getResourceType = function() return "item" end, getPossibleInputItems = function() return list({script("BandageDirty", true, "FirstAid"),
+                script("DenimStripsDirty", true, "Material"), script("RippedSheetsDirty", true, "Household"), script("GauzeDirty", true, "FirstAid")}) end},
+            -- As B42 builds it: "-fluid 0.75 categories[Water]" hangs off the item before it.
+            {getResourceType = function() return "item" end, getPossibleInputItems = function() return list({script("Soap", false, "Household")}) end,
+                hasConsumeFromItem = function() return true end, getConsumeFromItemScript = function()
+                    return {getResourceType = function() return "fluid" end, getAmount = function() return 0.75 end,
+                        getPossibleInputFluids = function() return list({}) end} end}}),
+        DisinfectRag = list({
+            {getResourceType = function() return "item" end, getPossibleInputItems = function() return list({script("Bandage", true, "FirstAid")}) end},
+            {getResourceType = function() return "item" end, getPossibleInputItems = function() return list({script("Bottle", false, "Container")}) end,
+                hasConsumeFromItem = function() return true end, getConsumeFromItemScript = function()
+                    return {getResourceType = function() return "fluid" end, getAmount = function() return 0.2 end,
+                        getPossibleInputFluids = function() return list({fluid("RubbingAlcohol"), fluid("Gin")}) end} end}}),
+    }
+    getScriptManager = function() return {getCraftRecipe = function(_, name)
+        return recipes[name] and {getInputs = function() return recipes[name] end} end} end
+    local wash = Dressings.recipe("CleanBandage")
+    assert(wash.items.BandageDirty and wash.items.RippedSheetsDirty and wash.items.GauzeDirty, "every dressing the recipe takes, a modded one too")
+    assert(not wash.items.DenimStripsDirty and not wash.items.Soap, "not tailoring material, and not the soap")
+    assert(wash.liters == 0.75, "the recipe's own amount")
+    local rag = Dressings.recipe("DisinfectRag")
+    assert(rag.liters == 0.2 and rag.fluids.Gin and rag.fluids.RubbingAlcohol and not rag.fluids.Vodka, "the spirits the recipe names")
+    -- A recipe the game does not have: the installed game's values.
+    assert(Dressings.recipe("DisinfectBandage").liters == 0.5)
+end
+print("PASS what a dressing recipe takes is read from the game")

@@ -205,7 +205,9 @@ end
 
 -- Building and window pairs already counted, in the order counted: past the most kept the
 -- first counted go first (in practice the oldest windows), except pairs of the window
--- being counted now. One step each, not a scan.
+-- being counted now. One step each, not a scan. A pair of a later window than the one
+-- counted (the world's clock went back) goes like any other: keeping every later window
+-- kept them all (game test batch 9a: 5,120 pairs against a limit of 2,000).
 function Revisit.remember(pair, window)
     Revisit.seen[pair] = true
     Revisit.order = Revisit.order or {}
@@ -219,7 +221,7 @@ function Revisit.remember(pair, window)
         local old = Revisit.order[Revisit.head]
         if not old then break end
         local w = tonumber(string.match(old, "@(%-?%d+)$"))
-        if w and w >= window then break end
+        if w and w == window then break end
         Revisit.order[Revisit.head] = nil
         Revisit.head = Revisit.head + 1
         if Revisit.seen[old] then Revisit.seen[old] = nil Revisit.seenCount = Revisit.seenCount - 1 end

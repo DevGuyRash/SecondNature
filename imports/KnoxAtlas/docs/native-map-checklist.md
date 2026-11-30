@@ -16,7 +16,7 @@ The lab keeps the map's panels in the same place, so the coordinates are the 160
 | 8 | Symbol, edit | click Edit Marking, click the symbol | the symbol's dialog or tool appears | it does |
 | 9 | Symbol, remove | click Remove Marking, click the symbol | `getSymbolCount()` | back to the count before step 7 |
 | 10 | Note | click Add Note, click the map, type a word, Enter | `getSymbolCount()`, the note's text | one more, the text kept |
-| 11 | Legend toggle | click `?` (1508, 865) | `keyUI:isVisible()` | the legend panel hides or shows |
+| 11 | Legend toggle and Forget map | click `S` (the legend goes with the symbols: `ISWorldMap:onToggleSymbols`); click `?`, which in 42.22.2 is Forget map (`ISWorldMap:onForget`), and click it again | `keyUI:isVisible()`, `forgetUI` | the legend hides and shows with S; `?` asks "Remove all annotations and forget map knowledge?" and the second click closes the question |
 | 12 | Minimap | hover the map icon, click the second icon that comes out | `getPlayerMiniMap(0):isReallyVisible()` | it toggles |
 | 13 | Close | click CLOSE (1566, 865); open again with the icon; press Escape | `isReallyVisible()` | false, true, false |
 | 14 | Key | press `m` with nothing focused | `isReallyVisible()` | it opens and closes the map |

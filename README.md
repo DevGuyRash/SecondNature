@@ -144,7 +144,7 @@ If no usable food is confirmed, eligible Meditation can build Strong Mindfulness
 
 - **Working:** while you, or another mod, keep the action queue busy, a carried bite or sip goes between two actions. Nothing of yours is cancelled, replaced or reordered.
 - **Here:** while you stand around, it eats and drinks what is within reach. The longer the survivor is left alone (mouse, keyboard and movement all count), the more it does: a walk for a second moodle after 5 seconds and for a first one after 15, resting, reading and practising for relief after 10, sleep after a minute.
-- **Away:** after 3 minutes without input, or at once with **I am going AFK**, it does everything: small needs, a nearby bed and back, filling carried bottles, looking into containers. A step, a key or an aim ends it.
+- **Away:** after 3 minutes without input, or at once with **I am going AFK**, it does everything: small needs, a nearby bed and back, filling the bottles, canteens and water bags it carries, wears or has on a belt, looking into containers. A step, a key or an aim ends it.
 
 Autopilot's own actions (standing up for yoga, a practice, a bite) never count as you coming back, so it carries on without waiting again. A full bladder or a wash interrupts a relief practice, and sleep stops one only once Autopilot would really go to bed. **Beside Auto All:** while one of Auto All's jobs runs (exercise, farming, cooking, log hauling and the rest), Autopilot keeps to what cannot wait: danger, first aid, the stove, eating and drinking when due, the toilet, leftovers, pain and sleep. Relief practice, reading, top-ups, cooking practice and exploring wait, and a running relief practice gives way, so a job that waits for an idle survivor is never held up.
 

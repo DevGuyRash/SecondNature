@@ -256,6 +256,21 @@ function Theme.layoutSpans(spans, width, font)
 end
 
 -- The plain sentence spans make, for searching and logs.
+-- A sentence that names a place ("at 7186, 8336"): the place in the text
+-- colour, the rest in the sentence's own. Nil when it names none.
+function Theme.placeSpans(text, color)
+    if type(text) ~= "string" then return nil end
+    local spans, position = {}, 1
+    for first, coords, last in text:gmatch("()(%-?%d+, %-?%d+)()") do
+        if first > position then spans[#spans + 1] = {text:sub(position, first - 1), color} end
+        spans[#spans + 1] = {coords, Theme.colors.text}
+        position = last
+    end
+    if #spans == 0 then return nil end
+    if position <= #text then spans[#spans + 1] = {text:sub(position), color} end
+    return spans
+end
+
 function Theme.joinSpans(spans)
     local out = {}
     for _, span in ipairs(spans or {}) do out[#out + 1] = tostring(span[1] or "") end

@@ -51,4 +51,15 @@ do
     assert(Theme.joinSpans({{"Health "}, {"80%"}, {"."}}) == "Health 80%.")
 end
 print("PASS layouts are kept with their spans")
+do
+    -- A notice naming where a bag lies: the place stands out, the rest keeps its colour.
+    local Theme = require "AutoMindful/Theme"
+    local warn = Theme.colors.warn
+    local spans = Theme.placeSpans("Your bag is still on the floor at 7186, 8336. Placed items are not cleaned up.", warn)
+    assert(#spans == 3 and spans[1][1] == "Your bag is still on the floor at " and spans[1][2] == warn)
+    assert(spans[2][1] == "7186, 8336" and spans[2][2] == Theme.colors.text)
+    assert(spans[3][1] == ". Placed items are not cleaned up." and spans[3][2] == warn)
+    assert(Theme.placeSpans("Nothing to place.", warn) == nil and Theme.placeSpans(nil, warn) == nil)
+end
+print("PASS a notice's place is in the text colour")
 print("Spans PASS")

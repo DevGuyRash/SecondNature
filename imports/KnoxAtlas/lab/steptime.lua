@@ -5,7 +5,10 @@
 -- frame meanwhile, so the steps are not slowed by one.
 --   tools/lab.py --root DIR lua - --timeout 300 < lab/steptime.lua
 -- Set STEPTIME_SEARCHES, STEPTIME_ROUTES (lists) or STEPTIME_INDEX (partition names, or true) ahead of the chunk
--- to change what is timed. Prints, per job: steps, total ms, the
+-- to change what is timed; STEPTIME_ACCESS (a count of looks round the player), STEPTIME_GAS (the gas stations job for
+-- the route on screen, which must be worked out) and STEPTIME_SAVE (one save round, the files and then the memory, as
+-- Game.saveSoon begins it: it writes the files of the world, so run it only in a lab world) time those too. Globals
+-- stay set between REPL calls: set the one not wanted to nil. Prints, per job: steps, total ms, the
 -- average, the worst, how many steps took 2 ms or more, 5 ms or more, and the dearest step's index.
 local Search = require "KnoxAtlas/Search"
 local Roads = require "KnoxAtlas/Roads"
@@ -66,6 +69,44 @@ if STEPTIME_INDEX then
         end
     end)
     Work.add, Work.now, Work.routine = saved.add, saved.now, saved.routine
+    if not ok then out[#out + 1] = "ERROR " .. tostring(problem) end
+end
+
+-- The access look round the player (Game's "access" routine runs Watch.waysJob(player)), a step at a time.
+if STEPTIME_ACCESS then
+    local Watch = require "KnoxAtlas/Watch"
+    for i = 1, STEPTIME_ACCESS == true and 3 or STEPTIME_ACCESS do
+        out[#out + 1] = timed("access look " .. i, Watch.waysJob(getPlayer()))
+    end
+end
+
+-- The gas stations along the route on screen (ui/Actions' gasJob).
+if STEPTIME_GAS then
+    local Gas = require "KnoxAtlas/Gas"
+    for i = 1, 2 do
+        local step, result = Gas.job(Game.discovered())
+        out[#out + 1] = timed("gas job " .. i, step) .. string.format("  listed %d found %d behind %d hidden %d", #result.list, result.found, result.behind, result.hidden)
+    end
+end
+
+-- One save round (Game.saveSoon) with Work's routines put aside and run here, each step timed, `done` called after
+-- each as Work would so that the memory's own routine follows the files'.
+if STEPTIME_SAVE then
+    local Work = require "KnoxAtlas/Work"
+    local saved = Work.routine
+    local queue = {}
+    Work.routine = function(name, step, done, failed) queue[#queue + 1] = { name = name, step = step, done = done } end
+    local ok, problem = pcall(function()
+        Game.saveSoon()
+        local guard = 0
+        while queue[1] and guard < 20 do
+            guard = guard + 1
+            local job = table.remove(queue, 1)
+            out[#out + 1] = timed("save " .. tostring(job.name), job.step)
+            if job.done then job.done() end
+        end
+    end)
+    Work.routine = saved
     if not ok then out[#out + 1] = "ERROR " .. tostring(problem) end
 end
 return table.concat(out, "\n")

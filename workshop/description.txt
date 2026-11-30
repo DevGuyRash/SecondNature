@@ -28,10 +28,10 @@ Each of these has a switch under Settings > Autopilot.
 
 [h2]Body, food and health at a glance[/h2]
 [list]
-[*][b]Body tab.[/b] Wounds, nutrition and what is coming up, read live from the game: each wound's next step and the item it needs, in colour; the weight, its trend and how many in-game days (and real hours) until the next weight line; the calories that stop a loss or gain; carbs, fat and protein and what they do.
+[*][b]Body tab.[/b] Wounds, nutrition and what is coming up, read live from the game: each wound's next step and the item it needs, in colour; the weight on the game's own weight bands and where a week of rest would leave you; the calories that stop a loss or gain; carbs, fat and protein with the game's lines drawn on each bar, and a hover that explains them; a timeline of what changes next, in game and real time.
 [*][b]Food tooltips.[/b] Hover any food to see what eating it does to this survivor now: calories, whether it starts or stops weight gain, the protein bonus, and where its energy comes from.
 [*][b]Health tab.[/b] A Second Nature button, the weight trend, and treat, dress and treat all on each body part's right-click menu.
-[*][b]Moodle timers.[/b] Hover Zen or Mindfulness for how long the tier lasts, live, in game and real time.
+[*][b]Moodle timers.[/b] Hover Zen or Mindfulness for how long the tier lasts, live, in game and real time, and whether a meditation is holding it.
 [/list]
 
 [h2]How to use[/h2]

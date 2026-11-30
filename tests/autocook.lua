@@ -716,4 +716,77 @@ do
     Autocook.stop(player, microwave, "test")
 end
 print("PASS a microwave switched off for safety stays off")
+
+do
+    -- One dish taken out a moment ago (its transfer done), then the survivor starts
+    -- reading: a second dish about to burn does not wait behind the book.
+    local bun = food("Bun", 10, 40, {heat = 3, cooking = 9})
+    local pie = food("Pie", 20, 30, {heat = 3, cooking = 15})
+    local raw = food("Potato", 60, 90, {heat = 3, cooking = 10})
+    local oven = appliance("stove", {bun, pie, raw})
+    oven.on, queued, commands, said = true, {}, {}, {}
+    Autocook.guard(player, oven)
+    bun.cooking, bun.cooked = 11, true
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(queued[1].transfer == bun)
+    oven.container.items, queued = {pie, raw}, {{reading = true}}
+    pie.cooking, pie.cooked = 29, true
+    now = now + 2000
+    Autocook.onPlayerUpdate(player)
+    assert(#queued == 1 and #commands == 1, "the pie not queued behind the book; the oven off")
+    Autocook.stop(player, oven, "test")
+    queued = {}
+end
+print("PASS a finished take-out does not hide another action in the queue")
+
+do
+    -- The leftover's take-out was cancelled and it burnt inside: no restart, it is still in.
+    local warm = food("Stew", 10, 30, {heat = 2, cooking = 25, cooked = true})
+    local leg = food("Chicken Leg", 30, 60, {heat = 2, cooking = 12})
+    local microwave = appliance("microwave", {warm, leg})
+    microwave.on, queued, commands = true, {}, {}
+    local add = ISTimedActionQueue.add
+    ISTimedActionQueue.add = function(action)
+        if action.transfer and action.from:getType() == "microwave" then microwave.on = false end
+        add(action)
+    end
+    Autocook.guard(player, microwave)
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    ISTimedActionQueue.add = add
+    queued, warm.burnt = {}, true
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(#commands == 0, "the burnt stew is still inside: no restart")
+    Autocook.stop(player, microwave, "test")
+end
+print("PASS a burnt item still inside stops a microwave restart")
+
+do
+    -- A long walk round to the appliance: still queued after 10 seconds, so not a
+    -- failure, and the microwave is neither switched off for safety nor left off.
+    local warm = food("Stew", 10, 30, {heat = 2, cooking = 12, cooked = true})
+    local leg = food("Chicken Leg", 30, 60, {heat = 2, cooking = 12})
+    local microwave = appliance("microwave", {warm, leg})
+    microwave.on, queued, commands, said = true, {}, {}, {}
+    near.canReachTo = function() return false end
+    Autocook.guard(player, microwave)
+    warm.cooking = 20
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(queued[1].walk and queued[2].transfer == warm, "walking round")
+    now = now + 11000
+    Autocook.onPlayerUpdate(player)
+    assert(#commands == 0, "still on its way: no safety switch-off")
+    -- Arrived: the transfer starts (the microwave off), the stew leaves, the microwave back on.
+    microwave.on, microwave.container.items, queued = false, {leg}, {}
+    near.canReachTo = function() return beside end
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(#commands == 1 and said[#said]:find("back on for the rest", 1, true), "restarted: " .. #commands)
+    microwave.on = true
+    Autocook.stop(player, microwave, "test")
+end
+print("PASS a long walk is not a failed take-out")
 print("Autocook PASS")

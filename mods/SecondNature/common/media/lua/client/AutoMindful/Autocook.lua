@@ -318,7 +318,7 @@ end
 
 -- Walks to a free tile beside the square from which it can be reached (not
 -- through a wall), the nearest to the survivor. False when there is none.
-function Autocook.walkBeside(player, square)
+function Autocook.walkBeside(player, square, job)
     local best, bestDistance
     for dx = -1, 1 do
         for dy = -1, 1 do
@@ -332,7 +332,9 @@ function Autocook.walkBeside(player, square)
     if not best then return false end
     if best ~= player:getCurrentSquare() then
         if not walkSpeed() then return false end
-        ISTimedActionQueue.add(ISWalkToTimedAction:new(player, best))
+        local walk = ISWalkToTimedAction:new(player, best)
+        if job then job.walk = walk end
+        ISTimedActionQueue.add(walk)
     end
     return true
 end
@@ -357,12 +359,27 @@ end
 function Autocook.tryTakeOut(player, stove, items, job, now)
     local pending = {}
     job.failed = job.failed or {}
-    -- One already on its way out (walking there, or the transfer running) is under way.
+    -- Ours still in the queue: its transfer, or the walk there (however long it takes).
+    local queue = ISTimedActionQueue.getTimedActionQueue(player).queue
+    local queuedIds, walking = {}, false
+    for _, action in ipairs(queue) do
+        if action == job.walk then walking = true end
+        local item = action.item
+        if item then
+            local id = read(function() return item:getID() end, nil)
+            if id then queuedIds[id] = true end
+        end
+    end
+    -- One already on its way out is under way; one tried and neither queued nor out
+    -- after 10 seconds failed (cancelled, or the walk dropped).
     for _, item in ipairs(items) do
-        local tried = job.takenOut[item:getID()]
-        if not (tried and now - tried <= 10000) then
+        local id = item:getID()
+        local tried = job.takenOut[id]
+        if tried and (queuedIds[id] or walking) then
+            -- under way
+        elseif not (tried and now - tried <= 10000) then
             pending[#pending + 1] = item
-            if tried then job.failed[item:getID()] = true end
+            if tried then job.failed[id] = true end
         end
     end
     if #pending == 0 then return pending end
@@ -371,7 +388,6 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     -- Not while the player's hands are needed.
     local danger = read(function() return Danger.read(player) end, "clear")
     if danger == "engaged" then return pending end
-    local queue = ISTimedActionQueue.getTimedActionQueue(player).queue
     local here, square = player:getCurrentSquare(), stove:getSquare()
     local container = stove:getContainer()
     local level = read(function() return player:getZ() end, 0) == read(function() return stove:getZ() end, 0)
@@ -382,11 +398,11 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
         or (read(function() return square:DistToProper(here) end, 99) < 2 and read(function() return here:canReachTo(square) end, false)))
     local inventory = player:getInventory()
     -- Our transfers already queued: the survivor is busy with ours, not something else.
+    -- Only what is in the queue now: a transfer that already finished is not.
     local underWay = false
-    for _, tried in pairs(job.takenOut) do if now - tried <= 10000 then underWay = true end end
     for _, action in ipairs(queue) do
         local item = action.item
-        if item and read(function() return job.takenOut[item:getID()] ~= nil end, false) then underWay = true end
+        if action == job.walk or (item and read(function() return job.takenOut[item:getID()] ~= nil end, false)) then underWay = true end
     end
     -- Busy with something else: a transfer would wait behind it while the food burns.
     if beside and #queue > 0 and not underWay then return pending end
@@ -406,7 +422,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
         local id = item:getID()
         if inventory:hasRoomFor(player, item) then
             if not walked then
-                walked = Autocook.walkBeside(player, square)
+                walked = Autocook.walkBeside(player, square, job)
                 if not walked then return pending end
             end
             -- Taking anything out of a running microwave switches it off (the game's
@@ -585,8 +601,13 @@ local function watch(player, key, job, now)
     -- A microwave our take-out switched off, with raw food still inside: on again
     -- for what is left, set anew for it, once the cooked food is out.
     -- Only once what was taken out has really left (a take-out that failed leaves it in).
+    -- Every item inside, burnt ones too (the watched list leaves those out).
     local stillIn = false
-    for _, item in ipairs(foods) do if job.resumeFor and job.resumeFor[item:getID()] then stillIn = true end end
+    local inside = read(function() return stove:getContainer():getItems() end, nil)
+    for index = 0, inside and inside:size() - 1 or -1 do
+        local item = inside:get(index)
+        if job.resumeFor and job.resumeFor[item:getID()] then stillIn = true end
+    end
     if not on and job.resume and #ready == 0 and not stillIn then
         local plan, why = nil, nil
         if uncooked > 0 then plan, why = Autocook.plan(player, stove) end

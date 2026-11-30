@@ -264,4 +264,26 @@ test("a picked result's key is kept whole through an import, as the same search 
     worldName = "Test"
 end)
 
+test("a route written by hand with foreign fields at every level is exported as exactly the fields this version knows", function()
+    -- Expected by hand from the list of a saved route's fields (Places.cleanRoute): nothing else, at any depth.
+    local theirs = { t = "route", name = "Hand", objective = "fast", avoidHighways = false, nextId = 3, floorsKnown = true, token = "SECRET-TOKEN",
+        stops = { { id = 1, name = "A", x = 10, y = 20, owner = "SECRET-OWNER", approach = { x = 11, y = 21, who = "SECRET-WHO" } },
+                  { id = 2, name = "B", x = 30, y = 40, z = 1, dwell = 5, box = { 1, 2, 3, 4, 5 }, mood = "SECRET-MOOD" } },
+        vias = {}, avoid = { { x = 50, y = 60, soft = true, why = "SECRET-WHY" } }, prefer = {}, areas = { { x = 70, y = 80, r = 30, who = "SECRET-AREA" } },
+        telemetry = { "SECRET-TELEMETRY" } }
+    local plan = throughAFile({ { t = "knoxatlas", format = 1 }, theirs })
+    eq(plan.bad, 0) eq(#plan.routes, 1)
+    Places.importApply(plan)
+    for _, full in ipairs({ true, false }) do
+        local out = route(Places.exportRows(full))
+        out.t, out.rid = nil, nil
+        same(out, { name = "Hand", objective = "fast", avoidHighways = false, nextId = 3, floorsKnown = true,
+            stops = { { id = 1, name = "A", x = 10, y = 20, approach = { x = 11, y = 21 } },
+                      { id = 2, name = "B", x = 30, y = 40, z = 1, dwell = 5, box = { 1, 2, 3, 4 } } },
+            vias = {}, avoid = { { x = 50, y = 60, soft = true } }, prefer = {}, areas = { { x = 70, y = 80, r = 30 } } }, "exported (full = " .. tostring(full) .. ")")
+        assert(not string.find(Json.encode(Places.exportRows(full)), "SECRET", 1, true), "a foreign field was exported")
+    end
+    worldName = "Test"
+end)
+
 T.finish()

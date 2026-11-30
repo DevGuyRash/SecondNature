@@ -102,6 +102,33 @@ test("a log line, a fault and the lines kept for a report hold no home path or a
     Log.snapshot = nil
 end)
 
+-- The game's own console takes what the mod prints and what it hands to writeLog; the mod cannot redact the
+-- rest of what the engine writes there, but these two are redacted, and only warnings and errors are printed.
+test("what the mod prints to the game's console and hands to its log file holds no home path, account name or Steam folder", function()
+    local printed, logged, realPrint, realWriteLog, realSink = {}, {}, print, writeLog, Log.sink
+    print = function(text) printed[#printed + 1] = text end
+    writeLog = function(name, text) logged[#logged + 1] = { name, text } end
+    Log.sink = nil
+    Log.snapshot = function() return { where = "/Users/alice/Zomboid", steam = "C:\\Program Files (x86)\\Steam\\userdata\\76561198012345678\\108600" } end
+    Log.info("test", { path = "/home/alice/Zomboid/x" })
+    Log.warn("test", { file = "/home/alice/Zomboid/Lua/KnoxAtlas/places.txt" })
+    Log.error("test", { file = "C:\\Users\\Alice Smith\\Zomboid\\Lua" })
+    Log.guard("console", function() error("/home/alice/.steam/mods/KnoxAtlas/42/media/lua/client/KnoxAtlas/Game.lua:5: boom", 0) end)
+    print, writeLog, Log.sink, Log.snapshot = realPrint, realWriteLog, realSink, nil
+    -- Planted by hand: one info line (file only), one warning, one error, one fault (an error): 4 lines in the file, 3 on the console.
+    eq(#logged, 4, "lines handed to the log file")
+    eq(#printed, 3, "lines printed: the warning, the error and the fault, not the info line")
+    for _, text in ipairs(printed) do
+        eq(text:sub(1, 12), "[KnoxAtlas] ", "a printed line says whose it is")
+        for _, secret in ipairs({ "alice", "Alice Smith", "76561198012345678" }) do eq(text:find(secret, 1, true), nil, secret .. " in the console: " .. text) end
+    end
+    for _, row in ipairs(logged) do
+        eq(row[1], "KnoxAtlas")
+        for _, secret in ipairs({ "alice", "Alice Smith", "76561198012345678" }) do eq(row[2]:find(secret, 1, true), nil, secret .. " in the log file: " .. row[2]) end
+    end
+    eq(printed[1]:find("/home/~/Zomboid/Lua/KnoxAtlas/places.txt", 1, true) ~= nil, true, "the path is kept with the home folder cut: " .. printed[1])
+end)
+
 -- What the mod writes, with the person's name wherever the game would give it ---------------
 local function scan(what, text)
     for _, planted in ipairs(PLANTED) do eq(text:find(planted, 1, true), nil, what .. " holds " .. planted) end

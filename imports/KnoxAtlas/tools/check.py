@@ -269,6 +269,192 @@ def check_modules():
     print(f"module boundaries: {len(module_graph(LUA))} modules, {len(RUNTIME_CYCLES)} run-time cycles listed with a reason; {len(breaks)} planted violations refused")
 
 
+# Live objects (SYS-01): only adapters touch them. The rule has two halves, both read from the compiled
+# Lua with tools/worldcalls.py's reader (luac5.1 -l), so a comment or a string never counts.
+#
+#   Globals. Every game global a module reads is one of three kinds:
+#     SERVICES  the clock, the translation and the run mode: any module may read them, and none hands out
+#               an object the module would keep;
+#     TOOLKIT   what is drawn or typed on (ISPanel, getTexture, Keyboard, ...): modules under ui/ only;
+#     live      every other game global (getWorld, getPlayer, getSandboxOptions, SafeHouse, ModData, ...):
+#               an adapter only. A global not listed here is live until a person says otherwise.
+#     What is outside the rule is on LIVE_ALLOWED, each with its reason.
+#   Methods. A method called on an object the module was handed (item:getName(), square:getX()) is a call
+#     into the engine when the mod defines no method of that name; the bytecode does not say what the
+#     receiver is, so it is judged by name against the names the Lua of the mod defines and the string
+#     library's. Only an adapter, a ui module (drawing calls and the game's own widgets are all methods),
+#     or a module on READERS may make such a call: a READER turns an object an adapter hands over into
+#     plain data, and gets it as a parameter, never from a global. Anything else is on METHOD_ALLOWED.
+#   Not checked: which object a method is called on (a method on a table of the mod's own that shares a
+#     name with an engine method is not told apart), and the engine calls a ui module makes.
+SERVICES = {"getTimestampMs", "getTimestamp", "getText", "getTextOrNull", "getGameTime", "isClient", "isServer",
+            "instanceof", "KnoxAtlas"}
+TOOLKIT = {"ISWorldMap", "ISWorldMap_instance", "ISPanel", "ISPanelJoypad", "ISButton", "ISModalDialog", "ISTextBox",
+           "ISTextEntryBox", "ISToolTip", "ISContextMenu", "ISMiniMapInner", "UIFont", "getTexture", "getTextManager",
+           "Keyboard", "Joypad", "JoypadState", "setJoypadFocus", "getMouseX", "getMouseY", "getMouseXScaled",
+           "getMouseYScaled", "isCtrlKeyDown", "isShiftKeyDown", "isMouseButtonDown", "getSoundManager", "getPlayerHotbar",
+           "getPlayerVehicleDashboard", "getPlayerContextMenu", "getPlayerLoot", "wasMouseActiveMoreRecentlyThanJoypad",
+           "getCore", "Translator", "OnScreenKeyboard", "getPlayerMiniMap", "HaloTextHelper", "getAverageFPS"}
+LIVE_ALLOWED = {
+    ("Log", "getPlayer"): "the log's header says whether a player exists; the object is read for that and dropped",
+    ("Log", "writeLog"): "the one place the mod writes to the game's own log file; every line goes through Log.redact first",
+    ("Snap", "getPlayer"): "the log's snapshot of the player's state, read when a log line is written and not kept",
+    ("Snap", "isGamePaused"): "a flag in the log line",
+    ("Snap", "ISTimedActionQueue"): "the log's snapshot of the player's queued actions: reads the queue, never adds to it",
+    ("Snap", "ISWorldMap_instance"): "the log's snapshot of whether the map is open and where; reads it, never changes it",
+    ("ActionLog", "ISBaseTimedAction"): "the log wraps the game's timed-action methods to record them (tools/worldcalls.py HOOKS); each wrapper calls the original",
+    ("ActionLog", "ISTimedActionQueue"): "the log wraps the queue's add and reset to record them (tools/worldcalls.py HOOKS); each wrapper calls the original",
+    ("Restock", "SafeHouse"): "Restock.place asks whether a square is in a safehouse, as the restock rule asks; read only; moving these reads to Game is the follow-up that would end this entry",
+    ("Restock", "getSandboxOptions"): "the restock rule's sandbox options, read when the rules are asked for; read only",
+    ("Restock", "getServerOptions"): "the restock rule's server options on a client; read only",
+    ("Restock", "getWorld"): "Restock.place reads the zone a square is in from the meta grid; read only",
+    ("Restock", "getCore"): "the game's version, for the table check at start-up",
+    ("World", "getWorld"): "World.at asks the meta grid for the building at a point; read only (the rest of World reads the definitions Game hands over)",
+    ("Recipes", "ResourceType"): "the game's enum, compared with a recipe input's type; no object is kept",
+    ("KnoxAtlas", "getActivatedMods"): "the entry point reads the list of active mods once to log it",
+}
+READERS = {
+    "Items": "turns the game's item scripts, which Game hands over, into the index's rows",
+    "Recipes": "turns the game's recipe scripts into rows",
+    "Models": "turns the game's vehicle scripts into rows",
+    "Defs": "turns the game's fluid and other definition objects into rows",
+    "World": "turns the game's building and room definitions into rows, and reads the meta grid for a point",
+    "Gas": "reads the squares and objects of a station through Gas.env, which Game sets",
+    "Restock": "reads the sandbox and server options and the zone of a square (see LIVE_ALLOWED)",
+    "Snap": "describes a live object in a log line and keeps nothing of it",
+    "ActionLog": "describes the objects of a timed action in a log line and keeps nothing of them",
+    "Log": "reads the fields of the game's clock for a line's stamp",
+}
+METHOD_ALLOWED = {
+    ("Search", "getActualWeight"): "the weight of an item the index holds, asked of its script only when a query filters or sorts by weight (inside a pcall; the index keeps the script, not the weight, to spare the memory)",
+}
+STRING_METHODS = {"find", "sub", "gsub", "gmatch", "match", "lower", "upper", "format", "rep", "len", "byte", "char", "reverse"}
+DEFINED = [r"function\s+[\w.:]*?(\w+)\s*\(", r"(\w+)\s*=\s*function\b", r"\.(\w+)\s*=[^=]", r"[{,]\s*(\w+)\s*=[^=]", r"local\s+(\w+)\s*="]
+
+
+def live_problems(root, real=False):
+    """What breaks the live-object rule above, as sentences, for every Lua file under root/client."""
+    import worldcalls
+    files = {}
+    for path in sorted((root / "client").rglob("*.lua")):
+        name = str(path.relative_to(root / "client").with_suffix("")).removeprefix("KnoxAtlas/")
+        files[name] = path
+    defined = set()
+    for path in files.values():
+        text = re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
+        for pattern in DEFINED:
+            defined |= set(re.findall(pattern, text))
+    out, used_allowed, used_readers, used_methods = [], set(), set(), set()
+    for name, path in files.items():
+        kind = module_kind(name)
+        for line, use, what in worldcalls.uses(path):
+            if use == "global" and "." not in what:
+                if what in LUA_GLOBALS or what in SERVICES or (what in TOOLKIT and kind == "ui") or kind == "adapter":
+                    continue
+                if (name, what) in LIVE_ALLOWED:
+                    used_allowed.add((name, what))
+                elif what in TOOLKIT:
+                    out.append(f"{name}:{line}: reads {what}, a toolkit global, outside ui/ and the adapters")
+                else:
+                    out.append(f"{name}:{line}: reads {what}, a live object of the game, but {name} is not an adapter: read it in an adapter and hand the data over, or list it in LIVE_ALLOWED with the reason")
+            elif use == "method" and what not in defined and what not in STRING_METHODS and kind not in ("adapter", "ui"):
+                if name in READERS:
+                    used_readers.add(name)
+                elif (name, what) in METHOD_ALLOWED:
+                    used_methods.add((name, what))
+                else:
+                    out.append(f"{name}:{line}: calls :{what}(), a method the mod does not define, so on an object of the game; {name} is not an adapter or a reader: have an adapter hand over the data, or list it in METHOD_ALLOWED with the reason")
+    if real:
+        for key in sorted(set(LIVE_ALLOWED) - used_allowed):
+            out.append(f"LIVE_ALLOWED has {key}, which the shipped Lua no longer reads: remove it from tools/check.py")
+        for key in sorted(set(READERS) - used_readers):
+            out.append(f"READERS has {key}, which makes no call into the engine any more: remove it from tools/check.py")
+        for key in sorted(set(METHOD_ALLOWED) - used_methods):
+            out.append(f"METHOD_ALLOWED has {key}, which the shipped Lua no longer calls: remove it from tools/check.py")
+    return out
+
+
+def check_live():
+    for text in live_problems(LUA, real=True):
+        problem("live objects: " + text)
+    # The check must refuse each use planted in a scratch tree, and pass a tree that keeps the rule.
+    import tempfile
+
+    def tree(scratch, files):
+        base = pathlib.Path(scratch) / "client/KnoxAtlas"
+        for name, body in files.items():
+            path = base / (name + ".lua")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        return pathlib.Path(scratch)
+
+    clean = {
+        "Util": "local M = {}\nfunction M.now() return getTimestampMs() end\nreturn M",
+        "Search": 'local M = {}\nfunction M.step(s) return s:thing(), ("x"):find("x"), getText("a") end\nfunction M:thing() return 1 end\nreturn M',
+        "Game": "local M = {}\nfunction M.at() return getWorld():getMetaGrid(), getPlayer():getX() end\nreturn M",
+        "ui/Dock": "local M = {}\nfunction M.draw(p) return getTexture('x'), ISPanel, p:drawRect(1), getGameTime():getWorldAgeHours() end\nreturn M",
+        "Items": "local M = {}\nfunction M.row(script) return script:getDisplayName() end\nreturn M",
+    }
+    breaks = {
+        "a plain module reading getWorld": {"Search": "local M = {}\nfunction M.at() return getWorld() end\nreturn M"},
+        "a plain module reading getPlayer inside a function": {"Search": "local M = {}\nfunction M.at()\n    local p = getPlayer()\n    return p end\nreturn M"},
+        "a plain module reading the sandbox options": {"Search": "local M = {}\nlocal o = getSandboxOptions()\nreturn M"},
+        "a plain module calling a method of a game object": {"Search": "local M = {}\nfunction M.w(item) return item:getWeight() end\nreturn M"},
+        "a plain module reading a toolkit global": {"Search": "local M = {}\nfunction M.w() return getTexture('x') end\nreturn M"},
+        "a plain module reading a global no list names": {"Search": "local M = {}\nfunction M.w() return SomethingNew.get() end\nreturn M"},
+        "a log module reading the world": {"Log": "local M = {}\nfunction M.at() return getCell() end\nreturn M"},
+        "a ui module reading the world": {"ui/Dock": "local M = {}\nfunction M.at() return getWorld() end\nreturn M"},
+        "a ui module reading the player": {"ui/Dock": "local M = {}\nfunction M.at() return getSpecificPlayer(0) end\nreturn M"},
+        "a reader reading a live global it has no entry for": {"Items": "local M = {}\nfunction M.at() return getPlayer() end\nreturn M"},
+    }
+    with tempfile.TemporaryDirectory() as scratch:
+        base = pathlib.Path(scratch)
+        refused = live_problems(tree(base / "clean", clean))
+        if refused:
+            problem("the live-object check refuses a tree that keeps the rule: " + "; ".join(refused))
+        for what, change in breaks.items():
+            if not live_problems(tree(base / what.replace(" ", "_"), {**clean, **change})):
+                problem("the live-object check misses a planted violation: " + what)
+    print(f"live objects: {len(LIVE_ALLOWED)} reads and {len(METHOD_ALLOWED)} calls outside the adapters listed with a reason, {len(READERS)} readers; {len(breaks)} planted violations refused")
+
+
+# The game's own console (SYS-09): the mod cannot redact what the engine writes there, so what it can do is
+# send nothing there that has not been through Log.redact. Only Log.lua reads print, writeLog or DebugLog
+# (and it redacts the line first); no other module may name one, and no module may read the game's log
+# streams or write to the standard streams.
+CONSOLE = {"print", "writeLog", "DebugLog", "DebugLogStream", "io"}
+
+
+def console_problems(files):
+    out = []
+    for path in files:
+        if path.stem == "Log":
+            continue
+        listing = subprocess.run(["luac5.1", "-l", "-p", str(path)], capture_output=True, text=True).stdout
+        for name in sorted(set(re.findall(r"GETGLOBAL\s+-?\d+\s+-?\d+\s*;\s*(\w+)", listing)) & CONSOLE):
+            out.append(f"{path.name} reads {name}, which writes to the game's console or log outside Log.redact: write through Log")
+    return out
+
+
+def check_console():
+    for text in console_problems(sources()):
+        problem("console: " + text)
+    import tempfile
+    with tempfile.TemporaryDirectory() as scratch:
+        base = pathlib.Path(scratch)
+        clean = base / "Clean.lua"
+        clean.write_text("local Log = require 'KnoxAtlas/Log'\nLog.warn('x', {})\nreturn {}\n")
+        if console_problems([clean]):
+            problem("the console check refuses a file that writes through Log")
+        for what, code in {"print": "print('x')", "writeLog": "writeLog('KnoxAtlas', 'x')", "DebugLog": "DebugLog.log('x')",
+                           "print in a function": "local function f(s) print(s) end"}.items():
+            planted = base / "Planted.lua"
+            planted.write_text(code + "\nreturn {}\n")
+            if not console_problems([planted]):
+                problem(f"the console check misses a planted {what}")
+    print("console: only Log.lua writes to the game's console or log; 4 planted writes refused")
+
+
 # Keys assembled at run time, as prefix -> the values that can follow it.
 DYNAMIC = {
     "cat_": r'id = "(\w+)", icon = "map_\w+", rooms',
@@ -470,7 +656,7 @@ def check_oracle():
         if not oracle_problems(text):
             problem("oracle rules do not catch " + what)
     # The lab's Lua parses, and the explorer's driver turns a failure into a regression (REL-04).
-    for name in ("oracle.lua", "explore.lua", "membytes.lua"):
+    for name in ("oracle.lua", "explore.lua", "membytes.lua", "bench.lua"):
         result = subprocess.run(["luac5.1", "-p", str(ROOT / "lab" / name)], capture_output=True, text=True)
         if result.returncode:
             problem(f"lab/{name}: {result.stderr.strip()}")
@@ -501,6 +687,8 @@ def main():
     check_global_reads()
     check_requires()
     check_modules()
+    check_live()
+    check_console()
     check_text()
     check_world_calls(args.game.expanduser() if args.game else None, args.list_allowed)
     if args.game:
@@ -528,6 +716,11 @@ def main():
     print((result.stdout.strip().splitlines() or [result.stderr.strip()])[-1])
     if result.returncode:
         problem("package self-test\n" + result.stdout + result.stderr)
+    # The paired benchmarks run and agree with themselves, and their comparison is right by hand (SYS-05; tools/bench.py).
+    result = subprocess.run([sys.executable, str(ROOT / "tools/bench.py"), "--selftest"], cwd=ROOT, capture_output=True, text=True)
+    print((result.stdout.strip().splitlines() or [result.stderr.strip()])[-1])
+    if result.returncode:
+        problem("bench self-test\n" + result.stdout + result.stderr)
     # The release archive is built from the commit, never the working tree (tools/build.py).
     result = subprocess.run([sys.executable, str(ROOT / "tools/build.py"), "--selftest"], cwd=ROOT, capture_output=True, text=True)
     print((result.stdout.strip().splitlines() or [result.stderr.strip()])[-1])

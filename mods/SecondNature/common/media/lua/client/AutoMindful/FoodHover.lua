@@ -43,6 +43,26 @@ end
 
 local function kcal(value) return string.format("%d", math.floor(value + 0.5)) end
 
+-- A number rounded to the game's float (32 bits), as Java's float sums round.
+local log2 = math.log(2)
+local function float32(x)
+    if x == 0 then return 0 end
+    local a = math.abs(x)
+    local e = math.floor(math.log(a) / log2)
+    if 2 ^ e > a then e = e - 1 elseif 2 ^ (e + 1) <= a then e = e + 1 end
+    local q = 2 ^ (e - 23)
+    local r = math.floor(a / q + 0.5) * q
+    return x < 0 and -r or r
+end
+-- A change as the game prints it: times 100 in floats, then cut to a whole
+-- number (Food.DoTooltip: f2i). The value reaches Lua as the float itself, so
+-- -0.08 is -0.0799999982 here: times 100 in floats it is -8, as in the game.
+local function truncated(value)
+    local v = float32((value or 0) * 100)
+    return v >= 0 and math.floor(v) or -math.floor(-v)
+end
+Hover.truncated = truncated
+
 -- The lines to draw, each {text, color, bar}, or nil for nothing to add.
 function Hover.lines(player, item)
     local mode = Options.foodHover()
@@ -117,8 +137,8 @@ function Hover.foodLines(player, item, mode)
         lines[#lines + 1] = {text = (fit > 0 and "Suits " or "Works against ") .. goalWords[goal] .. ".", color = fit > 0 and colors.good or colors.warn}
     end
     if food.hunger > 0.001 then
-        -- Truncated as the game prints it: 7.5 reads 7, as on its own tooltip.
-        local points = math.floor(food.hunger * 100)
+        -- As the game prints it: 7.5 reads 7, as on its own tooltip.
+        local points = truncated(food.hunger)
         if points >= 1 then
             local spans = {{"Eases ", colors.muted}, {points .. " hunger", colors.text}, {", ", colors.muted},
                 {math.floor(food.calories / (food.hunger * 100) + 0.5) .. " kcal", colors.text}, {" for each point.", colors.muted}}
@@ -321,12 +341,6 @@ end
 
 -- ------------------------------------------------------------ full tooltip
 
--- Changes as the game prints them: hundredths truncated, so -7.5 reads -7.
-local function truncated(value)
-    local v = (value or 0) * 100
-    return v >= 0 and math.floor(v) or -math.floor(-v)
-end
-
 -- What it does when eaten, as the game's own numbers: {label, change, good when}.
 -- good > 0: a rise is good; good < 0: a fall is good.
 function Hover.effects(item)
@@ -334,7 +348,10 @@ function Hover.effects(item)
     local function add(label, value, good)
         if value and value ~= 0 then list[#list + 1] = {label = label, value = value, good = (value > 0) == (good > 0)} end
     end
-    add("Hunger", truncated(read(function() return item:getHungerChange() end, 0)), -1)
+    -- Hidden where the game hides it.
+    if not read(function() return item:hasTag(ItemTag.HIDE_HUNGER_CHANGE) end, false) then
+        add("Hunger", truncated(read(function() return item:getHungerChange() end, 0)), -1)
+    end
     add("Thirst", truncated(read(function() return item:getThirstChange() end, 0)), -1)
     add("Endurance", truncated(read(function() return item:getEnduranceChange() end, 0)), 1)
     add("Fatigue", truncated(read(function() return item:getFatigueChange() end, 0)), -1)
@@ -456,11 +473,12 @@ function Hover.fullLines(player, item)
         local heat = read(function() return item:getHeat() end, 1)
         local cooked = read(function() return item:isCooked() end, false)
         local heating = heat > 1.6 and not frozen
-        if heating and cook > 0 then
+        if heating and (cook > 0 or burn > cooking) then
             -- Measured from this item; until then the game's pace at this heat.
             local rate = seen.cookRate and seen.cookRate > 0 and seen.cookRate or heat / 1.5
             local spans = {}
-            if not cooked then
+            -- Toast and the like: nothing to cook (0 minutes), only a time to burn.
+            if not cooked and cook > 0 then
                 local a, b = when((cook - cooking) / rate)
                 spans = {{"Cooking ", colors.warn}, {math.floor(cooking / cook * 100) .. "%", colors.text}, {": cooked in ", colors.muted}, a, b}
                 lines[#lines + 1] = {spans = spans}
@@ -470,7 +488,7 @@ function Hover.fullLines(player, item)
                 local a, b = when((burn - cooking) / rate)
                 lines[#lines + 1] = {spans = {{cooked and "Cooked. " or "", colors.good}, {"Burns in ", cooked and colors.bad or colors.muted}, a, b,
                     {cooked and ": take it off the heat." or ".", cooked and colors.bad or colors.muted}}}
-                if cooked then lines[#lines + 1] = {progress = (cooking - cook) / math.max(0.001, burn - cook), color = colors.bad} end
+                if cooked or cook <= 0 then lines[#lines + 1] = {progress = (cooking - cook) / math.max(0.001, burn - cook), color = colors.bad} end
             end
         elseif not cooked and cook > cooking then
             local need = cook - cooking
@@ -478,12 +496,7 @@ function Hover.fullLines(player, item)
             lines[#lines + 1] = {spans = {{"Needs cooking", colors.warn}, {": about ", colors.muted}, a, b, {" in a hot oven", colors.muted}}}
         end
     end
-    if not read(function() return item:isCooked() end, false) and read(function() return item:isbDangerousUncooked() end, false) then
-        lines[#lines + 1] = {spans = {{"Dangerous uncooked: ", colors.bad}, {"cook it before eating.", colors.text}}}
-    end
-    if read(function() return item:isBadInMicrowave() end, false) then
-        lines[#lines + 1] = {spans = {{"A microwave spoils it: ", colors.warn}, {"unhappiness and boredom once cooked there.", colors.muted}}}
-    end
+    for _, line in ipairs(Hover.gameLines(player, item, frozen)) do lines[#lines + 1] = line end
     -- What eating it does, in the game's own numbers.
     local effects = Hover.effects(item)
     if #effects > 0 then
@@ -499,10 +512,100 @@ function Hover.fullLines(player, item)
     return lines
 end
 
+-- The game's own text, in its words (translated), where it would show it.
+local function say(key, fallback)
+    local text = read(function() return getText(key) end, nil)
+    if not text or text == key then text = fallback end
+    return (text:gsub("<br>", " "))
+end
+
+-- Display names for a list of item types, repeats counted: "Carrots x2, Salt".
+local function itemNames(types)
+    local order, counts = {}, {}
+    for index = 0, types and types:size() - 1 or -1 do
+        local fullType = types:get(index)
+        local name = read(function() return getScriptManager():getItem(fullType):getDisplayName() end, nil) or tostring(fullType):gsub("^.*%.", "")
+        if not counts[name] then order[#order + 1] = name; counts[name] = 0 end
+        counts[name] = counts[name] + 1
+    end
+    for index, name in ipairs(order) do order[index] = counts[name] > 1 and (name .. " x" .. counts[name]) or name end
+    return table.concat(order, ", ")
+end
+
+-- Everything else the game's food tooltip says (Food.DoTooltip and
+-- InventoryItem.DoTooltipEmbedded), under the same conditions, so hiding it
+-- loses nothing.
+function Hover.gameLines(player, item, frozen)
+    local lines = {}
+    local function add(spans) lines[#lines + 1] = {spans = spans} end
+    local cooked, burnt = read(function() return item:isCooked() end, false), read(function() return item:isBurnt() end, false)
+    -- Freezing, while it freezes.
+    local freezing = read(function() return item:getFreezingTime() end, 0)
+    if freezing > 0 and freezing < 100 then
+        add({{say("IGUI_invpanel_FreezingTime", "Freezing") .. " ", colors.recovery}, {math.floor(freezing) .. "%", colors.text}})
+        lines[#lines + 1] = {progress = freezing / 100, color = colors.recovery}
+    end
+    -- A fertilized egg, as long as the game shows it.
+    if read(function() return item:isFertilized() end, false) then
+        local hatch, since = read(function() return item:getTimeToHatch() end, 0), read(function() return item:getFertilizedTime() end, 0)
+        if since > 0 and hatch / since < 4 then add({{say("Tooltip_food_fertilized", "Fertilized"), colors.good}}) end
+    end
+    local contains = read(function() return item:getExtraItems() end, nil)
+    if contains and contains:size() > 0 then
+        add({{say("Tooltip_item_Contains", "Contains:") .. " ", colors.muted}, {itemNames(contains), colors.text}})
+    end
+    if read(function() return item:hasSpices() end, false) then
+        add({{say("Tooltip_item_Spices", "Seasoning:") .. " ", colors.muted}, {itemNames(read(function() return item:getSpices() end, nil)), colors.text}})
+    end
+    local milk = read(function() return item:getMilkType() end, nil)
+    if milk and milk ~= "" then add({{say("Tooltip_food_MilkType", "Milk Type") .. ": ", colors.muted}, {milk, colors.text}}) end
+    -- Raw: dangerous, or for eggs only a slight danger.
+    if read(function() return item:isbDangerousUncooked() end, false) and not cooked and not burnt then
+        if read(function() return item:hasTag(ItemTag.EGG) end, false) then
+            add({{say("Tooltip_food_SlightDanger_uncooked", "Can cause illness or nausea if eaten uncooked."), colors.warn}})
+        else
+            add({{"Dangerous uncooked: ", colors.bad}, {"cook it before eating.", colors.text}})
+        end
+    end
+    -- Cooking takes the unhappiness away (the game's flag, else what it implies).
+    local removes = read(function() return item:getScriptItem().removeUnhappinessWhenCooked end, nil)
+    if removes == nil then removes = read(function() return item:isCookable() end, false) and read(function() return item:getUnhappyChange() end, 0) > 0 end
+    if removes and not cooked and not burnt then
+        add({{say("Tooltip_food_CookToRemoveUnhappiness", "Cook to remove happiness malus."), colors.warn}})
+    end
+    if (read(function() return item:isGoodHot() end, false) or read(function() return item:isBadCold() end, false))
+        and read(function() return item:getHeat() end, 1) < 1.3 then
+        add({{say("Tooltip_food_BetterHot", "Better hot."), colors.warn}})
+    end
+    if read(function() return item:isCookedInMicrowave() end, false) then
+        add({{say("Tooltip_food_CookedInMicrowave", "Cooked in microwave"), colors.muted}})
+    elseif read(function() return item:isBadInMicrowave() end, false) and not cooked then
+        add({{"A microwave spoils it: ", colors.warn}, {"unhappiness and boredom once cooked there.", colors.muted}})
+    end
+    -- Tainted, only where the server shows tainted water: metal goes in an oven or a fire, the rest a microwave.
+    if read(function() return item:isTainted() end, false)
+        and read(function() return getSandboxOptions():getOptionByName("EnableTaintedWaterText"):getValue() end, false) then
+        local metal = read(function() return item:hasMetal() end, false)
+        add({{say(metal and "Tooltip_item_TaintedWater" or "Tooltip_item_TaintedWater_Plastic",
+            metal and "Unsafe for consumption. Sterilize in an oven or over a fire." or "Unsafe for consumption. Sterilize in a microwave."), colors.bad}})
+    end
+    local research = read(function() return item:getScriptItem():getResearchableRecipes(player) end, nil)
+    if research and research:size() > 0 then
+        add({{say(research:size() > 1 and "Tooltip_item_CanResearchPlural" or "Tooltip_item_CanResearch", "Can Research Craft Recipe"), colors.recovery}})
+    end
+    if read(function() return item:getScriptItem():isFavouriteRecipeInput(player) end, false) then
+        add({{say("Tooltip_item_IsFavouriteInput", "Is an input for a Favourited Crafting Recipe"), colors.muted}})
+    end
+    if read(function() return item:isFishingLure() end, false) then
+        add({{say("Tooltip_IsFishingLure", "Can be used as fishing lure."), colors.muted}})
+    end
+    return lines
+end
+
 -- Whether ours replaces the game's tooltip for this item.
 function Hover.replaces(item)
+    -- "Nutrition on food" only decides the nutrition rows (Hover.lines), not this.
     if Options.foodTooltip and Options.foodTooltip() ~= "full" then return false end
-    if Options.foodHover() == "off" then return false end
     return item ~= nil and instanceof(item, "Food")
 end
 
@@ -532,7 +635,14 @@ function Hover.renderFull(tip)
     local y = (not tip.followMouse and tip.anchorBottomLeft) and math.max(0, math.min(my - h, core:getScreenHeight() - h - 1))
         or math.max(0, math.min(my, core:getScreenHeight() - h - 1))
     tip:setX(x); tip:setY(y); tip:setWidth(w); tip:setHeight(h)
-    if tip.contextMenu and tip.contextMenu.currentOptionRect and tip.adjustPositionToAvoidOverlap then
+    -- Its size where the game keeps it too, for mods that read it after drawing.
+    pcall(function() tip.tooltip:setX(x); tip.tooltip:setY(y); tip.tooltip:setWidth(w); tip.tooltip:setHeight(h) end)
+    if tip.contextMenu and tip.contextMenu.joyfocus then
+        -- A controller's menu: in that player's own part of the screen.
+        local playerNum = tip.contextMenu.player
+        tip:setX(getPlayerScreenLeft(playerNum) + 60); tip:setY(getPlayerScreenTop(playerNum) + 60)
+    elseif tip.contextMenu and tip.contextMenu.currentOptionRect and tip.adjustPositionToAvoidOverlap then
+        if tip.contextMenu.currentOptionRect.height > 32 then tip:setY(my + tip.contextMenu.currentOptionRect.height) end
         tip:adjustPositionToAvoidOverlap(tip.contextMenu.currentOptionRect)
     elseif tip.followMouse and tip.contextMenu == nil and tip.adjustPositionToAvoidOverlap then
         tip:adjustPositionToAvoidOverlap({x = mx - 48, y = my - 48, width = 48, height = 48})

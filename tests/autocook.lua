@@ -59,11 +59,11 @@ local function food(name, cook, burn, fields)
     return f
 end
 local spot = 0
-local function appliance(kind, items)
-    -- Each in its own place: an appliance is known by where it stands.
+local function appliance(kind, items, shared)
+    -- Each in its own place, unless it shares a square with another.
     spot = spot + 1
-    local x = 10 + spot
-    local square = {x = x, y = 10, objects = {}}
+    local x = shared and shared.x or 10 + spot
+    local square = shared or {x = x, y = 10, objects = {}}
     function square:getObjects() return list(self.objects) end
     function square:isAdjacentTo() return true end
     local container = {items = items, powered = true}
@@ -81,10 +81,14 @@ local function appliance(kind, items)
     function stove:setMaxTemperature(value) self.temperature = value end
     function stove:setTimer(value) self.timer = value end
     function stove:sync() end
-    square.objects = {stove}
+    stove.modData = {}
+    function stove:getModData() return self.modData end
+    function stove:transmitModData() self.transmitted = (self.transmitted or 0) + 1 end
+    square.objects[#square.objects + 1] = stove
     return stove
 end
 local player = {inventory = {room = true}}
+function player:getUsername() return "me" end
 function player:getInventory() return self.inventory end
 function player.inventory:hasRoomFor() return self.room end
 function player:isLocalPlayer() return true end
@@ -174,6 +178,7 @@ do
     now = now + 1000
     Autocook.onPlayerUpdate(player)
     assert(speed == 4, "a cold pot is not about to be done")
+    Autocook.stop(player, other, "test")
     -- The guard is a setting.
     guardOn = false
     local third = appliance("stove", {food("Bread", 10, 30)})
@@ -186,17 +191,243 @@ print("PASS the guard watches stoves the player turns on, and fast-forward eases
 
 do
     -- Out of reach and busy: the player is told to take the food out, once.
-    local leg = food("Chicken Leg", 30, 60, {heat = 3, cooking = 31, cooked = true})
+    local leg = food("Chicken Leg", 30, 60, {heat = 3, cooking = 29})
     local oven = appliance("stove", {leg})
     oven.on, queued, said = true, {{busy = true}}, {}
     player.DistTo, beside = function() return 30 end, false
     Autocook.guard(player, oven)
+    leg.cooking, leg.cooked = 31, true
     now = now + 1000
     Autocook.onPlayerUpdate(player)
     local told = 0
     for _, text in ipairs(said) do if text:find("Take the food out", 1, true) then told = told + 1 end end
     assert(told == 1, "told once")
     player.DistTo, beside = function() return 1 end, true
+    Autocook.stop(player, oven, "test")
 end
 print("PASS out of reach, the player is told to take the food out")
+
+do
+    -- A cooked leg that cannot come out (far away, busy) and will burn in a minute,
+    -- while a steak still cooks: the oven goes off anyway, the leg is said by name,
+    -- and the watch stays on while the food is still hot.
+    local leg = food("Chicken Leg", 30, 60, {heat = 3, cooking = 58, cooked = true})
+    local steak = food("Steak", 50, 70, {heat = 3, cooking = 10})
+    local oven = appliance("stove", {leg, steak})
+    oven.on, queued, said, commands = true, {{busy = true}}, {}, {}
+    player.DistTo, beside = function() return 30 end, false
+    Autocook.guard(player, oven)
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(#commands == 1 and commands[1].command == "setOvenParamsAndToggle", "switched off to save the leg")
+    assert(said[#said]:find("before the Chicken Leg burns", 1, true), said[#said])
+    oven.on = false
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(Autocook.watching(oven) and #commands == 1, "still hot: still watched, and not switched back on")
+    -- Cooled down: nothing cooks any more, the watch ends.
+    leg.heat, steak.heat = 1, 1
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(not Autocook.watching(oven))
+    player.DistTo, beside, queued = function() return 1 end, true, {}
+end
+print("PASS cooked food that cannot come out: the appliance goes off before it burns")
+
+do
+    -- The player switches the oven off with a steak nearly cooked: it cooks on in the
+    -- heat left, so the watch stays, takes it out once cooked, and ends once cool.
+    local steak = food("Steak", 50, 70, {heat = 3, cooking = 48})
+    local oven = appliance("stove", {steak})
+    oven.on, queued, said, commands = true, {}, {}, {}
+    Autocook.guard(player, oven)
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    oven.on = false
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(Autocook.watching(oven), "hot food in a switched-off oven is still watched")
+    steak.cooking, steak.cooked = 50, true
+    now, worldHours = now + 1000, worldHours + 0.05
+    Autocook.onPlayerUpdate(player)
+    assert(#queued == 1 and queued[1].transfer == steak and #commands == 0, "out once cooked; nothing switched " .. #queued .. " " .. #commands .. " " .. table.concat(said, "/"))
+    oven.container.items, steak.heat = {}, 1
+    now = now + 11000
+    Autocook.onPlayerUpdate(player)
+    assert(not Autocook.watching(oven))
+end
+print("PASS switched off with food still hot: watched until it is out or cool")
+
+do
+    -- Started, but the appliance never came on: after the wait, the watch ends.
+    local oven = appliance("stove", {food("Bread", 10, 30)})
+    commands = {}
+    assert(Autocook.start(player, oven) and Autocook.watching(oven))
+    now = now + 31000
+    Autocook.onPlayerUpdate(player)
+    assert(not Autocook.watching(oven), "never switched on: not watched for ever")
+    -- An oven and a microwave on one square are two appliances.
+    local oven2 = appliance("stove", {food("Pie", 20, 40)})
+    local microwave = appliance("microwave", {food("Soup", 10, 30)}, oven2.square)
+    oven2.on, microwave.on = true, true
+    Autocook.guard(player, oven2)
+    assert(Autocook.watching(oven2) and not Autocook.watching(microwave), "watching the oven is not watching the microwave")
+    Autocook.guard(player, microwave)
+    Autocook.stop(player, oven2, "test")
+    assert(not Autocook.watching(oven2) and Autocook.watching(microwave))
+    Autocook.stop(player, microwave, "test")
+end
+print("PASS a watch that never starts ends, and appliances sharing a square are told apart")
+
+do
+    -- Multiplayer: the switch is a toggle, so one watcher per appliance, marked on it.
+    isClient = function() return true end
+    local oven = appliance("stove", {food("Pie", 20, 40)})
+    oven.modData.secondNatureCookBy, oven.modData.secondNatureCookAt = "other", worldHours * 60 - 5
+    local none, why = Autocook.plan(player, oven)
+    assert(none == nil and why:find("Someone else", 1, true), why)
+    oven.on = true
+    Autocook.guard(player, oven)
+    assert(not Autocook.watching(oven), "not guarded while another player watches it")
+    -- An old mark (no longer kept fresh) is free to take; taking it marks it as ours.
+    oven.modData.secondNatureCookAt = worldHours * 60 - 20
+    commands = {}
+    assert(Autocook.start(player, oven))
+    assert(oven.modData.secondNatureCookBy == "me" and oven.transmitted >= 1)
+    Autocook.stop(player, oven, "test")
+    assert(oven.modData.secondNatureCookBy == nil, "the mark goes with the watch")
+    isClient = function() return false end
+end
+print("PASS in multiplayer one player watches an appliance")
+
+do
+    -- The game's own switches: the power toggle and the settings window's OK.
+    function ISToggleStoveAction.perform(self) self.object.on = not self.object.on end
+    ISOvenUI.onClick = function() end
+    Autocook.hookManual()
+    local oven = appliance("stove", {food("Pie", 20, 40)})
+    ISToggleStoveAction.perform({object = oven, character = player})
+    Autocook.onPlayerUpdate(player)
+    assert(Autocook.watching(oven), "switched on by the player's toggle: guarded")
+    Autocook.stop(player, oven, "test")
+    local other = appliance("stove", {food("Stew", 40, 80)})
+    ISOvenUI.onClick({oven = other, character = player}, {internal = "OK"})
+    other.on = true
+    Autocook.onPlayerUpdate(player)
+    assert(Autocook.watching(other), "switched on from the settings window: guarded")
+    Autocook.stop(player, other, "test")
+end
+print("PASS the guard hooks the game's own power toggle and settings window")
+
+do
+    -- Leftovers being warmed: the guard leaves an oven of only cooked food alone,
+    -- Autocook says so, and beside a raw steak the cooked stew stays in to warm.
+    local stew = food("Stew", 20, 60, {heat = 3, cooking = 25, cooked = true})
+    local oven = appliance("stove", {stew})
+    oven.on = true
+    Autocook.guard(player, oven)
+    assert(not Autocook.watching(oven), "warming leftovers is not cooking")
+    assert(select(2, Autocook.plan(player, oven)):find("cooked already", 1, true))
+    local steak = food("Steak", 50, 70, {heat = 3, cooking = 40})
+    oven.container.items = {stew, steak}
+    queued, commands, said = {}, {}, {}
+    Autocook.guard(player, oven)
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(#queued == 0 and #commands == 0, "the stew stays in; the steak still cooks")
+    steak.cooking, steak.cooked = 50, true
+    now, worldHours = now + 1000, worldHours + 0.05
+    Autocook.onPlayerUpdate(player)
+    assert(#queued == 1 and queued[1].transfer == steak and #commands == 1, "the steak out, the oven off, the stew left warm")
+    -- The off switch is a toggle: never sent twice while it has not landed.
+    now = now + 6000
+    Autocook.onPlayerUpdate(player)
+    assert(#commands == 1, "no second toggle")
+    now = now + 30000
+    Autocook.onPlayerUpdate(player)
+    assert(said[#said]:find("did not switch", 1, true), said[#said])
+    Autocook.stop(player, oven, "test")
+end
+print("PASS leftovers stay in to warm, and the off switch is sent once")
+
+do
+    -- A microwave with something about to burn: its shortest setting, never its longest.
+    local warm = food("Burrito", 10, 11, {cooking = 10.5, cooked = true})
+    local raw = food("Soup", 30, 60)
+    local plan = Autocook.plan(player, appliance("microwave", {warm, raw}))
+    assert(plan.timer == 1, "the shortest setting, not an hour: " .. plan.timer)
+    -- Its timer stopped it with the soup still raw: said, by name.
+    local microwave = appliance("microwave", {food("Soup", 30, 60, {heat = 2, cooking = 20})})
+    microwave.on, said = true, {}
+    Autocook.guard(player, microwave)
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    microwave.on, microwave.container.items[1].heat = false, 1
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(not Autocook.watching(microwave) and said[#said]:find("Soup not cooked yet", 1, true), said[#said])
+end
+print("PASS a microwave never runs long, and stopping early is said")
+
+do
+    -- Water boiling beside the food: the food is done, the stove stays on for the pot.
+    local pie = food("Pie", 20, 40, {heat = 3, cooking = 15})
+    local pot = {kind = "Normal", getFluidContainer = function() return {isEmpty = function() return false end} end}
+    function pot:getID() return 999 end
+    local oven = appliance("stove", {pie, pot})
+    oven.on, queued, commands, said = true, {}, {}, {}
+    Autocook.guard(player, oven)
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    pie.cooking, pie.cooked = 20, true
+    oven.container.items = {pot}
+    now = now + 11000
+    Autocook.onPlayerUpdate(player)
+    assert(#commands == 0 and said[#said]:find("stays on for the water", 1, true) and not Autocook.watching(oven))
+end
+print("PASS a pot of water keeps the stove on")
+
+do
+    -- Taking out: never while zombies are on the survivor, never if the walk is
+    -- impossible, and in multiplayer never what someone else put in later.
+    local leg = food("Chicken Leg", 30, 60, {heat = 3, cooking = 29})
+    local oven = appliance("stove", {leg})
+    oven.on, queued = true, {}
+    Autocook.guard(player, oven)
+    leg.cooking, leg.cooked = 31, true
+    player.getStats = function() return {getNumChasingZombies = function() return 1 end} end
+    player.isOnFire = function() return false end
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    assert(#queued == 0, "zombies after the survivor: hands off")
+    player.getStats = nil
+    beside, player.DistTo = false, function() return 5 end
+    luautils.walkAdj = function() return false end
+    now = now + 11000
+    Autocook.onPlayerUpdate(player)
+    assert(#queued == 0, "no way to walk there: nothing taken from afar")
+    luautils.walkAdj, beside, player.DistTo = function() return true end, true, function() return 1 end
+    Autocook.stop(player, oven, "test")
+    isClient = function() return false end
+    -- Multiplayer: an egg another player put in later is not taken.
+    isClient = function() return true end
+    local steak = food("Steak", 50, 70, {heat = 3, cooking = 40})
+    local shared = appliance("stove", {steak})
+    shared.on, queued = true, {}
+    Autocook.guard(player, shared)
+    local theirs = food("Egg", 5, 30, {heat = 3, cooking = 6, cooked = true})
+    table.insert(shared.container.items, theirs)
+    now = now + 1000
+    Autocook.onPlayerUpdate(player)
+    for _, action in ipairs(queued) do assert(action.transfer ~= theirs, "someone else's egg stays") end
+    Autocook.stop(player, shared, "test")
+    isClient = function() return false end
+    -- Start that cannot switch it (sharing its square, too far): said, not watched.
+    local first = appliance("stove", {food("Bread", 10, 30)})
+    local second = appliance("stove", {food("Bun", 10, 30)}, first.square)
+    player.DistTo, said = function() return 30 end, {}
+    assert(not Autocook.start(player, second) and not Autocook.watching(second) and said[#said]:find("switch the oven on", 1, true))
+    player.DistTo = function() return 1 end
+end
+print("PASS taking food out is safe, and a start that cannot switch is said")
 print("Autocook PASS")

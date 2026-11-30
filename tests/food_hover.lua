@@ -169,8 +169,63 @@ do
     -- Ours replaces the game's for food unless the settings say otherwise.
     package.loaded["AutoMindful/Options"].foodTooltip = function() return "full" end
     assert(Hover.replaces(mouse) and not Hover.replaces({kind = "Normal"}))
+    -- "Nutrition on food: Never" turns off only the nutrition rows, not the tooltip.
+    package.loaded["AutoMindful/Options"].foodHover = function() return "off" end
+    assert(Hover.replaces(mouse))
+    package.loaded["AutoMindful/Options"].foodHover = function() return "always" end
     package.loaded["AutoMindful/Options"].foodTooltip = function() return "below" end
     assert(not Hover.replaces(mouse))
+    -- Toast has nothing to cook (0 minutes) but burns at 20: at heat 3, 2 a minute,
+    -- 10 done leaves 5 minutes, and no "Cooking" line.
+    local toast = food({cookable = true, cook = 0, burn = 20, heat = 3, cooking = 10, hunger = 0})
+    lines = Hover.fullLines({}, toast)
+    assert(find(lines, "Burns in 5m") and not find(lines, "Cooking "), table.concat(texts(lines), " | "))
+    -- Tainted food is said only where the server shows tainted water.
+    local tainted = food({isTainted = function() return true end})
+    local shown = false
+    getSandboxOptions = function() return {getOptionByName = function() return {getValue = function() return shown end} end} end
+    assert(not find(Hover.fullLines({}, tainted), "Unsafe"))
+    shown = true
+    assert(find(Hover.fullLines({}, tainted), "Unsafe for consumption. Sterilize in a microwave."), "the game's words, plastic: a microwave")
+    tainted.hasMetal = function() return true end
+    assert(find(Hover.fullLines({}, tainted), "Sterilize in an oven or over a fire."))
+    -- Hunger exactly as the game prints it. Java hands Lua the float itself: -0.08 is
+    -- -0.0799999982, and the game multiplies by 100 in floats, then cuts: -8, not -7.
+    -- (Each value here is the float, and each answer Java's (int)(f * 100f).)
+    for _, case in ipairs({{-0.07999999821186066, -8}, {-0.11999999731779099, -12}, {-0.28999999165534973, -29},
+            {-0.07500000298023224, -7}, {-0.009999999776482582, -1}, {-0.07000000029802322, -7}}) do
+        local got = Hover.effects(food({hunger = case[1]}))[1].value
+        assert(got == case[2], case[1] .. " gave " .. got)
+    end
+    -- What the game also says: an egg is only a slight danger raw; what a dish contains;
+    -- better hot while cold; and the hunger the game hides stays hidden.
+    ItemTag = {EGG = "egg", HIDE_HUNGER_CHANGE = "hide"}
+    local egg = food({cookable = true, cook = 10, burn = 30, dangerous = true, hasTag = function(_, tag) return tag == "egg" end})
+    lines = Hover.fullLines({}, egg)
+    assert(find(lines, "Can cause illness or nausea if eaten uncooked.") and not find(lines, "Dangerous uncooked"))
+    local list = function(values) return {size = function() return #values end, get = function(_, i) return values[i + 1] end} end
+    getScriptManager = function() return {getItem = function(_, t) return {getDisplayName = function() return ({["Base.Carrots"] = "Carrots", ["Base.Salt"] = "Salt"})[t] end} end} end
+    local stew = food({cooked = true, getExtraItems = function() return list({"Base.Carrots", "Base.Salt", "Base.Carrots"}) end,
+        isGoodHot = function() return true end})
+    lines = Hover.fullLines({}, stew)
+    assert(find(lines, "Contains: Carrots x2, Salt") and find(lines, "Better hot."), table.concat(texts(lines), " | "))
+    local hidden = food({hasTag = function(_, tag) return tag == "hide" end})
+    assert(Hover.effects(hidden)[1] == nil or Hover.effects(hidden)[1].label ~= "Hunger")
+    -- Drawn where the game draws its own: from a controller's menu, at that player's corner.
+    package.loaded["AutoMindful/Options"].foodTooltip = function() return "full" end
+    ISContextMenu = {}
+    getMouseX, getMouseY = function() return 100 end, function() return 100 end
+    getCore = function() return {getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end} end
+    getPlayerScreenLeft, getPlayerScreenTop = function(n) return n == 1 and 960 or 0 end, function() return 0 end
+    local tip = {item = mouse, followMouse = true, contextMenu = {joyfocus = true, player = 1},
+        tooltip = {getCharacter = function() return {} end}}
+    for _, m in ipairs({"X", "Y", "Width", "Height"}) do
+        tip["set" .. m] = function(self, v) self[m] = v end
+        tip["get" .. m] = function(self) return self[m] end
+    end
+    tip.drawRect, tip.drawRectBorder, tip.drawText, tip.drawTextureScaled = function() end, function() end, function() end, function() end
+    Hover.renderFull(tip)
+    assert(tip.X == 1020 and tip.Y == 60, tip.X .. "," .. tip.Y)
 end
 print("PASS the full food tooltip: state, freshness and cooking measured from the item, the game's numbers")
 print("Food hover PASS")

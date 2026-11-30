@@ -43,6 +43,29 @@ end
 
 local zenNames = {"Zen I", "Zen II", "Zen III", "Zen IV"}
 
+-- On a server the client's clock is set back to the server's now and then
+-- (every Clock.syncMs), so a countdown read from it can go up a little. While
+-- the moodle's own state is unchanged (timer.key: Zen's value, or the
+-- Mindfulness tier) and the last reading is recent enough for a correction to
+-- explain the rise (two sync intervals, for a late one), the time shown does
+-- not go up. Anything else is a new state, and no timer forgets it.
+local shown = setmetatable({}, {__mode = "k"})
+
+local function steady(player, name, timer)
+    local seen = shown[player] or {}
+    shown[player] = seen
+    if not timer then seen[name] = nil return nil end
+    local now = getTimestampMs and getTimestampMs() or 0
+    local last, window = seen[name], 2 * Clock.syncMs
+    if last and last.key == timer.key and now - last.at <= window and timer.left > last.left
+        and timer.left - last.left <= window / 1000 / math.max(1e-6, Clock.realSeconds(1)) then
+        local back = timer.left - last.left
+        timer.left, timer.gone = last.left, timer.gone - back
+    end
+    seen[name] = {key = timer.key, left = timer.left, at = now}
+    return timer
+end
+
 -- How long the tier showing now has left, live: the next drop, a bar that
 -- drains toward it (green when fresh, dark red when nearly gone), and when
 -- the moodle ends altogether. Real time is at normal game speed.
@@ -50,6 +73,7 @@ function Zen.countdown(player, name)
     local timer
     if name == "Zen" then timer = Info.zenCountdown(player, Clock.untilTick(10))
     else timer = Info.mindfulnessCountdown(player, (Clock.minuteOfDay() or 0) % 1) end
+    timer = steady(player, name, timer)
     if not timer then return nil end
     local nextName = name == "Zen" and zenNames[timer.next] or timer.nextName
     local rows

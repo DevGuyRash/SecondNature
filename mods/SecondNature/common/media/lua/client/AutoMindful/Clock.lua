@@ -17,6 +17,11 @@ end
 -- Real seconds for a span of in-game minutes.
 function Clock.realSeconds(gameMinutes) return gameMinutes * Clock.dayMinutes() * 60 / 1440 end
 
+-- On a server the client's clock is set to the server's every syncMs real
+-- milliseconds (GameTime.SYNC_CLOCK_MS, checked by tools/game_rules.py), so
+-- it can be set back by at most the in-game time that passes in between.
+Clock.syncMs = 10000
+
 -- In-game minutes since midnight, with the fraction of the current minute.
 function Clock.minuteOfDay()
     local ok, hours = pcall(function() return clock():getTimeOfDay() end)

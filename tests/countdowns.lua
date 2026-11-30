@@ -78,7 +78,7 @@ do
         assert(held and held.held and held.tier == 2 and held.left == 62 and held.gone == 122,
             "held the same whichever way the counter flips: " .. tostring(counter))
     end
-    assert(Info.mindfulnessCountdown(survivor, 0.5).left == 61.5, "part of this minute already gone")
+    assert(Info.mindfulnessCountdown(survivor, 0.5).left == 62, "steady while meditating: the most it can last once you stop")
     meditation.holdTime = false
     data.MindfulnessMinutes = 60
     assert(not Info.mindfulnessCountdown(survivor, 0).held, "a meditation that has not earned a tier holds nothing")
@@ -96,6 +96,68 @@ do
     assert(Info.mindfulnessCountdown(survivor, 0) == nil, "no tier, no timer")
 end
 print("PASS Mindfulness counts down a minute at a time, then a tier at a time, and holds while meditating")
+
+do
+    -- On a server the client's clock is set back to the server's now and then.
+    -- Zen 0.25 is tier I with three ticks left (0.23, 0.21, then 0.19 clears it).
+    local Moodle = require "AutoMindful/ZenMoodle"
+    data.LSMoodles.Zen.Value = 0.25
+    timeOfDay = 9 + 37 / 60 -- 3 minutes to the 09:40 tick: 3 + 2 x 10 = 23
+    local _, t = Moodle.countdown(survivor, "Zen")
+    assert(near(t.left, 23) and near(t.gone, 23), t.left)
+    timeOfDay = 9 + 36 / 60; now = now + 1000 -- set back a minute: 24 by the clock, still 23 shown
+    _, t = Moodle.countdown(survivor, "Zen")
+    assert(near(t.left, 23) and near(t.gone, 23), "never up a minute: " .. t.left)
+    timeOfDay = 9 + 38 / 60; now = now + 1000 -- the clock passes it again: 22
+    _, t = Moodle.countdown(survivor, "Zen")
+    assert(near(t.left, 22), t.left)
+    -- A real change starts over: a fresh Yoga to 0.75 is tier IV with three
+    -- ticks to its drop; set back to 09:37 that is 3 + 2 x 10 = 23, above the 22 shown.
+    data.LSMoodles.Zen.Value = 0.75
+    timeOfDay = 9 + 37 / 60; now = now + 1000
+    _, t = Moodle.countdown(survivor, "Zen")
+    assert(t.tier == 4 and near(t.left, 23), "a new value is read fresh: " .. t.left)
+    -- A rise bigger than a clock correction is a new state too. At this 90-minute
+    -- day a game minute is 3.75 real seconds, so one 10-second sync is 2.67 game
+    -- minutes and two (a late one) 5.33. Set back to 09:30: 10 + 20 = 30, 7 more.
+    timeOfDay = 9.5; now = now + 1000
+    _, t = Moodle.countdown(survivor, "Zen")
+    assert(near(t.left, 30), "more than a clock correction is read fresh: " .. t.left)
+    -- No Zen forgets it.
+    data.LSMoodles.Zen.Value = 0
+    assert(Moodle.countdown(survivor, "Zen") == nil)
+    -- Strong Mindfulness held by a meditation (Disciplined at rank 6: 60 minutes).
+    -- Held, it says the most it can last once you stop, 1 + 60 + 1 = 62, and does
+    -- not move while you sit.
+    data.LSMoodles.MindfulState.Value = 0.45
+    ISTimedActionQueue = {getTimedActionQueue = function() return {queue = {{Type = "LSMeditateAction", holdTime = true}}} end}
+    for _, minute in ipairs({30.5, 31, 31.9}) do
+        timeOfDay = 9 + minute / 60; now = now + 1000
+        _, t = Moodle.countdown(survivor, "MindfulState")
+        assert(t.held and near(t.left, 62), minute .. ": " .. t.left)
+    end
+    -- Stopped 0.4 into the next minute with the counter false: 0.6 + 60 + 1 = 61.6, down from 62.
+    ISTimedActionQueue, data.MindfulnessMinutes, timeOfDay = nil, false, 9 + 32.4 / 60
+    _, t = Moodle.countdown(survivor, "MindfulState")
+    assert(not t.held and near(t.left, 61.6), t.left)
+    -- A quarter into the next minute the counter reads 60: 60 + 1 - 0.25 = 60.75.
+    -- Set back to the minute's start it would read 61; it stays at 60.75.
+    data.MindfulnessMinutes, timeOfDay = 60, 9 + 32.25 / 60
+    _, t = Moodle.countdown(survivor, "MindfulState")
+    assert(near(t.left, 60.75), t.left)
+    timeOfDay = 9 + 32 / 60
+    _, t = Moodle.countdown(survivor, "MindfulState")
+    assert(near(t.left, 60.75), "Mindfulness never goes up either: " .. t.left)
+    -- A reading older than two clock syncs (20 real seconds) is not something a
+    -- correction explains: after 21 seconds the clock's 61 is shown as read.
+    now = now + 21000
+    _, t = Moodle.countdown(survivor, "MindfulState")
+    assert(near(t.left, 61), "an old reading is not held: " .. t.left)
+    data.LSMoodles.MindfulState.Value, data.MindfulnessMinutes = 0, nil
+    assert(Moodle.countdown(survivor, "MindfulState") == nil)
+    timeOfDay = 9.5
+end
+print("PASS a countdown never goes up while its moodle is unchanged")
 
 do
     local Theme = require "AutoMindful/Theme"

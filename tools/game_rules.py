@@ -1,10 +1,11 @@
-"""Check Second Nature's copy of the game's nutrition rules against the installed game.
+"""Check Second Nature's copy of the game's rules against the installed game.
 
 Nutrition.lua runs B42's own rules forward (zombie.characters.BodyDamage.Nutrition,
 and the protein band in IsoGameCharacter$XP.AddXP). The values are read live from
 the survivor; the rules are constants of the game. This reads those constants from
 projectzomboid.jar with javap, so a game update that changes one fails here instead
-of quietly making every forecast wrong.
+of quietly making every forecast wrong. The server clock sync interval
+(GameTime.SYNC_CLOCK_MS) is checked the same way.
 """
 
 import argparse
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "mods/SecondNature/common/media/lua/client"
 NUTRITION = "zombie.characters.BodyDamage.Nutrition"
 XP = "zombie.characters.IsoGameCharacter$XP"
+GAMETIME = "zombie.GameTime"
 
 # Each rule and where the game keeps it: a constant field, or a literal in a method.
 # A rule given as "a/b" is checked as the ratio (the game stores a multiplier).
@@ -64,13 +66,17 @@ EXPECTED = [
     ("protein.penalty", XP, "AddXP", None),
     ("protein.bonusXp", XP, "AddXP", None),
     ("protein.penaltyXp", XP, "AddXP", None),
+    # How often a server sets the client's clock (Clock.syncMs): it bounds how far
+    # a countdown can be set back.
+    ("clock.syncMs", GAMETIME, "field", "SYNC_CLOCK_MS"),
 ]
 
 # Prints every rule (and each band's upper weight) as one JSON object.
 DUMP = r'''
 package.path = "%s/?.lua;" .. package.path
 local Nutrition = require "AutoMindful/Nutrition"
-local out = {}
+local Clock = require "AutoMindful/Clock"
+local out = {string.format('"clock.syncMs": %%.17g', Clock.syncMs)}
 for group, values in pairs(Nutrition.rules) do
     for key, value in pairs(values) do out[#out + 1] = string.format('"%%s.%%s": %%.17g', group, key, value) end
 end
@@ -88,7 +94,7 @@ def disassemble(javap: str, jar: Path, cls: str):
     text = subprocess.run([javap, "-c", "-p", "-constants", "-cp", str(jar), cls],
                           check=True, capture_output=True, text=True).stdout
     fields = {name: float(value) for name, value in re.findall(
-        r"^\s+private final (?:float|int|double) (\w+) = (-?[0-9.]+(?:E-?[0-9]+)?)[fd]?;$", text, re.M)}
+        r"^\s+(?:public|private) (?:static )?final (?:float|int|double|long) (\w+) = (-?[0-9.]+(?:E-?[0-9]+)?)[fdl]?;$", text, re.M)}
     methods, current = {}, None
     for line in text.splitlines():
         header = re.match(r"^  \S.*?\b(\w+)\(.*\);$", line)
@@ -119,7 +125,7 @@ def check(game: Path) -> list[str]:
         raise RuntimeError("Needs the installed game JAR, a JDK's javap and lua5.1")
     rules = json.loads(subprocess.run([lua, "-e", DUMP % CLIENT.as_posix()], check=True,
                                       capture_output=True, text=True).stdout)
-    disassembled = {cls: disassemble(javap, jar, cls) for cls in {NUTRITION, XP}}
+    disassembled = {cls: disassemble(javap, jar, cls) for cls in {NUTRITION, XP, GAMETIME}}
     problems = []
     for key, cls, where, field in EXPECTED:
         value = ours(rules, key)
@@ -140,7 +146,7 @@ def main() -> int:
     problems = check(options.game.expanduser().resolve())
     for problem in problems:
         print("MISMATCH", problem)
-    print(f"{len(EXPECTED) - len(problems)} of {len(EXPECTED)} nutrition rules match the installed game")
+    print(f"{len(EXPECTED) - len(problems)} of {len(EXPECTED)} game rules match the installed game")
     return 1 if problems else 0
 
 

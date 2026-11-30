@@ -317,92 +317,148 @@ kinds.headline = {
     end,
 }
 
--- One value on a scale with shaded zones (each named underneath when there is
--- room), its marker in colour, and a hollow "ghost" where it would be after
--- something (the food being hovered). zones: {from, to, color, label}.
+-- One value on a scale: the scale's zones shaded and named inside the bar,
+-- the game's lines numbered under it, and the value as a solid marker. A
+-- hollow "ghost" marks where the value would be after something (a week of
+-- rest, the food being hovered). The legend ties each marker to its number.
+-- zones: {from, to, color, label, alpha, quiet}; marks: {value, text};
+-- legend: {{ghost = bool, spans = {...}}, ...}. compact: the label left of the
+-- bar and the value right of it, for a stack of related scales. A quiet zone
+-- does not apply right now: it stays dim even with the value in it.
 local function scaleX(row, x, w, value)
     local span = row.high - row.low
     return x + math.floor(w * math.max(0, math.min(1, (value - row.low) / span)) + 0.5)
 end
 
+local swatchWidth, markGap = 7, 6
+
+local function legendWidth(row)
+    local total = 0
+    for index, item in ipairs(row.legend or {}) do
+        total = total + (index > 1 and 10 or 0) + swatchWidth + 4 + Theme.spansWidth(item.spans)
+    end
+    return total
+end
+
+local function barHeight() return Theme.line() + 2 end
+
+-- Where the bar sits in the row; measure and draw share it.
+local function geometry(row, x, w)
+    if row.compact then
+        local lw, vw = row.labelWidth or Theme.width(row.label or ""), row.valueWidth or rightWidth(row)
+        return x + lw + 8, w - lw - vw - 16, lw
+    end
+    return x, w
+end
+
+-- Numbers at the game's lines, each centred on its line and kept inside the
+-- bar. One that would touch its neighbour drops to the next line down, so every
+-- line keeps its number. Returns the placed numbers and how many lines they use.
+local function placeMarks(row, bx, bw)
+    local marks = {}
+    for _, mark in ipairs(row.marks or {}) do marks[#marks + 1] = mark end
+    table.sort(marks, function(a, b) return a.value < b.value end)
+    local ends, placed = {}, {}
+    for _, mark in ipairs(marks) do
+        local tw = Theme.width(mark.text)
+        local tx = math.max(bx, math.min(bx + bw - tw, scaleX(row, bx, bw, mark.value) - math.floor(tw / 2)))
+        local lane = 1
+        while ends[lane] and tx < ends[lane] + markGap do lane = lane + 1 end
+        placed[#placed + 1] = {text = mark.text, x = tx, lane = lane, color = mark.color}
+        ends[lane] = tx + tw
+    end
+    return placed, #ends
+end
+
+-- The value marker: a coloured bar in a dark outline, taller than the scale.
+local function marker(self, mx, top, height, c)
+    self:drawRect(mx - 2, top, 5, height, 1, 0, 0, 0)
+    self:drawRect(mx - 1, top + 1, 3, height - 2, 1, c.r, c.g, c.b)
+end
+
+local function ghost(self, gx, top, height)
+    self:drawRect(gx - 3, top, 7, height, 0.55, 0, 0, 0)
+    self:drawRectBorder(gx - 3, top, 7, height, 0.95, colors.text.r, colors.text.g, colors.text.b)
+end
+
+-- A zone's name, centred, or moved to one side of its zone when a marker
+-- would cover it; left out when it does not fit or no spot is clear (the card
+-- writes the effect that applies by the value, so nothing is lost).
+local function zoneLabelX(label, zx, zr, avoid)
+    local tw = Theme.width(label)
+    if tw + 8 > zr - zx then return nil end
+    local function clear(tx)
+        for _, ax in ipairs(avoid) do if ax + 4 >= tx and ax - 4 <= tx + tw then return false end end
+        return true
+    end
+    local centred = zx + math.floor((zr - zx - tw) / 2)
+    for _, tx in ipairs({centred, zx + 4, zr - 4 - tw}) do if clear(tx) then return tx end end
+end
+
 kinds.meter = {
-    measure=function(row)
+    measure=function(row, w)
         local line = Theme.line()
-        return line + 3 + 8 + (row.zoneLabels == false and 0 or line) + 6
+        local bx, bw = geometry(row, 0, w or 0)
+        local _, lines = placeMarks(row, bx, bw)
+        return (row.compact and 0 or line + 3) + barHeight() + (lines > 0 and lines * line + 1 or 0) + 6
     end,
     draw=function(self, row, x, y, w)
-        local line = Theme.line()
-        local room = w - (rightWidth(row) > 0 and rightWidth(row) + 8 or 0)
-        self:text(Theme.fit(row.label or "", room), x, y, row.labelColor or colors.text)
-        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.muted)
-        elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
-        local by, bh = y + line + 3, 8
-        self:drawRect(x, by, w, bh, color(colors.line))
+        local line, bh = Theme.line(), barHeight()
+        local bx, bw, lw = geometry(row, x, w)
+        local by = row.compact and y or y + line + 3
+        if row.compact then
+            local ty = by + math.floor((bh - line) / 2)
+            self:text(Theme.fit(row.label or "", lw), x, ty, row.labelColor or colors.muted)
+            if row.rightSpans then self:spansRight(row.rightSpans, x + w, ty, row.rightColor or colors.text)
+            elseif row.right then self:textRight(row.right, x + w, ty, row.rightColor or colors.text) end
+        else
+            local legend = row.legend and legendWidth(row) or rightWidth(row)
+            local room = w - (legend > 0 and legend + 10 or 0)
+            self:text(Theme.fit(row.label or "", room), x, y, row.labelColor or colors.text)
+            if not row.legend then
+                if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.muted)
+                elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
+            end
+            local lx = x + w - legend
+            for index, item in ipairs(row.legend or {}) do
+                if index > 1 then lx = lx + 10 end
+                if item.ghost then ghost(self, lx + 3, y + 3, line - 5)
+                else marker(self, lx + 3, y + 2, line - 3, row.color or colors.text) end
+                lx = lx + swatchWidth + 4
+                local sw = Theme.spansWidth(item.spans)
+                self:spansRight(item.spans, lx + sw, y, colors.muted)
+                lx = lx + sw
+            end
+        end
+        local vx = scaleX(row, bx, bw, row.value)
+        local gx = row.ghost and scaleX(row, bx, bw, row.ghost)
+        self:drawRect(bx, by, bw, bh, color(colors.line))
+        local zoneText = by + math.floor((bh - line) / 2)
         for _, zone in ipairs(row.zones or {}) do
-            local zx, zr = scaleX(row, x, w, zone.from), scaleX(row, x, w, zone.to)
-            if zr > zx then self:drawRect(zx, by, zr - zx, bh, zone.alpha or 0.32, zone.color.r, zone.color.g, zone.color.b) end
-            if row.zoneLabels ~= false and zone.label then
-                local label = zone.label
-                if Theme.width(label) + 4 <= zr - zx then
-                    -- The zone the value is in is named in its colour; the others stay quiet.
-                    local inside = row.value >= zone.from and row.value <= zone.to
-                    self:text(label, zx + math.floor((zr - zx - Theme.width(label)) / 2), by + bh + 2, inside and zone.color or colors.faint)
+            local zx, zr = scaleX(row, bx, bw, zone.from), scaleX(row, bx, bw, zone.to)
+            if zr > zx then
+                local alpha = (zone.alpha or 0.32) * (zone.quiet and 0.45 or 1)
+                self:drawRect(zx, by, zr - zx, bh, alpha, zone.color.r, zone.color.g, zone.color.b)
+                -- The zone holding the value reads brightest, unless it does not apply now.
+                local tx = zone.label and zoneLabelX(zone.label, zx, zr, {vx, gx or vx})
+                if tx then
+                    local inside = not zone.quiet and row.value >= zone.from and row.value <= zone.to
+                    self:text(zone.label, tx, zoneText, inside and colors.text or zone.quiet and colors.faint or colors.muted)
                 end
             end
         end
-        for _, tick in ipairs(row.ticks or {}) do
-            self:drawRect(scaleX(row, x, w, tick), by - 2, 1, bh + 4, 0.7, colors.muted.r, colors.muted.g, colors.muted.b)
+        for _, mark in ipairs(row.marks or {}) do
+            self:drawRect(scaleX(row, bx, bw, mark.value), by, 1, bh, 0.8, colors.text.r, colors.text.g, colors.text.b)
         end
-        if row.ghost then
-            local gx = scaleX(row, x, w, row.ghost)
-            local vx = scaleX(row, x, w, row.value)
+        if gx then
             local lo, hi = math.min(gx, vx), math.max(gx, vx)
-            if hi > lo then self:drawRect(lo, by + 2, hi - lo, bh - 4, 0.45, colors.text.r, colors.text.g, colors.text.b) end
-            self:drawRectBorder(gx - 3, by - 3, 7, bh + 6, 0.9, colors.text.r, colors.text.g, colors.text.b)
+            -- Along the bottom edge, clear of the zone names.
+            if hi > lo then self:drawRect(lo, by + bh - 2, hi - lo, 2, 0.7, colors.text.r, colors.text.g, colors.text.b) end
+            ghost(self, gx, by - 2, bh + 4)
         end
-        local mc = row.color or colors.text
-        local mx = scaleX(row, x, w, row.value)
-        self:drawRect(mx - 2, by - 3, 5, bh + 6, 1, 0, 0, 0)
-        self:drawRect(mx - 1, by - 2, 3, bh + 4, 1, mc.r, mc.g, mc.b)
-    end,
-}
-
--- Side by side small gauges: a label, a value, a short bar and a note each.
--- cells: {label, value, fraction, color, note, noteColor}.
-kinds.gauges = {
-    measure=function(row) return Theme.line() * (row.notes == false and 1 or 2) + 9 + 4 end,
-    -- Each cell is its own hover target, so its tip explains that one.
-    zones=function(row, x, y, w, h)
-        local count, gap, zones = #row.cells, 10, {}
-        local each = math.floor((w - gap * (count - 1)) / count)
-        for index, cell in ipairs(row.cells) do zones[index] = {x=x + (index - 1) * (each + gap), y=y, w=each, h=h, target=cell} end
-        return zones
-    end,
-    draw=function(self, row, x, y, w)
-        local line, count, gap = Theme.line(), #row.cells, 10
-        local each = math.floor((w - gap * (count - 1)) / count)
-        for index, cell in ipairs(row.cells) do
-            local cx = x + (index - 1) * (each + gap)
-            local value = cell.value or ""
-            self:text(Theme.fit(cell.label, each - Theme.width(value) - 6), cx, y, colors.muted)
-            self:textRight(value, cx + each, y, cell.valueColor or colors.text)
-            local c = cell.color or colors.muted
-            self:drawRect(cx, y + line + 2, each, 4, color(colors.line))
-            -- Zones (from, to as fractions) tint the track so a glance shows where the lines are.
-            for _, zone in ipairs(cell.zones or {}) do
-                local zx = cx + math.floor(each * math.max(0, math.min(1, zone.from)))
-                local zr = cx + math.floor(each * math.max(0, math.min(1, zone.to)))
-                if zr > zx then self:drawRect(zx, y + line + 2, zr - zx, 4, zone.alpha or 0.35, zone.color.r, zone.color.g, zone.color.b) end
-            end
-            self:drawRect(cx, y + line + 2, each * math.max(0, math.min(1, cell.fraction or 0)), 4, 1, c.r, c.g, c.b)
-            if cell.mark then self:drawRect(cx + math.floor(each * cell.mark), y + line, 1, 8, 0.8, colors.text.r, colors.text.g, colors.text.b) end
-            if cell.ghost then
-                local gx = cx + math.floor(each * math.max(0, math.min(1, cell.ghost)))
-                self:drawRectBorder(gx - 2, y + line, 5, 8, 0.9, colors.text.r, colors.text.g, colors.text.b)
-            end
-            if row.notes ~= false and cell.note then
-                self:text(Theme.fit(cell.note, each), cx, y + line + 8, cell.noteColor or colors.faint)
-            end
+        marker(self, vx, by - 3, bh + 6, row.color or colors.text)
+        for _, mark in ipairs((placeMarks(row, bx, bw))) do
+            self:text(mark.text, mark.x, by + bh + 2 + (mark.lane - 1) * line, mark.color or colors.faint)
         end
     end,
 }

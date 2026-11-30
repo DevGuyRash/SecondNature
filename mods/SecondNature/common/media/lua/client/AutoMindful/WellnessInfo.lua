@@ -477,7 +477,8 @@ local function zenTicks(value)
 end
 
 -- The tier showing now and how long it lasts, in in-game minutes:
--- {tier, left (to the next drop), gone (to no Zen), span (this tier's whole length), next}.
+-- {tier, left (to the next drop), gone (to no Zen), span (this tier's whole length), next,
+-- key (changes only when Zen's value does)}.
 -- tick: minutes until Lifestyle's next ten-minute tick (Clock.untilTick).
 function Info.zenCountdown(player, tick)
     local current = moodle(playerData(player), "Zen")
@@ -490,7 +491,7 @@ function Info.zenCountdown(player, tick)
     local minutes = Facts.zenTickMinutes
     tick = real(tick) and tick > 0 and tick <= minutes and tick or minutes
     return {tier = tier, left = tick + (drop - 1) * minutes, gone = tick + (gone - 1) * minutes,
-        span = math.max(drop, span) * minutes, next = tier - 1}
+        span = math.max(drop, span) * minutes, next = tier - 1, key = "zen:" .. value}
 end
 
 -- True while the survivor's running meditation holds the Mindfulness tier.
@@ -524,12 +525,16 @@ function Info.mindfulnessCountdown(player, into)
     -- full duration, and the minute after.
     local held = holding(player)
     local left
-    if held or minutes == false or minutes == nil then left = (1 - into) + duration + 1
+    -- Held, the clock has not started: it says the most it can last once you stop
+    -- (a whole minute, the duration, the minute after), steady while you sit.
+    if held then left = duration + 2
+    elseif minutes == false or minutes == nil then left = (1 - into) + duration + 1
     -- At 0 the tier is still showing: it drops on the next tick, the rest of this minute.
     elseif real(minutes) and minutes >= 0 then left = math.max(0, minutes + 1 - into)
     else return end
     return {tier = tier, left = left, gone = left + (tier - 1) * duration, span = math.max(left, duration + 1), next = tier - 1,
-        held = held or nil, name = mindfulName(tier), nextName = tier > 1 and mindfulName(tier - 1) or nil}
+        held = held or nil, name = mindfulName(tier), nextName = tier > 1 and mindfulName(tier - 1) or nil,
+        key = "mindful:" .. tier}
 end
 
 local function mindfulnessRates(lines, heading, rank, tier, traitSlot, settingScale, healFactor)

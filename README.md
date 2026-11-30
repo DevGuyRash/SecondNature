@@ -64,7 +64,7 @@ The **_** button shrinks a running job to one line that stays on screen, with it
 
 Hover over Lifestyle's Zen or Mindfulness moodle for its tier and XP effects and a live countdown: how long until it drops a tier and until it is gone, in game and real time, with a bar from green to dark red. While a meditation holds the tier it says so, with how long it lasts after you stop. On the character's **Skills** tab, **Yoga** sits below **Meditation** with Lifestyle's own progress; hover a box for that rank's benefits. The row never registers a perk or grants XP.
 
-Hover Strength or Fitness in the Skills pane for when going untrained next costs XP: the game starts taking 1 XP after about two weeks without any XP in that skill, then 1 every 20 in-game hours, and any XP gained puts it off by about two days. The hover shows when the next loss comes and when the level itself goes, in game and real time, replaying the game's own decay rules from your survivor's timer; the Body tab's **Coming up** lists the next loss once it is less than a day away.
+Hover Strength or Fitness in the Skills pane for when going untrained next costs XP. The game keeps an idle timer for each: every XP gained winds it back about two days (up to about seven weeks' worth), and once it runs down the skill loses 1 XP, then 1 every 20 in-game hours, for about a week before a two-week pause. The hover shows when the next loss comes and when the level itself goes, in game and real time, replaying the game's own decay rules from your survivor's timer; the Body tab's **Coming up** lists the next loss once it is less than a day away.
 
 ### Moodle tiers
 

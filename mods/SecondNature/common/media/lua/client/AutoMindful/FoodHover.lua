@@ -534,21 +534,53 @@ end
 
 -- Whether cooking takes this food's unhappiness away: its script's
 -- RemoveUnhappinessWhenCooked. Lua cannot read that field, but the game keeps
--- every script body it loaded for an item (BaseScriptObject:getLoadedScriptBodies,
--- the game's own and each mod's override, in load order), so it is read from
--- there: the last value set wins, as when the game applies them. Once per type.
+-- every script body it loaded for an item (BaseScriptObject:getLoadedScriptBodies:
+-- mod, body, mod, body..., the game's own then each mod's override, in load order),
+-- so it is read from there as the game reads it: a parameter counts only once a
+-- comma ends it (ScriptParser), at the item's own level (not inside a nested
+-- block), key before the first "=" compared whole and in any case, and only the
+-- value "true" (any case) is true (Item.DoParam, Boolean.parseBoolean). The last
+-- one set wins. Cached per type and script version (a script reload starts again).
+-- Not seen: a mod that changes the flag from Lua at run time (Item:DoParam, as
+-- item-tweaker mods do) leaves no script body behind.
+local function lastFlag(text, key, current)
+    -- The item's own level: inside its block, which opens at the first brace
+    -- (a body reads "item Potato { ... }"); nested blocks come later.
+    local base = text:find("{", 1, true) and 1 or 0
+    local depth, start = 0, 1
+    for index = 1, #text do
+        local c = text:sub(index, index)
+        if c == "{" then
+            depth, start = depth + 1, index + 1
+        elseif c == "}" then
+            depth, start = depth - 1, index + 1
+        elseif c == "," then
+            if depth == base then
+                local param = text:sub(start, index - 1)
+                local name, value = param:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+                if name and name:lower() == key then current = value:lower() == "true" end
+            end
+            start = index + 1
+        end
+    end
+    return current
+end
+Hover.lastFlag = lastFlag
+
 local removesCache = {}
 function Hover.removesUnhappiness(item)
     local fullType = read(function() return item:getFullType() end, nil)
-    if not fullType then return false end
-    if removesCache[fullType] ~= nil then return removesCache[fullType] end
+    local script = read(function() return item:getScriptItem() end, nil)
+    if not fullType or not script then return false end
+    local version = tostring(read(function() return script:getScriptVersion() end, ""))
+    local cached = removesCache[fullType]
+    if cached and cached.version == version then return cached.removes end
     local removes = false
-    local bodies = read(function() return item:getScriptItem():getLoadedScriptBodies() end, nil)
+    local bodies = read(function() return script:getLoadedScriptBodies() end, nil)
     for index = 0, bodies and bodies:size() - 1 or -1 do
-        local text = tostring(bodies:get(index) or ""):lower()
-        for value in text:gmatch("removeunhappinesswhencooked%s*=%s*(%a+)") do removes = value == "true" end
+        removes = lastFlag(tostring(bodies:get(index) or ""), "removeunhappinesswhencooked", removes)
     end
-    removesCache[fullType] = removes
+    removesCache[fullType] = {version = version, removes = removes}
     return removes
 end
 

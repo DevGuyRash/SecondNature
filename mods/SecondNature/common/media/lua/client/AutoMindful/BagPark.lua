@@ -89,25 +89,25 @@ end
 -- placed flag to itself.
 -- How cluttered a square is for a bag lying there: 0 clear floor, 1 something
 -- else stands on it, 2 a plant or vegetation (a bag in a bush or a potted
--- plant is hard to see). Walls, doors and windows on its edges, and items
--- lying there, do not count.
+-- plant is hard to see). Walls, doors and windows on its edges, grass, and
+-- items lying there do not count.
 function BagPark.clutter(square)
-    if read(function() return square:Is(IsoFlagType.vegitation) end, false) then return 2 end
     local objects = read(function() return square:getObjects() end, nil)
     local floor = read(function() return square:getFloor() end, nil)
     local worst = 0
     for index = 0, objects and objects:size() - 1 or -1 do
         local object = objects:get(index)
         local kind = read(function() return object:getType() end, nil)
+        local name = tostring(read(function() return object:getSprite():getName() end, "")):lower()
         local edge = instanceof(object, "IsoDoor") or instanceof(object, "IsoWindow")
             or (instanceof(object, "IsoThumpable") and read(function() return object:isDoor() or object:isWindow() end, false))
             or (IsoObjectType ~= nil and (kind == IsoObjectType.wall or kind == IsoObjectType.doorFrN or kind == IsoObjectType.doorFrW))
-        -- Items lying there (a dropped bag among them) are not in the way of one more.
-        if object ~= floor and not edge and not instanceof(object, "IsoWorldInventoryObject") then
-            local name = tostring(read(function() return object:getSprite():getName() end, "")):lower()
+        -- Grass is ground, not something in the way; items lying there are not either.
+        local ground = object == floor or name:find("grass", 1, true) ~= nil or instanceof(object, "IsoWorldInventoryObject")
+        if not edge and not ground then
             local props = read(function() return object:getProperties() end, nil)
-            if instanceof(object, "IsoTree") or name:find("vegetation", 1, true) or name:find("plant", 1, true)
-                    or (props ~= nil and read(function() return props:Is(IsoFlagType.vegitation) end, false)) then
+            if instanceof(object, "IsoTree") or name:find("vegetation", 1, true) or name:find("plant", 1, true) or name:find("bush", 1, true)
+                    or (props ~= nil and read(function() return props:has(IsoFlagType.vegitation) end, false)) then
                 return 2
             end
             worst = 1
@@ -251,8 +251,10 @@ end
 local function finished(action)
     if not action then return false end
     if action.autoMindfulFinished and not action.autoMindfulStopped then return true end
-    local progress = read(function() return action.action:getJobDelta() end, 0)
-    return action.autoMindfulStopped == true and progress >= 0.99
+    if action.autoMindfulStopped ~= true then return false end
+    -- A light bag (a fanny pack) places in under a tick: its progress never moves.
+    if (tonumber(action.maxTime) or 1) < 1 then return true end
+    return read(function() return action.action:getJobDelta() end, 0) >= 0.99
 end
 BagPark.finished = finished
 

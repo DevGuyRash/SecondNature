@@ -42,8 +42,10 @@ function Card.pill(m)
     return {text = first.label, tone = "good"}
 end
 
+-- Lifestyle's next drop each, and the two soonest changes among the game's
+-- moodles, so everyday ones do not push other cards out of Coming up.
 function Card.events(m)
-    local list = {}
+    local list, game = {}, {}
     for _, entry in ipairs(m) do
         local t = entry.timer
         if t then
@@ -52,19 +54,22 @@ function Card.events(m)
                 list[#list + 1] = {text = entry.label .. (t.next > 0 and " fades a tier" or " ends"), minutes = t.left, tone = "muted"}
             end
         elseif entry.worse then
-            list[#list + 1] = {text = entry.label .. " gets worse", minutes = entry.worse, tone = entry.good and "muted" or "warn"}
+            game[#game + 1] = {text = entry.label .. " gets worse", minutes = entry.worse, tone = entry.good and "muted" or "warn"}
         elseif entry.gone then
-            if entry.level > 1 then list[#list + 1] = {text = entry.label .. " eases a tier", minutes = entry.ease, tone = "muted"} end
-            list[#list + 1] = {text = entry.label .. " clears", minutes = entry.gone, tone = "muted"}
+            if entry.level > 1 then game[#game + 1] = {text = entry.label .. " eases a tier", minutes = entry.ease, tone = "muted"}
+            else game[#game + 1] = {text = entry.label .. " clears", minutes = entry.gone, tone = "muted"} end
         end
     end
+    table.sort(game, function(a, b) return a.minutes < b.minutes end)
+    for index = 1, math.min(2, #game) do list[#list + 1] = game[index] end
     return list
 end
 
--- "All tiers gone in 6h 30m (2m real)." or, on the last tier, "Last tier, gone in 40m (13s real)."
-local function goneLine(rows, minutes, lastTier)
+-- "All tiers gone in 6h 30m (2m real)." A Lifestyle moodle on its last tier
+-- says so ("Last tier, gone in 40m"), a game moodle on its first "Clears in".
+local function goneLine(rows, minutes, words)
     local game, realTime = Clock.parts(minutes)
-    rows[#rows + 1] = {kind = "text", color = colors.muted, spans = {{lastTier and "Last tier, gone in " or "All tiers gone in "},
+    rows[#rows + 1] = {kind = "text", color = colors.muted, spans = {{words},
         {game, colors.text}, {" (" .. realTime .. " real)", colors.faint}, {"."}}}
 end
 
@@ -86,7 +91,7 @@ local function lifestyleRows(rows, entry)
     local fraction = math.max(0, math.min(1, zenFraction(t)))
     rows[#rows + 1] = {kind = "bar", label = entry.label, color = Theme.timeLeft(fraction), fraction = fraction,
         rightSpans = {{game, colors.text}, {" left", colors.muted}, {" (" .. realTime .. " real)", colors.faint}}}
-    goneLine(rows, t.gone, t.next == 0)
+    goneLine(rows, t.gone, t.next == 0 and "Last tier, gone in " or "All tiers gone in ")
 end
 
 local function gameRows(rows, entry)
@@ -99,7 +104,7 @@ local function gameRows(rows, entry)
     else right = {{"tier " .. entry.level .. " of 4", colors.faint}} end
     local color = entry.good and colors.good or Theme.timeLeft(1 - entry.severity)
     rows[#rows + 1] = {kind = "bar", label = entry.label, color = color, fraction = math.max(0.04, entry.severity), rightSpans = right}
-    if entry.gone then goneLine(rows, entry.gone, entry.level == 1) end
+    if entry.gone then goneLine(rows, entry.gone, entry.level == 1 and "Clears in " or "All tiers gone in ") end
 end
 
 function Card.rows(window, m, rows)

@@ -5,7 +5,8 @@ and the protein band in IsoGameCharacter$XP.AddXP). The values are read live fro
 the survivor; the rules are constants of the game. This reads those constants from
 projectzomboid.jar with javap, so a game update that changes one fails here instead
 of quietly making every forecast wrong. The server clock sync interval
-(GameTime.SYNC_CLOCK_MS) is checked the same way.
+(GameTime.SYNC_CLOCK_MS) is checked the same way, and so are the moodle tier
+lines MoodleClock.lua copies from MoodleStat (which Lua cannot read).
 """
 
 import argparse
@@ -21,6 +22,7 @@ CLIENT = ROOT / "mods/SecondNature/common/media/lua/client"
 NUTRITION = "zombie.characters.BodyDamage.Nutrition"
 XP = "zombie.characters.IsoGameCharacter$XP"
 GAMETIME = "zombie.GameTime"
+MOODLESTAT = "zombie.characters.Moodles.MoodleStat"
 
 # Each rule and where the game keeps it: a constant field, or a literal in a method.
 # A rule given as "a/b" is checked as the ratio (the game stores a multiplier).
@@ -117,6 +119,55 @@ def ours(rules: dict, key: str) -> float:
     return rules[key]
 
 
+# MoodleClock's tier lines, one JSON object of name -> {lines, falling}.
+MOODLES = r'''
+package.path = "%s/?.lua;" .. package.path
+local MoodleClock = require "AutoMindful/MoodleClock"
+local out = {}
+for _, kind in ipairs(MoodleClock.kinds) do
+    if kind.lines then
+        local lines = {}
+        for index, value in ipairs(kind.lines) do lines[index] = string.format("%%.17g", value) end
+        out[#out + 1] = string.format('"%%s": {"lines": [%%s], "falling": %%s}', kind.name, table.concat(lines, ", "), tostring(kind.falling == true))
+    end
+end
+print("{" .. table.concat(out, ", ") .. "}")
+'''
+
+
+def moodle_stats(javap: str, jar: Path) -> dict[str, list[float]]:
+    """Each MoodleType's five thresholds as MoodleStat's static initialiser registers them."""
+    text = subprocess.run([javap, "-c", "-p", "-constants", "-cp", str(jar), MOODLESTAT],
+                          check=True, capture_output=True, text=True).stdout
+    block = text[text.index("static {};"):]
+    stats, name, numbers = {}, None, []
+    for line in block.splitlines():
+        moodle = re.search(r"Field zombie/scripting/objects/MoodleType\.(\w+):", line)
+        if moodle:
+            name, numbers = moodle.group(1), []
+            continue
+        for match in NUMBER.finditer(line):
+            numbers.append(float(match.group(1) or match.group(2) or match.group(3)))
+        if name and len(numbers) == 5:
+            stats[name], name = numbers, None
+    return stats
+
+
+def check_moodles(javap: str, jar: Path, lua: str) -> tuple[int, list[str]]:
+    ours_lines = json.loads(subprocess.run([lua, "-e", MOODLES % CLIENT.as_posix()], check=True,
+                                           capture_output=True, text=True).stdout)
+    game = moodle_stats(javap, jar)
+    problems = []
+    for name, kind in ours_lines.items():
+        found = game.get(name)
+        # Minimum, lowest, moderate, highest, maximum: a rising moodle's tiers start
+        # past the last four, a falling one's (Endurance) at the first four.
+        expected = found and (found[:4] if kind["falling"] else found[1:])
+        if not expected or not all(same(a, b) for a, b in zip(kind["lines"], expected)):
+            problems.append(f"moodle {name} lines {kind['lines']}, but MoodleStat registers {found}")
+    return len(ours_lines), problems
+
+
 def check(game: Path) -> list[str]:
     jar = game / "projectzomboid.jar"
     javap = shutil.which("javap")
@@ -136,7 +187,9 @@ def check(game: Path) -> list[str]:
                 problems.append(f"{key} = {value:g}, but {cls}.{field} is {found}")
         elif not any(same(literal, value) for literal in methods.get(where, ())):
             problems.append(f"{key} = {value:g} is not among the numbers in {cls}.{where}")
-    return problems
+    count, moodle_problems = check_moodles(javap, jar, lua)
+    check.moodles = count
+    return problems + moodle_problems
 
 
 def main() -> int:
@@ -146,7 +199,8 @@ def main() -> int:
     problems = check(options.game.expanduser().resolve())
     for problem in problems:
         print("MISMATCH", problem)
-    print(f"{len(EXPECTED) - len(problems)} of {len(EXPECTED)} game rules match the installed game")
+    total = len(EXPECTED) + getattr(check, "moodles", 0)
+    print(f"{total - len(problems)} of {total} game rules match the installed game")
     return 1 if problems else 0
 
 

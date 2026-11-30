@@ -1,10 +1,11 @@
 -- Every game moodle showing, and when it changes. Which moodles exist (the
 -- game's moodle registry, other mods' included), which show, their names,
--- descriptions and tiers come from the running game (Moodles); how
+-- and tiers come from the running game (Moodles); how
 -- fast each moves comes from watching the value behind it a game minute at a
 -- time. The lines between tiers are the game's own (MoodleStat in Build 42),
 -- copied here because the game does not expose that table to Lua.
 local Clock = require "AutoMindful/Clock"
+local Theme = require "AutoMindful/Theme"
 
 local MoodleClock = {}
 
@@ -120,16 +121,22 @@ end
 -- When a moodle at `level` changes, its value moving `rate` a minute:
 -- {worse = minutes to the next tier up, ease = minutes to the tier below,
 -- gone = minutes until it clears}. Each is nil when it is not heading there;
--- all are nil while the value holds still or no rate is known yet.
+-- all are nil while the value holds still, moves so slowly that nothing would
+-- change for days, or no rate is known yet. A line already crossed (the game
+-- updates some moodles only now and then) is 0 minutes away.
+MoodleClock.longest = 3 * 24 * 60
 function MoodleClock.when(level, value, rate, lines, falling)
     local out = {}
     if not rate or not lines or level < 1 or math.abs(rate) < 1e-9 then return out end
-    local speed = math.abs(rate)
+    local function minutes(line)
+        local left = math.max(0, (line - value) / rate)
+        return left <= MoodleClock.longest and left or nil
+    end
     if (rate > 0) ~= (falling == true) then
-        if lines[level + 1] then out.worse = math.max(0, math.abs(lines[level + 1] - value)) / speed end
+        if lines[level + 1] then out.worse = minutes(lines[level + 1]) end
     else
-        out.ease = math.max(0, math.abs(value - lines[level])) / speed
-        out.gone = math.max(0, math.abs(value - lines[1])) / speed
+        out.ease, out.gone = minutes(lines[level]), minutes(lines[1])
+        if not out.gone then out.ease = nil end
     end
     return out
 end
@@ -166,7 +173,7 @@ local function types()
     return out
 end
 
--- Every game moodle showing now: {name, level, label, description, good,
+-- Every game moodle showing now: {name, level, label, good,
 -- value, lines, falling, severity, clock = whether it is timed, measured =
 -- whether a rate is known, worse, ease, gone}. Most severe first.
 function MoodleClock.read(player)
@@ -178,8 +185,7 @@ function MoodleClock.read(player)
         local level = read(function() return moodles:getMoodleLevel(moodleType) end, 0) or 0
         if level > 0 then
             local entry = {name = kind.name, level = level, lines = kind.lines, falling = kind.falling,
-                label = read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name),
-                description = read(function() return moodles:getMoodleDescriptionString(moodleType) end, nil),
+                label = Theme.plain(read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name)),
                 good = read(function() return moodles:getGoodBadNeutral(moodleType) end, 2) == 1}
             entry.value = kind.value and read(function() return kind.value(player) end, nil)
             if type(entry.value) ~= "number" then entry.value = nil end

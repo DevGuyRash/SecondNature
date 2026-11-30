@@ -60,6 +60,12 @@ do
     -- Holding still, or not measured yet: no clock at all.
     local function empty(t) return not t.worse and not t.ease and not t.gone end
     assert(empty(MoodleClock.when(2, 0.3, 0, hunger)) and empty(MoodleClock.when(2, 0.3, nil, hunger)))
+    -- The game has not caught up yet (Hungry still showing at 0.46, past Very
+    -- Hungry's 0.45; or at 0.24 after a meal): the change is due now, 0 minutes.
+    assert(MoodleClock.when(2, 0.46, 0.001, hunger).worse == 0 and MoodleClock.when(2, 0.24, -0.002, hunger).ease == 0)
+    -- Drifting so slowly nothing changes for days (0.15 away at 0.00001 a minute
+    -- is 15000 minutes, past three days): holding, not "worse in 10d".
+    assert(empty(MoodleClock.when(2, 0.30, 0.00001, hunger)))
     print("moodle-clock: tier times from the game's lines, rising and falling")
 end
 
@@ -140,7 +146,7 @@ do
     assert(lines[6] == "Heavy Load | tier 1 of 4", lines[6])
     -- Recovering 0.005 a minute, it clears past 0.75 in 20 minutes (50 s).
     assert(lines[7] == "Moderate Exertion | easing", lines[7])
-    assert(lines[8] == "Last tier, gone in 20m (50s real).", lines[8])
+    assert(lines[8] == "Clears in 20m (50s real).", lines[8])
     -- The worst game moodle heads the card; the timeline knows each change.
     local pill = Card.pill(model)
     assert(pill.text == "Hungry" and pill.tone == "warn")
@@ -148,6 +154,11 @@ do
     for _, e in ipairs(Card.events(model)) do events[e.text] = e.minutes end
     assert(near(events["Hungry gets worse"], 140) and near(events["Moderate Exertion clears"], 20) and events["Zen I ends"] == 40
         and events["Strong Mindfulness fades a tier"] == 12, "timeline events")
+    -- Only the two soonest game moodle changes go on the timeline.
+    local many = {{label = "A", level = 1, worse = 30}, {label = "B", level = 2, ease = 5, gone = 50}, {label = "C", level = 1, gone = 10}}
+    local soonest = {}
+    for _, e in ipairs(Card.events(many)) do soonest[#soonest + 1] = e.text end
+    assert(table.concat(soonest, ",") == "B eases a tier,C clears", table.concat(soonest, ","))
     -- Before five minutes of watching, a timed moodle says so instead of guessing.
     MoodleClock.forget(player)
     zen.Zen, zen.MindfulState = nil, nil

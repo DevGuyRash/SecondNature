@@ -5,6 +5,7 @@ Second Nature (formerly AutoMindful) looks after your survivor: food, water, rea
 [*][b]Yoga[/b], [b]Meditation[/b] or [b]Yoga and Meditation[/b]: train toward level 10 with Lifestyle's own actions and XP, taking care breaks and resuming by itself.
 [*][b]Reach a moodle tier[/b]: practise until a Mindfulness or Zen tier is active, then stop.
 [*][b]Autopilot[/b]: look after the survivor without training. It works at any rank and is what a training job turns into at level 10.
+[*][b]Bags stay safe.[/b] When Lifestyle takes your bags off for a session and carrying them would overload you, they are placed on the floor first (a placed item is never cleaned up, a dropped one can be) and go back on when the job ends.
 [/list]
 
 [h2]Autopilot[/h2]

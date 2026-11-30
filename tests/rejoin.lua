@@ -475,6 +475,12 @@ do
     Rejoin.save(data)
     reload()
     assert(Rejoin.load().tries == nil and Rejoin.load().since == nil, "a cold streak starts again")
+    -- Also when the game was closed in the middle of a try (a join with no word it connected).
+    data = Rejoin.load()
+    data.tries, data.since, data.last, data.pip, data.puser, data.pauto = "3", "0", tostring(now - 3 * 3600000), "10.0.0.5", "alice", "1"
+    Rejoin.save(data)
+    reload()
+    assert(Rejoin.load().tries == nil and Rejoin.load().pip == nil, "dropped, and the cold streak starts again")
     data = Rejoin.load(); data.tries, data.since, data.last = "3", tostring(now - 60000), tostring(now - 20000); Rejoin.save(data)
     reload()
     assert(Rejoin.load().tries == "3", "a warm one carries on")

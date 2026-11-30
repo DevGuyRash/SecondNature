@@ -297,6 +297,8 @@ end
 function Rejoin.menuStart()
     if isClient() then return end
     local data = Rejoin.load()
+    -- A join with no word that it connected (the game closed while connecting): dropped.
+    if data.pip and data.pok ~= "1" then Rejoin.dropPending(); data = Rejoin.load() end
     if not data.pip then
         -- A streak of tries long cold (the game was closed while a server was down)
         -- starts again rather than being counted against "Keep trying for".
@@ -307,7 +309,6 @@ function Rejoin.menuStart()
         end
         return
     end
-    if data.pok ~= "1" then Rejoin.dropPending(); return end
     local began = tonumber(data.pat)
     local promoted, auto = promote(data)
     if promoted and auto and began and getTimestampMs() - began >= 300000 then data.tries, data.since, data.last = nil, nil, nil end

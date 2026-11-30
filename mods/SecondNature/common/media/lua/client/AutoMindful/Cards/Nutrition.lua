@@ -88,6 +88,14 @@ local function find(s, id)
     for _, event in ipairs(s.events) do if event.id == id then return event end end
 end
 
+-- Starting to lose or stopping gaining is only news against the goal.
+local function eventTone(s, event)
+    local want = direction(s.goal)
+    if event.id == "lossStarts" then return want > 0 and "warn" or want < 0 and "good" or "muted" end
+    if event.id == "gainStops" then return want > 0 and "warn" or "muted" end
+    return event.tone
+end
+
 function Card.pill(s) return {text = Nutrition.name(s.band), tone = s.band.tone} end
 
 function Card.glance(s)
@@ -95,17 +103,22 @@ function Card.glance(s)
     local away = trendTone(s) == colors.warn
     local soon = lead and lead.id:find("^band") and lead.minutes < 3 * 1440
     if not (soon or away or s.proteinEffect == "penalty") then return nil end
-    local text = string.format("%.1f kg, %s", s.weight, trendText(s):lower())
-    if soon then text = text .. "; " .. lead.text:lower() .. " in " .. Clock.game(lead.minutes) end
-    return {text = text, tone = soon and "warn" or "muted"}
-end
-
--- Starting to lose or stopping gaining is only news against the goal.
-local function eventTone(s, event)
-    local want = direction(s.goal)
-    if event.id == "lossStarts" then return want > 0 and "warn" or want < 0 and "good" or "muted" end
-    if event.id == "gainStops" then return want > 0 and "warn" or "muted" end
-    return event.tone
+    local weight = string.format("%.1f kg", s.weight)
+    local text = weight .. ", " .. trendText(s):lower()
+    -- Punctuation stays with the word before it, so the two are measured as one.
+    local spans = {{weight .. ",", tones[s.band.tone]}, {" ", colors.muted}, {trendText(s):lower(), trendTone(s)}}
+    if soon then
+        text = text .. "; " .. lead.text:lower() .. " in " .. Clock.game(lead.minutes)
+        local a, b = when(lead.minutes)
+        spans[#spans][1] = spans[#spans][1] .. ";"
+        spans[#spans + 1] = {" ", colors.muted}
+        spans[#spans + 1] = {lead.text:lower(), tones[eventTone(s, lead)] or colors.text}
+        spans[#spans + 1] = {" in ", colors.muted}
+        spans[#spans + 1] = a
+        spans[#spans + 1] = b
+    end
+    -- The plain text says what the spans draw, real time included.
+    return {text = Theme.joinSpans(spans), spans = spans, tone = soon and "warn" or "muted"}
 end
 
 function Card.events(s)
@@ -168,6 +181,8 @@ local function calorieTip(s, zones)
         soonLine(s, "lossStarts", "Starts losing weight") or soonLine(s, "gainStops", "Stops gaining weight"),
     })
 end
+
+Card.trendTone, Card.trendText = trendTone, trendText
 
 -- Carbs, fat and protein as three aligned scales over the game's range, each
 -- with its lines numbered and the zone it is in named inside the bar. The
@@ -286,18 +301,21 @@ local function details(window, s, rows)
             local a, b = when(event.minutes)
             local tone = tones[eventTone(s, event)] or colors.muted
             rows[#rows + 1] = {kind = "event", text = event.text, color = tone, textColor = tone == colors.muted and colors.text or tone,
-                rightSpans = {a, b}, tip = "In " .. Clock.both(event.minutes) .. " at normal speed."}
+                rightSpans = {a, b}, tip = Clock.tip(event.minutes)}
         end
         rows[#rows + 1] = {kind = "gap", height = 4}
     end
     local p = Nutrition.rules.protein
     local metabolism = s.slow and "Slow" or s.fast and "Fast" or "Normal"
     rows[#rows + 1] = {kind = "fact", label = "Metabolism", value = metabolism, valueColor = (s.slow or s.fast) and colors.warn or colors.text,
-        note = "Gains above " .. kcal(s.gainLine) .. ", loses below " .. kcal(s.lossLine) .. "."}
+        note = "Gains above " .. kcal(s.gainLine) .. ", loses below " .. kcal(s.lossLine) .. ".",
+        noteSpans = {{"Gains above ", colors.faint}, {kcal(s.gainLine), colors.text}, {", loses below ", colors.faint}, {kcal(s.lossLine), colors.text}, {".", colors.faint}}}
     local doing = activityNames[s.activity] or activityNames.resting
     local extra = s.warmth > 1.05 and string.format(", keeping warm %s", factor(math.floor(s.warmth * 10 + 0.5) / 10)) or ""
     rows[#rows + 1] = {kind = "fact", label = "Burning now", valueSpans = {{kcal(s.burnHour), colors.text}, {" per hour", colors.faint}},
-        note = doing .. extra .. "."}
+        note = doing .. extra .. ".",
+        noteSpans = {{doing, colors.muted}, {extra ~= "" and ", keeping warm " or "", colors.faint},
+            {extra ~= "" and factor(math.floor(s.warmth * 10 + 0.5) / 10) or "", colors.warn}, {".", colors.faint}}}
     local strength = s.proteinEffect == "bonus" and p.bonusXp or s.proteinEffect == "penalty" and p.penaltyXp or 1
     rows[#rows + 1] = {kind = "fact", label = "Strength XP", value = factor(strength),
         valueColor = strength > 1 and colors.good or strength < 1 and colors.bad or colors.muted}

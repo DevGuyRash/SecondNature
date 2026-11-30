@@ -77,23 +77,30 @@ do
         getBodyDamage = function() return {getThermoregulator = function() return {getEnergyMultiplier = function() return 1 end} end} end}}
     function panel:addChild(child) self.children[#self.children + 1] = child end
     function panel:getChildren() return self.children end
-    function panel:drawTextRight(text) lines = lines + 1; self.line = text end
+    -- The line is drawn a word at a time, each in its colour: put it back together.
+    function panel:drawText(text)
+        if not self.drawn then self.drawn = {}; lines = lines + 1 end
+        self.drawn[#self.drawn + 1] = text
+        self.line = (table.concat(self.drawn, " "):gsub(" ,", ","))
+    end
+    local render = ISHealthPanel.render
+    local function draw() panel.drawn = nil; render(panel) end
     function panel:setWidthAndParentWidth(w) self.width = w end
     ISHealthPanel.createChildren(panel)
-    ISHealthPanel.render(panel)
+    draw()
     assert(panel.rendered == 1 and panel.theirs == 1 and lines == 1, "the game's render once, the other mod's once, ours once")
     assert(panel.secondNature and panel.secondNature.x == 246, "right after Fitness, whatever other buttons do")
     -- 72 kg is underweight (65 to 75); -400 kcal is below the loss line (72 - 70) x 30 = 60 -> 0.
     -- 110 px beside the game's hint: whole phrases only.
     assert(panel.line == "72.0 kg", panel.line)
-    panel.width = 600; lines = 0; ISHealthPanel.render(panel)
+    panel.width = 600; lines = 0; draw()
     -- Losing at -400 kcal: 8.5e-6 x (400 / 2500) x 86400 = 0.1175 kg a day.
     -- The band named as the game names the trait.
-    assert(panel.line == "72.0 kg, low weight, -0.12 kg a day", panel.line)
+    assert(panel.line == "72.0 kg, low weight, -0.12 kg/day", panel.line)
     ISHealthPanel.update(panel)
     assert(panel.width >= panel.secondNature:getRight() + 8, "the tab widens to show it")
     panel.otherPlayer = {}
-    ISHealthPanel.render(panel)
+    draw()
     assert(not panel.secondNature.visible and lines == 1, "nothing of ours on someone else's panel")
 end
 print("PASS the Health tab: one button after Fitness, one weight line, however often it is wrapped")

@@ -34,13 +34,41 @@ end
 
 -- One line on nutrition for the strip under the body picture, longest
 -- first: the line drops whole phrases to fit, never part of a word.
+-- Each is plain text with the same in coloured spans: the weight, the band in
+-- its colour, the trend in the Body tab's colour for it.
+-- Drawn every frame: worked out once a second.
+local summaryMs, summaries = 1000, {}
 function Panel.summary(player)
+    local now = getTimestampMs and getTimestampMs() or 0
+    local kept = summaries[player]
+    if kept and now >= kept.at and now - kept.at < summaryMs then return kept.texts, kept.tone, kept.candidates end
+    local texts, tone, candidates = Panel.measureSummary(player)
+    summaries[player] = {at = now, texts = texts, tone = tone, candidates = candidates}
+    return texts, tone, candidates
+end
+
+function Panel.measureSummary(player)
     local s = Nutrition.read(player)
     if not s then return nil end
     local weight = string.format("%.1f kg", s.weight)
-    local banded = weight .. ", " .. Nutrition.name(s.band):lower()
-    local full = s.perDay ~= 0 and (banded .. string.format(", %s%.2f kg a day", s.perDay > 0 and "+" or "-", math.abs(s.perDay))) or banded
-    return {full, banded, weight}, s.band.tone
+    local band = Nutrition.name(s.band):lower()
+    local short = {weight .. ", " .. band, {{weight, colors.text}, {", ", colors.muted}, {band, colors[s.band.tone] or colors.muted}}}
+    local candidates = {}
+    if s.perDay ~= 0 then
+        local trend = string.format("%s%.2f kg/day", s.perDay > 0 and "+" or "-", math.abs(s.perDay))
+        -- The Body tab's colour for the trend (toward the goal or away), else the band's.
+        local ok, tone = pcall(function()
+            s.goal = require("AutoMindful/Diet").goal(player)
+            return require("AutoMindful/Cards/Nutrition").trendTone(s)
+        end)
+        local spans = {short[2][1], short[2][2], short[2][3], {", ", colors.muted}, {trend, ok and tone or colors[s.band.tone] or colors.muted}}
+        candidates[#candidates + 1] = {short[1] .. ", " .. trend, spans}
+    end
+    candidates[#candidates + 1] = short
+    candidates[#candidates + 1] = {weight, {{weight, colors.text}}}
+    local texts = {}
+    for index, entry in ipairs(candidates) do texts[index] = entry[1] end
+    return texts, s.band.tone, candidates
 end
 
 local function addButton(panel)
@@ -70,17 +98,22 @@ local function decorate(panel)
     if not mine then return end
     button:setX(panel.fitness:getRight() + 6)
     button:setY(panel.fitness:getY())
-    local texts, tone = Panel.summary(panel.character)
+    local texts, _, candidates = Panel.summary(panel.character)
     button.tooltip = (texts and (texts[1] .. ". ") or "") .. "Nutrition, wounds and what is coming up, in the Second Nature window."
-    if texts then
+    if candidates then
         -- Right of the game's own hint on the bottom line, never over it.
-        local c = tones[tone] or colors.muted
         local line = Theme.line()
         local hint = Theme.width(getText("IGUI_health_RightClickTreatement")) + 24
         local room = panel.width - hint - 8
-        for _, text in ipairs(texts) do
-            if Theme.width(text) <= room then
-                panel:drawTextRight(text, panel.width - 8, panel.height - line - (UI_BORDER_SPACING or 5), c.r, c.g, c.b, 0.9, UIFont.Small)
+        local y = panel.height - line - (UI_BORDER_SPACING or 5)
+        for _, entry in ipairs(candidates) do
+            local width = Theme.spansWidth(entry[2])
+            if width <= room then
+                local words = Theme.wrapSpans(entry[2], math.huge)[1] or {}
+                for _, word in ipairs(words) do
+                    local c = word.color or colors.text
+                    panel:drawText(word.text, panel.width - 8 - width + word.x, y, c.r, c.g, c.b, 0.9, UIFont.Small)
+                end
                 break
             end
         end

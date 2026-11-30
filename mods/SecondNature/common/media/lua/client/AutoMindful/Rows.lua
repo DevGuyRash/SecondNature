@@ -112,7 +112,7 @@ kinds.text = {
 -- note under the value's line. value may be spans.
 kinds.fact = {
     measure=function(row, w)
-        row.noteLines = row.note and Theme.wrap(row.note, w - 12) or {}
+        row.noteLines = row.noteSpans and Theme.wrapSpans(row.noteSpans, w - 12) or row.note and Theme.wrap(row.note, w - 12) or {}
         return Theme.line() * (1 + #row.noteLines) + 4
     end,
     draw=function(self, row, x, y, w)
@@ -120,7 +120,10 @@ kinds.fact = {
         self:text(row.label, x, y, colors.muted)
         if row.valueSpans then self:spansRight(row.valueSpans, x + w, y, row.valueColor)
         else self:textRight(row.value or "", x + w, y, row.valueColor or colors.text) end
-        for index, value in ipairs(row.noteLines) do self:text(value, x + 12, y + index * line, colors.faint) end
+        for index, value in ipairs(row.noteLines) do
+            if row.noteSpans then self:spanLine(value, x + 12, y + index * line, colors.muted)
+            else self:text(value, x + 12, y + index * line, colors.muted) end
+        end
     end,
 }
 
@@ -128,7 +131,8 @@ kinds.job = {
     click=true,
     measure=function(row, w)
         local line = Theme.line()
-        row.lines = Theme.wrap(row.sub or "", w - line * 2.6 - 24)
+        local room = w - line * 2.6 - 24
+        row.lines = row.subSpans and Theme.wrapSpans(row.subSpans, room) or Theme.wrap(row.sub or "", room)
         return Theme.line(UIFont.Medium) + math.max(1, #row.lines) * line + pad() + (row.fraction and 6 or 0)
     end,
     draw=function(self, row, x, y, w, h, hovered)
@@ -143,7 +147,8 @@ kinds.job = {
         local tx, top = x + 10 + size + 9, y + math.floor(pad() / 2) - 1
         self:text(row.title, tx, top, live and colors.text or colors.muted, UIFont.Medium)
         for index, value in ipairs(row.lines) do
-            self:text(value, tx, top + medium + (index - 1) * line, row.tone or colors.muted)
+            if row.subSpans then self:spanLine(value, tx, top + medium + (index - 1) * line, row.tone or colors.muted)
+            else self:text(value, tx, top + medium + (index - 1) * line, row.tone or colors.muted) end
         end
         if row.menu then self:textRight(">", x + w - 8, top + math.floor((medium - line) / 2), live and colors.muted or colors.faint)
         elseif hovered and live then self:textRight("Start", x + w - 8, top + math.floor((medium - line) / 2), row.color) end
@@ -160,11 +165,13 @@ kinds.bar = {
     draw=function(self, row, x, y, w)
         local line = Theme.line()
         -- The label gives way to the percentage and any gain, never overlapping them.
-        local room = w - (row.right and Theme.width(row.right) + 8 or 0) - (row.gain and Theme.width(row.gain) + 10 or 0)
+        local rightW = row.rightSpans and Theme.spansWidth(row.rightSpans) or row.right and Theme.width(row.right) or nil
+        local room = w - (rightW and rightW + 8 or 0) - (row.gain and Theme.width(row.gain) + 10 or 0)
         local label = Theme.fit(row.label, room)
         self:text(label, x, y, colors.text)
         if row.gain then self:text(row.gain, x + Theme.width(label) + 10, y, row.loss and colors.bad or colors.good) end
-        self:textRight(row.right or "", x + w, y, colors.muted)
+        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, colors.muted)
+        else self:textRight(row.right or "", x + w, y, colors.muted) end
         self:drawRect(x, y + line + 2, w, 5, color(colors.line))
         self:drawRect(x, y + line + 2, w * math.max(0, math.min(1, row.fraction or 0)), 5, color(row.color))
     end,
@@ -181,6 +188,16 @@ kinds.columns = {
 }
 
 kinds.chips = {
+    -- Each chip is its own hover target: its tip says what the moodle is.
+    zones=function(row, x, y)
+        local line, zones = Theme.line(), {}
+        for _, chip in ipairs(row.chips) do
+            if chip.tip then
+                zones[#zones + 1] = {x = x + chip.x, y = y + chip.row * (line + 10), w = chip.width, h = line + 6, target = chip}
+            end
+        end
+        return zones
+    end,
     measure=function(row, w)
         local line, x, rows = Theme.line(), 0, 1
         for _, chip in ipairs(row.chips) do
@@ -526,8 +543,11 @@ kinds.wound = {
             tx = tx + tw
         end
         row.tagRows = #(row.tags or {}) > 0 and rows or 0
-        row.lines = row.sub and Theme.wrap(row.sub, room) or {}
-        return line + 2 + row.tagRows * line + #row.lines * line + pad()
+        row.lines = row.subSpans and Theme.wrapSpans(row.subSpans, room) or row.sub and Theme.wrap(row.sub, room) or {}
+        -- A title in coloured spans wraps beside the buttons instead of being cut.
+        row.titleLines = row.titleSpans and Theme.wrapSpans(row.titleSpans, room - (row.buttonWidth or 0)) or nil
+        local titleHeight = row.titleLines and math.max(1, #row.titleLines) * line or line
+        return titleHeight + 2 + row.tagRows * line + #row.lines * line + pad()
     end,
     zones=function(row, x, y, w)
         local zones, bx = {}, x + w
@@ -546,12 +566,21 @@ kinds.wound = {
         if hovered then self:drawRect(x - 4, y - 1, w + 8, h - 2, color(colors.raised)) end
         self:drawRect(x, y, 3, h - pad() + 2, color(row.color or colors.muted))
         local tx = x + 10
-        self:text(Theme.fit(row.title, w - 10 - (row.buttonWidth or 0)), tx, y + 1, colors.text)
-        for _, tag in ipairs(row.tags or {}) do
-            self:text(tag.text, tx + tag.x, y + 3 + tag.row * line, tag.color or colors.muted)
+        local extra = 0
+        if row.titleLines then
+            for index, words in ipairs(row.titleLines) do self:spanLine(words, tx, y + 1 + (index - 1) * line, colors.text) end
+            extra = math.max(0, #row.titleLines - 1) * line
+        else
+            self:text(Theme.fit(row.title, w - 10 - (row.buttonWidth or 0)), tx, y + 1, colors.text)
         end
-        local sy = y + 2 + line + row.tagRows * line
-        for index, value in ipairs(row.lines) do self:text(value, tx, sy + (index - 1) * line, row.subColor or colors.muted) end
+        for _, tag in ipairs(row.tags or {}) do
+            self:text(tag.text, tx + tag.x, y + 3 + extra + tag.row * line, tag.color or colors.muted)
+        end
+        local sy = y + 2 + line + extra + row.tagRows * line
+        for index, value in ipairs(row.lines) do
+            if row.subSpans then self:spanLine(value, tx, sy + (index - 1) * line, row.subColor or colors.muted)
+            else self:text(value, tx, sy + (index - 1) * line, row.subColor or colors.muted) end
+        end
         for _, zone in ipairs(zones or {}) do
             local button = zone.target
             -- A quiet button shows only while the row is under the pointer.

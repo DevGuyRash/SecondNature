@@ -131,7 +131,10 @@ local function survivor(index)
     function p:hasTimedActions() return self.busy == true end
     function p:getMoodles()
         return {getMoodleLevel=function(_, kind) return p.moodles[kind] or 0 end,
-            getMoodleDisplayString=function(_, kind) return ({THIRST="Thirsty", HUNGRY="Peckish", BORED="Bored", PAIN="Pain"})[kind] or kind end}
+            getMoodleDisplayString=function(_, kind) return ({THIRST="Thirsty", HUNGRY="Peckish", BORED="Bored", PAIN="Pain"})[kind] or kind end,
+            -- As a mod like AllInfo writes it: what the moodle does, a line each.
+            getMoodleDescriptionString=function(_, kind) return kind == "THIRST" and "Could do with a drink.<br>Endurance regen -20%" or "" end,
+            getGoodBadNeutral=function() return 2 end}
     end
     return p
 end
@@ -310,6 +313,21 @@ assert(job(window, "Autopilot").sub:find("while you play or are away", 1, true) 
 player.moodles.THIRST, player.moodles.BORED = 2, 1
 window:invalidate()
 assert(rows(window, "chips")[1].chips[1].text == "Thirsty" and job(window, "Autopilot").sub == "Looks after: thirsty, bored")
+-- Each chip has its own hover: the game's (or a mod's) words for this level,
+-- each line kept, how strong it is, and the stat behind it as a share of its range.
+CharacterStat = {THIRST = {getMaximumValue = function() return 1 end}}
+player.getStats = function() return {get = function(_, stat) return stat == CharacterStat.THIRST and 0.42 or 0 end} end
+window:invalidate()
+local thirstTip = rows(window, "chips")[1].chips[1].tip
+local plainChip = require("AutoMindful/Theme").plain(thirstTip)
+assert(plainChip:find("Thirsty level 2 of 4", 1, true) and plainChip:find("Could do with a drink.", 1, true)
+    and plainChip:find("Endurance regen -20%", 1, true) and plainChip:find("Thirst 42%", 1, true), plainChip)
+assert(thirstTip:find("Could do with a drink. <LINE>", 1, true), "the description's own line break is kept")
+local chipRows = window.body.layout
+local zones
+for _, entry in ipairs(chipRows) do if entry.row.kind == "chips" then zones = entry.zones end end
+assert(zones and #zones == 2 and zones[1].target.tip == thirstTip, "every chip is its own hover target")
+CharacterStat, player.getStats = nil, nil
 passed("idle shows the jobs that apply, live needs, and nothing else")
 
 assert(job(window, "Reach a moodle tier").sub == "Practise, then stop. Up to Mindfulness or Zen III", job(window, "Reach a moodle tier").sub)
@@ -352,7 +370,7 @@ window:invalidate()
 assert(#rows(window, "job") == 0 and rows(window, "title")[1].text == "Yoga" and rows(window, "title")[1].right == "12m 34s")
 local bar = rows(window, "bar")
 assert(#bar == 1 and bar[1].label == "Yoga 5" and bar[1].gain == "+30 XP", "Only the trained skill, with what this session earned")
-assert(text(window):find("m to level 6 at this pace.", 1, true), "At this session's pace, the time to the next level")
+assert(text(window):find("m real to level 6 at this pace.", 1, true), "At this session's pace, the real time to the next level")
 click(window, button(window, "Switch"))
 assert(not named(lastMenu, "Yoga") and named(lastMenu, "Meditation") and named(lastMenu, "Autopilot"), "Every other job")
 choose(named(lastMenu, "Autopilot"))
@@ -674,7 +692,8 @@ do
     assert(rows(window, "text")[1].text == "Health 41%, bleeding from 1 part.", "the whole body first")
     local leg = rows(window, "wound")[1]
     assert(leg.sub == "Next: Take the old dressing off, then 4 more" and leg.buttons[1].text == "Treat")
-    assert(leg.buttons[1].tip:find("1. Take the old dressing off", 1, true) and leg.tip:find("4 steps, uses Tweezers", 1, true))
+    local plainTip = require("AutoMindful/Theme").plain
+    assert(plainTip(leg.buttons[1].tip):find("1. Take the old dressing off", 1, true) and plainTip(leg.tip):find("4 steps, uses Tweezers", 1, true))
     local hand = rows(window, "wound")[2]
     assert(hand.sub == "Needs a suture needle, or a needle and thread, none nearby." and hand.buttons[1].text == "Dressing")
     -- Coloured spans read as one line of text.
@@ -844,7 +863,9 @@ assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Reach a moodle tier|A
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
-assert(named(ours, "Meditation").notAvailable and named(ours, "Meditation").toolTip.description == "Not while zombies are nearby.")
+-- Why not, in amber.
+assert(named(ours, "Meditation").notAvailable and require("AutoMindful/Theme").plain(named(ours, "Meditation").toolTip.description) == "Not while zombies are nearby."
+    and named(ours, "Meditation").toolTip.description:find("<RGB:", 1, true))
 refuse.meditation = nil
 WorldMenu.attach(context, player); WorldMenu.attach(context, player)
 assert(#wellness.options == 2, "Never twice")

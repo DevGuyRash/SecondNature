@@ -29,8 +29,10 @@ function Jobs.title(status)
 end
 
 local needs = {
-    {"water","THIRST"}, {"food","HUNGRY"}, {"fatigue","TIRED"}, {"endurance","ENDURANCE"}, {"boredom","BORED"},
-    {"pain","PAIN"}, {"stress","STRESS"}, {"unhappiness","UNHAPPY"}, {"panic","PANIC"},
+    -- Each need, its moodle, and the stat the moodle reads.
+    {"water","THIRST","THIRST"}, {"food","HUNGRY","HUNGER"}, {"fatigue","TIRED","FATIGUE"}, {"endurance","ENDURANCE","ENDURANCE"},
+    {"boredom","BORED","BOREDOM"}, {"pain","PAIN","PAIN"}, {"stress","STRESS","STRESS"}, {"unhappiness","UNHAPPY","UNHAPPINESS"},
+    {"panic","PANIC","PANIC"},
 }
 
 -- Only moodles the game is showing. Labels are the game's own, so they are
@@ -43,10 +45,21 @@ function Jobs.needs(player)
         local level = kind and moodles:getMoodleLevel(kind) or 0
         if level > 0 then
             local label = moodles.getMoodleDisplayString and Theme.plain(moodles:getMoodleDisplayString(kind)) or row[1]
-            result[#result + 1] = {id=row[1], level=level, label=label}
+            result[#result + 1] = {id=row[1], level=level, label=label, kind=kind, stat=row[3]}
         end
     end
     return result
+end
+
+-- A menu option's tooltip: what the job does, or in amber why it cannot start.
+function Jobs.tip(menu, option, title, text, blocked)
+    if not option or not text then return end
+    local tooltip = ISToolTip:new()
+    tooltip:initialise()
+    tooltip:setName(title)
+    tooltip.description = blocked and Theme.rich({{{text, Theme.colors.warn}}}) or text
+    if menu then tooltip:setContextMenu(menu) end
+    option.toolTip = tooltip
 end
 
 -- A tier is offered only when it is unlocked and not already active.
@@ -63,11 +76,18 @@ function Jobs.tiers(player, status, kind)
     return result
 end
 
+-- The level and XP, as text and as spans (the level in the text colour).
 local function skillText(status, kind)
     local progress = status.progress and status.progress[kind]
-    if not progress then return "Level " .. tostring(status[kind] or 0) end
-    if progress.capped then return "Level 10. Practises while you are idle" end
-    return string.format("Level %d, %s of %s XP", progress.level, Progress.number(math.floor(progress.current)), Progress.number(progress.required))
+    local colors = Theme.colors
+    if not progress then
+        local level = "Level " .. tostring(status[kind] or 0)
+        return level, nil, {{level, colors.text}}
+    end
+    if progress.capped then return "Level 10. Practises while you are idle", nil, {{"Level 10", colors.text}, {". Practises while you are idle", colors.muted}} end
+    local level = "Level " .. progress.level
+    local xp = string.format(", %s of %s XP", Progress.number(math.floor(progress.current)), Progress.number(progress.required))
+    return level .. xp, nil, {{level, colors.text}, {xp, colors.muted}}
 end
 
 local function add(list, player, status, job)
@@ -80,9 +100,20 @@ end
 
 function Jobs.addRecovery(list, player, status)
     local present, words = Jobs.needs(player), {}
-    for index, need in ipairs(present) do if index <= 3 then words[#words + 1] = need.label end end
+    local colors = Theme.colors
+    local spans = {{"Looks after: ", colors.muted}}
+    local shown = math.min(3, #present)
+    for index = 1, shown do
+        local need = present[index]
+        words[#words + 1] = need.label
+        -- Each moodle in the colour its chip has; the comma with its word, so
+        -- the two are measured as one.
+        spans[#spans + 1] = {need.label:lower() .. (index < shown and "," or ""), need.level >= 3 and colors.bad or need.level == 2 and colors.warn or colors.text}
+        if index < shown then spans[#spans + 1] = {" ", colors.muted} end
+    end
     add(list, player, status, {id="recovery", mode="recovery", title=names.recovery,
-        sub=#words > 0 and ("Looks after: " .. table.concat(words, ", "):lower()) or "Looks after the survivor while you play or are away"})
+        sub=#words > 0 and ("Looks after: " .. table.concat(words, ", "):lower()) or "Looks after the survivor while you play or are away",
+        subSpans=#words > 0 and spans or nil})
 end
 
 function Jobs.list(player, status)
@@ -98,14 +129,18 @@ function Jobs.list(player, status)
     end
     for _, kind in ipairs({"yoga", "meditation"}) do
         local gate = gates[kind]
-        local sub, tone = skillText(status, kind)
+        local sub, tone, subSpans = skillText(status, kind)
         local progress = status.progress and status.progress[kind]
         if not gate.ready then
-            sub = sub .. ". " .. (gate.temporary and "Rests first: " or kind == "meditation" and gate.kind == "boredom" and "Reads first: " or "Blocked: ")
-                .. (Theme.plain(gate.reason) or "Lifestyle's requirements are not met")
+            local word = gate.temporary and "Rests first: " or kind == "meditation" and gate.kind == "boredom" and "Reads first: " or "Blocked: "
+            local reason = Theme.plain(gate.reason) or "Lifestyle's requirements are not met"
+            sub = sub .. ". " .. word .. reason
+            subSpans[#subSpans + 1] = {". ", Theme.colors.muted}
+            subSpans[#subSpans + 1] = {word, word == "Blocked: " and Theme.colors.bad or Theme.colors.warn}
+            subSpans[#subSpans + 1] = {reason, Theme.colors.muted}
             tone = "warn"
         end
-        add(list, player, status, {id=kind, mode=kind, title=names[kind], sub=sub, tone=tone,
+        add(list, player, status, {id=kind, mode=kind, title=names[kind], sub=sub, subSpans=subSpans, tone=tone,
             fraction=progress and not progress.capped and progress.fraction or nil})
     end
     local meditation, yoga = status.meditation or 0, status.yoga or 0

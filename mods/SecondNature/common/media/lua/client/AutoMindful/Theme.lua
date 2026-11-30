@@ -15,7 +15,8 @@ Theme.colors = {
     border = rgb(0.36, 0.37, 0.38, 1),
     text = rgb(0.92, 0.92, 0.90),
     muted = rgb(0.62, 0.63, 0.63),
-    faint = rgb(0.43, 0.44, 0.44),
+    -- Quiet, but still readable on a hovered row or over a bright scene.
+    faint = rgb(0.50, 0.51, 0.51),
     meditation = rgb(0.45, 0.76, 0.68),
     yoga = rgb(0.93, 0.70, 0.36),
     both = rgb(0.76, 0.76, 0.52),
@@ -197,31 +198,68 @@ end
 
 function Theme.layoutSpans(spans, width, font)
     -- A word and whatever sticks to it ("kcal" + ",") wrap as one group.
+    -- Within a group each piece starts where the text before it ends, measured
+    -- together: the font's advance after a letter like "y" is not the sum of
+    -- the parts, and a comma in another colour would otherwise stand apart.
     local groups = {}
     for _, word in ipairs(words(spans)) do
-        word.width = Theme.width(word.text, font)
         local last = groups[#groups]
-        if word.glue and last then
+        local previous = last and last.words[#last.words]
+        -- Punctuation stuck to a word is drawn with it, in its colour: drawn
+        -- alone, a comma does not sit where the font would put it in the word.
+        if word.glue and previous and word.text:find("^%p+$") then
+            previous.text = previous.text .. word.text
+            last.text = last.text .. word.text
+        elseif word.glue and last then
+            word.offset = #last.text
+            last.text = last.text .. word.text
             last.words[#last.words + 1] = word
-            last.width = last.width + word.width
-        else groups[#groups + 1] = {words = {word}, width = word.width} end
+        else
+            word.offset = 0
+            groups[#groups + 1] = {words = {word}, text = word.text}
+        end
     end
-    local lines, line, used = {}, {}, 0
-    local space = Theme.width(" ", font)
+    -- Each word sits where the line's own text before it ends, measured as one
+    -- string, so spacing matches the font exactly however the words are coloured.
+    local lines, line, text = {}, {}, ""
     for _, group in ipairs(groups) do
-        local lead = #line > 0 and space or 0
-        if #line > 0 and used + lead + group.width > width then
-            lines[#lines + 1], line, used, lead = line, {}, 0, 0
+        -- Wider than a whole line (a long name, or a sentence in a language
+        -- without spaces): broken between characters, never cut off.
+        if width < math.huge and Theme.width(group.text, font) > width then
+            if #line > 0 then lines[#lines + 1], line, text = line, {}, "" end
+            local chunk, color = "", group.words[1].color
+            for glyph in glyphs(group.text) do
+                if chunk ~= "" and Theme.width(chunk .. glyph, font) > width then
+                    lines[#lines + 1] = {{text = chunk, color = color, x = 0}}
+                    chunk = ""
+                end
+                chunk = chunk .. glyph
+            end
+            group = {words = {{text = chunk, color = color, offset = 0}}, text = chunk}
         end
-        local x = used + lead
+        local candidate = text == "" and group.text or (text .. " " .. group.text)
+        if text ~= "" and Theme.width(candidate, font) > width then
+            lines[#lines + 1], line, text, candidate = line, {}, "", group.text
+        end
+        -- The pen position after a prefix is width(prefix .. word) - width(word):
+        -- a string's measured width ends at its last glyph, not where the next begins.
+        local prefix = text == "" and "" or (text .. " ")
         for _, word in ipairs(group.words) do
+            local before = prefix .. group.text:sub(1, word.offset)
+            local x = before == "" and 0 or Theme.width(before .. word.text, font) - Theme.width(word.text, font)
             line[#line + 1] = {text = word.text, color = word.color, x = x}
-            x = x + word.width
         end
-        used = x
+        text = candidate
     end
     if #line > 0 then lines[#lines + 1] = line end
     return lines
+end
+
+-- The plain sentence spans make, for searching and logs.
+function Theme.joinSpans(spans)
+    local out = {}
+    for _, span in ipairs(spans or {}) do out[#out + 1] = tostring(span[1] or "") end
+    return table.concat(out)
 end
 
 -- The width of spans on one line.

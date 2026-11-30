@@ -22,7 +22,8 @@ end
 function Card.pill(m)
     local t = m[1].timer
     local fraction = t.held and 1 or t.left / math.max(1, t.span)
-    return {text = m[1].label, tone = fraction > 0.5 and "good" or fraction > 0.2 and "warn" or "bad"}
+    -- The same stops as the bar's colour (Theme.timeLeft): amber from half, red from a quarter.
+    return {text = m[1].label, tone = fraction > 0.5 and "good" or fraction > 0.25 and "warn" or "bad"}
 end
 
 function Card.events(m)
@@ -41,17 +42,19 @@ function Card.rows(window, m, rows)
         local t = entry.timer
         local game, realTime = Clock.parts(t.left)
         if t.held then
-            rows[#rows + 1] = {kind = "bar", label = entry.label, color = colors.meditation, fraction = 1, right = "held while you meditate"}
-            rows[#rows + 1] = {kind = "text", color = colors.faint, spans = {{"Lasts "}, {game, colors.text}, {" (" .. realTime .. " real)"},
+            rows[#rows + 1] = {kind = "bar", label = entry.label, color = colors.meditation, fraction = 1,
+                rightSpans = {{"held while you meditate", colors.meditation}}}
+            rows[#rows + 1] = {kind = "text", color = colors.muted, spans = {{"Lasts "}, {game, colors.text}, {" (" .. realTime .. " real)", colors.faint},
                 {" after you stop" .. (t.next > 0 and ", then a tier at a time." or ".")}}}
         else
             local fraction = math.max(0, math.min(1, t.left / t.span))
             local tone = Theme.timeLeft(fraction)
             rows[#rows + 1] = {kind = "bar", label = entry.label, color = tone, fraction = fraction,
-                right = game .. " left (" .. realTime .. " real)"}
+                rightSpans = {{game, colors.text}, {" left", colors.muted}, {" (" .. realTime .. " real)", colors.faint}}}
             if t.next > 0 then
                 local goneGame, goneReal = Clock.parts(t.gone)
-                rows[#rows + 1] = {kind = "text", color = colors.faint, spans = {{"Gone in "}, {goneGame, colors.muted}, {" (" .. goneReal .. " real)."}}}
+                rows[#rows + 1] = {kind = "text", color = colors.muted, spans = {{"All tiers gone in "}, {goneGame, colors.text},
+                    {" (" .. goneReal .. " real)", colors.faint}, {"."}}}
             end
         end
     end

@@ -151,7 +151,16 @@ local function draw(ui, player, name, title, description)
             cy = cy + barHeight + 6
         else
             local c = row.color or Theme.colors.text
-            ui:drawTextRight(row.text, right - pad, cy, c.r, c.g, c.b, row.muted and 0.6 or 1, font)
+            local alpha = row.muted and 0.8 or 1
+            -- The real-time part quieter, as everywhere in Second Nature.
+            local main, real = row.text:match("^(.-)( %([^()]* real%))$")
+            if main then
+                local f = Theme.colors.faint
+                ui:drawTextRight(real, right - pad, cy, f.r, f.g, f.b, 1, font)
+                ui:drawTextRight(main, right - pad - tm:MeasureStringX(font, real), cy, c.r, c.g, c.b, alpha, font)
+            else
+                ui:drawTextRight(row.text, right - pad, cy, c.r, c.g, c.b, alpha, font)
+            end
             cy = cy + lineHeight
         end
     end

@@ -167,53 +167,77 @@ local function calorieTip(s, zones)
     })
 end
 
-local function macros(s)
+-- Carbs, fat and protein as three aligned scales over the game's range, each
+-- with its lines numbered and the zone it is in named inside the bar. The
+-- effect that applies now is also written by the value, so it never depends on
+-- the zone being wide enough to name.
+local function macros(s, rows)
     local r, g, p = Nutrition.rules.macros, Nutrition.rules.gain, Nutrition.rules.protein
-    local function at(value) return (value - r.low) / (r.high - r.low) end
-    local gainingGood = direction(s.goal) > 0
-    local richTone = gainingGood and colors.good or colors.warn
-    -- Carbs and fat past these lines speed weight gain up, while gaining.
-    local richZones = {{from = at(g.rich), to = at(g.richer), color = richTone, alpha = 0.25},
-        {from = at(g.richer), to = 1, color = richTone, alpha = 0.5}}
-    local function rich(value)
-        if value > g.richer then return "Gain " .. factor(g.richerBoost), richTone end
-        if value > g.rich then return "Gain " .. factor(g.richBoost), richTone end
-        return nil, colors.muted
+    local richTone = direction(s.goal) > 0 and colors.good or colors.warn
+    -- Past these lines carbs or fat speed weight gain up: the higher of the two
+    -- counts, and only while gaining (Nutrition.rate).
+    local gaining = s.calories > s.gainLine
+    local richMarks = {{value = g.rich, text = number(g.rich)}, {value = g.richer, text = number(g.richer)}}
+    local function boost(value) return value > g.richer and g.richerBoost or value > g.rich and g.richBoost or nil end
+    -- Only the macro that sets the boost shows it (both when they tie).
+    local applied = boost(math.max(s.carbs, s.fat))
+    local function sets(value) return gaining and applied ~= nil and boost(value) == applied end
+    local function richEffect(value)
+        if not sets(value) then return nil, colors.muted end
+        return factor(applied), richTone
+    end
+    -- The zones stay quiet for a macro that is not setting the boost right now.
+    local function richZones(value)
+        local quiet = not sets(value)
+        return {{from = g.rich, to = g.richer, color = richTone, alpha = 0.25, label = factor(g.richBoost), quiet = quiet},
+            {from = g.richer, to = r.high, color = richTone, alpha = 0.5, label = factor(g.richerBoost), quiet = quiet}}
     end
     local function richTip(name, value, tone)
         return Theme.rich({
             {{name .. ": ", colors.muted}, {grams(value), tone == colors.muted and colors.text or tone}},
             {{"Above " .. grams(g.rich) .. ": weight goes on ", colors.muted}, {factor(g.richBoost), richTone}, {" faster while gaining.", colors.muted}},
-            {{"Above " .. grams(g.richer) .. ": ", colors.muted}, {factor(g.richerBoost), richTone}, {".", colors.muted}},
+            {{"Above " .. grams(g.richer) .. ": ", colors.muted}, {factor(g.richerBoost), richTone}, {". The higher of carbs or fat counts.", colors.muted}},
+            not gaining and {{"Not gaining now, so it has no effect.", colors.faint}} or false,
             soonLine(s, "richEnds", "Fast weight gain ends"),
         })
     end
-    local carbNote, carbColor = rich(s.carbs)
-    local fatNote, fatColor = rich(s.fat)
-    local proteinNote, proteinColor = "No XP bonus", colors.muted
-    if s.proteinEffect == "bonus" then proteinNote, proteinColor = "Strength XP " .. factor(p.bonusXp), colors.good
-    elseif s.proteinEffect == "penalty" then proteinNote, proteinColor = "Strength XP " .. factor(p.penaltyXp), colors.bad
-    elseif s.protein >= p.bonusTop then proteinNote = "Above the bonus" end
+    local proteinEffect, proteinColor
+    if s.proteinEffect == "bonus" then proteinEffect, proteinColor = factor(p.bonusXp), colors.good
+    elseif s.proteinEffect == "penalty" then proteinEffect, proteinColor = factor(p.penaltyXp), colors.bad
+    else proteinColor = colors.muted end
     local proteinTip = Theme.rich({
         {{"Protein: ", colors.muted}, {grams(s.protein), proteinColor == colors.muted and colors.text or proteinColor}},
         {{"From " .. grams(p.bonus) .. " to " .. grams(p.bonusTop) .. ": Strength XP ", colors.muted}, {factor(p.bonusXp), colors.good}, {".", colors.muted}},
         {{"Below " .. grams(p.penalty) .. ": Strength XP ", colors.muted}, {factor(p.penaltyXp), colors.bad}, {".", colors.muted}},
         soonLine(s, "bonusEnds", "The bonus ends") or soonLine(s, "penaltyStarts", "The penalty starts") or soonLine(s, "bonusStarts", "The bonus starts"),
     })
+    local proteinZones = {{from = r.low, to = p.penalty, color = colors.bad, alpha = 0.45, label = factor(p.penaltyXp)},
+        {from = p.bonus, to = p.bonusTop, color = colors.good, alpha = 0.45, label = factor(p.bonusXp)}}
+    local proteinMarks = {{value = p.penalty, text = number(p.penalty)}, {value = p.bonus, text = number(p.bonus)}, {value = p.bonusTop, text = number(p.bonusTop)}}
     local hover = s.hover and s.hover.food
-    local function after(value, add) return hover and at(math.max(r.low, math.min(r.high, value + add))) or nil end
-    local function cell(label, value, note, tone, mark, zones, add, tip)
-        return {label = label, value = grams(value), valueColor = tone == colors.muted and colors.text or tone,
-            fraction = at(value), mark = at(mark), zones = zones, color = tone == colors.muted and colors.faint or tone,
-            note = note or "", noteColor = tone, ghost = after(value, add), tip = tip}
+    local carbEffect, carbColor = richEffect(s.carbs)
+    local fatEffect, fatColor = richEffect(s.fat)
+    local list = {
+        {"Carbs", s.carbs, carbEffect, carbColor, richZones(s.carbs), richMarks, hover and hover.carbs, richTip("Carbs", s.carbs, carbColor)},
+        {"Fat", s.fat, fatEffect, fatColor, richZones(s.fat), richMarks, hover and hover.fat, richTip("Fat", s.fat, fatColor)},
+        {"Protein", s.protein, proteinEffect, proteinColor, proteinZones, proteinMarks, hover and hover.protein, proteinTip},
+    }
+    local function value(m) return m[3] and {{grams(m[2]), m[4]}, {" " .. m[3], m[4]}} or {{grams(m[2]), m[4] == colors.muted and colors.text or m[4]}} end
+    -- The three bars line up: one label column and one value column.
+    local labelWidth, valueWidth = 0, 0
+    for _, m in ipairs(list) do
+        labelWidth = math.max(labelWidth, Theme.width(m[1]))
+        valueWidth = math.max(valueWidth, Theme.spansWidth(value(m)))
     end
-    return {kind = "gauges", cells = {
-        cell("Carbs", s.carbs, carbNote, carbColor, g.rich, richZones, hover and hover.carbs or 0, richTip("Carbs", s.carbs, carbColor)),
-        cell("Fat", s.fat, fatNote, fatColor, g.rich, richZones, hover and hover.fat or 0, richTip("Fat", s.fat, fatColor)),
-        cell("Protein", s.protein, proteinNote, proteinColor, p.bonus,
-            {{from = 0, to = at(p.penalty), color = colors.bad, alpha = 0.45}, {from = at(p.bonus), to = at(p.bonusTop), color = colors.good, alpha = 0.45}},
-            hover and hover.protein or 0, proteinTip),
-    }}
+    rows[#rows + 1] = {kind = "text", spans = {{"Past the lines, the higher of carbs or fat speeds up weight gain; protein changes Strength XP.", colors.faint}}, tight = true}
+    for _, m in ipairs(list) do
+        local label, amount, tone, zones, marks, add, tip = m[1], m[2], m[4], m[5], m[6], m[7], m[8]
+        rows[#rows + 1] = {kind = "meter", compact = true, label = label, labelWidth = labelWidth, valueWidth = valueWidth,
+            low = r.low, high = r.high, value = amount, zones = zones, marks = marks,
+            color = tone == colors.muted and colors.text or tone, rightSpans = value(m),
+            -- A food that adds none of it leaves no hollow marker.
+            ghost = add and add ~= 0 and math.max(r.low, math.min(r.high, amount + add)) or nil, tip = tip}
+    end
 end
 
 -- The weight on the game's bands, zoomed to the survivor, and where a week of
@@ -238,10 +262,18 @@ local function weightScale(s)
         local a, b = when(lead.minutes)
         tip[#tip + 1] = {{lead.text, tones[lead.tone]}, {" in ", colors.muted}, a, b, {" if you rest and eat nothing.", colors.muted}}
     end
+    -- The band lines inside the visible range, numbered under the bar.
+    local marks = {}
+    for _, band in ipairs(Nutrition.bands) do
+        if band.upTo > low and band.upTo < high then marks[#marks + 1] = {value = band.upTo, text = string.format("%g", band.upTo)} end
+    end
+    local legend = {{spans = {{"now ", colors.muted}, {string.format("%.1f kg", s.weight), tones[s.band.tone]}}}}
+    if s.week then
+        legend[2] = {ghost = true, spans = {{"in " .. weekDays .. " days ", colors.muted}, {string.format("%.1f kg", s.week), tones[weekBand.tone]}}}
+    end
+    tip[#tip + 1] = {{"The solid marker is now; the hollow one is where " .. weekDays .. " days of rest without food would leave you.", colors.faint}}
     return {kind = "meter", label = "Weight band", low = low, high = high, value = s.weight, ghost = s.week, zones = zones,
-        color = tones[s.band.tone],
-        rightSpans = s.week and {{"in " .. weekDays .. " days: ", colors.faint}, {string.format("%.1f kg", s.week), tones[weekBand.tone]}} or nil,
-        tip = Theme.rich(tip)}
+        color = tones[s.band.tone], marks = marks, legend = legend, tip = Theme.rich(tip)}
 end
 
 local activityNames = {asleep = "Asleep", resting = "Resting", walking = "Walking", running = "Running", sprinting = "Sprinting"}
@@ -292,17 +324,15 @@ function Card.rows(window, s, rows)
     local r = Nutrition.rules.calories
     local food = s.hover and s.hover.food
     local value = zoneColor(zones, s.calories)
-    local right = {{kcal(s.calories), value}}
-    if food then
-        local after = math.max(r.low, math.min(r.high, s.calories + food.calories))
-        right = {{kcal(s.calories), value}, {" to ", colors.faint}, {kcal(after), zoneColor(zones, after)}}
-    end
-    rows[#rows + 1] = {kind = "meter", label = "Calories", rightSpans = right,
-        low = r.low, high = r.high, value = s.calories, zones = zones, color = value,
-        ghost = food and math.max(r.low, math.min(r.high, s.calories + food.calories)) or nil,
-        ticks = {s.lossLine, s.gainLine}, tip = calorieTip(s, zones)}
+    local legend = {{spans = {{kcal(s.calories), value}}}}
+    local after = food and food.calories ~= 0 and math.max(r.low, math.min(r.high, s.calories + food.calories)) or nil
+    if after then legend[2] = {ghost = true, spans = {{"after eating ", colors.muted}, {kcal(after), zoneColor(zones, after)}}} end
+    rows[#rows + 1] = {kind = "meter", label = "Calories", legend = legend,
+        low = r.low, high = r.high, value = s.calories, zones = zones, color = value, ghost = after,
+        marks = {{value = s.lossLine, text = number(s.lossLine)}, {value = s.gainLine, text = number(s.gainLine)}},
+        tip = calorieTip(s, zones)}
     rows[#rows + 1] = {kind = "text", spans = advice(s), color = colors.muted}
-    rows[#rows + 1] = macros(s)
+    macros(s, rows)
     local open = window.cardDetail and window.cardDetail.nutrition
     rows[#rows + 1] = {kind = "setting", label = "Details", value = open and "Hide" or "Show",
         onClick = function()

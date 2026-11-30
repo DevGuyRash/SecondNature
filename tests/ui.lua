@@ -69,7 +69,7 @@ function Widget:drawTextureScaledAspect() end
 function Widget:setWantKeyEvents(v) self.wantsKeys = v end
 local drawn
 function Widget:drawText(text, x, y, _, _, _, _, font)
-    if drawn then drawn[#drawn + 1] = {text=text, left=x, right=x + getTextManager():MeasureStringX(font, text), width=self.width} end
+    if drawn then drawn[#drawn + 1] = {text=text, left=x, right=x + getTextManager():MeasureStringX(font, text), y=y, width=self.width} end
 end
 function Widget:drawTextRight(text, x, y, _, _, _, _, font)
     if drawn then drawn[#drawn + 1] = {text=text, left=x - getTextManager():MeasureStringX(font, text), right=x, width=self.width} end
@@ -664,7 +664,7 @@ do
     -- What a survivor would read: the plan, the cost, the forecast with real time.
     local kinds = {}
     for _, row in ipairs(window.body.rows) do kinds[row.kind] = (kinds[row.kind] or 0) + 1 end
-    assert(kinds.card == 3 and kinds.wound == 3 and kinds.headline == 1 and kinds.meter == 2 and kinds.gauges == 1, "three cards, three parts, the meters")
+    assert(kinds.card == 3 and kinds.wound == 3 and kinds.headline == 1 and kinds.meter == 5 and not kinds.gauges, "three cards, three parts, the meters")
     -- Bleeding comes before the timeline; the calm cards after it.
     local order = {}
     for _, row in ipairs(window.body.rows) do
@@ -688,18 +688,88 @@ do
     local headline = rows(window, "headline")[1]
     assert(headline.big == "76.4 kg" and headline.right == "-0.40 kg/day"
         and joined(headline.subSpans) == "Underweight in 2d (2h 1m real) if you rest and eat nothing.", joined(headline.subSpans))
-    -- The weight on every one of the game's bands, with a week's forecast.
+    -- The weight on every one of the game's bands, with a week's forecast. The
+    -- scale shows 15 kg either side: 73.6 - 15 = 58.6 down to 58, 76.4 + 15 = 91.4
+    -- up to 92, so the band lines at 65, 75 and 85 are numbered. The legend says
+    -- which marker is which.
+    local function marks(row) local out = {} for _, m in ipairs(row.marks) do out[#out + 1] = m.text end return table.concat(out, ",") end
+    local function legend(row) local out = {} for _, item in ipairs(row.legend) do out[#out + 1] = (item.ghost and "hollow " or "solid ") .. joined(item.spans) end return table.concat(out, "; ") end
     local scale = rows(window, "meter")[1]
-    assert(scale.label == "Weight band" and #scale.zones == #Nutrition.bands and scale.ghost == 73.6
-        and joined(scale.rightSpans) == "in 7 days: 73.6 kg", joined(scale.rightSpans))
+    assert(scale.label == "Weight band" and #scale.zones == #Nutrition.bands and scale.ghost == 73.6 and scale.low == 58 and scale.high == 92)
+    assert(marks(scale) == "65,75,85", marks(scale))
+    assert(legend(scale) == "solid now 76.4 kg; hollow in 7 days 73.6 kg", legend(scale))
+    -- The survivor's own lines (-30 and 880) are numbered; the hovered food lifts -640 to 80.
     local calories = rows(window, "meter")[2]
-    assert(calories.ghost == 80 and joined(calories.rightSpans) == "-640 kcal to 80 kcal", joined(calories.rightSpans))
-    -- The game's lines and multipliers, never typed in: protein at 30 g is below the bonus, which is drawn green.
-    local gauges = rows(window, "gauges")[1].cells
-    local p = Nutrition.rules.protein
-    assert(gauges[3].note == "No XP bonus" and gauges[3].zones[2].color == colors.good and gauges[3].tip:find(string.format("x%g", p.bonusXp), 1, true))
-    -- Fat at 410 g is past the rich line: weight goes on twice as fast, against a balanced goal.
-    assert(gauges[2].note == "Gain x" .. Nutrition.rules.gain.richBoost and gauges[2].noteColor == colors.warn)
+    assert(calories.ghost == 80 and legend(calories) == "solid -640 kcal; hollow after eating 80 kcal", legend(calories))
+    assert(marks(calories) == "-30,880", marks(calories))
+    -- Carbs, fat and protein: three aligned scales with the game's lines numbered
+    -- and the multiplier named in each zone. The label column fits "Protein"
+    -- (7 x 7 = 49) and the value column "-120 g" (6 x 7 = 42).
+    local carbs, fat, protein = rows(window, "meter")[3], rows(window, "meter")[4], rows(window, "meter")[5]
+    assert(carbs.label == "Carbs" and fat.label == "Fat" and protein.label == "Protein" and carbs.compact and protein.compact)
+    assert(carbs.labelWidth == 49 and fat.valueWidth == 42, carbs.labelWidth .. " " .. fat.valueWidth)
+    -- Fat at 410 g is past the 400 g line, but at -640 kcal nothing is being gained,
+    -- so the x2 zone stays quiet and no effect is written by the value.
+    assert(marks(fat) == "400,700" and fat.zones[1].label == "x2" and fat.zones[1].quiet and joined(fat.rightSpans) == "410 g", joined(fat.rightSpans))
+    -- Protein at 30 g sits between the penalty (-300) and the bonus (50): no effect, drawn plain.
+    assert(marks(protein) == "-300,50,300" and protein.zones[2].color == colors.good and protein.zones[2].label == "x1.5"
+        and protein.color == colors.text and joined(protein.rightSpans) == "30 g" and protein.tip:find("x1.5", 1, true), marks(protein))
+    -- The hovered food adds 5 g protein: a hollow marker at 35. A food adding none leaves none.
+    assert(protein.ghost == 35)
+    local function render()
+        window:invalidate(true)
+        drawn = {}
+        local height = window.body.height
+        window.body.height = window.body.contentHeight + 100
+        window.body:prerender()
+        window.body.height = height
+        local out = drawn
+        drawn = nil
+        return out
+    end
+    local function find(list, text) local out = {} for _, item in ipairs(list) do if item.text == text then out[#out + 1] = item end end return out end
+    nutrition.hover.food.protein, nutrition.hover.food.calories = 0, 0
+    render(); assert(rows(window, "meter")[5].ghost == nil, "no hollow marker for a food without protein")
+    assert(rows(window, "meter")[2].ghost == nil and #rows(window, "meter")[2].legend == 1, "nor for one without calories")
+    nutrition.hover.food.calories = 720
+    -- Gaining (1,000 kcal is above the 880 line) with fat past 400 g: weight goes on
+    -- twice as fast, against a balanced goal, and the bar says so by the value.
+    -- Protein at 175 g is in the bonus (x1.5), right in the middle of its zone.
+    nutrition.calories, nutrition.protein, nutrition.proteinEffect = 1000, 175, "bonus"
+    local list = render()
+    fat, protein = rows(window, "meter")[4], rows(window, "meter")[5]
+    assert(joined(fat.rightSpans) == "410 g x2" and fat.color == colors.warn and not fat.zones[1].quiet, joined(fat.rightSpans))
+    -- Carbs at -120 g set nothing: only fat's boost applies, so only fat shows it.
+    assert(joined(rows(window, "meter")[3].rightSpans) == "-120 g", joined(rows(window, "meter")[3].rightSpans))
+    assert(joined(protein.rightSpans) == "175 g x1.5" and protein.color == colors.good, joined(protein.rightSpans))
+    -- Carbs at 500 g are past 400, but fat at 820 g is past 700: the boost is fat's
+    -- x3 alone, so carbs show no multiplier.
+    nutrition.carbs, nutrition.fat = 500, 820
+    render()
+    assert(joined(rows(window, "meter")[3].rightSpans) == "500 g" and joined(rows(window, "meter")[4].rightSpans) == "820 g x3")
+    assert(rows(window, "meter")[3].zones[1].quiet and not rows(window, "meter")[4].zones[2].quiet, "the bars agree with the values")
+    nutrition.carbs, nutrition.fat = -120, 410
+    list = render()
+    -- The marker sits at the middle of the 50 to 300 zone, so an "x1.5" inside the
+    -- bar is never drawn across it; the effect is also written by the value.
+    local fifty, threeHundred = find(list, "50")[1], find(list, "300")[1]
+    local middle = ((fifty.left + fifty.right) / 2 + (threeHundred.left + threeHundred.right) / 2) / 2
+    local byValue = 0
+    for _, named in ipairs(find(list, "x1.5")) do
+        if named.left > threeHundred.right then byValue = byValue + 1
+        else assert(named.right < middle - 4 or named.left > middle + 4, "the marker never covers its zone's name") end
+    end
+    -- By the value, and in the open Details as the Strength XP fact.
+    assert(byValue == 2, "the effect by the value")
+    -- Two lines a few pixels apart both keep their numbers: the second drops a line.
+    nutrition.lossLine, nutrition.gainLine = -600, -560
+    list = render()
+    local low, high = find(list, "-600")[1], find(list, "-560")[1]
+    assert(low and high and high.y > low.y, "close lines stack their numbers instead of losing one")
+    nutrition.calories, nutrition.protein, nutrition.proteinEffect, nutrition.lossLine, nutrition.gainLine = -640, 30, nil, -30, 880
+    nutrition.hover.food.protein = 5
+    window:invalidate(true)
+    leg = rows(window, "wound")[1]
     -- One click treats the part; Treat all treats everything.
     click(window, leg.buttons[1]); assert(asked[#asked].part == wounds.list[1].part and not asked[#asked].choice)
     -- Folding a card hides its rows; a card in danger opens itself again.

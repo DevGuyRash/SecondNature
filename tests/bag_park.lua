@@ -221,8 +221,10 @@ do
     lay(pack, place.sq)
     place.autoMindfulFinished = true
     assert(BagPark.settle(player, receipt) == nil and not receipt.bags[1].settling and receipt.notice == nil)
-    -- Placed: the receipt says where, once, for the decision log.
-    assert(receipt.placedAt == place.sq:getX() .. ", " .. place.sq:getY(), tostring(receipt.placedAt))
+    -- Placed: the receipt says which bag and where, once, for the decision log.
+    local placed = receipt.placed and receipt.placed[1]
+    assert(placed and placed.at == place.sq:getX() .. ", " .. place.sq:getY() and #receipt.placed == 1, tostring(placed and placed.at))
+    assert(BagPark.settle(player, receipt) == nil and #receipt.placed == 1, "a bag already confirmed is not announced again")
     assert(place.sq ~= player.here, "beside the survivor first, so a drop on their own square can be told apart")
     -- On a server the client may see our place action finish while the game
     -- had already dropped the bag: it then lies on the survivor's own square,
@@ -351,4 +353,25 @@ do
 end
 print("PASS slots are saved by name, and a bag left on the floor stays safe")
 print("PASS each bag goes back on: from the inventory, or walked to and picked up from the floor")
+do
+    -- Two heavy bags come off for one session and both are placed: each gets its
+    -- own entry for the decision log, on its own square.
+    local a, b = item("InventoryContainer", 4, 30), item("InventoryContainer", 3, 25, "Base.Bag_Satchel")
+    function a:getDisplayName() return "Large Backpack" end
+    function b:getDisplayName() return "Satchel" end
+    local player = survivor(0, 10, {{item = a, slot = "Back"}, {item = b, slot = "Satchel"}})
+    queued = {}
+    local receipt = BagPark.queuePlace(player, BagPark.plan(player, "yoga"), nil)
+    local first, second = queued[2], queued[4]
+    player.worn = {}
+    lay(a, first.sq); lay(b, second.sq)
+    first.autoMindfulFinished, second.autoMindfulFinished = true, true
+    assert(BagPark.settle(player, receipt) == nil)
+    local placed = receipt.placed or {}
+    assert(#placed == 2 and placed[1].name == "Large Backpack" and placed[2].name == "Satchel" and placed[1].at ~= placed[2].at,
+        "both bags announced, each on its own square")
+    for x = 8, 12 do for y = 8, 12 do square(x, y).worlds = {} end end
+end
+print("PASS two bags set down together are each announced")
+
 print("Bag park PASS")

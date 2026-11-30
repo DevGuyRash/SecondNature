@@ -293,7 +293,14 @@ function BagPark.settle(player, receipt)
                     BagPark.save(player, receipt)
                 else release(player, receipt, entry, "A bag could not be set down safely. Check your equipment.") end
             elseif carried and carried:getContainer() == inventory then
-                local place, at = placeAction(player, carried, {})
+                -- Not on a square another of these bags already lies on.
+                local used = {}
+                for _, other in ipairs(receipt.bags) do
+                    local spot = other ~= entry and other.at
+                    local square = spot and getCell and getCell():getGridSquare(spot.x, spot.y, spot.z)
+                    if square then used[square] = true end
+                end
+                local place, at = placeAction(player, carried, used)
                 if not place then
                     release(player, receipt, entry, "There was no room nearby to set your bag down, so it is in your inventory.")
                 else
@@ -303,8 +310,9 @@ function BagPark.settle(player, receipt)
             elseif world and finished(entry.place) and (not entry.at or (square:getX() == entry.at.x and square:getY() == entry.at.y)) then
                 entry.settling, entry.place = nil, nil
                 entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
-                -- Said once, so the player knows it is down and where.
-                receipt.placedAt = where(square)
+                -- Said once for each bag, so the player knows it is down and where.
+                receipt.placed = receipt.placed or {}
+                receipt.placed[#receipt.placed + 1] = {name = item and item.getDisplayName and item:getDisplayName() or "bag", at = where(square), z = square:getZ()}
                 BagPark.save(player, receipt)
             elseif world then
                 -- Dropped, not placed: back into the inventory, then placed.

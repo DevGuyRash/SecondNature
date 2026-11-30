@@ -347,7 +347,7 @@ local function showSessionEnd(player, state)
                 local sign = change.amount > 0 and "+" or ""
                 table.insert(detail, sign .. Progress.number(change.amount) .. " " .. modeTitles[kind] .. " XP")
             elseif change and change.levels then
-                table.insert(detail, string.format("%s level %d → %d", modeTitles[kind], before.level, after.level))
+                table.insert(detail, string.format("%s level %d to %d", modeTitles[kind], before.level, after.level))
             end
         end
     end

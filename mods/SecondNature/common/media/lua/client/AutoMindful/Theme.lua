@@ -279,6 +279,21 @@ function Theme.rich(lines)
         elseif type(line) == "table" then
             -- ISRichTextPanel trims the text between tags, so a space at a colour
             -- change is kept with its own <SPACE> command.
+            -- Sentence punctuation that opens a span belongs to the span before it:
+            -- the panel would otherwise set it apart ("heat , timer"). Only , . ; : ! ?
+            -- so a coloured "+5" or "(40m)" keeps its own colour.
+            local merged = {}
+            for _, span in ipairs(line) do
+                local text = tostring(span[1] or "")
+                local lead, rest = text:match("^([,.;:!?]+)(.*)$")
+                local last = merged[#merged]
+                if lead and last and not last[1]:match("%s$") then
+                    last[1] = last[1] .. lead
+                    text = rest
+                end
+                if text ~= "" then merged[#merged + 1] = {text, span[2]} end
+            end
+            line = merged
             local parts, before = {}, ""
             for index, span in ipairs(line) do
                 local text = tostring(span[1] or "")

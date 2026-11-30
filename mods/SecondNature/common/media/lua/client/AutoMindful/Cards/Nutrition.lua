@@ -322,7 +322,7 @@ local function details(window, s, rows)
     rows[#rows + 1] = {kind = "fact", label = "Fitness XP", value = s.fitnessBlocked and "Blocked at this weight" or "Normal",
         valueColor = s.fitnessBlocked and colors.bad or colors.muted}
     rows[#rows + 1] = {kind = "gap", height = 4}
-    for _, id in ipairs({"dietGoal", "foodHover"}) do
+    for _, id in ipairs({"dietGoal", "foodTooltip", "foodHover"}) do
         local entry, text = Options.choice(id), Options.windowText[id]
         rows[#rows + 1] = {kind = "setting", label = text[1], value = entry.short or entry.label, menu = true,
             tip = entry.help or text[2], onClick = function() window:openChoiceMenu(id) end}

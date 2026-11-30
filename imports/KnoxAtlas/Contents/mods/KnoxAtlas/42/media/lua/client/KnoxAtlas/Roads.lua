@@ -155,12 +155,21 @@ function Roads.builder(raw)
         edges[edge.id] = edge
         a.edges[#a.edges + 1] = edge
         if b ~= a then b.edges[#b.edges + 1] = edge end
+        -- A long stretch keeps, for each cell it crosses, which of its segments do, so that what is under a vehicle is found
+        -- among those and not among all of them (Roads.under).
+        local long = #pts / 2 - 1 > Roads.UNDER_INDEX
+        if long then edge.cellSegs = {} end
         for i = 1, #pts / 2 - 1 do
             local o = i * 2
             cellsOf(pts[o - 1], pts[o], pts[o + 1], pts[o + 2], 0, function(k)
                 local list = edgeGrid[k]
                 if not list then list = {} edgeGrid[k] = list end
                 if list[#list] ~= edge then list[#list + 1] = edge end
+                if long then
+                    local segs = edge.cellSegs[k]
+                    if not segs then segs = {} edge.cellSegs[k] = segs end
+                    segs[#segs + 1] = i
+                end
             end)
         end
     end
@@ -310,6 +319,14 @@ function Roads.speed(street)
     return 8
 end
 
+-- The speed the learned driving pace stands for: the speed of the middle width class of Roads.speed
+-- (width 5 to 7), a choice, not a measurement. The time of a road driven is its length as the time
+-- takes it, REFERENCE_SPEED / Roads.speed tiles for a tile (the speeds the fast objective prices a
+-- stretch with, edgeCost), at that pace; the pace is learned in the same units (Vehicles.tick). The
+-- objective also adds 6 a stretch where the time adds Route.TURN_SECONDS a road, so the two agree on
+-- speeds, not on that.
+Roads.REFERENCE_SPEED = 12
+
 -- A place whose danger cannot be read is not a safe place.
 local UNKNOWN_RISK = 0.5
 local samples = 0
@@ -317,19 +334,25 @@ local samples = 0
 -- How an edge stands with the player's no-go areas: "hard" when it passes through one
 -- never to be entered, "soft" through one to avoid if possible, false otherwise.
 -- Worked out once for each edge and each calculation (opts.areaMemo).
+-- Whether any of segments `first` to `last` of an edge is within the circle of an area: the one test of whether an area
+-- marks a stretch (Roads.inArea, which prices it whole). A caller that must bound its work takes the segments in parts.
+function Roads.areaHit(edge, a, first, last)
+    for i = first, last do
+        local o = i * 2
+        if Util.project(a.x, a.y, edge.pts[o - 1], edge.pts[o], edge.pts[o + 1], edge.pts[o + 2]) <= a.r then return true end
+    end
+    return false
+end
+
 function Roads.inArea(edge, areas, memo)
     local known = memo and memo[edge.id]
     if known ~= nil then return known end
     local found = false
     for _, a in ipairs(areas) do
-        for i = 1, #edge.pts / 2 - 1 do
-            local o = i * 2
-            if Util.project(a.x, a.y, edge.pts[o - 1], edge.pts[o], edge.pts[o + 1], edge.pts[o + 2]) <= a.r then
-                if a.hard then found = "hard" break end
-                found = "soft"
-            end
+        if Roads.areaHit(edge, a, 1, #edge.pts / 2 - 1) then
+            if a.hard then found = "hard" break end
+            found = "soft"
         end
-        if found == "hard" then break end
     end
     if memo then memo[edge.id] = found end
     return found
@@ -741,6 +764,88 @@ function Roads.route(x1, y1, x2, y2, opts, vias)
 end
 
 -- The road under a point, for menus. Edges carry a key that survives a restart.
+-- The stretch under a vehicle, for something done a time a second outside the work queue, so it does a bounded
+-- amount: at most UNDER_CAP segments are projected. First the few segments about where the vehicle was last found
+-- (`hint` = { edge, seg, confirmed }, the segment it gave), which is what a car on a road gets when a full look confirmed it;
+-- a hint that is only a candidate (the look that found it was cut short by the cap) is where to start looking, never an answer;
+-- a confirmed hint wins where two roads' bands overlap (parallel roads 4 to 8 tiles apart, a junction): a few samples there can take
+-- the hinted road's speed when the other is the nearer; then the cell the vehicle is in, then
+-- the eight about it. In each cell a short stretch is looked at whole (one the cap would be passed by is skipped), and a
+-- long one (edge.cellSegs, made with the roads) only at its segments in that cell. Returns the edge and the segment (nil if
+-- none is within reach), and, third, whether the cap cut the look short: then what is returned is only the best found so
+-- far, a candidate that may not be the nearest, or nothing where there may be a road, and the caller does not rely on it.
+Roads.UNDER_CAP = 400
+Roads.UNDER_NEAR = 4
+-- The margin, in tiles, past a road's half-width within which a vehicle is taken to be on it: the width of the vehicle itself,
+-- and the position being a point of the player, not of the car's middle.
+Roads.UNDER_ON = 2
+-- Stretches of more segments than this are indexed by cell when they are made (edge.cellSegs).
+Roads.UNDER_INDEX = 64
+function Roads.under(x, y, reach, hint)
+    reach = reach or 12
+    local used, best, bestEdge, bestSeg, capped = 0, nil, nil, nil, false
+    local function scan(edge, first, last)
+        local d, at = nil, nil
+        for i = first, last do
+            local o = i * 2
+            local di = Util.project(x, y, edge.pts[o - 1], edge.pts[o], edge.pts[o + 1], edge.pts[o + 2])
+            if not d or di < d then d, at = di, i end
+        end
+        used = used + (last - first + 1)
+        return d, at
+    end
+    local function consider(edge, d, at)
+        if d and d <= reach and (not best or d < best) then best, bestEdge, bestSeg = d, edge, at end
+    end
+    if hint and hint.edge then
+        local n = #hint.edge.pts / 2 - 1
+        local d, at = scan(hint.edge, math.max(1, hint.seg - Roads.UNDER_NEAR), math.min(n, hint.seg + Roads.UNDER_NEAR))
+        if d and d <= reach then
+            -- Only a road the vehicle is on answers for the look: within the road's own half-width and a margin (UNDER_ON). A
+            -- road merely within reach may be the wrong one (a narrow road beside a wide one), and is looked into.
+            if hint.confirmed == true and d <= hint.edge.street.width / 2 + Roads.UNDER_ON then return hint.edge, at end
+            consider(hint.edge, d, at)
+        end
+    end
+    local cx, cy = math.floor(x / CELL), math.floor(y / CELL)
+    local cells = { { cx, cy } }
+    for i = cx - 1, cx + 1 do
+        for j = cy - 1, cy + 1 do
+            if i ~= cx or j ~= cy then cells[#cells + 1] = { i, j } end
+        end
+    end
+    local seen, done = {}, {}
+    for _, cell in ipairs(cells) do
+        local k = key(cell[1], cell[2])
+        for _, edge in ipairs(Roads.grid[k] or {}) do
+            if edge.cellSegs then
+                local segs = edge.cellSegs[k] or {}
+                local did = done[edge.id]
+                if not did then did = {} done[edge.id] = did end
+                for m = 1, #segs do
+                    local i = segs[m]
+                    if not did[i] then
+                        if used >= Roads.UNDER_CAP then capped = true break end
+                        did[i] = true
+                        local d = scan(edge, i, i)
+                        consider(edge, d, i)
+                    end
+                end
+            elseif not seen[edge.id] then
+                seen[edge.id] = true
+                local n = #edge.pts / 2 - 1
+                if used + n > Roads.UNDER_CAP then capped = true
+                else
+                    local d, at = scan(edge, 1, n)
+                    consider(edge, d, at)
+                end
+            end
+        end
+    end
+    if bestEdge then return bestEdge, bestSeg, capped end
+    return nil, nil, capped
+end
+
 function Roads.at(x, y, reach)
     local hit = Roads.near(x, y, 1, reach or 30)[1]
     if not hit or hit.d > (reach or 30) then return nil end

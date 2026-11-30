@@ -230,14 +230,12 @@ function Actions.bestVia(edge, reorder)
             tellWhy(problem)
             return
         end
-        local text = t("bestViaAsk", street, p.stop.name, Game.distance(p.length), Game.distance(p.before), tostring(p.tried))
+        local now, fromElsewhere = Actions.previewNow(p)
+        local text = t("bestViaAsk", street, p.stop.name, Game.distance(p.length), Game.distance(now), tostring(p.tried))
         text = text .. " " .. (p.reordered and t("bestViaOrder") or t("bestViaKept"))
+        if fromElsewhere then text = text .. " " .. fromElsewhere end
         if p.unsure then text = text .. " " .. t("previewUnsure") end
-        Ask.confirm("route.preview", text, function()
-            local applied, problem2 = Route.apply(p)
-            if not applied and (problem2 == "changed" or problem2 == "gone") then Game.tell("previewStale") end
-            return applied
-        end)
+        Ask.confirm("route.preview", text, function() return Actions.installPreview("best via", p) end)
     end)
     return ok and "previewing" or false, why
 end
@@ -413,6 +411,31 @@ tellWhy = function(problem)
     else Game.tell("searchFailed") end
 end
 
+-- Puts a preview in place (Route.apply): exactly the one the player approved, its legs, refused only when the route
+-- itself changed since. The outcome is logged, a refusal with its reason. Returns whether it was applied. (A player
+-- who has moved since is handled as any movement is: by the trip's reroute.)
+function Actions.installPreview(label, p)
+    local applied, why = Route.apply(p)
+    if not applied then
+        if why == "changed" or why == "gone" then Game.tell("previewStale") end
+        Log.step("preview not applied", { label = label, why = why })
+        return false
+    end
+    return true
+end
+
+-- What a question sets the new length against: the length of the route from where it was worked out (`p.before`), or,
+-- where the length shown is not that (the legs on screen were worked out from another place), the length shown, with a
+-- sentence that says so. Both preview questions, and Best via, use it.
+function Actions.previewNow(p)
+    -- Like with like: the length shown while following (Trip's remaining) leaves out the way from the player to the road, which
+    -- `before` counts; compared without it.
+    local like = p.before
+    if p.shownRemaining then like = p.before - (p.beforeStartGap or 0) end
+    if p.shown and math.abs(p.shown - like) > 1 then return p.shown, t("previewFromHere") end
+    return p.before, nil
+end
+
 -- `start(done)` begins a preview (Route.preview, Route.previewOrder); default: `change`
 -- tried on a copy. `edit`, for a change to one row, road or area rather than to the whole
 -- order (PRD 8, NAV-15): such a change is put in place at once when it moves nothing on the
@@ -422,8 +445,7 @@ end
 function Actions.preview(label, change, adding, start, edit)
     start = start or function(done) return Route.preview(change, done) end
     local function apply(p)
-        local applied, problem = Route.apply(p)
-        if not applied and (problem == "changed" or problem == "gone") then Game.tell("previewStale") end
+        local applied = Actions.installPreview(label, p)
         if applied and edit and edit.after then edit.after() end
         return applied
     end
@@ -433,18 +455,28 @@ function Actions.preview(label, change, adding, start, edit)
             tellWhy(problem)
             return
         end
-        -- Nothing on the road or in the order moves: nothing to look at first.
+        -- Nothing the router reads depends on it (a lock, a stay, a floor, notes): applied, and the legs on screen are kept.
         if edit and p.unchanged then
-            Log.step("edit applied without a preview", { label = label, why = "no leg or order depends on it" })
-            apply(p)
+            local applied = apply(p)
+            Log.step(applied and "edit applied without a preview" or "edit not applied", { label = label, why = "no leg or order depends on it", applied = applied and true or false })
             return
         end
-        local shorter = p.length < p.before - 0.5
-        local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(p.before)) or t("previewSame", label, Game.distance(p.length), Game.distance(p.before))
+        -- An area added for which the router, asked again for each leg on screen with the inputs it was made from, gives the same
+        -- legs (Route.preview, p.far): applied, the legs on screen kept exactly, and said so, which is the router's own answer.
+        if edit and p.far then
+            local applied = apply(p)
+            Log.step(applied and "edit applied without a preview" or "edit not applied", { label = label, why = "the router gives the same legs", legs = #Route.legs, applied = applied and true or false })
+            if applied then Game.tell("editNoChange", label) end
+            return
+        end
+        local now, fromElsewhere = Actions.previewNow(p)
+        local shorter = p.length < now - 0.5
+        local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(now)) or t("previewSame", label, Game.distance(p.length), Game.distance(now))
         if edit then
-            text = t("editAsk", label, Game.distance(p.length), Game.distance(p.before))
+            text = t("editAsk", label, Game.distance(p.length), Game.distance(now))
             if p.reordered then text = text .. " " .. t("editReordered") end
         end
+        if fromElsewhere then text = text .. " " .. fromElsewhere end
         -- A leg this change leaves without a road is said first: a shorter straight line is
         -- not a better route.
         if p.broke then
@@ -462,8 +494,11 @@ function Actions.preview(label, change, adding, start, edit)
         -- A stop added: how much longer, by road, and in time.
         if adding then
             local extra = math.max(0, p.length - p.before)
-            if p.straight then text = t("detourAskStraight", label, Game.distance(extra), Util.duration(Route.seconds(extra)))
-            else text = t("detourAsk", label, Game.distance(extra), Util.duration(Route.seconds(extra))) end
+            -- The time is what the header's expected time grows by (the legs' own roads and turns), not the
+            -- extra distance at one pace.
+            local seconds = Route.previewSeconds(p)
+            if p.straight then text = t("detourAskStraight", label, Game.distance(extra), Util.duration(seconds))
+            else text = t("detourAsk", label, Game.distance(extra), Util.duration(seconds)) end
         end
         -- What it is compared with was still being worked out: said, not passed off as known.
         if p.unsure then text = text .. " " .. t("previewUnsure") end
@@ -680,10 +715,16 @@ local function gasChildren(ctx, out)
         rows[#rows + 1] = { id = "gas" .. tostring(i), icon = target.icon, label = t("gasRow", target.name, Gas.aheadText(station, t, Game.distance)),
             children = function() return choices end }
     end
-    if #rows == 0 then rows[1] = { id = "none", info = true, label = t("gasNone", Game.distance(Gas.REACH)) } end
+    -- Stations in places the player has not discovered are not offered, and said so, the way the
+    -- search says "more in places you haven't discovered"; with none of the rest, that is why the list is empty.
+    local hidden = out.hidden or 0
+    if #rows == 0 then
+        if hidden > 0 then infoRows("none", t("gasNoneUnseen", tostring(hidden), Game.distance(Gas.REACH)), rows)
+        else rows[1] = { id = "none", info = true, label = t("gasNone", Game.distance(Gas.REACH)) } end
+    elseif hidden > 0 then rows[#rows + 1] = { id = "hidden", info = true, label = t("unexploredMore", tostring(hidden)) } end
     infoRows("note", t("gasNote"), rows)
-    Log.info("vehicle", { what = "gas stations along the route", found = out.found, listed = #out.list, behind = out.behind, restarts = out.restarts, reach = Gas.REACH, stations = logged,
-        why = "stations are buildings with a gas station room, measured against the route still to go and left out when behind; a pump's fuel is known only where its level is kept, never asked for" })
+    Log.info("vehicle", { what = "gas stations along the route", found = out.found, listed = #out.list, behind = out.behind, hidden = hidden, restarts = out.restarts, reach = Gas.REACH, stations = logged,
+        why = "stations are buildings with a gas station room, measured against the route still to go and left out when behind; those in places not discovered are counted, not offered; a pump's fuel is known only where its level is kept, never asked for" })
     return rows
 end
 local gasStations = { id = "gas", job = gasJob, icon = "map_fuel", label = function() return t("gasAlong") end,

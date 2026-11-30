@@ -5,7 +5,7 @@ local Util = require "KnoxAtlas/Util"
 local Roads = require "KnoxAtlas/Roads"
 local Log = require "KnoxAtlas/Log"
 local Order = require "KnoxAtlas/Order"
-local Route = { plan = nil, legs = {}, undo = {}, redo = {}, pace = { drive = 11, walk = 1.6 }, version = 0 }
+local Route = { plan = nil, legs = {}, undo = {}, redo = {}, pace = { drive = 11, walk = 1.6, plain = 11, prior = 1 }, version = 0 }
 
 -- Supplied by the game glue: where the player is, whether they drive, and how
 -- dangerous a place is expected to be (0..1). `sightings()`, if given, returns a function
@@ -148,10 +148,10 @@ end
 
 local function direct(input, why)
     return { pts = { input.x, input.y, input.tx, input.ty }, roads = {}, edges = {}, length = Util.dist(input.x, input.y, input.tx, input.ty),
-        startGap = 0, endGap = 0, direct = true, why = why, stop = input.stop, sig = input.sig }
+        startGap = 0, endGap = 0, direct = true, why = why, stop = input.stop, sig = input.sig, input = input }
 end
 
-local function legJob(input, opts)
+local function rawLegJob(input, opts)
     local out = {}
     local straight = Util.dist(input.x, input.y, input.tx, input.ty)
     local onFoot = not Route.env.driving() and #input.vias == 0
@@ -178,10 +178,107 @@ local function legJob(input, opts)
         elseif onFoot and found.length + found.startGap + found.endGap > straight * 2.2 then out.leg = direct(input, "shorter on foot")
         else
             found.stop, found.vias, found.sig = input.stop, input.choices, input.sig
+            -- What it was made from (its own start and target, road choices): Route.rework asks the router again with it.
+            found.input = input
             out.leg = found
         end
         return true
     end, out
+end
+
+-- A leg's cumulative length and cumulative length as the time takes it (a road's tiles scaled by the
+-- reference speed over its speed, Roads.speed; the gaps and a straight line as they are), taken a
+-- few segments at a time: `leg.timed` = { pts, roads, i, cum, wcum, done } is made for the points and
+-- roads the leg has, so a leg changed by a new way is made again. Returns true when done. A leg is
+-- weighed inside the routing steps (`weighed`), so no step walks a whole leg.
+Route.WEIGH = 300 -- segments in a step
+Route.COMPARE = 400 -- points of the line to go looked at in a step (areas, Route.preview)
+-- Whether two legs are the same way, a fixed number of points a call: the same stop, the same reachability (a straight line
+-- has its reason: "close", "inside a no-go area", "avoided roads", ...), the same gaps, points and roads. `comparer(a, b)` gives
+-- a function of a budget that answers nil while there is more to look at, then true or false.
+function Route.comparer(a, b)
+    local started, verdict, k, rk = false, nil, 1, 1
+    return function(budget)
+        if verdict ~= nil then return verdict end
+        if not started then
+            started = true
+            local differs = (a.stop ~= nil and b.stop ~= nil and a.stop.id ~= b.stop.id) or (a.direct or false) ~= (b.direct or false) or a.why ~= b.why
+                or (a.missing or false) ~= (b.missing or false) or math.abs(a.length - b.length) > 0.01
+                or math.abs(a.startGap - b.startGap) > 0.01 or math.abs(a.endGap - b.endGap) > 0.01 or #a.pts ~= #b.pts or #a.roads ~= #b.roads
+            if differs then verdict = false return false end
+        end
+        local used = 0
+        while k <= #a.pts and used < budget do
+            if math.abs(a.pts[k] - b.pts[k]) > 0.01 then verdict = false return false end
+            k, used = k + 1, used + 1
+        end
+        while k > #a.pts and rk <= #a.roads and used < budget do
+            local r, o = a.roads[rk], b.roads[rk]
+            if r.street ~= o.street or r.from ~= o.from or r.to ~= o.to then verdict = false return false end
+            rk, used = rk + 1, used + 1
+        end
+        if k > #a.pts and rk > #a.roads then verdict = true return true end
+        return nil
+    end
+end
+
+-- Both whole, for a caller that does not need steps (the tests).
+function Route.sameLeg(a, b)
+    if not a or not b then return false end
+    local compare = Route.comparer(a, b)
+    local v = nil
+    while v == nil do v = compare(math.huge) end
+    return v
+end
+
+function Route.weigh(leg, budget)
+    local t = leg.timed
+    if not (t and t.pts == leg.pts and t.roads == leg.roads) then
+        t = { pts = leg.pts, roads = leg.roads, i = 1, r = 1, cum = { 0 }, wcum = { 0 } }
+        leg.timed = t
+    end
+    if t.done then return true end
+    local pts, roads = leg.pts, leg.roads or {}
+    local n, steps = #pts / 2, 0
+    while t.i < n and steps < budget do
+        local i = t.i
+        local len = Util.dist(pts[i * 2 - 1], pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2])
+        while roads[t.r] and roads[t.r].to <= i do t.r = t.r + 1 end
+        local road, w = roads[t.r], 1
+        if road and road.from <= i then w = Roads.REFERENCE_SPEED / Roads.speed(road.street) end
+        t.cum[i + 1], t.wcum[i + 1] = t.cum[i] + len, t.wcum[i] + len * w
+        t.i, steps = i + 1, steps + 1
+    end
+    if t.i >= n then t.done = true end
+    return t.done == true
+end
+
+-- A job in steps whose result is a leg, followed by the weighing of that leg a few segments a step.
+local function weighed(step, out)
+    local ran = false
+    return function()
+        if not ran then
+            if not step() then return false end
+            ran = true
+            return false
+        end
+        local leg = out.leg
+        if not leg or leg.direct then return true end
+        return Route.weigh(leg, Route.WEIGH)
+    end, out
+end
+
+local function legJob(input, opts) return weighed(rawLegJob(input, opts)) end
+
+-- A leg worked out again, to the end, under the plan as it is now, from exactly the inputs it was made from (its own start,
+-- target or approach point, road choices and chosen parts), not from where the player is: what the router says of it. nil when
+-- they are not known (a leg made from an older one with a part kept). For the tests, which compare it with the leg shown.
+function Route.rework(leg)
+    if not leg.input then return nil end
+    local step, out = legJob(leg.input, options())
+    while not step() do end
+    if out.leg then out.leg.missing = leg.input.missing end
+    return out.leg
 end
 
 local function measure()
@@ -190,7 +287,9 @@ local function measure()
 end
 
 -- Defined with the scoped recalculations below.
-local approachJob, entryJob
+local approachJob, entryJob, rawApproachJob, rawEntryJob
+approachJob = function(...) return weighed(rawApproachJob(...)) end
+entryJob = function(...) return weighed(rawEntryJob(...)) end
 
 -- Rebuilds the remaining legs, starting from the player. Legs that nothing has changed
 -- for are kept; the others keep showing what they had until the new one is ready.
@@ -515,6 +614,7 @@ function Route.preview(change, done, serial)
     local saved, trial = Route.plan, copy(Route.plan)
     quiet = true
     Route.plan = trial
+    Route.areaAdded = false
     local opts, list = nil, {}
     -- Whatever happens on the copy, the route and the quiet mode are put back.
     local ok, result, why = pcall(function()
@@ -534,6 +634,8 @@ function Route.preview(change, done, serial)
     end)
     Route.plan = saved
     quiet = false
+    local areaAdded = Route.areaAdded
+    Route.areaAdded = false
     if not ok then error(result, 0) end
     if not result then return false, why end
     -- The route as it is, from the same position, for comparing: legs that match are
@@ -575,16 +677,85 @@ function Route.preview(change, done, serial)
     for _, l in ipairs(Route.legs) do if l.pending or l.waiting then unsure = true end end
     local ox, oy = Route.env.position()
     -- Where the legs are worked out from, put in place with them.
-    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = 0, unsure = unsure, originX = ox, originY = oy, unchanged = unchanged, reordered = reordered }
+    local p = { plan = trial, legs = {}, revision = Route.version, length = 0, before = 0, unsure = unsure, originX = ox, originY = oy, shown = (Route.remaining and Route.remaining()) or Route.length, shownRemaining = (Route.remaining and Route.remaining()) ~= nil,
+        unchanged = unchanged, reordered = reordered, timed = 0, turns = 0, beforeTimed = 0, beforeTurns = 0 }
+    -- The legs on screen are for these stops, in this order (the copy's stops are the same, and none is being worked out):
+    -- what a change that moves nothing is put on without touching them (Route.apply).
+    local aligned = not unsure and #Route.legs == #list
+    for k = 1, aligned and #list or 0 do
+        local cur = Route.legs[k]
+        if not (cur.stop and cur.stop.id == list[k].stop.id) then aligned = false break end
+    end
+    -- An edit that is the saved plan and areas added to it, and nothing else (Route.addArea set the flag; the plan without its areas
+    -- is the same, and its areas are the saved ones and the new): whether it changes the route on screen is for the router to say.
+    -- Each leg on screen is worked out again under the edited plan from exactly the inputs it was made from (its own start and
+    -- target, road choices: leg.input), a leg a step as the legs of a preview are, and compared with the leg shown a few points a
+    -- step. If every one comes out the same, the edit moves nothing: it is applied and the legs on screen kept (p.far), and "the
+    -- route did not change" is the router's own answer. If one differs, or the inputs of one are not known, it is asked as ever.
+    local onlyAreas = areaAdded and #(trial.areas or {}) > #(saved.areas or {})
+    if onlyAreas then
+        local function plain(plan) local c = {} for k, v in pairs(plan) do if k ~= "areas" then c[k] = v end end return c end
+        onlyAreas = samePlan(plain(saved), plain(trial))
+        for k, o in ipairs(saved.areas or {}) do
+            local n = trial.areas[k]
+            if not (n and n.x == o.x and n.y == o.y and n.r == o.r and (n.hard or false) == (o.hard or false)) then onlyAreas = false end
+        end
+    end
+    -- A hard area that holds the player's own position: the router makes a leg from here a straight line "inside a no-go area", which
+    -- the legs on screen (from where they began) do not show: asked, with the question that says a leg is left without a road.
+    for k = #(saved.areas or {}) + 1, onlyAreas and #trial.areas or 0 do
+        local a = trial.areas[k]
+        if a.hard and Util.dist(a.x, a.y, ox, oy) <= a.r then onlyAreas = false end
+    end
+    -- A walking leg shown as a straight line ("close") that the player has since left: rawLegJob reads the player's position, not
+    -- the leg's stored start, for whether a hard area is across the short way. From more than 2 tiles from where the first leg
+    -- began (a sway is less), a new hard area across the straight line from the player to the first leg's target is asked about.
+    local first = Route.legs[1] and Route.legs[1].input
+    if onlyAreas and first and Util.dist(ox, oy, first.x, first.y) > 2 then
+        for k = #(saved.areas or {}) + 1, #trial.areas do
+            local a = trial.areas[k]
+            if a.hard and Util.project(a.x, a.y, ox, oy, first.tx, first.ty) <= a.r then onlyAreas = false end
+        end
+    end
+    -- (No legs, as when every stop has been reached: nothing to ask the router about, the ordinary way.)
+    local far = { on = aligned and onlyAreas and Roads.ready and #Route.legs > 0, k = 1 }
+    for k = 1, far.on and #Route.legs or 0 do if not Route.legs[k].input then far.on = false end end
+    local function askRouter()
+        local leg = Route.legs[far.k]
+        -- A leg gone (a stop reached, the route cleared) or the route changed while this was looking: it is for another route.
+        -- Ended as changed, which finished() says.
+        if not leg or Route.version ~= p.revision then far.lost, far.on = true, false return true end
+        if not far.step then far.step, far.out = legJob(leg.input, opts) end
+        if not far.compare then
+            if not far.step() then return false end
+            local again = far.out.leg
+            if not again then far.on = false return true end
+            again.missing = leg.input.missing
+            far.compare = Route.comparer(leg, again)
+            return false
+        end
+        local same = far.compare(Route.COMPARE)
+        if same == nil then return false end
+        if not same then far.on = false return true end
+        far.k, far.step, far.compare = far.k + 1, nil, nil
+        return far.k > #Route.legs
+    end
     local i, step, out = 1, nil, nil
     local b, bstep, bout = 1, nil, nil
     local function advance()
+        if far.lost then return true end
+        if far.on then
+            if askRouter() and far.on then p.far = true return true end
+            return false
+        end
         -- First the route as it is, then the copy.
         local binput = base[b]
         if binput then
             local reuse = same[binput.sig]
             if reuse then
                 p.before = p.before + reuse.length + reuse.startGap + reuse.endGap
+                p.beforeTimed, p.beforeTurns = p.beforeTimed + Route.legTime(reuse), p.beforeTurns + #(reuse.roads or {})
+                if b == 1 then p.beforeStartGap = reuse.startGap end
                 b = b + 1
                 return false
             end
@@ -593,6 +764,8 @@ function Route.preview(change, done, serial)
             if bstep() then
                 p.before = p.before + bout.leg.length + bout.leg.startGap + bout.leg.endGap
                 same[binput.sig] = bout.leg
+                p.beforeTimed, p.beforeTurns = p.beforeTimed + Route.legTime(bout.leg), p.beforeTurns + #(bout.leg.roads or {})
+                if b == 1 then p.beforeStartGap = bout.leg.startGap end
                 b, bstep = b + 1, nil
             end
             return false
@@ -617,7 +790,7 @@ function Route.preview(change, done, serial)
     end
     local function finished()
         -- The route changed while the legs were worked out: the comparison is for another route.
-        if p.revision ~= Route.version then
+        if far.lost or p.revision ~= Route.version then
             Log.step("route preview dropped", { why = "the route changed meanwhile", revision = p.revision, now = Route.version })
             done(nil, "changed")
             return
@@ -647,8 +820,21 @@ function Route.preview(change, done, serial)
                 end
             end
         end
+        for _, l in ipairs(p.legs) do
+            p.timed, p.turns = p.timed + Route.legTime(l), p.turns + #(l.roads or {})
+        end
+        -- A change that moves nothing the router reads (`unchanged`), or an area added that the router, asked again for each leg on
+        -- screen with its own inputs, leaves the same (`far`), is put on the legs on screen, which are kept as they are; the copy's
+        -- stops and its road choices are put on them (Route.apply). Not when legs are being worked out, or are not for these stops.
+        p.keep = ((p.unchanged or p.far) and aligned) and list or nil
         Route.previewing = p
-        Log.step("route preview", { before = Util.round(p.before), after = Util.round(p.length), revision = p.revision, unchanged = p.unchanged or nil })
+        if p.far then
+            -- The copy's legs were not worked out: no lengths to say, the one shown is.
+            Log.step("route preview", { far = true, shown = Util.round(p.shown or 0), revision = p.revision, keep = p.keep and true or nil })
+        else
+            Log.step("route preview", { before = Util.round(p.before), after = Util.round(p.length), revision = p.revision, unchanged = p.unchanged or nil,
+                keep = p.keep and true or nil, unsure = unsure or nil })
+        end
         done(p)
     end
     if Route.env.background then Route.env.background(advance, finished, function() done(nil) end)
@@ -674,6 +860,33 @@ function Route.apply(p)
     Route.plan = p.plan
     Route.dirty = true
     Route.version = Route.version + 1
+    if p.keep then
+        -- The legs on screen are kept as they are (a change that moves nothing the router reads, or an area added that the router,
+        -- asked again for each leg with its own inputs, gives the same legs for); the copy's stops and road choices are put on them, so ticking a road off marks
+        -- the plan's, and the length and the way shown do not move.
+        for k, l in ipairs(Route.legs) do
+            local n = p.keep[k]
+            -- The chosen roads the leg was made with, in the order it was made with them (its spans and the road it is on are
+            -- indexes into them), each as the copied plan has it: not the copy's list, which leaves out roads already passed.
+            local chosen = nil
+            if l.vias then
+                chosen = {}
+                for i, v in ipairs(l.vias) do
+                    chosen[i] = v
+                    for _, w in ipairs(p.plan.vias or {}) do
+                        if w.stop == v.stop and w.key.street == v.key.street and w.key.x == v.key.x and w.key.y == v.key.y then chosen[i] = w break end
+                    end
+                end
+            end
+            l.stop, l.vias, l.missing = n.stop, chosen, n.missing
+            if l.input then l.input.stop, l.input.choices = n.stop, chosen end
+        end
+        Log.step("route preview applied", { length = Util.round(Route.length or 0), revision = Route.version, kept = "the legs on screen" })
+        if Route.onChange then Route.onChange("preview applied") end
+        -- Reached or driven while the preview was worked out: the legs on screen were for the way before.
+        if progressed then Route.calculate("progress while previewing") end
+        return true
+    end
     Route.legs = p.legs
     Route.originX, Route.originY = p.originX or Route.originX, p.originY or Route.originY
     Route.legSerial = (Route.legSerial or 0) + 1
@@ -728,7 +941,7 @@ end
 
 -- The leg with its way in from the end of the last chosen road worked out again: a job in
 -- steps like legJob, whose result is { leg }.
-approachJob = function(input, opts, old, j, joinLength)
+rawApproachJob = function(input, opts, old, j, joinLength)
     local out = {}
     local jx, jy = old.pts[j * 2 - 1], old.pts[j * 2]
     -- The way the leg was going at the join: the new way in leaves it in that direction, never
@@ -797,6 +1010,8 @@ approachJob = function(input, opts, old, j, joinLength)
             leg.driven = driven
         else leg.driven = nil end
         leg.sig, leg.stop, leg.vias = input.sig, input.stop, input.choices
+        -- Made from the old leg with a part kept as it was: not from these inputs alone, so none are said.
+        leg.input = nil
         out.leg = leg
         return true
     end, out
@@ -810,7 +1025,7 @@ end
 -- the start of the leg, or from where the earlier road ends going on the way it was going,
 -- to the road driven in the one direction it was, so it arrives going that way. The road is
 -- driven in the search only to make it arrive so; what is left of that search is dropped.
-entryJob = function(input, opts, old, span)
+rawEntryJob = function(input, opts, old, span)
     local out = {}
     local sx, sy = input.x, input.y
     if span.jA then sx, sy = old.pts[span.jA * 2 - 1], old.pts[span.jA * 2] end
@@ -893,6 +1108,8 @@ entryJob = function(input, opts, old, span)
         leg.cost, leg.cum, leg.boxes, leg.groups, leg.at, leg.index, leg.onVia = nil, nil, nil, nil, nil, nil, nil
         leg.undoTo, leg.prev, leg.redoTo, leg.next = nil, nil, nil, nil
         leg.sig, leg.stop, leg.vias = input.sig, input.stop, input.choices
+        -- Made from the old leg with a part kept as it was: not from these inputs alone, so none are said.
+        leg.input = nil
         out.leg = leg
         return true
     end, out
@@ -929,17 +1146,30 @@ end
 -- time (PRD 8, 12) and, apart from both, the planned stays at the stops before it. `remaining`
 -- is what is left of the first leg while it is being followed; `speed` the steady speed or nil.
 function Route.etas(remaining, speed)
-    local out, distance, turns, stay = {}, 0, 0, 0
+    local out, distance, timed, turns, stay = {}, 0, 0, 0, 0
     for i, leg in ipairs(Route.legs) do
         local d = leg.length + leg.startGap + leg.endGap
         if i == 1 and remaining then d = remaining end
         distance = distance + d
+        timed = timed + Route.timeOf(leg, d)
         turns = turns + #(leg.roads or {})
-        local expected, steady = Route.estimates(distance, turns, speed)
+        local expected, steady = Route.estimates(distance, turns, speed, timed)
         out[#out + 1] = { stop = leg.stop, distance = distance, expected = expected, steady = steady, stay = stay, working = leg.pending or leg.waiting or nil }
         stay = stay + (leg.stop.dwell or 0) * 60
     end
     return out
+end
+
+-- The whole route's distance as the time takes it (Route.timeOf), with `remaining` for what
+-- is left of the first leg while it is being followed.
+function Route.timeTotal(remaining)
+    local sum = 0
+    for i, leg in ipairs(Route.legs) do
+        local d = leg.length + leg.startGap + leg.endGap
+        if i == 1 and remaining then d = remaining end
+        sum = sum + Route.timeOf(leg, d)
+    end
+    return sum
 end
 
 -- A road to be used, put on whichever leg it costs least to add it to (PRD 8, "Best
@@ -1534,6 +1764,8 @@ function Route.addArea(x, y, r, hard)
     if #plan.areas >= Route.AREAS then return false, "too many" end
     remember()
     plan.areas[#plan.areas + 1] = { x = math.floor(x), y = math.floor(y), r = r, hard = hard or nil }
+    -- (A preview asks whether this was all the change was: Route.preview.)
+    Route.areaAdded = true
     changed("area added")
     return true
 end
@@ -2064,8 +2296,19 @@ end
 -- this player plus a few seconds a turn; and the time at the speed now, only when the
 -- vehicle is moving steadily (nil otherwise), which ignores stops and turns ahead.
 Route.TURN_SECONDS = 3
-function Route.estimates(remaining, turns, speed)
-    local expected = Route.seconds(remaining) + (turns or 0) * Route.TURN_SECONDS
+-- The driving pace (`pace.drive`) is in tiles as the time takes them (Roads.REFERENCE_SPEED). It starts as the plain
+-- pace an older version saved, a prior, and each driving sample (weight min(seconds / 45, 0.2), so 1/45 for a one-second
+-- sample) takes that share of it away: `pace.prior` is what is left of the prior's share, 1 to start, times (1 - weight)
+-- for each sample. The pace is the player's own once the prior's share is at most PRIOR_MAX (5%), which by hand is
+-- ln(0.05) / ln(44/45) = 133.3, so 134 one-second samples (about two minutes at the wheel); a trip expected before that is
+-- not a sample for the statistics of how the estimate does (Travel.addLeg). `pace.plain` is the old plain pace, learned as
+-- before and kept for an older version, which reads it as its own.
+Route.PRIOR_MAX = 0.05
+-- `timed` is the distance as the time takes it (Route.timeOf: when driving, a slow road counts for more,
+-- a fast one for less); without it the distance is taken as it is. The steady time keeps the
+-- plain distance: it is the speed now held over the way.
+function Route.estimates(remaining, turns, speed, timed)
+    local expected = Route.seconds(timed or remaining) + (turns or 0) * Route.TURN_SECONDS
     local steady = nil
     if speed and speed > 2 then steady = remaining / speed end
     return expected, steady
@@ -2160,6 +2403,46 @@ function Route.Drafts.rows()
     return rows
 end
 function Route.Drafts.reset() Route.Drafts.load({}) end
+
+-- `d` tiles still to go of a leg (counted from its end, the way Trip's `remaining` is: the way
+-- from where the player is on the leg to its end, with the gap at the end) as the time takes them,
+-- from the leg's own roads: the part of the leg still ahead is weighed road by road, so what is
+-- left of a leg that began on a narrow road and goes on a wide one counts as the wide one. The gaps
+-- to and from the roads and a straight line count as they are. Only when driving: the speeds are
+-- the car's, and road width does not change how fast a person walks. A leg not yet weighed
+-- (Route.weigh) counts as it is, plain.
+function Route.timeOf(leg, d)
+    if not Route.env.driving() then return d end
+    local t = leg.timed
+    if leg.direct or not (t and t.done and t.pts == leg.pts and t.roads == leg.roads) then return d end
+    local n = #t.cum
+    if n < 2 then return d end
+    local total = t.cum[n]
+    local gap = math.min(d, leg.endGap or 0)
+    local along = d - gap
+    local extra = math.max(along - total, 0) -- the way to the road, plain
+    along = math.min(along, total)
+    local at = total - along -- how far along the roads the player is
+    local lo, hi = 1, n
+    while hi - lo > 1 do
+        local mid = math.floor((lo + hi) / 2)
+        if t.cum[mid] <= at then lo = mid else hi = mid end
+    end
+    local span = t.cum[lo + 1] - t.cum[lo]
+    local here = t.wcum[lo] + (span > 0 and (at - t.cum[lo]) / span or 0) * (t.wcum[lo + 1] - t.wcum[lo])
+    return (t.wcum[n] - here) + extra + gap
+end
+
+-- A whole leg as the time takes it.
+function Route.legTime(leg) return Route.timeOf(leg, leg.length + (leg.startGap or 0) + (leg.endGap or 0)) end
+
+-- The seconds a preview adds to the route it was made against (what the header's expected time would
+-- grow by when it is applied): the time distance and the turns of its legs against those of the legs
+-- it was compared with; never below nothing.
+function Route.previewSeconds(p)
+    local d = Route.seconds((p.timed or 0) - (p.beforeTimed or 0)) + ((p.turns or 0) - (p.beforeTurns or 0)) * Route.TURN_SECONDS
+    return math.max(0, d)
+end
 
 -- Seconds to cover a distance at the pace learned from this player.
 function Route.seconds(tiles)

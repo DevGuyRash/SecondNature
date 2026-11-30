@@ -145,6 +145,14 @@ Game.load(function() loaded = true end)
 settle()
 note("LOADED", tostring(loaded))
 note("READONLY", tostring(Store.readOnly))
+-- The pace this version drives with, as it was read (a tree that has no road pace says nothing).
+do
+    local okRoute, R = pcall(require, "KnoxAtlas/Route")
+    if okRoute and R.pace and R.pace.prior then note("PACE", tostring(R.pace.prior)) end
+    -- A trip waiting in the road estimate's file, and whether it ends as no sample.
+    local okTravel, Tv = pcall(require, "KnoxAtlas/Travel")
+    if okTravel and Tv.Road and Tv.pending then note("PENDING", tostring(Tv.pending.seeded), tostring(Tv.Road.dirty)) end
+end
 -- What the tree shows of the world it was given, before it changes anything.
 if mode == "reread" then
     local okJournal, J = pcall(require, "KnoxAtlas/Journal")
@@ -190,6 +198,17 @@ local hasWatched, Watched = pcall(require, "KnoxAtlas/Watched")
 if hasWatched and Watched.add then Watched.add((mode == "write" or mode == "fail") and "Base.Sledgehammer" or "Base.Axe", age) end
 local hasAccess, Access = pcall(require, "KnoxAtlas/Access")
 if hasAccess and Access.passed then Access.passed("100,200,110,210", { x = 102, y = 200, z = 0, edge = "N", code = "O" }, "d", "i", age) end
+-- Trips timed, as the travel statistics learn from them: seven trips (an interval needs five, and its coverage is judged by
+-- the trips after it) and one left waiting. Every tree has addLeg(expected, actual, trip) and finishTrip; this version's
+-- road pace is taken as learned, so its trips count.
+-- (A tree from before trips were told apart from legs has no finishTrip; it is given the legs and left to count them.)
+local Travel = require "KnoxAtlas/Travel"
+if Route.pace and Route.pace.prior then Route.pace.prior = 0 end
+for i = 1, 7 do
+    Travel.addLeg(100, 100 + 10 * i, Travel.finishTrip and (tag .. i) or nil)
+    if Travel.finishTrip then Travel.finishTrip() end
+end
+if Travel.finishTrip then Travel.addLeg(100, 130, tag .. "waiting") end
 age = age + 1
 Game.save("test")
 settle()

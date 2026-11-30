@@ -88,7 +88,8 @@ function Hud:prerender()
     local w = math.max(Theme.width(main, Theme.medium), Theme.width(sub), warn and Theme.width(warn) or 0) + 72
     w = Util.clamp(w, 260, getCore():getScreenWidth() * 0.5)
     local h = Theme.mediumH + Theme.smallH * (warn and 2 or 1) + 14
-    if math.abs(w - self.width) > 12 or h ~= self.height then
+    local grown = Navigate.stripWidth(self.width, w)
+    if grown or h ~= self.height then
         self:setWidth(w)
         self:setHeight(h)
     end
@@ -114,6 +115,8 @@ function Hud:prerender()
     end
     if self.arrow then self:DrawTextureAngle(self.arrow, 32, self.height / 2, angle) end
     local c = view.off and Theme.bad or Theme.text
+    -- Not room for the maneuver: the street's name is shortened, the distance is kept.
+    if Theme.width(main, Theme.medium) > self.width - 68 then main = (Navigate.lines(view, self.width - 68, Theme.medium)) end
     self:drawText(Theme.fit(main, self.width - 68, Theme.medium), 60, 5, c[1], c[2], c[3], 1, Theme.medium)
     self:drawText(Theme.fit(sub, self.width - 68), 60, 6 + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small)
     if warn then self:drawText(warn, 60, 6 + Theme.mediumH + Theme.smallH, Theme.bad[1], Theme.bad[2], Theme.bad[3], 1, Theme.small) end

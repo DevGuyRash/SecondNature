@@ -10,7 +10,13 @@ local Travel = { fuel = {}, eta = nil, dirty = false,
     -- How the intervals shown for trips not yet driven did: { n, hit }, held-out, newest forty.
     cover = { n = 0, hit = 0 },
     -- What was kept before trips were told apart from legs: per-leg samples, kept as they were and not used.
-    legacy = nil }
+    legacy = nil,
+    -- The rows of the estimate as 2.3.1 and earlier made it (per-trip statistics, the intervals' coverage and a trip
+    -- waiting), as they were read: kept exactly, written back exactly, and never used. The estimate now counts the speed
+    -- of each road (Route.timeOf), so what was learned against the plain one is another kind of number; an older version
+    -- reads and writes these rows as its own. The statistics of this estimate are in a file of their own
+    -- (Travel.Road, "roadtravel"), which an older version does not read.
+    kept = {} }
 
 Travel.CAP = 50
 Travel.MIN = 3 -- samples before a spread is shown
@@ -91,27 +97,33 @@ end
 -- trip `trip` (any text; nil is a leg that is a trip by itself). Legs are collected until the trip
 -- ends (Travel.finishTrip) and then count once. A trip left before its end (another trip's leg
 -- comes in) is not a sample: its total lacks the legs never driven.
-function Travel.addLeg(expected, actual, trip)
+-- `seeded`: the expectation was made with the driving pace still the one it was seeded with (Route.pace.prior: more
+-- than Route.PRIOR_MAX of the prior's share left), which is not this player's pace on roads: such a leg, and the trip it is in,
+-- is not a sample of how the estimate does.
+function Travel.addLeg(expected, actual, trip, seeded)
     -- Another trip's leg means the one waiting was given up, whether or not this leg is a
     -- reading: dropped first (GPT's review: a rejected leg left it to be counted by the next
     -- finish).
     local p = Travel.pending
     if p and p.trip ~= trip then
         Travel.pending, p = nil, nil
-        Travel.dirty = true
+        Travel.Road.dirty = true
         Travel.abandoned = (Travel.abandoned or 0) + 1
     end
     if expected <= 0 or actual <= 0 then return nil end
     -- A leg 150 times longer or shorter than expected is not a reading (as on loading).
     if math.abs(math.log(actual / expected)) > 5 then return nil end
     if trip == nil then
+        if seeded then return nil end
         Travel.commit(expected, actual)
         return Travel.eta
     end
     p = p or { trip = trip, e = 0, a = 0, legs = 0 }
     p.e, p.a, p.legs = p.e + expected, p.a + actual, p.legs + 1
+    -- A leg expected with the pace not yet learned from driving (seeded from the old one) makes its trip no sample.
+    if seeded then p.seeded = true end
     Travel.pending = p
-    Travel.dirty = true
+    Travel.Road.dirty = true
     return Travel.eta
 end
 
@@ -121,7 +133,8 @@ function Travel.finishTrip()
     local p = Travel.pending
     if not p then return nil end
     Travel.pending = nil
-    Travel.dirty = true
+    Travel.Road.dirty = true
+    if p.seeded then return nil end
     if math.abs(math.log(p.a / p.e)) > 5 then return nil end
     return Travel.commit(p.e, p.a)
 end
@@ -140,7 +153,7 @@ function Travel.commit(expected, actual)
     end
     Travel.eta = Travel.eta or Travel.new()
     Travel.add(Travel.eta, math.log(actual / expected))
-    Travel.dirty = true
+    Travel.Road.dirty = true
     return Travel.eta
 end
 
@@ -223,10 +236,9 @@ function Travel.rows()
     local rows = {}
     for key, o in pairs(Travel.offs) do rows[#rows + 1] = { t = "off", key = key, n = o.n, x = o.x, y = o.y, dismissed = o.dismissed } end
     for key, s in pairs(Travel.fuel) do rows[#rows + 1] = { t = "fuel", key = key, n = s.n, mean = s.mean, m2 = s.m2 } end
-    if Travel.eta then rows[#rows + 1] = { t = "eta", by = "trip", n = Travel.eta.n, mean = Travel.eta.mean, m2 = Travel.eta.m2 } end
     if Travel.legacy then rows[#rows + 1] = { t = "eta", n = Travel.legacy.n, mean = Travel.legacy.mean, m2 = Travel.legacy.m2 } end
-    if Travel.pending then rows[#rows + 1] = { t = "pending", trip = Travel.pending.trip, e = Travel.pending.e, a = Travel.pending.a, legs = Travel.pending.legs } end
-    if Travel.cover.n > 0 then rows[#rows + 1] = { t = "cover", n = Travel.cover.n, hit = Travel.cover.hit } end
+    -- What an older version wrote of the estimate: as it was.
+    for _, row in ipairs(Travel.kept) do rows[#rows + 1] = row end
     return rows
 end
 
@@ -237,13 +249,15 @@ function Travel.accept(row)
     if row.t == "fuel" and type(row.key) == "string" and ok(row) and row.mean >= 0 then return row end
     -- A log ratio past 5 is a leg 150 times longer or shorter than expected: not a reading.
     if row.t == "eta" and ok(row) and math.abs(row.mean) <= 5 and (row.by == nil or row.by == "trip") then return row end
+    -- A row of another estimator's (a marker this version does not know): kept as it is, never read as ours.
+    if row.t == "eta" and type(row.by) == "string" and row.by ~= "trip" then return row end
     if row.t == "pending" and type(row.trip) == "string" and finite(row.e) and row.e > 0 and finite(row.a) and row.a > 0 and finite(row.legs) and row.legs >= 1 then return row end
     if row.t == "cover" and finite(row.n) and row.n >= 0 and row.n <= Travel.COVER and finite(row.hit) and row.hit >= 0 and row.hit <= row.n then return row end
     if row.t == "off" and type(row.key) == "string" and finite(row.n) and finite(row.x) and finite(row.y) then return row end
     return nil
 end
 function Travel.load(rows)
-    Travel.fuel, Travel.eta, Travel.offs, Travel.pending, Travel.legacy = {}, nil, {}, nil, nil
+    Travel.fuel, Travel.eta, Travel.offs, Travel.pending, Travel.legacy, Travel.kept = {}, nil, {}, nil, nil, {}
     Travel.cover = { n = 0, hit = 0 }
     local contexts = 0
     for _, row in ipairs(rows or {}) do
@@ -253,15 +267,56 @@ function Travel.load(rows)
         if row.t == "fuel" and type(row.key) == "string" and ok(row) and contexts < Travel.CONTEXTS then
             Travel.fuel[row.key] = { n = row.n, mean = row.mean, m2 = row.m2 }
             contexts = contexts + 1
-        elseif row.t == "eta" and ok(row) then
-            -- Per-trip statistics are the ones used; from before trips were told apart from legs,
-            -- the samples were legs, not independent of each other, and are only kept.
-            if row.by == "trip" then Travel.eta = { n = row.n, mean = row.mean, m2 = row.m2 }
-            else Travel.legacy = { n = row.n, mean = row.mean, m2 = row.m2 } end
-        elseif row.t == "pending" and Travel.accept(row) then Travel.pending = { trip = row.trip, e = row.e, a = row.a, legs = row.legs }
-        elseif row.t == "cover" and Travel.accept(row) then Travel.cover = { n = row.n, hit = row.hit } end
+        elseif row.t == "eta" and ok(row) and row.by == nil then
+            -- From before trips were told apart from legs, the samples were legs, not independent of each other, and
+            -- are only kept.
+            Travel.legacy = { n = row.n, mean = row.mean, m2 = row.m2 }
+        elseif (row.t == "eta" or row.t == "pending" or row.t == "cover") and Travel.accept(row) then
+            -- The estimate of plain distance, as an older version learned it: kept as read, not used.
+            Travel.kept[#Travel.kept + 1] = row
+        end
     end
     Travel.dirty = false
 end
+
+-- The statistics of the estimate that counts the speed of each road: a file of its own ("roadtravel", Game.KEPT), a row
+-- of the same shapes (`eta` by trip, `cover`, `pending`). An older version has no such file and leaves it alone, as
+-- this version leaves the rows an older one wrote (Travel.kept). Read after the main file, which clears them.
+Travel.Road = { dirty = false }
+function Travel.Road.accept(row)
+    if row.t == "eta" and row.by == "trip" then return Travel.accept(row) end
+    if row.t == "pending" or row.t == "cover" then return Travel.accept(row) end
+    return nil
+end
+function Travel.Road.load(rows)
+    Travel.eta, Travel.pending = nil, nil
+    Travel.cover = { n = 0, hit = 0 }
+    for _, row in ipairs(rows or {}) do
+        if row.t == "eta" and row.by == "trip" and ok(row) then Travel.eta = { n = row.n, mean = row.mean, m2 = row.m2 }
+        elseif row.t == "pending" and Travel.accept(row) then
+            -- `seeded`: a leg of it was expected with the prior pace, so it ends as no sample, also after a restart.
+            Travel.pending = { trip = row.trip, e = row.e, a = row.a, legs = row.legs, seeded = row.seeded == true or nil }
+        elseif row.t == "cover" and Travel.accept(row) then Travel.cover = { n = row.n, hit = row.hit } end
+    end
+    Travel.Road.dirty = false
+end
+function Travel.Road.rows()
+    local rows = {}
+    if Travel.eta then rows[#rows + 1] = { t = "eta", by = "trip", n = Travel.eta.n, mean = Travel.eta.mean, m2 = Travel.eta.m2 } end
+    if Travel.pending then rows[#rows + 1] = { t = "pending", trip = Travel.pending.trip, e = Travel.pending.e, a = Travel.pending.a, legs = Travel.pending.legs, seeded = Travel.pending.seeded } end
+    if Travel.cover.n > 0 then rows[#rows + 1] = { t = "cover", n = Travel.cover.n, hit = Travel.cover.hit } end
+    return rows
+end
+-- An older version ran since the road estimate's file was written (the preferences are without the road pace it keeps): a trip
+-- waiting in it may have been driven on by that version, which this one never saw, so it is not known to be whole and ends
+-- as no sample. The file is written again with the mark. Returns the trip's name, or nil when none was waiting.
+function Travel.Road.olderRan()
+    local waiting = Travel.pending
+    if not waiting then return nil end
+    waiting.seeded = true
+    Travel.Road.dirty = true
+    return waiting.trip
+end
+function Travel.Road.reset() Travel.Road.load({}) end
 
 return Travel

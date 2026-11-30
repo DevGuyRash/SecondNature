@@ -506,7 +506,7 @@ local function tripView()
                 -- Streets the player has not discovered are not named.
                 if via[#via] ~= r.street.name and Game.known(leg.pts[r.from * 2 - 1], leg.pts[r.from * 2]) then via[#via + 1] = r.street.name end
             end
-            sub = Game.distance(d) .. "  -  " .. Util.duration(Route.seconds(d))
+            sub = Game.distance(d) .. "  -  " .. Util.duration(Route.seconds(Route.timeOf(leg, d)))
             if leg.pending then sub = t("working")
             elseif leg.direct then sub = sub .. "  -  " .. (WHY[leg.why] and t(WHY[leg.why]) or t("straightLine"))
             elseif #via > 0 then sub = sub .. "  -  " .. t("viaRoads", table.concat(via, ", ")) end
@@ -587,7 +587,7 @@ local function tripView()
     -- Two estimates, each saying what it assumes.
     local turns = 0
     for _, l in ipairs(Route.legs) do turns = turns + #(l.roads or {}) end
-    local expected, steady = Route.estimates(total, turns, Game.steadySpeed())
+    local expected, steady = Route.estimates(total, turns, Game.steadySpeed(), Route.timeTotal(view and view.remaining or nil))
     -- Time planned at the stops, said apart from the driving.
     local dwell = Route.dwellSeconds()
     local sub = Game.distance(total) .. "  -  " .. t("etaExpected", Util.duration(expected))
@@ -773,7 +773,10 @@ function Dock:prerender()
         self:drawTextureScaledAspect(Theme.icon(view.icon), x, top + 2, 26, 26, 1, Theme.accent[1], Theme.accent[2], Theme.accent[3])
         x = x + 34
     end
-    self:drawText(Theme.fit(view.title, self.width - x - 34, Theme.medium), x, top - 2, Theme.text[1], Theme.text[2], Theme.text[3], 1, Theme.medium)
+    local title = view.title
+    -- The maneuver line of the Navigate view gives way in the street's name, not the distance.
+    if view.fitTitle and Theme.width(title, Theme.medium) > self.width - x - 34 then title = view.fitTitle(self.width - x - 34, Theme.medium) end
+    self:drawText(Theme.fit(title, self.width - x - 34, Theme.medium), x, top - 2, Theme.text[1], Theme.text[2], Theme.text[3], 1, Theme.medium)
     if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10), x, top + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small) end
     self:drawRect(1, self.head - 2, self.width - 2, 1, 0.25, 1, 1, 1)
 end

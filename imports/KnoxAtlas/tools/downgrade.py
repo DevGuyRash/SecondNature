@@ -56,6 +56,12 @@ KNOWN_SAME = [
      "writes the mods' absolute folders back into the manifest (said once as the mods changed)"),
 ]
 
+# Keys of a row that an older release rewrites without, because it does not know them: only these, and only where
+# the rest of the row is there. The road pace is `driveRoad` (and what is left of its prior, `driveRoadPrior`) in the
+# prefs row, beside `drive`, the plain pace the older release reads and writes as its own; without them this version
+# seeds the road pace again from `drive`, as a prior, and its trips do not count in the statistics until it has learned.
+IGNORE_SAME = [(re.compile(r"/prefs(\.new)?\.txt$"), ("driveRoad", "driveRoadPrior"))]
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = "Contents/mods/KnoxAtlas/42/media/lua/client"
 STORE = CLIENT + "/KnoxAtlas/Store.lua"
@@ -227,7 +233,7 @@ def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, kno
     """A tree of the same format: it writes, and must keep every row this version wrote."""
     after = rows(zomboid)
     told = [l.split(" ", 1)[1] for l in lines if l.startswith("TOLD ")]
-    found = []
+    found, knownlost = [], []
     if code != 0:
         found.append(f"the session failed: {err.splitlines()[-1] if err else code}")
     if "LOADED true" not in lines:
@@ -242,8 +248,16 @@ def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, kno
     count = 0
     for path, old in kept.items():
         new = after.get(path, [])
+        ignored = next((keys for pattern, keys in IGNORE_SAME if pattern.search(path)), ())
         for row in old:
             count += 1
+            if ignored and isinstance(row, dict):
+                dropped = [k for k in ignored if k in row and not any(isinstance(r, dict) and k in r for r in new)]
+                if dropped:
+                    row = {k: v for k, v in row.items() if k not in dropped}
+                    note = f"{path}: the release rewrote the row without {', '.join(dropped)}, which it does not know; the rest of the row is there"
+                    if note not in knownlost:
+                        knownlost.append(note)
             if not any(covers(row, r) for r in new):
                 found.append(f"{path}: a row this version wrote is not there: {json.dumps(row, sort_keys=True)}")
         if re.search(r"/world(\.new)?\.txt$", path):
@@ -252,7 +266,7 @@ def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, kno
             if is_ and was and (is_[0] or 0) < (was[0] or 0):
                 found.append(f"{path}: the format went down from {was[0]} to {is_[0]}")
     files = sum(1 for p in before if p.startswith("Lua/"))
-    excused = excuse(found, known)
+    excused = excuse(found, known) + [f"known, {n}" for n in knownlost]
     if found:
         verdict = f"{len(found)} problem(s)"
     else:
@@ -297,6 +311,59 @@ def over(written_dir, zomboid):
     if zomboid.exists():
         shutil.rmtree(zomboid)
     shutil.copytree(written_dir, zomboid)
+
+
+TRAVEL_OLD = ("eta", "pending", "cover")
+
+
+def round_trip(name, zomboid, mode, problems):
+    """2.4.0 -> an older release -> 2.4.0: this version reads what the older one left (it wrote its own estimate rows
+    into travel.txt, and left the road estimate's file alone). The older release's rows of the estimate must come back
+    exactly as it wrote them (never converted, never turned into a sample), the road estimate's rows must still be there,
+    the road pace, whose key the older release dropped, must be seeded again, and a trip waiting in the road estimate's file
+    (which the older release may have driven part of) must end as no sample."""
+    mid = rows(zomboid)
+    code, lines, err = session(ROOT / CLIENT, zomboid, "reread", mode)
+    after = rows(zomboid)
+    found = []
+    if code != 0 or "LOADED true" not in lines:
+        found.append(f"the session failed: {err.splitlines()[-1] if err else code}")
+    travel = [p for p in mid if re.search(r"/travel\.txt$", p)]
+    road = [p for p in mid if re.search(r"/roadtravel\.txt$", p)]
+    if not travel or not road:
+        found.append("the session left no travel.txt or no roadtravel.txt (trips were not timed)")
+    for path in travel:
+        was = [r for r in mid[path] if isinstance(r, dict) and r.get("t") in TRAVEL_OLD]
+        now = [r for r in after.get(path, []) if isinstance(r, dict) and r.get("t") in TRAVEL_OLD]
+        if not was:
+            found.append(f"{path}: the older release wrote no row of the estimate (nothing to round-trip)")
+        # Written by the older release, read and written back by this one: the same rows (this version adds none to this file).
+        key = lambda r: json.dumps(r, sort_keys=True)
+        if sorted(map(key, was)) != sorted(map(key, now)):
+            found.append(f"{path}: the older release's rows of the estimate did not come back as they were: {sorted(map(key, was))} -> {sorted(map(key, now))}")
+    for path in road:
+        for row in mid[path]:
+            # (A trip waiting is replaced by the one this version's session then starts: not a loss.)
+            if isinstance(row, dict) and row.get("t") == "pending":
+                continue
+            if not any(covers(row, r) for r in after.get(path, [])):
+                found.append(f"{path}: a row of the road estimate is not there after the round trip: {json.dumps(row, sort_keys=True)}")
+    if "PACE 1" not in lines:
+        found.append("the road pace was not seeded again, with all of the prior's share, after the older release dropped its key")
+    # A trip waiting in the road estimate's file from before the downgrade: the older release may have driven some of it, which
+    # this version never saw, so it cannot be known to be whole. It is read as one that ends as no sample, and the file marked to be written again ("PENDING true true").
+    waiting = [r for p in road for r in mid[p] if isinstance(r, dict) and r.get("t") == "pending"]
+    if not waiting:
+        found.append("no trip was waiting in the road estimate's file to round-trip")
+    elif "PENDING true true" not in lines:
+        found.append("a trip waiting from before the downgrade is not marked as no sample, and could become one")
+    back = name.replace("to ", "round trip through ", 1)
+    if found:
+        for f in found:
+            print("  ", f)
+            problems.append(f"{back}: {f}")
+    else:
+        print(f"    {back}: its own rows of the estimate came back as written, the road estimate's rows kept, the road pace seeded again, the trip waiting marked as no sample")
 
 
 def main():
@@ -346,6 +413,7 @@ def main():
                     judge(name, zomboid, before, code, lines, err, problems, KNOWN_OLD)
                 else:
                     judge_same(name, zomboid, before, kept, ours, code, lines, err, problems, KNOWN_SAME)
+                    round_trip(name, zomboid, mode, problems)
 
         # A save in which the journal and the sightings files could not be written, so the container memory is on disk
         # newer than them, over a release that reads the marker files (2.3.1 has them): it knows nothing of the ledger,

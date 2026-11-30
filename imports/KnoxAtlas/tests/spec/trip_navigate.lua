@@ -606,10 +606,12 @@ test("what was kept before trips were told apart from legs is kept, not used, an
     Travel.addLeg(100, 120, "T9") Travel.addLeg(100, 150, "T9")
     Travel.cover = { n = 9, hit = 7 }
     Travel.eta = { n = 6, mean = 0.2, m2 = 0.05 }
-    Travel.load(Travel.rows())
+    -- The statistics of the estimate are a file of their own (Travel.Road); the main file keeps what an older version wrote.
+    local main, road = Travel.rows(), Travel.Road.rows()
+    Travel.load(main) Travel.Road.load(road)
     eq(Travel.pending.trip, "T9") eq(Travel.pending.legs, 2) eq(Travel.pending.a, 270) eq(Travel.eta.n, 6) eq(Travel.cover.hit, 7) eq(Travel.legacy.n, 7)
     eq(Travel.accept({ t = "pending", trip = "T", e = 0, a = 5, legs = 1 }), nil, "a trip that expected nothing") eq(Travel.accept({ t = "cover", n = 3, hit = 4 }), nil)
-    eq(Travel.accept({ t = "eta", by = "legs", n = 3, mean = 0, m2 = 0 }), nil)
+    eq(Travel.accept({ t = "eta", by = "legs", n = 3, mean = 0, m2 = 0 }) ~= nil, true, "another estimator's row is kept as it is, never read as ours")
     Travel.load({})
 end)
 

@@ -18,15 +18,46 @@ local Util = require "KnoxAtlas/Util"
 local Navigate = {}
 local t = Theme.t
 
+-- A line made of a street's name, shortened to fit `width` at `font` when it does not: the street
+-- is what gives way, never the rest (the maneuver and above all the distance, which is what the
+-- player reads it for). `make(name)` is the whole line for a name; `compact` is the line without
+-- "onto the street" (the maneuver and the distance; a function, made only when needed), and `bare` the distance alone, each tried when
+-- the one before does not fit, so what is returned fits whenever anything of it can.
+local function giveWay(make, name, width, font, compact, bare)
+    local whole = make(name)
+    if not width or Theme.width(whole, font) <= width then return whole end
+    local lo, hi = 0, #name - 1
+    while lo < hi do
+        local mid = math.ceil((lo + hi) / 2)
+        if Theme.width(make(string.sub(name, 1, mid) .. "..."), font) <= width then lo = mid else hi = mid - 1 end
+    end
+    if lo > 0 or Theme.width(make("..."), font) <= width then return make(string.sub(name, 1, lo) .. "...") end
+    local short = compact and compact()
+    if short and Theme.width(short, font) <= width then return short end
+    return bare or short or make("...")
+end
+
+-- The width the strip is to have: it grows at once when its text does not fit (a line cut for want
+-- of a few pixels is the thing that was seen), and is only made narrower when it is 12 px or more
+-- too wide, so it does not shiver. nil when it is as it should be.
+function Navigate.stripWidth(current, wanted)
+    if wanted > current or current - wanted > 12 then return wanted end
+    return nil
+end
+
 -- The two lines for the maneuver strip and the view's head: what to do, then where it leads.
-function Navigate.lines(view)
+-- With `width` (and the `font` it is drawn in) the first line is made to fit by shortening the
+-- street's name, never the distance.
+function Navigate.lines(view, width, font)
     if view.off and not view.direct then return t("offRoute"), t("toStop", view.stop.name, Game.distance(view.remaining)) end
     local sub = t("toStop", view.stop.name, Game.distance(view.remaining)) .. "  -  " .. Util.duration(view.seconds)
     if view.more > 0 then sub = sub .. "  " .. t("moreStops", tostring(view.more)) end
     -- A street the player has not discovered is not named.
     if view.turn then
         local street = Game.known(view.turn.x, view.turn.y) and view.turn.street or t("theRoad")
-        return t("turnIn", t("turn_" .. view.turn.kind, street), Game.distance(view.turnIn)), sub
+        local distance = Game.distance(view.turnIn)
+        return giveWay(function(name) return t("turnIn", t("turn_" .. view.turn.kind, name), distance) end, street, width, font,
+            function() return t("turnIn", t("turnShort_" .. view.turn.kind), distance) end, distance), sub
     end
     if view.direct then return t("headFor", view.compass, Game.distance(view.remaining)), sub end
     local x, y = Game.position()
@@ -135,7 +166,9 @@ function Navigate.view(placeMenu, centerOn)
                 run = centerOn and function() centerOn(e.stop.x, e.stop.y) end or nil }
         end
     end
-    return { title = title, sub = sub, rows = rows, icon = "map_arrowsoutheast", navigate = true }
+    -- The head's first line, made to fit the dock's width when it is drawn (Dock:prerender).
+    local fit = view and function(width, font) return (Navigate.lines(view, width, font)) end or nil
+    return { title = title, sub = sub, rows = rows, icon = "map_arrowsoutheast", navigate = true, fitTitle = fit }
 end
 
 return Navigate

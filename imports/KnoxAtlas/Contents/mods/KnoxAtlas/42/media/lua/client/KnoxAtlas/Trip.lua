@@ -231,11 +231,16 @@ function Trip.update(x, y, z)
     for _, t in ipairs(Trip.turns) do if t.at > at + 3 then turn = t break end end
     local remaining = math.max(total - at, 0) + leg.endGap
     if leg.direct or (total - at < 3) then remaining = Util.dist(x, y, stop.x, stop.y) end
-    local tail = 0
-    for i = 2, #Route.legs do tail = tail + Route.legs[i].length + Route.legs[i].startGap + Route.legs[i].endGap end
+    local tail, tailTime = 0, 0
+    for i = 2, #Route.legs do
+        local l = Route.legs[i]
+        tail = tail + l.length + l.startGap + l.endGap
+        tailTime = tailTime + Route.legTime(l)
+    end
+    local remainingTime = Route.timeOf(leg, remaining)
     Trip.view = { stop = stop, waiting = leg.waiting, remaining = remaining, total = remaining + tail, more = #Route.legs - 1, turn = turn, turnIn = turn and turn.at - at or nil,
         street = currentStreet(leg), direct = leg.direct or (not turn and total - at < 3) or false, off = isOff, offBy = off, compass = Util.compass(x, y, stop.x, stop.y),
-        final = not turn and not leg.direct, seconds = Route.seconds(remaining), totalSeconds = Route.seconds(remaining + tail), bearing = math.atan2(stop.y - y, stop.x - x) }
+        final = not turn and not leg.direct, seconds = Route.seconds(remainingTime), totalSeconds = Route.seconds(remainingTime + tailTime), bearing = math.atan2(stop.y - y, stop.x - x) }
     return Trip.view
 end
 

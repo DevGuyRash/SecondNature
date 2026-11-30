@@ -86,7 +86,7 @@ function Game.timeLegs(player, now)
             local actual = (Game.activeMs - legWatch.start) / 1000
             -- The legs of a trip are added up and count once, when it ends (Travel.addLeg).
             local Travel = require "KnoxAtlas/Travel"
-            local s = Travel.addLeg(legWatch.expected, actual, trip)
+            local s = Travel.addLeg(legWatch.expected, actual, trip, legWatch.seeded)
             local over = true
             for _, stop in ipairs(Route.plan.stops) do if not stop.done then over = false break end end
             if over then s = Travel.finishTrip() or s end
@@ -97,7 +97,8 @@ function Game.timeLegs(player, now)
     if v and not legWatch and player:getVehicle() then
         -- Turns counted as the route panel counts them: the roads on the leg.
         local turns = #((Route.legs[1] and Route.legs[1].roads) or {})
-        legWatch = { stop = stopId, start = Game.activeMs, expected = (Route.estimates(v.remaining, turns, nil)), driven = true }
+        legWatch = { stop = stopId, start = Game.activeMs, expected = (Route.estimates(v.remaining, turns, nil, Route.legs[1] and Route.timeOf(Route.legs[1], v.remaining))), driven = true,
+            seeded = Route.pace.prior > Route.PRIOR_MAX }
     end
     -- A leg partly walked is not a driving time.
 
@@ -666,6 +667,8 @@ Game.KEPT = {
         end },
     { name = "revisit", module = require "KnoxAtlas/Revisit" },
     { name = "travel", module = require "KnoxAtlas/Travel" },
+    -- The statistics of the estimate that counts road speed: a file an older version does not know (Travel.Road).
+    { name = "roadtravel", module = require("KnoxAtlas/Travel").Road },
     { name = "drafts", module = Route.Drafts },
     { name = "sightings", module = Sightings,
         after = function(m) m.prune(getGameTime():getWorldAgeHours(), Options.get("sightingLife")) end },
@@ -776,7 +779,20 @@ local function loader()
             if step() then stage = 4 end
         else
             local prefs = (Store.load("prefs") or {})[1] or {}
-            if prefs.drive then Route.pace.drive = prefs.drive end
+            -- `drive` is the plain pace an older version reads and writes as its own (tiles a second), kept as saved and
+            -- learned as before. The pace the estimate divides by counts road speed and is `driveRoad`, a key an older
+            -- version ignores; without it (the first time) it starts as the plain pace, a prior, with no samples.
+            if prefs.drive then Route.pace.plain = prefs.drive end
+            Route.pace.drive = type(prefs.driveRoad) == "number" and prefs.driveRoad or prefs.drive or Route.pace.drive
+            Route.pace.prior = type(prefs.driveRoadPrior) == "number" and Util.clamp(prefs.driveRoadPrior, 0, 1) or 1
+            if prefs.driveRoad == nil and prefs.drive then Log.info("pace", { what = "road pace seeded from the plain pace", pace = prefs.drive, why = "a prior until it has learned from driving; trips expected with it are not counted in the statistics" }) end
+            -- A trip waiting in the road estimate's file when the road pace was not saved with it: an older version ran in
+            -- between and may have driven some of the trip, which this version never saw. It is not known to be whole, so it
+            -- ends without becoming a sample.
+            if prefs.driveRoad == nil then
+                local trip = require("KnoxAtlas/Travel").Road.olderRan()
+                if trip then Log.info("travel", { what = "a trip waiting is not counted", trip = trip, why = "an older version ran since it was saved, so it is not known to be whole" }) end
+            end
             if prefs.walk then Route.pace.walk = prefs.walk end
             Vehicles.fuel = prefs.fuel or {}
             Route.objective, Route.avoidHighways = prefs.objective or "fast", prefs.avoidHighways or false
@@ -867,7 +883,7 @@ end
 
 local function savePrefs()
     if not (Route.dirty or Route.paceDirty) then return end
-    local ok = Store.save("prefs", { { drive = Route.pace.drive, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, hud = Options.hud, plan = Route.plan, drafts = Route.Drafts.fromPrefs and Route.drafts or nil } })
+    local ok = Store.save("prefs", { { drive = Route.pace.plain, driveRoad = Route.pace.drive, driveRoadPrior = Route.pace.prior, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, hud = Options.hud, plan = Route.plan, drafts = Route.Drafts.fromPrefs and Route.drafts or nil } })
     if ok then Route.dirty, Route.paceDirty = false, false end
 end
 

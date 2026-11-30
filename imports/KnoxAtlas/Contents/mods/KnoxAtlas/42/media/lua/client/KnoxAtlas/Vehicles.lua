@@ -5,6 +5,7 @@ local Log = require "KnoxAtlas/Log"
 local Snap = require "KnoxAtlas/Snap"
 local Util = require "KnoxAtlas/Util"
 local Travel = require "KnoxAtlas/Travel"
+local Roads = require "KnoxAtlas/Roads"
 local Fuel = require "KnoxAtlas/Fuel"
 local Vehicles = { fuel = {}, sample = nil }
 
@@ -90,7 +91,43 @@ function Vehicles.tick(player, now)
         local slot = driving and "drive" or (not v and "walk" or nil)
         if slot then
             local weight = math.min(dt / 45, 0.2)
-            Route.pace[slot] = Route.pace[slot] * (1 - weight) + rate * weight
+            -- The driving pace is in the units the estimate divides by (Route.timeOf): tiles as the time takes
+            -- them, so a sample's distance counts for REFERENCE_SPEED / Roads.speed of the road under the car, and
+            -- as it is off any road. Walking is plain distance, as the estimate counts it.
+            local sample, skip = rate, false
+            if slot == "drive" and Roads.ready then
+                local edge, seg, capped = Roads.under(x, y, 12, Vehicles.hint)
+                if capped then
+                    -- The look was cut short by the cap (Roads.UNDER_CAP), so a road found may not be the nearest and none
+                    -- found may be there: the sample is not used for the road pace, neither learned as plain nor counted,
+                    -- candidate or not. Said now and then.
+                    skip = true
+                    -- (The road found, if any, is kept only as where to start the next look. A look that is cut short never confirms
+                    -- it, so where the cap is reached every time (more than Roads.UNDER_CAP segments of a stretch in the cells about
+                    -- the car) no sample is used for the road pace: the road pace does not learn in so dense a place, as the
+                    -- CHANGELOG says; the plain pace does.)
+                    Vehicles.hint = edge and { edge = edge, seg = seg, confirmed = false } or nil
+                    Vehicles.capped = (Vehicles.capped or 0) + 1
+                    if Vehicles.capped == 1 or Vehicles.capped % 100 == 0 then
+                        Log.info("vehicle", { what = "road under the car not found within the cap", capped = Vehicles.capped, cap = Roads.UNDER_CAP, why = "the sample is not used for the road pace" })
+                    end
+                elseif edge then
+                    -- A full look found it: confirmed, so the next look may start and end there.
+                    Vehicles.hint = { edge = edge, seg = seg, confirmed = true }
+                    sample = rate * Roads.REFERENCE_SPEED / Roads.speed(edge.street)
+                else
+                    Vehicles.hint = nil
+                end
+            end
+            if slot == "drive" then
+                -- The plain pace an older version reads, learned as it was, whatever the road.
+                Route.pace.plain = Route.pace.plain * (1 - weight) + rate * weight
+            end
+            if not skip then
+                Route.pace[slot] = Route.pace[slot] * (1 - weight) + sample * weight
+                -- What is left of the prior's share (Route.PRIOR_MAX).
+                if slot == "drive" then Route.pace.prior = Route.pace.prior * (1 - weight) end
+            end
             Route.paceDirty = true
         end
     end

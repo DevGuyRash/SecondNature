@@ -115,14 +115,15 @@ end
 -- the player knows the building (an undiscovered place is not offered). When the step returns true,
 -- out.list is { { building, off (tiles from the route still to go), ahead (tiles along it), loaded,
 -- squares, skipped, pumps = { {x, y, level} } } } the shortest way there first (way = ahead + off), at most Gas.LIMIT,
--- out.found how many were within reach and ahead, out.behind how many lay behind, out.version the
+-- out.found how many were within reach and ahead, out.behind how many lay behind, out.hidden how many
+-- more lay within reach and ahead in places the player has not discovered (not offered), out.version the
 -- route's number and out.progress how far along the leg the player was when it was begun.
 function Gas.job(known)
-    local out = { list = {}, found = 0, behind = 0, restarts = 0 }
+    local out = { list = {}, found = 0, behind = 0, hidden = 0, hiddenAhead = {}, restarts = 0 }
     local C = Gas.COST
     local st
     local function begin()
-        out.list, out.found, out.behind, out.version, out.progress = {}, 0, 0, Gas.env.version(), Gas.env.progress()
+        out.list, out.found, out.behind, out.hidden, out.hiddenAhead, out.version, out.progress = {}, 0, 0, 0, {}, Gas.env.version(), Gas.env.progress()
         st = { phase = "line", feed = Gas.env.lineStepper(), pts = {}, cum = { 0 }, n = 0, nb = 0, bx1 = {}, by1 = {}, bx2 = {}, by2 = {},
             rooms = stationRooms(), r = 1, i = 1, seen = {}, short = {}, look = 1 }
     end
@@ -180,7 +181,18 @@ function Gas.job(known)
     -- A measured station goes into the shortlist, the nearest along the route first.
     local function keep(c)
         if not c.best or c.best > Gas.REACH then return end
+        if c.drop and c.unknown then return end
         if c.drop then out.behind = out.behind + 1 return end
+        -- A station in a place the player has not discovered is not offered, but is counted, so that
+        -- an empty list can say why (and how many there are) instead of "none".
+        -- How far along each lies is kept, one number each, so the count can be moved on as the listed ones are. There are
+        -- no more of them than there are gas stations in the map (buildings with a gas station room, a few dozen in a
+        -- map of this size; not counted on the game's own map here), so the array is not capped.
+        if c.unknown then
+            out.hidden = out.hidden + 1
+            out.hiddenAhead[#out.hiddenAhead + 1] = c.aheadAt
+            return
+        end
         out.found = out.found + 1
         local entry = { building = c.b, off = c.best, ahead = c.aheadAt, way = c.best + c.aheadAt, loaded = false, pumps = {}, squares = 0, skipped = 0 }
         local short = st.short
@@ -239,9 +251,9 @@ function Gas.job(known)
                         local b = World.buildings[index]
                         units = units + C.station
                         -- Not near the line at all: left out at once, by the box of the whole line.
-                        if b and st.n > 0 and (not known or known(b)) and b.cx >= st.minx - Gas.REACH and b.cx <= st.maxx + Gas.REACH
+                        if b and st.n > 0 and b.cx >= st.minx - Gas.REACH and b.cx <= st.maxx + Gas.REACH
                             and b.cy >= st.miny - Gas.REACH and b.cy <= st.maxy + Gas.REACH then
-                            local c = { b = b, phase = "a", k = 1, dist = {} }
+                            local c = { b = b, phase = "a", k = 1, dist = {}, unknown = (known and not known(b)) or nil }
                             if st.nb == 0 then
                                 -- A line of one point: how far it is from that.
                                 c.best, c.aheadAt, c.drop = Util.dist(b.cx, b.cy, st.pts[1], st.pts[2]), 0, false
@@ -318,6 +330,11 @@ function Gas.publish(out, reach)
             if s.ahead < 0 then out.behind = out.behind + 1 else kept[#kept + 1] = s end
         end
         out.list, out.progress = kept, out.progress + moved
+        -- Those in places not discovered, moved on the same way: one now behind is not counted.
+        local ahead = {}
+        for _, a in ipairs(out.hiddenAhead) do if a - moved >= 0 then ahead[#ahead + 1] = a - moved end end
+        out.hiddenAhead = ahead
+        out.hidden = #ahead
     end
     for _, s in ipairs(out.list) do s.past = flag(s, reach) end
     return true

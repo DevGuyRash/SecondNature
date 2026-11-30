@@ -28,10 +28,8 @@ local FILE = "AutoMindful/rejoin.txt"
 -- shown on every visit to the menu. pat: when the join under way began.
 -- since: when the first of the tries in a row began (for "Keep trying for").
 -- pok: the game said the join under way connected (the evidence menuStart needs).
--- lastAuto: whether the last join settled was ours (for OnConnected, should
--- menuStart have settled it first).
 -- last: when the last try began (a streak long cold starts again).
-local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "lastAuto"}
+local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -110,7 +108,7 @@ local refusals = {
         "UI_OnConnectFailed_InvalidServerPassword", "UI_servers_InvalidServerPassword", "UI_OnConnectFailed_UserPasswordRequired",
         "UI_OnConnectFailed_InvalidUsername", "UI_OnConnectFailed_ModRequired", "UI_OnConnectFailed_DebugNotAllowed"},
         words = {"wrong username or password", "unknown account", "does not match server version", "wrong server password",
-            "account password is required", "invalid username", "debug connection is not allowed"}},
+            "account password is required", "invalid username", "debug connection is not allowed", "is not installed"}},
 }
 -- A kick for a restart (restart tools kick everyone first) is a restart, not the server's say.
 local restartWords = {"restart", "reboot", "shut down", "shutdown", "maintenance", "update"}
@@ -219,6 +217,8 @@ function Rejoin.hook()
     local back = ConnectToServer.onBackButton
     if back then ConnectToServer.onBackButton = function(self, ...)
         if Rejoin.auto and self.connecting and not Rejoin.pressingBack then pcall(Rejoin.cancel) end
+        -- A join given up on is not the server to remember.
+        if self.connecting then pcall(Rejoin.dropPending) end
         Rejoin.auto = false
         return back(self, ...)
     end end
@@ -236,6 +236,13 @@ function Rejoin.hook()
     if failed then ConnectToServer.OnConnectFailed = function(self, ...)
         pcall(Rejoin.dropPending)
         return failed(self, ...)
+    end end
+    -- A co-op join (a Steam host) is not a server to rejoin: whatever was under way is not it.
+    local coop = ConnectToServer.connectCoop
+    if coop then ConnectToServer.connectCoop = function(self, ...)
+        Rejoin.auto, Rejoin.joining = false, nil
+        pcall(Rejoin.dropPending)
+        return coop(self, ...)
     end end
     local onConnected = ConnectToServer.OnConnected
     ConnectToServer.OnConnected = function(self, ...)
@@ -258,7 +265,6 @@ local function promote(data)
     data.ip, data.port, data.name, data.user = data.pip, data.pport, data.pname, data.puser
     local auto = data.pauto == "1"
     data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat, data.pok = nil, nil, nil, nil, nil, nil, nil
-    data.lastAuto = auto and "1" or nil
     -- A join the player made themselves: a fresh start, whatever held it.
     if not auto then data.tries, data.since, data.last, data.held, data.told = nil, nil, nil, nil, nil end
     return true, auto
@@ -268,11 +274,7 @@ Rejoin.promote = promote
 function Rejoin.connected()
     local data = Rejoin.load()
     local promoted, auto = promote(data)
-    if not promoted then
-        -- Settled already (Lua started on the way in): the last join is this one.
-        if not data.ip then return end
-        auto = data.lastAuto == "1"
-    end
+    if not promoted then return end
     -- Our try found no character (it died): the game asks for a new one, and
     -- rejoining waits until the player has joined again themselves.
     local exists = read(function() return checkSavePlayerExists() end, true)
@@ -344,14 +346,18 @@ function Rejoin.tick()
     if data.goNow then
         -- The countdown already ran on the dropped server's screen: the first
         -- try at once. Read once, whatever happens next.
-        Rejoin.goNow, data.goNow = true, nil
+        Rejoin.goNow, Rejoin.goNowAt, data.goNow = true, getTimestampMs(), nil
         Rejoin.save(data)
     end
     if failed then
         local kind = Rejoin.refusal(ConnectToServer.instance.failMessage or read(function() return ConnectToServer.instance.connectLabel.name end, nil))
         if kind then hold(data, kind) end
     end
-    if not failed and not Rejoin.onMenu() then Rejoin.deadline, Rejoin.goNow = nil, nil; Rejoin.hide(); return end
+    if not failed and not Rejoin.onMenu() then
+        -- A join-at-once not used within a few seconds (the menu stayed busy) lapses.
+        if Rejoin.goNow and getTimestampMs() - (Rejoin.goNowAt or 0) > 15000 then Rejoin.goNow = nil end
+        Rejoin.deadline = nil; Rejoin.hide(); return
+    end
     local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
     -- A note, once (until its reason changes), with nothing to join.
     local function note(key, line, color)

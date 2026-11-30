@@ -434,24 +434,6 @@ do
 end
 print("PASS a server without the mod is still the one remembered")
 
-do
-    -- Our join, settled as Lua started on the way in (before the game's OnConnected),
-    -- still sees that the character there died.
-    reload()
-    local data = Rejoin.load(); data.held, data.told, data.newCharacter, data.tries, data.since, data.ip, data.port = nil, nil, nil, nil, nil, "10.0.0.5", "16261"; Rejoin.save(data)
-    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
-    joins, now = {}, 20000000
-    Rejoin.tick(); now = now + 10000; Rejoin.tick()
-    assert(#joins == 1)
-    ConnectToServer.OnConnectionStateChanged(ConnectToServer.instance, "Connected")
-    reload()
-    assert(Rejoin.load().lastAuto == "1" and not Rejoin.load().pip)
-    savedPlayer = false
-    Rejoin.connected()
-    savedPlayer = true
-    assert(Rejoin.load().newCharacter == "1")
-end
-print("PASS our join settled on the way in still notices a dead character")
 
 do
     -- The server's own password changed: a retry will not fix it. A kick that says the
@@ -489,12 +471,24 @@ do
     intervalS, forMinutes = 300, 5
     assert(not Rejoin.outOfTime({tries = "1", since = "0"}, 300000) and Rejoin.outOfTime({tries = "2", since = "0"}, 600000))
     intervalS, forMinutes = 30, 60
-    -- A join-at-once unused because the menu was busy (Options open) does not fire later.
+    -- A join-at-once unused because the menu stayed busy (Options open) lapses after a
+    -- few seconds; a menu that is busy only for its first moment still gets it.
     reload()
     data = Rejoin.load(); data.goNow = "1"; Rejoin.save(data)
     MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = false, false
     Rejoin.tick()
-    assert(not Rejoin.goNow and Rejoin.load().goNow == nil)
+    assert(Rejoin.goNow and Rejoin.load().goNow == nil, "kept a moment")
+    now = now + 16000
+    Rejoin.tick()
+    assert(not Rejoin.goNow, "lapsed")
+    -- A server that needs a mod the player lacks: a retry will not install it.
+    assert(Rejoin.refusal('Mod "Hydrocraft" is not installed [ModID: Hydrocraft, WorkshopID: 1]') == "login")
+    -- Abort while connecting drops the join under way; a co-op join does too.
+    ConnectToServer.instance:connect(multiplayer, "Third", "alice", "x", "10.0.0.8", "", "16400")
+    ConnectToServer.instance.connecting = true
+    ConnectToServer.onBackButton(ConnectToServer.instance)
+    ConnectToServer.instance.connecting = false
+    assert(Rejoin.load().pip == nil, "aborted: not remembered")
 end
 print("PASS a cold streak starts again, one retry always happens, an unused join-at-once is dropped")
 print("Rejoin PASS")

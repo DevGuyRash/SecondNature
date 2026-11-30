@@ -476,6 +476,7 @@ function Views.kitchen(window)
         count(rows, "Lighters and matches", summary.starters)
     end
     head(rows, "Settings")
+    toggle(window, rows, "autocookGuard")
     toggle(window, rows, "recoveryCook")
     toggle(window, rows, "recoverySoup")
     toggle(window, rows, "recoveryRotten")
@@ -509,6 +510,7 @@ function Views.settings(window)
         if id == "recoveryCook" then choice(window, rows, "cookTraining") end
     end
     head(rows, "Body")
+    choice(window, rows, "foodTooltip")
     choice(window, rows, "foodHover")
     head(rows, "Window and menu")
     rows[#rows + 1] = {kind="setting", label="Open and close key", value=window.capturing and (window.keyTaken and (window.keyTaken .. " is in use. Try another") or "Press a key, Esc to cancel")

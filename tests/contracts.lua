@@ -507,7 +507,7 @@ test("yoga level caps use level changes when XP is not recoverable",function()
     local p=T.playerNew(); p.yoga={9,97,100}
     assert(C.start(p,"yoga",false)); assert(T.run(p,5).mode=="recovery")
     assert(#p.cards==1 and p.cards[1].title=="Yoga session complete")
-    assert(p.cards[1].detail:find("Yoga level 9 → 10",1,true) and not p.cards[1].detail:find("XP",1,true))
+    assert(p.cards[1].detail:find("Yoga level 9 to 10",1,true) and not p.cards[1].detail:find("XP",1,true))
 end)
 test("stopping does not invent XP and idle, rejected, or already-capped requests do not show cards",function()
     local p=T.playerNew()

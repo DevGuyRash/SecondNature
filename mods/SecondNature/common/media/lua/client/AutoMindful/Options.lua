@@ -20,6 +20,8 @@ Options.windowText = {
     cyclePolicy = {"Training both"},
     dietGoal = {"Diet goal"},
     foodHover = {"Nutrition on food", "What hovering over food shows: what eating it does to this survivor now."},
+    autocookGuard = {"Watch stoves you turn on", "With food inside, an oven or microwave you switch on is switched off once everything is cooked, before anything burns."},
+    foodTooltip = {"Food tooltip", "Whose tooltip food shows: Second Nature's, with freshness, cooking times and effects, or the game's with ours under it."},
     cookTraining = {"Cooking practice", "When nobody is hungry, cooks raw food from the cupboards for Cooking XP and puts it back cold. What you carry is left alone."},
     logLevel = {"Log detail"},
 }
@@ -47,6 +49,9 @@ Options.scoutingLabel = "Scout nearby for supplies"
 Options.scoutingHelp = "When you need supplies, walk to a nearby source or inspect an unknown container on the same floor, then return. Danger, manual movement or Stop cancels the trip."
 local search = settings:getOption("searchNearby") or settings:addTickBox("searchNearby",
     Options.scoutingLabel, true, Options.scoutingHelp)
+local guardOption = settings:getOption("autocookGuard") or settings:addTickBox("autocookGuard",
+    "Watch stoves you turn on", true, "With food inside, an oven or microwave you switch on is switched off once everything is cooked, before anything burns.")
+function Options.autocookGuard() return guardOption:getValue() == true end
 local practice = settings:getOption("practiceCare") or settings:addTickBox("practiceCare",
     "Use Yoga or Meditation for relief when useful", true,
     "When a suitable practice is likely to help, take a bounded care break without using up a training turn. Food, water, medicine and ready reading still take priority.")
@@ -193,6 +198,24 @@ function Options.foodHoverIndex()
 end
 choices("foodHover", hovers, Options.foodHoverIndex)
 function Options.foodHover() return hovers[Options.foodHoverIndex()].id end
+
+-- PZ stores the combo's index. Keep this order stable.
+local tooltips = {
+    {id="full", label="Second Nature's", help="In place of the game's for food: its state, when it goes stale and rots, cooking and burning times measured as it heats, what eating it does, and nutrition."},
+    {id="below", label="The game's, ours under it", help="The game's tooltip (and other mods' additions) with Second Nature's nutrition part under it."},
+}
+local tooltip = settings:getOption("foodTooltip")
+if not tooltip then
+    tooltip = settings:addComboBox("foodTooltip", "Food tooltip", "Whose tooltip food shows.")
+    for _, entry in ipairs(tooltips) do tooltip:addItem(entry.label) end
+    tooltip:setValue(1)
+end
+function Options.foodTooltipIndex()
+    local index = tonumber(tooltip:getValue())
+    return index and tooltips[index] and index or 1
+end
+choices("foodTooltip", tooltips, Options.foodTooltipIndex)
+function Options.foodTooltip() return tooltips[Options.foodTooltipIndex()].id end
 
 function Options.cycleIndex()
     local index = tonumber(cycle:getValue())

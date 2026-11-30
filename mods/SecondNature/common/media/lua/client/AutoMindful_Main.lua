@@ -12,6 +12,7 @@ ZenMoodle.watch()
 require "ISUI/ISToolTipInv"
 require "XpSystem/ISUI/ISHealthPanel"
 local FoodHover = require "AutoMindful/FoodHover"
+local Autocook = require "AutoMindful/Autocook"
 local HealthPanel = require "AutoMindful/HealthPanel"
 FoodHover.install()
 HealthPanel.install()
@@ -30,6 +31,7 @@ local function onGameStart()
     -- Mods loaded after this one may have replaced these since: wrap what is there now.
     FoodHover.install()
     HealthPanel.install()
+    Autocook.hookManual()
 end
 
 local function keyPressed(key)
@@ -50,8 +52,14 @@ if old then
         Events.OnSave.Remove(old.save)
         Events.EveryOneMinute.Remove(old.save)
     end
+    if old.autocookMenu then Events.OnFillWorldObjectContextMenu.Remove(old.autocookMenu) end
+    if old.autocookTick and Events.OnPlayerUpdate then Events.OnPlayerUpdate.Remove(old.autocookTick) end
 end
-AutoMindful.uiEvents = {context=WorldMenu.fill, key=keyPressed, start=onGameStart, playerReady=ZenMoodle.onPlayerReady, save=Log.flush}
+AutoMindful.uiEvents = {context=WorldMenu.fill, key=keyPressed, start=onGameStart, playerReady=ZenMoodle.onPlayerReady, save=Log.flush,
+    autocookMenu=Autocook.fill, autocookTick=Autocook.onPlayerUpdate}
+Events.OnFillWorldObjectContextMenu.Add(Autocook.fill)
+if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(Autocook.onPlayerUpdate) end
+Autocook.hookManual()
 Events.OnFillWorldObjectContextMenu.Add(WorldMenu.fill)
 Events.OnKeyPressed.Add(keyPressed)
 Events.OnGameStart.Add(onGameStart)

@@ -4,8 +4,11 @@
 -- minutes it rises by getLoosingXpTick (10), any XP gained in the skill takes
 -- 3000 off it, and once it is past 20000 the skill loses getLoosingXpValue
 -- (1) XP each time the timer crosses a multiple of 1200. Past 31000 it starts
--- again from 0. The forecast replays those steps from the saved timer, so it
--- is exact while nothing is trained.
+-- again from 0. The forecast replays those steps from the saved timer, so
+-- when the next loss comes is exact while nothing is trained. How much each
+-- loss takes is not: the game scales it like any XP (protein for Strength,
+-- traits, boosts, sandbox), takes nothing while the survivor sleeps, and
+-- none from Fitness while weight keeps Fitness XP from changing.
 local Clock = require "AutoMindful/Clock"
 
 local SkillDecay = {}
@@ -29,11 +32,6 @@ local function tick(timer)
     return type(value) == "number" and value > 0 and value or 10
 end
 
-local function loss()
-    local value = getLoosingXpValue and read(function() return getLoosingXpValue() end, nil)
-    return type(value) == "number" and value < 0 and -value or 1
-end
-
 -- One EveryTenMinutes step, as XpUpdate.everyTenMinutes takes it.
 function SkillDecay.step(timer, mod)
     timer = timer + tick(timer)
@@ -47,12 +45,13 @@ end
 
 -- From a saved timer and mod, the game minutes to each of the next `count`
 -- losses, the first step being `first` minutes away. The timer only changes
--- every ten minutes, so the replay is kept until it does.
-local replayed = {}
+-- every ten minutes, so each replay is kept (a few, one per skill) until it does.
+local replayed, kept = {}, 0
 function SkillDecay.replay(timer, mod, count, first)
     local key = timer .. ":" .. mod .. ":" .. count
     local steps = replayed[key]
     if not steps then
+        if kept >= 8 then replayed, kept = {}, 0 end
         steps = {}
         local step = 0
         for _ = 1, horizon do
@@ -64,7 +63,7 @@ function SkillDecay.replay(timer, mod, count, first)
             end
             step = step + 1
         end
-        replayed = {[key] = steps}
+        replayed[key], kept = steps, kept + 1
     end
     local times = {}
     for index, step in ipairs(steps) do times[index] = (first or 10) + step * 10 end
@@ -72,8 +71,8 @@ function SkillDecay.replay(timer, mod, count, first)
 end
 
 -- {skill, level, xp, over = XP above the line for this level, losing = losses
--- under way, next = minutes to the next loss, levelIn = minutes until the
--- level is lost (nil past the horizon), per = XP each loss takes}, or nil.
+-- under way, next = minutes to the next loss, held = Fitness XP held by
+-- weight}, or nil.
 function SkillDecay.forecast(player, skill)
     local keys, perk = SkillDecay.skills[skill], Perks and Perks[skill]
     if not keys or not perk or not player then return nil end
@@ -84,15 +83,11 @@ function SkillDecay.forecast(player, skill)
     local level = read(function() return player:getPerkLevel(perk) end, 0)
     local xp = read(function() return player:getXp():getXP(perk) end, 0)
     local line = level >= 1 and read(function() return PerkFactory.getPerk(perk):getTotalXpForLevel(level) end, nil) or nil
-    local per = loss()
-    local out = {skill = skill, level = level, xp = xp, per = per, timer = timer, losing = timer > SkillDecay.start}
-    if xp <= 0 then return out end
-    -- The level goes once XP falls below its line: this many losses.
-    local needed = line and math.floor((xp - line) / per) + 1 or 1
-    out.over = line and xp - line or nil
-    local times = SkillDecay.replay(timer, mod, math.max(1, needed), Clock.untilTick(10))
-    out.next = times[1]
-    if line and #times >= needed then out.levelIn = times[needed] end
+    local out = {skill = skill, level = level, xp = xp, timer = timer, losing = timer > SkillDecay.start,
+        over = line and math.max(0, xp - line) or nil}
+    out.held = skill == "Fitness" and read(function() return not player:getNutrition():canAddFitnessXp() end, false) == true
+    if xp <= 0 or out.held then return out end
+    out.next = SkillDecay.replay(timer, mod, 1, Clock.untilTick(10))[1]
     return out
 end
 
@@ -104,32 +99,32 @@ function SkillDecay.tooltip(f)
     local Theme = require "AutoMindful/Theme"
     local c = Theme.colors
     local function both(minutes) return Clock.game(minutes) .. " (" .. Clock.real(Clock.realSeconds(minutes)) .. " real)" end
+    local every = Clock.game(SkillDecay.every)
     local lines = {rgb(c.muted) .. Theme.brand .. ": going untrained"}
-    if f.xp <= 0 or not f.next then
+    if f.held then
+        lines[#lines + 1] = rgb(c.muted) .. "Your weight holds Fitness XP where it is: none is lost while it does."
+    elseif f.xp <= 0 or not f.next then
         lines[#lines + 1] = rgb(c.good) .. "No XP to lose."
     elseif f.losing then
-        lines[#lines + 1] = rgb(c.warn) .. "Losing " .. f.per .. " XP every " .. Clock.game(SkillDecay.every) .. ": next in " .. both(f.next) .. "."
+        lines[#lines + 1] = rgb(c.warn) .. "Losing XP about every " .. every .. ": next in " .. both(f.next) .. "."
     else
-        lines[#lines + 1] = rgb(c.text) .. "Starts losing " .. f.per .. " XP in " .. both(f.next) .. ", then every " .. Clock.game(SkillDecay.every) .. "."
+        lines[#lines + 1] = rgb(c.text) .. "Starts losing XP in " .. both(f.next) .. ", then about every " .. every .. " for a week."
     end
-    if f.levelIn and f.level >= 1 then
-        lines[#lines + 1] = rgb(f.losing and c.bad or c.muted) .. "Level " .. f.level .. " lost in " .. both(f.levelIn) .. " if not trained."
+    if f.over and f.level >= 1 and f.next then
+        lines[#lines + 1] = rgb(f.over < 10 and c.warn or c.muted) .. string.format("%.1f XP above level %d's line; none is lost while asleep.", f.over, f.level)
     end
-    lines[#lines + 1] = rgb(c.faint) .. "Any " .. f.skill .. " XP puts it off " .. Clock.game(SkillDecay.trained) .. "."
+    lines[#lines + 1] = rgb(c.faint) .. "Each " .. f.skill .. " XP gain winds the timer back " .. Clock.game(SkillDecay.trained) .. ", up to a limit."
     return table.concat(lines, " <LINE> ")
 end
 
--- Coming up on the Body tab: the next loss, and the level when it goes; one
--- event when the next loss is the one that takes the level.
+-- Coming up on the Body tab: each skill's next loss, in warning colour when
+-- little XP is left above its level's line.
 function SkillDecay.events(player)
     local list = {}
     for _, skill in ipairs({"Strength", "Fitness"}) do
         local f = read(function() return SkillDecay.forecast(player, skill) end, nil)
         if f and f.next then
-            if f.levelIn ~= f.next then
-                list[#list + 1] = {text = f.skill .. " loses " .. f.per .. " XP (untrained)", minutes = f.next, tone = "muted"}
-            end
-            if f.levelIn then list[#list + 1] = {text = f.skill .. " drops to level " .. (f.level - 1), minutes = f.levelIn, tone = "warn"} end
+            list[#list + 1] = {text = f.skill .. " loses XP (untrained)", minutes = f.next, tone = f.over and f.over < 10 and "warn" or "muted"}
         end
     end
     return list

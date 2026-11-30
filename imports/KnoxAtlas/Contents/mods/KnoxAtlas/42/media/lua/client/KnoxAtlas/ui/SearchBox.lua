@@ -257,6 +257,8 @@ function SearchBox:runSearch(text)
     self.packsSeen = require("KnoxAtlas/Packs").version
     -- The index this search reads: one read again since is searched again (prerender).
     self.indexEpoch = require("KnoxAtlas/Index").epoch
+    -- Whether undiscovered places were left out of it: the full atlas switched either way asks again.
+    self.revealSeen = Options.get("unexplored") == true
     local x, y = Game.position()
     local job = Search.job(text, x, y, Options.get("results"), searchEnv(nil))
     -- Set first: an answer that comes at once replaces it.
@@ -688,6 +690,14 @@ function SearchBox:prerender()
     elseif self.packsSeen and self.packsSeen ~= require("KnoxAtlas/Packs").version and Util.trim(text) ~= "" and text == self.lastText then
         -- A source was turned off, put first or read again: what it gave is not shown as it was.
         self.packsSeen = nil
+        Menus.isOpenFrom(self.menuOpen, true)
+        Menus.isOpenFrom(self.rowMenu, true)
+        self.menuOpen, self.rowMenu = nil, nil
+        Log.guard("search:run", self.runSearch, self, text)
+    elseif self.revealSeen ~= nil and self.revealSeen ~= (Options.get("unexplored") == true) and Util.trim(text) ~= "" and text == self.lastText and not self.waiting then
+        -- The full atlas was switched on or off since this answer: what it left out or took in
+        -- of the places not discovered is asked again, and a menu opened from the old answer closed.
+        self.revealSeen = nil
         Menus.isOpenFrom(self.menuOpen, true)
         Menus.isOpenFrom(self.rowMenu, true)
         self.menuOpen, self.rowMenu = nil, nil

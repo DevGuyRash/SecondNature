@@ -337,6 +337,8 @@ function Window:openSwitchMenu()
             if option then
                 option.iconTexture = Theme.icon(job.icon)
                 option.notAvailable = job.disabled
+                -- As in the world menu: what it does, or why it cannot start now.
+                if job.id ~= "tier" then Jobs.tip(menu, option, job.title, job.disabled and job.reason or job.sub, job.disabled) end
                 if job.id == "tier" then
                     local sub = ISContextMenu:getNew(menu)
                     menu:addSubMenu(option, sub)

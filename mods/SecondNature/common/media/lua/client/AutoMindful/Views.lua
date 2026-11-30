@@ -42,15 +42,50 @@ local function activity(status)
         local plain = Theme.plain(text)
         if plain and plain ~= label and not detail then detail = plain end
     end
-    local tone = (status.careWaiting or waiting[status.phase]) and colors.warn or colors.good
+    -- Coloured by what was decided, not only the phase: a blocked practice
+    -- while resting is a warning, not a success.
+    local tone = Views.codeTone(status.decisionCode) or (status.careWaiting or waiting[status.phase]) and colors.warn or colors.good
     return label, detail, tone
+end
+
+local function read(fn)
+    local ok, value = pcall(fn)
+    if ok then return value end
+end
+
+-- A moodle's hover: the game's own name and description for this level (a
+-- mod such as AllInfo may write what it does into that description), how
+-- strong it is, and the stat behind it as a share of that stat's range.
+function Views.moodleTip(player, need, tone)
+    local moodles = player:getMoodles()
+    local lines = {{{need.label, tone}, {"  level " .. need.level .. " of 4", colors.faint}}}
+    local description = read(function() return moodles:getMoodleDescriptionString(need.kind) end)
+    -- Its own line breaks kept: a mod may list what the moodle does, a line each.
+    if type(description) == "string" then
+        for piece in (description:gsub("<[Bb][Rr]%s*/?>", "\n"):gsub("<LINE>", "\n") .. "\n"):gmatch("(.-)\n") do
+            local text = Theme.plain(piece)
+            if text then lines[#lines + 1] = {{text, colors.text}} end
+        end
+    end
+    local stat = need.stat and CharacterStat and CharacterStat[need.stat]
+    local value = stat and read(function() return player:getStats():get(stat) end)
+    local top = stat and read(function() return stat:getMaximumValue() end)
+    if type(value) == "number" and type(top) == "number" and top > 0 then
+        local name = need.stat:sub(1, 1) .. need.stat:sub(2):lower()
+        lines[#lines + 1] = {{name .. " ", colors.muted}, {string.format("%d%%", math.floor(value / top * 100 + 0.5)), tone},
+            {need.stat == "ENDURANCE" and " left" or "", colors.muted}}
+    end
+    local good = read(function() return moodles:getGoodBadNeutral(need.kind) end)
+    if good == 2 then lines[#lines + 1] = {{"Second Nature looks after this need while Autopilot runs.", colors.faint}} end
+    return Theme.rich(lines)
 end
 
 local function chips(rows, player)
     local list = {}
     for _, need in ipairs(Jobs.needs(player)) do
-        list[#list + 1] = {text=need.label, icon=Theme.moodle(need.id),
-            color=need.level >= 3 and colors.bad or need.level == 2 and colors.warn or colors.muted}
+        local tone = need.level >= 3 and colors.bad or need.level == 2 and colors.warn or colors.muted
+        list[#list + 1] = {text=need.label, icon=Theme.moodle(need.id), color=tone,
+            tip=need.kind and Views.moodleTip(player, need, tone == colors.muted and colors.text or tone) or nil}
     end
     if #list > 0 then rows[#rows + 1] = {kind="chips", chips=list} end
 end
@@ -70,15 +105,21 @@ local function skillBars(rows, status)
             local change = Progress.change(status.startProgress and status.startProgress[kind], progress)
             local gain = change and (change.amount and (Progress.number(change.amount) .. " XP") or (change.levels .. " level")) or nil
             rows[#rows + 1] = {kind="bar", label=Theme.skillName(skillKeys[kind]) .. " " .. progress.level,
-                right=progress.capped and "Max" or string.format("%s / %s XP", Progress.number(progress.current), Progress.number(progress.required)),
+                right=progress.capped and "Max" or nil,
+                rightSpans=not progress.capped and {{Progress.number(progress.current), colors.text},
+                    {" / " .. Progress.number(progress.required) .. " XP", colors.muted}} or nil,
                 fraction=progress.capped and 1 or progress.fraction, color=colors[kind] or colors.warn,
                 gain=gain and ((change.positive and "+" or "") .. gain), loss=change and not change.positive}
             -- At this session's pace, how long to the next level (real time).
             local elapsed = status.elapsed
             if change and change.amount and change.amount > 0 and elapsed and elapsed >= 120000 and not progress.capped then
                 local minutes = math.ceil((progress.required - progress.current) / (change.amount / elapsed) / 60000)
-                local text = minutes > 7 * 1440 and "over a week" or Clock.real(minutes * 60)
-                rows[#rows + 1] = {kind="text", text="About " .. text .. " to level " .. (progress.level + 1) .. " at this pace.", color=colors.muted}
+                local spans = minutes > 7 * 1440 and {{"Over a week", colors.text}, {" real", colors.faint}}
+                    or {{"About ", colors.muted}, {Clock.real(minutes * 60), colors.text}, {" real", colors.faint}}
+                spans[#spans + 1] = {" to level ", colors.muted}
+                spans[#spans + 1] = {tostring(progress.level + 1), colors.text}
+                spans[#spans + 1] = {" at this pace.", colors.muted}
+                rows[#rows + 1] = {kind="text", spans=spans, text=Theme.joinSpans(spans), color=colors.muted}
             end
         end
     end
@@ -87,11 +128,12 @@ end
 -- Things the player may want to act on. Empty most of the time.
 local function notices(player, status, report, startError, said)
     local list = {}
-    local function add(text, color)
+    -- spans: the same sentence in colour; text still decides what repeats.
+    local function add(text, color, spans)
         text = Theme.plain(text)
         if not text or said and said[text] then return end
         for _, row in ipairs(list) do if row.text == text then return end end
-        list[#list + 1] = {kind="text", bullet=true, text=text, color=color or colors.warn}
+        list[#list + 1] = {kind="text", bullet=true, text=text, spans=spans, color=color or colors.warn}
     end
     add(startError, colors.bad)
     if status.active then
@@ -104,7 +146,10 @@ local function notices(player, status, report, startError, said)
     add(status.returnNotice)
     -- Borrowing is routine while a job runs; it matters when it is left over.
     if not status.active then
-        for _, loan in ipairs(Controller.loans(player)) do add("Still borrowed: " .. loan.name .. ", from " .. loan.from .. ".", colors.muted) end
+        for _, loan in ipairs(Controller.loans(player)) do
+            add("Still borrowed: " .. loan.name .. ", from " .. loan.from .. ".", colors.muted,
+                {{"Still borrowed: ", colors.muted}, {loan.name, colors.text}, {", from ", colors.muted}, {loan.from, colors.text}, {".", colors.muted}})
+        end
     end
     if Tiers.providerMismatch and Tiers.providerMismatch() then
         add("This Lifestyle version has not been checked. Tier goals and Mindfulness relief are off until it is.")
@@ -129,7 +174,7 @@ local function outlookRows(rows, player, status)
     local outlook = Controller.outlook(player)
     if not outlook then return nil end
     local function tone(hours) return hours < 12 and colors.bad or hours < 24 and colors.warn or colors.text end
-    rows[#rows + 1] = {kind="columns", label="Lasts up to", color=colors.muted, cells={{text="Carried"}, {text="Known"}}}
+    rows[#rows + 1] = {kind="columns", label="Lasts up to (real time)", color=colors.muted, cells={{text="Carried"}, {text="Known"}}}
     rows[#rows + 1] = {kind="columns", label="Food", cells={{text=outlook.carriedFood, color=tone(outlook.carriedFoodHours)},
         {text=outlook.food, color=tone(outlook.foodHours)}}}
     if outlook.cook then
@@ -165,13 +210,17 @@ function Views.now(window)
         local goal = status.tierGoal
         if goal then
             local current = goal.current and goal.current > 0 and Tiers.label(goal.kind, goal.current) or "none yet"
-            rows[#rows + 1] = {kind="text", text="Goal: " .. (Tiers.label(goal.kind, goal.target) or "moodle tier") .. " (now " .. current .. ")", color=colors.tier}
+            local spans = {{"Goal: ", colors.muted}, {Tiers.label(goal.kind, goal.target) or "moodle tier", colors.tier}, {" (now ", colors.muted},
+                {current, goal.current and goal.current > 0 and colors.text or colors.faint}, {")", colors.muted}}
+            rows[#rows + 1] = {kind="text", color=colors.tier, spans=spans, text=Theme.joinSpans(spans)}
         end
         local cycle = status.mode == "both" and status.cycle
         if cycle and (cycle.due == "yoga" or cycle.due == "meditation") and status.phase ~= cycle.due then
             local gate = cycle.gates and cycle.gates[cycle.due]
-            rows[#rows + 1] = {kind="text", text="Next: " .. (cycle.due == "yoga" and "Yoga" or "Meditation")
-                .. (gate and not gate.ready and Theme.plain(gate.reason) and (" - " .. Theme.plain(gate.reason)) or ""), color=colors.muted}
+            local spans = {{"Next: ", colors.muted}, {Theme.skillName(cycle.due == "yoga" and "Yoga" or "Meditation"), colors[cycle.due] or colors.text}}
+            local reason = gate and not gate.ready and Theme.plain(gate.reason)
+            if reason then spans[#spans + 1] = {" - ", colors.muted}; spans[#spans + 1] = {reason, colors.warn} end
+            rows[#rows + 1] = {kind="text", spans=spans, text=Theme.joinSpans(spans), color=colors.muted}
         end
         gap(rows, 2)
         skillBars(rows, status)
@@ -179,7 +228,8 @@ function Views.now(window)
         local said
         local kitchen = status.kitchen
         if kitchen and kitchen.progress and kitchen.on then
-            rows[#rows + 1] = {kind="bar", label="On the stove: " .. (Theme.plain(kitchen.dish) or "food"), right=math.floor(kitchen.progress * 100) .. "%",
+            rows[#rows + 1] = {kind="bar", label="On the stove: " .. (Theme.plain(kitchen.dish) or "food"),
+                rightSpans={{tostring(math.floor(kitchen.progress * 100)), colors.text}, {"% cooked", colors.muted}},
                 fraction=kitchen.progress, color=colors.warn}
         end
         if status.mode == "recovery" then
@@ -214,8 +264,9 @@ function Views.now(window)
         head(rows, "Start")
         gap(rows, 5)
         for _, job in ipairs(jobs) do
-            rows[#rows + 1] = {kind="job", title=job.title, sub=job.disabled and job.reason or job.sub, menu=job.menu,
-                tone=job.disabled and colors.bad or job.tone and colors[job.tone], disabled=job.disabled, fraction=job.fraction,
+            rows[#rows + 1] = {kind="job", title=job.title, sub=job.disabled and job.reason or job.sub,
+                subSpans=not job.disabled and job.subSpans or nil, menu=job.menu,
+                tone=job.disabled and colors.warn or job.tone and colors[job.tone], disabled=job.disabled, fraction=job.fraction,
                 color=colors[job.color], icon=Theme.icon(job.icon),
                 onClick=function() window:chooseJob(job) end}
         end
@@ -245,7 +296,8 @@ function Views.supplies(window)
             {text=tostring(near), color=near > 0 and range ~= "carried" and colors.text or colors.faint}}}
     end
     if (report.unknownContainers or 0) > 0 then
-        rows[#rows + 1] = {kind="text", text=report.unknownContainers .. " containers have not been looked into.", color=colors.faint}
+        rows[#rows + 1] = {kind="text", text=report.unknownContainers .. " containers have not been looked into.", color=colors.muted,
+            spans={{tostring(report.unknownContainers), colors.text}, {" containers have not been looked into.", colors.muted}}}
     end
     gap(rows, 4)
     rows[#rows + 1] = {kind="setting", label="Look for supplies", value=Views.rangeLabel(range), menu=true,
@@ -274,6 +326,14 @@ function Views.rangeLabel(id)
     for _, entry in ipairs(Preferences.ranges) do if entry.id == id then return entry.label end end
 end
 
+-- A decision's colour by what it was: stopping and danger red, a block or a
+-- missing supply amber, everything else as the row has it.
+function Views.codeTone(code)
+    code = code or ""
+    if code == "stopped" or code == "recovery-danger" then return colors.bad end
+    if code:find("%-gate$") or code:find("%-unavailable$") or code:find("%-restricted$") or code == "admission-retry" then return colors.warn end
+end
+
 function Views.log(window)
     local rows = {}
     rows[#rows + 1] = {kind="buttons", buttons={
@@ -282,13 +342,16 @@ function Views.log(window)
         {text="Detail: " .. Options.logLabel(), menu=true, onClick=function() window:openChoiceMenu("logLevel") end},
     }}
     if window.copied then rows[#rows + 1] = {kind="text", text=window.copied, color=colors.good} end
-    rows[#rows + 1] = {kind="text", text=Options.logLevel() > 1 and ("Full log: Zomboid/Lua/" .. Log.fileName()) or "The log file is off.", color=colors.faint}
+    if Options.logLevel() > 1 then
+        rows[#rows + 1] = {kind="text", text="Full log: Zomboid/Lua/" .. Log.fileName(), color=colors.faint,
+            spans={{"Full log: ", colors.faint}, {"Zomboid/Lua/" .. Log.fileName(), colors.muted}}}
+    else rows[#rows + 1] = {kind="text", text="The log file is off.", color=colors.faint} end
     local entries = Controller.recentDecisions(window.player)
     head(rows, "Recent decisions")
     if #entries == 0 then rows[#rows + 1] = {kind="text", text="Nothing yet. Start a job.", color=colors.muted} end
     for _, entry in ipairs(entries) do
         rows[#rows + 1] = {kind="entry", clock=entry.clock, text=entry.label, detail=entry.reason or entry.message,
-            color=entry.code == "stopped" and colors.bad or nil}
+            color=Views.codeTone(entry.code)}
     end
     return rows
 end
@@ -351,14 +414,15 @@ function Views.kitchen(window)
     local player, status, summary, rows = window.player, window.status or {}, window.kitchen, {}
     local cooking = Perks and Perks.Cooking and Progress.perk(player, Perks.Cooking)
     if cooking then
-        rows[#rows + 1] = {kind="bar", label="Cooking " .. cooking.level, color=colors.cooking or colors.warn,
-            right=cooking.capped and "Max" or string.format("%s / %s XP", Progress.number(cooking.current), Progress.number(cooking.required)),
+        rows[#rows + 1] = {kind="bar", label=Theme.skillName("Cooking") .. " " .. cooking.level, color=colors.cooking or colors.warn,
+            right=cooking.capped and "Max" or nil,
+            rightSpans=not cooking.capped and {{Progress.number(cooking.current), colors.text}, {" / " .. Progress.number(cooking.required) .. " XP", colors.muted}} or nil,
             fraction=cooking.capped and 1 or cooking.fraction}
     end
     local dish = status.kitchen
     if dish and dish.progress and dish.on then
         rows[#rows + 1] = {kind="bar", label="On the stove: " .. (Theme.plain(dish.dish) or "food"),
-            right=math.floor(dish.progress * 100) .. "%", fraction=dish.progress, color=colors.warn}
+            rightSpans={{tostring(math.floor(dish.progress * 100)), colors.text}, {"% cooked", colors.muted}}, fraction=dish.progress, color=colors.warn}
     end
     if not Options.cookMeals() then
         rows[#rows + 1] = {kind="text", text="Autopilot does not cook while " .. Options.windowText.recoveryCook[1] .. " is off.", color=colors.warn}
@@ -374,8 +438,10 @@ function Views.kitchen(window)
     local fires = false
     for _, heat in ipairs(summary.heats) do
         fires = fires or heat.fueled
+        local where = ", " .. heat.tiles .. (heat.tiles == 1 and " tile" or " tiles") .. ": "
         rows[#rows + 1] = {kind="text", bullet=true, color=tones[heat.tone] or colors.text,
-            text=capital(heat.name) .. ", " .. heat.tiles .. (heat.tiles == 1 and " tile" or " tiles") .. ": " .. heat.state}
+            text=capital(heat.name) .. where .. heat.state,
+            spans={{capital(heat.name), colors.text}, {where, colors.muted}, {heat.state, tones[heat.tone] or colors.text}}}
     end
     head(rows, "Food")
     count(rows, "Raw, to cook", summary.raw)
@@ -389,9 +455,10 @@ function Views.kitchen(window)
         rows[#rows + 1] = {kind="text", text="No dish yet: " .. (summary.reason or "nothing nearby fits a recipe") .. ".", color=colors.muted}
     else
         for _, dish in ipairs(summary.dishes) do
+            local detail = ", " .. dish.count .. (dish.count == 1 and " ingredient" or " ingredients") .. (dish.heat and (", on the " .. dish.heat) or ", no cooking")
             rows[#rows + 1] = {kind="text", bullet=true, color=colors.text,
-                text=dish.name .. " in " .. dish.base .. ", " .. dish.count .. (dish.count == 1 and " ingredient" or " ingredients")
-                    .. (dish.heat and (", on the " .. dish.heat) or ", no cooking")}
+                text=dish.name .. " in " .. dish.base .. detail,
+                spans={{dish.name, colors.text}, {" in ", colors.muted}, {dish.base, colors.text}, {detail, colors.muted}}}
         end
         if (summary.more or 0) > 0 then rows[#rows + 1] = {kind="text", text="And " .. summary.more .. " more.", color=colors.muted} end
     end
@@ -492,16 +559,16 @@ function Views.body(window)
         head(rows, "Coming up", "next 24 in-game hours")
         local all = {}
         for index, event in ipairs(events) do
-            all[#all + 1] = Clock.game(event.minutes) .. ": " .. event.text
+            local g, r = Clock.parts(event.minutes)
+            all[#all + 1] = {{g, colors.text}, {" (" .. r .. " real)", colors.faint}, {": ", colors.muted}, {event.text, tones[event.tone] or colors.text}}
             if index <= 5 then
                 local game, realTime = Clock.parts(event.minutes)
                 rows[#rows + 1] = {kind="event", text=event.text, rightSpans={{game, colors.text}, {" (" .. realTime .. " real)", colors.faint}},
-                    color=tones[event.tone] or colors.muted, tip="In " .. Clock.both(event.minutes) .. " at normal speed."}
+                    color=tones[event.tone] or colors.muted, tip=Clock.tip(event.minutes)}
             end
         end
         if #events > 5 then
-            rows[#rows + 1] = {kind="text", text="And " .. (#events - 5) .. " more.", color=colors.faint,
-                tip=table.concat(all, " <LINE> ")}
+            rows[#rows + 1] = {kind="text", text="And " .. (#events - 5) .. " more.", color=colors.muted, tip=Theme.rich(all)}
         end
         gap(rows, 6)
     end
@@ -532,7 +599,7 @@ local function glances(rows, window, urgent)
         -- Something to do about it, right here (stop the bleeding).
         if g.action then table.insert(buttons, 1, {text=g.action.text, color=tones[g.tone], tip=g.action.tip,
             disabled=g.action.disabled, onClick=g.action.onClick}) end
-        rows[#rows + 1] = {kind="wound", title=g.text, color=tones[g.tone], buttons=buttons}
+        rows[#rows + 1] = {kind="wound", title=g.text, titleSpans=g.spans, color=tones[g.tone], buttons=buttons}
     end
     if urgent then gap(rows, 4) end
 end

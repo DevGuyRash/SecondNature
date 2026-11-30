@@ -18,7 +18,7 @@ local labels = {
     ["settling-action"]="Waiting for the previous action to settle",
     ["admission-retry"]="Lifestyle did not start the practice",
     ["yoga-gate"]="Lifestyle is blocking Yoga", ["meditation-gate"]="Lifestyle is blocking Meditation",
-    ["water-unavailable"]="No safe water confirmed", ["food-unavailable"]="No safe food confirmed",
+    ["water-unavailable"]="No safe water confirmed", ["food-unavailable"]="No suitable food confirmed",
     ["water-restricted"]="The game is restricting drinking", ["food-restricted"]="The game is restricting eating",
     ["care-menu"]="Care paused for an open context menu", ["care-window"]="Care paused for an open game window",
     ["care-settle"]="Care is waiting for another action",

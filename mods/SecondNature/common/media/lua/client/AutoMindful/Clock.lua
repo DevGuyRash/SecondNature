@@ -76,4 +76,12 @@ function Clock.both(minutes)
     return game .. " (" .. realTime .. " real)"
 end
 
+-- "In 2h (40m real) at normal speed." for a tooltip: the game time plain, the real part quieter.
+function Clock.tip(minutes)
+    local Theme = require "AutoMindful/Theme"
+    local game, realTime = Clock.parts(minutes)
+    local c = Theme.colors
+    return Theme.rich({{{"In ", c.muted}, {game, c.text}, {" (" .. realTime .. " real)", c.faint}, {" at normal speed.", c.muted}}})
+end
+
 return Clock

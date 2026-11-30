@@ -19,15 +19,7 @@ AutoMindful = AutoMindful or {}
 local Menu = AutoMindful.WorldMenu or {}
 AutoMindful.WorldMenu = Menu
 
-local function tip(menu, option, title, text)
-    if not option or not text then return end
-    local tooltip = ISToolTip:new()
-    tooltip:initialise()
-    tooltip:setName(title)
-    tooltip.description = text
-    tooltip:setContextMenu(menu)
-    option.toolTip = tooltip
-end
+local function tip(menu, option, title, text, blocked) Jobs.tip(menu, option, title, text, blocked) end
 
 local function choose(player, job)
     Log.event(player, "ui.choose", "job", job.id, "source", "menu")
@@ -53,7 +45,7 @@ local function fillJobs(menu, player, status)
                     Jobs.fillTiers(submenu(menu, option), player, job.tiers)
                 else
                     option.notAvailable = job.disabled
-                    tip(menu, option, job.title, job.disabled and job.reason or job.sub)
+                    tip(menu, option, job.title, job.disabled and job.reason or job.sub, job.disabled)
                 end
                 offered[#offered + 1] = job.id .. (job.disabled and "(blocked: " .. tostring(job.reason) .. ")" or "")
             end
@@ -212,7 +204,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
             if option then
                 option.iconTexture = Theme.icon("Yoga")
                 option.notAvailable = not ok
-                tip(menu, option, "Train Yoga here", not ok and Theme.plain(reason) or "Walk onto this mat and start.")
+                tip(menu, option, "Train Yoga here", not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
             end
             menu:addOption("Show window", player, Window.open)
             Log.detail(player, "ui.menu", "place", "mat", "offered", "yoga", "blocked", not ok and reason or nil)

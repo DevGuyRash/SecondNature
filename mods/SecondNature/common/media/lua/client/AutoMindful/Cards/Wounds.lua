@@ -47,8 +47,10 @@ function Card.glance(m)
             if m.care > 1 and not bleeding then Treat.request(player, nil) else Treat.request(player, first.part) end
         end}
     if action and m.care > 1 and not bleeding then action.text = "Treat all" end
-    return {text = bleeding and ("Bleeding: " .. first.name) or (m.care .. (m.care == 1 and " wound needs care" or " wounds need care")),
-        tone = bleeding and "bad" or m.worst, urgent = bleeding, action = action}
+    local text = bleeding and ("Bleeding: " .. first.name) or (m.care .. (m.care == 1 and " wound needs care" or " wounds need care"))
+    local spans = bleeding and {{"Bleeding", colors.bad}, {": ", colors.muted}, {first.name, colors.text}}
+        or {{tostring(m.care), colors.text}, {m.care == 1 and " wound needs care" or " wounds need care", colors.muted}}
+    return {text = text, spans = spans, tone = bleeding and "bad" or m.worst, urgent = bleeding, action = action}
 end
 
 function Card.events(m)
@@ -60,21 +62,46 @@ function Card.events(m)
     return list
 end
 
--- What comes next for a part, in one line.
+-- "3h" in the text colour and " (9m real)" quieter.
+local function when(minutes)
+    local game, realTime = Clock.parts(minutes)
+    return {game, colors.text}, {" (" .. realTime .. " real)", colors.faint}
+end
+
+-- What comes next for a part, in one line: text, colour and the same in spans.
 local function nextLine(wound)
     local plan = wound.plan
     if wound.treating then return "Being seen to now.", colors.recovery end
     if plan and #plan.steps > 0 then
         local text = "Next: " .. plan.steps[1]
-        if #plan.steps > 1 then text = text .. ", then " .. (#plan.steps - 1) .. " more" end
-        return text, colors.muted
+        local spans = {{"Next: ", colors.muted}, {plan.steps[1], colors.text}}
+        if #plan.steps > 1 then
+            text = text .. ", then " .. (#plan.steps - 1) .. " more"
+            spans[#spans + 1] = {", then " .. (#plan.steps - 1) .. " more", colors.muted}
+        end
+        return text, colors.muted, spans
     end
-    if plan and #plan.missing > 0 then return "Needs " .. plan.missing[1] .. ", none nearby.", colors.warn end
-    local parts = {}
-    if wound.heal then parts[#parts + 1] = "heals in about " .. Clock.game(wound.heal) end
-    if wound.dirtyIn then parts[#parts + 1] = "dressing soaks through in about " .. Clock.game(wound.dirtyIn) end
+    if plan and #plan.missing > 0 then
+        return "Needs " .. plan.missing[1] .. ", none nearby.", colors.warn,
+            {{"Needs ", colors.warn}, {plan.missing[1], colors.text}, {", none nearby.", colors.warn}}
+    end
+    local spans, parts = {}, {}
+    if wound.heal then
+        local a, b = when(wound.heal)
+        parts[#parts + 1] = "heals in about " .. Clock.game(wound.heal)
+        for _, span in ipairs({{"Heals", colors.good}, {" in about ", colors.muted}, a, b}) do spans[#spans + 1] = span end
+    end
+    if wound.dirtyIn then
+        local a, b = when(wound.dirtyIn)
+        parts[#parts + 1] = "dressing soaks through in about " .. Clock.game(wound.dirtyIn)
+        if #spans > 0 then spans[#spans + 1] = {"; ", colors.muted} end
+        for _, span in ipairs({{#spans > 0 and "dressing soaks through" or "Dressing soaks through", colors.warn}, {" in about ", colors.muted}, a, b}) do
+            spans[#spans + 1] = span
+        end
+    end
     if #parts == 0 then return wound.danger > 0 and "Nothing to do for it right now." or "Healing.", wound.danger > 0 and colors.muted or colors.good end
-    return (table.concat(parts, "; "):gsub("^%l", string.upper)) .. ".", colors.good
+    spans[#spans + 1] = {".", colors.muted}
+    return Theme.joinSpans(spans), colors.good, spans
 end
 
 local function dressingMenu(window, player, wound)
@@ -100,8 +127,15 @@ function Card.rows(window, m, rows)
         local healthTone = m.health < 40 and colors.bad or m.health < 75 and colors.warn or colors.good
         local bleeding = m.bleeding or 0
         local summary = "Health " .. m.health .. "%"
-        if bleeding > 0 then summary = summary .. ", bleeding from " .. bleeding .. (bleeding == 1 and " part" or " parts") end
-        rows[#rows + 1] = {kind = "text", text = summary .. ".", color = bleeding > 0 and colors.bad or healthTone}
+        local spans = {{"Health ", colors.muted}, {m.health .. "%", healthTone}}
+        if bleeding > 0 then
+            local parts = bleeding .. (bleeding == 1 and " part" or " parts")
+            summary = summary .. ", bleeding from " .. parts
+            spans[#spans + 1] = {", bleeding from ", colors.muted}
+            spans[#spans + 1] = {parts, colors.bad}
+        end
+        spans[#spans + 1] = {".", colors.muted}
+        rows[#rows + 1] = {kind = "text", text = summary .. ".", spans = spans, color = bleeding > 0 and colors.bad or healthTone}
     end
     if not m.allowed then rows[#rows + 1] = {kind = "text", text = m.why, color = colors.bad}
     elseif m.why then rows[#rows + 1] = {kind = "text", text = m.why, color = colors.warn} end
@@ -111,7 +145,7 @@ function Card.rows(window, m, rows)
         wound.treating = m.treating and m.treating(wound.part) and plan and plan.count > 0
         local tags = {}
         for _, tag in ipairs(wound.tags) do tags[#tags + 1] = {text = tag.text, color = tones[tag.tone]} end
-        local sub, subColor = nextLine(wound)
+        local sub, subColor, subSpans = nextLine(wound)
         local buttons = {}
         -- A part with something still to do is never shown as cared for.
         local tone = wound.tone
@@ -135,13 +169,19 @@ function Card.rows(window, m, rows)
         local detail = {}
         if plan then
             local cost = Treat.cost(plan)
-            if cost then detail[#detail + 1] = cost .. "." end
-            if #plan.missing > 0 then detail[#detail + 1] = "Not found nearby: " .. table.concat(plan.missing, "; ") .. "." end
+            if cost then detail[#detail + 1] = {{cost .. ".", colors.text}} end
+            if #plan.missing > 0 then detail[#detail + 1] = {{"Not found nearby: ", colors.warn}, {table.concat(plan.missing, "; ") .. ".", colors.text}} end
         end
-        if wound.heal then detail[#detail + 1] = "Heals in about " .. Clock.both(wound.heal) .. " at this rate." end
-        if wound.dirtyIn then detail[#detail + 1] = "The dressing soaks through in about " .. Clock.both(wound.dirtyIn) .. "." end
-        rows[#rows + 1] = {kind = "wound", title = wound.name, tags = tags, sub = sub, subColor = subColor,
-            color = tones[tone], buttons = buttons, tip = #detail > 0 and table.concat(detail, " <LINE> ") or nil}
+        if wound.heal then
+            local a, b = when(wound.heal)
+            detail[#detail + 1] = {{"Heals", colors.good}, {" in about ", colors.muted}, a, b, {" at this rate.", colors.muted}}
+        end
+        if wound.dirtyIn then
+            local a, b = when(wound.dirtyIn)
+            detail[#detail + 1] = {{"The dressing soaks through", colors.warn}, {" in about ", colors.muted}, a, b, {".", colors.muted}}
+        end
+        rows[#rows + 1] = {kind = "wound", title = wound.name, tags = tags, sub = sub, subSpans = subSpans, subColor = subColor,
+            color = tones[tone], buttons = buttons, tip = #detail > 0 and Theme.rich(detail) or nil}
     end
     if treatable > 1 then
         rows[#rows + 1] = {kind = "buttons", buttons = {{text = "Treat all " .. treatable, color = colors.bad, disabled = not m.allowed,

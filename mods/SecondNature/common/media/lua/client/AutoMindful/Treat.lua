@@ -9,6 +9,7 @@ local FirstAid = require "AutoMindful/FirstAid"
 local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
 local Preferences = require "AutoMindful/Preferences"
+local Theme = require "AutoMindful/Theme"
 
 local Treat = {}
 
@@ -61,11 +62,12 @@ end
 
 -- The plan as a tooltip: numbered steps, then what is missing.
 function Treat.tip(plan, extra)
+    local colors = Theme.colors
     local lines = {}
-    for index, step in ipairs(plan.steps) do lines[#lines + 1] = index .. ". " .. step end
-    if #plan.missing > 0 then lines[#lines + 1] = "Not found nearby: " .. table.concat(plan.missing, "; ") .. "." end
-    if extra then lines[#lines + 1] = extra end
-    return table.concat(lines, " <LINE> ")
+    for index, step in ipairs(plan.steps) do lines[#lines + 1] = {{index .. ". ", colors.faint}, {step, colors.text}} end
+    if #plan.missing > 0 then lines[#lines + 1] = {{"Not found nearby: ", colors.warn}, {table.concat(plan.missing, "; ") .. ".", colors.text}} end
+    if extra then lines[#lines + 1] = {{extra, colors.muted}} end
+    return Theme.rich(lines)
 end
 
 -- Whether the player may ask now, and why not. Danger close at hand waits;

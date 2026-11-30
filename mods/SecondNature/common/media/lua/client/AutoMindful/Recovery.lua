@@ -716,15 +716,27 @@ end
 
 -- ------------------------------------------------------------------- water
 
+-- An empty container meant for drinking water: the game files it as water
+-- (a canteen, worn or on a belt, a leather water bag), or it is a bottle,
+-- flask, thermos or hydration pack. A pot, cup or sprayer is not.
+local waterWords = {"Bottle", "Canteen", "Flask", "Thermos", "Hydration"}
+function Recovery.forWater(item)
+    local category = item.getDisplayCategory and item:getDisplayCategory()
+    if category == "Water" or category == "WaterContainer" then return true end
+    local name = item:getFullType()
+    for _, word in ipairs(waterWords) do
+        if name:find(word, 1, true) then return true end
+    end
+    return false
+end
+
 local function waterVessel(player, state, item)
     local fluid = Fluids.container(item)
     if not fluid or item:isSealed() or (Grid.favorite(item) and fluid:isEmpty()) then return nil end
     if not Fluids.drinkable(item, fluid) or fluid:isInputLocked() then return nil end
     state.vessels = state.vessels or {}
     if fluid:isEmpty() then
-        local name = item:getFullType()
-        if not state.vessels[item:getID()] and not (name:find("Bottle") or name:find("Canteen") or name:find("Flask")
-                or name:find("Thermos")) then return nil end
+        if not state.vessels[item:getID()] and not Recovery.forWater(item) then return nil end
         return Fluids.emptyVessel(item) and fluid or nil
     end
     if not fluid:isPureFluid(Fluid.Water) or not Fluids.safe(fluid) then return nil end
@@ -732,7 +744,9 @@ local function waterVessel(player, state, item)
     return fluid
 end
 
--- The game sips from bottles in the main inventory by itself. A full one keeps
+-- The game sips from bottles in the main inventory by itself, which holds what
+-- is worn (a western canteen, a water bag, a hydration pack) and what hangs on
+-- a belt as well as what is carried; not what is inside a bag. A full one keeps
 -- a survivor alive when no path works and nothing else may be done.
 function Recovery.bottle(player, state)
     local items = player:getInventory():getItems()

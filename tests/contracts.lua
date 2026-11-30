@@ -2418,6 +2418,34 @@ test("corpse care reads direct storage and returns its loan before going home",f
     C.stop(p); roaming.enabled=false; nearbyTarget=nil
 end)
 
+test("refill: empty canteens, water bags and hydration packs, worn or on a belt; not a pot or a sprayer",function()
+    local Recovery=require "AutoMindful/Recovery"
+    local function vessel(fullType, category, capacity, worn)
+        local item=T.water({capacity=capacity, worn=worn})
+        item.fluid.amount=0
+        item.fullType=fullType
+        function item:getDisplayCategory() return category end
+        function item.fluid:isInputLocked() return false end
+        return item
+    end
+    -- The game's own item names and display categories (Build 42 scripts).
+    assert(Recovery.forWater(vessel("Base.CanteenCowboy","WaterContainer",1.8,true)), "a worn western canteen")
+    assert(Recovery.forWater(vessel("Base.Bag_LeatherWaterBag","WaterContainer",1,true)), "a worn leather water bag")
+    assert(Recovery.forWater(vessel("Base.Bag_HydrationBackpack","Bag",2,true)), "a worn hydration pack")
+    assert(Recovery.forWater(vessel("Base.CanteenMilitary","WaterContainer",.9)), "a canteen on the belt")
+    assert(Recovery.forWater(vessel("Base.WaterBottle","Water",1)), "a water bottle")
+    assert(Recovery.forWater(vessel("OtherMod.WaterPouch","WaterContainer",1)), "another mod's water container")
+    assert(not Recovery.forWater(vessel("Base.Pot","Cooking",3)), "a pot is filled for cooking, not carried water")
+    assert(not Recovery.forWater(vessel("Base.KnapsackSprayer","Accessory",16,true)), "a worn sprayer is not for drinking")
+    -- With the bag empty and a canteen half full, the bag has the most room and is filled first.
+    local p=T.playerNew()
+    local bag=T.add(p:getInventory(),vessel("Base.Bag_LeatherWaterBag","WaterContainer",1,true))
+    local canteen=T.add(p:getInventory(),vessel("Base.CanteenMilitary","WaterContainer",.9))
+    canteen.fluid.amount=.45
+    local best,room=Recovery.bottle(p,{})
+    assert(best==bag and room==1, tostring(best and best:getFullType()))
+end)
+
 local cooperative = loadTest and loadTest("cooperative_actions.lua") or assert(loadfile("tests/cooperative_actions.lua"))()
 cooperative(T, C, test, function(target) nearbyTarget=target; roaming.enabled=target~=nil end)
 

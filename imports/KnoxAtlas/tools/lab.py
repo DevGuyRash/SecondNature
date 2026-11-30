@@ -11,8 +11,10 @@ GPU), at the game's lowest graphics settings, the game and its server pinned to 
   lab.py --root DIR start [--at X Y Z] [--zombies 1-6] [--size 1600x900] [--no-atlas] [--keep] [--server] [--join PORT --user NAME]
   lab.py --root DIR lua 'return getPlayer():getX()'     (or '-' for stdin)
   lab.py --root DIR shot out.png
-  lab.py --root DIR x click 100 200 [button] | move X Y | key Escape | type text | wheel X Y up|down
+  lab.py --root DIR x click 100 200 [button] | move X Y | key Escape | keydown w | keyup w | type text | wheel X Y up|down
   lab.py --root DIR log [pattern] | stop
+
+lab/drive.py drives a car in the lab on real key presses (keydown and keyup above); lab/steptime.lua times a job's steps.
 """
 import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, time
 
@@ -236,6 +238,10 @@ class Lab:
         elif op == "key":
             for key in rest:
                 self.x("keydown", key); time.sleep(.15); self.x("keyup", key); time.sleep(.15)
+        elif op == "keydown":
+            self.x("keydown", *rest)
+        elif op == "keyup":
+            self.x("keyup", *rest)
         elif op == "type":
             self.x("type", "--delay", "90", " ".join(rest))
 

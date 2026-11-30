@@ -66,6 +66,37 @@ function Lab.poll()
     reply(id, text)
 end
 
+-- For lab/drive.py: while Lab.telemetry is set, the car's state is written to atlaslab/veh.txt once a game
+-- tick (a REPL call is answered only every fourth tick, too slow to steer by at the frame rate of a
+-- two-core lab). One line: tick, clock in ms, x, y, forward x, forward y, km/h, steering, paused (0/1),
+-- then "--end--". The driver only reads it; the car is driven by real key presses.
+local forward
+local function writeVehicle()
+    local p = getPlayer()
+    local v = p and p:getVehicle()
+    local text
+    if v then
+        local fx, fy = 0, 0
+        pcall(function()
+            forward = forward or Vector3f.new()
+            v:getForwardVector(forward)
+            fx, fy = forward:x(), forward:z()
+        end)
+        local steer = 0
+        pcall(function() steer = v:getCurrentSteering() end)
+        text = table.concat({ Lab.ticks or 0, getTimestampMs(), v:getX(), v:getY(), fx, fy, v:getCurrentSpeedKmHour(), steer, isGamePaused() and 1 or 0 }, "\t")
+    else
+        text = "none"
+    end
+    local w = getFileWriter("atlaslab/veh.txt", true, false)
+    w:write(text .. "\n--end--")
+    w:close()
+end
+Events.OnTick.Add(function()
+    Lab.ticks = (Lab.ticks or 0) + 1
+    if Lab.telemetry then writeVehicle() end
+end)
+
 local function newGame()
     if Lab.launched then return end
     Lab.launched = true
@@ -87,6 +118,7 @@ local function newGame()
             getPlayer():setDescriptor(MainScreen.instance.desc)
             getPlayer():Dressup(MainScreen.instance.desc)
         end)
+        -- These two do nothing outside debug mode (PlayerCheats.isCheatAllowed): the lab's player can die (docs/developing.md).
         getPlayer():setGodMod(true)
         getPlayer():setInvisible(true)
     end)

@@ -70,10 +70,12 @@ end
 Game.activeMs = 0
 local lastTick, legWatch = nil, nil
 function Game.timeLegs(player, now)
-    -- Active wall-clock time: paused time is left out; at another game speed a leg is not timed.
+    -- Active wall-clock time: paused time is left out; at a faster game speed a leg is not timed. A pause is not another speed
+    -- (getGameSpeed() is 0 while paused, found in lab batch 7: the leg was dropped for the pause it had just left out of the
+    -- clock), so a leg with a pause in it is timed by the active clock, which did not move over the pause.
     if lastTick and not isGamePaused() then Game.activeMs = Game.activeMs + math.min(now - lastTick, 1000) end
     lastTick = now
-    if legWatch and getGameSpeed() ~= 1 then legWatch.driven = false end
+    if legWatch and getGameSpeed() > 1 then legWatch.driven = false end
     -- A leg partly walked is not a driving time: checked before any arrival is recorded.
     if legWatch and not player:getVehicle() then legWatch.driven = false end
     local v = Trip.view

@@ -81,11 +81,25 @@ do
     assert(text:find("^Strength Level 6 <LINE><LINE> Second Nature: going untrained"), text)
     assert(text:find("Losing XP about every 20h: next in 6h 40m (17m real).", 1, true), text)
     assert(text:find("2.5 XP above level 5's line; none is lost while asleep.", 1, true), text)
-    assert(text:find("Each Strength XP gain winds the timer back 2d 2h, up to a limit.", 1, true), text)
+    -- While losing, a little training only moves the timer back over losses already taken.
+    assert(text:find("Each Strength XP gain winds the timer back 2d 2h: a little only repeats losses already taken, enough stops them.", 1, true), text)
     -- Not losing yet: when it starts.
     data.strengthUpTimer, data.strengthMod = 19995, 0
     Bar.updateTooltip(bar, 5)
     assert(plain(bar.message):find("Starts losing XP in 10m (25s real), then about every 20h for a week.", 1, true), plain(bar.message))
+    assert(plain(bar.message):find("Each Strength XP gain winds the timer back 2d 2h, up to a limit.", 1, true))
+    -- The pause after the last loss of a run (30500, last loss 25) is not
+    -- "losing": 51 steps take it past 31000 (31010) and back to 0, 2001 more to
+    -- 20010 and the next loss, on the 2052nd step: 10 + 2051 * 10.
+    data.strengthUpTimer, data.strengthMod = 30500, 25
+    local pause = SkillDecay.forecast(player, "Strength")
+    assert(not pause.losing and pause.next == 10 + 2051 * 10, pause.next)
+    -- On a server the server's timer counts, which a client cannot read.
+    function isClient() return true end
+    Bar.updateTooltip(bar, 5)
+    assert(plain(bar.message):find("On a server, the server keeps this timer; Second Nature cannot read it.", 1, true))
+    assert(#SkillDecay.events(player) == 0)
+    isClient = nil
     local cooking = setmetatable({perk = {getId = function() return "Cooking" end}, char = player}, {__index = Bar})
     Bar.updateTooltip(cooking, 2)
     assert(cooking.message == "Strength Level 6", "another skill's hover is left alone")
@@ -101,7 +115,37 @@ do
     for _, e in ipairs(SkillDecay.events(player)) do events[e.text] = e end
     assert(events["Strength loses XP (untrained)"].minutes == 400 and events["Strength loses XP (untrained)"].tone == "warn")
     assert(events["Fitness loses XP (untrained)"].minutes == 70010)
-    -- The card only speaks in Coming up.
-    assert(SkillDecay.card.timelineOnly and #SkillDecay.card.read(player) == 2)
+    -- The card only speaks in Coming up, and only of the coming day: Fitness's
+    -- loss 49 days away is left out, and with nothing near it says nothing.
+    local near = SkillDecay.card.read(player)
+    assert(SkillDecay.card.timelineOnly and #near == 1 and near[1].text == "Strength loses XP (untrained)")
+    data.strengthUpTimer, data.strengthMod = nil, nil
+    assert(SkillDecay.card.read(player) == nil)
     print("skill-decay: the Body tab's timeline knows the next loss")
+end
+
+do
+    -- The replay against a plain copy of XpUpdate.everyTenMinutes, step by step
+    -- (no skipping), from many timers and loss counts.
+    local function reference(timer, mod, count)
+        local out, step = {}, 0
+        while #out < count and step < 20000 do
+            timer = timer + 10
+            if timer > 20000 and mod ~= math.floor(timer / 1200) then
+                mod = math.floor(timer / 1200)
+                out[#out + 1] = 10 + step * 10
+            end
+            if timer > 31000 then timer = 0 end
+            step = step + 1
+        end
+        return out
+    end
+    math.randomseed(42)
+    for _ = 1, 400 do
+        local timer, mod, count = math.random(-5000, 3100) * 10 + math.random(0, 9), math.random(0, 26), math.random(1, 12)
+        local ours, theirs = SkillDecay.replay(timer, mod, count, 10), reference(timer, mod, count)
+        assert(#ours == #theirs, timer .. " " .. mod)
+        for index = 1, #ours do assert(ours[index] == theirs[index], timer .. " " .. mod .. " #" .. index) end
+    end
+    print("skill-decay: the replay matches the game's loop from 400 random timers")
 end

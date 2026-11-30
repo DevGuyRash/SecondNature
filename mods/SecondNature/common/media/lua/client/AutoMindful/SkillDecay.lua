@@ -8,7 +8,9 @@
 -- when the next loss comes is exact while nothing is trained. How much each
 -- loss takes is not: the game scales it like any XP (protein for Strength,
 -- traits, boosts, sandbox), takes nothing while the survivor sleeps, and
--- none from Fitness while weight keeps Fitness XP from changing.
+-- none from Fitness while weight keeps Fitness XP from changing. On a server
+-- the timer that counts is the server's (training lowers only that one), so
+-- there is no forecast there.
 local Clock = require "AutoMindful/Clock"
 
 local SkillDecay = {}
@@ -33,8 +35,8 @@ local function tick(timer)
 end
 
 -- One EveryTenMinutes step, as XpUpdate.everyTenMinutes takes it.
-function SkillDecay.step(timer, mod)
-    timer = timer + tick(timer)
+function SkillDecay.step(timer, mod, size)
+    timer = timer + (size or tick(timer))
     local lost = false
     if timer > SkillDecay.start and mod ~= math.floor(timer / SkillDecay.every) then
         mod, lost = math.floor(timer / SkillDecay.every), true
@@ -53,15 +55,21 @@ function SkillDecay.replay(timer, mod, count, first)
     if not steps then
         if kept >= 8 then replayed, kept = {}, 0 end
         steps = {}
-        local step = 0
-        for _ = 1, horizon do
-            local lost
-            timer, mod, lost = SkillDecay.step(timer, mod)
-            if lost then
-                steps[#steps + 1] = step
-                if #steps >= count then break end
+        local step, size = 0, tick(timer)
+        while step < horizon do
+            -- Below the line nothing can happen: skip to the step before it.
+            local quiet = timer < SkillDecay.start and math.floor((SkillDecay.start - timer) / size) - 1 or 0
+            if quiet > 0 then
+                timer, step = timer + quiet * size, step + quiet
+            else
+                local lost
+                timer, mod, lost = SkillDecay.step(timer, mod, size)
+                if lost then
+                    steps[#steps + 1] = step
+                    if #steps >= count then break end
+                end
+                step = step + 1
             end
-            step = step + 1
         end
         replayed[key], kept = steps, kept + 1
     end
@@ -83,11 +91,14 @@ function SkillDecay.forecast(player, skill)
     local level = read(function() return player:getPerkLevel(perk) end, 0)
     local xp = read(function() return player:getXp():getXP(perk) end, 0)
     local line = level >= 1 and read(function() return PerkFactory.getPerk(perk):getTotalXpForLevel(level) end, nil) or nil
-    local out = {skill = skill, level = level, xp = xp, timer = timer, losing = timer > SkillDecay.start,
-        over = line and math.max(0, xp - line) or nil}
+    local out = {skill = skill, level = level, xp = xp, timer = timer, over = line and math.max(0, xp - line) or nil}
+    out.server = isClient and read(function() return isClient() end, false) == true
     out.held = skill == "Fitness" and read(function() return not player:getNutrition():canAddFitnessXp() end, false) == true
-    if xp <= 0 or out.held then return out end
+    if xp <= 0 or out.held or out.server then return out end
     out.next = SkillDecay.replay(timer, mod, 1, Clock.untilTick(10))[1]
+    -- Losing: past the line with the next loss a step of 1200 away at most (not
+    -- the pause after the last one).
+    out.losing = timer > SkillDecay.start and out.next ~= nil and out.next <= SkillDecay.every + 10
     return out
 end
 
@@ -101,7 +112,10 @@ function SkillDecay.tooltip(f)
     local function both(minutes) return Clock.game(minutes) .. " (" .. Clock.real(Clock.realSeconds(minutes)) .. " real)" end
     local every = Clock.game(SkillDecay.every)
     local lines = {rgb(c.muted) .. Theme.brand .. ": going untrained"}
-    if f.held then
+    if f.server then
+        lines[#lines + 1] = rgb(c.muted) .. "On a server, the server keeps this timer; Second Nature cannot read it."
+        return table.concat(lines, " <LINE> ")
+    elseif f.held then
         lines[#lines + 1] = rgb(c.muted) .. "Your weight holds Fitness XP where it is: none is lost while it does."
     elseif f.xp <= 0 or not f.next then
         lines[#lines + 1] = rgb(c.good) .. "No XP to lose."
@@ -113,17 +127,23 @@ function SkillDecay.tooltip(f)
     if f.over and f.level >= 1 and f.next then
         lines[#lines + 1] = rgb(f.over < 10 and c.warn or c.muted) .. string.format("%.1f XP above level %d's line; none is lost while asleep.", f.over, f.level)
     end
-    lines[#lines + 1] = rgb(c.faint) .. "Each " .. f.skill .. " XP gain winds the timer back " .. Clock.game(SkillDecay.trained) .. ", up to a limit."
+    if f.losing then
+        lines[#lines + 1] = rgb(c.faint) .. "Each " .. f.skill .. " XP gain winds the timer back " .. Clock.game(SkillDecay.trained)
+            .. ": a little only repeats losses already taken, enough stops them."
+    else
+        lines[#lines + 1] = rgb(c.faint) .. "Each " .. f.skill .. " XP gain winds the timer back " .. Clock.game(SkillDecay.trained) .. ", up to a limit."
+    end
     return table.concat(lines, " <LINE> ")
 end
 
--- Coming up on the Body tab: each skill's next loss, in warning colour when
--- little XP is left above its level's line.
-function SkillDecay.events(player)
+-- Coming up on the Body tab: each skill's next loss within `within` minutes
+-- (the timeline's day), in warning colour when little XP is left above its
+-- level's line.
+function SkillDecay.events(player, within)
     local list = {}
     for _, skill in ipairs({"Strength", "Fitness"}) do
         local f = read(function() return SkillDecay.forecast(player, skill) end, nil)
-        if f and f.next then
+        if f and f.next and f.next <= (within or math.huge) then
             list[#list + 1] = {text = f.skill .. " loses XP (untrained)", minutes = f.next, tone = f.over and f.over < 10 and "warn" or "muted"}
         end
     end
@@ -132,7 +152,7 @@ end
 
 -- A card with no body: it only adds those events to the Body tab's Coming up.
 SkillDecay.card = {id = "skillDecay", title = "Strength and Fitness", order = 90, timelineOnly = true,
-    read = function(player) local list = SkillDecay.events(player) return #list > 0 and list or nil end,
+    read = function(player) local list = SkillDecay.events(player, 24 * 60) return #list > 0 and list or nil end,
     events = function(list) return list end}
 
 function SkillDecay.installTooltip(class)

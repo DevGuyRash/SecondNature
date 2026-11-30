@@ -654,6 +654,8 @@ do
         events={{id="band3", text="Underweight", minutes=2900, tone="warn"}, {id="penaltyStarts", text="Low protein starts slowing Strength XP", minutes=7000, tone="bad"},
             {id="band2", text="Very underweight", minutes=25000, tone="bad"}}}
     require("AutoMindful/Cards/Nutrition").read = function() return nutrition end
+    -- Strength going untrained speaks only in Coming up, with no card of its own.
+    require("AutoMindful/SkillDecay").card.read = function() return {{text="Strength loses XP (untrained)", minutes=30, tone="muted"}} end
     require("AutoMindful/Cards/Moodles").read = function()
         return {{name="Zen", label="Zen III", timer={tier=3, left=40, gone=200, span=100, next=2}},
             {name="MindfulState", label="Strong Mindfulness", timer={tier=2, left=12, gone=42, span=31, next=1, name="Strong Mindfulness"}},
@@ -692,6 +694,9 @@ do
         if row.kind == "card" then order[#order + 1] = row.title elseif row.kind == "head" then order[#order + 1] = row.text end
     end
     assert(table.concat(order, ",") == "Wounds,Coming up,Nutrition,Moodles", table.concat(order, ","))
+    local decayEvent
+    for _, row in ipairs(window.body.rows) do if row.kind == "event" and row.text == "Strength loses XP (untrained)" then decayEvent = row end end
+    assert(decayEvent, "a timeline-only card's event reaches Coming up")
     assert(rows(window, "text")[1].text == "Health 41%, bleeding from 1 part.", "the whole body first")
     local leg = rows(window, "wound")[1]
     assert(leg.sub == "Next: Take the old dressing off, then 4 more" and leg.buttons[1].text == "Treat")

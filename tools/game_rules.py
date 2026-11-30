@@ -173,11 +173,11 @@ def check_moodles(javap: str, jar: Path, lua: str) -> tuple[int, list[str]]:
 # SkillDecay's numbers and the XpUpdate.lua source each is read from, by the
 # expression the game uses it in (strength and fitness alike).
 DECAY = {
-    "start": r"strengthUpTimer > (-?\d+) and",
-    "every": r"strengthUpTimer / (-?\d+)\)",
-    "reset": r"strengthUpTimer > (-?\d+) then",
-    "fresh": r"tonumber\(modData\.strengthUpTimer\) or (-?\d+)",
-    "trained": r"strengthUpTimer = modData\.strengthUpTimer - (-?\d+);",
+    "start": r"(strength|fitness)UpTimer > (-?\d+) and",
+    "every": r"(strength|fitness)UpTimer / (-?\d+)\)",
+    "reset": r"(strength|fitness)UpTimer > (-?\d+) then",
+    "fresh": r"tonumber\(modData\.(strength|fitness)UpTimer\) or (-?\d+)",
+    "trained": r"(strength|fitness)UpTimer = modData\.(?:strength|fitness)UpTimer - (-?\d+);",
 }
 DECAY_DUMP = r'''
 package.path = "%s/?.lua;" .. package.path
@@ -193,8 +193,10 @@ def check_decay(game: Path, lua: str) -> tuple[int, list[str]]:
                                              capture_output=True, text=True).stdout)
     problems = []
     for key, pattern in DECAY.items():
-        found = sorted({int(value) for value in re.findall(pattern, source)})
-        if found != [ours_numbers[key]]:
+        matches = re.findall(pattern, source)
+        found = sorted({int(value) for _, value in matches})
+        # Both skills must use the one number SkillDecay uses for both.
+        if found != [ours_numbers[key]] or {skill for skill, _ in matches} != {"strength", "fitness"}:
             problems.append(f"decay.{key} = {ours_numbers[key]}, but XpUpdate.lua has {found or 'no such expression'}")
     return len(DECAY), problems
 

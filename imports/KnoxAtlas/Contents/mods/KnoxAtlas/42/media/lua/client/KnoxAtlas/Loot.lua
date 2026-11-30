@@ -11,6 +11,7 @@
 -- entry would take around a hundred megabytes; this takes a few, and reading back what one
 -- question needs is quick.
 --   place = { room, container } or { bag } or { vehicle, part }
+local Util = require "KnoxAtlas/Util"
 local Loot = { ready = false, lists = {}, order = {}, places = {}, byItem = {}, byRoom = {}, rooms = {}, inList = {}, forced = {} }
 
 local function qualify(name)
@@ -23,26 +24,20 @@ local function rollsOf(def, env)
     return math.max(math.floor((def.rolls or 1) * (env.rollsMultiplier or 1)), 1)
 end
 
-local function addItems(into, def, junk, env)
-    local items = def.items
-    if type(items) ~= "table" then return end
-    local rolls = rollsOf(def, env)
-    local n = #items
-    for i = 1, n - 1, 2 do
-        local name, weight = items[i], items[i + 1]
-        if type(name) == "string" and type(weight) == "number" and weight > 0 then
-            name = qualify(name)
-            local modifier = env.modifier(name)
-            local p
-            if modifier <= 0 then p = 0
-            elseif junk then p = weight * 1.4 / 100 * (env.multiplier or 1)
-            else p = weight / 100 * modifier * (env.multiplier or 1) end
-            if p > 1 then p = 1 end
-            local chance = 1 - (1 - p) ^ rolls
-            if chance > 0 then
-                local at = into[name]
-                into[name] = at and (1 - (1 - at) * (1 - chance)) or chance
-            end
+-- One item of a list (name, weight) into `into`: its chance of being drawn, joined with the one already there.
+local function addOne(into, name, weight, junk, rolls, env)
+    if type(name) == "string" and type(weight) == "number" and weight > 0 then
+        name = qualify(name)
+        local modifier = env.modifier(name)
+        local p
+        if modifier <= 0 then p = 0
+        elseif junk then p = weight * 1.4 / 100 * (env.multiplier or 1)
+        else p = weight / 100 * modifier * (env.multiplier or 1) end
+        if p > 1 then p = 1 end
+        local chance = 1 - (1 - p) ^ rolls
+        if chance > 0 then
+            local at = into[name]
+            into[name] = at and (1 - (1 - at) * (1 - chance)) or chance
         end
     end
 end
@@ -53,17 +48,44 @@ local function newState()
     return { lists = {}, order = {}, places = {}, byItem = {}, byRoom = {}, rooms = {}, inList = {}, forced = {} }
 end
 
-local function readList(key, def, env, st)
+-- A list of the tables, read as a job within a step (found in lab batch 4: one step took 10 to 11 ms on the lists of thousands of items, each
+-- asked of the game for its modifier, then written as text): `read(over)` does an item at a time (and, once they are all
+-- in, a line of the text at a time) until `over()` says the step has had its time, and returns true with the list made
+-- and put in `st` (and `done(list)` called) when it is whole. The items and the order they come out in are what the
+-- whole read gave: the def's items, then its junk, joined by name, then the names as pairs gives them.
+local function listReader(key, def, env, st, done)
     local items, out = {}, {}
-    addItems(items, def, false, env)
-    if type(def.junk) == "table" then addItems(items, def.junk, true, env) end
-    for item, chance in pairs(items) do
-        if not string.find(item, "[|=]") then out[#out + 1] = item .. "=" .. string.format("%.8f", chance) end
+    local parts = { { def = def, junk = false } }
+    if type(def.junk) == "table" then parts[2] = { def = def.junk, junk = true } end
+    local p, i, rolls = 1, 1, nil
+    local iter, walk, ctl = nil, nil, nil
+    return function(over)
+        while p <= #parts do
+            local part = parts[p]
+            local list = part.def.items
+            if type(list) ~= "table" or i > #list - 1 then
+                p, i, rolls = p + 1, 1, nil
+            else
+                rolls = rolls or rollsOf(part.def, env)
+                addOne(items, list[i], list[i + 1], part.junk, rolls, env)
+                i = i + 2
+                if over() then return false end
+            end
+        end
+        if not iter then iter, walk, ctl = pairs(items) end
+        while true do
+            local item, chance = iter(walk, ctl)
+            if item == nil then break end
+            ctl = item
+            if not string.find(item, "[|=]") then out[#out + 1] = item .. "=" .. string.format("%.8f", chance) end
+            if over() then return false end
+        end
+        local list = { key = key, items = "|" .. table.concat(out, "|") .. "|", uses = {} }
+        st.lists[key] = list
+        st.order[#st.order + 1] = list
+        if done then done(list) end
+        return true
     end
-    local list = { key = key, items = "|" .. table.concat(out, "|") .. "|", uses = {} }
-    st.lists[key] = list
-    st.order[#st.order + 1] = list
-    return list
 end
 
 -- The chance of an item in a list, per container it is drawn for.
@@ -74,8 +96,9 @@ function Loot.chance(list, item)
 end
 
 -- Calls fn(item, chance) for the next few items of a list, from a position (start with
--- 1). Returns where to go on from, or nil at the end: some lists hold thousands.
-function Loot.some(list, at, count, fn)
+-- 1), at most `count` and fewer once `over()` is true (when given). Returns where to go on from, or nil at the
+-- end: some lists hold thousands.
+function Loot.some(list, at, count, fn, over)
     local items = list.items
     for _ = 1, count do
         local equals = string.find(items, "=", at, true)
@@ -83,6 +106,8 @@ function Loot.some(list, at, count, fn)
         local stop = string.find(items, "|", equals, true)
         fn(string.sub(items, at + 1, equals - 1), tonumber(string.sub(items, equals + 1, stop - 1)))
         at = stop
+        -- `over()` (a step's own clock) ends the step early; the position to go on from is returned as for `count`.
+        if over and over() then break end
     end
     return at
 end
@@ -155,28 +180,32 @@ end
 -- the finished index in its place at once.
 function Loot.builder(env)
     local st = newState()
+    -- Each task makes the job that does it (a step function of `over`, true when done): a list is read an item at a time.
     local tasks = {}
     for key, def in pairs(env.procedural or {}) do
-        if type(def) == "table" then tasks[#tasks + 1] = function() readList(key, def, env, st) end end
+        if type(def) == "table" then tasks[#tasks + 1] = function() return listReader(key, def, env, st) end end
     end
     local function direct(room, container, def)
         if def.procedural then
-            addProcedural(room, container, def, st)
+            return function() addProcedural(room, container, def, st) return true end
         elseif def.items then
-            local list = readList(room .. "/" .. container, def, env, st)
-            addUse(list, newPlace({ room = room, container = container }, st), 1, nil, nil, st)
+            return listReader(room .. "/" .. container, def, env, st, function(list)
+                addUse(list, newPlace({ room = room, container = container }, st), 1, nil, nil, st)
+            end)
         end
+        return function() return true end
     end
     for room, def in pairs(env.suburbs or {}) do
         if type(def) == "table" then
             if def.rolls then
                 tasks[#tasks + 1] = function()
-                    local list = readList("bag/" .. room, def, env, st)
-                    addUse(list, newPlace({ bag = room }, st), 1, nil, nil, st)
+                    return listReader("bag/" .. room, def, env, st, function(list)
+                        addUse(list, newPlace({ bag = room }, st), 1, nil, nil, st)
+                    end)
                 end
             else
                 for container, inner in pairs(def) do
-                    if type(inner) == "table" then tasks[#tasks + 1] = function() direct(room, container, inner) end end
+                    if type(inner) == "table" then tasks[#tasks + 1] = function() return direct(room, container, inner) end end
                 end
             end
         end
@@ -188,20 +217,28 @@ function Loot.builder(env)
                 if type(inner) == "table" then
                     tasks[#tasks + 1] = function()
                         if inner.items then
-                            local list = readList("vehicle/" .. name .. "/" .. part, inner, env, st)
-                            addUse(list, newPlace({ vehicle = name, part = part }, st), 1, nil, nil, st)
+                            return listReader("vehicle/" .. name .. "/" .. part, inner, env, st, function(list)
+                                addUse(list, newPlace({ vehicle = name, part = part }, st), 1, nil, nil, st)
+                            end)
                         end
+                        return function() return true end
                     end
                 end
             end
         end
     end
     -- Procedural lists were queued first, so every procList reference resolves.
-    local i, k, at = 1, 1, 1
+    -- A step ends when its time is up (`Util.slice`: about a millisecond, looked at every 8 items and between tasks) or at
+    -- the units it always had (the lists of an item a step: 25 items in the second part), whichever comes first.
+    local i, k, at, cur = 1, 1, 1, nil
     return function()
+        local over = Util.slice(8)
         if tasks[i] then
-            tasks[i]()
-            i = i + 1
+            cur = cur or tasks[i]()
+            if cur(over) then
+                cur, tasks[i] = nil, nil
+                i = i + 1
+            end
             return false
         end
         local list = st.order[k]
@@ -216,7 +253,7 @@ function Loot.builder(env)
         if list.uses ~= "" then
             local id = tostring(k) .. ","
             -- A few dozen items a step: a frame's slice measured up to 19 ms with 100.
-            at = Loot.some(list, at, 25, function(item) st.byItem[item] = (st.byItem[item] or "") .. id end)
+            at = Loot.some(list, at, 25, function(item) st.byItem[item] = (st.byItem[item] or "") .. id end, over)
         else at = nil end
         if not at then k, at = k + 1, 1 end
         return false

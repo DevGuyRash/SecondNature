@@ -13,6 +13,7 @@
 -- counted, not skipped silently: Models.failed says how many, and a search says that some
 -- models may be missing.
 local Log = require "KnoxAtlas/Log"
+local Util = require "KnoxAtlas/Util"
 local Models = { ready = false, failed = 0, list = {}, byFull = {} }
 
 -- How many scripts a step reads.
@@ -64,6 +65,8 @@ function Models.builder(scripts)
     local list, byFull, failed = {}, {}, 0
     local i = 0
     return function()
+        -- Up to Models.PER_STEP scripts, fewer when the step has had its time (Util.slice, every 4th).
+        local over = Util.slice(4)
         for _ = 1, Models.PER_STEP do
             if not scripts or i >= scripts:size() then
                 Models.list, Models.byFull, Models.failed, Models.ready = list, byFull, failed, true
@@ -82,6 +85,7 @@ function Models.builder(scripts)
                 failed = failed + 1
                 if failed == 1 then Log.warn("models", { what = "a vehicle script could not be read", why = tostring(made) }) end
             end
+            if over() then return false end
         end
         return false
     end

@@ -122,6 +122,10 @@ function Gas.job(known)
     local out = { list = {}, found = 0, behind = 0, hidden = 0, hiddenAhead = {}, restarts = 0 }
     local C = Gas.COST
     local st
+    -- The step's own clock, made at the top of each step: its units stop it (Gas.UNITS) and so does the time it has had
+    -- (Util.slice, looked at after a unit, every 2nd time; a unit is up to a block of segments or a square asked of the game,
+    -- which took the step to 4 ms in lab batch 4). It is looked at after a unit, never before the first, so a step always does one.
+    local over = Util.slice(2)
     local function begin()
         out.list, out.found, out.behind, out.hidden, out.hiddenAhead, out.version, out.progress = {}, 0, 0, 0, {}, Gas.env.version(), Gas.env.progress()
         st = { phase = "line", feed = Gas.env.lineStepper(), pts = {}, cum = { 0 }, n = 0, nb = 0, bx1 = {}, by1 = {}, bx2 = {}, by2 = {},
@@ -155,6 +159,7 @@ function Gas.job(known)
             if not chunk then st.phase = "stations" return units end
             for k = 1, #chunk, 2 do addPoint(chunk[k], chunk[k + 1]) end
             units = units + C.chunk
+            if over() then return units end
         end
         return units
     end
@@ -228,6 +233,7 @@ function Gas.job(known)
                     units = units + C.measure
                 end
                 if scanned >= Gas.BOXES then units, scanned = units + 1, 0 end
+                if over() then break end
             end
             if c.k > st.nb then keep(c) st.cur = nil end
         end
@@ -263,6 +269,7 @@ function Gas.job(known)
                     end
                 end
             end
+            if over() then return units end
         end
         return units
     end
@@ -289,6 +296,7 @@ function Gas.job(known)
                     if st.sy >= b.y2 + Gas.SCAN then st.sx, st.sy, st.look = nil, nil, st.look + 1 end
                 end
             end
+            if over() then return units end
         end
         return units
     end
@@ -296,6 +304,7 @@ function Gas.job(known)
         -- A leg still being worked out is a placeholder line: nothing is measured on it. Ending at once, not
         -- waiting, because a job that waits stays at the head of the work queue and the very work it waits
         -- for (the route's legs) is queued behind it.
+        over = Util.slice(2)
         if Gas.env.busy() then out.working, st.phase = true, "done" return true end
         -- The route changed under it: what was measured is of the old one.
         if out.version ~= Gas.env.version() then

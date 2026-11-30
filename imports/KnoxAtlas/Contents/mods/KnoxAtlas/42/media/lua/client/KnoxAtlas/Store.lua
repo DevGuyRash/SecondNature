@@ -24,6 +24,8 @@ local function reading(path)
             reader = getFileReader(path, false)
             return reader == nil
         end
+        -- CHUNK lines at most, fewer once the step has had its time (a line of a cell of containers is a few kilobytes).
+        local over = Util.slice(8)
         for _ = 1, CHUNK do
             local line = reader:readLine()
             if line == nil then
@@ -34,6 +36,7 @@ local function reading(path)
                 return true
             end
             lines[#lines + 1] = line
+            if over() then return false end
         end
         return false
     end, out
@@ -55,6 +58,8 @@ end
 -- errors (a full disk, say): step, and a table that then holds `ok`.
 local function writing(path, lines)
     local out, writer, i, check, back = { ok = false }, nil, 1, nil, nil
+    -- The read-back: whether it is read, and how far it has been compared with what was written.
+    local readDone, k, n = false, 1, 0
     out.stop = function()
         if writer then writer:close() end
         writer = nil
@@ -62,10 +67,18 @@ local function writing(path, lines)
     end
     return function()
         if check then
-            if not check() then return false end
-            local n = back.whole and #back.lines or -1
-            if n ~= #lines then return true end
-            for k = 1, n do if back.lines[k] ~= lines[k] then return true end end
+            if not readDone then
+                if not check() then return false end
+                readDone, k, n = true, 1, back.whole and #back.lines or -1
+                if n ~= #lines then return true end
+            end
+            -- Compared a few hundred lines at a time at most: a file of thousands of lines is one pass of compares.
+            local over = Util.slice(64)
+            while k <= n do
+                if back.lines[k] ~= lines[k] then return true end
+                k = k + 1
+                if over() then return false end
+            end
             out.ok = true
             return true
         end
@@ -73,6 +86,8 @@ local function writing(path, lines)
             writer = getFileWriter(path, true, false)
             return writer == nil
         end
+        -- CHUNK lines at most, fewer once the step has had its time.
+        local over = Util.slice(8)
         for _ = 1, CHUNK do
             local line = lines[i]
             if not line then
@@ -83,6 +98,7 @@ local function writing(path, lines)
             end
             writer:write(line .. "\n")
             i = i + 1
+            if over() then return false end
         end
         return false
     end, out
@@ -127,7 +143,10 @@ local function setAside(name, lines)
         -- Already kept.
         if table.concat(there, "\n") == table.concat(lines, "\n") then return true end
         n = n + 1
-        if n > 50 then return false end
+        if n > 50 then
+            Log.error("store", { what = "damaged lines cannot be set aside: 50 copies of this file are kept already; nothing will be written over it", file = name, lines = #lines })
+            return false
+        end
         at = path(name .. ".damaged" .. tostring(n))
     end
     local ok = writeChecked(at, lines)

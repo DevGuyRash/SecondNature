@@ -99,10 +99,20 @@ function Options.get(id)
 end
 
 -- `scope` "world" keeps the value for this world only; otherwise it goes on the page,
--- for every world (and replaces this world's own value).
+-- for every world (and replaces this world's own value). Returns false, and why, when it is refused: a value
+-- that is not one the setting can hold, or one that is not the default where the setting is not allowed (the
+-- server does not allow revealing the map: Options.get ignores a stored value there, so keeping one would only say
+-- it took). The default itself is always accepted, so a value kept before the server changed can be cleared.
 function Options.set(id, value, scope)
     local s = Options.byId[id]
     if not s or not Options.valid(s, value) then return false end
+    if s.allowed and value ~= s.default then
+        local ok, why = s.allowed()
+        if not ok then
+            require("KnoxAtlas/Log").info("options", { what = "setting refused", id = id, value = value, why = why or "not allowed", scope = scope or "page" })
+            return false, why or "not allowed"
+        end
+    end
     if scope == "world" and not s.everywhere then
         local before = Options.world[id]
         Options.world[id] = value

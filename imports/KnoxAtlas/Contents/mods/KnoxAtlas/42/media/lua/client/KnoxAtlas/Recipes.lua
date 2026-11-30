@@ -10,6 +10,7 @@
 -- hundreds of items. IDs and names are kept as text ("|Base.Nails|Base.Screws|") and equal
 -- lists are one string, so a few thousand recipes cost a few hundred kilobytes.
 -- An input that accepts any item or any fluid is said so, and never listed.
+local Util = require "KnoxAtlas/Util"
 local Recipes = { ready = false, list = {}, byKey = {} }
 
 -- How many list entries a step reads (two Java calls each).
@@ -70,7 +71,9 @@ function Recipes.builder(craft, build)
         cur = nil
     end
 
-    -- Reads up to `budget` entries of the current line; true when the line is done.
+    -- The step's own clock (Util.slice, made at the top of each step): units stop a step, and so does the time it has had.
+    local over = function() return false end
+    -- Reads up to `budget` entries of the current line, fewer when the step has had its time; true when the line is done.
     local function consume(budget)
         local list, n = cur.items, cur.items:size()
         local ids, names = cur.input and cur.insIds or cur.outIds, cur.input and cur.insNames or cur.outNames
@@ -94,11 +97,13 @@ function Recipes.builder(craft, build)
                     names[#names + 1] = name
                 end
             end
+            if over() then break end
         end
         return cur.k >= n
     end
 
     return function()
+        over = Util.slice(4)
         if not cur then
             local src = sources[s]
             if not src then
@@ -140,6 +145,7 @@ function Recipes.builder(craft, build)
                 budget = budget - math.max(cur.k - before, 1)
                 if done then cur.items = nil end
             end
+            if over() then break end
         end
         return false
     end

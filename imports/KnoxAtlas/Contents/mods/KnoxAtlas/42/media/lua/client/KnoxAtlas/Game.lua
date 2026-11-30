@@ -888,7 +888,9 @@ Game.KEPT = {
                 local to = math.max(file.since, file.to or 0)
                 if not older then to = math.max(to, now) end
                 if file.name == "journal" then
-                    Journal.gap({ why = "unrecorded", cause = "unsaved", since = file.since, at = to }, now, Options.get("journal"))
+                    -- The same rule as for a memory cut short: from where the file was whole (never after now) to where the memory
+                    -- was written up to, one gap of that file's round wherever it is in the journal.
+                    Journal.gapOf({ why = "unrecorded", cause = "unsaved", of = string.format("file:journal:%d@%.4f", file.r, file.to or 0), since = math.min(file.since, now), at = to }, now, Options.get("journal"))
                 elseif file.name == "others" and mp then
                     Others.loseSince(file.since, math.max(to, file.since + 1e-3))
                 end
@@ -897,6 +899,27 @@ Game.KEPT = {
             end
             -- Stamped again by the next round, once what it holds is written.
             if #stale > 0 then m.dirty = true end
+            -- A memory cut short: the ledger says a round of the container memory was begun and not finished, so some of
+            -- its cells hold that round and the rest the one before (a crash in the middle of its write: how many is not
+            -- known). The journal and the revisit counts of that round were made from the cells as they were when its rows
+            -- were taken, so a cell of the older round holds a baseline the entries were already made from: the next look
+            -- finds the same change again from it, and the journal's and the revisit's own knowledge of a baseline
+            -- (Journal.add, Revisit.observe) enters and counts it once. What cannot be told is which of the span's changes
+            -- a look compares with which baseline, so the span is a gap, never "no change": from the hour the memory was
+            -- last written whole to the hour the cut round took its rows at. Settled from here: the cells are the memory,
+            -- and the next ledger says it whole (after the file that holds the gap).
+            local partial = m.partial()
+            if partial then
+                -- From the hour the memory was last whole, never after now (a clock found earlier than the ledger's hours: a
+                -- rollback), to the hour the cut round took its rows at, so that a change found later overlaps it as before the rollback.
+                -- It is one gap of the interrupted round wherever it is in the journal, widened to this span if it is there already.
+                local since = math.min(partial.since, now)
+                local to = math.max(since, partial.to or 0)
+                Journal.gapOf({ why = "unrecorded", cause = "unsaved", of = string.format("cut:%d@%.4f", partial.round, partial.to or 0), since = since, at = to }, now, Options.get("journal"))
+                Log.warn("save", { what = "the container memory was cut short in its write; the span is a gap", since = since, to = to, round = partial.round, whole = partial.from })
+                -- Said whole by the ledger of the round that writes the journal holding the gap, not before.
+                m.recover()
+            end
         end },
 }
 Route.Drafts.valid = function(row) return Places.aRoute(row) ~= nil end
@@ -1128,11 +1151,30 @@ local function markLedger(hour)
     Store.ledgerSeen = Store.generation
     if not Store.stamp(hour) then Store.ledgerSeen = nil end
 end
--- Whether the memory may go after the round's records were tried: they are on disk, or nothing can be written
--- (read-only), or every file the round had to write is whole, so what the old ledger says can only be too much, or
--- the ledger is one this session cannot write because its rows could not be put aside: a ledger like that is read as
--- lost at the next load, which takes each file as older than the memory from its own rows, so waiting would not help.
-local function mayWriteMemory(recorded, whole) return recorded or Store.readOnly or whole or Store.blocked["rounds"] == true end
+-- Whether the memory may go after the round's records were tried: the ledger that says the round is begun is on disk
+-- and read back, or nothing can be written (read-only), or the ledger is one this session cannot write because its rows
+-- could not be put aside (a ledger like that is read as lost at the next load, which takes each file as older than the
+-- memory from its own rows, so waiting would not help). Otherwise no cell is rewritten: with the old ledger saying the
+-- memory whole, a crash in the memory's write would read as whole. That costs, for a ledger that never writes (a read-only
+-- attribute, a lock by a sync tool, a disk that reads back wrong), every container looked at this session: none is saved,
+-- the files made from them still are, and a load finds the containers as they were when it began, the changes found since
+-- found again. `holdMemory` says so.
+local function mayWriteMemory(recorded) return recorded or Store.readOnly or Store.blocked["rounds"] == true end
+-- The memory is held back this round: said at error level with what waits and for how many rounds, and once a session to the
+-- player.
+local held = { rounds = 0, told = false }
+-- For the tests: a new session has not been told yet.
+Game.held = held
+local function holdMemory(frozen, round, why)
+    held.rounds = held.rounds + 1
+    Log.error("save", { what = "remembered containers are not being saved: the save record (the ledger) cannot be written, so no cell is rewritten", round = round,
+        parts = #frozen.names, rounds_held = held.rounds, why = why })
+    -- Said to the player when something waits and the hold has lasted two rounds in a row: not for a first failure of a ledger with nothing to save.
+    if not held.told and #frozen.names > 0 and held.rounds >= 2 then
+        held.told = true
+        Game.tell("memoryNotSaved")
+    end
+end
 
 -- Which files a round stamped, for the log.
 local function stampedList(stamped)
@@ -1191,6 +1233,9 @@ local function saveDerived()
     end
     local frozen = Memory.cutBegin()
     local memory = frozenDirty(frozen)
+    -- Nothing of the memory waits to be written: what the cells hold is the memory (a round that was cut short and
+    -- whose cells are all on disk by now, or a load that found it so and said it).
+    if not memory and Rounds.partial() then Rounds.settle() end
     local needed = #files > 0 or memory or Rounds.dirty
     -- Reading the memory again (Memory.reset, a load) ends the round: what it holds of the old memory is not to be
     -- written, nor the memory it would go on to write.
@@ -1285,21 +1330,50 @@ local function saveDerived()
             Log.warn("save", { what = "not written; they are older than the container memory until they are", files = waits, round = round })
         end
         local recorded = not ledger or ledger.ok
-        if not mayWriteMemory(recorded, whole) then
-            Log.warn("save", { what = "the round could not be recorded; the container memory waits for the next round", round = round, files = waits })
+        if not mayWriteMemory(recorded) then
+            holdMemory(frozen, round, "round")
             frozen.stop()
             return
         end
-        saveMemory(frozen)
+        held.rounds = 0
+        saveMemory(frozen, memory and round or nil)
     end, function()
         derivedSaving = nil
         release()
     end)
 end
-saveMemory = function(frozen)
+-- `round` is the round whose ledger said the memory was about to be written (nil: none did); once the memory is on disk
+-- to its last cell a second ledger says so (Rounds.finished), in the same job, a row a step.
+saveMemory = function(frozen, round)
     if Work.busy("save") then return end
-    local step, result = Memory.saveJob(frozen)
+    local memoryStep, result = Memory.saveJob(frozen)
     saving = result
+    local doneStep, doneOut, doneRow = nil, nil, nil
+    local function step()
+        if not doneStep then
+            if not memoryStep() then return false end
+            if not (round and result.whole and Rounds.memory == round) then return true end
+            doneRow = Rounds.finished()
+            doneStep, doneOut = Store.saveJob("rounds", { doneRow })
+            return false
+        end
+        if not doneStep() then return false end
+        if doneOut.ok then
+            Rounds.set(doneRow)
+            Store.ledgerSeen = Store.generation
+            Log.debug("save", { what = "memory recorded whole", round = round, at = doneRow.memoryAt })
+        else
+            -- The memory is whole in this session; the next ledger written says so.
+            Rounds.settle()
+            Log.warn("save", { what = "the ledger could not say the memory whole; it will with the next round", round = round })
+        end
+        return true
+    end
+    local abandoned = result.abandon
+    result.abandon = function()
+        abandoned()
+        if doneOut then doneOut.stop() end
+    end
     Work.routine("save", step, function()
         saving = nil
         savePrefs()
@@ -1368,6 +1442,7 @@ function Game.save(why)
     end
     local frozen = Memory.cutBegin()
     local memory = frozenDirty(frozen)
+    if not memory and Rounds.partial() then Rounds.settle() end
     local recorded = true
     if wrote or memory or Rounds.dirty then
         local row = Rounds.row(round, stamped, memory, takenAt)
@@ -1386,10 +1461,24 @@ function Game.save(why)
         end
     end
     local cells = 0
-    if mayWriteMemory(recorded, whole) then cells = Memory.save(frozen)
+    if mayWriteMemory(recorded) then
+        local complete = nil
+        held.rounds = 0
+        cells, complete = Memory.save(frozen)
+        -- The memory is on disk to its last cell: said by a second ledger (a crash before it reads as a memory cut short).
+        if memory and complete and recorded then
+            local row = Rounds.finished()
+            if Store.save("rounds", { row }) then
+                Rounds.set(row)
+                Store.ledgerSeen = Store.generation
+            else
+                Rounds.settle()
+                Log.warn("save", { what = "the ledger could not say the memory whole; it will with the next round", round = round })
+            end
+        end
     else
+        holdMemory(frozen, round, why)
         frozen.stop()
-        Log.warn("save", { what = "the round could not be recorded; the container memory not written", why = why })
     end
     savePrefs()
     for _, k in ipairs(Game.KEPT) do

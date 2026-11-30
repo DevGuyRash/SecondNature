@@ -125,11 +125,43 @@ Journal.WHY = { away = true, unrecorded = true, unsynced = true, world = true, u
 -- Less than this many world hours is not worth saying a session left a gap.
 Journal.GAP_HOURS = 1
 
+-- A gap that is one span however far back in the journal it is (`Journal.gap` looks at the newest few only): `info.of` says
+-- which incident it is of (a string, made by the caller to be unique to one: round numbers start again when a ledger is
+-- lost, so it holds the hour too). One of that name already there is widened to this span, never added again; the
+-- journal is marked changed when it was. A gap of another name is never taken over, whatever its span: it is another
+-- incident and gets an entry of its own. A gap with no name (one an older version wrote the row of without the field) of
+-- the same span and cause is the same incident: it is given the name.
+function Journal.gapOf(info, now, days)
+    for _, e in ipairs(Journal.entries) do
+        if e.kind == "gap" and e.of == info.of and not e.transient then
+            local since, at = math.min(e.since, info.since), math.max(e.at, info.at)
+            if since ~= e.since or at ~= e.at then
+                e.since, e.at = since, at
+                Journal.dirty = true
+                Journal.version = Journal.version + 1
+            end
+            return e
+        end
+    end
+    for _, e in ipairs(Journal.entries) do
+        if e.kind == "gap" and e.of == nil and not e.transient and not e.key and e.why == info.why and e.cause == info.cause
+            and math.abs(e.since - info.since) < 1e-6 and math.abs(e.at - info.at) < 1e-6 then
+            e.of = info.of
+            Journal.dirty = true
+            Journal.version = Journal.version + 1
+            return e
+        end
+    end
+    info.fresh = true
+    return Journal.gap(info, now, days)
+end
+
 -- A span in which nothing could be seen: `since` to `at`, in world hours. `info` is { why, since,
 -- at } and may say where (key, x, y, z, name). The same span of the same container is kept once.
 function Journal.gap(info, now, days)
     if not Journal.WHY[info.why] or not Util.num(info.since) or not Util.num(info.at) or info.since > info.at then return nil end
-    for i = #Journal.entries, math.max(1, #Journal.entries - 20), -1 do
+    -- `fresh`: an entry of its own, whatever is there (Journal.gapOf has looked).
+    for i = #Journal.entries, info.fresh and #Journal.entries + 1 or math.max(1, #Journal.entries - 20), -1 do
         local e = Journal.entries[i]
         if e.kind == "gap" and e.why == info.why and e.cause == info.cause and e.key == info.key and e.since == info.since then
             -- Still not seen: the span goes on to now.
@@ -141,7 +173,7 @@ function Journal.gap(info, now, days)
             return e
         end
     end
-    return push({ kind = "gap", at = info.at, since = info.since, why = info.why, key = info.key, x = info.x, y = info.y, z = info.z, name = info.name, cause = info.cause, transient = info.transient }, now, days)
+    return push({ kind = "gap", of = info.of, at = info.at, since = info.since, why = info.why, key = info.key, x = info.x, y = info.y, z = info.z, name = info.name, cause = info.cause, transient = info.transient }, now, days)
 end
 
 -- A session starts: the world age this client last stamped on the world's record, and now.
@@ -233,7 +265,7 @@ local function entryOf(row)
         -- that names a container without its position is not read, not widened to the whole world.
         local here = row.key ~= nil
         if here and not (type(row.key) == "string" and num(row.x) and num(row.y)) then return nil end
-        return { kind = "gap", at = row.at, since = row.since, why = row.why, key = here and row.key or nil, x = here and row.x or nil, y = here and row.y or nil,
+        return { kind = "gap", of = type(row.of) == "string" and row.of or nil, at = row.at, since = row.since, why = row.why, key = here and row.key or nil, x = here and row.x or nil, y = here and row.y or nil,
             z = here and num(row.z) and row.z or nil, name = here and type(row.name) == "string" and row.name or nil, cause = row.cause == "unsaved" and "unsaved" or nil }
     end
     return nil
@@ -245,7 +277,7 @@ function Journal.rows()
     for _, e in ipairs(Journal.entries) do
         -- A gap shown from unsaved.txt (a 2.3.x file, see Game.KEPT) is not written here: it comes back from that
         -- file at each load, and 2.3.0 would not know its kind.
-        if not e.transient then rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why, cause = e.cause, others = e.others } end
+        if not e.transient then rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why, cause = e.cause, others = e.others, of = e.of } end
     end
     for _, r in ipairs(Journal.reminders) do rows[#rows + 1] = { t = "remind", id = r.id, name = r.name, x = r.x, y = r.y, due = r.due, text = r.text, told = r.told } end
     return rows

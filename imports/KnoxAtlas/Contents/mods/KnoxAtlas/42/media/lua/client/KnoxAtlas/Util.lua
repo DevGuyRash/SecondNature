@@ -55,6 +55,34 @@ function Util.random(n)
     return math.floor((seed - 1) / (MODULUS - 1) * n)
 end
 
+-- The clock a step is bounded by: the game's, in whole milliseconds (`getTimestampMs` is System.currentTimeMillis: an
+-- OsLib in Kahlua has date, difftime and time only, and the Java globals have no finer clock; checked with javap on 42.22.2).
+-- Outside the game there is none, and a step is bounded by its units alone (0 for ever). Tests put a stand-in here.
+function Util.clock() return getTimestampMs and getTimestampMs() or 0 end
+
+-- How long a step may run on its own account, in milliseconds (a step ends when it has taken this long as well as when its
+-- units are spent: Kahlua costs 5 to 10 times a plain Lua unit, and what a unit costs depends on the row).
+Util.SLICE_MS = 1
+
+-- A step's own clock: `over = Util.slice(every)` when the step begins, then `over()` between units. It looks at the clock
+-- on every `every`th call only (a call into Java costs about what a few units do) and says true once SLICE_MS has passed
+-- since it was made. The first call is never true, so a step does at least one unit however the clock reads, and
+-- `every` calls are made between two looks at it. Once it has said true it says true to every call after, so loops
+-- inside one another that share it all end. The clock has whole milliseconds: with SLICE_MS of 1 a step ends after
+-- the clock's next tick, between nothing and two milliseconds from its start, then the cost of the unit it was in.
+function Util.slice(every, ms)
+    local began, n, limit, fired = Util.clock(), 0, ms or Util.SLICE_MS, false
+    every = every or 1
+    return function()
+        n = n + 1
+        if n == 1 then return false end
+        if fired then return true end
+        if n % every ~= 0 then return false end
+        fired = Util.clock() - began >= limit
+        return fired
+    end
+end
+
 -- An identifier unlikely to be given twice: the clock and a counter.
 local uids = 0
 function Util.uid()

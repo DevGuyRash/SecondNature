@@ -154,6 +154,8 @@ end
 function World.linker(at)
     local i, buildings, under, overs = 1, World.buildings, {}, {}
     return function()
+        -- Twenty buildings a step, fewer once the step has had its time (Util.slice; a basement is five calls into the game).
+        local over = Util.slice(2)
         for _ = 1, 20 do
             local b = buildings[i]
             if not b then
@@ -181,6 +183,7 @@ function World.linker(at)
                     overs[#overs + 1] = { b, best.id }
                 end
             end
+            if over() then return false end
         end
         return false
     end
@@ -538,6 +541,7 @@ function World.withRoomsJob(rooms, x, y, limit, accept, keep)
             r, i = r + 1, 1
             return false
         end
+        local over = Util.slice(8)
         for _ = 1, perStep do
             local index = list[i]
             if not index then
@@ -564,6 +568,7 @@ function World.withRoomsJob(rooms, x, y, limit, accept, keep)
                     end
                 end
             end
+            if over() then return false end
         end
         return false
     end

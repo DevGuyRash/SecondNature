@@ -34,8 +34,11 @@ local function event()
     if crashAt and events == crashAt.n then crashed = true return false, true end
     return true
 end
+-- The event each ledger copy was opened at in the run being made (when `opens` is a list), for the crash points.
+local opens = nil
 function getFileWriter(path)
     if event() then disk[path] = "" end
+    if opens and string.find(path, "/rounds.", 1, true) then opens[#opens + 1] = events end
     local hooked = false
     return {
         write = function(_, s)
@@ -61,6 +64,8 @@ function getFileReader(path)
 end
 local hour, clock = 100, 0
 function getGameTime() return { getWorldAgeHours = function() return hour end } end
+function isGamePaused() return false end
+function getSpecificPlayer() return nil end
 function getTimestampMs() clock = clock + 0.01 return clock end
 
 T.installFonts()
@@ -206,6 +211,7 @@ local function trial(kind, n, half, busy, fail)
     -- A change found while the rows are being written: after they were taken (the journal's rows were).
     if busy then during = function() look(C2, 900, 900, { A = 1, B = 1 }, 100.66) end end
     events, crashed, crashAt = 0, false, n and { n = n, half = half } or nil
+    opens = {}
     rounds[kind]()
     local count = events
     crashAt, crashed, during = nil, false, nil
@@ -220,6 +226,13 @@ for _, kind in ipairs({ "periodic", "full" }) do
             local name = kind .. (busy and ", a change found while the rows are written" or "")
             test("crash points, " .. name .. ": at every write, each file, each copy, each line cut, the memory is never newer than a file it may outrun", function()
                 local total, whole = trial(kind, nil, false, busy)
+                -- The ledger is written twice in a round that writes the memory (before it, and once it is on disk to its last
+                -- cell), each time as two copies, `.new` and then the main one: events opens[1], opens[2], opens[3], opens[4].
+                -- A load reads the main copy when it is whole, else the other; the main copy is emptied by its open. So the
+                -- first ledger is read once the main copy's open happened (n > opens[2]) and the second likewise (n > opens[4]):
+                -- the memory is cut short for a crash at n with opens[2] < n <= opens[4].
+                local o = opens
+                eq(#o, 4, "the ledger is written twice, two copies each")
                 -- Without a crash: everything of the first container is on disk and nothing is a gap.
                 eq(whole.at, 100.5) eq(whole.changes, 1) eq(whole.counted, 1) eq(whole.others, "seen") eq(#whole.gaps, 0) eq(#Others.gaps, 0)
                 assert(total > 30, "a round makes dozens of writes: " .. total)
@@ -229,7 +242,12 @@ for _, kind in ipairs({ "periodic", "full" }) do
                         local _, f = trial(kind, n, half, busy)
                         local what = name .. ", write " .. n .. (half and " cut in two" or " not made")
                         -- No file failed: a crash alone never leaves the memory newer than a file, so no span is lost.
-                        eq(#f.gaps, 0, what .. ": gaps in the journal") eq(#Others.gaps, 0, what .. ": gaps in the sightings") eq(#Rounds.stale(), 0, what .. ": stale files")
+                        local cut = n > o[2] and n <= o[4]
+                        eq(#f.gaps, cut and 1 or 0, what .. ": gaps in the journal") eq(#Others.gaps, 0, what .. ": gaps in the sightings") eq(#Rounds.stale(), 0, what .. ": stale files")
+                        if cut then
+                            -- From the hour the memory was last written whole (the full save at 100) to the hour the round took its rows at.
+                            eq(f.gaps[1].why, "unrecorded", what) eq(f.gaps[1].cause, "unsaved", what) eq(f.gaps[1].since, 100, what) eq(f.gaps[1].at, 100.7, what)
+                        end
                         if f.at == 100.5 then
                             -- The memory holds the new baseline: the entry, the count and the sighting made from or after it are there.
                             newer = newer + 1
@@ -273,13 +291,14 @@ for _, kind in ipairs({ "periodic", "full" }) do
                     local what = which .. " failing, " .. kind .. ", write " .. n .. (half and " cut in two" or " not made")
                     if which == "journal" then
                         eq(f.changes, 0, what .. ": the journal never held the entry")
-                        assert(#f.gaps <= 1, what)
+                        -- A stale journal and a memory cut short are two incidents: two gaps from the same hour when both happened.
+                        assert(#f.gaps <= 2, what)
                     end
                     if f.at == 100.5 then
                         newer = newer + 1
                         if which == "journal" then
-                            eq(#f.gaps, 1, what .. ": the memory is newer than the journal and no gap is said")
-                            eq(f.gaps[1].since, 100, what) eq(f.gaps[1].cause, "unsaved", what)
+                            assert(#f.gaps >= 1 and #f.gaps <= 2, what .. ": the memory is newer than the journal and no gap is said")
+                            for _, g in ipairs(f.gaps) do eq(g.since, 100, what) eq(g.cause, "unsaved", what) end
                             local marker = left[path("unsaved")]
                             assert(marker and string.find(marker, '"by":"rounds"', 1, true) and string.find(marker, '"since":100', 1, true), what .. ": 2.3.x's marker lacks the span: " .. tostring(marker))
                         else
@@ -377,19 +396,21 @@ for _, kind in ipairs({ "periodic", "full" }) do
         local f = facts()
         eq(f.changes, 0) eq(#f.gaps, 1) eq(f.gaps[1].since, 100)
     end)
-    test("a ledger that cannot be written, every file whole (" .. kind .. "): the memory is written, the old ledger can only say too much", function()
+    test("a ledger that cannot be written, every file whole (" .. kind .. "): the memory waits, since no cell is rewritten before a ledger says the round is begun", function()
         disk, failing, crashAt, crashed, during = copy(S0), {}, nil, false, nil
         reload(100)
         play()
         failing["/rounds."] = true
         hour = 100.7
         rounds[kind]()
-        eq(memoryHolds("B=2"), true, "not held back all session by a ledger that keeps failing")
+        eq(memoryHolds("B=2"), false, "a crash in the memory's write would read as a whole memory with the old ledger")
         reload(100.9)
         local f = facts()
-        eq(f.at, 100.5) eq(f.changes, 1, "the journal has the entry") eq(f.counted, 1) eq(#f.gaps, 0) eq(f.others, "seen")
+        -- The journal and the revisit counts are on disk, the memory is the round before: the same baseline is found again, and entered once.
+        eq(f.at, 100) eq(f.changes, 1, "the journal has the entry") eq(f.counted, 1) eq(#f.gaps, 0) eq(f.others, "seen")
         look(C1, 1, 1, { A = 1, B = 2 }, 100.95)
         eq(facts().changes, 1, "nothing entered twice")
+        eq(facts().counted, 1)
     end)
     test("a ledger that cannot be written and a file that is not whole (" .. kind .. "): the memory waits, then goes when the file is whole", function()
         disk, failing, crashAt, crashed, during = copy(S0), {}, nil, false, nil

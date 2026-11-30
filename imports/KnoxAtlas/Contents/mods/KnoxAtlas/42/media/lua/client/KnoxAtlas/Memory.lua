@@ -55,10 +55,12 @@ local function rowOf(part, key, value)
     if part == "cells" then return { cell = key } end
     return value
 end
-local function line(part, row)
-    if string.sub(part, 1, 5) == "seen-" then return Json.encode(stored(row)) end
-    return Json.encode(row)
+-- What a row is written as (before Json turns it into text), and its line.
+local function lineValue(part, row)
+    if string.sub(part, 1, 5) == "seen-" then return stored(row) end
+    return row
 end
+local function line(part, row) return Json.encode(lineValue(part, row)) end
 local function shallow(t)
     local c = {}
     for k, v in pairs(t) do c[k] = v end
@@ -946,6 +948,25 @@ end
 
 -- What it costs to turn a row into its line, in units a step is budgeted in (measured: docs/developing.md): a container
 -- by its items, a vehicle by the cargo it carries, the rest a few fields. Walking past a row, or ending a part, is one.
+-- A map of items kept as the string it is stored in, or as a table: how many kinds.
+local function mapKinds(v)
+    if type(v) == "string" then return Util.packedSize(v) end
+    if type(v) ~= "table" then return 0 end
+    local n = 0
+    for _ in pairs(v) do n = n + 1 end
+    return n
+end
+-- A container's row is its items and also the maps of its last change (what was added, removed and became) and of what
+-- its food becomes, which are written as tables and cost to encode what their kinds do (lab batch 4: weighed by the items alone, a row
+-- of every container just changed was dearer than it said, and the first round's steps took 16 ms).
+function Memory.rowKinds(row)
+    local n = Memory.itemCount(row)
+    local change = row.change
+    if type(change) == "table" then
+        for _, f in ipairs(CHANGE_MAPS) do n = n + mapKinds(change[f]) end
+    end
+    return n + mapKinds(row.becomes)
+end
 local function weight(part, row)
     if part == "cells" then return 2 end
     if part == "buildings" then return 3 end
@@ -954,7 +975,7 @@ local function weight(part, row)
         for _, record in pairs(row.cargo or {}) do w = w + 3 + Memory.itemCount(record) end
         return w
     end
-    return 3 + Memory.itemCount(row)
+    return 3 + Memory.rowKinds(row)
 end
 
 -- What is waiting to be written now, to be given to saveJob: the parts (every dirty cell, and the cells' names, the
@@ -993,8 +1014,12 @@ end
 -- changed after the cut (its count of changes is not what the cut's was): the next round writes it as it is then. The
 -- memory read again meanwhile (Memory.reset counts an epoch) ends it, and writes nothing more.
 Memory.FREEZE_STEP = 60
+-- A row dearer than this many units is turned into its line a piece at a time (Json.encoder: this many entries a step), not inside
+-- one step: the first round of the memory writes every container, and a container with a few hundred kinds in its items and the
+-- maps of its last change took one step to itself (16 ms in lab batch 4). A step also ends once it has had a millisecond (Util.slice).
+Memory.ROW_SPLIT = 60
 function Memory.saveJob(frozen)
-    local result = { written = 0, work = 0, text = 0, textPeak = 0 }
+    local result = { written = 0, work = 0, text = 0, textPeak = 0, failed = 0, blocked = 0, whole = false }
     frozen = frozen or Memory.cutBegin()
     local state, names = frozen.state, frozen.names
     local epoch = Memory.epoch
@@ -1004,6 +1029,8 @@ function Memory.saveJob(frozen)
     local lines, done, phase, iter, walk, ctl, gen = nil, nil, nil, nil, nil, nil, nil
     -- The part being written.
     local step, out, current = nil, nil, nil
+    -- A row being turned into its line in pieces: its encoder and where its text is made.
+    local piece = nil
     -- The parts that make up the rest (cells' names, buildings, vehicles) are clean when all of them were written, and
     -- none has changed since the cut.
     local rest, restOk = {}, {}
@@ -1034,15 +1061,35 @@ function Memory.saveJob(frozen)
                         end
                         if all then Memory.dirty = false end
                     end
+                elseif Store.readOnly or Store.blocked[current] then
+                    -- Not written because it may not be (a newer version's file, or one that could not be put aside, which the
+                    -- store has said): not a cut that did not reach the disk, so not a gap at every load. It stays marked.
+                    result.blocked = result.blocked + 1
+                else
+                    -- Not on disk: what the part held before stays, and the memory is not whole this round.
+                    result.failed = result.failed + 1
                 end
             end
             return false
         end
+        if piece then
+            -- Up to ROW_SPLIT entries of the row's line, fewer once the step has had its time.
+            local finished, did = piece.step(Memory.ROW_SPLIT, Util.slice(8))
+            if finished then
+                lines[#lines + 1] = piece.text()
+                piece = nil
+            end
+            result.work = result.work + did
+            return false
+        end
         local budget = Memory.FREEZE_STEP
-        while budget > 0 do
+        local over = Util.slice(2)
+        while budget > 0 and not over() do
             current = names[n]
             if not current then
                 frozen.stop()
+                -- Every part of the cut is on disk (the ledger says so once it is told: Rounds.finished).
+                result.whole = result.failed == 0
                 return true
             end
             if not lines then
@@ -1074,11 +1121,22 @@ function Memory.saveJob(frozen)
                     -- A row dearer than what is left of the step waits for the next, unless it would wait for ever.
                     if cost > budget and budget < Memory.FREEZE_STEP then return false end
                     ctl = key
-                    budget, result.work = budget - cost, result.work + cost
+                    -- A row that is split costs the step only the start of it (the rest is charged a piece at a time).
+                    local spend = cost > Memory.ROW_SPLIT and 1 or cost
+                    budget, result.work = budget - spend, result.work + spend
                     if not done[key] then
                         done[key] = true
-                        if first == nil then lines[#lines + 1] = line(current, rowOf(current, key, value))
-                        elseif first then lines[#lines + 1] = line(current, rowOf(current, key, first)) end
+                        local row = nil
+                        if first == nil then row = rowOf(current, key, value) elseif first then row = rowOf(current, key, first) end
+                        if row then
+                            if cost > Memory.ROW_SPLIT then
+                                -- Encoded over steps: from a copy of the row (a vehicle's cargo is changed in place meanwhile).
+                                piece = {}
+                                piece.step, piece.text = Json.encoder(lineValue(current, copyOf(current, row)))
+                                return false
+                            end
+                            lines[#lines + 1] = line(current, row)
+                        end
                     end
                 end
             else
@@ -1094,8 +1152,17 @@ function Memory.saveJob(frozen)
                 local cost = first and not done[key] and weight(current, rowOf(current, key, first)) or 1
                 if cost > budget and budget < Memory.FREEZE_STEP then return false end
                 ctl = key
-                budget, result.work = budget - cost, result.work + cost
-                if first and not done[key] then lines[#lines + 1] = line(current, rowOf(current, key, first)) end
+                local spend = cost > Memory.ROW_SPLIT and 1 or cost
+                budget, result.work = budget - spend, result.work + spend
+                if first and not done[key] then
+                    local row = rowOf(current, key, first)
+                    if cost > Memory.ROW_SPLIT then
+                        piece = {}
+                        piece.step, piece.text = Json.encoder(lineValue(current, copyOf(current, row)))
+                        return false
+                    end
+                    lines[#lines + 1] = line(current, row)
+                end
             end
         end
         return false
@@ -1109,7 +1176,7 @@ function Memory.save(frozen)
         result.abandon()
         error(why, 0)
     end
-    return result.written
+    return result.written, result.whole
 end
 
 -- Lets go of the containers looked into longest ago, as a job. Days are counted first,

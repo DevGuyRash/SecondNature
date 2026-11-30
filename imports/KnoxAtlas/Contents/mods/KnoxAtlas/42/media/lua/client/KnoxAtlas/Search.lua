@@ -228,15 +228,18 @@ Search.COST = { record = 1, probe = 2, region = 6, along = 1, alongWork = 16, re
 local STEP_UNITS, COST = Search.STEP_UNITS, Search.COST
 
 -- What one step has spent: the units charged, and the pattern work done since the step began
--- (begin). full() says the step is spent.
+-- (begin). full() says the step is spent: its units are, or the time it has had is (Util.slice, looked at every
+-- 4th call: the units are a count of calls and what a call costs in the game depends on the record, which a search for
+-- one letter made 4 to 8 ms a step in lab batch 4; a step still does 3 things before it first looks at the clock).
 local function meter()
     local m = { units = 0, at = Regex.work }
-    function m.begin() m.units, m.at = 0, Regex.work end
+    local over = nil
+    function m.begin() m.units, m.at, over = 0, Regex.work, Util.slice(4) end
     function m.charge(n) m.units = m.units + n end
     function m.full()
         local w = Regex.work
         if w ~= m.at then m.units, m.at = m.units + (w - m.at) / COST.regexWork, w end
-        return m.units >= STEP_UNITS
+        return m.units >= STEP_UNITS or (over ~= nil and over())
     end
     return m
 end

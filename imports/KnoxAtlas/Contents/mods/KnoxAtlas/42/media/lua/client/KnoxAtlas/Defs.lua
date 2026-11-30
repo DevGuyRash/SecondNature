@@ -23,6 +23,7 @@
 -- kind); the next TEXT are kept as text, a line "id<TAB>name", in chunks, and made into an entry only when a search looks at
 -- it; past that they are counted as not read. So a mod defining thousands is searchable up to FLAT + TEXT of each kind.
 local Log = require "KnoxAtlas/Log"
+local Util = require "KnoxAtlas/Util"
 local Defs = { ready = false, failed = 0, failedKinds = {}, unread = {}, list = {}, over = {}, byKey = {} }
 
 Defs.KINDS = { "fluid", "trait", "profession", "skill" }
@@ -89,6 +90,8 @@ function Defs.builder(sources)
     end
     local k, i = 1, 0
     return function()
+        -- Up to Defs.PER_STEP definitions, fewer when the step has had its time (Util.slice, every 4th).
+        local timeUp = Util.slice(4)
         for _ = 1, Defs.PER_STEP do
             local kind = Defs.KINDS[k]
             if not kind then
@@ -129,6 +132,7 @@ function Defs.builder(sources)
                     fail(kind, ok and "no name" or tostring(id))
                 end
             end
+            if timeUp() then return false end
         end
         return false
     end

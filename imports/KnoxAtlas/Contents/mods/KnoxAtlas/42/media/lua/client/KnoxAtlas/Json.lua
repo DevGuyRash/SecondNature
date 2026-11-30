@@ -19,6 +19,19 @@ local function number(n)
     return (string.gsub(string.gsub(string.format("%.8f", n), "0+$", ""), "%.$", ""))
 end
 
+-- The keys of an object in the order they are written: by their text. Keys that are all strings (a map of items, the
+-- usual) are sorted by the language's own comparison, which gives the same order and no call back into Lua for each compare
+-- (in Kahlua a comparison function costs a call each time); others by the text of each.
+local function sortKeys(keys)
+    for i = 1, #keys do
+        if type(keys[i]) ~= "string" then
+            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+            return
+        end
+    end
+    table.sort(keys)
+end
+
 local encode
 local function array(t, out, n)
     out[#out + 1] = "["
@@ -46,7 +59,7 @@ encode = function(v, out)
         out[#out + 1] = "{"
         local keys = {}
         for k in pairs(v) do keys[#keys + 1] = k end
-        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        sortKeys(keys)
         local first = true
         for i = 1, #keys do
             local k = keys[i]
@@ -69,6 +82,72 @@ function Json.encode(v)
     local out = {}
     encode(v, out)
     return table.concat(out)
+end
+
+-- Json.encode in steps, for a value too big to encode inside one: `step(n)` does up to `n` more entries (an element of an array,
+-- a key of an object, a value that is not a table; at least one) and returns true when it is all done, `text()` then gives
+-- what Json.encode(v) gives, byte for byte. A table's own keys are counted and sorted in the step that comes to it. `over()`, when
+-- given, is asked after each entry and ends the step when it says true (a step's own clock). The step's second result is how many
+-- entries it did. The value is read as the steps come to it: encode a copy of anything that may change between steps.
+function Json.encoder(v)
+    local out, stack = {}, {}
+    local pending, has = v, true
+    local function open(value)
+        if type(value) ~= "table" then
+            encode(value, out)
+            return
+        end
+        local n, total = #value, 0
+        for _ in pairs(value) do total = total + 1 end
+        if n > 0 and total == n then
+            out[#out + 1] = "["
+            stack[#stack + 1] = { t = value, n = n, i = 0 }
+        elseif total == 0 then
+            out[#out + 1] = "{}"
+        else
+            out[#out + 1] = "{"
+            local keys = {}
+            for k in pairs(value) do keys[#keys + 1] = k end
+            sortKeys(keys)
+            stack[#stack + 1] = { t = value, keys = keys, n = #keys, i = 0, first = true }
+        end
+    end
+    local function step(units, over)
+        local done = 0
+        if has then
+            has = false
+            open(pending)
+            pending = nil
+            done = 1
+        end
+        while stack[1] and done < units do
+            local f = stack[#stack]
+            if f.i >= f.n then
+                out[#out + 1] = f.keys and "}" or "]"
+                stack[#stack] = nil
+            elseif f.keys then
+                f.i = f.i + 1
+                local k = f.keys[f.i]
+                local value = f.t[k]
+                if type(value) ~= "function" then
+                    if not f.first then out[#out + 1] = "," end
+                    f.first = false
+                    out[#out + 1] = quote(tostring(k))
+                    out[#out + 1] = ":"
+                    open(value)
+                end
+                done = done + 1
+            else
+                f.i = f.i + 1
+                if f.i > 1 then out[#out + 1] = "," end
+                open(f.t[f.i])
+                done = done + 1
+            end
+            if over and over() then break end
+        end
+        return stack[1] == nil, done
+    end
+    return step, function() return table.concat(out) end
 end
 
 local function fail(at, what) return { problem = what .. " at " .. tostring(at) } end

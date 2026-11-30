@@ -153,9 +153,9 @@ local function moreRow(n)
     if not Options.allowed("unexplored") then return { title = t("unexploredMore", tostring(n)), icon = "map_eye", info = true } end
     return { title = t("unexploredMore", tostring(n)), icon = "map_eye", run = function()
         local trace = Log.begin("show unexplored", { hidden = n })
-        Options.set("unexplored", true)
+        local ok, why = Options.set("unexplored", true)
         Select.refresh()
-        trace:finish(true, "shown")
+        if ok then trace:finish(true, "shown") else trace:finish(false, "refused: " .. tostring(why or "not set")) end
     end }
 end
 

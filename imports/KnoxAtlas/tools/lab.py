@@ -96,6 +96,9 @@ class Lab:
             sys.exit(f"another lab is running ({other['root']}, game {other['java']}); stop it first: one lab at a time")
         cores = args.cores or default_cores()
         self.cores = cores
+        # Continuing a save needs the cache folder the save is in: without --keep it was deleted, and the
+        # game stayed at the main menu with nothing to continue.
+        args.keep = args.keep or args.continue_save
         if self.cache.exists() and not args.keep:
             shutil.rmtree(self.cache)
         mods = self.cache / "mods"
@@ -292,7 +295,7 @@ def main():
     p.add_argument("--font", type=int, default=2)
     p.add_argument("--no-atlas", action="store_true")
     p.add_argument("--keep", action="store_true", help="keep the existing cache")
-    p.add_argument("--continue-save", action="store_true")
+    p.add_argument("--continue-save", action="store_true", help="load the latest save of the cache (implies --keep)")
     p.add_argument("--debug", action="store_true")
     p.add_argument("--server", action="store_true", help="also run a private dedicated server and join it")
     p.add_argument("--join", type=int, metavar="PORT", help="join a server already running on this port (another lab root's --server) as a second player")

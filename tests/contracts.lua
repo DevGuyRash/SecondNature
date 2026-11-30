@@ -2420,22 +2420,29 @@ end)
 
 test("refill: empty canteens, water bags and hydration packs, worn or on a belt; not a pot or a sprayer",function()
     local Recovery=require "AutoMindful/Recovery"
-    local function vessel(fullType, category, capacity, worn)
+    local function vessel(fullType, category, capacity, worn, slot)
         local item=T.water({capacity=capacity, worn=worn})
         item.fluid.amount=0
         item.fullType=fullType
         function item:getDisplayCategory() return category end
+        function item:getAttachedSlot() return slot or -1 end
         function item.fluid:isInputLocked() return false end
         return item
     end
-    -- The game's own item names and display categories (Build 42 scripts).
+    -- The game's own item names, display categories and capacities (Build 42 scripts).
     assert(Recovery.forWater(vessel("Base.CanteenCowboy","WaterContainer",1.8,true)), "a worn western canteen")
     assert(Recovery.forWater(vessel("Base.Bag_LeatherWaterBag","WaterContainer",1,true)), "a worn leather water bag")
+    assert(Recovery.forWater(vessel("Base.Bag_LeatherWaterBag","WaterContainer",1)), "a leather water bag in the pockets")
     assert(Recovery.forWater(vessel("Base.Bag_HydrationBackpack","Bag",2,true)), "a worn hydration pack")
-    assert(Recovery.forWater(vessel("Base.CanteenMilitary","WaterContainer",.9)), "a canteen on the belt")
+    assert(Recovery.forWater(vessel("Base.CanteenMilitary","WaterContainer",.9,false,2)), "a canteen on the belt")
     assert(Recovery.forWater(vessel("Base.WaterBottle","Water",1)), "a water bottle")
-    assert(Recovery.forWater(vessel("OtherMod.WaterPouch","WaterContainer",1)), "another mod's water container")
-    assert(not Recovery.forWater(vessel("Base.Pot","Cooking",3)), "a pot is filled for cooking, not carried water")
+    assert(Recovery.forWater(vessel("OtherMod.Pouch","WaterContainer",1,false,1)), "another mod's water pouch on the belt")
+    assert(Recovery.forWater(vessel("OtherMod.Pouch","WaterContainer",1,true)), "another mod's water pouch worn")
+    -- Cups and glasses are filed as water too: loose ones stay empty.
+    for _, glass in ipairs({"Base.DrinkingGlass","Base.GlassWine","Base.GlassChampagne","Base.PlasticCup","Base.FountainCup"}) do
+        assert(not Recovery.forWater(vessel(glass,"WaterContainer",.3)), glass)
+    end
+    assert(not Recovery.forWater(vessel("Base.Pot","Cooking",1.5)), "a pot is filled for cooking, not carried water")
     assert(not Recovery.forWater(vessel("Base.KnapsackSprayer","Accessory",16,true)), "a worn sprayer is not for drinking")
     -- With the bag empty and a canteen half full, the bag has the most room and is filled first.
     local p=T.playerNew()
@@ -2444,6 +2451,53 @@ test("refill: empty canteens, water bags and hydration packs, worn or on a belt;
     canteen.fluid.amount=.45
     local best,room=Recovery.bottle(p,{})
     assert(best==bag and room==1, tostring(best and best:getFullType()))
+    -- A loose empty glass beside them is never picked.
+    T.add(p:getInventory(),vessel("Base.GlassWine","WaterContainer",.3))
+    assert(Recovery.bottle(p,{})==bag)
+    -- The game's sports bottle is spelt with a small b; a held glass is still a glass.
+    assert(Recovery.forWater(vessel("Base.Sportsbottle","WaterContainer",1)), "a sports bottle")
+    local held=vessel("Base.DrinkingGlass","WaterContainer",.3)
+    function held:isEquipped() return true end
+    assert(not Recovery.forWater(held), "a glass in the hand")
+    -- Water in a worn sprayer counts as carried, but the sprayer is never the one filled.
+    local sprayer=vessel("Base.KnapsackSprayer","Accessory",3,true)
+    sprayer.fluid.amount=1
+    local q=T.playerNew()
+    T.add(q:getInventory(),sprayer)
+    local none,_,carried=Recovery.bottle(q,{})
+    assert(none==nil and carried==1, "the sprayer's water is counted, not topped up")
+end)
+
+test("refill: a vessel too heavy to fill gives way to one that fits",function()
+    local Recovery=require "AutoMindful/Recovery"
+    local function vessel(fullType, capacity, worn)
+        local item=T.water({capacity=capacity, worn=worn})
+        item.fluid.amount=0
+        item.fullType=fullType
+        function item:getDisplayCategory() return "WaterContainer" end
+        function item:getAttachedSlot() return -1 end
+        function item.fluid:isInputLocked() return false end
+        return item
+    end
+    local p=T.playerNew()
+    local carry=19.5
+    function p:getMaxWeight() return 20 end
+    local inventory=p:getInventory()
+    function inventory:getCapacityWeight() return carry end
+    -- 19.5 of 20 kg: a loose 1 L bottle would weigh 1 kg more, too much; a worn
+    -- 2 L hydration pack counts at the game's worn factor, 0.6 kg, also too much;
+    -- a worn 1 L water bag adds 0.3 kg and fits.
+    local pack=T.add(p:getInventory(),vessel("Base.Bag_HydrationBackpack",2,true))
+    local bottle=T.add(p:getInventory(),vessel("Base.WaterBottle",1))
+    local bag=T.add(p:getInventory(),vessel("Base.Bag_LeatherWaterBag",1,true))
+    local fits=function(item, room)
+        local factor=(item:isWorn() and .3) or 1
+        return carry + room * factor <= 20
+    end
+    assert(Recovery.bottle(p,{},fits)==bag)
+    -- With room to spare, the pack (the most room) comes first.
+    carry=10
+    assert(Recovery.bottle(p,{},fits)==pack)
 end)
 
 local cooperative = loadTest and loadTest("cooperative_actions.lua") or assert(loadfile("tests/cooperative_actions.lua"))()

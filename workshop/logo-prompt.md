@@ -1,30 +1,17 @@
-# AutoMindful logo
+# Second Nature logo
 
-The generated logo below read "AutoMindful". For 0.7.0 its lettering was replaced with "Second Nature" in Noto Sans Black, colour #FCEAC1; the artwork is unchanged.
+"The Last Routine": a weathered survivor calmly cooking at a wood stove in a ruined Kentucky farmhouse while the dead press at a broken window, under a heavy distressed "Second Nature" wordmark. The world has ended, but the survivor carries on: survival has become second nature.
 
-Generated with the built-in image generation tool. The selected artwork is saved as [logo.png](logo.png); [preview.png](preview.png) is the 256 × 256 Workshop export. The preview is also used in the repository README. The export only resamples the selected artwork and removes metadata; it does not redraw it.
+Made with image generation in a conversation whose concept came from a first exchange about what the mod is; the selected artwork is saved as [logo.png](logo.png) (1254 × 1254). [preview.png](preview.png) is its 256 × 256 Workshop export, also shown in the repository README; the export only resamples the artwork and removes metadata, it does not redraw it.
 
-## Initial generation prompt
+It replaces the earlier meditation badge (a seated figure in a sage repeat-arrow ring), which read as a wellness app rather than Project Zomboid. The new one is meant to sit beside the logos of the author's other mods, ZedWatch, LootBox and LuaBuddy: the grim Knox County 1993 mood, a strong central image and a heavy distressed wordmark.
 
-```text
-Use case: logo-brand.
-Asset type: square production logo and Steam Workshop thumbnail for the Project Zomboid mod AutoMindful.
-Primary request: Create a new original, polished identity for AutoMindful, which automatically practices yoga and meditation while taking care of the survivor's basic needs.
-Subject: one strong, elegant emblem combining an unmistakable seated cross-legged meditation silhouette with a single circular repeat-arrow motif. Make the automation and mindfulness feel like one coherent symbol, not separate clip-art icons.
-Style/medium: crisp graphic illustration, flat vector-like shapes, careful negative space, restrained subtle print texture. Calm and sturdy, fitting a survival-game mod rather than a glossy wellness app.
-Color palette: use the existing identity's dark charcoal forest background, warm ivory and muted sage, with a restrained warm golden accent if it improves hierarchy.
-Composition/framing: square 1024 by 1024 artwork, centered emblem in the upper two thirds, generously padded. A bold clean wordmark underneath. Design must remain legible when exported to 256 by 256 pixels.
-Text (verbatim): "AutoMindful". This is the only text. Spell A-u-t-o-M-i-n-d-f-u-l exactly, with capital A and M.
-Constraints: one finished logo tile, no mockup or presentation sheet, no tiny tagline, no border cropping the emblem, no extra text, no watermark, no gore, no copied trademarks, no 3D bevels, no photorealism. Opaque background. Strong silhouette and deliberate typography, balanced professional composition.
-```
+## Prompt
 
-## Final editing prompt
-
-The initial generated image was the edit target.
+Sent with the Workshop listing (`description.txt`), the old logo, and the ZedWatch, LootBox and LuaBuddy logos attached.
 
 ```text
-Use case: logo-brand.
-Input image: edit target, the newly generated AutoMindful logo.
-Simplify this logo for a small Steam Workshop thumbnail. Remove the five small surrounding resource symbols (sleeping bed and Z letters, fork and knife, water droplet, heart, battery) and the inner dashed ring and radiating marks. Retain the centered meditating survivor as the single subject, enlarge the survivor to use the interior of the circular repeat-arrow emblem gracefully, and leave generous negative space. Retain the rugged flat illustration, sage repeat-arrow loop, dark forest background, warm ivory figure, and the bold exact "AutoMindful" wordmark. Keep a balanced square layout with the whole wordmark comfortably inside the canvas. No additional symbols, no extra text, no watermark. This is one finished production logo, not a mockup.
+I'd like a new logo for Second Nature, my Project Zomboid (Build 42) mod on the Steam Workshop, made with image generation. Second Nature is a client-side companion that looks after your survivor while you play or are away from the keyboard: Autopilot keeps them fed, watered, rested and treated, cooks real meals (it takes food out of the oven before it burns), trains skills like Yoga, Meditation and Cooking toward level 10, and can rejoin your server by itself after a restart. The idea behind the name is that survival becomes second nature: the survivor carries on doing the right thing on their own. The Workshop listing text is attached. The current logo (second-nature-current.png) is a calm meditation badge. The person I'm making this for doesn't like it at all, and I think it reads like a wellness app rather than Project Zomboid. They love the logos of their other mods, ZedWatch, LootBox and LuaBuddy, also attached: the grim Knox County 1993 mood, a strong central image and a heavy distressed wordmark. Two things are fixed: the name must read exactly "Second Nature", and it has to work as a square Workshop thumbnail that still reads at 256 by 256. It should be our own art, not the game's logo or anyone else's marks. I asked this a moment ago in a temporary chat, which couldn't make images; there you suggested "The Last Routine", a weathered survivor calmly cooking at an old stove in a ruined Kentucky farmhouse with the dead beyond a boarded window, the world ended but the survivor carrying on. I like that idea, though you're free to take it elsewhere if something says it better. I'd love to see you make it.
 ```
 
+The first image it drew was chosen.

@@ -30,10 +30,13 @@ function getTextManager() return {getFontHeight = function() return 16 end, Meas
 UIFont = {Small = 1}
 Events = {OnFETick = {Add = function() end}, OnGameStart = {Add = function() end}}
 
-local delayIndex, rejoinOn = 3, true
+local delayIndex, rejoinOn, intervalS, forMinutes = 3, true, 30, 60
 local seconds = {0, 5, 10, 15, 30, 60}
 package.loaded["AutoMindful/Options"] = {autoRejoin = function() return rejoinOn end,
-    rejoinDelayMs = function() return seconds[delayIndex] * 1000 end}
+    rejoinDelayMs = function() return seconds[delayIndex] * 1000 end,
+    rejoinIntervalMs = function() return intervalS * 1000 end,
+    rejoinForMs = function() return forMinutes * 60000 end,
+    rejoinForLabel = function() return forMinutes == 0 and "Forever" or forMinutes .. " minutes" end}
 
 -- The game's server list: one server with two accounts, one without its password saved.
 local function account(name, saved) return {getUserName = function() return name end, isSavePwd = function() return saved end} end
@@ -57,8 +60,9 @@ local connected = {}
 ConnectToServer = {instance = panel(false)}
 function ConnectToServer:connect(previous, name, user, password, ip, localIP, port) connected[#connected + 1] = {ip = ip, port = port, user = user} end
 function ConnectToServer:OnConnected() end
-function ConnectToServer.instance:onBackButton() self.shown = false end
+function ConnectToServer:onBackButton() self.shown = false end
 ConnectToServer.instance.connect = function(self, ...) return ConnectToServer.connect(self, ...) end
+ConnectToServer.instance.onBackButton = function(self, ...) return ConnectToServer.onBackButton(self, ...) end
 ConnectToServer.instance.backBtn = {title = "Abort", getTitle = function(self) return self.title end}
 ConnectToServer.instance.connectLabel = {name = ""}
 -- The countdown panel: built from the game's panel and buttons, here records what it shows.
@@ -86,10 +90,11 @@ ISPanel.derive = function(...) local class = realDerive(...) local new = class.n
 
 -- Joining or leaving a server reloads all Lua: the game's screens come back
 -- as they were (no hook of ours), and so does this module.
-local originalConnect, originalOnConnected = ConnectToServer.connect, ConnectToServer.OnConnected
+local originalConnect, originalOnConnected, originalBack = ConnectToServer.connect, ConnectToServer.OnConnected, ConnectToServer.onBackButton
 local Rejoin
 local function reload()
     ConnectToServer.connect, ConnectToServer.OnConnected, ConnectToServer.secondNatureRejoin = originalConnect, originalOnConnected, nil
+    ConnectToServer.onBackButton = originalBack
     package.loaded["AutoMindful/Rejoin"] = nil
     Rejoin = require "AutoMindful/Rejoin"
     Rejoin.install()
@@ -98,13 +103,20 @@ reload()
 local function text(line) local out = {} for _, span in ipairs(line or {}) do out[#out + 1] = span[1] end return table.concat(out) end
 
 do
-    -- The delay: the chosen one (10 s here, at once when 0), longer after tries
-    -- that did not reach the game, never over a minute.
-    assert(Rejoin.delayMs(0) == 10000 and Rejoin.delayMs(1) == 10000 and Rejoin.delayMs(2) == 20000 and Rejoin.delayMs(9) == 60000)
+    -- The delay: the chosen one (10 s here, at once when 0); after a try that did
+    -- not connect, the retry interval (30 s here), never less than the delay.
+    assert(Rejoin.delayMs(0) == 10000 and Rejoin.delayMs(1) == 30000 and Rejoin.delayMs(9) == 30000)
     delayIndex = 1
     assert(Rejoin.delayMs(0) == 0, "0 seconds: at once")
-    assert(Rejoin.delayMs(1) == 10000, "but a server that did not answer is not hammered")
-    delayIndex = 3
+    assert(Rejoin.delayMs(1) == 30000, "but a server that did not answer is not hammered")
+    delayIndex, intervalS = 6, 10
+    assert(Rejoin.delayMs(1) == 60000, "never sooner than the chosen delay")
+    delayIndex, intervalS = 3, 30
+    -- Keep trying for an hour: a streak that began an hour ago is over; Forever never is.
+    assert(Rejoin.outOfTime({tries = "4", since = "0"}, 3600000) and not Rejoin.outOfTime({tries = "4", since = "0"}, 3599999))
+    forMinutes = 0
+    assert(not Rejoin.outOfTime({tries = "400", since = "0"}, 10 ^ 12), "Forever")
+    forMinutes = 60
     -- A kick or ban is never rejoined; a server that shut down is.
     assert(Rejoin.refused("You have been kicked from this server."))
     assert(Rejoin.refused("You are banned from this server"))
@@ -148,8 +160,8 @@ do
     ConnectToServer.instance.shown, ConnectToServer.instance.connecting = true, false
     ConnectToServer.instance.backBtn.title = "Back"
     Rejoin.tick()
-    assert(text(shown.lines[2]):find("did not connect", 1, true) and text(shown.lines[2]):find("10 s", 1, true), text(shown.lines[2]))
-    now = now + 10000
+    assert(text(shown.lines[2]):find("did not connect", 1, true) and text(shown.lines[2]):find("30 s", 1, true), text(shown.lines[2]))
+    now = now + 30000
     Rejoin.tick()
     assert(#joins == 2 and not ConnectToServer.instance.shown, "Back pressed, then joined again")
     assert(Rejoin.load().tries == "2")
@@ -171,6 +183,14 @@ do
     now = now + 60000
     Rejoin.tick()
     assert(#joins == 0, "cancelled")
+    -- Kept across the reload that leaving a server brings, until the player joins themselves.
+    reload()
+    MainScreen.instance.bottomPanel.shown = true
+    Rejoin.tick(); now = now + 60000; Rejoin.tick()
+    assert(#joins == 0 and Rejoin.load().held == "cancel", "still cancelled after a reload")
+    ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    Rejoin.connected()
+    assert(Rejoin.load().held == nil, "joined by hand: rejoining is back")
     reload()
     rejoinOn = false
     now = now + 60000
@@ -244,7 +264,7 @@ do
     reload()
     MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
     joins, now = {}, 2000000
-    local data = Rejoin.load(); data.tries, data.goNow, data.refused = nil, nil, nil; Rejoin.save(data)
+    local data = Rejoin.load(); data.tries, data.goNow, data.held, data.told = nil, nil, nil, nil; Rejoin.save(data)
     Rejoin.tick(); now = now + 10000; Rejoin.tick()
     assert(#joins == 1 and Rejoin.load().pauto == "1")
     reload()
@@ -262,7 +282,7 @@ do
     reload()
     local ui = {update = function() end, onToMainMenu = function() end}
     Rejoin.disconnectScreen(ui, "You have been kicked from this server.")
-    assert(Rejoin.load().refused == "1")
+    assert(Rejoin.load().held == "kick")
     reload()
     MainScreen.instance.bottomPanel.shown = true
     joins, now = {}, 3000000
@@ -270,7 +290,7 @@ do
     assert(#joins == 0 and text(shown.lines[2]):find("kicked or banned", 1, true))
     ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
     Rejoin.connected()
-    assert(Rejoin.load().refused == nil, "joined by hand: rejoining is back")
+    assert(Rejoin.load().held == nil, "joined by hand: rejoining is back")
 end
 print("PASS a kick or ban holds rejoining until the player joins again")
 
@@ -289,4 +309,109 @@ do
     assert(#joins == 0 and text(shown.lines[2]):find("died", 1, true))
 end
 print("PASS a death on the server holds rejoining")
+
+do
+    -- A server restarting for longer than "Keep trying for" (5 minutes here, a try every
+    -- 30 s): it stops and says so; set to Forever it keeps going.
+    reload()
+    local data = Rejoin.load(); data.held, data.told, data.newCharacter, data.tries, data.since = nil, nil, nil, nil, nil; Rejoin.save(data)
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
+    forMinutes, joins, now = 5, {}, 6000000
+    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    assert(#joins == 1)
+    local function fail()
+        ConnectToServer.instance.shown, ConnectToServer.instance.connecting, ConnectToServer.instance.backBtn.title = true, false, "Back"
+        Rejoin.auto = true
+        Rejoin.tick(); now = now + 30000; Rejoin.tick()
+    end
+    for _ = 1, 9 do fail() end
+    assert(#joins == 10, "a try every 30 s for the 5 minutes: " .. #joins)
+    fail()
+    Rejoin.tick()
+    assert(#joins == 10 and Rejoin.load().held == "tries" and text(shown.lines[2]):find("No answer for 5 minutes", 1, true))
+    -- Forever: the same streak carries on.
+    data = Rejoin.load(); data.held, data.told = nil, nil; Rejoin.save(data)
+    reload()
+    forMinutes = 0
+    for _ = 1, 30 do fail() end
+    assert(#joins == 40 and Rejoin.load().held == nil, "forever: " .. #joins)
+    forMinutes = 60
+    ConnectToServer.instance.shown = false
+end
+print("PASS it keeps trying a restarting server at the set interval, for as long as set or for ever")
+
+do
+    -- What a retry will not change stops it: a wrong password, an unknown account, another version.
+    reload()
+    local data = Rejoin.load(); data.held, data.told, data.tries, data.since = nil, nil, nil, nil; Rejoin.save(data)
+    assert(Rejoin.refusal("Wrong username or password given") == "login" and Rejoin.refusal("Client version (42.23) does not match server version (42.22)") == "login")
+    assert(Rejoin.refusal("You have been kicked from this server.") == "kick" and Rejoin.refusal("Connection Failed") == nil)
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = false, true
+    ConnectToServer.instance.connecting, ConnectToServer.instance.failMessage, Rejoin.auto = false, "Wrong username or password given", true
+    Rejoin.tick()
+    assert(Rejoin.load().held == "login" and text(shown.lines[2]):find("would not take this account", 1, true))
+    -- Its note, closed, is not shown again on the next visit to the menu.
+    Rejoin.close("login")
+    reload()
+    ConnectToServer.instance.shown, ConnectToServer.instance.failMessage = false, nil
+    MainScreen.instance.bottomPanel.shown, shown = true, nil
+    Rejoin.tick()
+    assert(shown == nil or not shown.visibleNow, "closed: not shown again")
+    -- The player joins themselves: back to normal.
+    ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    Rejoin.connected()
+    assert(Rejoin.load().held == nil and Rejoin.load().told == nil)
+end
+print("PASS a refused login stops it, and a closed note stays closed")
+
+do
+    -- Abort while our try is connecting is a no, kept like Cancel; Back on a failed
+    -- try of ours (pressed by Rejoin) is not.
+    reload()
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
+    joins, now = {}, 9000000
+    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    assert(#joins == 1 and Rejoin.auto)
+    ConnectToServer.instance.connecting = true
+    ConnectToServer.onBackButton(ConnectToServer.instance)
+    assert(Rejoin.load().held == "cancel" and not Rejoin.auto, "aborted: held")
+    ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    Rejoin.connected()
+    ConnectToServer.instance.connecting = false
+end
+print("PASS Abort on our try holds rejoining like Cancel")
+
+do
+    -- The server list is read at most every two seconds, not every frame.
+    reload()
+    local reads, list = 0, getServerList
+    getServerList = function() reads = reads + 1; return list() end
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
+    now = 12000000
+    for _ = 1, 50 do Rejoin.tick(); now = now + 16 end
+    assert(reads == 1, "once in 0.8 s: " .. reads)
+    now = now + 2000
+    Rejoin.tick()
+    assert(reads == 2)
+    getServerList = list
+    -- "Join at once" from the dropped server's screen is read once, whatever follows.
+    local data = Rejoin.load(); data.goNow, data.ip = "1", "10.9.9.9"; Rejoin.save(data)
+    reload()
+    Rejoin.tick()
+    assert(Rejoin.load().goNow == nil, "read once, though that server is not in the list")
+    data = Rejoin.load(); data.ip = "10.0.0.5"; Rejoin.save(data)
+end
+print("PASS the server list is not read every frame, and a join-at-once is read once")
+
+do
+    -- A server that does not list Second Nature: none of it runs there, so the join is
+    -- settled when the menu's Lua starts again (a connect that fails does not reload Lua).
+    local data = Rejoin.load()
+    data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat = "10.0.0.7", "16300", "Other", "alice", nil, tostring(now)
+    Rejoin.save(data)
+    reload()
+    data = Rejoin.load()
+    assert(data.ip == "10.0.0.7" and data.port == "16300" and data.name == "Other" and not data.pip, "the server last joined, though it ran none of this mod")
+end
+print("PASS a server without the mod is still the one remembered")
 print("Rejoin PASS")

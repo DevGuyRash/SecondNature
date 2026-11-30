@@ -26,6 +26,8 @@ Options.windowText = {
     logLevel = {"Log detail"},
     autoRejoin = {"Rejoin the last server", "Back on the main menu or the server list, joins the server you last played on with the same account (its character) after a short countdown you can cancel."},
     rejoinDelay = {"Rejoin after"},
+    rejoinInterval = {"Retry every", "When a try does not connect (a server restarting), how long until the next."},
+    rejoinFor = {"Keep trying for", "How long it keeps trying a server that does not answer. A kick, a ban, a wrong password or another game version stops it at once."},
 }
 
 -- Settings with a list of choices: their entries ({label, short, help}) and
@@ -76,6 +78,47 @@ function Options.rejoinDelayIndex()
     return index and Options.rejoinSeconds[index] and index or 3
 end
 function Options.rejoinDelayMs() return Options.rejoinSeconds[Options.rejoinDelayIndex()] * 1000 end
+
+-- After a try that does not connect: the wait before the next, and how long to
+-- keep at it (0: for ever). PZ stores the combo's index. Keep these orders stable.
+Options.rejoinIntervals = {10, 30, 60, 300}
+local intervalEntries = {}
+for index, seconds in ipairs(Options.rejoinIntervals) do
+    intervalEntries[index] = seconds < 60 and {label = seconds .. " seconds", short = seconds .. " s"}
+        or {label = seconds == 60 and "1 minute" or (seconds / 60) .. " minutes", short = (seconds / 60) .. " min"}
+end
+local rejoinInterval = settings:getOption("rejoinInterval")
+if not rejoinInterval then
+    rejoinInterval = settings:addComboBox("rejoinInterval", "Rejoin: retry every", "When a try does not connect (a server restarting), how long until the next.")
+    for _, entry in ipairs(intervalEntries) do rejoinInterval:addItem(entry.label) end
+    rejoinInterval:setValue(2)
+end
+function Options.rejoinIntervalIndex()
+    local index = tonumber(rejoinInterval:getValue())
+    return index and Options.rejoinIntervals[index] and index or 2
+end
+function Options.rejoinIntervalMs() return Options.rejoinIntervals[Options.rejoinIntervalIndex()] * 1000 end
+
+Options.rejoinMinutes = {5, 15, 60, 0}
+local forEntries = {}
+for index, minutes in ipairs(Options.rejoinMinutes) do
+    forEntries[index] = minutes == 0 and {label = "Forever", short = "Forever"}
+        or minutes == 60 and {label = "1 hour", short = "1 hour"} or {label = minutes .. " minutes", short = minutes .. " min"}
+end
+local rejoinFor = settings:getOption("rejoinFor")
+if not rejoinFor then
+    rejoinFor = settings:addComboBox("rejoinFor", "Rejoin: keep trying for",
+        "How long it keeps trying a server that does not answer. A kick, a ban, a wrong password or another game version stops it at once.")
+    for _, entry in ipairs(forEntries) do rejoinFor:addItem(entry.label) end
+    rejoinFor:setValue(3)
+end
+function Options.rejoinForIndex()
+    local index = tonumber(rejoinFor:getValue())
+    return index and Options.rejoinMinutes[index] and index or 3
+end
+-- Milliseconds, or 0 for ever.
+function Options.rejoinForMs() return Options.rejoinMinutes[Options.rejoinForIndex()] * 60000 end
+function Options.rejoinForLabel() return forEntries[Options.rejoinForIndex()].label end
 local practice = settings:getOption("practiceCare") or settings:addTickBox("practiceCare",
     "Use Yoga or Meditation for relief when useful", true,
     "When a suitable practice is likely to help, take a bounded care break without using up a training turn. Food, water, medicine and ready reading still take priority.")
@@ -240,6 +283,8 @@ function Options.foodTooltipIndex()
 end
 choices("foodTooltip", tooltips, Options.foodTooltipIndex)
 choices("rejoinDelay", rejoinEntries, Options.rejoinDelayIndex)
+choices("rejoinInterval", intervalEntries, Options.rejoinIntervalIndex)
+choices("rejoinFor", forEntries, Options.rejoinForIndex)
 function Options.foodTooltip() return tooltips[Options.foodTooltipIndex()].id end
 
 function Options.cycleIndex()

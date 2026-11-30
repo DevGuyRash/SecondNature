@@ -21,9 +21,13 @@ local FILE = "AutoMindful/rejoin.txt"
 -- reloads all Lua with the server's mods before it connects, so it is kept here).
 -- goNow: we left a dropped server's screen for the menu ourselves after a
 -- countdown, so the menu joins without a second one.
--- refused: kicked or banned; newCharacter: the character there died. Either
--- holds rejoining until the player joins again themselves.
-local KEYS = {"ip", "port", "name", "user", "tries", "newCharacter", "refused", "goNow", "pip", "pport", "pname", "puser", "pauto"}
+-- held: why rejoining waits until the player joins again themselves (kick:
+-- kicked or banned; login: the server would not take the account; tries: no
+-- answer after many tries; cancel: the player said no). newCharacter: the
+-- character there died. told: the note already shown (Close), so it is not
+-- shown on every visit to the menu. pat: when the join under way began.
+-- since: when the first of the tries in a row began (for "Keep trying for").
+local KEYS = {"ip", "port", "name", "user", "tries", "since", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -60,8 +64,20 @@ function Rejoin.save(data)
     end)
 end
 
--- The saved server and account it names, or nil and why not.
+-- The saved server and account it names, or nil and why not ("password",
+-- "missing"). Read from the game's list at most every two seconds.
 function Rejoin.target(data)
+    local now = getTimestampMs()
+    local cache = Rejoin.targetCache
+    if cache and cache.key == tostring(data.ip) .. tostring(data.port) .. tostring(data.user) and now >= cache.at and now - cache.at < 2000 then
+        return cache.target, cache.why, cache.whyKey
+    end
+    local target, why, whyKey = Rejoin.lookup(data)
+    Rejoin.targetCache = {key = tostring(data.ip) .. tostring(data.port) .. tostring(data.user), at = now, target = target, why = why, whyKey = whyKey}
+    return target, why, whyKey
+end
+
+function Rejoin.lookup(data)
     if not data.ip or not data.port or not data.user then return nil end
     for _, server in ipairs(read(function() return getServerList() end, {}) or {}) do
         if read(function() return server:getIp() end, nil) == data.ip and tostring(read(function() return server:getPort() end, "")) == data.port then
@@ -70,40 +86,63 @@ function Rejoin.target(data)
                 local account = accounts:get(index)
                 if read(function() return account:getUserName() end, nil) == data.user then
                     if not read(function() return account:isSavePwd() end, false) then
-                        return nil, "its password is not saved in the server list"
+                        return nil, "its password is not saved in the server list", "password"
                     end
                     return {server = server, account = account, name = read(function() return server:getName() end, data.name or data.ip), user = data.user}
                 end
             end
         end
     end
-    return nil, "it is no longer in the server list"
+    return nil, "it is no longer in the server list", "missing"
 end
 
--- A kick or a ban is the server's say: never rejoined by itself. The game's
--- own words for them (translated), else the English ones.
-local refusals = {"UI_Policy_Ban", "UI_Policy_BanReason", "UI_Policy_Kick", "UI_Policy_KickReason", "UI_GameLoad_KickChecksum",
-    "UI_OnConnectFailed_Banned", "UI_OnConnectFailed_BannedReason", "UI_servers_SteamIDBanned"}
-function Rejoin.refused(reason)
+-- What the server said that a retry will not change: "kick" (kicked or
+-- banned: its say), "login" (wrong password, unknown account, another game
+-- version), else nil. The game's own words (translated), else the English ones.
+local refusals = {
+    kick = {keys = {"UI_Policy_Ban", "UI_Policy_BanReason", "UI_Policy_Kick", "UI_Policy_KickReason", "UI_GameLoad_KickChecksum",
+        "UI_OnConnectFailed_Banned", "UI_OnConnectFailed_BannedReason", "UI_servers_SteamIDBanned"}, words = {"kicked", "banned"}},
+    login = {keys = {"UI_OnConnectFailed_InvalidUsernamePassword", "UI_OnConnectFailed_UnknownUsername", "UI_OnConnectFailed_ClientVersionMismatch"},
+        words = {"wrong username or password", "unknown account", "does not match server version"}},
+}
+function Rejoin.refusal(reason)
     reason = tostring(reason or "")
-    if reason == "" then return false end
+    if reason == "" then return nil end
     local lower = reason:lower()
-    if lower:find("kicked", 1, true) or lower:find("banned", 1, true) then return true end
-    for _, key in ipairs(refusals) do
-        local text = read(function() return getText(key) end, nil)
-        -- Up to a reason or a name the text carries ("%1", ":").
-        local stem = text and text ~= key and text:match("^([^%%:]+)")
-        if stem and #stem > 8 and reason:find(stem, 1, true) then return true end
+    for _, kind in ipairs({"kick", "login"}) do
+        local set = refusals[kind]
+        for _, word in ipairs(set.words) do if lower:find(word, 1, true) then return kind end end
+        for _, key in ipairs(set.keys) do
+            local text = read(function() return getText(key) end, nil)
+            -- Up to a reason, a name or a version the text carries ("%1", ":", "(").
+            local stem = text and text ~= key and text:match("^([^%%:%(]+)")
+            if stem and #stem > 8 and reason:find(stem, 1, true) then return kind end
+        end
     end
-    return false
+    return nil
 end
+function Rejoin.refused(reason) return Rejoin.refusal(reason) ~= nil end
 
--- Waiting after tries that did not reach the game: the chosen delay, then
--- longer each time so a server that is down is not hammered (at once included).
+-- Held until the player joins again themselves.
+local function hold(data, why)
+    if data.held ~= why then data.held, data.told = why, nil; Rejoin.save(data) end
+end
+Rejoin.hold = hold
+
+-- The wait: the chosen delay at first; after a try that did not connect, the
+-- retry interval (never less than the delay, never "at once": a server that is
+-- restarting is not hammered).
 function Rejoin.delayMs(tries)
     local chosen = Options.rejoinDelayMs()
     if tries <= 0 then return chosen end
-    return math.max(chosen, math.min(60000, 10000 * tries))
+    return math.max(chosen, Options.rejoinIntervalMs())
+end
+
+-- Whether tries in a row have gone on longer than "Keep trying for" allows.
+function Rejoin.outOfTime(data, now)
+    local limit = Options.rejoinForMs()
+    local since = tonumber(data.since)
+    return limit > 0 and (tonumber(data.tries) or 0) > 0 and since ~= nil and now - since >= limit
 end
 
 -- ------------------------------------------------------------ where we are
@@ -138,10 +177,12 @@ end
 function Rejoin.join(target, data)
     local main = MainScreen.instance
     local list = main.multiplayer
-    data.tries = tostring((tonumber(data.tries) or 0) + 1)
+    local tries = tonumber(data.tries) or 0
+    if tries == 0 or not data.since then data.since = tostring(getTimestampMs()) end
+    data.tries = tostring(tries + 1)
     Rejoin.save(data)
     Rejoin.joining = true
-    Rejoin.deadline = nil
+    Rejoin.deadline, Rejoin.goNow = nil, nil
     Rejoin.hide()
     -- As the main menu's Join opens the server list, then its Connect button.
     if visible(main.bottomPanel) then main.bottomPanel:setVisible(false) end
@@ -160,9 +201,18 @@ function Rejoin.hook()
         local data = Rejoin.load()
         data.pip, data.pport, data.pname, data.puser = tostring(ip or ""), tostring(port or ""), tostring(serverName or ""), tostring(userName or "")
         data.pauto = Rejoin.auto and "1" or nil
+        data.pat = tostring(getTimestampMs())
         Rejoin.save(data)
         return connect(self, previousScreen, serverName, userName, password, ip, localIP, port, ...)
     end
+    -- Back (or Abort): ours when Rejoin presses it on a failed try; the player
+    -- aborting our try while it connects is a no, kept like Cancel.
+    local back = ConnectToServer.onBackButton
+    if back then ConnectToServer.onBackButton = function(self, ...)
+        if Rejoin.auto and self.connecting and not Rejoin.pressingBack then pcall(Rejoin.cancel) end
+        Rejoin.auto = false
+        return back(self, ...)
+    end end
     local onConnected = ConnectToServer.OnConnected
     ConnectToServer.OnConnected = function(self, ...)
         pcall(Rejoin.connected)
@@ -175,9 +225,9 @@ local function promote(data)
     if not data.pip or data.pip == "" or not data.puser or data.puser == "" then return false end
     data.ip, data.port, data.name, data.user = data.pip, data.pport, data.pname, data.puser
     local auto = data.pauto == "1"
-    data.pip, data.pport, data.pname, data.puser, data.pauto = nil, nil, nil, nil, nil
-    -- A join the player made: a fresh start for the tries.
-    if not auto then data.tries = nil end
+    data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat = nil, nil, nil, nil, nil, nil
+    -- A join the player made themselves: a fresh start, whatever held it.
+    if not auto then data.tries, data.since, data.held, data.told = nil, nil, nil, nil end
     return true, auto
 end
 Rejoin.promote = promote
@@ -190,8 +240,6 @@ function Rejoin.connected()
     -- rejoining waits until the player has joined again themselves.
     local exists = read(function() return checkSavePlayerExists() end, true)
     data.newCharacter = (auto and not exists) and "1" or nil
-    -- A join the player made themselves: whatever held rejoining is over.
-    if not auto then data.refused = nil end
     Rejoin.save(data)
 end
 
@@ -201,7 +249,21 @@ function Rejoin.inGame()
     if not isClient() then return end
     local data = Rejoin.load()
     promote(data)
-    data.tries, data.newCharacter = nil, nil
+    data.tries, data.since, data.newCharacter, data.held, data.told = nil, nil, nil, nil, nil
+    Rejoin.save(data)
+end
+
+-- Lua starting on the menu with a join still under way: it connected (a
+-- connect that fails does not reload Lua), on a server that may not list
+-- Second Nature (none of it ran there to say so). It is the server to rejoin;
+-- a join that held for five minutes or more counts as having worked.
+function Rejoin.menuStart()
+    if isClient() then return end
+    local data = Rejoin.load()
+    if not data.pip then return end
+    local began = tonumber(data.pat)
+    local promoted, auto = promote(data)
+    if promoted and auto and began and getTimestampMs() - began >= 300000 then data.tries, data.since = nil, nil end
     Rejoin.save(data)
 end
 
@@ -221,44 +283,49 @@ end
 function Rejoin.tick()
     if not Options.autoRejoin() or Rejoin.cancelled then Rejoin.hide(); return end
     local failed = Rejoin.failedTry()
-    if failed and Rejoin.refused(ConnectToServer.instance.failMessage or read(function() return ConnectToServer.instance.connectLabel.name end, nil)) then
-        local data = Rejoin.data or Rejoin.load()
-        if not data.refused then data.refused = "1"; Rejoin.save(data) end
-        Rejoin.data = data
-    end
-    if not failed and not Rejoin.onMenu() then Rejoin.deadline = nil; Rejoin.hide(); return end
     local data = Rejoin.data or Rejoin.load()
     Rejoin.data = data
-    if data.refused then
-        Rejoin.show({{"Not rejoining " .. (data.name ~= "" and data.name or "the server"), colors.text}},
-            {{"The server kicked or banned this account: join yourself when you mean to.", colors.bad}}, false)
-        return
+    if data.goNow then
+        -- The countdown already ran on the dropped server's screen: the first
+        -- try at once. Read once, whatever happens next.
+        Rejoin.goNow, data.goNow = true, nil
+        Rejoin.save(data)
     end
-    if data.newCharacter then
-        Rejoin.show({{"Not rejoining " .. (data.name ~= "" and data.name or "the server"), colors.text}},
-            {{"Your character there has died: join once yourself to make a new one.", colors.muted}}, false)
-        return
+    if failed then
+        local kind = Rejoin.refusal(ConnectToServer.instance.failMessage or read(function() return ConnectToServer.instance.connectLabel.name end, nil))
+        if kind then hold(data, kind) end
     end
-    local target, why = Rejoin.target(data)
-    if not target then
-        if why and data.ip then
-            Rejoin.show({{"Not rejoining " .. (data.name or data.ip), colors.text}}, {{"The account " .. data.user .. ": " .. why .. ".", colors.warn}}, false)
-        else Rejoin.hide() end
-        return
+    if not failed and not Rejoin.onMenu() then Rejoin.deadline = nil; Rejoin.hide(); return end
+    local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
+    -- A note, once (until its reason changes), with nothing to join.
+    local function note(key, line, color)
+        if data.told == key then Rejoin.hide(); return end
+        Rejoin.show({{"Not rejoining ", colors.muted}, {name, colors.text}}, {{line, color}}, false, key)
     end
+    if data.held == "cancel" then Rejoin.hide(); return end
+    if data.held == "kick" then return note("kick", "The server kicked or banned this account: join yourself when you mean to.", colors.bad) end
+    if data.held == "login" then return note("login", "The server would not take this account (password, account or game version).", colors.bad) end
+    if data.held == "tries" then return note("tries", "No answer for " .. Options.rejoinForLabel() .. ": join yourself when the server is back.", colors.warn) end
+    if data.newCharacter then return note("died", "Your character there has died: join once yourself to make a new one.", colors.muted) end
+    if not data.ip then Rejoin.hide(); return end
+    local target, why, whyKey = Rejoin.target(data)
+    if not target then return note(whyKey or "missing", "The account " .. tostring(data.user) .. ": " .. tostring(why) .. ".", colors.warn) end
     local now = getTimestampMs()
     local tries = tonumber(data.tries) or 0
-    if not Rejoin.deadline and data.goNow then
-        -- The countdown was on the dropped server's screen: the first try at once.
-        data.goNow = nil
-        Rejoin.save(data)
+    if Rejoin.outOfTime(data, now) then hold(data, "tries"); return end
+    if not Rejoin.deadline and Rejoin.goNow then
+        Rejoin.goNow = nil
         if tries == 0 then Rejoin.deadline = now end
     end
     Rejoin.deadline = Rejoin.deadline or (now + Rejoin.delayMs(tries))
     local left = Rejoin.deadline - now
     if left <= 0 then
         -- A failed try first goes back, as its Back button does.
-        if failed then ConnectToServer.instance:onBackButton() end
+        if failed then
+            Rejoin.pressingBack = true
+            pcall(function() ConnectToServer.instance:onBackButton() end)
+            Rejoin.pressingBack = nil
+        end
         Rejoin.join(target, data)
         return
     end
@@ -291,7 +358,8 @@ local function panelClass()
     return Panel
 end
 
-function Rejoin.show(first, second, countdown)
+-- countdown: Join now and Cancel; else a note with Close (noteKey: shown once).
+function Rejoin.show(first, second, countdown, noteKey)
     local line = getTextManager():getFontHeight(UIFont.Small)
     local function width(spans) local w = 0 for _, s in ipairs(spans) do w = w + getTextManager():MeasureStringX(UIFont.Small, s[1]) end return w end
     local buttonH = line + 6
@@ -305,13 +373,17 @@ function Rejoin.show(first, second, countdown)
         panel.backgroundColor = {r = colors.window.r, g = colors.window.g, b = colors.window.b, a = 0.94}
         panel.borderColor = {r = colors.border.r, g = colors.border.g, b = colors.border.b, a = 1}
         panel.joinButton = ISButton:new(0, 0, 80, buttonH, "Join now", panel, function() Rejoin.deadline = getTimestampMs() end)
-        panel.cancelButton = ISButton:new(0, 0, 80, buttonH, "Cancel", panel, function() Rejoin.cancel() end)
+        panel.cancelButton = ISButton:new(0, 0, 80, buttonH, "Cancel", panel, function()
+            if panel.noteKey then Rejoin.close(panel.noteKey) else Rejoin.cancel() end
+        end)
         for _, button in ipairs({panel.joinButton, panel.cancelButton}) do button:initialise(); panel:addChild(button) end
         Rejoin.panel = panel
     end
-    panel.lines = {first, second}
+    panel.lines, panel.noteKey = {first, second}, not countdown and noteKey or nil
     panel:setWidth(w); panel:setHeight(h)
-    panel:setX(math.floor((getCore():getScreenWidth() - w) / 2)); panel:setY(24)
+    -- Low on the screen, clear of the menu's title and the connect screen's.
+    local screenH = read(function() return getCore():getScreenHeight() end, 1080)
+    panel:setX(math.floor((getCore():getScreenWidth() - w) / 2)); panel:setY(math.max(0, screenH - h - 64))
     panel.cancelButton:setTitle(countdown and "Cancel" or "Close")
     panel.joinButton:setVisible(countdown)
     panel.cancelButton:setX(w - 12 - 80); panel.cancelButton:setY(math.floor((h - buttonH) / 2))
@@ -326,9 +398,22 @@ function Rejoin.hide()
     if panel and panel.shown then panel:setVisible(false); panel:removeFromUIManager(); panel.shown = false end
 end
 
--- Cancel: no rejoin until the next time Lua starts (after a server, or the game).
+-- Cancel (or Abort on our try): no rejoin until the player joins a server again
+-- themselves; kept in the file, as leaving a server's screen reloads Lua.
 function Rejoin.cancel()
     Rejoin.cancelled = true
+    local data = Rejoin.data or Rejoin.load()
+    hold(data, "cancel")
+    Rejoin.data = data
+    Rejoin.hide()
+end
+
+-- Close on a note: not shown again until its reason changes.
+function Rejoin.close(key)
+    local data = Rejoin.data or Rejoin.load()
+    data.told = key
+    Rejoin.save(data)
+    Rejoin.data = data
     Rejoin.hide()
 end
 
@@ -337,16 +422,17 @@ end
 -- the same countdown, then its own "Quit to menu", so the menu can rejoin.
 function Rejoin.disconnectScreen(ui, reason)
     if not ui or not Options.autoRejoin() then return end
-    if Rejoin.refused(reason) then
-        -- Kicked or banned: held until the player joins again themselves.
+    local kind = Rejoin.refusal(reason)
+    if kind then
+        -- Kicked or banned (or refused): held until the player joins again themselves.
         local data = Rejoin.load()
-        if data.ip then data.refused = "1"; Rejoin.save(data) end
+        if data.ip then hold(data, kind) end
         return
     end
     -- The game's server list cannot be read here (its account store is closed
     -- on this screen): a remembered server is enough; the menu checks the rest.
     local data = Rejoin.load()
-    if not data.ip or not data.user or data.newCharacter then return end
+    if not data.ip or not data.user or data.newCharacter or data.held then return end
     local update = ui.update
     local deadline = getTimestampMs() + Options.rejoinDelayMs()
     -- The game cleared every UI element on the way here: a panel from before is gone.
@@ -356,6 +442,7 @@ function Rejoin.disconnectScreen(ui, reason)
         if update then update(self, ...) end
         if Rejoin.cancelled then Rejoin.hide(); return end
         local left = deadline - getTimestampMs()
+        data = Rejoin.data or data
         if left <= 0 then
             Rejoin.hide()
             data.goNow = "1"
@@ -386,8 +473,10 @@ function Rejoin.install()
     Rejoin.hook()
     Rejoin.hookDisconnect()
     -- A join of ours that fails after connecting reloaded Lua first: its own
-    -- flag went with it, so it comes back from the file.
+    -- flag went with it, so it comes back from the file (before menuStart
+    -- settles the join under way).
     if Rejoin.auto == nil then Rejoin.auto = Rejoin.load().pauto == "1" end
+    pcall(Rejoin.menuStart)
     if Rejoin.installed then return end
     Rejoin.installed = true
     if Events.OnFETick then

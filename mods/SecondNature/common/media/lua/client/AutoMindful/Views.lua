@@ -524,6 +524,8 @@ function Views.settings(window)
     head(rows, "Multiplayer")
     toggle(window, rows, "autoRejoin")
     choice(window, rows, "rejoinDelay")
+    choice(window, rows, "rejoinInterval")
+    choice(window, rows, "rejoinFor")
     head(rows, "Diagnostics")
     choice(window, rows, "logLevel")
     return rows

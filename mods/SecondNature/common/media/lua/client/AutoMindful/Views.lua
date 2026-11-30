@@ -14,7 +14,7 @@ local Clock = require "AutoMindful/Clock"
 local Dashboard = require "AutoMindful/Dashboard"
 Dashboard.register(require "AutoMindful/Cards/Wounds")
 Dashboard.register(require "AutoMindful/Cards/Nutrition")
-Dashboard.register(require "AutoMindful/Cards/Lifestyle")
+Dashboard.register(require "AutoMindful/Cards/Moodles")
 
 local Views = {}
 local colors = Theme.colors

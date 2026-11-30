@@ -654,9 +654,12 @@ do
         events={{id="band3", text="Underweight", minutes=2900, tone="warn"}, {id="penaltyStarts", text="Low protein starts slowing Strength XP", minutes=7000, tone="bad"},
             {id="band2", text="Very underweight", minutes=25000, tone="bad"}}}
     require("AutoMindful/Cards/Nutrition").read = function() return nutrition end
-    require("AutoMindful/Cards/Lifestyle").read = function()
+    require("AutoMindful/Cards/Moodles").read = function()
         return {{name="Zen", label="Zen III", timer={tier=3, left=40, gone=200, span=100, next=2}},
-            {name="MindfulState", label="Strong Mindfulness", timer={tier=2, left=12, gone=42, span=31, next=1, name="Strong Mindfulness"}}}
+            {name="MindfulState", label="Strong Mindfulness", timer={tier=2, left=12, gone=42, span=31, next=1, name="Strong Mindfulness"}},
+            {name="HUNGRY", label="Very Hungry", level=3, severity=0.6, clock=true, measured=true, worse=1250},
+            {name="ENDURANCE", label="Moderate Exertion", level=1, severity=0.1, clock=true, measured=true, ease=20, gone=20},
+            {name="HEAVY_LOAD", label="Extremely Heavy Load", level=3, severity=0.75}}
     end
     window.cardDetail = {nutrition=true}
     for _, font in ipairs({{5, 13}, {7, 16}, {10, 22}, {14, 30}}) do
@@ -688,7 +691,7 @@ do
     for _, row in ipairs(window.body.rows) do
         if row.kind == "card" then order[#order + 1] = row.title elseif row.kind == "head" then order[#order + 1] = row.text end
     end
-    assert(table.concat(order, ",") == "Wounds,Coming up,Nutrition,Zen and Mindfulness", table.concat(order, ","))
+    assert(table.concat(order, ",") == "Wounds,Coming up,Nutrition,Moodles", table.concat(order, ","))
     assert(rows(window, "text")[1].text == "Health 41%, bleeding from 1 part.", "the whole body first")
     local leg = rows(window, "wound")[1]
     assert(leg.sub == "Next: Take the old dressing off, then 4 more" and leg.buttons[1].text == "Treat")

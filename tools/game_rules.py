@@ -6,7 +6,9 @@ the survivor; the rules are constants of the game. This reads those constants fr
 projectzomboid.jar with javap, so a game update that changes one fails here instead
 of quietly making every forecast wrong. The server clock sync interval
 (GameTime.SYNC_CLOCK_MS) is checked the same way, and so are the moodle tier
-lines MoodleClock.lua copies from MoodleStat (which Lua cannot read).
+lines MoodleClock.lua copies from MoodleStat (which Lua cannot read), and
+the Strength and Fitness idle-decay numbers SkillDecay.lua replays from the
+game's XpSystem/XpUpdate.lua.
 """
 
 import argparse
@@ -168,6 +170,35 @@ def check_moodles(javap: str, jar: Path, lua: str) -> tuple[int, list[str]]:
     return len(ours_lines), problems
 
 
+# SkillDecay's numbers and the XpUpdate.lua source each is read from, by the
+# expression the game uses it in (strength and fitness alike).
+DECAY = {
+    "start": r"strengthUpTimer > (-?\d+) and",
+    "every": r"strengthUpTimer / (-?\d+)\)",
+    "reset": r"strengthUpTimer > (-?\d+) then",
+    "fresh": r"tonumber\(modData\.strengthUpTimer\) or (-?\d+)",
+    "trained": r"strengthUpTimer = modData\.strengthUpTimer - (-?\d+);",
+}
+DECAY_DUMP = r'''
+package.path = "%s/?.lua;" .. package.path
+local SkillDecay = require "AutoMindful/SkillDecay"
+print(string.format('{"start": %%d, "every": %%d, "reset": %%d, "fresh": %%d, "trained": %%d}',
+    SkillDecay.start, SkillDecay.every, SkillDecay.reset, SkillDecay.fresh, SkillDecay.trained))
+'''
+
+
+def check_decay(game: Path, lua: str) -> tuple[int, list[str]]:
+    source = (game / "media/lua/server/XpSystem/XpUpdate.lua").read_text(encoding="utf-8")
+    ours_numbers = json.loads(subprocess.run([lua, "-e", DECAY_DUMP % CLIENT.as_posix()], check=True,
+                                             capture_output=True, text=True).stdout)
+    problems = []
+    for key, pattern in DECAY.items():
+        found = sorted({int(value) for value in re.findall(pattern, source)})
+        if found != [ours_numbers[key]]:
+            problems.append(f"decay.{key} = {ours_numbers[key]}, but XpUpdate.lua has {found or 'no such expression'}")
+    return len(DECAY), problems
+
+
 def check(game: Path) -> list[str]:
     jar = game / "projectzomboid.jar"
     javap = shutil.which("javap")
@@ -188,8 +219,9 @@ def check(game: Path) -> list[str]:
         elif not any(same(literal, value) for literal in methods.get(where, ())):
             problems.append(f"{key} = {value:g} is not among the numbers in {cls}.{where}")
     count, moodle_problems = check_moodles(javap, jar, lua)
-    check.moodles = count
-    return problems + moodle_problems
+    decay_count, decay_problems = check_decay(game, lua)
+    check.moodles = count + decay_count
+    return problems + moodle_problems + decay_problems
 
 
 def main() -> int:

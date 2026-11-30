@@ -15,6 +15,7 @@ local Dashboard = require "AutoMindful/Dashboard"
 Dashboard.register(require "AutoMindful/Cards/Wounds")
 Dashboard.register(require "AutoMindful/Cards/Nutrition")
 Dashboard.register(require "AutoMindful/Cards/Moodles")
+Dashboard.register(require("AutoMindful/SkillDecay").card)
 
 local Views = {}
 local colors = Theme.colors
@@ -549,17 +550,20 @@ function Views.body(window)
     local function cards(list)
         for _, entry in ipairs(list) do
             local card, pill = entry.card, entry.pill
-            -- Something dangerous never stays folded away.
-            local folded = Preferences.folded(player, card.id) and not (pill and pill.urgent)
-            rows[#rows + 1] = {kind="card", title=card.title, collapsed=folded,
-                pill=pill and {text=pill.text, color=tones[pill.tone] or colors.muted},
-                color=pill and tones[pill.tone] or colors.muted, label=card.id,
-                onClick=function() Preferences.setFolded(player, card.id, not folded); window:invalidate(true) end}
-            if not folded and card.rows then
-                local ok, err = pcall(card.rows, window, entry.model, rows)
-                if not ok then Log.detail(player, "ui.card", "card", card.id, "part", "rows", "error", tostring(err)) end
+            -- A timeline-only card speaks in Coming up and nowhere else.
+            if not card.timelineOnly then
+                -- Something dangerous never stays folded away.
+                local folded = Preferences.folded(player, card.id) and not (pill and pill.urgent)
+                rows[#rows + 1] = {kind="card", title=card.title, collapsed=folded,
+                    pill=pill and {text=pill.text, color=tones[pill.tone] or colors.muted},
+                    color=pill and tones[pill.tone] or colors.muted, label=card.id,
+                    onClick=function() Preferences.setFolded(player, card.id, not folded); window:invalidate(true) end}
+                if not folded and card.rows then
+                    local ok, err = pcall(card.rows, window, entry.model, rows)
+                    if not ok then Log.detail(player, "ui.card", "card", card.id, "part", "rows", "error", tostring(err)) end
+                end
+                gap(rows, 8)
             end
-            gap(rows, 8)
         end
     end
     cards(urgent)

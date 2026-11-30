@@ -1,0 +1,301 @@
+-- SYS-04: how the hot paths grow. Each is run at n and at 4n and its Lua VM instructions are
+-- counted (debug.sethook with a count of 1, so the figure does not depend on the machine or on
+-- the clock). The growth has to match the complexity stated for it here and in
+-- docs/developing.md (Declared complexity):
+--
+--   search, one step          O(1)        a step ends at Search.STEP_UNITS of work whatever the index holds
+--   search, a whole query     O(n)        n items; every record is looked at once (typos included)
+--   route search (Dijkstra    O(E log V)  junctions V, stretches E, a few junctions a step;
+--     with a straight-line                  one step is O(1)
+--     bound), one leg
+--   access look               O(k + log n) k ways seen, n buildings kept: the one seen longest ago is
+--                                         found in a heap, never by looking at all of them
+--   memory tidy, whole job    O(n)        n containers remembered, a map cell a step: a step is O(1)
+--                                         where cells hold about as many as before
+--   journal prune             O(n)        n entries; one over the most in play, so one removed
+--
+-- An instruction count sees Lua only: a call into a C or Java function (string.find over a block
+-- of names, table.remove's shifting) costs one instruction however long it runs, so what is
+-- measured is the work the mod itself does around them, and the way the classes are told apart
+-- is checked below by planting a quadratic loop and a linear one.
+--   lua5.1 tests/spec/scale.lua
+package.path = "Contents/mods/KnoxAtlas/42/media/lua/client/?.lua;" .. package.path
+local failed, passed = 0, 0
+local function test(name, fn)
+    local ok, why = xpcall(fn, debug.traceback)
+    if ok then passed = passed + 1 else failed = failed + 1 io.write("FAIL " .. name .. "\n     " .. tostring(why) .. "\n") end
+end
+local function eq(got, want, what)
+    if got ~= want then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
+end
+
+local Util = require "KnoxAtlas/Util"
+local Log = require "KnoxAtlas/Log"
+Log.sink = function() end
+local Items = require "KnoxAtlas/Items"
+local World = require "KnoxAtlas/World"
+local Loot = require "KnoxAtlas/Loot"
+local Search = require "KnoxAtlas/Search"
+local Memory = require "KnoxAtlas/Memory"
+local Roads = require "KnoxAtlas/Roads"
+local Access = require "KnoxAtlas/Access"
+local Journal = require "KnoxAtlas/Journal"
+local Places = require "KnoxAtlas/Places"
+
+-- Lua VM instructions run by fn() (including what it calls).
+local function instructions(fn, ...)
+    local n = 0
+    debug.sethook(function() n = n + 1 end, "", 1)
+    local ok, a, b = pcall(fn, ...)
+    debug.sethook()
+    if not ok then error(a, 0) end
+    return n, a, b
+end
+
+-- The growth of a cost when the size is multiplied by `factor`, against the class declared.
+local CLASSES = {
+    constant = function(factor) return 0.75, 1.35 end,
+    -- A log factor and a little slack: the heap is a little deeper at 4n.
+    log = function(factor) return 0.75, 1.7 end,
+    linear = function(factor) return factor * 0.7, factor * 1.2 end,
+    -- n log n: the straight-line bound keeps most of a big grid from being looked at, so the
+    -- lower bound is only that it is not flat.
+    nlogn = function(factor) return factor * 0.6, factor * 1.6 end,
+}
+local function growth(class, small, big, factor, what)
+    local lo, hi = CLASSES[class](factor)
+    local ratio = big / small
+    if ratio < lo or ratio > hi then
+        error(string.format("%s: %s grew %.2f times for %d times the size (%d to %d instructions); %s allows %.2f to %.2f", what, class, ratio, factor, small, big, class, lo, hi), 2)
+    end
+    return ratio
+end
+
+local report = {}
+local function note(line) report[#report + 1] = line end
+
+-- The classifier itself ---------------------------------------------------------------
+test("the check tells the classes apart: a planted quadratic fails linear, a linear one passes, a flat one is flat", function()
+    local function quadratic(n) local s = 0 for i = 1, n do for j = 1, n do s = s + 1 end end return s end
+    local function linear(n) local s = 0 for i = 1, n do s = s + i end return s end
+    local function flat(n) local s = 0 for i = 1, 50 do s = s + i end return s + n end
+    local q1, q4 = instructions(quadratic, 100), instructions(quadratic, 400)
+    local l1, l4 = instructions(linear, 1000), instructions(linear, 4000)
+    local f1, f4 = instructions(flat, 1000), instructions(flat, 4000)
+    eq(pcall(growth, "linear", q1, q4, 4, "planted"), false, "a quadratic must not pass as linear")
+    eq(pcall(growth, "linear", l1, l4, 4, "planted"), true)
+    eq(pcall(growth, "constant", l1, l4, 4, "planted"), false, "a linear one must not pass as flat")
+    eq(pcall(growth, "constant", f1, f4, 4, "planted"), true)
+    eq(pcall(growth, "log", l1, l4, 4, "planted"), false, "a linear one must not pass as logarithmic")
+end)
+
+-- Search -------------------------------------------------------------------------------
+local function list(rows) return { size = function() return #rows end, get = function(_, i) return rows[i + 1] end } end
+local function item(name, full) return { getDisplayName = function() return name end, getFullName = function() return full end, getDisplayCategory = function() return "Tool" end,
+    getObsolete = function() return false end, isHidden = function() return false end } end
+-- n items with names that share no long prefixes: "Thing a3xk".
+local function searchIndex(n)
+    math.randomseed(5)
+    local rows = {}
+    for i = 1, n do
+        local word = {}
+        for k = 1, 4 do word[k] = string.char(96 + math.random(26)) end
+        rows[i] = item("Thing " .. table.concat(word) .. i, "Base.Thing" .. i)
+    end
+    local step = Items.builder(list(rows))
+    while not step() do end
+    step = World.builder(list({}))
+    while not step() do end
+    local build = Loot.builder({ suburbs = {}, modifier = function() return 1 end })
+    while not build() do end
+    Memory.reset() Places.list, Places.routes = {}, {}
+end
+local function runSearch(text)
+    local job = Search.job(text, 0, 0, 60, { now = 10 })
+    local total, most, steps = 0, 0, 0
+    while true do
+        local cost, done = instructions(job.step)
+        total, steps = total + cost, steps + 1
+        if cost > most then most = cost end
+        if done then break end
+        if steps > 100000 then error("a search that does not end") end
+    end
+    return total, most, steps, job
+end
+test("search: a step costs the same however many items there are, and a whole query grows with them", function()
+    for _, text in ipairs({ "qzqzqz", "thing", "thing a", "kind:item cat:tool zq" }) do
+        local total, most, steps = {}, {}, {}
+        for _, n in ipairs({ 1000, 4000, 16000 }) do
+            searchIndex(n)
+            total[n], most[n], steps[n] = runSearch(text)
+        end
+        -- What each item adds, between 1000 and 4000 and between 4000 and 16000, so that the fixed
+        -- part of a query (places, streets, the kinds of room: none of it grows with the items)
+        -- does not hide the slope: the same cost an item is linear, a growing one is not.
+        local r = growth("constant", (total[4000] - total[1000]) / 3000, (total[16000] - total[4000]) / 12000, 4, "search '" .. text .. "' cost of an item")
+        growth("constant", most[1000], most[4000], 4, "search '" .. text .. "' busiest step")
+        growth("constant", most[4000], most[16000], 4, "search '" .. text .. "' busiest step again")
+        note(string.format("search '%s': 1000 items %d steps %d instructions (busiest step %d); 4000: %d steps %d (%d); 16000: %d steps %d (%d); an item costs x%.2f as much between 4000 and 16000 as between 1000 and 4000", text, steps[1000], total[1000], most[1000], steps[4000], total[4000], most[4000], steps[16000], total[16000], most[16000], r))
+    end
+end)
+
+-- Route search -------------------------------------------------------------------------
+local function grid(k)
+    local raw = {}
+    for i = 0, k - 1 do
+        raw[#raw + 1] = { name = "H" .. i, width = 6, pts = { 0, i * 100, (k - 1) * 100, i * 100 } }
+        raw[#raw + 1] = { name = "V" .. i, width = 6, pts = { i * 100, 0, i * 100, (k - 1) * 100 } }
+    end
+    Roads.build(raw)
+end
+local function routeCost(k, objective)
+    grid(k)
+    local step, out = Roads.routeJob(0, 0, (k - 1) * 100, (k - 1) * 100, { objective = objective })
+    local total, most, steps, last = 0, 0, 0, 0
+    while true do
+        local cost, done = instructions(step)
+        total, steps, last = total + cost, steps + 1, cost
+        if done then break end
+        if cost > most then most = cost end
+    end
+    assert(out.route, "a route across a " .. k .. " by " .. k .. " grid")
+    local length = 0
+    for _ in pairs(out.route.edges) do length = length + 1 end
+    return total, most, steps, #Roads.nodes, last, length
+end
+test("route: one leg across a grid grows as E log V, a step stays the same size, and the last one assembles the route", function()
+    for _, objective in ipairs({ "short", "fast" }) do
+        -- Junctions: 36, 144 (4x), 576 (16x).
+        local t1, m1, s1, v1, l1, p1 = routeCost(6, objective)
+        local t4, m4, s4, v4, l4, p4 = routeCost(12, objective)
+        local t16, m16, s16, v16, l16, p16 = routeCost(24, objective)
+        eq(v4, v1 * 4) eq(v16, v1 * 16)
+        local a = growth("nlogn", t1, t4, 4, "route " .. objective .. " 4x junctions")
+        local b = growth("nlogn", t4, t16, 4, "route " .. objective .. " 4x junctions again")
+        -- Searching: a few junctions a step, so a step is the same size but for the heap's depth.
+        growth("log", m1, m4, 4, "route " .. objective .. " busiest searching step")
+        growth("log", m4, m16, 4, "route " .. objective .. " busiest searching step again")
+        -- The last step walks back over the stretches driven and writes the route: as many as it has.
+        growth("linear", l4 / l1, p4 / p1, 1, "route " .. objective .. " last step against the stretches driven")
+        growth("linear", l16 / l4, p16 / p4, 1, "route " .. objective .. " last step against the stretches driven, again")
+        note(string.format("route %s: %d junctions %d steps %d instructions (busiest searching step %d, last step %d for %d stretches); %d: %d steps %d (%d, %d for %d); %d: %d steps %d (%d, %d for %d); x%.2f then x%.2f",
+            objective, v1, s1, t1, m1, l1, p1, v4, s4, t4, m4, l4, p4, v16, s16, t16, m16, l16, p16, a, b))
+    end
+end)
+
+-- Access look --------------------------------------------------------------------------
+local function accessFilled(n)
+    Access.reset()
+    local ways = {}
+    for i = 1, n do
+        local id = (i * 11) .. "," .. (i * 7) .. "," .. (i * 11 + 10) .. "," .. (i * 7 + 10)
+        Access.see(id, { { x = i * 11, y = i * 7, z = 0, edge = "N", code = "C" }, { x = i * 11 + 3, y = i * 7, z = 0, edge = "W", code = "o" } }, i / 10)
+    end
+end
+local function fresh(k, i, at)
+    local id = "-" .. (i * 13) .. ",-" .. (i * 5) .. ",-" .. (i * 13 - 10) .. ",-" .. (i * 5 - 10)
+    local ways = {}
+    for w = 1, k do ways[w] = { x = -i * 13 + w, y = -i * 5, z = 0, edge = w % 2 == 0 and "N" or "W", code = w % 3 == 0 and "O" or "C" } end
+    return id, ways, at
+end
+test("access look: seeing a building costs the same however many are kept, even when one must be let go", function()
+    local looks = 200
+    local costs = {}
+    local most = Access.MOST
+    for _, n in ipairs({ 500, 2000 }) do
+        -- Full (2000 is the real Access.MOST): every new building makes room by letting the oldest go.
+        Access.MOST = n
+        accessFilled(n)
+        eq(Access.count, n)
+        local total = 0
+        for i = 1, looks do
+            local id, ways, at = fresh(4, i, 5000 + i)
+            total = total + instructions(Access.see, id, ways, at)
+        end
+        eq(Access.count, n, "kept never grows past what it was (or MOST)")
+        costs[n] = total / looks
+    end
+    Access.MOST = most
+    local r = growth("log", costs[500], costs[2000], 4, "access look, 4x buildings kept")
+    note(string.format("access look (4 ways): 500 kept %.0f instructions, 2000 (the most) %.0f; x%.2f", costs[500], costs[2000], r))
+end)
+test("access look: a look grows with the ways it sees, up to the most kept for a building", function()
+    local at = {}
+    for _, k in ipairs({ 8, 32 }) do
+        accessFilled(100)
+        local total, looks = 0, 50
+        for i = 1, looks do
+            local id, ways, t = fresh(k, i, 9000 + i)
+            total = total + instructions(Access.see, id, ways, t)
+        end
+        at[k] = total / looks
+    end
+    local r = growth("linear", at[8], at[32], 4, "access look, 4x ways")
+    note(string.format("access look, 100 kept: 8 ways %.0f instructions, 32 ways %.0f; x%.2f", at[8], at[32], r))
+end)
+
+-- Memory tidy --------------------------------------------------------------------------
+-- n containers, 25 to a map cell of 300 tiles, so the cells grow with n and not their size.
+local function remembered(n)
+    Memory.reset()
+    for i = 0, n - 1 do
+        local c, k = math.floor(i / 25), i % 25
+        Memory.observe({ key = "k" .. i, x = (c % 40) * 300 + k * 10, y = math.floor(c / 40) * 300 + 5, z = 0, type = "crate", items = { ["Base.Nails"] = 2, ["Base.Hammer"] = 1 }, count = 3, at = i / 3 }, true)
+    end
+end
+local function tidyCost(n)
+    remembered(n)
+    local limit = Memory.LIMIT
+    Memory.LIMIT = math.floor(n * 3 / 4)
+    local job = Memory.tidyJob()
+    local total, most, steps = 0, 0, 0
+    while true do
+        local cost, done = instructions(job)
+        total, steps = total + cost, steps + 1
+        if cost > most then most = cost end
+        if done then break end
+    end
+    eq(Memory.total <= Memory.LIMIT + 25, true, "tidied down to about the limit: " .. Memory.total .. " of " .. Memory.LIMIT)
+    Memory.LIMIT = limit
+    return total, most, steps
+end
+test("memory tidy: the whole job grows with the containers remembered, and a step with the cell it takes", function()
+    local t1, m1, s1 = tidyCost(1200)
+    local t4, m4, s4 = tidyCost(4800)
+    local r = growth("linear", t1, t4, 4, "memory tidy, 4x containers")
+    growth("constant", m1, m4, 4, "memory tidy busiest step")
+    note(string.format("memory tidy: 1200 containers %d steps %d instructions (busiest step %d); 4800: %d steps %d (busiest %d); x%.2f", s1, t1, m1, s4, t4, m4, r))
+end)
+
+-- Journal prune ------------------------------------------------------------------------
+local function journalOf(n)
+    Journal.reset()
+    for i = 1, n do Journal.entries[i] = { kind = "change", at = i, key = "k" .. i, x = i, y = i, z = 0, name = "crate", added = {}, removed = {} } end
+end
+test("journal prune: one pass over the entries, whether it is the most kept or an age that lets some go", function()
+    local old = Journal.MOST
+    local cost = {}
+    for _, n in ipairs({ 500, 2000 }) do
+        Journal.MOST = n - 1
+        journalOf(n)
+        local c = instructions(Journal.prune, n + 1, nil)
+        eq(#Journal.entries, n - 1, "one over the most: one let go")
+        cost[n] = c
+    end
+    local r = growth("linear", cost[500], cost[2000], 4, "journal prune over the most, 4x entries")
+    local aged = {}
+    for _, n in ipairs({ 500, 2000 }) do
+        Journal.MOST = 100000
+        journalOf(n)
+        -- A week: the older half of the entries go (at is hours, n / 2 hours is the cut-off: days = n / 48).
+        aged[n] = instructions(Journal.prune, n, n / 2 / 24)
+        eq(#Journal.entries, math.floor(n / 2) + 1, "the older half let go")
+    end
+    local r2 = growth("linear", aged[500], aged[2000], 4, "journal prune by age, 4x entries")
+    Journal.MOST = old
+    note(string.format("journal prune: 500 entries %d instructions, 2000 %d (x%.2f); by age %d and %d (x%.2f)", cost[500], cost[2000], r, aged[500], aged[2000], r2))
+end)
+
+for _, line in ipairs(report) do io.write("scale: ", line, "\n") end
+io.write(string.format("%d passed, %d failed\n", passed, failed))
+os.exit(failed == 0 and 0 or 1)

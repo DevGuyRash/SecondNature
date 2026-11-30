@@ -29,11 +29,13 @@ local function gameTime()
     return string.format("%04d-%02d-%02d %02d:%02d", gt:getYear(), gt:getMonth() + 1, gt:getDay() + 1, gt:getHour(), gt:getMinutes())
 end
 
--- A home folder (/home/<name>, /Users/<name>, X:\Users\<name>, Documents and Settings\<name>)
+-- A home folder (/home/<name>, /Users/<name>, X:\Users\<name>, \\server\share\Users\<name>, Documents and Settings\<name>)
 -- and a Steam account's folder (userdata/<id>) become ~; the rest of the path is kept,
 -- so a file and line still say where. Works on JSON text, where \ is written \\.
 local HOMES = { "([%a]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+)[^\\/\"]+", "(/home/)[^\\/\"]+", "(/Users/)[^\\/\"]+",
-    "([Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss] [Aa][Nn][Dd] [Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][\\/]+)[^\\/\"]+", "([Uu][Ss][Ee][Rr][Dd][Aa][Tt][Aa][\\/]+)%d+" }
+    "([Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss] [Aa][Nn][Dd] [Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][\\/]+)[^\\/\"]+", "([Uu][Ss][Ee][Rr][Dd][Aa][Tt][Aa][\\/]+)%d+",
+    -- A Users folder with no drive letter before it (a network share, \\server\share\Users\<name>).
+    "([\\/][Uu][Ss][Ee][Rr][Ss][\\/]+)[^\\/\"]+" }
 function Log.redact(text)
     -- Windows paths may come in any case: the quick test is on the lower-cased text.
     local low = string.lower(text)

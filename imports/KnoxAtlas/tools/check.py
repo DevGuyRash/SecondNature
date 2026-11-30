@@ -92,6 +92,182 @@ def check_requires():
                 problem(f"{path.relative_to(ROOT)}: requires missing {name}")
 
 
+# Module boundaries (SYS-01), from the table at the top of docs/developing.md. A module is one of
+#   ui       everything under ui/: what is drawn
+#   adapter  Watch, Vehicles, Game, Store, Options, Install: the only code that touches live objects,
+#            files, events and native screens
+#   log      Log, Snap, ActionLog
+#   pure     every other module (the data modules, Index and Work, Search, Route, Trip, Memory, Places,
+#            Restock, Sightings, Access, Others, and what they use): plain Lua, tested outside the game.
+#            A new module is pure until this table says otherwise.
+# What may require what, by any `require`, at load time or later:
+#   - a pure module requires no ui and no adapter, but the edges in PURE_MAY_REQUIRE;
+#   - a log module requires only log modules, Json and Util;
+#   - an adapter other than Install requires no ui, but the edges in ADAPTER_MAY_REQUIRE;
+#   - the requires made when a file loads (the lines at the start of a line) have no cycle at all;
+#   - the requires made later (inside a function) may close a cycle only where RUNTIME_CYCLES lists it.
+ADAPTERS = {"Watch", "Vehicles", "Game", "Store", "Options", "Install"}
+LOG_MODULES = {"Log", "Snap", "ActionLog"}
+LOG_MAY_REQUIRE = LOG_MODULES | {"Json", "Util"}
+PURE_MAY_REQUIRE = {
+    ("Memory", "Store"): "Memory saves and loads its own rows through Store, which only calls the file functions the tests stand in for",
+    ("Places", "Store"): "Places saves and loads its own rows through Store, which only calls the file functions the tests stand in for",
+}
+ADAPTER_MAY_REQUIRE = {
+    ("Game", "ui/Ask"): "Game asks the player a question in the game's own dialog, when a menu action needs the answer (required inside the function)",
+    ("Options", "ui/Ask"): "Options asks the player to confirm starting over or resetting, when the button is pressed (required inside the function)",
+}
+RUNTIME_CYCLES = {
+    frozenset({"Game", "Options", "Watch"}): "Game and Watch require Options when they load; Options requires Game inside the functions its buttons run, so none is needed before the others load",
+    frozenset({"ui/Select", "ui/Actions"}): "ui/Actions requires ui/Select when it loads; ui/Select requires ui/Actions inside the function that opens a row's menu",
+}
+
+
+def module_kind(name):
+    if name.startswith("ui/"):
+        return "ui"
+    if name in ADAPTERS:
+        return "adapter"
+    if name in LOG_MODULES:
+        return "log"
+    return "pure"
+
+
+def module_graph(root):
+    """{module: {required module: True when required as the file loads}} for every Lua file under
+    root/client, where a require at the start of a line is made as the file loads and one inside a
+    function (indented) later."""
+    graph = {}
+    for path in sorted((root / "client").rglob("*.lua")):
+        name = str(path.relative_to(root / "client").with_suffix(""))
+        if name == "KnoxAtlas":
+            continue  # the entry point, which wires everything
+        name = name.removeprefix("KnoxAtlas/")
+        edges = graph.setdefault(name, {})
+        for line in path.read_text(encoding="utf-8").splitlines():
+            code = line.split("--")[0]
+            for target in re.findall(r'require\(?\s*"KnoxAtlas/([^"]+)"', code):
+                edges[target] = edges.get(target, False) or bool(re.match(r"(local\s+\w+\s*=\s*)?require", code))
+    return graph
+
+
+def strong_components(graph):
+    """The groups of modules that each reach the others (more than one member), by Tarjan's walk."""
+    index, low, stack, on, found, counter = {}, {}, [], set(), [], [0]
+
+    def visit(v):
+        index[v] = low[v] = counter[0]
+        counter[0] += 1
+        stack.append(v)
+        on.add(v)
+        for w in graph.get(v, {}):
+            if w not in graph:
+                continue
+            if w not in index:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in on:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            group = []
+            while True:
+                w = stack.pop()
+                on.discard(w)
+                group.append(w)
+                if w == v:
+                    break
+            if len(group) > 1:
+                found.append(frozenset(group))
+
+    sys.setrecursionlimit(10000)
+    for v in graph:
+        if v not in index:
+            visit(v)
+    return found
+
+
+def module_problems(root, cycles=None, real=False):
+    """What breaks the boundaries above, as sentences. `cycles` is the run-time cycles allowed (by
+    default RUNTIME_CYCLES); with `real` the lists of exceptions are also checked for ones that no
+    longer apply."""
+    cycles = RUNTIME_CYCLES if cycles is None else cycles
+    graph = module_graph(root)
+    out = []
+    for name, edges in sorted(graph.items()):
+        kind = module_kind(name)
+        for target in sorted(edges):
+            there = module_kind(target)
+            if kind == "pure" and there in ("ui", "adapter") and (name, target) not in PURE_MAY_REQUIRE:
+                out.append(f"{name} is plain Lua tested outside the game but requires {target}, which is {'drawn' if there == 'ui' else 'an adapter of the game'} (docs/developing.md)")
+            elif kind == "log" and target not in LOG_MAY_REQUIRE:
+                out.append(f"{name} is part of the log but requires {target}; the log requires only {', '.join(sorted(LOG_MAY_REQUIRE))}")
+            elif kind == "adapter" and name != "Install" and there == "ui" and (name, target) not in ADAPTER_MAY_REQUIRE:
+                out.append(f"{name} touches the game's objects, files or events and must not require {target}, which is drawn")
+    loading = {name: {t: True for t, eager in edges.items() if eager} for name, edges in graph.items()}
+    loops = set(strong_components(loading))
+    for group in sorted(loops, key=sorted):
+        out.append("these modules require each other as they load, so none can load first: " + ", ".join(sorted(group)))
+    later = set(strong_components(graph)) - loops
+    for group in sorted(later, key=sorted):
+        if group not in cycles:
+            out.append("these modules require each other, and the cycle is not listed in RUNTIME_CYCLES with its reason: " + ", ".join(sorted(group)))
+    if real:
+        # A listed exception that no longer applies is removed, so the lists stay the whole truth.
+        for (a, b) in {**PURE_MAY_REQUIRE, **ADAPTER_MAY_REQUIRE}:
+            if b not in graph.get(a, {}):
+                out.append(f"{a} no longer requires {b}: remove that exception from tools/check.py")
+        for group in cycles:
+            if group not in later:
+                out.append("RUNTIME_CYCLES lists a cycle that is gone, remove it: " + ", ".join(sorted(group)))
+    return out
+
+
+def check_modules():
+    for text in module_problems(LUA, real=True):
+        problem("module boundary: " + text)
+    # The check itself must refuse each boundary broken in a scratch tree, and pass one that keeps them.
+    import tempfile
+
+    def tree(scratch, files):
+        base = pathlib.Path(scratch) / "client/KnoxAtlas"
+        for name, body in files.items():
+            path = base / (name + ".lua")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        return pathlib.Path(scratch)
+
+    clean = {
+        "Util": "return {}",
+        "Log": 'local Util = require "KnoxAtlas/Util"\nreturn {}',
+        "Search": 'local Util = require "KnoxAtlas/Util"\nlocal Log = require "KnoxAtlas/Log"\nreturn {}',
+        "Memory": 'local Store = require "KnoxAtlas/Store"\nreturn {}',
+        "Store": 'local Log = require "KnoxAtlas/Log"\nreturn {}',
+        "Game": 'local Search = require "KnoxAtlas/Search"\nlocal Options = require "KnoxAtlas/Options"\nfunction f()\n    local Ask = require "KnoxAtlas/ui/Ask"\nend\nreturn {}',
+        "Options": 'function f()\n    local Game = require "KnoxAtlas/Game"\nend\nreturn {}',
+        "ui/Ask": "return {}",
+        "ui/Rows": 'local Search = require "KnoxAtlas/Search"\nlocal Game = require "KnoxAtlas/Game"\nreturn {}',
+    }
+    breaks = {
+        "a pure module requiring a ui module": {"Search": 'local Rows = require "KnoxAtlas/ui/Rows"\nreturn {}'},
+        "a pure module requiring a ui module inside a function": {"Search": 'function f()\n    local Rows = require "KnoxAtlas/ui/Rows"\nend\nreturn {}'},
+        "a pure module requiring an adapter": {"Search": 'local Game = require "KnoxAtlas/Game"\nreturn {}'},
+        "the log requiring a module that is not the log's": {"Log": 'local Search = require "KnoxAtlas/Search"\nreturn {}'},
+        "an adapter requiring a ui module it has no exception for": {"Store": 'local Rows = require "KnoxAtlas/ui/Rows"\nreturn {}'},
+        "two modules requiring each other as they load": {"Search": 'local Memory = require "KnoxAtlas/Memory"\nreturn {}', "Memory": 'local Search = require "KnoxAtlas/Search"\nreturn {}'},
+        "two modules requiring each other, one of them later, with no reason listed": {"Search": 'local Memory = require "KnoxAtlas/Memory"\nreturn {}', "Memory": 'function f()\n    local Search = require "KnoxAtlas/Search"\nend\nreturn {}'},
+    }
+    with tempfile.TemporaryDirectory() as scratch:
+        base = pathlib.Path(scratch)
+        listed = {frozenset({"Game", "Options"}): "its buttons call Game when pressed"}
+        refused = module_problems(tree(base / "clean", clean), listed)
+        if refused:
+            problem("the module check refuses a tree that keeps the boundaries: " + "; ".join(refused))
+        for what, change in breaks.items():
+            if not module_problems(tree(base / what.replace(" ", "_"), {**clean, **change}), listed):
+                problem("the module check misses a planted violation: " + what)
+    print(f"module boundaries: {len(module_graph(LUA))} modules, {len(RUNTIME_CYCLES)} run-time cycles listed with a reason; {len(breaks)} planted violations refused")
+
+
 # Keys assembled at run time, as prefix -> the values that can follow it.
 DYNAMIC = {
     "cat_": r'id = "(\w+)", icon = "map_\w+", rooms',
@@ -248,6 +424,7 @@ def main():
     check_globals()
     check_global_reads()
     check_requires()
+    check_modules()
     check_text()
     check_world_calls(args.game.expanduser() if args.game else None, args.list_allowed)
     if args.game:

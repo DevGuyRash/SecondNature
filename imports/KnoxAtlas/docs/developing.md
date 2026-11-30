@@ -94,9 +94,74 @@ tools/logview.py --trace i12
 tools/logview.py --ev menu transfer
 ```
 
+## Limits that are checked
+
+### Module boundaries (SYS-01)
+
+`tools/check.py` reads every `require` in the shipped Lua and fails on a break of these rules, which come from the table at the top of this file. A module is drawn (`ui/`), an adapter (`Watch`, `Vehicles`, `Game`, `Store`, `Options`, `Install`), part of the log (`Log`, `Snap`, `ActionLog`), or plain Lua tested outside the game: every other module, and a new one until the table says otherwise.
+
+- A plain module requires no `ui/` module and no adapter, whether at load or later. The two exceptions are `Memory` and `Places` requiring `Store`, which they save through and which only calls the file functions the tests stand in for.
+- A log module requires only log modules, `Json` and `Util`.
+- An adapter other than `Install` (which builds what is drawn) requires no `ui/` module, except `Game` and `Options` requiring `ui/Ask` inside the functions that ask the player a question.
+- The requires made as a file loads (a line starting at the start of the line) have no cycle. The requires made later, inside a function, close a cycle only in the two listed in `RUNTIME_CYCLES` with their reasons: `Game`, `Options` and `Watch` (`Options` requires `Game` when its buttons are pressed), and `ui/Actions` with `ui/Select` (`ui/Select` requires `ui/Actions` when a row's menu opens).
+
+A listed exception or cycle that is no longer there fails the check, so the lists stay the whole truth. The check also runs against scratch trees with each boundary broken (a plain module requiring a `ui/` module at load and inside a function, requiring an adapter, the log requiring a plain module, an adapter requiring a `ui/` module, a cycle at load, a cycle through a later require with no reason listed) and must refuse every one.
+
+### Evidence classes (DAT-06)
+
+Every row of a search says what it stands on, in `evidence`, and `evidence:` filters by it. The classes are PRD 4's, as these words: `definition` (an item or recipe the game defines, never seen and in no table), `map` (a building, room or street the map holds), `likely` (the loot tables the game is running: a possible source), `listed` (a snapshot pack's place), `seen` (the player looked), `saved` (the player's own note, place, route, search or collection). A restock rule is a conditional spawn: it is told in a container's own menu (`Restock`), not as a result. An inference, such as the forecast `Revisit.advice` gives of finding new contents on a revisit, is not a class and is not in any result: only `Watch` (which counts revisits), `Game` (which saves them) and the container's menu in `ui/Actions` (which words the forecast as revisit evidence, never as stock or as seen) require `Revisit`, and `tests/spec/evidence.lua` fails if any other file does, if a result stands on any class but these six, or if a strong forecast changes a row, its evidence or its numbers. Asking for `evidence:` anything else is refused, not matched to something close.
+
+### Declared complexity (SYS-04)
+
+`tests/spec/scale.lua` counts Lua VM instructions (`debug.sethook` with a count of 1, so the figure is the same on every machine) at n and 4n (and 16n where the first two are too close to a fixed cost to tell) and fails when the growth is not the class declared here. It plants a quadratic loop and a linear one first and checks that it tells them apart. An instruction count sees Lua only: a call into a C or Java function (a `string.find` over a block of names, `table.remove`'s shifting) costs one instruction however long it runs, so what is counted is the work the mod itself does around them.
+
+| Hot path | Declared | Measured (plain Lua 5.1) |
+|---|---|---|
+| Search, one step | O(1): ends at `Search.STEP_UNITS` of work whatever the index holds | the busiest step is 7,307 to 15,858 instructions by query, the same at 1,000, 4,000 and 16,000 items |
+| Search, a whole query | O(n) in items (typo matching included) | a further item costs the same at 16,000 as at 4,000: 1.00 to 1.05 times |
+| Route search (Dijkstra with a straight-line bound), one leg across a grid | O(E log V); a step O(log V) as the heap deepens; the last step writes the route, O(stretches driven) | 36, 144 and 576 junctions: 14,206, 46,112 and 179,702 instructions (x3.25, x3.90); the busiest searching step 3,465 to 4,096; the last step 2,833, 6,081 and 12,603 for 10, 22 and 46 stretches |
+| Access look | O(k + log n) for k ways seen and n buildings kept: the one seen longest ago is found in a heap | 4 ways with 500 and with 2,000 (the most) kept, every look letting one go: 937 and 1,055 instructions (x1.13); 8 and 32 ways: 642 and 2,106 (x3.28) |
+| Memory tidy, the whole job | O(n) in containers remembered; a step is one map cell, O(1) where cells hold as many as before | 1,200 and 4,800 containers: 101,565 and 402,916 instructions (x3.97); the busiest step 3,594 and 3,744 |
+| Journal prune | O(n) in entries, one over the most in play (one let go) | 500 and 2,000 entries: 4,554 and 18,054 (x3.96); by age 4,796 and 19,046 (x3.97) |
+
+What is not declared as linear: letting go of many journal entries at once is O(n) per entry (each leaves by `table.remove` from the front), which the instruction count does not see; in play it is one at a time, since every addition prunes. Best order (`Route.optimise`) is O(n^2) in stops, spread over steps, and is not in this table. The unit is Lua instructions, not milliseconds: the game's Lua costs more per instruction, and a step's time is measured in the game (the lab's `perf` lines).
+
+### Memory budget (DAT-08)
+
+`tests/spec/memory.lua` fills each structure to the size its own limit allows (the game's own sizes for what the game defines: 5,092 items, 10,000 buildings with 86,446 rooms, 117,000 loot entries, the real streets of Muldraugh, KY when the game's media folder is given) and measures what it holds with `collectgarbage("count")` in plain Lua 5.1, after a full collection before and after. It fails when a structure is over its budget, when the budgets add up to more than 64 MiB, or when what was measured is over them. The names are made up (random words), so their lengths are a guess.
+
+| Structure | Limit | Measured | Budget |
+|---|---|---|---|
+| Item index (groups by displayed name and their search blocks) | what the game defines: 5,092 items | 3.4 MiB | 4.2 MiB |
+| Buildings and rooms | 10,000 buildings, about 86,000 rooms | 15.2 MiB | 18.6 MiB |
+| Loot index (as text) | 117,000 entries | 5.5 MiB | 6.8 MiB |
+| Streets and junction graph | the real map: 1,098 streets, 2,648 stretches | 4.6 MiB | 5.9 MiB |
+| Container memory | `Memory.LIMIT` 6,000 (2,000: 4.6 MiB, as measured) | 12.0 MiB | 14.6 MiB |
+| Journal | `Journal.MOST` 500 entries | 0.6 MiB | 0.74 MiB |
+| Sightings | `Sightings.MOST` 400 areas | 0.17 MiB | 0.2 MiB |
+| Ways in | `Access.MOST` 2,000 buildings of six ways | 0.44 MiB | 0.56 MiB |
+| Revisit counts | `Revisit.MOST_GROUPS` 400 groups, `MOST_SEEN` 2,000 pairs | 0.53 MiB | 0.66 MiB |
+| All at its limit | | 42.4 MiB with the streets (37.8 without) | 52.3 MiB |
+
+The PRD asks for hot metadata, index and model memory of 96 MiB as a target and about 128 MiB as a hard cap. The budgets are in plain Lua 5.1 and add up to under half the cap so that the game's Lua may cost up to about twice as much for the same tables before the cap is reached. That factor is not measured: Kahlua's per-table, per-string and per-closure cost differs from plain Lua's (a small table is several hundred bytes there), and it will be measured in the game later; until then the figures are a floor for the game, not what the game will show, and the budget is not shown to hold in it. The loot index and the saved rows are kept as text for exactly that reason, and everything that grows with play (containers, journal entries, sightings, ways in, revisit counts) has a limit and a rule for what is let go.
+
+### Privacy and export (SYS-09)
+
+Nothing is sent anywhere: the mod is client Lua, and what it writes stays on the machine. What each thing holds, as reviewed:
+
+| Written | Where | What it holds |
+|---|---|---|
+| The log | `Zomboid/Logs/<date>_KnoxAtlas.txt`, also `print` for warnings and errors and the last 60 lines kept for a report | Game dates, coordinates of the player and of what was looked at, container, item, building and room kinds, the mod ids and game build, options, timings. No account or character name, Steam ID, server address or chat is read: `tools/check.py` refuses the getters, built from javap, unless `tools/worldcalls.py` allows one with its reason (today only item and script names). Every line goes through `Log.redact` before it is written, printed or kept: a home folder (`/home/<name>`, `/Users/<name>`, `X:\Users\<name>`, `\\server\share\Users\<name>`, `Documents and Settings\<name>`) and a Steam account's folder (`userdata/<id>`) become `~` and the rest of the path is kept. In single player the world is logged by its folder name, which holds the save's name, as the player chose it; on a server it is not logged, because the folder name holds the address |
+| The world's saved files | `Zomboid/Lua/KnoxAtlas/<world>/`, a folder named `sp-<save name>-<id>` in single player and `mp-<the game's own folder name for the server>` on one, which holds the address, port and a hash of the account | `world` (age, generation, reset number, format), `places`, `ids`, `routes`, `collections`, `searches`, `folders`, `trips`, `drafts`, `seen-<cell>` (what was seen in containers), `journal`, `revisit`, `travel`, `sightings`, `access`, `others` and `otherslost` (how many other players were seen where, never names), `unsaved`, `prefs`, `settings`, `sources`, `pack-<id>` and `manifest` (the game's build, the mods in load order, each mod's version folder from the mods folder down, cut by `Game.modFolder`, never the home folder). The folder's name is on this machine only, never logged and never inside a file. `ids/<world>.txt` holds the save's own id |
+| An export | `Zomboid/Lua/KnoxAtlas/export-<time>.txt`, new each time, never over a file | The player is asked which kind. Plain: saved places by name, position, floor, icon and colour; routes with their stops, road choices, areas and objective; collections by name and members. Full also: notes, tags, folders, places hidden from the map, hidden folders, collections' searches and routes' tags and the ids of their saving and trip, which hold the real time they were made at. What the player typed (a name, a note, a tag) goes out as typed and is not redacted: the player chose it, and the full export says it can be passed on. A saved place keeps only the fields a saved place has, so what an imported file carries beside them is not exported again |
+
+A gap found by this review, not closed: a route or collection read from another person's export file keeps any field the mod does not know (a place does not: it is rebuilt from its own fields), and exports it again. Nothing the mod writes puts a name there, and a file from someone else is only imported after the player confirms what it would add, but the export is not a clean copy of what the player made in that case. Whitelisting a route's fields needs the list of every field a plan carries and would drop any that is left off, so it is not done here.
+
+`tests/spec/privacy.lua` plants an account name, a character name, a Steam ID and a server address wherever the game's stand-ins would give them, runs a session in single player and on a server (saves, a journal change, a place, a route, a collection, both kinds of export, a fault) and fails if any appears in a file's contents or in a log line, or if a home path does; it checks `Log.redact` against every path form above, that the log and the lines kept for a report hold no home path, that the manifest's folders have none, and what a plain and a full export hold.
+
 ## Tests
 
-`lua5.1 tests/run.lua [the game's media folder] [one spec]` runs every file in `tests/spec`, each in a Lua process of its own, so the stand-ins for the game, the loaded modules and the globals one file puts in place cannot reach another. Each spec file starts with `tests/lib.lua` (the harness: `test`, `eq`, `near`, `finish`) and puts in place only the stand-ins it needs. `lib.lua` offers the ones many areas share as functions that install a fresh copy (`installGame`: an in-memory file system, mod data and the server's reset number; `installFonts`; the small world of `index`, `town2` and `build`), and keeps no state of its own. Run one area with `lua5.1 tests/run.lua [media] util_json`. A spec file prints `N passed, M failed` as its last line (`finish()` does) and exits non-zero on a failure; one that stops before that line is reported as not finished. With `KA_TEST_NAMES` set to a file, each test's name is appended to it as it starts. `tools/check.py` runs them all, with the game's media when it finds the game.
+`lua5.1 tests/run.lua [the game's media folder] [one spec]` runs every file in `tests/spec`, each in a Lua process of its own, so the stand-ins for the game, the loaded modules and the globals one file puts in place cannot reach another. Each spec file starts with `tests/lib.lua` (the harness: `test`, `eq`, `near`, `finish`) and puts in place only the stand-ins it needs. `lib.lua` offers the ones many areas share as functions that install a fresh copy (`installGame`: an in-memory file system, mod data and the server's reset number; `installFonts`; the small world of `index`, `town2` and `build`), and keeps no state of its own. Run one area with `lua5.1 tests/run.lua [media] util_json`. A spec file prints `N passed, M failed` as its last line (`finish()` does) and exits non-zero on a failure; one that stops before that line is reported as not finished. With `KA_TEST_NAMES` set to a file, each test's name is appended to it as it starts. `tools/check.py` runs them all, with the game's media when it finds the game. Beside the behaviour specs, `route_oracle.lua` compares the router with a Dijkstra written in the test from the PRD's definition of each objective's cost (shortest, fastest, fewest zombies, least fuel, never roads, hard and soft areas, avoided highways), `scale.lua` and `memory.lua` hold the limits above, `evidence.lua` and `privacy.lua` the evidence classes and what leaves the machine.
 
 ## A disposable game
 

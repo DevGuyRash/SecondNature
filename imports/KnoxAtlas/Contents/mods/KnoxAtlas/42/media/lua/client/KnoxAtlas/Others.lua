@@ -109,11 +109,17 @@ local function widen(spans, from, to)
     end
 end
 
--- What was seen of other players between these hours cannot be relied on (it could not be
--- written): any pair over that time is "lost" (not known), as for places let go.
+-- What was seen of other players between these hours cannot be relied on (the file holding it was
+-- older than the container memory, see Rounds): any pair over that time is "lost" (not known), as for
+-- places let go. Kept with the sightings (a "gaps" row).
 function Others.loseSince(from, to)
-    if not to or to <= (from or 0) then return end
-    widen(Others.gaps, from or 0, to)
+    from = from or 0
+    if not to or to <= from then return end
+    -- Already said (by this file read back): nothing to add, so reading it again changes nothing.
+    for i = 1, #Others.gaps, 2 do
+        if Others.gaps[i] <= from and Others.gaps[i + 1] >= to then return end
+    end
+    widen(Others.gaps, from, to)
     Others.dirty = true
 end
 
@@ -278,6 +284,16 @@ local function copy(src)
     return s
 end
 local KINDS = { { "place", "fine" }, { "region", "regions" }, { "wide", "wide" } }
+-- The newest hour any of the rows say something about (nil when there are none): what the file proves of itself.
+function Others.newest()
+    local newest = nil
+    local function see(spans) for i = 2, #spans, 2 do if not newest or spans[i] > newest then newest = spans[i] end end end
+    for _, kind in ipairs(KINDS) do
+        for _, spans in pairs(Others[kind[2]].places) do see(spans) end
+    end
+    see(Others.gaps)
+    return newest
+end
 local function rowOf(t, k, src) return { t = t, k = k, s = copy(src), l = src.l, w = src.w } end
 
 -- Kept with the world (see Game.KEPT): a row a place, a region or building let go, a wide area, and
@@ -399,27 +415,6 @@ function Others.load(rows)
         end
     end
     Others.dirty = false
-end
-
--- Spans marked lost because the sightings file could not be written (Game's three-round rule):
--- kept in a small file of their own ("otherslost"), written before the container memory may be
--- saved over them, and read back after the sightings (Game.KEPT order), so a restart keeps them.
-Others.Lost = { spans = {}, dirty = false }
-function Others.Lost.accept(row) if row.t == "gaps" and spansOk(row.s) then return row end return nil end
-function Others.Lost.load(rows)
-    Others.Lost.spans = {}
-    for _, row in ipairs(rows or {}) do
-        if Others.Lost.accept(row) then
-            for i = 1, #row.s, 2 do widen(Others.Lost.spans, row.s[i], row.s[i + 1]) widen(Others.gaps, row.s[i], row.s[i + 1]) end
-        end
-    end
-    Others.Lost.dirty = false
-end
-function Others.Lost.rows() return #Others.Lost.spans > 0 and { { t = "gaps", s = copy(Others.Lost.spans) } } or {} end
-function Others.Lost.reset() Others.Lost.spans, Others.Lost.dirty = {}, false end
-function Others.Lost.add(from, to)
-    widen(Others.Lost.spans, from, to)
-    Others.Lost.dirty = true
 end
 
 function Others.reset()

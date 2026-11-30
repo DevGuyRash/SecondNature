@@ -826,7 +826,7 @@ local renameVehicle = { id = "renameVehicle", label = function() return t("renam
     when = function(ctx) return ctx.target ~= nil and ctx.target.kind == "vehicle", "not a vehicle" end,
     run = function(ctx)
         local v = ctx.target.ref
-        Ask.text("vehicle.rename", t("rename"), v.name, function(name) v.name = name Memory.dirty = true Log.step("vehicle renamed", { key = v.key, name = name }) Select.target(Targets.vehicle(v)) end)
+        Ask.text("vehicle.rename", t("rename"), v.name, function(name) Memory.renameVehicle(v, name) Log.step("vehicle renamed", { key = v.key, name = name }) Select.target(Targets.vehicle(v)) end)
         return "asked for a name"
     end }
 
@@ -1201,7 +1201,7 @@ function Actions.journalWhat(e)
     if e.kind == "gap" then
         if e.why == "away" then return t("journalGapAway") end
         if e.why == "unsynced" then return t("journalGapUnsynced") end
-        if e.why == "unsaved" then return t("journalGapUnsaved") end
+        if e.why == "unsaved" or e.cause == "unsaved" then return t("journalGapUnsaved") end
         if e.why == "world" then return t("journalGapWorld") end
         return t("journalGapUnrecorded")
     end

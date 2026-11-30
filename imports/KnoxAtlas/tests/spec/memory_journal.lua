@@ -16,6 +16,7 @@ local Work = require "KnoxAtlas/Work"
 local Revisit = require "KnoxAtlas/Revisit"
 local Index = require "KnoxAtlas/Index"
 local Others = require "KnoxAtlas/Others"
+local Rounds = require "KnoxAtlas/Rounds"
 local Log = T.quietLog()
 
 -- The stand-ins for the game that the Store and the modules over it need.
@@ -984,56 +985,60 @@ test("revisits: a revisit counted from a baseline is not counted again when the 
     Revisit.reset()
 end)
 
-test("memory: a cell with a change derived after the journal was taken is kept back until a later round", function()
+test("memory: a round writes a cell as it was when its rows were taken, whatever is looked at after, and the look waits for the next round", function()
     local saved = { saveJob = Store.saveJob }
-    local written = {}
+    local written, counts = {}, {}
     Store.saveJob = function(name, rows)
         local out = { ok = false, stop = function() end }
-        return function() written[#written + 1] = name out.ok = true return true end, out
+        return function()
+            if string.find(name, "seen-", 1, true) then written[name], counts[name] = rows[1] and Json.decode(rows[1]).at, #rows end
+            out.ok = true
+            return true
+        end, out
     end
     local ok, why = pcall(function()
         Memory.reset()
         Memory.observe({ key = "1,1,0:crate:0", x = 1, y = 1, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
-        local upTo = Memory.derivedSerial
-        -- Found while the journal was being written (cell 3_3: cells are 300 tiles): its entry is not in the journal on disk yet.
-        local late = Memory.observe({ key = "900,900,0:crate:0", x = 900, y = 900, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
-        Memory.derived(late)
-        local step, result = Memory.saveJob(upTo)
+        Memory.observe({ key = "900,900,0:crate:0", x = 900, y = 900, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        local frozen = Memory.cutBegin()
+        -- Looked at after the cut: a look at each, and a third container first seen.
+        Memory.observe({ key = "1,1,0:crate:0", x = 1, y = 1, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
+        Memory.observe({ key = "900,900,0:crate:0", x = 900, y = 900, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
+        Memory.observe({ key = "902,900,0:crate:0", x = 902, y = 900, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true)
+        local step = Memory.saveJob(frozen)
         while not step() do end
-        local names = "," .. table.concat(written, ",") .. ","
-        assert(string.find(names, ",seen-0_0,", 1, true), names)
-        eq(string.find(names, ",seen-3_3,", 1, true), nil, "the cell of the change is not written over the journal that lacks it")
-        eq(Memory.dirtyCells["3_3"], true, "still to write") eq(result.held, 1)
-        -- The next round, with the journal written up to it.
+        eq(counts["seen-0_0"], 1) eq(counts["seen-3_3"], 1, "the cell as it was: the container first seen since is not in it")
+        eq(written["seen-0_0"], 1, "as it was at the cut, not at 2") eq(written["seen-3_3"], 1)
+        eq(Memory.dirtyCells["0_0"], true, "the look waits for the next round") eq(Memory.dirtyCells["3_3"], true)
+        -- The next round writes them as they are.
         written = {}
-        step = Memory.saveJob(Memory.derivedSerial)
+        step = Memory.saveJob()
         while not step() do end
-        eq(written[1], "seen-3_3")
+        eq(written["seen-0_0"], 2) eq(written["seen-3_3"], 2)
         eq(Memory.dirtyCells["3_3"], nil)
     end)
     Store.saveJob = saved.saveJob
+    Memory.FREEZE_STEP = 60
     Memory.reset()
     if not ok then error(why, 0) end
 end)
 
-test("saving: the journal and the revisits reach the disk every couple of minutes, after the sightings and before the container memory", function()
+test("saving: the journal and the revisits reach the disk every couple of minutes, after the sightings and before the ledger and the container memory", function()
     resetIndexState()
     local Game = require "KnoxAtlas/Game"
     local saved = { saveJob = Store.saveJob, save = Store.save, memJob = Memory.saveJob, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp,
         gt = getGameTime, ms = getTimestampMs }
-    local order, fail, upTos = {}, {}, {}
+    local order, fail, frozens = {}, {}, {}
     Store.stamp = function() return true end
     Store.saveJob = function(name, rows)
         order[#order + 1] = name
         local out = { ok = false, stop = function() end }
         return function()
-            -- A change found while the journal is being written.
-            if name == "journal" then Memory.derived({ x = 1, y = 1 }) end
             out.ok = not fail[name] return true
         end, out
     end
     Store.save = function(name) order[#order + 1] = name return true end
-    Memory.saveJob = function(upTo) order[#order + 1] = "memory" upTos[#upTos + 1] = upTo return function() return true end, { written = 0, abandon = function() end } end
+    Memory.saveJob = function(frozen) order[#order + 1] = "memory" frozens[#frozens + 1] = frozen return function() return true end, { written = 0, abandon = function() end } end
     Memory.save = function() order[#order + 1] = "memory" return 0 end
     Store.world, Game.loaded = "test", true
     getGameTime = function() return { getWorldAgeHours = function() return 5 end } end
@@ -1043,16 +1048,16 @@ test("saving: the journal and the revisits reach the disk every couple of minute
     local ok, why = pcall(function()
         Others.reset() Journal.reset() Revisit.reset()
         Others.dirty, Journal.dirty, Revisit.dirty = true, true, true
-        local serial = Memory.derivedSerial
         Game.saveSoon() run()
-        eq(table.concat(order, ","), "others,journal,revisit,memory")
-        eq(upTos[1], serial, "the memory is written only up to what the journal on disk holds")
+        eq(table.concat(order, ","), "others,journal,revisit,rounds,memory")
+        assert(frozens[1] and frozens[1].names, "the memory is written as it was when the rows of the files were taken")
         eq(Journal.dirty, false) eq(Revisit.dirty, false)
-        -- The journal could not be written: the memory waits, the journal is kept to write; the revisits are still written.
+        -- The journal could not be written: the journal is kept to write, the revisits are still written, and the
+        -- memory is written all the same (the ledger leaves the journal older than it: tests/spec/save_generations.lua).
         order, fail = {}, { journal = true }
         Journal.dirty, Revisit.dirty = true, true
         Game.saveSoon() run()
-        eq(table.concat(order, ","), "journal,revisit", "no memory over a journal that was lost") eq(Journal.dirty, true) eq(Revisit.dirty, false)
+        eq(table.concat(order, ","), "journal,revisit,rounds,memory", "the memory is not held back by a journal that was lost") eq(Journal.dirty, true) eq(Revisit.dirty, false)
         -- Nothing of them to write: straight to the memory.
         order, fail = {}, {}
         Journal.dirty = false
@@ -1062,11 +1067,11 @@ test("saving: the journal and the revisits reach the disk every couple of minute
         order = {}
         Others.dirty, Journal.dirty, Revisit.dirty = true, true, true
         Game.save("test")
-        eq(order[1], "others") eq(order[2], "journal") eq(order[3], "revisit") eq(order[4], "memory")
+        eq(order[1], "others") eq(order[2], "journal") eq(order[3], "revisit") eq(order[4], "rounds") eq(order[5], "memory")
     end)
     Store.saveJob, Store.save, Memory.saveJob, Memory.save, Store.world, Game.loaded, Store.stamp = saved.saveJob, saved.save, saved.memJob, saved.memSave, saved.world, saved.loaded, saved.stamp
     getGameTime, getTimestampMs = saved.gt, saved.ms
-    Others.reset() Journal.reset() Revisit.reset()
+    Others.reset() Journal.reset() Revisit.reset() Rounds.reset()
     if not ok then error(why, 0) end
 end)
 

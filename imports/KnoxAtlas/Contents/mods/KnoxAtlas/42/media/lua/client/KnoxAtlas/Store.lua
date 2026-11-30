@@ -234,8 +234,9 @@ end
 -- There are two copies. Store.broken says which of them cannot be trusted, from the moment
 -- it is opened for writing until it has been read back, and that one is written first, so
 -- the good one is never the one at risk.
-function Store.saveJob(name, rows, encode)
-    local out, lines, stage, step, file = { ok = false }, {}, 0, nil, nil
+function Store.saveJob(name, rows, encode, raw)
+    -- `raw`: the rows are the lines already.
+    local out, lines, stage, step, file = { ok = false }, raw and rows or {}, 0, nil, nil
     local which = nil
     out.stop = function() if file then file.stop() end end
     return function()
@@ -285,7 +286,7 @@ end
 -- and gets a separate history, anything closer as a restored backup. A server wiped
 -- without either changing cannot be told apart; Store.startOver is for that.
 function Store.open(worldAgeHours)
-    Store.readOnly, Store.broken, Store.blocked = false, {}, {}
+    Store.readOnly, Store.broken, Store.blocked, Store.ledgerSeen = false, {}, {}, nil
     local base = Store.worldKey()
     Store.world = base
     local meta = Store.load("world")
@@ -306,6 +307,9 @@ function Store.open(worldAgeHours)
         end
     end
     Store.base, Store.generation, Store.reset = base, generation, reset
+    -- Whether this history ever had a ledger of save rounds (Rounds), as the number of the history: one that is
+    -- not there then was lost. (world.txt is shared by every history of a world.)
+    Store.ledgerSeen = meta and meta.rounds ~= nil and meta.rounds == generation and generation or nil
     -- The world age this client last stamped on the world: what lies between it and now was not seen.
     -- A history that has just been begun anew has none.
     Store.lastAge = (generation == (meta and meta.generation or 0)) and meta and meta.age or nil
@@ -323,8 +327,10 @@ end
 function Store.startOver(worldAgeHours)
     if not Store.base or Store.readOnly then return false end
     Store.generation = Store.generation + 1
+    local seen = Store.ledgerSeen
+    Store.ledgerSeen = nil
     if not Store.stamp(worldAgeHours) then
-        Store.generation = Store.generation - 1
+        Store.generation, Store.ledgerSeen = Store.generation - 1, seen
         return false
     end
     Store.world = Store.base .. "-" .. tostring(Store.generation)
@@ -344,7 +350,7 @@ function Store.stamp(worldAgeHours)
     if not Store.base then return false end
     local active = Store.world
     Store.world = Store.base
-    local ok = Store.save("world", { { age = worldAgeHours, generation = Store.generation, reset = Store.reset, format = Store.formatWritten() } })
+    local ok = Store.save("world", { { age = worldAgeHours, generation = Store.generation, reset = Store.reset, format = Store.formatWritten(), rounds = Store.ledgerSeen } })
     Store.world = active
     return ok
 end

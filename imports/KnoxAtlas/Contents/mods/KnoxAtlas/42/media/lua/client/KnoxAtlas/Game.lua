@@ -27,6 +27,7 @@ local Others = require "KnoxAtlas/Others"
 local Watched = require "KnoxAtlas/Watched"
 local Dusk = require "KnoxAtlas/Dusk"
 local Gas = require "KnoxAtlas/Gas"
+local Rounds = require "KnoxAtlas/Rounds"
 local Game = { ready = false }
 
 function Game.player() return getSpecificPlayer(0) end
@@ -564,54 +565,100 @@ function Game.others(player)
     if started > 0 then Log.debug("others", { what = "another player seen", players = seen, started = started, places = Others.size(), x = math.floor(player:getX()), y = math.floor(player:getY()) }) end
 end
 
--- Journal entries and revisit counts that could not be written, three rounds running: the span
--- since they last were is written to a small file of its own and becomes a gap in the journal when
--- the world is read again ("not recorded"), so the container memory is not held back for good and
--- nothing claims there was no change. Cleared once they are written again.
-Game.Unsaved = { rows_ = {}, dirty = false }
-function Game.Unsaved.accept(row) if row.t == "gap" and type(row.since) == "number" and type(row.at) == "number" and row.since <= row.at then return row end return nil end
-function Game.Unsaved.load(rows)
-    local Journal = require "KnoxAtlas/Journal"
-    Game.Unsaved.rows_ = {}
+-- 2.3.x's two marker files, "unsaved" (spans whose journal entries could not be written) and "otherslost" (spans
+-- whose sightings of other players could not), which the save rounds (Rounds) replace. 2.3.x knows nothing of the
+-- ledger, so it would take a journal or sightings file that is older than the container memory as whole and write
+-- entries and "none seen" counts over the span. So, in both directions:
+--   * what 2.3.x wrote is read at each load and kept as it was: spans of the sightings become gaps in them (written
+--     with the next save), spans of the journal are shown as transient gaps, never entries of it (they would take
+--     its places and push real entries out each session, and 2.3.0 would not know the kind). Reading again changes
+--     nothing: a span already said is not added twice. The rows are written back as they were, never emptied;
+--   * a round that writes the memory over a file that is older than it writes that span in the file 2.3.x reads,
+--     in its words, before the memory (Game's mirrorsFor), and takes the span out again when the file is whole.
+--     Its rows carry `by = "rounds"`: this version does not read them as 2.3.x's while it has its ledger (it says the
+--     same), and a 2.3.x session that rewrites the file makes them its own. Without the ledger they are what is
+--     left of it: a span that was handed to 2.3.x (Game.KEPT's "rounds").
+--     A span written is never shorter than the one already there, whatever the clock says.
+local function legacyFile(accept, migrate, span, bounds)
+    local file = { foreign = {}, ours = false, dirty = false, accept = accept }
+    function file.load(rows)
+        file.foreign, file.ours, file.oursSince, file.oursAt = {}, false, nil, nil
+        for _, row in ipairs(rows or {}) do
+            if row.by == "rounds" then
+                local since, at = bounds(row)
+                file.ours = true
+                if not file.oursSince or since < file.oursSince then file.oursSince = since end
+                if not file.oursAt or at > file.oursAt then file.oursAt = at end
+            else
+                file.foreign[#file.foreign + 1] = row
+            end
+        end
+        migrate(file.foreign)
+    end
+    function file.rows() return {} end
+    function file.reset() file.foreign, file.ours, file.oursSince, file.oursAt = {}, false, nil, nil end
+    -- What the file holds: 2.3.x's rows as they were, and the span of a round (since .. at, taken in with the one
+    -- there) when there is one.
+    function file.mirror(since, at)
+        local rows = {}
+        for _, row in ipairs(file.foreign) do rows[#rows + 1] = row end
+        if since then
+            file.pendingSince, file.pendingAt = math.min(since, file.oursSince or since), math.max(at, file.oursAt or at)
+            rows[#rows + 1] = span(file.pendingSince, file.pendingAt)
+        end
+        return rows
+    end
+    -- What mirror made is on disk (`ours`), or the span was taken out.
+    function file.wrote(ours)
+        file.ours = ours
+        if ours then file.oursSince, file.oursAt = file.pendingSince, file.pendingAt else file.oursSince, file.oursAt = nil, nil end
+    end
+    return file
+end
+local legacyUnsaved = legacyFile(function(row)
+    if row.t == "gap" and Util.num(row.since) and Util.num(row.at) and row.since <= row.at then return row end
+    return nil
+end, function(rows)
     -- Showing these gaps changes nothing to write in the journal.
     local wasDirty = Journal.dirty
     local now = getGameTime and getGameTime():getWorldAgeHours() or 0
     local days = Options.get("journal")
-    for _, row in ipairs(rows or {}) do
+    for _, row in ipairs(rows) do
         -- Kept as long as the journal keeps entries (its retention, in days).
-        if Game.Unsaved.accept(row) and not (days and row.at < now - days * 24) then
-            row.loaded = true -- from an earlier session: what it covers is not in this one's journal either
-            Game.Unsaved.rows_[#Game.Unsaved.rows_ + 1] = row
-            -- Transient from the start, so even pruning while it is added never counts it.
+        if not (days and row.at < now - days * 24) then
             Journal.gap({ why = "unsaved", since = row.since, at = row.at, transient = true }, now, days)
         end
     end
     Journal.dirty = wasDirty
-    Game.Unsaved.dirty = false
-end
--- The journal was written: spans from this session are now on disk with it. Those read at load
--- are from an earlier session's crash and stay.
-function Game.Unsaved.written()
-    local kept = {}
-    for _, row in ipairs(Game.Unsaved.rows_) do if row.loaded then kept[#kept + 1] = row end end
-    if #kept ~= #Game.Unsaved.rows_ then Game.Unsaved.rows_, Game.Unsaved.dirty = kept, true end
-end
-function Game.Unsaved.rows()
-    local out = {}
-    for _, row in ipairs(Game.Unsaved.rows_) do out[#out + 1] = { t = "gap", since = row.since, at = row.at } end
-    return out
-end
-function Game.Unsaved.reset() Game.Unsaved.rows_, Game.Unsaved.dirty = {}, false end
+end, function(since, at) return { t = "gap", since = since, at = at, by = "rounds" } end,
+    function(row) return row.since, row.at end)
+local legacyLost = legacyFile(function(row)
+    if row.t == "gaps" then return Others.accept(row) end
+    return nil
+end, function(rows)
+    -- In single player nothing is said of other players, and the sightings file is not written there.
+    if not isClient() then return end
+    for _, row in ipairs(rows) do
+        for i = 1, #row.s, 2 do Others.loseSince(row.s[i], row.s[i + 1]) end
+    end
+end, function(since, at) return { t = "gaps", s = { since, at }, by = "rounds" } end,
+    function(row) return row.s[1], row.s[#row.s] end)
+
 -- What was kept for this world, as a job. Nothing is recorded or saved until it is all
 -- back: half a history must not be written over a whole one.
 -- Data kept with the world by modules of their own, each read and written the same way:
 -- the file name and the module, which has accept(row), load(rows), rows(), dirty and
 -- reset(). `after` runs once its rows are in. Add a module here and it is loaded in
 -- steps, saved when dirty and cleared when the player starts over.
+-- The newest hour the journal's rows say something about, as they were read (before the gap of a session is added
+-- to them): what the journal proves of itself if its ledger is lost.
+local journalProof = nil
 Game.KEPT = {
     { name = "journal", module = require "KnoxAtlas/Journal",
         after = function(m)
             local now = getGameTime():getWorldAgeHours()
+            journalProof = nil
+            for _, e in ipairs(m.entries) do if not e.transient and (not journalProof or e.at > journalProof) then journalProof = e.at end end
             m.prune(now, Options.get("journal"))
             -- Time this client was not in the world, or the game ended without a save, is a gap.
             local gap = m.session(Store.lastAge, now, isClient())
@@ -626,24 +673,86 @@ Game.KEPT = {
     -- What the player asked to be told about when they see it (the watch list).
     { name = "watched", module = Watched },
     -- Where other players were seen; a file only a multiplayer world has.
-    { name = "others", module = Others,
-        -- What the sightings on disk are up to: this session has seen nothing before now.
-        after = function() Others.savedAt = getGameTime():getWorldAgeHours() end },
-    -- After the sightings: spans marked lost when they could not be written (Others.Lost).
-    { name = "otherslost", module = Others.Lost },
-    -- After the journal: spans whose journal entries and revisit counts could not be written
-    -- (Game.markDerivedLost), said in the journal as a gap.
-    { name = "unsaved", module = Game.Unsaved,
-        after = function() Game.derivedSavedAt = getGameTime():getWorldAgeHours() end },
+    { name = "others", module = Others },
+    -- 2.3.x's marker files (see legacyFile), before the ledger, whose loss they help to bound.
+    { name = "unsaved", module = legacyUnsaved },
+    { name = "otherslost", module = legacyLost },
+    -- After the journal and the sightings: what their stamps say they lack (Rounds) becomes a gap in each.
+    -- Written with them and in the order the save rounds say, not by the loop that writes the rest.
+    { name = "rounds", module = Rounds,
+        after = function(m, out)
+            local now = getGameTime():getWorldAgeHours()
+            local mp = isClient()
+            local damaged = out and out.damaged
+            local readFromDisk = m.known and not damaged
+            -- A ledger with a line that cannot be read is taken as lost (what is left of it is not trusted), so one that
+            -- could not be set aside, and so cannot be written, is read as lost at the next load too.
+            if damaged or not m.known then
+                if damaged or Store.ledgerSeen ~= nil or legacyUnsaved.ours or legacyLost.ours then
+                    -- There was a ledger (world.txt says so, or a span it handed to 2.3.x is in a marker) and it cannot be
+                    -- read, or it is gone: nothing says what the files hold. Each is
+                    -- older than the memory from the newest hour its own rows prove, or from the start of a span a round
+                    -- handed to 2.3.x if that is earlier, to the end of the latest such span.
+                    local journal = journalProof
+                    if legacyUnsaved.oursSince and (not journal or legacyUnsaved.oursSince < journal) then journal = legacyUnsaved.oursSince end
+                    local others = Others.newest()
+                    if legacyLost.oursSince and (not others or legacyLost.oursSince < others) then others = legacyLost.oursSince end
+                    -- The sightings are for a multiplayer world only (single player writes nothing format 3 does not know).
+                    m.lost({ journal = journal or 0, revisit = 0, others = mp and (others or 0) or nil }, math.max(legacyUnsaved.oursAt or 0, legacyLost.oursAt or 0))
+                    Log.error("save", { what = "the ledger of save rounds is lost; the files are taken as older than the memory", journal = journal, others = others })
+                else
+                    -- A world of 2.3.x, which has none.
+                    m.assume(now)
+                end
+            end
+            -- A clock found earlier than a file's stamp (a rollback): what is observed from now is on an earlier timeline
+            -- than the one the stamp is on, so the file is whole only up to now. The ledger carries it from the next round.
+            m.rollback(now)
+            -- A ledger that reads in a world that does not say it has one: an older version ran since it was written
+            -- (and rewrote world.txt without the field). It wrote its own files in its own way, and the span the last
+            -- round handed it is all that is in doubt: it ends where the memory did, not now.
+            local older = readFromDisk and Store.ledgerSeen == nil
+            local stale = m.stale()
+            for _, file in ipairs(stale) do
+                -- From the hour its rows were taken to the later of now and the hour the memory was written up to
+                -- (the clock may have gone back): what happened after the last write until the game ended is in no
+                -- file either.
+                local to = math.max(file.since, file.to or 0)
+                if not older then to = math.max(to, now) end
+                if file.name == "journal" then
+                    Journal.gap({ why = "unrecorded", cause = "unsaved", since = file.since, at = to }, now, Options.get("journal"))
+                elseif file.name == "others" and mp then
+                    Others.loseSince(file.since, math.max(to, file.since + 1e-3))
+                end
+                -- Revisit counts that were not written are pairs not counted: less evidence, never a wrong one.
+                Log.warn("save", { what = "file older than the container memory; the span is a gap", file = file.name, since = file.since, to = to, older = older or nil })
+            end
+            -- Stamped again by the next round, once what it holds is written.
+            if #stale > 0 then m.dirty = true end
+        end },
 }
 Route.Drafts.valid = function(row) return Places.aRoute(row) ~= nil end
 
+-- Every kept file, a row a step: the file's rows to its module, then its `after`. Also what the tests read
+-- a world back with.
+local function keptJob()
+    local f, fileStep, fileOut = 1, nil, nil
+    return function()
+        local file = Game.KEPT[f]
+        if not file then return true end
+        if not fileStep then fileStep, fileOut = Store.loadJob(file.name, file.module.accept) end
+        if fileStep() then
+            file.module.load(fileOut.rows or {})
+            if file.after then file.after(file.module, fileOut) end
+            f, fileStep = f + 1, nil
+        end
+        return false
+    end
+end
+Game.keptJob = keptJob
+
 local function loader()
     local stage, step = 1, nil
-    -- The journal, revisits and travel statistics, each read a line a step, one after the
-    -- other: read all at once they held up a frame on load.
-    local files = Game.KEPT
-    local f, fileStep, fileOut = 1, nil, nil
     return function()
         if stage == 1 then
             Store.open(getGameTime():getWorldAgeHours())
@@ -657,17 +766,10 @@ local function loader()
             step = step or Places.loadJob()
             if step() then stage, step = 1.7, nil end
         elseif stage == 1.7 then
-            local file = files[f]
-            if not file then
-                stage, step = 2, Memory.loadJob()
-                return false
-            end
-            if not fileStep then fileStep, fileOut = Store.loadJob(file.name, file.module.accept) end
-            if fileStep() then
-                file.module.load(fileOut.rows or {})
-                if file.after then file.after(file.module) end
-                f, fileStep = f + 1, nil
-            end
+            -- The journal, revisits and travel statistics, each read a line a step, one after the
+            -- other: read all at once they held up a frame on load.
+            step = step or keptJob()
+            if step() then stage, step = 2, Memory.loadJob() end
         elseif stage == 2 then
             if step() then stage, step = 3, Game.packsJob() end
         elseif stage == 3 then
@@ -781,19 +883,36 @@ local function stopDrafts()
     draftsSaving = nil
     Route.Drafts.dirty = true
 end
--- The same for where other players were seen, saved with the container memory so that a crash does
--- not keep baselines whose sightings were lost (a pair over them would be taken as none seen).
-local othersSaving = nil
-local function stopOthers()
-    if not othersSaving then return end
-    Work.cancel("othersSave")
-    othersSaving.stop()
-    othersSaving = nil
-    Others.dirty = true
-end
--- The files made from what the container memory found (Watch.see): the journal's entries and the revisit
--- counts. Saved every couple of minutes, after the sightings and before the container memory.
-Game.DERIVED = { journal = true, revisit = true }
+
+-- The files made from what the container memory found (Watch.see and Others.saw): the sightings of other
+-- players, the journal's entries and the revisit counts (Rounds.FILES). A save round writes them, then the
+-- ledger that says which round each is whole in (Rounds), then what 2.3.x needs to see (mirrorsFor, best effort), then the
+-- container memory; the full save (Game.save) and the periodic one (saveSoon, in steps) follow the same rule:
+--   * the memory is written whatever became of the files before it. A file that could not be written keeps
+--     its older stamp, and after a restart the memory is known to be newer than it, by the span from its
+--     stamp's hour (Game.KEPT's "rounds"): a gap in the journal, a gap in the sightings (a pair over it is
+--     "not known"), revisit pairs not counted. Nothing is held back for good by a file that keeps failing,
+--     nor by one this session cannot write at all (read-only, or rows it could not put aside);
+--   * the ledger is written after the files, with the stamps of those that were written whole (and of those
+--     that had nothing to write), and before the memory, and says that the memory is about to be written in
+--     this round, and up to what hour. A crash before it leaves the memory older than the files, which is not a
+--     gap but a change found again (below); a crash after it, with a file that failed, leaves that file older
+--     than the memory, which is the gap. The ledger can only claim more of the memory than is on disk, never
+--     less: what the round writes of the memory is what was waiting when it took the rows (Memory.cutBegin), so
+--     a baseline moved later waits for the next round and its ledger;
+--   * the memory waits when the ledger could not be written (a crash then would leave it newer than a file with no
+--     record of it), unless every file that had something to write was written whole this round: then the old
+--     ledger and whole files can only say more is missing than is. A ledger that cannot be written at all holds it
+--     back like any other failure of the ledger, and a file that is not whole holds it back with it. The span for
+--     2.3.x (mirrorsFor) is not waited for: it serves a downgrade only;
+--   * a journal entry or a revisit count is made from a container's old baseline as the new one replaces it,
+--     so the memory goes last: a crash between them keeps the entry and the old baseline, the same change is
+--     found again, and Journal.add and Revisit.observe know it by container and baseline and enter or count it
+--     once. The rows are taken at one moment and the memory written is the memory as it was at that moment
+--     (Memory.cutBegin: a row is copied before it changes, and each part is cut when it is written): what was looked at since,
+--     in a cell waiting or not, waits for the next round, with its entries. So what is on disk is one cut, the
+--     memory never holds a baseline newer than the entries the rows hold, and none older than the one the newest
+--     of them was made from.
 local derivedSaving = nil
 local function stopDerived()
     if not derivedSaving then return end
@@ -801,143 +920,204 @@ local function stopDerived()
     derivedSaving.stop()
     derivedSaving = nil
 end
--- Where other players were seen goes to disk before the container memory does, and the memory
--- waits for it: a crash then never keeps baselines newer than the sightings that say who else may
--- have changed them (a pair over such a baseline would be taken as none seen). If the sightings
--- could not be written, the memory waits for the next round too.
--- The journal and the revisits go next, and the memory waits for them too. Between the two orders, this
--- is the one that keeps the player's data: an entry or count is made from the old baseline and the new
--- one replaces it, so with the memory first a crash between the two would keep the new baseline and lose
--- the entry for good (nothing is left to find it from), while with the journal first it keeps the entry
--- and the old baseline, the same change is found again, and Journal.add and Revisit.observe know it by
--- its container and baseline and enter or count it once. The rows are taken at one moment; a cell where
--- an entry or count was made after that moment is held back to the next round (Memory.saveJob's `upTo`),
--- so the memory on disk never holds a baseline newer than the entries on disk made from it. A file that
--- failed to write keeps the memory waiting for the next round; one this session cannot write at all
--- (read-only, or unreadable rows that could not be set aside) does not, since waiting would not help it.
-local saveMemory, saveDerived
-local function saveSoon()
-    if not Store.world or not Game.loaded or Work.busy("save") or Work.busy("othersSave") or Work.busy("derivedSave") then return end
-    if not Others.dirty then return saveDerived() end
-    -- The rows are taken in steps too (Others.rowsJob), then written a row a step. What they cover
-    -- is up to now: a sighting after this is in the next round's.
-    local takenAt = getGameTime():getWorldAgeHours()
-    local rstep, rout = Others.rowsJob()
-    local ostep = nil
-    local oout = { ok = false, stop = function() end }
-    Others.dirty, othersSaving = false, oout
-    Work.routine("othersSave", function()
-        if not ostep then
-            if not rstep() then return false end
-            local s, o = Store.saveJob("others", rout.rows)
-            ostep, oout.stop = s, o.stop
-            oout.result = o
-            return false
-        end
-        local finished = ostep()
-        if finished then oout.ok = oout.result.ok end
-        return finished
-    end, function()
-        othersSaving = nil
-        if not oout.ok then
-            Others.dirty = true
-            Game.othersFailures = (Game.othersFailures or 0) + 1
-            if Game.othersFailures < 3 then
-                Log.warn("save", { what = "sightings of other players not written; the container memory waits for the next round", failures = Game.othersFailures })
-                return
-            end
-            -- Three rounds in a row: the memory is not held back for good. What was seen of other
-            -- players since they were last written is marked lost (a pair over that time is then not
-            -- known, never "none seen"), and the rest is saved.
-            if not Game.markOthersLost() then
-                Log.warn("save", { what = "sightings of other players not written, nor their loss; the container memory waits" })
-                return
-            end
-        else
-            Game.othersFailures = 0
-            Others.savedAt = takenAt
-            Game.othersWritten()
-        end
-        saveDerived()
-    end, function()
-        othersSaving = nil
-        oout.stop()
-        Others.dirty = true
-    end)
+Game.DERIVED = Rounds.FILES
+
+local function keptModule(name)
+    for _, k in ipairs(Game.KEPT) do if k.name == name then return k.module end end
+    return nil
 end
-saveDerived = function()
-    if Work.busy("derivedSave") then return end
-    -- Everything made up to now is in the rows taken here (a rowsJob takes what was counted in its first
-    -- step, run here, and the rest of what it holds up to then in steps after).
-    local upTo = Memory.derivedSerial
-    -- What the rows taken now cover: a change after this is in the next round's (and its cell waits).
-    local takenAt = getGameTime():getWorldAgeHours()
-    local files = {}
-    for _, k in ipairs(Game.KEPT) do
-        if Game.DERIVED[k.name] and k.module.dirty then
-            local file = { name = k.name, module = k.module }
-            if k.module.rowsJob then
-                file.rowsStep, file.rowsOut = k.module.rowsJob()
-                if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
-            else
-                file.rows = k.module.rows()
-            end
-            files[#files + 1] = file
-            k.module.dirty = false
+-- What the rest of a full save does not write again: the round writes them, in its order.
+local OWN = { rounds = true, unsaved = true, otherslost = true }
+for _, name in ipairs(Rounds.FILES) do OWN[name] = true end
+
+-- Whether the container memory has anything to write (Kahlua has no next()).
+local function frozenDirty(frozen)
+    return #frozen.names > 0
+end
+-- A marker for 2.3.x that could not be written.
+local function markerFailed(name)
+    Log.error("save", { what = "could not write the span for 2.3.x; a downgrade would not see it (this version's ledger does)", file = name })
+end
+-- world.txt says this history has a ledger before the first one is written, so a ledger that is gone, or one a
+-- crash left unread, is told from a world that never had one. If world.txt cannot be written the ledger is written
+-- all the same: the next load reads it as one an older version may have outlived, which ends a span where the
+-- memory was written up to, and the memory on disk is never newer than that.
+local function markLedger(hour)
+    if Store.ledgerSeen ~= nil then return end
+    Store.ledgerSeen = Store.generation
+    if not Store.stamp(hour) then Store.ledgerSeen = nil end
+end
+-- Whether the memory may go after the round's records were tried: they are on disk, or nothing can be written
+-- (read-only), or every file the round had to write is whole, so what the old ledger says can only be too much, or
+-- the ledger is one this session cannot write because its rows could not be put aside: a ledger like that is read as
+-- lost at the next load, which takes each file as older than the memory from its own rows, so waiting would not help.
+local function mayWriteMemory(recorded, whole) return recorded or Store.readOnly or whole or Store.blocked["rounds"] == true end
+
+-- Which files a round stamped, for the log.
+local function stampedList(stamped)
+    local out = {}
+    for _, name in ipairs(Rounds.FILES) do if stamped[name] then out[#out + 1] = name end end
+    return table.concat(out, ",")
+end
+
+-- What 2.3.x reads, which knows nothing of the ledger: for the files its markers stand for, a file older than the
+-- memory the round is writing gets its span written in the marker before the memory is, and one that is whole again
+-- gets its span taken out. As { module, name, rows, ours }. This is for a downgrade only: this version's record is
+-- the ledger, so a marker that cannot be written does not hold the memory back (that would hold the player's data
+-- back for good for a thing that may never happen); it is said, loudly, and tried again with the next round.
+local MIRRORS = { { "journal", "unsaved" }, { "others", "otherslost" } }
+local function mirrorsFor(row, round, takenAt)
+    local out = {}
+    for _, pair in ipairs(MIRRORS) do
+        local f, marker = row.files[pair[1]], keptModule(pair[2])
+        local stale = f ~= nil and f.r < row.memory and (pair[1] ~= "others" or isClient())
+        if stale and row.memory == round then
+            out[#out + 1] = { module = marker, name = pair[2], rows = marker.mirror(f.at, math.max(takenAt, f.at)), ours = true }
+        elseif not stale and marker.ours then
+            out[#out + 1] = { module = marker, name = pair[2], rows = marker.mirror(nil), ours = false }
         end
     end
-    if #files == 0 then return saveMemory(upTo) end
-    local i, step, out, waits = 1, nil, nil, {}
+    return out
+end
+
+local saveMemory
+-- One round's files, ledger and marker spans, in steps, then the memory.
+local function saveDerived()
+    if Work.busy("derivedSave") then return end
+    -- What the round covers, taken at once, at this call: the number, the hour its rows are taken at (a change after it
+    -- is in the next round's), the rows (a rowsJob takes what was counted in its first step, run here, and the rest of
+    -- what it holds up to then in steps after), and the cut of the memory that waits (Memory.cutBegin): from here a row
+    -- is copied before it changes, and the parts are turned into lines and written, one at a time, when the round gets
+    -- to the memory, each as it is at this call.
+    local round, takenAt = Rounds.next(), getGameTime():getWorldAgeHours()
+    local files, stamped = {}, {}
+    for _, name in ipairs(Rounds.FILES) do
+        local module = keptModule(name)
+        if module.dirty then
+            local file = { name = name, module = module }
+            if module.rowsJob then
+                file.rowsStep, file.rowsOut = module.rowsJob()
+                if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
+            else
+                file.rows = module.rows()
+            end
+            files[#files + 1] = file
+            module.dirty = false
+        else
+            -- Nothing to write: as whole as the rows of the others.
+            stamped[name] = { r = round, at = takenAt }
+        end
+    end
+    local frozen = Memory.cutBegin()
+    local memory = frozenDirty(frozen)
+    local needed = #files > 0 or memory or Rounds.dirty
+    -- Reading the memory again (Memory.reset, a load) ends the round: what it holds of the old memory is not to be
+    -- written, nor the memory it would go on to write.
+    local epoch, aborted = Memory.epoch, false
+    local phase, i, step, out = "files", 1, nil, nil
+    local row, ledgerStep, ledger = nil, nil, nil
+    local mirrors, mi, mstep, mout = {}, 1, nil, nil
+    local waits = {}
     -- Given up halfway (the full save, the world starting over, a fault): the files not written are kept to write.
     local function release()
         if out then out.stop() end
+        if ledger then ledger.stop() end
+        if mout then mout.stop() end
+        frozen.stop()
         for j = i, #files do files[j].module.dirty = true end
     end
     derivedSaving = { stop = release }
-    Work.add("derivedSave", function()
-        local file = files[i]
-        if not file then return true end
-        if file.rowsStep then
-            if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
+    Work.routine("derivedSave", function()
+        if Memory.epoch ~= epoch then
+            aborted = true
+            return true
+        end
+        if phase == "files" then
+            local file = files[i]
+            if not file then
+                phase = needed and "ledger" or "done"
+                return false
+            end
+            if file.rowsStep then
+                if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
+                return false
+            end
+            if not step then
+                step, out = Store.saveJob(file.name, file.rows)
+                return false
+            end
+            if not step() then return false end
+            if out.ok then
+                stamped[file.name] = { r = round, at = takenAt }
+            else
+                file.module.dirty = true
+                waits[#waits + 1] = file.name
+            end
+            i, step, out = i + 1, nil, nil
+            return false
+        elseif phase == "ledger" then
+            if not ledgerStep then
+                markLedger(takenAt)
+                row = Rounds.row(round, stamped, memory, takenAt)
+                ledgerStep, ledger = Store.saveJob("rounds", { row })
+                return false
+            end
+            if not ledgerStep() then return false end
+            if ledger.ok then
+                Rounds.set(row)
+                Store.ledgerSeen = Store.generation
+                Log.debug("save", { what = "round recorded", round = round, at = takenAt, whole = stampedList(stamped), memory = memory })
+            end
+            -- The span for 2.3.x whenever the memory may go over files that are not whole, a ledger that could not be
+            -- written (blocked) included.
+            mirrors = mirrorsFor(row, round, takenAt)
+            phase = "mirrors"
+            return false
+        elseif phase == "mirrors" then
+            local m = mirrors[mi]
+            if not m then
+                phase = "done"
+                return false
+            end
+            if not mstep then
+                mstep, mout = Store.saveJob(m.name, m.rows)
+                return false
+            end
+            if not mstep() then return false end
+            if mout.ok then m.module.wrote(m.ours) else markerFailed(m.name) end
+            mstep, mout, mi = nil, nil, mi + 1
             return false
         end
-        if not step then
-            step, out = Store.saveJob(file.name, file.rows)
-            return false
-        end
-        if not step() then return false end
-        if not out.ok then
-            file.module.dirty = true
-            if not (Store.readOnly or Store.blocked[file.name]) then waits[#waits + 1] = file.name end
-        elseif file.name == "journal" then
-            -- The journal itself written: this session's kept spans are on disk with it, whatever
-            -- happens to the revisits; and its rows were taken at takenAt.
-            Game.derivedSavedAt = takenAt
-            Game.Unsaved.written()
-            if Game.Unsaved.dirty and Store.save("unsaved", Game.Unsaved.rows()) then Game.Unsaved.dirty = false end
-        end
-        i, step, out = i + 1, nil, nil
-        return false
+        return true
     end, function()
         derivedSaving = nil
-        if #waits > 0 then
-            Game.derivedFailures = (Game.derivedFailures or 0) + 1
-            if Game.derivedFailures < 3 or not Game.markDerivedLost(waits) then
-                Log.warn("save", { what = "not written; the container memory waits for the next round", files = waits, failures = Game.derivedFailures })
-                return
-            end
-        else
-            Game.derivedFailures = 0
+        if aborted then
+            if out then out.stop() end
+            if ledger then ledger.stop() end
+            if mout then mout.stop() end
+            frozen.stop()
+            Log.warn("save", { what = "the memory was read again during a save round; the round is over", round = round })
+            return
         end
-        saveMemory(upTo)
+        local whole = #waits == 0
+        if whole == false then
+            Log.warn("save", { what = "not written; they are older than the container memory until they are", files = waits, round = round })
+        end
+        local recorded = not ledger or ledger.ok
+        if not mayWriteMemory(recorded, whole) then
+            Log.warn("save", { what = "the round could not be recorded; the container memory waits for the next round", round = round, files = waits })
+            frozen.stop()
+            return
+        end
+        saveMemory(frozen)
     end, function()
         derivedSaving = nil
         release()
     end)
 end
-saveMemory = function(upTo)
+saveMemory = function(frozen)
     if Work.busy("save") then return end
-    local step, result = Memory.saveJob(upTo)
+    local step, result = Memory.saveJob(frozen)
     saving = result
     Work.routine("save", step, function()
         saving = nil
@@ -959,12 +1139,17 @@ saveMemory = function(upTo)
                 Route.Drafts.dirty = true
             end)
         end
-        Log.debug("save", { why = "periodic", cells = result.written, held = result.held ~= 0 and result.held or nil, upTo = upTo })
+        Log.debug("save", { why = "periodic", cells = result.written })
     end, function()
         saving = nil
         result.abandon()
     end)
     if (Memory.total > Memory.LIMIT + 200 or Util.count(Memory.vehicles) > Memory.OTHERS + 50) and not Work.busy("tidy") then Work.add("tidy", Memory.tidyJob()) end
+end
+
+local function saveSoon()
+    if not Store.world or not Game.loaded or Work.busy("save") or Work.busy("derivedSave") then return end
+    saveDerived()
 end
 
 -- For the tests: the periodic save, as the tick calls it.
@@ -977,85 +1162,57 @@ local function stopSaving()
     saving = nil
 end
 
-function Game.markDerivedLost(files)
-    local now = getGameTime():getWorldAgeHours()
-    -- Only a journal not written leaves entries missing; revisit counts not written are pairs not
-    -- counted (less evidence, never a wrong one), so they need no mark.
-    local journal = false
-    for _, f in ipairs(files or {}) do if f == "journal" then journal = true end end
-    if not journal then
-        Log.warn("save", { what = "revisits not written three times; the pairs since are not counted, the container memory saved", files = files })
-        return true
-    end
-    local rows = Game.Unsaved.rows_
-    rows[#rows + 1] = { t = "gap", since = Game.derivedSavedAt or now, at = now }
-    -- At most 20 spans: the two oldest are made one that covers both, never dropped.
-    while #rows > 20 do
-        -- Merged with an earlier session's span, it is one too: kept when this session's are cleared.
-        rows[1] = { t = "gap", since = math.min(rows[1].since, rows[2].since), at = math.max(rows[1].at, rows[2].at), loaded = rows[1].loaded or rows[2].loaded }
-        table.remove(rows, 2)
-    end
-    if not Store.save("unsaved", Game.Unsaved.rows()) then return false end
-    Log.warn("save", { what = "journal or revisits not written three times; the span is kept as a gap and the container memory saved", files = files, since = Game.derivedSavedAt, now = now })
-    return true
-end
-
--- The sightings could not be written: what was seen of other players since they last were is
--- marked lost, and that mark is written to a small file of its own (Others.Lost). True when it
--- is on disk, so the container memory may be saved over it; false when not even that could be.
-function Game.markOthersLost()
-    local now = getGameTime():getWorldAgeHours()
-    -- The sightings in memory are whole: only what is on disk lacks them. The mark is for a restart
-    -- (read back into the gaps after the sightings), and is cleared once they are written.
-    Others.Lost.add(Others.savedAt or 0, now)
-    if not Store.save("otherslost", Others.Lost.rows()) then return false end
-    Others.Lost.dirty = false
-    Log.warn("save", { what = "sightings of other players not written; marked lost since the last write, the container memory saved", since = Others.savedAt, now = now })
-    return true
-end
-
--- The sightings were written: whatever was marked lost for a restart is in them now (the gaps read
--- back from the mark at load are among them too), so the mark goes.
-function Game.othersWritten()
-    if #Others.Lost.spans > 0 then
-        Others.Lost.reset()
-        if not Store.save("otherslost", {}) then Others.Lost.dirty = true end
-    end
-end
-
--- When the game saves or closes: everything, now.
+-- When the game saves or closes: everything, now, by the rule above.
 function Game.save(why)
     if not Store.world or not Game.loaded then return end
     local began = getTimestampMs()
     stopSaving()
     stopDrafts()
-    stopOthers()
     stopDerived()
-    -- Sightings of other players, then the journal and the revisits, before the container memory (see saveSoon).
-    -- The memory is written only when everything it may be newer than is on disk: a baseline
-    -- saved over a journal entry that was not would lose the change for good.
-    local ready = true
-    if Others.dirty then
-        if Store.save("others", Others.rows()) then Others.dirty, Others.savedAt = false, getGameTime():getWorldAgeHours() Game.othersWritten()
-        elseif not Game.markOthersLost() then ready = false end
-    else Others.savedAt = getGameTime():getWorldAgeHours() end
-    local derivedOk = true
-    for _, k in ipairs(Game.KEPT) do
-        if Game.DERIVED[k.name] and k.module.dirty then
-            if Store.save(k.name, k.module.rows()) then
-                k.module.dirty = false
-                if k.name == "journal" then Game.derivedSavedAt = getGameTime():getWorldAgeHours() Game.Unsaved.written() end
-            elseif not (Store.readOnly or Store.blocked[k.name]) then ready, derivedOk = false, false end
+    local round, takenAt = Rounds.next(), getGameTime():getWorldAgeHours()
+    local stamped, wrote, whole = {}, false, true
+    for _, name in ipairs(Rounds.FILES) do
+        local module = keptModule(name)
+        if module.dirty then
+            wrote = true
+            if Store.save(name, module.rows()) then
+                module.dirty = false
+                stamped[name] = { r = round, at = takenAt }
+            else
+                whole = false
+            end
+        else
+            stamped[name] = { r = round, at = takenAt }
         end
     end
-    if derivedOk then Game.derivedFailures = 0 end
+    local frozen = Memory.cutBegin()
+    local memory = frozenDirty(frozen)
+    local recorded = true
+    if wrote or memory or Rounds.dirty then
+        local row = Rounds.row(round, stamped, memory, takenAt)
+        markLedger(takenAt)
+        if Store.save("rounds", { row }) then
+            Rounds.set(row)
+            Store.ledgerSeen = Store.generation
+            Log.debug("save", { what = "round recorded", round = round, at = takenAt, whole = stampedList(stamped), memory = memory, why = why })
+        else
+            recorded = false
+        end
+        -- The span for 2.3.x whenever the memory may go over files that are not whole, a ledger that could not be
+        -- written (blocked) included.
+        for _, m in ipairs(mirrorsFor(row, round, takenAt)) do
+            if Store.save(m.name, m.rows) then m.module.wrote(m.ours) else markerFailed(m.name) end
+        end
+    end
     local cells = 0
-    if ready then cells = Memory.save()
-    else Log.warn("save", { what = "the container memory not written: what it may be newer than could not be", why = why }) end
+    if mayWriteMemory(recorded, whole) then cells = Memory.save(frozen)
+    else
+        frozen.stop()
+        Log.warn("save", { what = "the round could not be recorded; the container memory not written", why = why })
+    end
     savePrefs()
     for _, k in ipairs(Game.KEPT) do
-        -- The sightings were written above, with their lost mark handled there (Game.othersWritten).
-        if k.name ~= "others" and k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
+        if not OWN[k.name] and k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
     end
     -- Drafts now in their own file: prefs can let go of them from the next save on.
     if Route.Drafts.fromPrefs and not Route.Drafts.dirty then Route.Drafts.fromPrefs = nil end
@@ -1301,10 +1458,8 @@ function Game.startOver()
     if not Game.loaded then return false end
     Game.save("starting over")
     if not Store.startOver(getGameTime():getWorldAgeHours()) then return false end
-    -- Nothing begun in the old history may end in the new one, its failed saves included.
-    Game.othersFailures, Game.derivedFailures = 0, 0
+    -- Nothing begun in the old history may end in the new one.
     stopDrafts()
-    stopOthers()
     stopDerived()
     for _, key in ipairs({ "survey", "tidy", "save", "select", "search", "route", "pickAll", "packs", "packSave", "access" }) do Work.cancel(key) end
     -- The new history is looked at at once, not when the old look's AGAIN_MS is up.

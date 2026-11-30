@@ -48,6 +48,10 @@ KNOWN_OLD = [
 # as this version writes them as other folders, says once that the mods changed, and (where it
 # may write) writes its own back. This version reads those as the same folders (Game.modFolder).
 KNOWN_SAME = [
+    (re.compile(r"^Lua/KnoxAtlas/[^/]+/world(\.new)?\.txt: a row this version wrote is not there: .*\"rounds\": \d+"),
+     "writes world.txt without the `rounds` field (that this world has had a ledger); the ledger file itself is left alone, so it is still read"),
+    (re.compile(r"^Lua/KnoxAtlas/[^/]+/otherslost(\.new)?\.txt: a row this version wrote is not there: .*\"by\": \"rounds\""),
+     "empties otherslost.txt once it has written the sightings, which then hold the span (checked: the failed save below)"),
     (re.compile(r"^Lua/KnoxAtlas/[^/]+/manifest(\.new)?\.txt: a row this version wrote is not there: .*\"layout\""),
      "writes the mods' absolute folders back into the manifest (said once as the mods changed)"),
 ]
@@ -266,11 +270,12 @@ def extract(commit, scratch):
     return folder / CLIENT
 
 
-def write(zomboid, mp, problems):
-    """This version's session; the folder it left, or None when it failed."""
+def write(zomboid, mp, problems, mode="write"):
+    """This version's session ("fail": with the journal and the sightings files taking nothing); the folder it
+    left, or None when it failed."""
     zomboid.mkdir()
-    code, lines, err = session(ROOT / CLIENT, zomboid, "write", mp)
-    mode = "multiplayer" if mp else "single player"
+    code, lines, err = session(ROOT / CLIENT, zomboid, mode, mp)
+    mode = ("failed save, " if mode == "fail" else "") + ("multiplayer" if mp else "single player")
     if code != 0 or "SAVED" not in lines:
         problems.append(f"this version's {mode} session failed: {err}")
         print(f"this version's {mode} session failed:", err)
@@ -341,6 +346,57 @@ def main():
                     judge(name, zomboid, before, code, lines, err, problems, KNOWN_OLD)
                 else:
                     judge_same(name, zomboid, before, kept, ours, code, lines, err, problems, KNOWN_SAME)
+
+        # A save in which the journal and the sightings files could not be written, so the container memory is on disk
+        # newer than them, over a release that reads the marker files (2.3.1 has them): it knows nothing of the ledger,
+        # so the span must be in the files it reads, or it would take the journal and sightings as whole.
+        for why, (commit, version) in picked:
+            theirs = show(commit, STORE)
+            source = git("archive", "--format=tar", commit, CLIENT, text=False)
+            if b"otherslost" not in source:
+                continue
+            tree = extract(commit, scratch)
+            for mode in (False, True):
+                failed = write(scratch / ("mp-failed" if mode else "sp-failed"), mode, problems, "fail")
+                if not failed:
+                    return 1
+                over(failed, zomboid)
+                before, kept = snapshot(zomboid), rows(zomboid)
+                code, lines, err = session(tree, zomboid, "reread", mode)
+                name = f"to {version} ({why}, {commit[:10]}) from a failed save in a {'multiplayer' if mode else 'single player'} world"
+                judge_same(name, zomboid, before, kept, written(store, mode), code, lines, err, problems, KNOWN_SAME)
+                found = []
+                if not any(l.startswith("JOURNALGAPS ") and int(l.split()[1]) >= 1 for l in lines):
+                    found.append("it shows no gap in the journal for the entries that were not saved")
+                if mode and "OTHERSNEAR lost" not in lines:
+                    found.append("it does not take another player near a container, in the span the sightings were not saved for, as not known")
+                if mode:
+                    after = rows(zomboid)
+                    if not any(isinstance(r, dict) and r.get("t") == "gaps" for p, rs in after.items() if re.search(r"/others\.txt$", p) for r in rs):
+                        found.append("it did not write the span into the sightings it saved")
+                for f in found:
+                    print("  ", f)
+                    problems.append(f"{name}: {f}")
+                if not found:
+                    print(f"    and it shows the gap in the journal{' and takes a pair in the sightings span as not known' if mode else ''}")
+                # And back: this version over what the older one then left (it wrote its own files whole and rewrote
+                # world.txt without the field that says there was a ledger). The span it was handed ends where the
+                # memory was written (hour 201), not at the load (230): what it did meanwhile is whole.
+                code, lines, err = session(ROOT / CLIENT, zomboid, "reread", mode)
+                back = f"back to this version from {version}, after the failed save in a {'multiplayer' if mode else 'single player'} world"
+                ends = [float(l.split()[1]) for l in lines if l.startswith("JOURNALGAPEND ")]
+                again = []
+                if code != 0 or "LOADED true" not in lines:
+                    again.append(f"the session failed: {err.splitlines()[-1] if err else code}")
+                if not ends:
+                    again.append("the span of the failed save is not said at all")
+                elif max(ends) > 201.0001:
+                    again.append(f"the span of the failed save runs on to hour {max(ends)}, over what the older version wrote whole")
+                for f in again:
+                    print("  ", f)
+                    problems.append(f"{back}: {f}")
+                if not again:
+                    print(f"    {back}: the span ends at hour {max(ends):g}")
 
         # This version meeting a later one's files: world.txt (both copies) one format newer than
         # any this version writes (Store.FORMAT + 1; FORMAT_SP may be older than FORMAT).

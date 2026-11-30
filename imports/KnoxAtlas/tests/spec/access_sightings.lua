@@ -399,13 +399,13 @@ do
         eq(Work.busy("access"), true, "looked at")
         run()
         eq(ended("access"), "D")
-        -- The periodic save, as the tick asks for it: sightings of other players, then the memory.
+        -- The periodic save, as the tick asks for it: the files made from what the memory found, then the memory.
         local Others = require "KnoxAtlas/Others"
         local world, dirty = Store.world, Others.dirty
         Store.world, Game.loaded, Others.dirty = "test-routine", true, true
         Game.saveSoon()
         run()
-        eq(ended("othersSave"), "D") eq(ended("save"), "D")
+        eq(ended("derivedSave"), "D") eq(ended("save"), "D")
         Store.world, Others.dirty = world, dirty
         Work.add("once", function() return true end, nil, nil)
         run()

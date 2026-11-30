@@ -192,6 +192,10 @@ do
         eq(change.others, nil)
         eq(Journal.entries[1].others, nil)
         eq(Actions.journalWhat(Journal.entries[1]), "journalCounts(1,0)", "as before")
+        -- A gap of a session keeps its words; one from a file older than the container memory has its own.
+        eq(Actions.journalWhat({ kind = "gap", why = "unrecorded" }), "journalGapUnrecorded()")
+        eq(Actions.journalWhat({ kind = "gap", why = "unrecorded", cause = "unsaved" }), "journalGapUnsaved()")
+        eq(Actions.journalWhat({ kind = "gap", why = "unsaved" }), "journalGapUnsaved()")
         eq(Actions.journalOthers(Journal.entries[1]), nil, "no word about other players")
         eq(Actions.changeText(r), "changeAdded(1)")
         eq(Actions.othersSince(r), nil, "and the container says nothing of other players")

@@ -409,352 +409,178 @@ test("a submenu being filled when the index went stale is filled again when poin
     ISContextMenu, JoypadState, getTimestampMs, getText = saved.ISContextMenu, saved.JoypadState, saved.getTimestampMs, saved.getText
 end)
 
-test("saving: sightings of other players reach the disk before the container memory, which waits when they could not be written", function()
-    resetIndexState()
+-- The save rounds (Rounds) through stand-ins that record the order and the ledger; tests/spec/save_generations.lua reads
+-- what is left on a disk that can be cut. The stand-ins here: files are saved in the order the round calls them, each
+-- written whole unless it is named in `refuse`, and the memory is written when it is dirty.
+local function roundHarness()
     local Game = require "KnoxAtlas/Game"
-    local Others = require "KnoxAtlas/Others"
-    local saved = { saveJob = Store.saveJob, save = Store.save, memJob = Memory.saveJob, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
-    local order, othersOk = {}, true
+    local h = { Game = Game, order = {}, refuse = {}, ledgers = {}, hour = 5 }
+    local saved = { saveJob = Store.saveJob, save = Store.save, memJob = Memory.saveJob, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp,
+        gt = getGameTime, ms = getTimestampMs, blocked = Store.blocked, readOnly = Store.readOnly }
     Store.stamp = function() return true end
     Store.saveJob = function(name, rows)
-        order[#order + 1] = name
+        h.order[#h.order + 1] = name
         local out = { ok = false, stop = function() end }
-        return function() out.ok = (name ~= "others") or othersOk return true end, out
+        return function()
+            if h.during then local f = h.during h.during = nil f(name) end
+            out.ok = not h.refuse[name]
+            if out.ok and name == "rounds" then h.ledgers[#h.ledgers + 1] = rows[1] end
+            return true
+        end, out
     end
-    Store.save = function(name) order[#order + 1] = name return true end
-    Memory.saveJob = function() order[#order + 1] = "memory" return function() return true end, { written = 0, abandon = function() end } end
-    Memory.save = function() order[#order + 1] = "memory" return 0 end
-    Store.world, Game.loaded = "test", true
-    local realGameTime = getGameTime
-    getGameTime = function() return { getWorldAgeHours = function() return 5 end } end
-    local clock3 = 0
-    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
-    local function run() for _ = 1, 20 do Work.tick(5, 5) end end
-    local ok, why = pcall(function()
-    Others.reset() Others.dirty = true
-    Game.saveSoon() run()
-    eq(order[1], "others", "the sightings first") eq(order[2], "memory", "then the memory")
-    -- Sightings that could not be written: the memory waits, and they are kept to write.
-    order, othersOk = {}, false
-    Others.dirty = true
-    Game.saveSoon() run()
-    eq(table.concat(order, ","), "others", "the memory was not written over sightings that were lost") eq(Others.dirty, true)
-    -- The full save too.
-    order, othersOk = {}, true
-    Others.dirty = true
-    Game.save("test")
-    eq(order[1], "others") eq(order[2], "memory")
-    end)
-    -- Put back whether or not it passed: a stand-in left in place would fail the tests after it.
-    Store.saveJob, Store.save, Memory.saveJob, Memory.save, Store.world, Game.loaded, Store.stamp = saved.saveJob, saved.save, saved.memJob, saved.memSave, saved.world, saved.loaded, saved.stamp
-    getTimestampMs, getGameTime = nil, realGameTime
-    Others.reset()
-    if not ok then error(why, 0) end
-end)
-
-test("saving: sightings that cannot be written three rounds running are marked lost and the memory is saved; not held back for good", function()
-    resetIndexState()
-    local Game = require "KnoxAtlas/Game"
-    local Others = require "KnoxAtlas/Others"
-    local saved = { saveJob = Store.saveJob, save = Store.save, memJob = Memory.saveJob, world = Store.world, loaded = Game.loaded, stamp = Store.stamp, gt = getGameTime }
-    local order, hour = {}, 10
-    Store.stamp = function() return true end
-    Store.saveJob = function(name)
-        order[#order + 1] = name
-        local out = { ok = false, stop = function() end }
-        return function() out.ok = (name ~= "others") return true end, out
+    Store.save = function(name, rows)
+        h.order[#h.order + 1] = name
+        if h.refuse[name] then return false end
+        if name == "rounds" then h.ledgers[#h.ledgers + 1] = rows[1] end
+        return true
     end
-    Store.save = function(name) order[#order + 1] = name return true end
-    Memory.saveJob = function() order[#order + 1] = "memory" return function() return true end, { written = 0, abandon = function() end } end
-    Store.world, Game.loaded, Game.othersFailures = "test", true, 0
-    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
-    local clock3 = 0
-    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
-    local function run() for _ = 1, 30 do Work.tick(5, 5) end end
-    local ok, why = pcall(function()
-    Others.reset() Others.Lost.reset() Others.savedAt = 8
-    local function memorySaved() for _, n in ipairs(order) do if n == "memory" then return true end end return false end
-    local function wrote(name) for _, n in ipairs(order) do if n == name then return true end end return false end
-    for round = 1, 2 do
-        order = {} Others.dirty = true hour = 10 + round
-        Game.saveSoon() run()
-        eq(memorySaved(), false, "round " .. round .. ": the memory waits")
+    Memory.saveJob = function(upTo) h.order[#h.order + 1] = "memory" return function() return true end, { written = 0, held = 0, abandon = function() end } end
+    Memory.save = function() h.order[#h.order + 1] = "memory" return 0 end
+    Store.world, Game.loaded, Store.blocked, Store.readOnly = "test", true, {}, false
+    getGameTime = function() return { getWorldAgeHours = function() return h.hour end } end
+    local clock = 0
+    getTimestampMs = function() clock = clock + 1 return clock end
+    Work.queue, Work.front = {}, {}
+    h.run = function() for _ = 1, 40 do Work.tick(5, 5) end end
+    -- A round of the periodic save, or of the full one.
+    h.periodic = function() Memory.dirty = true h.order = {} Game.saveSoon() h.run() end
+    h.full = function() Memory.dirty = true h.order = {} Game.save("test") end
+    -- Only the files of the round (the plans and preferences are written after it).
+    local of = { others = true, journal = true, revisit = true, rounds = true, memory = true }
+    h.names = function()
+        local out = {}
+        for _, n in ipairs(h.order) do if of[n] then out[#out + 1] = n end end
+        return table.concat(out, ",")
     end
-    eq(Others.near(0, 0, nil, 9, 11), "unseen", "nothing marked lost yet")
-    order = {} Others.dirty = true hour = 13
-    Game.saveSoon() run()
-    eq(memorySaved(), true, "the third round saves the memory")
-    eq(wrote("otherslost"), true, "after the lost mark was written")
-    -- In this session the sightings in memory are whole: nothing is lost here. The mark, from 8
-    -- (the last write) to 13, is for a restart.
-    eq(Others.near(0, 0, nil, 9, 11), "unseen")
-    eq(Others.Lost.spans[1], 8) eq(Others.Lost.spans[2], 13)
-    -- The sightings written at last: the mark goes.
-    Store.saveJob = function(name) order[#order + 1] = name local out = { ok = false, stop = function() end } return function() out.ok = true return true end, out end
-    order = {} Others.dirty = true hour = 14
-    Game.saveSoon() run()
-    eq(#Others.Lost.spans, 0, "cleared once they are written")
+    h.last = function() return h.ledgers[#h.ledgers] end
+    h.restore = function()
+        Store.saveJob, Store.save, Memory.saveJob, Memory.save, Store.world, Game.loaded, Store.stamp = saved.saveJob, saved.save, saved.memJob, saved.memSave, saved.world, saved.loaded, saved.stamp
+        getGameTime, getTimestampMs, Store.blocked, Store.readOnly = saved.gt, saved.ms, saved.blocked, saved.readOnly
+        Memory.dirty = false
+        Others.reset() Journal.reset() Revisit.reset() require("KnoxAtlas/Rounds").reset()
+    end
+    Others.reset() Journal.reset() Revisit.reset() require("KnoxAtlas/Rounds").reset()
+    return h
+end
+-- What the kept "rounds" entry does at a load, at hour `now`.
+local function mendStale(Game, now)
+    local k = nil
+    for _, entry in ipairs(Game.KEPT) do if entry.name == "rounds" then k = entry end end
+    local saved = getGameTime
+    getGameTime = function() return { getWorldAgeHours = function() return now end } end
+    k.after(k.module)
+    getGameTime = saved
+end
+
+test("saving: the sightings of other players reach the disk before the ledger and the container memory, in a periodic round and in the full save, each once", function()
+    resetIndexState()
+    local h = roundHarness()
+    local ok, why = pcall(function()
+        Others.dirty = true
+        h.periodic()
+        eq(h.names(), "others,rounds,memory")
+        eq(h.last().files.others.r, 1) eq(h.last().files.others.at, 5, "the hour the rows were taken") eq(h.last().memory, 1)
+        h.hour = 6
+        Others.dirty = true
+        h.full()
+        eq(h.names(), "others,rounds,memory", "the full save in the same order, the sightings written once")
+        eq(h.last().files.others.r, 2) eq(h.last().files.others.at, 6) eq(h.last().memory, 2)
     end)
-    Store.saveJob, Store.save, Memory.saveJob, Store.world, Game.loaded, Store.stamp, getGameTime = saved.saveJob, saved.save, saved.memJob, saved.world, saved.loaded, saved.stamp, saved.gt
-    getTimestampMs = nil
-    Others.reset() Others.Lost.reset() Game.othersFailures = 0
+    h.restore()
     if not ok then error(why, 0) end
 end)
 
-test("saving: the lost mark for sightings that could not be written is on disk, and back after a restart", function()
+test("saving: sightings that cannot be written round after round never hold the memory back; after a restart the span since they were written is not known", function()
     resetIndexState()
-    local Game = require "KnoxAtlas/Game"
-    local Others = require "KnoxAtlas/Others"
-    local saved = { gt = getGameTime, save = Store.save }
-    local hour = 12
-    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
-    files = {} Store.open(10)
-    Others.reset() Others.Lost.reset() Others.savedAt = 8
-    -- The sightings file cannot be written; any other can.
-    Store.save = function(name, rows) if name == "others" then return false end return saved.save(name, rows) end
-    eq(Game.markOthersLost(), true, "the mark itself was written")
-    -- A restart: the files read back as Game reads them, the sightings first, then the mark.
-    Others.reset() Others.Lost.reset()
-    Others.load(Store.load("others") or {})
-    Others.Lost.load(Store.load("otherslost") or {})
-    eq(Others.near(0, 0, nil, 9, 11), "lost", "between the last write (8) and now (12): not known after the restart")
-    eq(Others.near(0, 0, nil, 6, 7), "unseen", "before it: as it was")
-    -- Not even the mark can be written: the memory is held back (false).
-    Store.save = function() return false end
-    eq(Game.markOthersLost(), false)
-    Store.save, getGameTime = saved.save, saved.gt
-    Others.reset() Others.Lost.reset()
-end)
-test("saving: a full save writes the container memory only when the journal and the revisits it may be newer than were written", function()
-    resetIndexState()
-    local Game = require "KnoxAtlas/Game"
-    local Journal = require "KnoxAtlas/Journal"
-    local saved = { gt = getGameTime, save = Store.save, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
-    getGameTime = function() return { getWorldAgeHours = function() return 5 end } end
-    local clock3 = 0
-    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
-    local wrote, refuse = {}, {}
-    Store.stamp = function() return true end
-    Store.save = function(name) wrote[#wrote + 1] = name return not refuse[name] end
-    Memory.save = function() wrote[#wrote + 1] = "memory" return 0 end
-    Store.world, Game.loaded = "test", true
-    local function has(name) for _, n in ipairs(wrote) do if n == name then return true end end return false end
-    Journal.dirty = true refuse.journal = true
-    Game.save("test")
-    eq(has("memory"), false, "the journal was not written: the memory is not written over it")
-    eq(Journal.dirty, true, "and the journal is still to write")
-    wrote, refuse = {}, {}
-    Game.save("test")
-    eq(has("journal"), true) eq(has("memory"), true, "once it is written, the memory is")
-    Store.save, Memory.save, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.memSave, saved.world, saved.loaded, saved.stamp, saved.gt
-    getTimestampMs = nil
-end)
-
-test("saving: a journal that cannot be written three rounds running does not hold the memory back; the span is a gap in the journal after a restart", function()
-    resetIndexState()
-    local Game = require "KnoxAtlas/Game"
-    local Journal = require "KnoxAtlas/Journal"
-    local saved = { gt = getGameTime, save = Store.save, saveJob = Store.saveJob, memJob = Memory.saveJob, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
-    local hour = 20
-    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
-    local clock3 = 0
-    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
-    local memory = 0
+    local wasClient = isClient
+    isClient = function() return true end -- sightings of other players are for a multiplayer world
+    local h = roundHarness()
+    local Rounds = require "KnoxAtlas/Rounds"
     local ok, why = pcall(function()
-        files = {} Store.open(10)
-        Store.stamp = function() return true end
-        -- The journal file cannot be written; the rest can (the real Store writes them).
-        Store.saveJob = function(name, rows)
-            if name == "journal" then local out = { ok = false, stop = function() end } return function() return true end, out end
-            return saved.saveJob(name, rows)
+        h.hour = 8
+        Others.dirty = true
+        h.periodic()
+        eq(h.last().files.others.at, 8, "the last whole write")
+        h.refuse.others = true
+        for round = 1, 5 do
+            h.hour = 10 + round
+            Others.dirty = true
+            h.periodic()
+            eq(h.names(), "others,rounds,memory", "round " .. round .. ": the memory is written")
+            eq(Others.dirty, true, "and the sightings are still to write")
         end
-        Memory.saveJob = function() memory = memory + 1 return function() return true end, { written = 0, abandon = function() end } end
-        Store.world, Game.loaded = Store.world, true
-        Game.derivedFailures, Game.derivedSavedAt = 0, 18
-        Game.Unsaved.reset()
-        local function round() Journal.dirty = true hour = hour + 1 Game.saveSoon() for _ = 1, 40 do Work.tick(5, 5) end end
-        round() round()
-        eq(memory, 0, "two rounds: the memory waits")
-        round()
-        eq(memory, 1, "the third: the span is kept and the memory saved")
-        -- A restart: the journal as on disk (nothing), then the kept span read back after it.
-        Journal.reset()
-        Game.Unsaved.load(Store.load("unsaved") or {})
-        local gap = Journal.entries[#Journal.entries]
-        assert(gap and gap.kind == "gap", "a gap in the journal")
-        eq(gap.why, "unsaved") eq(gap.since, 18, "since the journal was last written") eq(gap.at, 23)
+        eq(h.last().files.others.r, 1, "never stamped again") eq(h.last().files.others.at, 8) eq(h.last().memory, 6)
+        -- In this session the sightings in memory are whole.
+        eq(Others.near(0, 0, nil, 9, 11), "unseen")
+        -- A restart that finds the ledger so: from 8 to the restart, nothing is known; before 8 it is as it was.
+        Store.ledgerSeen = 0 -- world.txt says this history has a ledger, as it does once one was written
+        mendStale(h.Game, 20)
+        Store.ledgerSeen = nil
+        eq(Others.near(0, 0, nil, 9, 11), "lost") eq(Others.near(0, 0, nil, 19, 20), "lost") eq(Others.near(0, 0, nil, 6, 7), "unseen")
+        eq(Others.gaps[1], 8) eq(Others.gaps[2], 20)
+        -- The sightings written at last: stamped whole again.
+        h.refuse.others = nil
+        h.hour = 21
+        h.periodic()
+        eq(h.last().files.others.r, 7) eq(h.last().files.others.at, 21)
+        eq(#Rounds.stale(), 0)
     end)
-    Store.save, Store.saveJob, Memory.saveJob, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.saveJob, saved.memJob, saved.world, saved.loaded, saved.stamp, saved.gt
-    getTimestampMs = nil
-    Journal.reset() Game.Unsaved.reset() Game.derivedFailures = 0
+    isClient = wasClient
+    h.restore()
     if not ok then error(why, 0) end
 end)
-test("saving: sightings marked lost start when this session last wrote them, or when it began, never at hour 0", function()
-    local Game = require "KnoxAtlas/Game"
-    local Others = require "KnoxAtlas/Others"
-    local saved = { gt = getGameTime, save = Store.save }
-    local hour = 50
-    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
-    Store.save = function() return true end
-    Others.reset() Others.Lost.reset()
-    -- Loaded at hour 50 (Game.KEPT's after for the sightings), nothing written since.
-    for _, k in ipairs(Game.KEPT) do if k.name == "others" and k.after then k.after(Others) end end
-    hour = 60
-    eq(Game.markOthersLost(), true)
-    -- The mark (for a restart) covers this session since it began (50), not earlier sessions' time.
-    eq(Others.Lost.spans[1], 50, "since the session began, never hour 0") eq(Others.Lost.spans[2], 60)
-    Store.save, getGameTime = saved.save, saved.gt
-    Others.reset() Others.Lost.reset() Others.savedAt = nil
-end)
 
-test("saving: spans kept for an unwritable journal are merged past 20, never dropped; cleared by a full save that writes it; the last write is when its rows were taken", function()
+test("saving: a full save writes the container memory whether or not the journal could be written, and the ledger says the journal is older", function()
     resetIndexState()
-    local Game = require "KnoxAtlas/Game"
-    local Journal = require "KnoxAtlas/Journal"
-    local saved = { gt = getGameTime, save = Store.save, saveJob = Store.saveJob, memJob = Memory.saveJob, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
-    local hour = 100
-    getGameTime = function() return { getWorldAgeHours = function() return hour end } end
-    local clock3 = 0
-    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+    local h = roundHarness()
     local ok, why = pcall(function()
-        Store.stamp = function() return true end
-        local written = {}
-        Store.save = function(name, rows) written[name] = rows return true end
-        -- 25 failed sessions' spans, one hour each, 1..2, 3..4, ... 49..50.
-        Game.Unsaved.reset()
-        for i = 1, 25 do
-            Game.derivedSavedAt, hour = 2 * i - 1, 2 * i
-            eq(Game.markDerivedLost({ "journal" }), true)
-        end
-        local rows = Game.Unsaved.rows_
-        eq(#rows, 20)
-        -- The oldest six made one (1..12), the rest as they were: every hour lost is still covered.
-        eq(rows[1].since, 1) eq(rows[1].at, 12) eq(rows[2].since, 13) eq(rows[20].at, 50)
-        -- A full save that writes the journal: the spans go, and the file is written empty.
-        Store.world, Game.loaded = "test", true
-        Memory.save = function() return 0 end
-        Journal.dirty = true hour = 60
-        Game.save("test")
-        eq(#Game.Unsaved.rows_, 0) eq(written.unsaved and #written.unsaved, 0, "the kept spans cleared on disk")
-        -- The time of the last write is when the rows were taken, not when the write finished.
-        Store.saveJob = function(name, rows)
-            local out = { ok = false, stop = function() end }
-            return function() hour = hour + 0.5 out.ok = true return true end, out -- time passes while it is written
-        end
-        Memory.saveJob = function() return function() return true end, { written = 0, abandon = function() end } end
-        hour = 70 Journal.dirty = true
-        Game.saveSoon() for _ = 1, 40 do Work.tick(5, 5) end
-        eq(Game.derivedSavedAt, 70, "taken at 70, written after")
+        Journal.dirty = true
+        h.refuse.journal = true
+        h.full()
+        eq(h.names(), "journal,rounds,memory", "the memory is not held back")
+        eq(Journal.dirty, true, "and the journal is still to write")
+        eq(h.last().memory, 1) eq(h.last().files.journal, nil, "never written whole") eq(h.last().files.others.r, 1, "the rest is stamped")
+        h.hour = 6
+        h.refuse.journal = nil
+        h.full()
+        eq(h.names(), "journal,rounds,memory")
+        eq(h.last().files.journal.r, 2) eq(h.last().files.journal.at, 6)
     end)
-    Store.save, Store.saveJob, Memory.saveJob, Memory.save, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.saveJob, saved.memJob, saved.memSave, saved.world, saved.loaded, saved.stamp, saved.gt
-    getTimestampMs = nil
-    Journal.reset() Game.Unsaved.reset() Game.derivedFailures = 0
+    h.restore()
     if not ok then error(why, 0) end
 end)
 
-test("saving: an unsaved gap is shown from its own file, never written into the journal (an older version would set it aside); earlier sessions' spans stay; revisits alone leave no gap", function()
-    local Game = require "KnoxAtlas/Game"
-    local Journal = require "KnoxAtlas/Journal"
-    local saved = { gt = getGameTime, save = Store.save }
-    getGameTime = function() return { getWorldAgeHours = function() return 100 end } end
-    local wrote = {}
-    Store.save = function(name, rows) wrote[name] = rows return true end
+test("saving: the hour a file is stamped with is when its rows were taken, not when the write finished", function()
+    resetIndexState()
+    local h = roundHarness()
     local ok, why = pcall(function()
-        Journal.reset() Game.Unsaved.reset()
-        Game.Unsaved.load({ { t = "gap", since = 80, at = 90 } })
-        local gap = Journal.entries[#Journal.entries]
-        eq(gap.why, "unsaved") eq(gap.transient, true)
-        for _, row in ipairs(Journal.rows()) do assert(row.why ~= "unsaved", "not in the journal file") end
-        -- This session's span, then the journal written: only this session's goes.
-        Game.derivedSavedAt = 95
-        eq(Game.markDerivedLost({ "journal" }), true)
-        eq(#Game.Unsaved.rows_, 2)
-        Game.Unsaved.written()
-        eq(#Game.Unsaved.rows_, 1) eq(Game.Unsaved.rows_[1].since, 80, "the earlier session's span stays")
-        -- Revisit counts not written: fewer pairs counted, no journal gap.
-        wrote = {}
-        eq(Game.markDerivedLost({ "revisit" }), true)
-        eq(wrote.unsaved, nil, "no gap written for revisits alone") eq(#Game.Unsaved.rows_, 1)
-        -- Past the journal's retention (28 days by default, 672 hours), a span is let go at load.
-        getGameTime = function() return { getWorldAgeHours = function() return 1000 end } end
-        Journal.reset() Game.Unsaved.reset()
-        Game.Unsaved.load({ { t = "gap", since = 1, at = 2 } })
-        eq(#Game.Unsaved.rows_, 0)
+        h.hour = 70
+        Journal.dirty = true
+        -- Time passes while the journal is written.
+        h.during = function() h.hour = 70.5 end
+        h.periodic()
+        eq(h.last().files.journal.at, 70, "taken at 70, written after") eq(h.last().files.revisit.at, 70)
     end)
-    Store.save, getGameTime = saved.save, saved.gt
-    Journal.reset() Game.Unsaved.reset()
+    h.restore()
     if not ok then error(why, 0) end
 end)
 
-test("saving: an earlier session's span merged past 20 stays one of the earlier session's; the full save writes the sightings once, with their mark handled", function()
-    local Game = require "KnoxAtlas/Game"
-    local Others = require "KnoxAtlas/Others"
-    local saved = { gt = getGameTime, save = Store.save, memSave = Memory.save, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
-    local clock3 = 0
-    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
+test("saving: a file the round does not write because it is clean is as whole as one it wrote; a file never stamped is not older than anything", function()
+    resetIndexState()
+    local h = roundHarness()
+    local Rounds = require "KnoxAtlas/Rounds"
     local ok, why = pcall(function()
-        getGameTime = function() return { getWorldAgeHours = function() return 200 end } end
-        local written = {}
-        Store.save = function(name, rows) written[#written + 1] = name return true end
-        -- 20 spans from earlier sessions, then one of this session's: the oldest two merge.
-        local rows = {}
-        for i = 1, 20 do rows[i] = { t = "gap", since = i * 2, at = i * 2 + 1 } end
-        Game.Unsaved.reset() Game.Unsaved.load(rows)
-        Game.derivedSavedAt = 190
-        eq(Game.markDerivedLost({ "journal" }), true)
-        eq(#Game.Unsaved.rows_, 20) eq(Game.Unsaved.rows_[1].since, 2) eq(Game.Unsaved.rows_[1].at, 5) eq(Game.Unsaved.rows_[1].loaded, true)
-        Game.Unsaved.written()
-        eq(#Game.Unsaved.rows_, 19, "only this session's span went") eq(Game.Unsaved.rows_[1].since, 2, "the merged earlier ones stay")
-        -- A full save: the sightings are written once, by the step that clears their mark.
-        Others.reset() Others.Lost.reset() Others.Lost.add(150, 160) Others.dirty = true
-        Store.world, Game.loaded, Store.stamp = "test", true, function() return true end
-        Memory.save = function() return 0 end
-        written = {}
-        Game.save("test")
-        local n = 0
-        for _, name in ipairs(written) do if name == "others" then n = n + 1 end end
-        eq(n, 1, "written once") eq(#Others.Lost.spans, 0, "the mark cleared with it")
+        -- A ledger that holds no stamp for the sightings (a world without any): they are not stale, whatever the memory's round.
+        Rounds.load({ { t = "rounds", memory = 3, files = { journal = { r = 1, at = 2 } } } })
+        eq(#Rounds.stale(), 1) eq(Rounds.stale()[1].name, "journal")
+        Journal.dirty = true
+        h.hour = 9
+        h.periodic()
+        eq(h.names(), "journal,rounds,memory")
+        local ledger = h.last()
+        eq(ledger.memory, 4) eq(ledger.files.journal.r, 4) eq(ledger.files.revisit.r, 4, "clean, and stamped with the round") eq(ledger.files.others.r, 4)
     end)
-    Store.save, Memory.save, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.memSave, saved.world, saved.loaded, saved.stamp, saved.gt
-    getTimestampMs = nil
-    Game.Unsaved.reset() Others.reset() Others.Lost.reset()
-    if not ok then error(why, 0) end
-end)
-
-test("saving: gaps shown from unsaved.txt never push real journal entries out nor mark it changed; the journal written clears this session's spans even when the revisits are not", function()
-    local Game = require "KnoxAtlas/Game"
-    local Journal = require "KnoxAtlas/Journal"
-    local saved = { gt = getGameTime, save = Store.save, saveJob = Store.saveJob, memJob = Memory.saveJob, world = Store.world, loaded = Game.loaded, stamp = Store.stamp }
-    getGameTime = function() return { getWorldAgeHours = function() return 900 end } end
-    local clock3 = 0
-    getTimestampMs = function() clock3 = clock3 + 1 return clock3 end
-    local ok, why = pcall(function()
-        Journal.reset()
-        for i = 1, Journal.MOST do Journal.entries[i] = { kind = "change", at = 800 + i / 10, since = 700, key = "k" .. i, added = { a = 1 } } end
-        Journal.dirty = false
-        Game.Unsaved.reset()
-        Game.Unsaved.load({ { t = "gap", since = 600, at = 610 }, { t = "gap", since = 620, at = 630 } })
-        local real = 0
-        for _, e in ipairs(Journal.entries) do if not e.transient then real = real + 1 end end
-        eq(real, Journal.MOST, "every real entry kept") eq(Journal.dirty, false, "nothing new to write")
-        eq(#Journal.rows(), Journal.MOST)
-        -- This session's span; then a round where the journal is written and the revisits are not.
-        Game.derivedSavedAt = 880
-        Store.save = function() return true end
-        eq(Game.markDerivedLost({ "journal" }), true)
-        eq(#Game.Unsaved.rows_, 3)
-        local Revisit = require "KnoxAtlas/Revisit"
-        Store.stamp = function() return true end
-        Store.saveJob = function(name, rows) local out = { ok = (name ~= "revisit"), stop = function() end } return function() return true end, out end
-        Memory.saveJob = function() return function() return true end, { written = 0, abandon = function() end } end
-        Store.world, Game.loaded = "test", true
-        Journal.dirty, Revisit.dirty = true, true
-        Game.saveSoon() for _ = 1, 40 do Work.tick(5, 5) end
-        eq(#Game.Unsaved.rows_, 2, "this session's span went with the journal written") eq(Game.derivedSavedAt, 900)
-    end)
-    Store.save, Store.saveJob, Memory.saveJob, Store.world, Game.loaded, Store.stamp, getGameTime = saved.save, saved.saveJob, saved.memJob, saved.world, saved.loaded, saved.stamp, saved.gt
-    getTimestampMs = nil
-    Journal.reset() Game.Unsaved.reset() Game.derivedFailures = 0
+    h.restore()
     if not ok then error(why, 0) end
 end)
 

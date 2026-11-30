@@ -3,7 +3,9 @@
 --   lua5.1 tools/downgrade.lua TREE ZOMBOID MODE [sp|mp]
 -- TREE is a folder holding the mod's media/lua/client; ZOMBOID stands for the player's
 -- Zomboid folder (files are under ZOMBOID/Lua/, the save's ModData in ZOMBOID/moddata.txt).
--- MODE "write" plays a session that makes something of every kind and saves; "reread"
+-- MODE "write" plays a session that makes something of every kind and saves; "fail" plays the same with the journal
+-- and the sightings files taking nothing (a disk that will not take them: they are emptied when opened, every write
+-- is lost), so the container memory is saved over files that are older than it; "reread"
 -- loads, changes things as a player would, and saves. "mp" plays it as a client of a server
 -- (isClient() true): the server's options hold its ResetID, and the server's clock arrives
 -- ten seconds in, so loading waits twelve as Game.start and Game.tick make it wait (before
@@ -14,6 +16,11 @@
 --   READONLY <bool>      Store.readOnly once loaded
 --   GLOBAL <name>        a global read that no stand-in provides (it reads nil)
 --   LOADED <bool> / SAVED
+--   JOURNALGAPS <n>      "reread": gaps of the kind "unsaved" (changes that could not be saved) the journal shows once
+--                        loaded (a tree without a journal prints none)
+--   JOURNALGAPEND <hour> where each of those gaps ends
+--   OTHERSNEAR <state>   "reread": what the tree answers for another player near the first session's crate
+--                        between its two looks (a tree without sightings prints none)
 local tree, zomboid, mode, mp = arg[1], arg[2], arg[3], arg[4] == "mp"
 package.path = tree .. "/?.lua;" .. package.path
 
@@ -41,7 +48,8 @@ function getFileWriter(path, create, append)
     note("OPEN", path)
     mkdirs(full(path))
     local f = assert(io.open(full(path), append and "ab" or "wb"))
-    return { write = function(_, s) f:write(s) end, close = function() f:close() end }
+    local lost = mode == "fail" and (string.find(path, "/journal%.") or string.find(path, "/others%."))
+    return { write = function(_, s) if not lost then f:write(s) end end, close = function() f:close() end }
 end
 function fileExists(path) local f = io.open(full(path), "rb") if f then f:close() return true end return false end
 
@@ -66,7 +74,7 @@ end
 local now = 1764300000000
 function getTimestampMs() now = now + 1 return now end
 function getTimestamp() return math.floor(now / 1000) end
-local age = mode == "write" and 200 or 230
+local age = (mode == "write" or mode == "fail") and 200 or 230
 -- On a server the clock is the server's, sent every ten seconds (GameTime.sendTimeSync): until the
 -- first one arrives the world's age reads 0.
 local joined = now
@@ -137,12 +145,26 @@ Game.load(function() loaded = true end)
 settle()
 note("LOADED", tostring(loaded))
 note("READONLY", tostring(Store.readOnly))
+-- What the tree shows of the world it was given, before it changes anything.
+if mode == "reread" then
+    local okJournal, J = pcall(require, "KnoxAtlas/Journal")
+    if okJournal and J.entries then
+        local gaps = 0
+        for _, e in ipairs(J.entries) do if e.kind == "gap" and (e.why == "unsaved" or e.cause == "unsaved") then
+            gaps = gaps + 1
+            note("JOURNALGAPEND", tostring(e.at))
+        end end
+        note("JOURNALGAPS", tostring(gaps))
+    end
+    local okOthers, O = pcall(require, "KnoxAtlas/Others")
+    if okOthers and O.near then note("OTHERSNEAR", tostring((O.near(100, 100, nil, 200.2, 200.8)))) end
+end
 
 local Places = require "KnoxAtlas/Places"
 local Memory = require "KnoxAtlas/Memory"
 local Route = require "KnoxAtlas/Route"
 -- Something of every kind the player makes, as a player would make it.
-local tag = mode == "write" and "first" or "later"
+local tag = (mode == "write" or mode == "fail") and "first" or "later"
 Places.add("Place " .. tag, 100, 200, 0)
 Places.saveRoute("Route " .. tag, { stops = { { id = 1, name = "Depot", x = 10, y = 20 }, { id = 2, name = "Farm", x = 400, y = 90 } }, vias = {}, avoid = {} })
 if Places.saveCollection then Places.saveCollection("Collection " .. tag, {}, "axe", 0) end
@@ -151,7 +173,7 @@ Route.plan = { stops = { { id = 1, name = "Depot", x = 10, y = 20 } }, vias = {}
 Route.dirty = true
 -- Sightings came with format 3; an older tree has none. Each session sees its own place.
 local hasSightings, Sightings = pcall(require, "KnoxAtlas/Sightings")
-if hasSightings and Sightings.see then Sightings.see(mode == "write" and { 50, 60 } or { 5000, 6000 }, age) end
+if hasSightings and Sightings.see then Sightings.see((mode == "write" or mode == "fail") and { 50, 60 } or { 5000, 6000 }, age) end
 -- A change between two looks into the crate, in the journal, and the revisit it was, as Watch.see makes them
 -- (in multiplayer with what was seen of other players; the container and baseline of a revisit came with 2.3.1:
 -- older trees take four arguments and leave the rest).
@@ -160,12 +182,12 @@ Journal.add(crate, { at = age, since = age - 24.5, added = { ["Base.NailsBox"] =
 Revisit.observe(Revisit.groupKey("1/1/1", mp, "kitchen", 24.5), "b-" .. tag, age, true, crate.key, age - 24.5)
 -- Other players seen came with format 4, in multiplayer only.
 local hasOthers, Others = pcall(require, "KnoxAtlas/Others")
-if mp and hasOthers and Others.saw then Others.saw(mode == "write" and 100 or 7000, 100, nil, age) end
+if mp and hasOthers and Others.saw then Others.saw((mode == "write" or mode == "fail") and 100 or 7000, 100, nil, age) end
 -- The watch list and the way into a building the player went through came with 2.4.0; an older tree has neither
 -- (a row of the access file with a passage, `u`, is read by an older tree without it and written back, if it is
 -- written at all, without it: nothing here makes an older tree write that file).
 local hasWatched, Watched = pcall(require, "KnoxAtlas/Watched")
-if hasWatched and Watched.add then Watched.add(mode == "write" and "Base.Sledgehammer" or "Base.Axe", age) end
+if hasWatched and Watched.add then Watched.add((mode == "write" or mode == "fail") and "Base.Sledgehammer" or "Base.Axe", age) end
 local hasAccess, Access = pcall(require, "KnoxAtlas/Access")
 if hasAccess and Access.passed then Access.passed("100,200,110,210", { x = 102, y = 200, z = 0, edge = "N", code = "O" }, "d", "i", age) end
 age = age + 1

@@ -225,14 +225,12 @@ local function see(container, why, fresh)
         others, otherAt = Others.near(record.x, record.y, record.building, old.at, record.at)
         if change then change.others = others end
     end
-    -- What the journal and the revisits make of this look; the new baseline's cell waits for them in the
-    -- periodic save (Memory.derived). Made from the same baseline before ("kept", "replaced", "again"):
+    -- What the journal and the revisits make of this look. Made from the same baseline before ("kept", "replaced", "again"):
     -- found again after a crash that kept them but not the container memory.
     local entered, again = nil, nil
     if change then
         local Options = require "KnoxAtlas/Options"
         entered, again = require("KnoxAtlas/Journal").add(record, change, getGameTime():getWorldAgeHours(), Options.get("journal"))
-        if entered then Memory.derived(record) end
     end
     -- A revisit of loot that was taken from: evidence for the revisit model, whatever it found.
     -- Looted is known in single player; a multiplayer client is never told, and its
@@ -252,7 +250,6 @@ local function see(container, why, fresh)
                 container = record.key, building = record.building, otherAt = otherAt })
         else
             local outcome = Revisit.observe(key, record.building, record.at, found, record.key, old.at)
-            if outcome == "counted" then Memory.derived(record) end
             -- Only where the rules cannot be read is the interval guessed at.
             local rules = Restock.rules()
             if outcome == "counted" and (not rules or rules.interval == nil) then Revisit.weigh(record.at - old.at, found) end

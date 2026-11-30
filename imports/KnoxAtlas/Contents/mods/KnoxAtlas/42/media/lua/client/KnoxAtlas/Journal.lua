@@ -13,7 +13,9 @@
 --              see, so that nothing is known about it either way. `why` is "away" (the world went on
 --              while this client was not in it), "unrecorded" (the game ended without a save, or ran
 --              without the mod), "unsynced" (a container's contents never arrived) or "world" (the
---              world was generated differently, so the old baseline no longer applies).
+--              world was generated differently, so the old baseline no longer applies). A gap of an "unrecorded"
+--              kind may have a `cause` of "unsaved": the file was older than the container memory (Rounds), said
+--              in words of its own; versions that do not know the field read it as any such gap.
 -- In multiplayer a change and a transform also say what this client saw of other players between the
 -- two visits (`others`, from Others.near): "seen" (one was in or near the building: possibly theirs),
 -- "unseen" (none seen, which does not rule one out) or "lost" (what was seen then was let go). Single
@@ -129,7 +131,7 @@ function Journal.gap(info, now, days)
     if not Journal.WHY[info.why] or not Util.num(info.since) or not Util.num(info.at) or info.since > info.at then return nil end
     for i = #Journal.entries, math.max(1, #Journal.entries - 20), -1 do
         local e = Journal.entries[i]
-        if e.kind == "gap" and e.why == info.why and e.key == info.key and e.since == info.since then
+        if e.kind == "gap" and e.why == info.why and e.cause == info.cause and e.key == info.key and e.since == info.since then
             -- Still not seen: the span goes on to now.
             if info.at > e.at then
                 e.at = info.at
@@ -139,7 +141,7 @@ function Journal.gap(info, now, days)
             return e
         end
     end
-    return push({ kind = "gap", at = info.at, since = info.since, why = info.why, key = info.key, x = info.x, y = info.y, z = info.z, name = info.name, transient = info.transient }, now, days)
+    return push({ kind = "gap", at = info.at, since = info.since, why = info.why, key = info.key, x = info.x, y = info.y, z = info.z, name = info.name, cause = info.cause, transient = info.transient }, now, days)
 end
 
 -- A session starts: the world age this client last stamped on the world's record, and now.
@@ -232,7 +234,7 @@ local function entryOf(row)
         local here = row.key ~= nil
         if here and not (type(row.key) == "string" and num(row.x) and num(row.y)) then return nil end
         return { kind = "gap", at = row.at, since = row.since, why = row.why, key = here and row.key or nil, x = here and row.x or nil, y = here and row.y or nil,
-            z = here and num(row.z) and row.z or nil, name = here and type(row.name) == "string" and row.name or nil }
+            z = here and num(row.z) and row.z or nil, name = here and type(row.name) == "string" and row.name or nil, cause = row.cause == "unsaved" and "unsaved" or nil }
     end
     return nil
 end
@@ -241,9 +243,9 @@ end
 function Journal.rows()
     local rows = {}
     for _, e in ipairs(Journal.entries) do
-        -- A gap shown from unsaved.txt (Game.Unsaved) is not written here: it comes back from that
-        -- file at each load, and an older version would not know its kind.
-        if not e.transient then rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why, others = e.others } end
+        -- A gap shown from unsaved.txt (a 2.3.x file, see Game.KEPT) is not written here: it comes back from that
+        -- file at each load, and 2.3.0 would not know its kind.
+        if not e.transient then rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why, cause = e.cause, others = e.others } end
     end
     for _, r in ipairs(Journal.reminders) do rows[#rows + 1] = { t = "remind", id = r.id, name = r.name, x = r.x, y = r.y, due = r.due, text = r.text, told = r.told } end
     return rows

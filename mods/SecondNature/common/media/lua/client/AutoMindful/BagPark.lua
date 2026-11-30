@@ -303,6 +303,8 @@ function BagPark.settle(player, receipt)
             elseif world and finished(entry.place) and (not entry.at or (square:getX() == entry.at.x and square:getY() == entry.at.y)) then
                 entry.settling, entry.place = nil, nil
                 entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
+                -- Said once, so the player knows it is down and where.
+                receipt.placedAt = where(square)
                 BagPark.save(player, receipt)
             elseif world then
                 -- Dropped, not placed: back into the inventory, then placed.

@@ -221,6 +221,8 @@ do
     lay(pack, place.sq)
     place.autoMindfulFinished = true
     assert(BagPark.settle(player, receipt) == nil and not receipt.bags[1].settling and receipt.notice == nil)
+    -- Placed: the receipt says where, once, for the decision log.
+    assert(receipt.placedAt == place.sq:getX() .. ", " .. place.sq:getY(), tostring(receipt.placedAt))
     assert(place.sq ~= player.here, "beside the survivor first, so a drop on their own square can be told apart")
     -- On a server the client may see our place action finish while the game
     -- had already dropped the bag: it then lies on the survivor's own square,

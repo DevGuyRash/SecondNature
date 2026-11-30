@@ -2372,6 +2372,11 @@ local function train(player, state, kind, bridge, course)
     -- A bag the game dropped as it came off is picked up and placed first.
     local fix = not course and BagPark.settle(player, state.bagPark)
     if state.bagPark and state.bagPark.notice then state.bagNotice = state.bagPark.notice end
+    if state.bagPark and state.bagPark.placedAt then
+        Decisions.note(state, "bags-placed", "On the floor at " .. state.bagPark.placedAt .. ", placed so the world cleanup leaves it.")
+        Log.event(player, "bags.settled", "at", state.bagPark.placedAt)
+        state.bagPark.placedAt = nil
+    end
     if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
     local bags = not course and BagPark.plan(player, kind)
     if bags then

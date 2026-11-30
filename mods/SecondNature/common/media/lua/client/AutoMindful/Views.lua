@@ -521,6 +521,11 @@ function Views.settings(window)
         tip="Right click menus keep working without a key."}
     toggle(window, rows, "defaultWindowKey")
     toggle(window, rows, "generalContextMenu")
+    head(rows, "Multiplayer")
+    toggle(window, rows, "autoRejoin")
+    choice(window, rows, "rejoinDelay")
+    choice(window, rows, "rejoinInterval")
+    choice(window, rows, "rejoinFor")
     head(rows, "Diagnostics")
     choice(window, rows, "logLevel")
     return rows

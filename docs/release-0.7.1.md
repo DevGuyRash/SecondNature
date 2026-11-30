@@ -1,4 +1,4 @@
-# Second Nature 0.7.1 (unreleased)
+# Second Nature 0.7.1
 
 - **Mindfulness timer no longer blinks:** while a meditation holds your Mindfulness tier, the moodle and the Body tab say "Held while you meditate" and how long it lasts after you stop, instead of disappearing and coming back. The last minute before a tier drops keeps its timer too.
 - **Times read cleanly:** `8d 3h (1d real)` instead of `8 d 3 h, 1 d 0 h real`, with no zero units and the real time quieter, everywhere times are shown.

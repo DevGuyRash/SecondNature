@@ -140,9 +140,14 @@ do
         end
         return out
     end
-    math.randomseed(42)
+    -- The game's Kahlua has no math.randomseed: a small fixed generator instead.
+    local seed = 42
+    local function random(low, high)
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        return low + seed % (high - low + 1)
+    end
     for _ = 1, 400 do
-        local timer, mod, count = math.random(-5000, 3100) * 10 + math.random(0, 9), math.random(0, 26), math.random(1, 12)
+        local timer, mod, count = random(-5000, 3100) * 10 + random(0, 9), random(0, 26), random(1, 12)
         local ours, theirs = SkillDecay.replay(timer, mod, count, 10), reference(timer, mod, count)
         assert(#ours == #theirs, timer .. " " .. mod)
         for index = 1, #ours do assert(ours[index] == theirs[index], timer .. " " .. mod .. " #" .. index) end

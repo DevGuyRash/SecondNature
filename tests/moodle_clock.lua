@@ -90,7 +90,26 @@ do
     MoodleClock.sample(player, 3)
     assert(MoodleClock.rate(player, "HUNGRY") == nil)
     MoodleClock.forget(player)
-    print("moodle-clock: rate is watched, and a meal or a clock jump restarts it")
+    -- A turn: Endurance falls 0.005 a minute for 20 minutes during a run, then
+    -- recovers 0.005 a minute. The watch starts where it turned, so after five
+    -- minutes of rest the rate is the recovery, not the average of both.
+    for minute = 0, 20 do values.ENDURANCE = 0.60 - minute * 0.005; MoodleClock.sample(player, minute) end
+    assert(near(MoodleClock.rate(player, "ENDURANCE"), -0.005))
+    for minute = 21, 25 do values.ENDURANCE = 0.50 + (minute - 20) * 0.005; MoodleClock.sample(player, minute) end
+    assert(near(MoodleClock.rate(player, "ENDURANCE"), 0.005), MoodleClock.rate(player, "ENDURANCE"))
+    MoodleClock.forget(player)
+    -- Fast but steady (0.02 a minute, more than a fortieth of Endurance's 0.75) is a rate, not a jump.
+    for minute = 0, 10 do values.ENDURANCE = 0.30 + minute * 0.02; MoodleClock.sample(player, minute) end
+    assert(near(MoodleClock.rate(player, "ENDURANCE"), 0.02), MoodleClock.rate(player, "ENDURANCE"))
+    -- Every survivor being played has a history; one who is gone is forgotten.
+    local second = setmetatable({}, {__index = player})
+    for minute = 11, 20 do values.ENDURANCE = 0.50; MoodleClock.sample(second, minute) end
+    assert(MoodleClock.rate(second, "ENDURANCE") == 0)
+    MoodleClock.keep({second})
+    assert(MoodleClock.rate(player, "ENDURANCE") == nil and MoodleClock.rate(second, "ENDURANCE") == 0)
+    MoodleClock.keep({})
+    assert(MoodleClock.rate(second, "ENDURANCE") == nil)
+    print("moodle-clock: rate is watched, and a meal, a turn or a clock jump restarts it")
 end
 
 do
@@ -136,5 +155,37 @@ do
     rows = {}
     Card.rows(nil, Card.read(player), rows)
     assert(texts(rows)[1] == "Hungry | timing it", texts(rows)[1])
+    -- Mindfulness on its last tier (the case that showed nothing) says when it ends.
+    zen.MindfulState = {tier = 1, left = 160, gone = 160, span = 300, next = 0, name = "Mindfulness", key = 3}
+    levels.HUNGRY = 0
+    rows = {}
+    Card.rows(nil, Card.read(player), rows)
+    assert(texts(rows)[2] == "Last tier, gone in 2h 40m (7m real).", texts(rows)[2])
+    zen.MindfulState = nil
     print("moodle-card: every moodle, with the same gone line on a last tier")
+end
+
+do
+    -- Which moodles exist comes from the game's registry: another mod's moodle
+    -- shows, untimed, under its own name.
+    local custom = {name = "othermod:homesick"}
+    labels["othermod:homesick"] = {"Homesick"}
+    local list = {MoodleType.HUNGRY, custom}
+    Registries = {MOODLE_TYPE = {values = function() return {size = function() return #list end, get = function(_, i) return list[i + 1] end} end}}
+    local tostringBefore = tostring
+    tostring = function(value) if value == custom then return "othermod:homesick" end return tostringBefore(value) end
+    local moodlesBefore = player.getMoodles
+    player.getMoodles = function()
+        local inner = moodlesBefore()
+        local level, display = inner.getMoodleLevel, inner.getMoodleDisplayString
+        inner.getMoodleLevel = function(self, t) if t == custom then return 1 end return level(self, t) end
+        inner.getMoodleDisplayString = function(self, t) if t == custom then return "Homesick" end return display(self, t) end
+        return inner
+    end
+    levels.HUNGRY = 1
+    local found = {}
+    for _, entry in ipairs(MoodleClock.read(player)) do found[entry.label] = entry end
+    assert(found.Homesick and not found.Homesick.clock and found.Peckish and found.Peckish.clock, "registry moodles, timed where known")
+    player.getMoodles, tostring, Registries = moodlesBefore, tostringBefore, nil
+    print("moodle-clock: every registered moodle shows, another mod's too")
 end

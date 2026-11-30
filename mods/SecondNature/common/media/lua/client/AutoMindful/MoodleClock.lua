@@ -1,5 +1,6 @@
--- Every game moodle showing, and when it changes. Which moodles show, their
--- names, descriptions and tiers come from the running game (Moodles); how
+-- Every game moodle showing, and when it changes. Which moodles exist (the
+-- game's moodle registry, other mods' included), which show, their names,
+-- descriptions and tiers come from the running game (Moodles); how
 -- fast each moves comes from watching the value behind it a game minute at a
 -- time. The lines between tiers are the game's own (MoodleStat in Build 42),
 -- copied here because the game does not expose that table to Lua.
@@ -20,8 +21,9 @@ end
 -- name: the MoodleType field. value(player): what the game compares with the
 -- lines (Moodle.Update). lines: where tiers 1 to 4 start, in the order the
 -- moodle gets worse; falling for Endurance, which worsens as it drops.
--- A moodle not listed here (a heavy load, an injury, the cold of a chill) is
--- still shown, only without a clock.
+-- A moodle not listed here (a heavy load, an injury, another mod's) is still
+-- shown, only without a clock. The list stands in for the registry only on a
+-- game without one.
 MoodleClock.kinds = {
     {name = "HUNGRY", value = stat("HUNGER"), lines = {0.15, 0.25, 0.45, 0.7}},
     {name = "THIRST", value = stat("THIRST"), lines = {0.12, 0.25, 0.7, 0.84}},
@@ -52,10 +54,19 @@ MoodleClock.kinds = {
 local watched = {}
 MoodleClock.windowMinutes, MoodleClock.minimumSpan = 20, 5
 
--- A game minute's look at every value behind a moodle. A jump of more than a
--- fortieth of the moodle's range in one go (a snack, a sip, a painkiller taking
--- hold; ordinary drift is a tenth of that or less) starts the watch again: the
--- slope from before says nothing about after.
+-- Where a fresh watch starts: from the newest sample, or from the one before
+-- it when that step was the odd one out.
+local function restart(list, keepLast)
+    local last = list[#list]
+    for index = #list, 1, -1 do list[index] = nil end
+    if keepLast then list[1] = last end
+end
+
+-- A game minute's look at every value behind a moodle. The slope is only
+-- trusted while the value keeps moving the way it was: a step that differs
+-- from the one before by more than a fortieth of the moodle's range (a snack,
+-- a sip, a painkiller taking hold), or that turns back (resting after a run),
+-- starts the watch again. So does a clock that went back (a loaded game).
 function MoodleClock.sample(player, minute)
     minute = minute or (Clock.worldHours() or 0) * 60
     local mine = watched[player] or {}
@@ -65,12 +76,20 @@ function MoodleClock.sample(player, minute)
         if type(value) == "number" and value == value then
             local list = mine[kind.name] or {}
             mine[kind.name] = list
-            local last = list[#list]
             local range = math.max(math.abs(kind.lines[1]), math.abs(kind.lines[4]))
-            if last and (minute < last[1] or math.abs(value - last[2]) > range / 40) then
-                for index = #list, 1, -1 do list[index] = nil end
-                last = nil
+            local last, before = list[#list], list[#list - 1]
+            if last and minute < last[1] then restart(list, false)
+            elseif last and minute > last[1] then
+                local step = (value - last[2]) / (minute - last[1])
+                local previous = before and (last[2] - before[2]) / (last[1] - before[1])
+                local still = range / 4000
+                local jump = previous and math.abs(step - previous) > range / 40
+                local turn = previous and math.abs(step) > still and math.abs(previous) > still and (step > 0) ~= (previous > 0)
+                -- After a jump, the bigger step is the change: drop it. A turn starts from where it turned.
+                if jump then restart(list, math.abs(step) <= math.abs(previous))
+                elseif turn then restart(list, true) end
             end
+            last = list[#list]
             if not last or minute > last[1] then list[#list + 1] = {minute, value} end
             while #list > 2 and minute - list[1][1] > MoodleClock.windowMinutes do table.remove(list, 1) end
         end
@@ -87,6 +106,16 @@ function MoodleClock.rate(player, name)
 end
 
 function MoodleClock.forget(player) watched[player] = nil end
+
+-- Only the survivors being played keep a history: anyone else (dead, replaced,
+-- a split-screen player who left) is forgotten.
+function MoodleClock.keep(players)
+    local current = {}
+    for _, player in ipairs(players) do current[player] = true end
+    for player in pairs(watched) do
+        if not current[player] then watched[player] = nil end
+    end
+end
 
 -- When a moodle at `level` changes, its value moving `rate` a minute:
 -- {worse = minutes to the next tier up, ease = minutes to the tier below,
@@ -116,6 +145,27 @@ function MoodleClock.severity(level, value, lines, falling)
     return math.max(0, math.min(1, (level - 1 + math.max(0, math.min(1, within))) / 4))
 end
 
+-- Every moodle type the game has, each with its clock where one is known:
+-- {type, kind}. From the registry where the game has one.
+local function types()
+    local known, out = {}, {}
+    for _, kind in ipairs(MoodleClock.kinds) do
+        local moodleType = MoodleType[kind.name]
+        if moodleType then known[#known + 1] = {type = moodleType, kind = kind} end
+    end
+    local list = Registries and read(function() return Registries.MOODLE_TYPE:values() end, nil)
+    if not list then return known end
+    for index = 0, list:size() - 1 do
+        local moodleType = list:get(index)
+        local kind = {name = tostring(moodleType)}
+        for _, entry in ipairs(known) do
+            if entry.type == moodleType then kind = entry.kind break end
+        end
+        out[#out + 1] = {type = moodleType, kind = kind}
+    end
+    return out
+end
+
 -- Every game moodle showing now: {name, level, label, description, good,
 -- value, lines, falling, severity, clock = whether it is timed, measured =
 -- whether a rate is known, worse, ease, gone}. Most severe first.
@@ -123,9 +173,9 @@ function MoodleClock.read(player)
     local moodles = player and read(function() return player:getMoodles() end, nil)
     if not moodles or not MoodleType then return {} end
     local out = {}
-    for _, kind in ipairs(MoodleClock.kinds) do
-        local moodleType = MoodleType[kind.name]
-        local level = moodleType and read(function() return moodles:getMoodleLevel(moodleType) end, 0) or 0
+    for _, known in ipairs(types()) do
+        local moodleType, kind = known.type, known.kind
+        local level = read(function() return moodles:getMoodleLevel(moodleType) end, 0) or 0
         if level > 0 then
             local entry = {name = kind.name, level = level, lines = kind.lines, falling = kind.falling,
                 label = read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name),
@@ -155,8 +205,15 @@ function MoodleClock.install()
     if MoodleClock.installed or not Events or not Events.EveryOneMinute then return end
     MoodleClock.installed = true
     Events.EveryOneMinute.Add(function()
-        local player = getPlayer and getPlayer()
-        if player and not read(function() return player:isDead() end, true) then pcall(MoodleClock.sample, player) end
+        local players = {}
+        for index = 0, 3 do
+            local player = getSpecificPlayer and getSpecificPlayer(index)
+            if player and not read(function() return player:isDead() end, true) then
+                players[#players + 1] = player
+                pcall(MoodleClock.sample, player)
+            end
+        end
+        MoodleClock.keep(players)
     end)
 end
 

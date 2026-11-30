@@ -103,9 +103,13 @@ local function gameRows(rows, entry)
 end
 
 function Card.rows(window, m, rows)
+    local estimated
     for _, entry in ipairs(m) do
         if entry.timer then lifestyleRows(rows, entry) else gameRows(rows, entry) end
+        estimated = estimated or entry.worse or entry.gone
     end
+    -- Lifestyle's times follow its rules; the game's follow how fast each is moving now.
+    if estimated then rows[#rows + 1] = {kind = "text", color = colors.faint, text = "Game moodle times assume the current rate holds."} end
 end
 
 return Card

@@ -602,4 +602,59 @@ do
 end
 print("PASS a rejoin installs the server's mod updates the game asks for")
 
+do
+    -- A mod the server has not loaded the update to: this computer already has
+    -- Steam's newest copy, so the game has nothing to install, keeps Install off
+    -- and says the version differs. The try ends; after the reload a failed
+    -- connect brings, the note names the mod and why, and the tries go on.
+    local left = 0
+    local screen = {visibleNow = true, label = {name = "UI_ServerWorkshopItemScreen_Prompt"}, installButton = {enable = true},
+        listbox = {items = {{item = {id = "1", details = {getTitle = function() return "Other mod" end}}},
+            {item = {id = "2981463710", details = {getTitle = function() return "CH Status HUD" end}}}}}}
+    function screen:getIsVisible() return self.visibleNow end
+    function screen:onButtonInstall() self.installButton.enable = false end
+    function screen:onButtonDisconnect() left = left + 1; self.visibleNow = false end
+    ServerWorkshopItemScreen = {instance = screen}
+    client = false
+    Rejoin.auto = true
+    local data = Rejoin.load()
+    data.ip, data.port, data.name, data.user, data.held, data.told, data.tries = "10.0.0.5", "16261", "Home", "alice", nil, nil, "1"
+    data.pauto, data.last = "1", tostring(now) -- the try under way is ours, as Rejoin.join leaves it
+    Rejoin.save(data); Rejoin.data = data
+    Rejoin.workshop()
+    -- As the game sends it: its event with the item (a Java long) and the error, then its label.
+    Rejoin.workshopEvent("Error", 2981463710, "VersionMismatch")
+    screen.label.name = "UI_ServerWorkshopItemError_VersionMismatch"
+    Rejoin.workshop()
+    data = Rejoin.load()
+    assert(left == 1 and data.wfail == "mismatch" and data.wmod == "CH Status HUD", tostring(data.wfail) .. " " .. tostring(data.wmod))
+    assert(Rejoin.workshop() == false)
+    ServerWorkshopItemScreen = nil
+    reload()
+    MainScreen.instance.bottomPanel.shown = true
+    ConnectToServer.instance.shown, ConnectToServer.instance.connecting = true, false
+    ConnectToServer.instance.backBtn.title = "Back"
+    joins = {}
+    Rejoin.tick()
+    local line = text(shown.lines[2])
+    assert(line:find("The server has not loaded the update to CH Status HUD yet.", 1, true) and line:find("Trying again in 30 s", 1, true), line)
+    -- The next try clears it.
+    now = now + 60000
+    Rejoin.tick()
+    assert(#joins == 1 and Rejoin.load().wfail == nil and Rejoin.load().wmod == nil)
+    -- The label alone (no event, so no name): still the update the server lacks.
+    assert(text(Rejoin.workshopLine({wfail = "mismatch"}, 5)) == "The server has not loaded the update to one of its mods yet. Trying again in 5 s")
+    assert(text(Rejoin.workshopLine({wfail = "error", wmod = "Mod A"}, 5)) == "Getting Mod A from the Workshop failed. Trying again in 5 s")
+    assert(text(Rejoin.workshopLine({wfail = "stalled"}, 5)) == "Downloading the server's mods stopped moving. Trying again in 5 s")
+    -- Back in the game: nothing left over.
+    data = Rejoin.load(); data.wfail, data.wmod = "mismatch", "X"; Rejoin.save(data)
+    client = true
+    Rejoin.inGame()
+    client = false
+    assert(Rejoin.load().wfail == nil)
+    ConnectToServer.instance.shown = false
+    Rejoin.auto = nil
+end
+print("PASS a mod update the server has not loaded ends the try, names the mod, and the tries go on")
+
 print("Rejoin PASS")

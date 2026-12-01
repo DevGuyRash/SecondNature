@@ -133,6 +133,25 @@ function Panel:arrangeDock(anchor)
     end
 end
 
+-- Where the player put the panel, or its default place. Layouts fit it from
+-- there each time, so a panel that grew and was pushed in from an edge goes
+-- back once it shrinks. While it (or its docked partner) is being dragged:
+-- where it is now.
+function Panel:wantedPlace()
+    local partner = self:partner()
+    if self.moving or (partner and partner.moving) then return self:getX(), self:getY() end
+    local left, top = Panel.screen(self.playerNum)
+    return tonumber(HudSettings.get(self.playerNum, self.key .. ".x")) or (left + self.home[1]),
+        tonumber(HudSettings.get(self.playerNum, self.key .. ".y")) or (top + self.home[2])
+end
+
+-- Room the Vitals panel leaves for a docked body figure: its width whether it
+-- shows or not (When hurt), so the stats do not re-wrap with every wound.
+function Panel:figureRoom()
+    local vitals, body = self:pair()
+    return (self == vitals and self:docked()) and body.width or 0
+end
+
 -- Inside the survivor's screen, at least the given height of it showing.
 function Panel:clamp(height)
     local left, top, width, screenHeight = Panel.screen(self.playerNum)

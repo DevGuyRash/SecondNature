@@ -64,6 +64,7 @@ function ISPanel:getMouseY() return self.mouseY or 0 end
 function ISPanel:drawRect() end
 function ISPanel:drawTextureScaledAspect() end
 function ISPanel:drawText(text) if recording then drawn[#drawn + 1] = text end end
+function ISPanel:drawTextRight(text, x, y) if recording then drawn[#drawn + 1] = text; drawnAt[#drawnAt + 1] = {text, x, y} end end
 ISToolTip = {new = function() return {initialise = function() end, addToUIManager = function() end, setOwner = function() end,
     setAlwaysOnTop = function() end, setVisible = function() end, setDesiredPosition = function() end} end}
 local menus = {}
@@ -666,6 +667,115 @@ do
     tick()
     print("hud: two columns, compact rows, values in the bar, colour-blind colours")
 
+    -- The horizontal strip, worked out by hand: cells 70 wide from x 4 (140
+    -- for a stat with no moodle picture, Body weight), wider where the picture
+    -- (16), the value (7 a letter) and padding (12) need it: Carried's
+    -- "6.0 / 12" needs 84. A gap of 6 between groups, 16 + 8 high.
+    -- Health 4, Hunger 74, Endurance 144; Stress 220; Body temperature 296;
+    -- Carried 372, Body weight 456 to 596: 600 wide.
+    local stripArt = {getName = function() return "art" end}
+    local realGetTexture = getTexture
+    getTexture = function() return stripArt end
+    local Vitals = require "AutoMindful/Hud/Vitals"
+    for path in pairs(Vitals.textures) do Vitals.textures[path] = nil end
+    HudSettings.set(0, "columns", "strip")
+    tick()
+    local at = {}
+    for _, row in ipairs(vitals.rows) do if row.metric then at[#at + 1] = row.x0 .. "," .. row.y end end
+    assert(table.concat(at, " ") == "4,4 74,4 144,4 220,4 296,4 372,4 456,4" and vitals.width == 600 and vitals.height == 32,
+        table.concat(at, " ") .. " " .. vitals.width .. "x" .. vitals.height)
+    -- A picture and the value at the cell's right; Body weight, with none, its name in full.
+    drawn, drawnAt = {}, {}
+    vitals:render()
+    local healthRow, weightRow = vitals.rows[2], vitals.rows[11]
+    assert(healthRow.iconTex and not healthRow.name and healthRow.valueRight == 4 + 70 - 3 and vitals:rowAt(10, 10) == healthRow)
+    assert(weightRow.metric.id == "weight" and weightRow.name == "Body weight" and weightRow.right == 596)
+    local valueAt
+    for _, d in ipairs(drawnAt) do if d[1] == healthRow.text then valueAt = d end end
+    assert(valueAt and valueAt[2] == 71, "the value right-aligned in its cell")
+    -- A 400 px screen with the figure docked (88) leaves 312: Body temperature
+    -- wraps to a second line at 4, 28; Carried 80, Body weight 164 to 304; 308 wide, 56 high.
+    function getPlayerScreenWidth() return 400 end
+    tick(); tick()
+    at = {}
+    for _, row in ipairs(vitals.rows) do if row.metric then at[#at + 1] = row.x0 .. "," .. row.y end end
+    assert(table.concat(at, " ") == "4,4 74,4 144,4 220,4 4,28 80,28 164,28" and vitals.width == 308 and vitals.height == 56,
+        table.concat(at, " ") .. " " .. vitals.width .. "x" .. vitals.height)
+    assert(body.x == vitals.x + vitals.width and body.x + body.width <= 400, "the docked figure still fits")
+    -- 50 px high: only the first line fits once a line is kept for "+N more".
+    function getPlayerScreenHeight() return 50 end
+    tick()
+    assert(vitals.more == 3 and vitals.moreText and not vitals.rows[8].shown and vitals.rows[2].shown, vitals.more)
+    function getPlayerScreenHeight() return 600 end
+    function getPlayerScreenWidth() return 800 end
+    tick(); tick()
+    -- The "+N more" line fits inside the panel: 4 + 21 letters of 7 + 4 at least.
+    function getPlayerScreenHeight() return 50 end
+    function getPlayerScreenWidth() return 170 end
+    tick(); tick()
+    -- 82 px beside the figure: the short form, "+5 more" (49 + 8), inside the panel.
+    local Theme = require "AutoMindful/Theme"
+    assert(vitals.moreText == "+" .. vitals.more .. " more" and vitals.width >= Theme.width(vitals.moreText) + 8 and vitals.width <= 82,
+        tostring(vitals.moreText) .. " " .. vitals.width)
+    function getPlayerScreenHeight() return 600 end
+    function getPlayerScreenWidth() return 800 end
+    -- Placed at 500 by the player, the 600-wide strip is pushed in to 200; once
+    -- it shrinks (only problems: Hunger alone, 70 + 8) it goes back to 500.
+    -- The figure, hidden with nothing to show (When hurt), still has its room.
+    Hud.set(player, "body", "hurt")
+    body = Hud.panels[0].body
+    wounds = {}
+    body.hurtUntil = 0
+    HudSettings.set(0, "vitals.x", 500)
+    HudSettings.set(0, "dock", false)
+    tick(); tick()
+    assert(vitals.x == 200 and vitals.width == 600 and not body.visible, vitals.x)
+    Hud.set(player, "onlyProblems", true)
+    tick()
+    assert(vitals.width == 78 and vitals.x == 500, vitals.width .. " " .. vitals.x)
+    Hud.set(player, "onlyProblems", false)
+    HudSettings.set(0, "dock", nil); HudSettings.set(0, "vitals.x", nil)
+    tick(); tick()
+    assert(vitals:figureRoom() == body.width and not body.visible, "the hidden figure keeps its room")
+    -- Values off: no value drawn, the cell no wider for it. A rising stat: its arrow left of the value.
+    HudSettings.set(0, "values", "off")
+    tick()
+    drawn = {}
+    vitals:render()
+    assert(vitals.rows[2].valueWidth == 0 and not table.concat(drawn, "|"):find("100%", 1, true))
+    HudSettings.set(0, "values", nil)
+    local realTrend = Metrics.trend
+    Metrics.trend = function() return 1 end
+    tick()
+    drawn, drawnAt = {}, {}
+    vitals:render()
+    local rising = vitals.rows[2]
+    assert(rising.trend == 1 and rising.trendX == rising.valueRight - rising.valueWidth - rising.trendWidth and table.concat(drawn, "|"):find("^", 1, true))
+    Metrics.trend = realTrend
+    -- Icons off: every cell twice as wide (140). A 200 px screen beside the
+    -- docked figure (88) leaves 112: each cell shrinks to 104, one a line, the
+    -- pair inside the screen.
+    HudSettings.set(0, "icons", false)
+    tick()
+    assert(vitals.rows[2].cellW == 140 and vitals.rows[3].x0 == 144)
+    function getPlayerScreenWidth() return 200 end
+    tick(); tick()
+    assert(vitals.rows[2].cellW == 104 and vitals.rows[3].x0 == 4 and vitals.width <= 112 and body.x + body.width <= 200, vitals.width .. " " .. body.x)
+    function getPlayerScreenWidth() return 800 end
+    HudSettings.set(0, "icons", nil)
+    -- Nothing wrong with only problems on: the note fits the panel.
+    values.Hunger = 0.05
+    Hud.set(player, "onlyProblems", true)
+    tick()
+    assert(#vitals.rows == 0 and vitals.width >= Theme.width("All well") + 8, vitals.width)
+    Hud.set(player, "onlyProblems", false)
+    values.Hunger = 0.3
+    HudSettings.set(0, "columns", nil)
+    getTexture = realGetTexture
+    for path in pairs(Vitals.textures) do Vitals.textures[path] = nil end
+    tick(); tick()
+    print("hud: the horizontal strip, wrapping short of the docked figure, cut at the bottom")
+
     -- A frame draws without making garbage: a thousand frames of both panels,
     -- with the figure's art loaded, leave under 1 KB.
     local realExists, realTexture = fileExists, getTexture
@@ -693,6 +803,18 @@ do
         local grown = collectgarbage("count") - before
         collectgarbage("restart")
         assert(grown < 1, string.format("%.1f KB of garbage in 1000 frames", grown))
+        -- The strip too, the pointer on its first cell.
+        collectgarbage("restart")
+        HudSettings.set(0, "columns", "strip"); tick()
+        vitals.mouseX, vitals.mouseY = 10, 10
+        assert(vitals:rowAt(10, 10), "pointing at a cell")
+        vitals:render()
+        collectgarbage("collect"); collectgarbage("stop")
+        before = collectgarbage("count")
+        for _ = 1, 1000 do vitals:render() end
+        local strip = collectgarbage("count") - before
+        collectgarbage("restart")
+        assert(strip < 1, string.format("%.1f KB of garbage in 1000 strip frames", strip))
         print(string.format("hud: 1000 frames of both panels leave %.2f KB", grown))
     else
         for _ = 1, 1000 do vitals:render(); body:render() end

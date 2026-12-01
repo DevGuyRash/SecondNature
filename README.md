@@ -93,7 +93,9 @@ Two small panels stay on screen while you play: **Vitals**, the stats you choose
 
 **Body figure:** each hurt part is coloured by its worst wound, a bleeding part pulses, and badges say what colour alone cannot: **!** bleeding, **B** bite, **\*** glass or a bullet, **~** infected, **D** deep wound, **/** broken, **^** burn, **x** dirty dressing. Hover a part for its wounds in words, when it heals, when its dressing soaks through and what Second Nature would do for it. Right-click a part for the game's own treatment menu for it, with every treatment the game and other mods offer and Second Nature's one-click entries; click it for the Health tab. By default it shows only while a wound needs care, and for 20 seconds after, never while you are pointing at it or using its menu; it can also show always, or never. Another mod's body parts are listed under it.
 
-**HUD tab:** each panel on or off, the body figure's size, which stats show, their order and each one's warning line; the layout (one or two columns, compact rows), names, values (beside the bar, in it, or off), tier marks, trend arrows, width, background, and colours (standard, or colour-blind safe: blue, yellow and orange-red, which differ in lightness too). Each split-screen player has their own HUD. Settings are kept per computer and per player in `Zomboid/Lua/AutoMindful/hud-N.txt`.
+![The Vitals panel as a horizontal strip, the body figure docked at its end](docs/hud/vitals-strip.png)
+
+**HUD tab:** each panel on or off, the body figure's size, which stats show, their order and each one's warning line; the layout (one column, two columns, or a horizontal strip of small cells that wraps at the screen's edge; compact rows), names, values (beside the bar, in it, or off), tier marks, trend arrows, width, background, and colours (standard, or colour-blind safe: blue, yellow and orange-red, which differ in lightness too). Each split-screen player has their own HUD. Settings are kept per computer and per player in `Zomboid/Lua/AutoMindful/hud-N.txt`.
 
 ## Prepare supplies
 

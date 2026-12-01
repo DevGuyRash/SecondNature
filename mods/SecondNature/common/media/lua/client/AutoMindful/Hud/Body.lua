@@ -149,6 +149,8 @@ function Body:layout()
     end
     self:setWidth(width)
     self:setHeight(height + 2 * pad + #self.others * (line + 2))
+    local x, y = self:wantedPlace()
+    self:setX(x); self:setY(y)
     self:clamp()
     self:arrangeDock()
     -- What render draws, placed once here: each hurt part's box and colour,

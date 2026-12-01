@@ -219,6 +219,12 @@ function HudSettings.set(playerNum, key, value)
     changed()
 end
 
+-- During a drag (a slider, a grip): the value takes effect at once, saved when let go (save()).
+function HudSettings.preview(playerNum, key, value)
+    HudSettings.store(playerNum)[key] = value
+    changed()
+end
+
 -- Several at once, saved once: a list of {key, value} (value nil clears it).
 function HudSettings.setMany(playerNum, list)
     local store = HudSettings.store(playerNum)
@@ -349,10 +355,10 @@ function HudSettings.warn(playerNum, metric)
     return metric.warn
 end
 
-function HudSettings.setWarn(playerNum, metric, value)
+function HudSettings.setWarn(playerNum, metric, value, live)
     local store = HudSettings.store(playerNum)
     store["warn." .. metric.id] = (value ~= nil and not HudSettings.same(value, metric.warn)) and value or nil
-    HudSettings.save(playerNum)
+    if not live then HudSettings.save(playerNum) end
     changed()
 end
 
@@ -391,21 +397,6 @@ function HudSettings.place(playerNum, metric, before)
         end
         table.insert(ids, (at or #ids) + 1, metric.id)
     end
-    HudSettings.set(playerNum, "order", table.concat(ids, ","))
-    return true
-end
-
--- Move a stat one place up (-1) or down (1) among the stats of its group.
-function HudSettings.move(playerNum, metric, step)
-    local list = Metrics.all(HudSettings.rank(playerNum))
-    local ids, at = {}, nil
-    for _, m in ipairs(list) do
-        ids[#ids + 1] = m.id
-        if m.id == metric.id then at = #ids end
-    end
-    local other = at and list[at + step]
-    if not other or other.group ~= metric.group then return false end
-    ids[at], ids[at + step] = ids[at + step], ids[at]
     HudSettings.set(playerNum, "order", table.concat(ids, ","))
     return true
 end

@@ -41,6 +41,17 @@ do
     local order, rank = {}, {Survival = 1, Mental = 2, Body = 3, Nutrition = 4, Moodles = 5, Other = 6}
     for _, m in ipairs(Metrics.all()) do order[#order + 1] = rank[m.group] end
     for i = 2, #order do assert(order[i] >= order[i - 1], "grouped") end
+    -- A moodle another mod registers (the game's moodle registry) is offered
+    -- too, named from its id; the game's own are not offered twice.
+    Registries = {MOODLE_TYPE = {values = function()
+        local list = {"HUNGRY", "BLEEDING", {name = "othermod:homesick"}}
+        setmetatable(list[3], {__tostring = function(t) return t.name end})
+        return {size = function() return #list end, get = function(_, i) return list[i + 1] end}
+    end}}
+    local withMods = D.byId(Metrics.all())
+    assert(withMods["moodle:othermod:homesick"] and withMods["moodle:othermod:homesick"].label == "Homesick")
+    assert(not withMods["moodle:HUNGRY"] and not withMods["moodle:BLEEDING"])
+    Registries = nil
     print("hud: every game stat and moodle (another mod's too), each saying what it is, nothing the survivor cannot know")
 end
 
@@ -198,7 +209,6 @@ do
     ids = {}
     for _, m in ipairs(Metrics.all(HudSettings.rank(0))) do if m.group == "Survival" then ids[#ids + 1] = m.id end end
     assert(table.concat(ids, ",") == "health,HUNGER,ENDURANCE", table.concat(ids, ","))
-    assert(not HudSettings.move(0, all.health, -1), "already first")
     HudSettings.set(0, "order", nil)
     -- Nutrition off in the sandbox: no weight or food rows. No registry to read: the stats known by name still come.
     SandboxVars = {Nutrition = false}
@@ -218,6 +228,11 @@ local function labels(panel)
     local out = {}
     for _, row in ipairs(panel.rows) do out[#out + 1] = row.heading or row.label end
     return table.concat(out, ",")
+end
+-- A right-click as the game sends it: pressed, then let go, on the panel.
+local function rightClick(panel, x, y)
+    panel:onRightMouseDown(x, y)
+    return panel:onRightMouseUp(x, y)
 end
 local function tick(panel)
     D.now = D.now + 1000
@@ -260,6 +275,14 @@ do
     tick(vitals)
     assert(not labels(vitals):find("Mental", 1, true) and not labels(vitals):find("Calm", 1, true))
     HudSettings.setGroupHidden(0, "Mental", false)
+    -- With only problems on, a folded group that holds none goes too: nothing
+    -- showing still means nothing is wrong. (Survival holds Hunger's.)
+    HudSettings.setFolded(0, "Body", true); HudSettings.setFolded(0, "Survival", true)
+    Hud.set(player, "onlyProblems", true)
+    tick(vitals)
+    assert(labels(vitals) == "Survival", labels(vitals))
+    Hud.set(player, "onlyProblems", false)
+    HudSettings.setFolded(0, "Body", false); HudSettings.setFolded(0, "Survival", false)
     -- Click a heading to fold it, off: a click does nothing.
     HudSettings.set(0, "foldClick", false)
     tick(vitals)
@@ -491,13 +514,23 @@ do
     vitals:onMouseDown(vitals.width - 4, vitals.height - 4); vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     tick(vitals)
     assert(vitals.width == 230 and HudSettings.store(0).width == nil, "double-click: the default size")
+    -- In two columns the grip's drag is split across them: 100 px wider is 50 a column.
+    HudSettings.set(0, "columns", 2)
+    tick(vitals)
+    D.button, D.mouseX, D.mouseY = true, 700, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseX = 800; vitals:update()
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    assert(HudSettings.get(0, "width") == 280, tostring(HudSettings.get(0, "width")))
+    HudSettings.set(0, "width", nil); HudSettings.set(0, "columns", nil)
+    tick(vitals)
     -- While aiming, clicks pass through the panel to the world.
     local consumed
     vitals.javaObject = {setConsumeMouseEvents = function(_, v) consumed = v end}
     D.aiming = true; vitals:update()
     assert(consumed == false and vitals.passing)
     -- The panel's own handlers let the click go too (nil: not consumed), and nothing starts.
-    assert(vitals:onMouseDown(20, 60) == nil and vitals.press == nil and vitals:onMouseUp(20, 60) == nil and vitals:onRightMouseUp(20, 60) == nil)
+    assert(vitals:onMouseDown(20, 60) == nil and vitals.press == nil and vitals:onMouseUp(20, 60) == nil and vitals:onRightMouseDown(20, 60) == nil and vitals:onRightMouseUp(20, 60) == nil)
     D.aiming = false; vitals:update()
     assert(consumed == true and not vitals.passing)
     HudSettings.set(0, "clickThrough", false)
@@ -608,7 +641,7 @@ do
     function getPlayerContextMenu() return context end
     local asked
     CareMenu.openGameMenu = function(p, bodyPart, origin) asked = {p, bodyPart, origin}; context.origin = origin; return true end
-    body:onRightMouseUp(hx, hy)
+    rightClick(body, hx, hy)
     assert(asked[1] == player and asked[2].name == "Hand_L" and asked[3] == body)
     local last = context.options[#context.options]
     assert(last.name == "Second Nature HUD" and last.sub and last.sub.options[1].name == "HUD settings...")
@@ -634,9 +667,13 @@ do
     toggled = nil
     D.button = true; body:onMouseDown(2, 30); D.button = false; body:onMouseUp(2, 30)
     assert(toggled == nil, "not off the figure")
-    -- Right-click off the figure: the quick menu for the figure (no Vitals-only options).
+    -- Letting go of aim over the figure (a release with no press on it) opens nothing.
     D.menus = {}
     body:onRightMouseUp(2, 30)
+    assert(#D.menus == 0, "no menu mid-fight")
+    -- Right-click off the figure: the quick menu for the figure (no Vitals-only options).
+    D.menus = {}
+    rightClick(body, 2, 30)
     local names = {}
     for _, o in ipairs(D.menus[1].options) do names[#names + 1] = o.name end
     assert(table.concat(names, ",") == "HUD settings...,Hide this panel,Show when hurt,Show always,Lock in place,Separate the panels,Reset position", table.concat(names, ","))
@@ -645,7 +682,7 @@ do
     CareMenu.openGameMenu = function() asked = true; return true end
     UIManager = {getSpeedControls = function() return {getCurrentGameSpeed = function() return 0 end} end}
     D.menus = {}
-    body:onRightMouseUp(hx, hy)
+    rightClick(body, hx, hy)
     assert(not asked and D.menus[1].options[1].name == "HUD settings...")
     UIManager = nil
     -- When hurt: stitches only waiting to come out (muted) do not bring the

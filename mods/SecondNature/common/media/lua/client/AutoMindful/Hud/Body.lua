@@ -47,6 +47,9 @@ local function heightFor(num)
     return math.floor((tonumber(HudSettings.get(num, "bodySize")) or 190) * math.max(1, Theme.line() / 16) + 0.5)
 end
 
+-- (The figure's size grows with the font: a grip drag is scaled back.)
+function Body:sizeScale() return math.max(1, Theme.line() / 16) end
+
 local function figureOf(player) return read(function() return player:isFemale() end, false) and "female" or "male" end
 
 -- Textures per figure and part, found once (a texture still loading is asked for again).
@@ -365,7 +368,8 @@ end
 -- the end; where the game has none to give, Second Nature's own entries.
 -- Anywhere else on the panel: the HUD's quick menu.
 function Body:onRightMouseUp(x, y)
-    if self.passing then return nil end
+    if self.passing or not self.rightDown then self.rightDown = nil; return nil end
+    self.rightDown = nil
     local Hud = require "AutoMindful/Hud/Hud"
     local typeName = self:partAt(x, y)
     local part = typeName and self:part(typeName)

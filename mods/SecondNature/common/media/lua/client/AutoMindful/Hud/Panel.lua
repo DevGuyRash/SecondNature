@@ -102,8 +102,9 @@ end
 
 -- While the survivor aims, the panel lets the mouse through to the world.
 function Panel:passClicks()
-    local pass = HudSettings.get(self.playerNum, "clickThrough") == true
-        and read(function() return self.player:isAiming() end, false) == true and not self.moving and not self.resizing
+    -- (pcall with the method itself: no closure made every frame.)
+    local ok, aiming = pcall(self.player.isAiming, self.player)
+    local pass = HudSettings.get(self.playerNum, "clickThrough") == true and ok and aiming == true and not self.moving and not self.resizing
     if pass ~= (self.passing == true) then
         self.passing = pass
         if self.javaObject then pcall(function() self.javaObject:setConsumeMouseEvents(not pass) end) end
@@ -332,10 +333,13 @@ end
 -- The size setting a grip drag changes (subclasses: sizeKey, and resizeTo).
 function Panel:sizeValue() return tonumber(HudSettings.get(self.playerNum, self.sizeKey)) end
 
+-- How many screen pixels one unit of the size setting is (a larger font, two columns).
+function Panel:sizeScale() return math.max(1, self.line / 16) end
+
 function Panel:resizeTo(start, dx, dy)
     local entry = HudSettings.byKey[self.sizeKey]
     if not entry or not start then return end
-    local value = HudSettings.clampSlider(entry, start + (self.sizeAxis == "y" and dy or dx))
+    local value = HudSettings.clampSlider(entry, start + (self.sizeAxis == "y" and dy or dx) / self:sizeScale())
     if value ~= self:sizeValue() then
         -- Live, saved on release.
         HudSettings.store(self.playerNum)[self.sizeKey] = value
@@ -420,8 +424,19 @@ function Panel:onMouseMoveOutside(dx, dy)
     self:hideTip()
 end
 
-function Panel:onRightMouseUp(x, y)
+-- A right-click counts only when pressed here too: letting go of aim over a
+-- panel opens nothing.
+function Panel:onRightMouseDown(x, y)
     if self.passing then return nil end
+    self.rightDown = true
+    return true
+end
+
+function Panel:onRightMouseUpOutside() self.rightDown = nil end
+
+function Panel:onRightMouseUp(x, y)
+    if self.passing or not self.rightDown then self.rightDown = nil; return nil end
+    self.rightDown = nil
     local Hud = require "AutoMindful/Hud/Hud"
     Hud.quickMenu(self.player, self)
     return true

@@ -60,9 +60,11 @@ do
     D.button = true
     studio:onMouseDown(183 + 251 * 0.5, screenY(width, 10))
     studio:update()
+    -- Live while dragged, written to the file only when let go.
+    assert(HudSettings.get(0, "width") == 380 and not (D.files["AutoMindful/hud-0.txt"] or ""):find("width=380", 1, true))
     D.button = false
     studio:onMouseUp(183 + 251 * 0.5, screenY(width, 10))
-    assert(HudSettings.get(0, "width") == 380)
+    assert(HudSettings.get(0, "width") == 380 and D.files["AutoMindful/hud-0.txt"]:find("width=380", 1, true))
     Hud.panels[0].vitals.nextRefresh = 0; Hud.panels[0].vitals:update()
     assert(Hud.panels[0].vitals.width == 380)
     -- Every row says what it does, and what its default is.
@@ -223,7 +225,24 @@ do
     frame()
     local text = table.concat(D.drawn, "|")
     assert(text:find("below 75%", 1, true), text)
-    print("hud studio: warning lines as the panel reads them, snapping to the moodle's lines, reset")
+    -- Temperature in the game's degrees: a degree either side reads "more than
+    -- 1 C off", or with Fahrenheit shown, "more than 1.8 F off".
+    D.drawn = {}
+    local temperature = item(function(it) return it.kind == "warning" and it.metric.id == "TEMPERATURE" end)
+    studio.scroll = temperature.y - 20
+    frame()
+    assert(table.concat(D.drawn, "|"):find("more than 1 C off", 1, true))
+    local realCore = getCore
+    getCore = function() return {getOptionDisplayAsCelsius = function() return false end, getScreenWidth = function() return 1920 end,
+        getScreenHeight = function() return 1080 end, isDoingTextEntry = function() return false end} end
+    HudSettings.set(0, "theme", "field")
+    D.drawn = {}
+    frame()
+    assert(table.concat(D.drawn, "|"):find("more than 1.8 F off", 1, true), table.concat(D.drawn, "|"))
+    getCore = realCore
+    HudSettings.set(0, "theme", nil)
+    studio.scroll = 0
+    print("hud studio: warning lines as the panel reads them, snapping to the moodle's lines, reset, in the game's degrees")
 end
 
 do

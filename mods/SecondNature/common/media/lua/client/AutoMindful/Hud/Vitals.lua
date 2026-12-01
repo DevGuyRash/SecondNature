@@ -63,9 +63,12 @@ Vitals.colourInto = colourInto
 -- What to show now: the rows (headings and stats), and the summary.
 function Vitals:collect(now)
     local num, player = self.playerNum, self.player
-    if now >= self.nextMetrics or not self.metrics or self.metricsRevision ~= HudSettings.revision then
+    -- The list itself changes only with the order (or a new stat in the game):
+    -- not remade for every setting, nor every step of a slider.
+    local order = HudSettings.store(num).order or ""
+    if now >= self.nextMetrics or not self.metrics or self.metricsOrder ~= order then
         self.metrics, self.nextMetrics = Metrics.all(HudSettings.rank(num)), now + Vitals.metricsMs
-        self.metricsRevision = HudSettings.revision
+        self.metricsOrder = order
     end
     local grouped = HudSettings.get(num, "grouped") == true
     -- The strip draws no headings, so nothing in it can be folded away.
@@ -100,10 +103,14 @@ function Vitals:collect(now)
             end
         end
     end
-    -- A heading with nothing under it (and not folded) goes.
+    -- A heading with nothing under it (and not folded) goes; with only problems
+    -- on, a folded one goes too unless it holds one, so nothing showing still
+    -- means nothing is wrong.
+    local only = HudSettings.get(num, "onlyProblems") == true
     for index = #rows, 1, -1 do
         local row = rows[index]
-        if row.heading and not row.folded and (not rows[index + 1] or rows[index + 1].heading) then table.remove(rows, index) end
+        local empty = not rows[index + 1] or rows[index + 1].heading
+        if row.heading and ((not row.folded and empty) or (row.folded and only and row.problems == 0)) then table.remove(rows, index) end
     end
     for _, row in ipairs(rows) do
         if row.heading then row.color = colourInto({}, look, row.worst) end
@@ -526,6 +533,12 @@ function Vitals:rowAt(x, y)
     for _, row in ipairs(self.rows) do
         if row.shown and row.left and x >= row.left and x < row.right and y >= row.top and y < row.bottom then return row end
     end
+end
+
+-- A grip drag is scaled back by the font and split across the columns.
+function Vitals:sizeScale()
+    local columns = (self.style and self.style.colW and self.width > self.style.colW + 1) and 2 or 1
+    return math.max(1, self.line / 16) * columns
 end
 
 -- The strip sizes itself to its cells: no grip to resize it.

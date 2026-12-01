@@ -40,12 +40,13 @@ function Studio:new(player)
     local line = Theme.line()
     local width = math.floor(500 * math.max(1, line / 16) + 0.5)
     local height = math.floor(640 * math.max(1, line / 16) + 0.5)
-    local sw = read(function() return getCore():getScreenWidth() end, 1920)
-    local sh = read(function() return getCore():getScreenHeight() end, 1080)
+    -- On the survivor's part of the screen (split-screen too).
+    local Panel = require "AutoMindful/Hud/Panel"
+    local left, top, sw, sh = Panel.screen(num)
     height = math.min(height, sh - 40)
-    local x = tonumber(HudSettings.get(num, "studio.x")) or math.floor((sw - width) / 2)
-    local y = tonumber(HudSettings.get(num, "studio.y")) or math.floor((sh - height) / 2)
-    local o = ISPanel.new(self, math.max(0, math.min(x, sw - width)), math.max(0, math.min(y, sh - 60)), width, height)
+    local x = tonumber(HudSettings.get(num, "studio.x")) or (left + math.floor((sw - width) / 2))
+    local y = tonumber(HudSettings.get(num, "studio.y")) or (top + math.floor((sh - height) / 2))
+    local o = ISPanel.new(self, math.max(left, math.min(x, left + sw - width)), math.max(top, math.min(y, top + sh - 60)), width, height)
     o.player, o.playerNum, o.tab, o.scroll = player, num, "stats", 0
     o.background, o.border = false, false
     o.values, o.texts, o.flippedTexts, o.nextValues = {}, {}, {}, 0
@@ -90,7 +91,9 @@ function Studio:build()
             or "Drag where each stat starts to count as a problem: its colour turns there, and Only show problems shows it from there. The notches are the moodle's tiers."
         add({kind = "note", text = text, h = #Theme.wrap(text, self.width - 2 * self.pad - 8, self.font) * line + 10})
         local group
-        for _, metric in ipairs(Metrics.all(HudSettings.rank(num))) do
+        local order = HudSettings.store(num).order or ""
+        if self.metricsOrder ~= order or not self.metricList then self.metricList, self.metricsOrder = Metrics.all(HudSettings.rank(num)), order end
+        for _, metric in ipairs(self.metricList) do
             if metric.group ~= group then
                 group = metric.group
                 add({kind = "group", h = line + 16, group = group})
@@ -378,7 +381,8 @@ function Studio:slide(item, mx)
     local f = math.max(0, math.min(1, (mx - track[1]) / track[2]))
     local value = HudSettings.clampSlider(entry, entry.min + f * (entry.max - entry.min))
     if value ~= tonumber(HudSettings.get(self.playerNum, entry.key)) then
-        HudSettings.set(self.playerNum, entry.key, value ~= entry.default and value or nil)
+        -- Live while dragged; saved when let go.
+        HudSettings.preview(self.playerNum, entry.key, value ~= entry.default and value or nil)
     end
 end
 
@@ -523,7 +527,11 @@ function Studio:drawWarning(item, y, look)
     -- The words on the right: where it counts as a problem (made again when a setting changes).
     local words = item.wordsRevision == HudSettings.revision and item.words
     if words then
-    elseif metric.ideal then words = "more than " .. string.format("%g", math.floor(warn * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and " C" or "") .. " off"
+    elseif metric.ideal then
+        -- Degrees as the game's option shows them.
+        local celsius = metric.id ~= "TEMPERATURE" or read(function() return getCore():getOptionDisplayAsCelsius() end, true)
+        local degrees = celsius and warn or warn * 9 / 5
+        words = "more than " .. string.format("%g", math.floor(degrees * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and (celsius and " C" or " F") or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
     else
         -- As the panel reads it: a bar full when fine is a problem below the line.
@@ -584,7 +592,7 @@ function Studio:slideWarning(item, mx)
     for _, at in ipairs(metric.lines or {}) do
         if not metric.ideal and math.abs(value - at) <= (item.hi - item.lo) * 0.015 then value = at end
     end
-    HudSettings.setWarn(self.playerNum, metric, value)
+    HudSettings.setWarn(self.playerNum, metric, value, true)
 end
 
 function Studio:drawScrollbar(look)
@@ -749,7 +757,9 @@ function Studio:release(x, y)
     local press = self.press
     self.press = nil
     if not press then return true end
-    if press.kind == "window" then
+    if press.kind == "slider" then
+        HudSettings.save(self.playerNum)
+    elseif press.kind == "window" then
         local store = HudSettings.store(self.playerNum)
         store["studio.x"], store["studio.y"] = math.floor(self:getX()), math.floor(self:getY())
         HudSettings.save(self.playerNum)
@@ -902,12 +912,6 @@ function Studio.open(player, tab)
     window:setVisible(true)
     if window.bringToTop then window:bringToTop() end
     return window
-end
-
-function Studio.toggle(player, tab)
-    local window = Studio.windows[player:getPlayerNum()]
-    if window and window:getIsVisible() then return window:close() end
-    return Studio.open(player, tab)
 end
 
 return Studio

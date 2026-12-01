@@ -3,7 +3,8 @@
 -- a stat a moodle shows reads through that moodle's own value and tier lines
 -- (MoodleClock.kinds), so the panel and the moodle never disagree, and the
 -- moodle's first tier is where a stat starts to count as a problem. Every
--- other moodle the game has is one too, read as its tier (0 to 4). A few
+-- other moodle the game has is one too, read as its tier (0 to 4), and every
+-- moodle another mod registers. A few
 -- metrics are neither (health, body heat, felt infection, a cold, carried
 -- weight, body weight and the nutrition values). A stat the survivor could not
 -- know about (zombie infection) is left out.
@@ -262,6 +263,26 @@ local function derived()
                 good = not m.positive and "low" or nil, min = 0, max = 4, lines = {0.5, 1.5, 2.5, 3.5}, warn = not m.positive and 0.5 or nil,
                 moodle = m.name, icon = moodleIcon .. m.icon .. ".png", read = moodleLevel(m.name),
                 format = function(value) return value >= 0.5 and ("Tier " .. math.floor(value + 0.5)) or "None" end}
+        end
+    end
+    -- Moodles other mods register (the game's moodle registry): any that is
+    -- not one of the game's own, by its tier.
+    local registry = Registries and Registries.MOODLE_TYPE
+    local registered = registry and read(function() return registry:values() end, nil)
+    local count = registered and read(function() return registered:size() end, 0) or 0
+    if count > 0 then
+        local vanilla = {}
+        for name, kind in pairs(MoodleType or {}) do if type(name) == "string" and name:match("^[%u_]+$") then vanilla[tostring(kind)] = true end end
+        for index = 0, count - 1 do
+            local kind = read(function() return registered:get(index) end, nil)
+            local id = kind and tostring(kind)
+            if id and not vanilla[id] then
+                local short = id:match("([^:/%.]+)$") or id
+                list[#list + 1] = {id = "moodle:" .. id, group = "Moodles", label = words(short), level = true, good = "low",
+                    about = "A moodle another mod adds (" .. id .. "), by its tier.", min = 0, max = 4, lines = {0.5, 1.5, 2.5, 3.5}, warn = 0.5,
+                    read = function(player) return player:getMoodles():getMoodleLevel(kind) end,
+                    format = function(value) return value >= 0.5 and ("Tier " .. math.floor(value + 0.5)) or "None" end}
+            end
         end
     end
     -- With nutrition off in the sandbox, weight and food values mean nothing.

@@ -430,7 +430,7 @@ do
     local vehicle=p.getVehicle
     function p:getVehicle() error("test error") end
     for _=1,200 do T.now=T.now+250; Events.OnPlayerUpdate.callback(p) end
-    assert(C.status(p).active and alerted(p,"keeps retrying") and p.data.AutoMindfulRecovery)
+    assert(C.status(p).active and alerted(p,"keeps retrying") and p.data.SecondNatureResume=="recovery")
     p.getVehicle=vehicle
     T.add(p.inventory,T.water({thirst=-.8})); p.values.THIRST,p.thirstMoodle=.5,3
     for _=1,300 do T.now=T.now+250; Events.OnPlayerUpdate.callback(p); if queue(p)[1] then break end end
@@ -442,7 +442,7 @@ do
     local p=survivor(); p.meditation,p.xp=9,9000
     assert(C.start(p,"meditation",false)); p.meditation,p.xp=10,10000
     for _=1,40 do step(p); if queue(p)[1] then queue(p)[1]:perform() end end
-    assert(C.status(p).mode=="recovery" and p.data.AutoMindfulRecovery,C.status(p).mode)
+    assert(C.status(p).mode=="recovery" and p.data.SecondNatureResume=="recovery",C.status(p).mode)
     C.stop(p)
 end
 do
@@ -450,16 +450,62 @@ do
     p.data.AutoMindfulRecovery=true
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(p) end
     assert(C.status(p).active and C.status(p).mode=="recovery","On when they left, on when they are back")
-    C.stop(p); assert(p.data.AutoMindfulRecovery==nil)
+    -- The pre-0.7.7 key (Autopilot only) is read once and replaced by the job key.
+    assert(p.data.AutoMindfulRecovery==nil and p.data.SecondNatureResume=="recovery")
+    C.stop(p); assert(p.data.AutoMindfulRecovery==nil and p.data.SecondNatureResume==nil)
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(p) end
     assert(not C.status(p).active,"Stopped stays stopped")
-    p=survivor(); p.data.AutoMindfulRecovery=true
+    p=survivor(); p.data.SecondNatureResume="recovery"
     O.resumeRecovery=function() return false end
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(p) end
     assert(not C.status(p).active)
     O.resumeRecovery=function() return true end
 end
-passed("only Stop ends it; setbacks back off, are announced, and it survives a reload")
+do
+    -- Any job left running carries on after loading: here Meditation training.
+    local p=survivor()
+    assert(C.start(p,"meditation",false) and p.data.SecondNatureResume=="meditation", tostring(p.data.SecondNatureResume))
+    local fresh=survivor(); fresh.data.SecondNatureResume=p.data.SecondNatureResume
+    C.stop(p)
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(fresh) end
+    assert(C.status(fresh).active and C.status(fresh).mode=="meditation", tostring(C.status(fresh).mode))
+    C.stop(fresh); assert(fresh.data.SecondNatureResume==nil,"Stop ends it for good")
+    -- A tier job keeps its tier.
+    local R=require "AutoMindful/Recovery"
+    local tiered=survivor(); R.rememberJob(tiered,"meditateTo",2)
+    local mode,tier=R.rememberedJob(tiered)
+    assert(tiered.data.SecondNatureResume=="meditateTo:2" and mode=="meditateTo" and tier==2)
+    -- After an automatic rejoin with nothing left running, Autopilot takes over;
+    -- after one the player made, nothing starts.
+    local automatic=true
+    package.loaded["AutoMindful/Rejoin"]={takeAutomaticJoin=function() local was=automatic; automatic=false; return was end}
+    O.rejoinAutopilot=function() return true end
+    local idle=survivor()
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(idle) end
+    assert(C.status(idle).active and C.status(idle).mode=="recovery","nobody at the keyboard after a rejoin: Autopilot")
+    C.stop(idle)
+    local manual=survivor()
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(manual) end
+    assert(not C.status(manual).active,"a join the player made starts nothing by itself")
+    -- With the setting off, an automatic rejoin starts nothing either.
+    automatic=true; O.rejoinAutopilot=function() return false end
+    local off=survivor()
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(off) end
+    assert(not C.status(off).active)
+    package.loaded["AutoMindful/Rejoin"]=nil
+    -- The player's own Stop during the wait before carrying on wins: nothing starts.
+    local waiting=survivor(); waiting.data.SecondNatureResume="meditation"
+    T.now=T.now+250; Events.OnPlayerUpdate.callback(waiting)
+    assert(C.start(waiting,"recovery",false)); C.stop(waiting)
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(waiting) end
+    assert(not C.status(waiting).active,"Stop settles what was waiting to carry on")
+    -- A remembered job that never starts (here an unknown mode) is tried for a
+    -- while, then forgotten.
+    local stale=survivor(); stale.data.SecondNatureResume="retired-mode"
+    for _=1,4000 do T.now=T.now+1000; Events.OnPlayerUpdate.callback(stale) end
+    assert(not C.status(stale).active and stale.data.SecondNatureResume==nil,tostring(stale.data.SecondNatureResume))
+end
+passed("only Stop ends it; setbacks back off, are announced, and the job left running survives a reload or a rejoin")
 
 -- Warnings ------------------------------------------------------------------
 do

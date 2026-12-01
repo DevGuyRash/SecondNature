@@ -114,6 +114,8 @@ test("Meditate To uses live tier, not displayed cache, XP or mere action complet
     local s=settles(p)
     assert(s.phase=="complete" and s.message:find("Strong Mindfulness",1,true))
     assert(a.stopped and not a.autoMindfulFinished and count(p,"Meditation")==1 and #p.cards==1)
+    -- Reached: nothing is carried on after the next load.
+    assert(p:getModData().SecondNatureResume==nil, tostring(p:getModData().SecondNatureResume))
 end)
 
 test("Yoga To naturally repeats a failed pose session, then accepts a higher raw Zen tier",function()

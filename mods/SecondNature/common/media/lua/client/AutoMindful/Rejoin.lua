@@ -29,7 +29,7 @@ local FILE = "AutoMindful/rejoin.txt"
 -- since: when the first of the tries in a row began (for "Keep trying for").
 -- pok: the game said the join under way connected (the evidence menuStart needs).
 -- last: when the last try began (a streak long cold starts again).
-local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok"}
+local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "joinedAuto", "dropped"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -216,7 +216,8 @@ function Rejoin.hook()
     -- aborting our try while it connects is a no, kept like Cancel.
     local back = ConnectToServer.onBackButton
     if back then ConnectToServer.onBackButton = function(self, ...)
-        if Rejoin.auto and self.connecting and not Rejoin.pressingBack then pcall(Rejoin.cancel) end
+        if Rejoin.auto and self.connecting and not Rejoin.pressingBack and not Rejoin.workshopQuit then pcall(Rejoin.cancel) end
+        Rejoin.workshopQuit = nil
         -- A join given up on is not the server to remember.
         if self.connecting then pcall(Rejoin.dropPending) end
         Rejoin.auto = false
@@ -242,6 +243,7 @@ function Rejoin.hook()
     if coop then ConnectToServer.connectCoop = function(self, ...)
         Rejoin.auto, Rejoin.joining = false, nil
         pcall(Rejoin.dropPending)
+        pcall(function() local data = Rejoin.load(); data.joinedAuto, data.dropped = nil, nil; Rejoin.save(data) end)
         return coop(self, ...)
     end end
     local onConnected = ConnectToServer.OnConnected
@@ -264,6 +266,12 @@ local function promote(data)
     if not data.pip or data.pip == "" or not data.puser or data.puser == "" then return false end
     data.ip, data.port, data.name, data.user = data.pip, data.pport, data.pname, data.puser
     local auto = data.pauto == "1"
+    -- Kept for the game about to load: its Lua starts afresh, so it reads this
+    -- back once (Rejoin.takeAutomaticJoin) to carry on with Autopilot. Only a
+    -- rejoin after the server went away counts: the join when the game starts
+    -- has the player right there.
+    data.joinedAuto = (auto and data.dropped == "1") and "1" or nil
+    data.dropped = nil
     data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat, data.pok = nil, nil, nil, nil, nil, nil, nil
     -- A join the player made themselves: a fresh start, whatever held it.
     if not auto then data.tries, data.since, data.last, data.held, data.told = nil, nil, nil, nil, nil end
@@ -279,6 +287,8 @@ function Rejoin.connected()
     -- rejoining waits until the player has joined again themselves.
     local exists = read(function() return checkSavePlayerExists() end, true)
     data.newCharacter = (auto and not exists) and "1" or nil
+    -- A new character is the player's to make: no Autopilot on it.
+    if data.newCharacter then data.joinedAuto = nil end
     Rejoin.save(data)
 end
 
@@ -317,6 +327,17 @@ function Rejoin.menuStart()
     Rejoin.save(data)
 end
 
+-- Whether the game just loaded came from an automatic rejoin. Read once: a
+-- later respawn or load in the same session is not a rejoin.
+function Rejoin.takeAutomaticJoin()
+    if not isClient() then return false end
+    local data = Rejoin.load()
+    if data.joinedAuto ~= "1" then return false end
+    data.joinedAuto = nil
+    Rejoin.save(data)
+    return true
+end
+
 -- The character died on the server: the game's own Exit leads to the menu,
 -- where a new character is the player's to make, not a rejoin's.
 function Rejoin.died(player)
@@ -338,8 +359,72 @@ end
 
 -- ------------------------------------------------------------------ the tick
 
+Rejoin.workshopStallMs = 300000
+
+-- A server whose mods changed, or that needs ones not installed yet, shows the
+-- game's Workshop screen before the join can go on. A join of ours presses its
+-- Install as soon as the game allows it (once it has the items' details), as
+-- the player would. A download that fails goes back to the connect screen with
+-- Disconnect, so the next try comes round as for any failed try. Returns true
+-- while that screen is up.
+function Rejoin.workshop()
+    local screen = ServerWorkshopItemScreen and ServerWorkshopItemScreen.instance
+    if not visible(screen) then
+        Rejoin.installPressed, Rejoin.installGaveUp, Rejoin.workshopSeen, Rejoin.workshopMoved = nil, nil, nil, nil
+        return false
+    end
+    if Rejoin.auto ~= true or not Options.rejoinInstallMods() then return true end
+    if not Rejoin.workshopSeen then
+        -- The server answered: "Keep trying for" (time without an answer) starts
+        -- again, so a long download does not use it up.
+        Rejoin.workshopSeen = true
+        local data = Rejoin.load()
+        data.since = tostring(getTimestampMs())
+        Rejoin.save(data)
+        Rejoin.data = data
+    end
+    local prompt = read(function() return getText("UI_ServerWorkshopItemScreen_Prompt") end, nil)
+    local label = screen.label and screen.label.name
+    -- A download that has not moved for five minutes (Steam offline, or the
+    -- server gone meanwhile) is a failed try too.
+    local moved = 0
+    for _, entry in ipairs(screen.listbox and screen.listbox.items or {}) do
+        local item = entry.item or {}
+        moved = moved + (tonumber(item.downloaded) or 0) + (item.details and 1 or 0)
+    end
+    local now = getTimestampMs()
+    if not Rejoin.workshopMoved or Rejoin.workshopMoved.amount ~= moved then Rejoin.workshopMoved = {amount = moved, at = now} end
+    local stalled = now - Rejoin.workshopMoved.at > Rejoin.workshopStallMs
+    if (prompt and label and label ~= prompt) or stalled then
+        -- The game put an error where its prompt was (before or after Install):
+        -- this try failed. Its Disconnect ends it like a failed connect, not a
+        -- player's Abort, so the next try comes round.
+        if not Rejoin.installGaveUp then
+            Rejoin.installGaveUp, Rejoin.workshopQuit, Rejoin.pressingBack = true, true, true
+            pcall(function() screen:onButtonDisconnect() end)
+            Rejoin.pressingBack = nil
+        end
+        return true
+    end
+    local button = screen.installButton
+    local ready = button and (button.enable == true or read(function() return button:isEnabled() end, false) == true)
+    if ready and not Rejoin.installPressed then
+        Rejoin.installPressed = true
+        pcall(function() screen:onButtonInstall() end)
+    end
+    local data = Rejoin.data or Rejoin.load()
+    local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
+    -- A note the player may close: closing it hides it, the join goes on.
+    if data.told ~= "installing" then
+        Rejoin.show({{"Rejoining ", colors.muted}, {name, colors.text}},
+            {{Rejoin.installPressed and "Installing the mods the server needs first." or "Waiting for the list of mods the server needs.", colors.muted}}, false, "installing")
+    end
+    return true
+end
+
 function Rejoin.tick()
     if not Options.autoRejoin() or Rejoin.cancelled then Rejoin.hide(); return end
+    if Rejoin.workshop() then return end
     local failed = Rejoin.failedTry()
     local data = Rejoin.data or Rejoin.load()
     Rejoin.data = data
@@ -496,6 +581,10 @@ function Rejoin.disconnectScreen(ui, reason)
     -- on this screen): a remembered server is enough; the menu checks the rest.
     local data = Rejoin.load()
     if not data.ip or not data.user or data.newCharacter or data.held then return end
+    -- The server went away under the player: the rejoin that follows is one
+    -- nobody may be there for.
+    data.dropped = "1"
+    Rejoin.save(data)
     local update = ui.update
     local deadline = getTimestampMs() + Options.rejoinDelayMs()
     -- The game cleared every UI element on the way here: a panel from before is gone.

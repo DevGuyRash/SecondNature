@@ -32,7 +32,7 @@ Events = {OnFETick = {Add = function() end}, OnGameStart = {Add = function() end
 
 local delayIndex, rejoinOn, intervalS, forMinutes = 3, true, 30, 60
 local seconds = {0, 5, 10, 15, 30, 60}
-package.loaded["AutoMindful/Options"] = {autoRejoin = function() return rejoinOn end,
+package.loaded["AutoMindful/Options"] = {autoRejoin = function() return rejoinOn end, rejoinInstallMods = function() return true end,
     rejoinDelayMs = function() return seconds[delayIndex] * 1000 end,
     rejoinIntervalMs = function() return intervalS * 1000 end,
     rejoinForMs = function() return forMinutes * 60000 end,
@@ -491,4 +491,115 @@ do
     assert(Rejoin.load().pip == nil, "aborted: not remembered")
 end
 print("PASS a cold streak starts again, one retry always happens, an unused join-at-once is dropped")
+do
+    -- The game a rejoin loads hears once that the join was automatic, so
+    -- Autopilot can take over; a join the player made says nothing.
+    local data = Rejoin.load()
+    -- The join when the game starts (no server went away): the player is right there.
+    data.pip, data.pport, data.pname, data.puser, data.pauto = "10.0.0.9", "16261", "Auto", "alice", "1"
+    Rejoin.save(data)
+    client = false
+    Rejoin.connected()
+    client = true
+    assert(Rejoin.takeAutomaticJoin() == false, "a launch-time join is not one nobody is there for")
+    -- After the server went away (the disconnect screen marks it): told once.
+    data = Rejoin.load()
+    data.pip, data.pport, data.pname, data.puser, data.pauto, data.dropped = "10.0.0.9", "16261", "Auto", "alice", "1", "1"
+    Rejoin.save(data)
+    client = false
+    Rejoin.connected()
+    client = true
+    assert(Rejoin.takeAutomaticJoin() == true and Rejoin.takeAutomaticJoin() == false, "told once")
+    -- A rejoin that finds the character dead: the new one is the player's to make.
+    data = Rejoin.load()
+    data.pip, data.pport, data.pname, data.puser, data.pauto, data.dropped = "10.0.0.9", "16261", "Auto", "alice", "1", "1"
+    Rejoin.save(data)
+    savedPlayer = false
+    client = false
+    Rejoin.connected()
+    client = true
+    savedPlayer = true
+    assert(Rejoin.takeAutomaticJoin() == false, "no Autopilot on a character that is not there")
+    data = Rejoin.load(); data.newCharacter = nil; Rejoin.save(data)
+    data = Rejoin.load()
+    data.pip, data.pport, data.pname, data.puser, data.pauto = "10.0.0.9", "16261", "Mine", "alice", nil
+    Rejoin.save(data)
+    Rejoin.connected()
+    assert(Rejoin.takeAutomaticJoin() == false, "the player's own join")
+    -- Single player is never a rejoin.
+    data = Rejoin.load(); data.joinedAuto = "1"; Rejoin.save(data)
+    client = false
+    assert(Rejoin.takeAutomaticJoin() == false)
+end
+print("PASS a rejoin tells the game it loads, once, that it was automatic")
+
+do
+    -- The server's mods changed: the game's Workshop screen asks to install them
+    -- before the join can go on. A join of ours presses Install once the game
+    -- enables it; a failed download goes back with Disconnect; the player's own
+    -- join is left alone.
+    local pressed, left = 0, 0
+    local screen = {visibleNow = true, label = {name = "UI_ServerWorkshopItemScreen_Prompt"}, installButton = {enable = false}}
+    function screen:getIsVisible() return self.visibleNow end
+    function screen:onButtonInstall() pressed = pressed + 1; self.installButton.enable = false end
+    function screen:onButtonDisconnect() left = left + 1; self.visibleNow = false end
+    ServerWorkshopItemScreen = {instance = screen}
+    client = false
+    Rejoin.auto = true
+    assert(Rejoin.workshop() == true and pressed == 0, "waits for the game to have the items' details")
+    screen.installButton.enable = true
+    Rejoin.workshop(); Rejoin.workshop()
+    assert(pressed == 1, "Install pressed once")
+    screen.label.name = "Download failed"
+    Rejoin.workshop(); Rejoin.workshop()
+    assert(left == 1, "a failed download goes back for the next try")
+    assert(Rejoin.workshop() == false, "screen gone")
+    -- An error before Install was ever pressed (the item list could not be read): the same.
+    screen.visibleNow, screen.label.name, screen.installButton.enable = true, "Could not read the item list", false
+    Rejoin.workshop()
+    assert(left == 2 and pressed == 1, "an error before Install goes back too")
+    assert(Rejoin.workshop() == false, "screen gone (a frame without it, as the game ticks)")
+    -- A download that does not move for five minutes goes back too.
+    screen.visibleNow, screen.label.name, screen.installButton.enable = true, "UI_ServerWorkshopItemScreen_Prompt", true
+    screen.listbox = {items = {{item = {details = true, downloaded = 100}}}}
+    Rejoin.workshop()
+    assert(pressed == 2)
+    now = now + 299000; Rejoin.workshop()
+    assert(left == 2, "still moving within five minutes")
+    now = now + 2000; Rejoin.workshop()
+    assert(left == 3, "stalled for five minutes: a failed try")
+    screen.listbox = nil
+    -- The game answers a Disconnect there by pressing Back on its connect screen
+    -- while it still says connecting: that is not the player's Abort, so
+    -- rejoining is not cancelled and the next try comes round.
+    Rejoin.workshop() -- hidden a frame: a new screen
+    screen.visibleNow, screen.label.name = true, "Download failed"
+    local connect = ConnectToServer.instance
+    function screen:onButtonDisconnect()
+        left = left + 1; self.visibleNow = false
+        connect.connecting = true
+        connect:onBackButton()
+        connect.connecting = false
+    end
+    Rejoin.cancelled = nil
+    Rejoin.workshop()
+    local held = Rejoin.load().held
+    assert(left == 4 and not Rejoin.cancelled and held ~= "cancel", "a failed download is a failed try, not a cancel")
+    Rejoin.workshop()
+    Rejoin.auto = true
+    -- The player's own join: nothing pressed.
+    screen.visibleNow, screen.label.name, screen.installButton.enable = true, "UI_ServerWorkshopItemScreen_Prompt", true
+    Rejoin.auto = false
+    Rejoin.workshop()
+    assert(pressed == 2, "the player's own join is left to them")
+    -- Closing the note hides it; the join (and rejoining) goes on.
+    Rejoin.auto = true
+    local data = Rejoin.load(); data.told = "installing"; Rejoin.save(data); Rejoin.data = data
+    assert(Rejoin.workshop() == true and not Rejoin.cancelled)
+    data.told = nil; Rejoin.save(data)
+    ServerWorkshopItemScreen = nil
+    Rejoin.auto = nil
+end
+print("PASS a rejoin installs the server's mod updates the game asks for")
+
 print("Rejoin PASS")

@@ -121,11 +121,32 @@ end
 
 -- Saved with the survivor, so the job can go on after loading. In multiplayer
 -- the server keeps the survivor, so it has to be told.
-function Recovery.remember(player, on)
-    Saved.set(player, "AutoMindfulRecovery", on or nil)
+-- The job to carry on with after loading: Autopilot, or the training, practice
+-- or tier job left running ("mode" or "mode:tier"). Kept with the survivor, and
+-- cleared only when a job really ends (Stop, done, refused, death), not when the
+-- game or the connection closes.
+local resumeKey = "SecondNatureResume"
+function Recovery.rememberJob(player, mode, tier)
+    Saved.set(player, resumeKey, mode and (mode .. (tier ~= nil and (":" .. tostring(tier)) or "")) or nil)
+    -- Before 0.7.7 only Autopilot was kept, under its own key.
+    if player:getModData().AutoMindfulRecovery ~= nil then Saved.set(player, "AutoMindfulRecovery", nil) end
 end
 
-function Recovery.remembered(player) return player:getModData().AutoMindfulRecovery == true end
+-- Autopilot on (it is the job to carry on with) or off.
+function Recovery.remember(player, on) Recovery.rememberJob(player, on and "recovery" or nil) end
+
+-- mode, tier of the job to carry on with, or nil.
+function Recovery.rememberedJob(player)
+    local data = player:getModData()
+    local value = data[resumeKey]
+    if type(value) == "string" and value ~= "" then
+        local mode, tier = value:match("^([^:]+):?(.*)$")
+        return mode, tonumber(tier) or (tier ~= "" and tier or nil)
+    end
+    if data.AutoMindfulRecovery == true then return "recovery" end
+end
+
+function Recovery.remembered(player) return Recovery.rememberedJob(player) == "recovery" end
 
 function Recovery.ended(player)
     Fluids.allowTainted = false

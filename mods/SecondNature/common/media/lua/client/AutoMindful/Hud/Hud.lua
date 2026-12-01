@@ -65,12 +65,14 @@ function Hud.syncAll()
     end
 end
 
--- A setting changed (from the HUD tab or the quick menu). Turning a panel on
--- also undoes the HUD key's hiding, or nothing would appear.
+-- A setting changed (from the HUD tab or the quick menu). Turning on a panel
+-- that was off also undoes the HUD key's hiding, or nothing would appear.
 function Hud.set(player, key, value)
     local num = player:getPlayerNum()
+    local before = HudSettings.get(num, key)
+    local function off(v) return v == false or v == "off" end
     for _, kind in ipairs(Hud.kinds) do
-        if kind.key == key and value ~= false and value ~= "off" then HudSettings.store(num).hidden = nil end
+        if kind.key == key and off(before) and not off(value) then HudSettings.store(num).hidden = nil end
     end
     HudSettings.set(num, key, value)
     Hud.sync(player)
@@ -98,15 +100,26 @@ function Hud.quickMenu(player, panel, into)
     end
     local key = panel and panel.key or "vitals"
     menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end)
+    if key == "body" then
+        -- When the figure shows: the choices other than Hidden (that is Hide above).
+        local mode = HudSettings.get(num, "body")
+        for _, choice in ipairs(HudSettings.byKey.body.choices) do
+            if choice[1] ~= "off" then
+                local option = menu:addOption("Show " .. choice[2]:lower(), player, function() Hud.set(player, "body", choice[1]) end)
+                if option and mode == choice[1] then menu:setOptionChecked(option, true) end
+            end
+        end
+    end
     for _, entry in ipairs(HudSettings.schema) do
-        if entry.quick and entry.kind == "toggle" and entry.key ~= "vitals" then
+        -- Quick toggles for this panel: only problems is the Vitals panel's.
+        if entry.quick and entry.kind == "toggle" and entry.key ~= "vitals" and not (key == "body" and entry.key == "onlyProblems") then
             local value = HudSettings.get(num, entry.key) == true
             local option = menu:addOption(entry.label, player, function() Hud.set(player, entry.key, not value) end)
             if option and value then menu:setOptionChecked(option, true) end
         end
     end
-    if panel and panel:docked() then
-        menu:addOption("Separate the panels", player, function() Hud.set(player, "dock", nil) end)
+    if panel and panel:docked() and panel:partner() then
+        menu:addOption("Separate the panels", player, function() Hud.set(player, "dock", false) end)
     end
     if panel then menu:addOption("Reset position", player, function() panel:resetPosition() end) end
     menu:addOption("HUD settings...", player, function()

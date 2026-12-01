@@ -1,13 +1,17 @@
 -- What every HUD panel shares: its place on the survivor's part of the screen
 -- (kept inside it, remembered after a real drag, reset on request), and
--- docking: dropped beside the other panel it snaps to its side, and the two
--- then move as one until separated from the quick menu.
+-- docking: the body figure sits flush against the Vitals panel's side (the
+-- right, unless dropped on the left), the two move, resize and stay on screen
+-- as one until separated from the quick menu; dropped beside each other again,
+-- they dock again.
 require "ISUI/ISPanel"
 require "ISUI/ISToolTip"
 local HudSettings = require "AutoMindful/Hud/HudSettings"
 
 local Panel = ISPanel:derive("SecondNatureHudPanel")
 Panel.snap = 16
+-- A press and release this close (pixels) is a click, not a drag.
+Panel.clickSlop = 3
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -91,7 +95,42 @@ function Panel:partner()
 end
 Panel.isHudPanel = true
 
-function Panel:docked() return HudSettings.get(self.playerNum, "dock") == true end
+-- Docked unless separated ("dock" false); a reset docks them again.
+function Panel:docked() return HudSettings.get(self.playerNum, "dock") ~= false end
+
+-- The pair, when both are up: the Vitals panel and the body figure.
+function Panel:pair()
+    local Hud = require "AutoMindful/Hud/Hud"
+    local panels = Hud.panels[self.playerNum]
+    if panels and panels.vitals and panels.body then return panels.vitals, panels.body end
+end
+
+-- Docked: the other panel placed flush against `anchor` (the one being
+-- dragged, else the Vitals panel), level with it, and the pair kept inside
+-- the survivor's screen as one box.
+function Panel:arrangeDock(anchor)
+    if not self:docked() then return end
+    local vitals, body = self:pair()
+    if not vitals then return end
+    -- The one under the mouse leads, whoever asks.
+    anchor = (body.moving and body) or (vitals.moving and vitals) or anchor or vitals
+    local right = HudSettings.get(self.playerNum, "dockSide") ~= "left"
+    if anchor == vitals then
+        body:setX(right and (vitals:getX() + vitals.width) or (vitals:getX() - body.width))
+        body:setY(vitals:getY())
+    else
+        vitals:setX(right and (body:getX() - vitals.width) or (body:getX() + body.width))
+        vitals:setY(body:getY())
+    end
+    local left, top, width, height = Panel.screen(self.playerNum)
+    local x0 = math.min(vitals:getX(), body:getX())
+    local dx = math.max(left, math.min(x0, left + width - vitals.width - body.width)) - x0
+    local y0 = vitals:getY()
+    local dy = math.max(top, math.min(y0, top + height - body.height)) - y0
+    if dx ~= 0 or dy ~= 0 then
+        for _, panel in ipairs({vitals, body}) do panel:setX(panel:getX() + dx); panel:setY(panel:getY() + dy) end
+    end
+end
 
 -- Inside the survivor's screen, at least the given height of it showing.
 function Panel:clamp(height)
@@ -104,7 +143,7 @@ function Panel:resetPosition()
     local left, top = Panel.screen(self.playerNum)
     self:setX(left + self.home[1]); self:setY(top + self.home[2])
     local store = HudSettings.store(self.playerNum)
-    store[self.key .. ".x"], store[self.key .. ".y"], store.dock = nil, nil, nil
+    store[self.key .. ".x"], store[self.key .. ".y"], store.dock, store.dockSide = nil, nil, nil, nil
     HudSettings.save(self.playerNum)
 end
 
@@ -114,36 +153,36 @@ function Panel:remember()
     HudSettings.save(self.playerNum)
 end
 
--- Dropped within a few pixels of the other panel's side, level with it: snapped
--- beside it, and from then on they move together.
+-- Dropped within a few pixels of the other panel's side, level with it: they
+-- dock, on that side.
 function Panel:dockTo(other)
     if not other then return false end
     local gapRight = math.abs(self:getX() - (other:getX() + other.width))
     local gapLeft = math.abs((self:getX() + self.width) - other:getX())
     local overlap = self:getY() < other:getY() + other.height and other:getY() < self:getY() + self.height
     if not overlap or math.min(gapRight, gapLeft) > Panel.snap then return false end
-    self:setX(gapRight <= gapLeft and (other:getX() + other.width) or (other:getX() - self.width))
-    self:setY(other:getY())
-    HudSettings.set(self.playerNum, "dock", true)
-    other:remember()
+    -- Which side of the Vitals panel the figure is on.
+    local selfRight = gapRight <= gapLeft
+    local bodyRight = (self.key == "body") == selfRight
+    HudSettings.store(self.playerNum).dockSide = (not bodyRight) and "left" or nil
+    HudSettings.set(self.playerNum, "dock", nil)
+    self:arrangeDock(other)
     return true
 end
 
--- Moving one docked panel moves the other the same way.
-function Panel:follow(dx, dy)
-    if not self.moving or not self:docked() then return end
-    local other = self:partner()
-    if other then other:setX(other:getX() + dx); other:setY(other:getY() + dy) end
+-- Moving one docked panel brings the other along.
+function Panel:follow()
+    if self.moving then self:arrangeDock(self) end
 end
 
 function Panel:onMouseMove(dx, dy)
     ISPanel.onMouseMove(self, dx, dy)
-    self:follow(dx, dy)
+    self:follow()
 end
 
 function Panel:onMouseMoveOutside(dx, dy)
     ISPanel.onMouseMoveOutside(self, dx, dy)
-    self:follow(dx, dy)
+    self:follow()
     self:hideTip()
 end
 
@@ -160,15 +199,21 @@ function Panel:dropped(x, y, inside)
     local at = self.pressedAt
     self.pressedAt = nil
     if not at then return end
-    if at[1] == self:getX() and at[2] == self:getY() then
+    if math.abs(at[1] - self:getX()) <= Panel.clickSlop and math.abs(at[2] - self:getY()) <= Panel.clickSlop then
+        -- A shaky click: back where it was, nothing saved.
+        self:setX(at[1]); self:setY(at[2])
+        if self:docked() then self:arrangeDock(self) end
         if inside and self.clicked then self:clicked(x, y) end
         return
     end
     local partner = self:partner()
-    if not self:docked() and partner and partner:getIsVisible() then self:dockTo(partner) end
+    if self:docked() and partner then
+        self:arrangeDock(self)
+    elseif partner and partner:getIsVisible() then
+        self:dockTo(partner)
+    end
     self:remember()
-    local other = self:docked() and self:partner()
-    if other then other:remember() end
+    if self:docked() and partner then partner:remember() end
 end
 
 function Panel:onMouseUp(x, y)

@@ -40,11 +40,12 @@ function ISPanel:derive(name) local cls = setmetatable({Type = name}, {__index =
 function ISPanel.new(cls, x, y, w, h) return setmetatable({x = x, y = y, width = w, height = h, visible = true}, cls) end
 function ISPanel:initialise() end
 function ISPanel:update() end
-function ISPanel:onMouseUp() end
-function ISPanel:onMouseMoveOutside() end
-function ISPanel:onMouseMove() end
-function ISPanel:onMouseDown() return true end
-function ISPanel:onMouseUpOutside() end
+-- Dragging as the game's ISPanel does: pressed with moveWithMouse, it follows the mouse until released.
+function ISPanel:onMouseDown() if self.moveWithMouse then self.moving = true end return true end
+function ISPanel:onMouseMove(dx, dy) if self.moving then self.x, self.y = self.x + dx, self.y + dy end end
+function ISPanel:onMouseMoveOutside(dx, dy) if self.moving then self.x, self.y = self.x + dx, self.y + dy end end
+function ISPanel:onMouseUp() self.moving = false end
+function ISPanel:onMouseUpOutside() self.moving = false end
 function ISPanel:addToUIManager() self.added = true end
 function ISPanel:removeFromUIManager() self.added = false end
 function ISPanel:setVisible(v) self.visible = v end
@@ -219,7 +220,7 @@ do
     Hud.quickMenu(player, vitals)
     local names = {}
     for _, o in ipairs(menus[1].options) do names[#names + 1] = o.name end
-    assert(table.concat(names, ",") == "Hide this panel,Only show problems,Lock in place,Reset position,HUD settings...", table.concat(names, ","))
+    assert(table.concat(names, ",") == "Hide this panel,Only show problems,Lock in place,Separate the panels,Reset position,HUD settings...", table.concat(names, ","))
     menus[1].options[1].fn()
     assert(Hud.panels[0].vitals == nil and not vitals.added and HudSettings.get(0, "vitals") == false, "hidden from its own menu")
     Hud.set(player, "vitals", true)
@@ -229,10 +230,15 @@ do
     assert(Hud.panels[0].vitals == nil and Hud.panels[0].body == nil and HudSettings.get(0, "vitals") == true)
     Hud.toggle(player)
     assert(Hud.panels[0].vitals and Hud.panels[0].body, "the HUD key brings them back")
-    -- Hidden with the key, then a panel turned on in the HUD tab: it shows.
+    -- Hidden with the key: choosing a panel's mode again (it was on) keeps
+    -- everything hidden; turning on a panel that was off brings the HUD back.
+    Hud.set(player, "body", "off")
     Hud.toggle(player)
     Hud.set(player, "vitals", true)
-    assert(Hud.panels[0].vitals and HudSettings.store(0).hidden == nil)
+    assert(Hud.panels[0].vitals == nil and HudSettings.store(0).hidden == true, "still hidden")
+    Hud.set(player, "body", "always")
+    assert(Hud.panels[0].vitals and Hud.panels[0].body and HudSettings.store(0).hidden == nil)
+    Hud.set(player, "body", nil)
     -- The survivor dies: the panel goes.
     dead = true
     Hud.sync(player)
@@ -288,6 +294,7 @@ do
     function getPlayerScreenWidth() return 800 end
     function getPlayerScreenHeight() return 300 end
     HudSettings.set(0, "vitals.x", 5000); HudSettings.set(0, "vitals.y", 5000)
+    HudSettings.set(0, "body", "off") -- the Vitals panel alone here; the pair is tested below
     Hud.sync(player)
     local vitals = Hud.panels[0].vitals
     vitals:update()
@@ -316,7 +323,7 @@ do
     assert(Hud.panels[0] == nil and not vitals.added)
     getSpecificPlayer = real
     getPlayerScreenLeft, getPlayerScreenTop, getPlayerScreenWidth, getPlayerScreenHeight = nil, nil, nil, nil
-    HudSettings.set(0, "vitals.x", nil); HudSettings.set(0, "vitals.y", nil)
+    HudSettings.set(0, "vitals.x", nil); HudSettings.set(0, "vitals.y", nil); HudSettings.set(0, "body", nil)
     print("hud: kept on screen, overflow counted, position reset or kept, gone with its survivor")
 end
 do
@@ -368,7 +375,7 @@ do
     body:update()
     assert(body.visible, "not while pointed at")
     body.mouseOver = false
-    -- Always: up with no wound. Hidden: the panel goes.
+    -- Always: up with no wound. (Hidden, the panel goes: below, from its quick menu.)
     Hud.set(player, "body", "always")
     now = now + 1000
     body:update()
@@ -408,7 +415,8 @@ do
     context.shown = true
     function getPlayerContextMenu() return context end
     local asked
-    CareMenu.openGameMenu = function(p, bodyPart, origin) asked = {p, bodyPart, origin}; return true end
+    -- As CareMenu.openGameMenu does: the player's menu, its origin the panel.
+    CareMenu.openGameMenu = function(p, bodyPart, origin) asked = {p, bodyPart, origin}; context.origin = origin; return true end
     body:onRightMouseUp(6 + 358 * s, 6 + 480 * s)
     assert(asked[1] == player and asked[2] == hand and asked[3] == body)
     local last = context.options[#context.options]
@@ -444,38 +452,107 @@ do
     assert(Hud.panels[0].body == nil and HudSettings.get(0, "body") == "off" and not body.added)
     print("hud: body figure shows when hurt and lingers, badges, hit test, both figures, hover, menus, Health tab")
 
-    -- Docking: dropped within 16 px of the Vitals panel's right side and level
-    -- with it, the figure snaps beside it; then moving one moves both, until
-    -- separated from the quick menu.
+    -- Docking, on an 800 x 600 screen. By default the figure sits flush
+    -- against the Vitals panel's right side, level with it.
+    function getPlayerScreenLeft() return 0 end
+    function getPlayerScreenTop() return 0 end
+    function getPlayerScreenWidth() return 800 end
+    function getPlayerScreenHeight() return 600 end
     Hud.set(player, "body", "always")
     local vitals = Hud.panels[0].vitals
     body = Hud.panels[0].body
-    vitals.x, vitals.y, vitals.width, vitals.height = 70, 120, 200, 150
-    body:onMouseDown(1, 1)
-    body.x, body.y = 70 + 200 + 10, 130
-    body:onMouseUp(1, 1)
-    assert(body.x == 270 and body.y == 120 and HudSettings.get(0, "dock") == true, body.x .. "," .. body.y)
-    assert(HudSettings.store(0)["vitals.x"] == 70 and HudSettings.store(0)["body.x"] == 270)
-    vitals.moving = true
-    vitals:onMouseMove(15, 5)
-    assert(body.x == 285 and body.y == 125, "moves with it")
-    vitals.moving = nil
-    -- Too far (20 px) does not dock.
-    HudSettings.set(0, "dock", nil)
-    body:onMouseDown(1, 1)
-    body.x = 70 + 200 + 20
-    body:onMouseUp(1, 1)
-    assert(HudSettings.get(0, "dock") ~= true)
-    HudSettings.set(0, "dock", true)
+    local function tick() now = now + 1000; vitals.nextRefresh, body.nextRefresh = 0, 0; vitals:update(); body:update() end
+    local function drag(panel, dx, dy) panel:onMouseDown(1, 1); panel:onMouseMove(dx, dy); panel:onMouseUp(1, 1) end
+    local function flush() return body.x == vitals.x + vitals.width and body.y == vitals.y end
+    tick()
+    assert(vitals.x == 70 and vitals.y == 120 and vitals.width == 200 and flush(), body.x .. "," .. body.y)
+    -- Dragging the Vitals panel brings the figure; both places are kept.
+    drag(vitals, 15, 5)
+    assert(vitals.x == 85 and vitals.y == 125 and flush() and HudSettings.store(0)["body.x"] == 285)
+    -- Dragged far right: the pair stops at the screen's edge as one box (200 + 88 wide).
+    drag(vitals, 1000, 0)
+    assert(vitals.x == 800 - 288 and flush(), vitals.x .. " " .. body.x)
+    -- Vitals made wider (320): the figure moves out with it, the pair still on screen.
+    HudSettings.set(0, "width", 320)
+    tick()
+    assert(vitals.width == 320 and flush() and body.x + body.width == 800, vitals.x .. " " .. body.x)
+    HudSettings.set(0, "width", nil)
+    tick()
+    -- Dragging the figure leads: the Vitals panel follows, on its left.
+    local before = body.x
+    drag(body, -300, 40)
+    assert(flush() and body.x == before - 300 and body.y == 165, body.x .. "," .. body.y)
+    -- Separated from the quick menu: each on its own.
     menus = {}
     Hud.quickMenu(player, vitals)
+    local separate
+    for _, o in ipairs(menus[1].options) do if o.name == "Separate the panels" then separate = o end end
+    separate.fn()
+    assert(HudSettings.get(0, "dock") == false)
+    local bx = body.x
+    drag(vitals, -100, 0)
+    assert(body.x == bx, "no longer moves the figure")
+    -- Dropped 10 px from the Vitals panel's right side, overlapping it: docked again.
+    vitals.x, vitals.y = 70, 120
+    body:onMouseDown(1, 1); body.x, body.y = 70 + 200 + 10, 130; body:onMouseUp(1, 1)
+    assert(HudSettings.get(0, "dock") ~= false and flush(), body.x .. "," .. body.y)
+    -- 20 px away does not dock; dropped 10 px off its left side docks there.
+    HudSettings.set(0, "dock", false)
+    body:onMouseDown(1, 1); body.x = 70 + 200 + 20; body:onMouseUp(1, 1)
+    assert(HudSettings.get(0, "dock") == false)
+    vitals.x = 300
+    body:onMouseDown(1, 1); body.x, body.y = 300 - 88 - 10, 120; body:onMouseUp(1, 1)
+    assert(HudSettings.get(0, "dockSide") == "left" and body.x + body.width == vitals.x and body.y == vitals.y, body.x)
+    tick()
+    assert(body.x + body.width == vitals.x, "stays on the left")
+    -- Reset position: docked on the right again, at the default corner.
+    vitals:resetPosition()
+    tick()
+    assert(vitals.x == 70 and flush() and HudSettings.get(0, "dockSide") ~= "left")
+    print("hud: panels dock on either side, move, resize and stay on screen together, and separate")
+
+    -- A shaky click (2 px) on a part is still a click: the Health tab, nothing moved or saved.
+    local toggledNow
+    function getPlayerInfoPanel() return {toggleView = function(_, name) toggledNow = name end} end
+    HudSettings.set(0, "body.x", nil)
+    local x0 = body.x
+    body:onMouseDown(6 + 358 * s, 6 + 480 * s); body:onMouseMove(2, 0); body:onMouseUp(6 + 358 * s, 6 + 480 * s)
+    assert(toggledNow == "Health" and body.x == x0 and HudSettings.store(0)["body.x"] == nil, tostring(toggledNow) .. " " .. body.x .. " " .. x0)
+    -- Its quick menu: when the figure shows, no Vitals-only options.
+    menus = {}
+    body:onRightMouseUp(1, 1)
     local names = {}
     for _, o in ipairs(menus[1].options) do names[#names + 1] = o.name end
-    assert(table.concat(names, ","):find("Separate the panels", 1, true), table.concat(names, ","))
-    for _, o in ipairs(menus[1].options) do if o.name == "Separate the panels" then o.fn() end end
-    assert(HudSettings.get(0, "dock") ~= true)
-    for _, key in ipairs({"vitals.x", "vitals.y", "body.x", "body.y", "body"}) do HudSettings.set(0, key, nil) end
+    assert(table.concat(names, ",") == "Hide this panel,Show when hurt,Show always,Lock in place,Separate the panels,Reset position,HUD settings...", table.concat(names, ","))
+    assert(menus[1].origin == body)
+    -- Paused, a right-click on a part opens the quick menu (the game treats nothing then).
+    local asked = false
+    CareMenu.openGameMenu = function() asked = true; return true end
+    UIManager = {getSpeedControls = function() return {getCurrentGameSpeed = function() return 0 end} end}
+    menus = {}
+    body:onRightMouseUp(6 + 358 * s, 6 + 480 * s)
+    assert(not asked and menus[1].options[1].name == "Hide this panel")
+    UIManager = nil
+    -- When hurt: stitches only waiting to come out (danger 5, muted) do not
+    -- bring the figure up; a bleeding, broken shin does, with both badges.
+    Hud.set(player, "body", "hurt")
+    body.hurtUntil = 0
+    wounds = {wound("LowerLeg_R", "muted", {{text = "Stitches can come out", tone = "muted"}}, {danger = 5})}
+    tick()
+    assert(not body.visible, "nothing to do now")
+    wounds = {wound("LowerLeg_R", "bad", {{text = "Bleeding", tone = "bad", glyph = "!"}, {text = "Broken bone", tone = "bad", glyph = "/"},
+        {text = "Laceration", tone = "warn"}}, {danger = 100})}
+    tick()
+    assert(body.visible and body.byType.LowerLeg_R.glyph == "!/")
+    -- The pointer rests where last frame's row 1 was a stat and is now the
+    -- "Survival" heading (a stat was turned off): no tooltip, no error.
+    vitals.mouseOver, vitals.mouseY = true, 5
+    vitals.hits = {[1] = {top = 0, bottom = 100}}
+    assert(vitals.rows[1].heading and pcall(vitals.render, vitals), "a heading under a stale hover")
+    vitals.mouseOver = nil
+    getPlayerScreenLeft, getPlayerScreenTop, getPlayerScreenWidth, getPlayerScreenHeight = nil, nil, nil, nil
+    for _, key in ipairs({"vitals.x", "vitals.y", "body.x", "body.y", "body", "dock", "dockSide"}) do HudSettings.set(0, key, nil) end
     CareMenu.openGameMenu = realOpen
-    print("hud: panels dock side by side, move together, and separate")
+    print("hud: shaky clicks, the figure's quick menu, paused right-click, when hurt ignores housekeeping, two badges")
 end
 print("HUD PASS")

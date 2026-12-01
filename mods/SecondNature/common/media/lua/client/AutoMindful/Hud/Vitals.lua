@@ -115,8 +115,10 @@ function Vitals:update()
     if now < self.nextRefresh and self.revision == HudSettings.revision then return end
     self.nextRefresh, self.revision = now + Vitals.refreshMs, HudSettings.revision
     self.rows = self:collect(now)
-    self.tipKey = nil
+    -- Last frame's hit boxes belong to the old rows.
+    self.tipKey, self.hits = nil, nil
     self:layout()
+    self:arrangeDock()
 end
 
 local function color(c, alpha) return alpha or c.a or 1, c.r, c.g, c.b end
@@ -180,7 +182,8 @@ function Vitals:render()
     if self.more > 0 then
         self:drawText("+" .. self.more .. " more (screen edge)", pad, y, colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
     end
-    self:showTip(hovered and self.rows[hovered])
+    local row = hovered and self.rows[hovered]
+    self:showTip(row and row.metric and row or nil)
 end
 
 function Vitals:rowAt(mouseY)

@@ -1,7 +1,8 @@
 -- The Body figure: the survivor's outline (male or female, as they are) with
 -- each hurt part tinted by its worst wound, a bleeding part pulsing, and a
--- small badge for what colour alone cannot say (! bleeding, * glass or a
--- bullet, ~ infected, / broken, x dirty dressing). Hover a part for its wounds
+-- badge for what colour alone cannot say (! bleeding, B bite, * glass or a
+-- bullet, ~ infected, D deep wound, / broken, ^ burn, x dirty dressing; the
+-- two worst). Hover a part for its wounds
 -- in words and Second Nature's plan for it; right-click it for the game's own
 -- treatment menu; click it for the Health tab. By default it shows only while
 -- something needs care, and stays a little after.
@@ -39,38 +40,63 @@ end
 
 local function figureOf(player) return read(function() return player:isFemale() end, false) and "female" or "male" end
 
-local function texture(figure, name) return Theme.file("media/ui/AutoMindful/hud/" .. figure .. "/" .. name .. ".png") end
+-- Textures per figure and part, found once (a texture still loading is asked for again).
+local textures = {}
+local function texture(figure, name)
+    local key = figure .. "/" .. name
+    local tex = textures[key]
+    if not tex then
+        tex = Theme.file("media/ui/AutoMindful/hud/" .. key .. ".png")
+        textures[key] = tex
+    end
+    return tex
+end
 
 function Body:new(player)
     local num = player:getPlayerNum()
     local height = heightFor(num)
     local width = math.floor(height * Regions.canvas[1] / Regions.canvas[2] + 0.5)
-    -- By default just right of the Vitals panel, both under the game's buttons.
-    local vitalsWidth = (tonumber(HudSettings.get(num, "width")) or 200) * math.max(1, Theme.line() / 16)
-    local o = Panel.new(self, player, "body", 70 + math.floor(vitalsWidth) + 8, 120, width + 2 * Body.pad, height + 2 * Body.pad)
+    -- Docked beside the Vitals panel by default; alone, under the game's buttons.
+    local o = Panel.new(self, player, "body", 70, 120, width + 2 * Body.pad, height + 2 * Body.pad)
     o.wounds, o.byType, o.others = {}, {}, {}
-    o.nextRefresh, o.nextWounds, o.hurtUntil = 0, 0, 0
+    o.nextRefresh, o.nextWounds, o.hurtUntil, o.nextTip = 0, 0, 0, 0
     return o
 end
 
--- A part needs care when any of its wounds is bad or a warning, or it is in danger.
-local function needsCare(wound) return wound.danger > 0 or wound.tone == "bad" or wound.tone == "warn" end
+-- Hidden until its first update says otherwise (no empty box for a frame).
+function Body:initialise()
+    Panel.initialise(self)
+    self:setVisible(false)
+end
+
+-- A part needs care when its worst wound is bad or a warning. Stitches or a
+-- splint only waiting to come off, a clean dressing, a healing burn: not.
+local function needsCare(wound) return wound.tone == "bad" or wound.tone == "warn" end
 
 -- The wounds now, keyed by the part's type; types the figure has no region for
 -- (another mod's) are listed under it instead.
 function Body:readWounds(now)
     local regions = Regions[self.figure]
     local list = Wounds.read(self.player)
-    local byType, others, hurt = {}, {}, false
+    local byType, others, hurt, sign = {}, {}, false, {}
     for _, wound in ipairs(list) do
-        wound.glyph = nil
-        for _, tag in ipairs(wound.tags) do if tag.glyph then wound.glyph = tag.glyph; break end end
+        -- The two worst badges, worst first (the tags come worst first).
+        local glyphs = ""
+        for _, tag in ipairs(wound.tags) do
+            if tag.glyph and #glyphs < 2 and not glyphs:find(tag.glyph, 1, true) then glyphs = glyphs .. tag.glyph end
+        end
+        wound.glyph = glyphs ~= "" and glyphs or nil
         wound.bleeding = read(function() return wound.part:bleeding() end, false)
         if regions[wound.type] then byType[wound.type] = wound else others[#others + 1] = wound end
         hurt = hurt or needsCare(wound)
+        sign[#sign + 1] = wound.type .. wound.tone .. #wound.tags .. (wound.glyph or "")
     end
     self.wounds, self.byType, self.others = list, byType, others
     if hurt then self.hurtUntil = now + Body.lingerMs end
+    -- The tooltip (and the plan in it, which looks around for supplies) is
+    -- worked out again when the wounds change, else every few seconds.
+    sign = table.concat(sign, "|")
+    if sign ~= self.sign or now >= self.nextTip then self.sign, self.nextTip, self.tipKey = sign, now + 5000, nil end
 end
 
 -- Whether the figure shows: always, never, or while hurt (and a little after),
@@ -81,10 +107,13 @@ function Body:wanted(now)
     if mode == "off" then return false end
     if now < self.hurtUntil then return true end
     if self:getIsVisible() and self:isMouseOver() then return true end
-    -- The menu opened from the figure: up until it closes.
-    local menu = self.menuOpened and getPlayerContextMenu and getPlayerContextMenu(self.playerNum)
-    self.menuOpened = (menu and read(function() return menu:getIsVisible() end, false)) or nil
-    return self.menuOpened == true and self:getIsVisible()
+    return self:getIsVisible() and self:menuUp()
+end
+
+-- A menu opened from the figure (the treatment menu or the quick menu) still open.
+function Body:menuUp()
+    local menu = getPlayerContextMenu and getPlayerContextMenu(self.playerNum)
+    return menu ~= nil and menu.origin == self and read(function() return menu:getIsVisible() end, false) == true
 end
 
 function Body:update()
@@ -96,7 +125,6 @@ function Body:update()
     if figure ~= self.figure or now >= self.nextWounds or self.revision ~= HudSettings.revision then
         self.figure, self.nextWounds = figure, now + Body.woundsMs
         self:readWounds(now)
-        self.tipKey = nil
     end
     self.revision = HudSettings.revision
     local show = self:wanted(now)
@@ -115,10 +143,11 @@ function Body:layout()
     self.scale = height / Regions.canvas[2]
     self.figureWidth, self.figureHeight = math.floor(Regions.canvas[1] * self.scale + 0.5), height
     local width = self.figureWidth + 2 * pad
-    for _, wound in ipairs(self.others) do width = math.max(width, Theme.width(wound.name) + 2 * pad) end
+    for _, wound in ipairs(self.others) do width = math.max(width, Theme.width(Body.otherLine(wound)) + 2 * pad) end
     self:setWidth(width)
     self:setHeight(height + 2 * pad + #self.others * (line + 2))
     self:clamp()
+    self:arrangeDock()
 end
 
 -- The part under a point of the panel: the smallest box holding it, so a hand
@@ -157,6 +186,7 @@ function Body:prerender()
 end
 
 local function rgb(c) return c.r, c.g, c.b end
+function Body.otherLine(wound) return (wound.glyph and wound.glyph .. " " or "") .. wound.name end
 local outlineOffsets = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
 
 function Body:render()
@@ -200,7 +230,7 @@ function Body:render()
     for _, wound in ipairs(self.others) do
         local tone = tones[wound.tone] or colors.text
         if hovered == wound.type then self:drawRect(2, y, self.width - 4, line + 2, 0.08, 1, 1, 1) end
-        self:drawText((wound.glyph and wound.glyph .. " " or "") .. wound.name, pad, y + 1, tone.r, tone.g, tone.b, 1, UIFont.Small)
+        self:drawText(Body.otherLine(wound), pad, y + 1, tone.r, tone.g, tone.b, 1, UIFont.Small)
         y = y + line + 2
     end
     self:showTip(hovered)
@@ -258,18 +288,19 @@ function Body:onRightMouseUp(x, y)
     local Hud = require "AutoMindful/Hud/Hud"
     local typeName = self:partAt(x, y)
     local part = typeName and self:part(typeName)
-    if not part then
-        Hud.quickMenu(self.player, self)
+    self:hideTip()
+    local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
+    local paused = speed and speed:getCurrentGameSpeed() == 0 and not (getDebug and getDebug())
+    -- Off the figure, or paused (the game treats nothing then): the HUD's quick menu.
+    if not part or paused then
+        local menu = Hud.quickMenu(self.player, self)
+        if menu then menu.origin = self end
         return true
     end
-    self:hideTip()
-    self.menuOpened = true
     if CareMenu.openGameMenu(self.player, part, self) then
         Hud.quickMenu(self.player, self, getPlayerContextMenu(self.playerNum))
         return true
     end
-    local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
-    if speed and speed:getCurrentGameSpeed() == 0 then return true end
     local menu = ISContextMenu.get(self.playerNum, getMouseX(), getMouseY())
     menu.origin = self
     CareMenu.fill(menu, self.player, part)

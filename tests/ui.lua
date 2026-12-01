@@ -435,6 +435,25 @@ assert(prepares - base <= 1, "The idle view does not rescan twice a second: " ..
 decisions = {{clock="08:41", code="drinking", label="Drinking", message="Using Water Bottle."}, {clock="08:40", code="stopped", label="Second Nature stopped"}}
 window:show("log")
 assert(rows(window, "entry")[1].clock == "08:41" and rows(window, "entry")[1].detail == "Using Water Bottle.")
+-- Coloured by level, with a stripe: an ordinary step in text colour, a stop as a
+-- warning, a placed bag as a success, an error in red, waiting faded.
+do
+    local Theme = require "AutoMindful/Theme"
+    local c = Theme.colors
+    decisions = {{clock="08:45", code="error", label="Stopped after an internal error"}, {clock="08:44", code="bags-placed", label="Bag set down"},
+        {clock="08:43", code="between", label="Leaving an opening for other actions"}, {clock="08:41", code="drinking", label="Drinking"},
+        {clock="08:40", code="stopped", label="Second Nature stopped"}}
+    window:invalidate(true)
+    local entries = rows(window, "entry")
+    assert(entries[1].color == c.bad and entries[1].stripe == c.bad, "error in red")
+    assert(entries[2].color == c.good, "success in green")
+    assert(entries[3].color == c.muted and entries[3].quiet and not entries[3].stripe, "waiting quieter, no stripe")
+    assert(entries[4].stripe == nil, "an ordinary step has no stripe")
+    assert(entries[4].color == c.text, "an ordinary step in text colour")
+    assert(entries[5].color == c.warn, "a stop is a warning")
+    decisions = {{clock="08:41", code="drinking", label="Drinking", message="Using Water Bottle."}, {clock="08:40", code="stopped", label="Second Nature stopped"}}
+    window:invalidate(true)
+end
 click(window, button(window, "Copy report"))
 assert(Clipboard.text:find("Second Nature report", 1, true) and Clipboard.text:find("08:41 Drinking", 1, true))
 passed("supplies, log and report show live facts and scan only when looked at")

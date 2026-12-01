@@ -72,7 +72,37 @@ local function arrived(stop, x, y, z)
     return Util.dist(stop.x, stop.y, x, y) <= radius
 end
 
--- Progress along the leg: nearest point, searching near the last position first.
+-- The score of segment i of a leg (the distance to it, and a penalty for a long jump from `from`, where the player was last)
+-- and the position along the leg of its nearest point.
+local function score(pts, cum, x, y, from, i)
+    local o = i * 2
+    local d, _, _, t = Util.project(x, y, pts[o - 1], pts[o], pts[o + 1], pts[o + 2])
+    local pos = cum[i] + t * (cum[i + 1] - cum[i])
+    -- A road that doubles back passes close by twice; prefer carrying on.
+    local jump = math.abs(pos - from)
+    return d + (jump > 80 and math.min(jump / 40, 12) or 0), pos
+end
+
+-- Segment i against the best so far: the lowest score wins, the first segment among equals.
+local function look(pts, cum, x, y, from, i, best, at, bi)
+    local sc, pos = score(pts, cum, x, y, from, i)
+    if not best or sc < best or (sc == best and i < bi) then return sc, pos, i end
+    return best, at, bi
+end
+
+-- Whether the box at list[b + 2 .. b + 5] lies farther from the point than the best score (the slack is for rounding).
+local function boxFar(list, b, x, y, best)
+    if not best then return false end
+    local dx = math.max(list[b + 2] - x, 0, x - list[b + 4])
+    local dy = math.max(list[b + 3] - y, 0, y - list[b + 5])
+    return math.sqrt(dx * dx + dy * dy) > best + 1e-7
+end
+
+-- Progress along the leg: nearest point, the lowest score over every segment. The penalty is never negative, so a segment cannot
+-- score less than its distance, and the distance to a segment is at least that to the box around it (the leg's boxes, made by
+-- Route.prepareLeg, in chunks of segments and groups of chunks): a box farther than the best score so far holds no winner, and
+-- skipping it changes no answer. The segment last won with is measured first, to have a good score from the start; the rest follow
+-- in order with the tie rule kept (see `look`), so the answer is that of a scan from the first segment.
 local function locate(leg, x, y)
     local cum = leg.cum
     if not cum then
@@ -80,15 +110,47 @@ local function locate(leg, x, y)
         for i = 2, #leg.pts / 2 do cum[i] = cum[i - 1] + Util.dist(leg.pts[i * 2 - 3], leg.pts[i * 2 - 2], leg.pts[i * 2 - 1], leg.pts[i * 2]) end
         leg.cum = cum
     end
+    local pts, last, from = leg.pts, #cum - 1, leg.at or 0
     local best, at, bi = nil, 0, 1
-    for i = 1, #cum - 1 do
-        local o = i * 2
-        local d, _, _, t = Util.project(x, y, leg.pts[o - 1], leg.pts[o], leg.pts[o + 1], leg.pts[o + 2])
-        local pos = cum[i] + t * (cum[i + 1] - cum[i])
-        -- A road that doubles back passes close by twice; prefer carrying on.
-        local jump = math.abs(pos - (leg.at or 0))
-        local score = d + (jump > 80 and math.min(jump / 40, 12) or 0)
-        if not best or score < best then best, at, bi = score, pos, i end
+    local first = leg.index
+    if not (first and first >= 1 and first <= last and first == math.floor(first)) or x ~= x or y ~= y then first = nil end
+    if first then best, at = score(pts, cum, x, y, from, first) bi = first end
+    if last == 1 then
+        best, at = score(pts, cum, x, y, from, 1)
+        bi = 1
+    elseif last > 1 then
+        -- Boxes are missing on legs a preview installed: made here, once (each point is looked at once, a tenth of the
+        -- cost of one scan of the leg), where calculation would make them in steps.
+        if not leg.boxes then Route.prepareLeg(leg) end
+        local boxes, groups = leg.boxes, leg.groups
+        if boxes and groups then
+            -- Where a group or a chunk ends is read from the next one's start, so Route's sizes are not repeated here.
+            local nb, ng = #boxes, #groups
+            for g = 0, ng - 5, 5 do
+                if not boxFar(groups, g, x, y, best) then
+                    local to = g + 5 < ng and groups[g + 6] - 5 or nb - 5
+                    for b = groups[g + 1], to, 5 do
+                        if not boxFar(boxes, b, x, y, best) then
+                            for i = boxes[b + 1], b + 5 <= nb - 5 and boxes[b + 6] - 1 or last do
+                                if i ~= first then best, at, bi = look(pts, cum, x, y, from, i, best, at, bi) end
+                            end
+                        end
+                    end
+                end
+            end
+        else
+            -- The plain scan, as it was before the boxes (inlined: never dearer than it).
+            for i = 1, last do
+                if i ~= first then
+                    local o = i * 2
+                    local d, _, _, t = Util.project(x, y, pts[o - 1], pts[o], pts[o + 1], pts[o + 2])
+                    local pos = cum[i] + t * (cum[i + 1] - cum[i])
+                    local jump = math.abs(pos - from)
+                    local sc = d + (jump > 80 and math.min(jump / 40, 12) or 0)
+                    if not best or sc < best or (sc == best and i < bi) then best, at, bi = sc, pos, i end
+                end
+            end
+        end
     end
     leg.at, leg.index = at, bi
     local px, py
@@ -98,6 +160,9 @@ local function locate(leg, x, y)
     py = leg.pts[bi * 2] + t * (leg.pts[bi * 2 + 2] - leg.pts[bi * 2])
     return Util.dist(x, y, px, py), at, px, py
 end
+
+-- Only the tests (tests/spec/perf_trip.lua) call this, to compare it with the full scan it replaced.
+Trip.locate = locate
 
 -- A departure from the planned way (TEL-08) is counted once. It is open from the reroute that counted it until the player has followed
 -- the way worked out then (on it, FOLLOWED tiles of it driven), or the route is worked out again for any other reason (a stop, a road

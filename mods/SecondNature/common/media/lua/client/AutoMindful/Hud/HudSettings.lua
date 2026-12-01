@@ -52,7 +52,7 @@ local function load(playerNum)
             if not reader then return end
             local line = reader:readLine()
             while line do
-                local key, value = line:match("^([%w%._]+)=(.*)$")
+                local key, value = line:match("^([^=]+)=(.*)$")
                 if key then store[key] = decode(value) end
                 line = reader:readLine()
             end
@@ -136,6 +136,34 @@ function HudSettings.warnChoices(metric)
     end
     return out
 end
+
+-- The player's order of the stats: id -> position, from "order=id,id,...".
+function HudSettings.rank(playerNum)
+    local rank, text = {}, HudSettings.store(playerNum).order
+    if type(text) == "string" then
+        local index = 0
+        for id in text:gmatch("[^,]+") do index = index + 1; rank[id] = index end
+    end
+    return rank
+end
+
+-- Move a stat one place up (-1) or down (1) among the stats of its group.
+function HudSettings.move(playerNum, metric, step)
+    local list = Metrics.all(HudSettings.rank(playerNum))
+    local ids, at = {}, nil
+    for _, m in ipairs(list) do
+        ids[#ids + 1] = m.id
+        if m.id == metric.id then at = #ids end
+    end
+    local other = at and list[at + step]
+    if not other or other.group ~= metric.group then return false end
+    ids[at], ids[at + step] = ids[at + step], ids[at]
+    HudSettings.set(playerNum, "order", table.concat(ids, ","))
+    return true
+end
+
+-- Whether two warning lines are the same (a saved number may come back a hair off).
+function HudSettings.same(a, b) return a ~= nil and b ~= nil and math.abs(a - b) <= 1e-6 * math.max(1, math.abs(a)) end
 
 function HudSettings.forget() stores = {} end
 

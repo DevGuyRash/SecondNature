@@ -661,7 +661,7 @@ function Views.hud(window)
         or "A key to show or hide the HUD can be set in Options, Mods, Second Nature."}
     -- Every stat the game has, by group: shown, pinned or hidden, and its warning line.
     local group
-    for _, metric in ipairs(Metrics.all()) do
+    for _, metric in ipairs(Metrics.all(HudSettings.rank(num))) do
         if metric.group ~= group then group = metric.group; head(rows, group) end
         local shown, pinned = HudSettings.shown(num, metric), HudSettings.pinned(num, metric)
         local warn = HudSettings.warn(num, metric)
@@ -681,6 +681,8 @@ function Views.hud(window)
                 pick("Shown", shown and not pinned, function() changed("pin." .. metric.id, false); changed("show." .. metric.id, true) end)
                 pick("Pinned (shows even with only problems on)", pinned, function() changed("show." .. metric.id, true); changed("pin." .. metric.id, true) end)
                 pick("Hidden", not shown, function() changed("pin." .. metric.id, false); changed("show." .. metric.id, false) end)
+                menu:addOption("Move up", nil, function() HudSettings.move(num, metric, -1); Hud.sync(player); window:invalidate() end)
+                menu:addOption("Move down", nil, function() HudSettings.move(num, metric, 1); Hud.sync(player); window:invalidate() end)
                 local choices = HudSettings.warnChoices(metric)
                 if #choices > 0 then
                     local parent = menu:addOption("Counts as a problem")
@@ -688,7 +690,7 @@ function Views.hud(window)
                     menu:addSubMenu(parent, sub)
                     for _, choice in ipairs(choices) do
                         local option = sub:addOption(choice[2], nil, function() changed("warn." .. metric.id, choice[1]) end)
-                        if option and choice[1] == warn then sub:setOptionChecked(option, true) end
+                        if option and HudSettings.same(choice[1], warn) then sub:setOptionChecked(option, true) end
                     end
                 end
             end}

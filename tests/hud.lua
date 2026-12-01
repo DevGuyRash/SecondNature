@@ -43,6 +43,8 @@ function ISPanel:setWidth(w) self.width = w end
 function ISPanel:setHeight(h) self.height = h end
 function ISPanel:getX() return self.x end
 function ISPanel:getY() return self.y end
+function ISPanel:setX(x) self.x = x end
+function ISPanel:setY(y) self.y = y end
 function ISPanel:isMouseOver() return false end
 function ISPanel:getMouseY() return 0 end
 function ISPanel:drawRect() end
@@ -66,17 +68,21 @@ end
 -- The game's stats: a Java map of CharacterStat, each with an id and a range.
 local function characterStat(id, min, max) return {id = id, getId = function(s) return s.id end,
     getMinimumValue = function() return min end, getMaximumValue = function() return max end} end
-local registered = {characterStat("HUNGER", 0, 1), characterStat("ENDURANCE", 0, 1), characterStat("STRESS", 0, 1),
-    characterStat("MORALE", 0, 1), characterStat("TEMPERATURE", 20, 45), characterStat("ZOMBIE_INFECTION", 0, 100),
-    characterStat("OTHERMOD_HOMESICK", 0, 100)}
-CharacterStat = {REGISTRY = {values = function()
-    local i = 0
-    return {iterator = function() return {hasNext = function() return i < #registered end, next = function() i = i + 1; return registered[i] end} end}
-end}}
-for _, stat in ipairs(registered) do CharacterStat[stat.id] = stat end
+-- As in the game: the ids are CamelCase, the Lua fields UPPER_CASE, and the
+-- registry's values() is not callable from Lua, only copied into an ArrayList.
+local registered = {characterStat("Hunger", 0, 1), characterStat("Endurance", 0, 1), characterStat("Stress", 0, 1),
+    characterStat("Morale", 0, 1), characterStat("Temperature", 20, 40), characterStat("ZombieInfection", 0, 100),
+    characterStat("OthermodHomesick", 0, 100)}
+CharacterStat = {REGISTRY = {values = function() return {opaque = registered} end},
+    HUNGER = registered[1], ENDURANCE = registered[2], STRESS = registered[3], MORALE = registered[4], TEMPERATURE = registered[5],
+    ZOMBIE_INFECTION = registered[6]}
+ArrayList = {new = function(view)
+    local items = view.opaque
+    return {size = function() return #items end, get = function(_, i) return items[i + 1] end}
+end}
 MoodleType = {HUNGRY = "HUNGRY", ENDURANCE = "ENDURANCE", STRESS = "STRESS"}
 
-local values = {HUNGER = 0.3, ENDURANCE = 0.9, MORALE = 0.8, TEMPERATURE = 37.2, OTHERMOD_HOMESICK = 10}
+local values = {Hunger = 0.3, Endurance = 0.9, Morale = 0.8, Temperature = 37.2, OthermodHomesick = 10}
 local stress, health, carried, maxWeight, weight = 0.1, 100, 6, 12, 80
 local dead = false
 local player = {
@@ -101,8 +107,8 @@ do
     -- named from its id); zombie infection is not, the survivor cannot know it.
     local all = byId(Metrics.all())
     assert(all.HUNGER and all.ENDURANCE and all.STRESS and all.MORALE and all.TEMPERATURE and all.health and all.carry and all.weight)
-    assert(not all.ZOMBIE_INFECTION, "nothing the survivor could not know")
-    assert(all.OTHERMOD_HOMESICK.group == "Other" and all.OTHERMOD_HOMESICK.label == "Othermod homesick" and all.OTHERMOD_HOMESICK.good == nil)
+    assert(not all.ZOMBIE_INFECTION and not all.ZombieInfection, "nothing the survivor could not know")
+    assert(all.OthermodHomesick.group == "Other" and all.OthermodHomesick.label == "Othermod homesick" and all.OthermodHomesick.good == nil)
     -- A stat a moodle shows takes the moodle's lines, and its first tier as the warning line:
     -- Hungry from 0.15, Endurance (falling) from 0.75.
     assert(all.HUNGER.moodle == "HUNGRY" and all.HUNGER.warn == 0.15 and all.HUNGER.good == "low")
@@ -146,7 +152,7 @@ do
     assert(HudSettings.get(0, "width") == 260 and HudSettings.store(0)["show.MORALE"] == true, files["AutoMindful/hud-0.txt"])
     local all = byId(Metrics.all())
     assert(HudSettings.warn(0, all.HUNGER) == 0.45 and HudSettings.shown(0, all.MORALE) and HudSettings.shown(0, all.HUNGER))
-    assert(not HudSettings.shown(0, all.OTHERMOD_HOMESICK), "another mod's stat is offered, not shown by default")
+    assert(not HudSettings.shown(0, all.OthermodHomesick), "another mod's stat is offered, not shown by default")
     -- Warning-line choices: the moodle's tiers for Hunger, quarters for Morale.
     local choices = HudSettings.warnChoices(all.HUNGER)
     assert(#choices == 4 and choices[3][1] == 0.45 and choices[3][2] == "From moodle tier 3")
@@ -184,20 +190,20 @@ do
     for _, row in ipairs(vitals.rows) do if row.metric then labels[#labels + 1] = row.metric.id end end
     assert(table.concat(labels, ",") == "HUNGER,MORALE", table.concat(labels, ","))
     -- Nothing wrong at all: the panel says so instead of showing an empty box.
-    values.HUNGER = 0.05
+    values.Hunger = 0.05
     Hud.set(player, "pin.MORALE", false)
     vitals:update()
     drawn = {}
     vitals:render()
     assert(#vitals.rows == 0 and drawn[1] == "All well")
-    values.HUNGER = 0.3
+    values.Hunger = 0.3
     Hud.set(player, "onlyProblems", false)
     -- The quick menu: only problems, lock, hide, and the HUD tab.
     menus = {}
     Hud.quickMenu(player)
     local names = {}
     for _, o in ipairs(menus[1].options) do names[#names + 1] = o.name end
-    assert(table.concat(names, ",") == "Hide this panel,Only show problems,Lock in place,HUD settings...", table.concat(names, ","))
+    assert(table.concat(names, ",") == "Hide this panel,Only show problems,Lock in place,Reset position,HUD settings...", table.concat(names, ","))
     menus[1].options[1].fn()
     assert(Hud.panels[0].vitals == nil and not vitals.added, "hidden from its own menu")
     Hud.toggle(player)
@@ -209,5 +215,83 @@ do
     dead = false
     HudSettings.set(0, "show.MORALE", nil)
     print("hud: the panel follows the settings, shows only problems, and goes with the survivor")
+end
+do
+    local all = byId(Metrics.all())
+    -- Endurance exactly on its first line (0.75) is in its first tier, as the
+    -- game counts it, and so a problem too.
+    assert(Metrics.tier(all.ENDURANCE, 0.75) == 1 and Metrics.problem(all.ENDURANCE, 0.75))
+    -- Body weight takes its band's colour: 45 kg is in a red band, 80 in the healthy one.
+    local Nutrition = require "AutoMindful/Nutrition"
+    assert(Metrics.tone(all.weight, 45) == Nutrition.band(45).tone and Metrics.tone(all.weight, 80) == "good")
+    -- Calories: no problem between the game's lines for the survivor's weight.
+    local gain, loss = Nutrition.lines(80, false, false)
+    assert(not Metrics.problem(all.calories, (gain + loss) / 2, nil, player) and Metrics.problem(all.calories, loss - 100, nil, player))
+    -- Protein past the line where it slows Strength XP (-300).
+    assert(Metrics.problem(all.proteins, -350) and not Metrics.problem(all.proteins, 0))
+    -- A setting for another mod's stat id with a colon comes back after a reload.
+    HudSettings.set(0, "show.OtherMod:Need", true)
+    HudSettings.forget()
+    assert(HudSettings.store(0)["show.OtherMod:Need"] == true)
+    HudSettings.set(0, "show.OtherMod:Need", nil)
+    -- The player's order: Endurance moved above Hunger, within Survival only.
+    assert(HudSettings.move(0, all.ENDURANCE, -1))
+    local ids = {}
+    for _, m in ipairs(Metrics.all(HudSettings.rank(0))) do if m.group == "Survival" then ids[#ids + 1] = m.id end end
+    assert(table.concat(ids, ",") == "health,ENDURANCE,HUNGER", table.concat(ids, ","))
+    assert(not HudSettings.move(0, all.health, -1), "already first")
+    HudSettings.set(0, "order", nil)
+    -- Nutrition off in the sandbox: no weight or food rows.
+    SandboxVars = {Nutrition = false}
+    local off = byId(Metrics.all())
+    assert(not off.weight and not off.calories and not off.proteins and off.carry)
+    SandboxVars = nil
+    -- No registry to read: the stats known by name still come, and never zombie infection.
+    local registry = CharacterStat.REGISTRY
+    CharacterStat.REGISTRY = nil
+    local fallback = byId(Metrics.all())
+    assert(fallback.HUNGER and fallback.STRESS and not fallback.ZOMBIE_INFECTION)
+    CharacterStat.REGISTRY = registry
+    print("hud: tiers as the game counts them, weight bands, calories and macros, any setting key, order")
+end
+
+do
+    -- The panel stays on the survivor's part of the screen: placed past the edge
+    -- it comes back inside; too many rows for the room left are counted, not drawn.
+    function getPlayerScreenLeft() return 0 end
+    function getPlayerScreenTop() return 0 end
+    function getPlayerScreenWidth() return 800 end
+    function getPlayerScreenHeight() return 300 end
+    HudSettings.set(0, "vitals.x", 5000); HudSettings.set(0, "vitals.y", 5000)
+    Hud.sync(player)
+    local vitals = Hud.panels[0].vitals
+    vitals:update()
+    assert(vitals.x + vitals.width <= 800 and vitals.y + vitals.height <= 300, vitals.x .. "," .. vitals.y)
+    -- Taller than the screen share: moved to the top, the rest counted.
+    function getPlayerScreenHeight() return 120 end
+    vitals.nextRefresh = 0; vitals:update()
+    assert(vitals.y == 0 and vitals.more > 0 and vitals.height <= 120, "rows that do not fit are counted")
+    drawn = {}
+    vitals:render()
+    assert(table.concat(drawn, "|"):find("more %(screen edge%)"))
+    -- Reset position: back to the default corner, the saved place forgotten.
+    vitals:resetPosition()
+    assert(vitals.x == 70 and vitals.y == 120 and HudSettings.store(0)["vitals.x"] == nil)
+    -- A plain click saves nothing; a drag is kept, even one that ends outside the panel.
+    vitals:onMouseDown(1, 1); vitals:onMouseUp(1, 1)
+    assert(HudSettings.store(0)["vitals.x"] == nil, "a click leaves the default place free")
+    vitals:onMouseDown(1, 1)
+    vitals.x, vitals.y = 200, 40
+    vitals:onMouseUpOutside(0, 0)
+    assert(HudSettings.store(0)["vitals.x"] == 200 and HudSettings.store(0)["vitals.y"] == 40)
+    -- The survivor leaves the slot: the panel goes with them.
+    local real = getSpecificPlayer
+    getSpecificPlayer = function() return nil end
+    vitals:update()
+    assert(Hud.panels[0] == nil and not vitals.added)
+    getSpecificPlayer = real
+    getPlayerScreenLeft, getPlayerScreenTop, getPlayerScreenWidth, getPlayerScreenHeight = nil, nil, nil, nil
+    HudSettings.set(0, "vitals.x", nil); HudSettings.set(0, "vitals.y", nil)
+    print("hud: kept on screen, overflow counted, position reset or kept, gone with its survivor")
 end
 print("HUD PASS")

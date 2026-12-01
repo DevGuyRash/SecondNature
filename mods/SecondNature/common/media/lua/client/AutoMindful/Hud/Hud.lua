@@ -78,10 +78,21 @@ function Hud.quickMenu(player)
             if option and entry.key ~= "vitals" and value then menu:setOptionChecked(option, true) end
         end
     end
+    local panels = Hud.panels[num]
+    if panels and panels.vitals then
+        menu:addOption("Reset position", player, function() panels.vitals:resetPosition() end)
+    end
     menu:addOption("HUD settings...", player, function()
         local window = AutoMindful.UI and AutoMindful.UI.open(player)
         if window then window:show("hud"); window:invalidate(true) end
     end)
+    -- A controller player gets the menu's focus, as the game's own menus do.
+    local joypad = JoypadState and JoypadState.players and JoypadState.players[num + 1]
+    if joypad and updateJoypadFocus then
+        menu.mouseOver = 1
+        joypad.focus = menu
+        updateJoypadFocus(joypad)
+    end
     return menu
 end
 

@@ -55,8 +55,10 @@ Metrics.groups = {"Survival", "Mental", "Body", "Nutrition", "Other"}
 Metrics.defaults = {health = true, HUNGER = true, THIRST = true, FATIGUE = true, ENDURANCE = true, STRESS = true, PANIC = true,
     UNHAPPINESS = true, BOREDOM = true, PAIN = true, WETNESS = true, SICKNESS = true, TEMPERATURE = true, carry = true, weight = true}
 
+-- "NicotineWithdrawal" or "NICOTINE_WITHDRAWAL" as "Nicotine withdrawal".
 local function words(id)
-    local text = string.lower((tostring(id):gsub("_", " ")))
+    local text = tostring(id):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
+    text = string.lower(text)
     return (text:gsub("^%l", string.upper))
 end
 
@@ -66,19 +68,36 @@ local function percent(value, metric)
     return string.format("%d%%", math.floor((value - metric.min) / span * 100 + 0.5))
 end
 
--- The game's stats, as a list of CharacterStat objects.
+-- The game's stats, as a list of CharacterStat objects. The registry's view of
+-- its values is not a class Lua can call, but an ArrayList can be made from it.
 local function stats()
     local list = {}
     local registry = CharacterStat and CharacterStat.REGISTRY
-    local values = registry and read(function() return registry:values() end, nil)
-    local it = values and read(function() return values:iterator() end, nil)
-    if it then
-        while read(function() return it:hasNext() end, false) do
-            local stat = read(function() return it:next() end, nil)
-            if stat then list[#list + 1] = stat end
+    local values = registry and ArrayList and read(function() return ArrayList.new(registry:values()) end, nil)
+    local size = values and read(function() return values:size() end, 0) or 0
+    for index = 0, size - 1 do
+        local stat = read(function() return values:get(index) end, nil)
+        if stat then list[#list + 1] = stat end
+    end
+    -- No registry to read (an older or changed game): the stats this file knows by name.
+    if #list == 0 and CharacterStat then
+        for name in pairs(Metrics.known) do
+            local field = CharacterStat[name]
+            if field ~= nil then list[#list + 1] = field end
         end
+        table.sort(list, function(a, b) return tostring(a) < tostring(b) end)
     end
     return list
+end
+
+-- The name a stat goes by here: its CharacterStat field (HUNGER) when it is
+-- one of the game's, so moodles and settings know it; its own id otherwise.
+local function nameOf(stat)
+    for name in pairs(Metrics.known) do
+        local field = CharacterStat[name]
+        if field ~= nil and field == stat then return name end
+    end
+    return read(function() return stat:getId() end, nil) or tostring(stat)
 end
 
 -- The moodle kind that shows a stat, if any.
@@ -90,7 +109,7 @@ end
 
 -- One metric from a CharacterStat.
 function Metrics.fromStat(stat)
-    local id = read(function() return stat:getId() end, nil) or tostring(stat)
+    local id = nameOf(stat)
     local info = Metrics.known[id] or {}
     if info.hidden then return nil end
     local kind = kindFor(id)
@@ -143,22 +162,45 @@ local function derived()
     list[#list + 1] = {id = "weight", group = "Nutrition", label = "Body weight", good = "middle", min = 35, max = 135,
         read = function(player) return player:getNutrition():getWeight() end,
         format = function(value) return string.format("%.1f kg", value) end, band = true}
+    -- With nutrition off in the sandbox, weight and food values mean nothing.
+    if SandboxVars and SandboxVars.Nutrition == false then
+        list[#list] = nil
+        return list
+    end
+    -- Calories and the macros on the game's own scales (Nutrition.rules), offered
+    -- but not shown by default. Calories: a problem outside the lines between
+    -- losing and gaining weight; carbs and fat below -300; protein past the
+    -- line where it slows Strength XP.
+    local Nutrition = require "AutoMindful/Nutrition"
+    local rules = Nutrition.rules
+    local function nutrient(id, label, getter, warn)
+        return {id = id, group = "Nutrition", label = label, good = "high", min = rules.macros.low, max = rules.macros.high, warn = warn,
+            read = function(player) return player:getNutrition()[getter](player:getNutrition()) end,
+            format = function(value) return string.format("%d g", math.floor(value + 0.5)) end}
+    end
+    list[#list + 1] = {id = "calories", group = "Nutrition", label = "Calories", good = "middle", min = rules.calories.low, max = rules.calories.high,
+        read = function(player) return player:getNutrition():getCalories() end, calories = true,
+        format = function(value) return string.format("%d kcal", math.floor(value + 0.5)) end}
+    list[#list + 1] = nutrient("proteins", "Protein", "getProteins", rules.protein.penalty)
+    list[#list + 1] = nutrient("carbohydrates", "Carbohydrates", "getCarbohydrates", -300)
+    list[#list + 1] = nutrient("lipids", "Fat", "getLipids", -300)
     return list
 end
 
--- Every metric the running game offers, ordered by group then as listed.
-function Metrics.all()
+-- Every metric the running game offers, ordered by group then as listed (or
+-- as the player ordered them: rank is id -> position).
+function Metrics.all(rank)
     local list = derived()
     for _, stat in ipairs(stats()) do
         local metric = Metrics.fromStat(stat)
         if metric then list[#list + 1] = metric end
     end
-    local rank = {}
-    for index, group in ipairs(Metrics.groups) do rank[group] = index end
+    local groupRank = {}
+    for index, group in ipairs(Metrics.groups) do groupRank[group] = index end
     local order = {}
-    for index, metric in ipairs(list) do order[metric] = index end
+    for index, metric in ipairs(list) do order[metric] = (rank and rank[metric.id]) or (1000 + index) end
     table.sort(list, function(a, b)
-        if a.group ~= b.group then return (rank[a.group] or 99) < (rank[b.group] or 99) end
+        if a.group ~= b.group then return (groupRank[a.group] or 99) < (groupRank[b.group] or 99) end
         return order[a] < order[b]
     end)
     return list
@@ -171,18 +213,25 @@ function Metrics.value(metric, player)
     return value
 end
 
+-- Whether a value is past a moodle line, as the game's Moodle.Update tests it:
+-- above the line for a rising moodle, at or below it for a falling one.
+local function past(metric, value, line)
+    if metric.falling then return value <= line end
+    return value > line
+end
+
 -- How far into its moodle a value is: 0 none, 1..4 the tier, from the lines.
 function Metrics.tier(metric, value)
     if not metric.lines or not value then return 0 end
     local tier = 0
     for index, line in ipairs(metric.lines) do
-        if (metric.falling and value <= line) or (not metric.falling and value > line) then tier = index end
+        if past(metric, value, line) then tier = index end
     end
     return tier
 end
 
 -- Whether a value is a problem against a warning line (the player's, or the default).
-function Metrics.problem(metric, value, warn)
+function Metrics.problem(metric, value, warn, player)
     if not value then return false end
     warn = warn or metric.warn
     if metric.band then
@@ -190,8 +239,14 @@ function Metrics.problem(metric, value, warn)
         local band = Nutrition.band(value)
         return band ~= nil and band.tone ~= "good"
     end
+    if metric.calories then
+        local weight = player and read(function() return player:getNutrition():getWeight() end, nil)
+        return Metrics.calorieProblem(value, weight)
+    end
     if metric.ideal then return math.abs(value - metric.ideal) > (warn or 1) end
     if not warn then return false end
+    -- A moodle stat counts a line the way the game's moodle does.
+    if metric.lines then return past(metric, value, warn) end
     if metric.good == "high" then return value < warn end
     if metric.good == "low" then return value > warn end
     return false
@@ -199,8 +254,13 @@ end
 
 -- good, warn or bad for colour: by the moodle tier where there is one, else
 -- by the warning line and how far past it.
-function Metrics.tone(metric, value, warn)
+function Metrics.tone(metric, value, warn, player)
     if not value then return "muted" end
+    if metric.band then
+        local Nutrition = require "AutoMindful/Nutrition"
+        local band = Nutrition.band(value)
+        return band and band.tone or "muted"
+    end
     if metric.lines then
         local tier = Metrics.tier(metric, value)
         if metric.warn ~= (warn or metric.warn) then
@@ -209,12 +269,20 @@ function Metrics.tone(metric, value, warn)
         end
         return tier == 0 and "good" or tier <= 2 and "warn" or "bad"
     end
-    if not Metrics.problem(metric, value, warn) then return "good" end
+    if not Metrics.problem(metric, value, warn, player) then return "good" end
     if metric.ideal then return math.abs(value - metric.ideal) > 2 * (warn or 1) and "bad" or "warn" end
     warn = warn or metric.warn
     if warn and metric.good == "high" then return value < (metric.min + (warn - metric.min) / 2) and "bad" or "warn" end
     if warn and metric.good == "low" then return value > (warn + (metric.max - warn) / 2) and "bad" or "warn" end
     return "warn"
+end
+
+-- Calories between the lines where weight is lost and gained (the game's own
+-- lines for the survivor's weight, Nutrition.lines) are no problem.
+function Metrics.calorieProblem(value, weight)
+    local Nutrition = require "AutoMindful/Nutrition"
+    local gain, loss = Nutrition.lines(weight or 80, false, false)
+    return value < loss or value > gain
 end
 
 -- Where the bar is filled to, 0..1: how much of the good thing is left for a

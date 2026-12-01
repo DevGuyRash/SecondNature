@@ -281,7 +281,7 @@ check("infinite water needs completion plus hydration, not a requested counter",
     assert(not C.goalSatisfied(player,nil,"water",goal,true), "Unchanged thirst is not hydration")
 end)
 
-check("finite world water needs measured depletion, including a full external reservoir", function()
+check("finite world water needs measured depletion; plumbing needs completion plus hydration", function()
     player.values.thirst=.0001
     local world={amount=10}
     function world:getFluidAmount() return self.amount end
@@ -297,7 +297,17 @@ check("finite world water needs measured depletion, including a full external re
     assert(C.goalSatisfied(player,nil,"water",goal,true))
     goal.worldAmount,goal.expectedRemaining,world.amount=10000,9999.6,10000
     world.external=true
-    assert(not C.goalSatisfied(player,nil,"water",goal,true),"Barrel-fed fixture is not mains")
+    world.amount,goal.worldAmount,goal.expectedRemaining=586.75,586.75,586.35
+    -- A plumbed toilet as logged in game: 586.75/600 L that the sip never moved.
+    assert(C.goalSatisfied(player,nil,"water",goal,true),"A plumbed fixture's shared tank need not show the sip")
+    assert(not C.goalSatisfied(player,nil,"water",goal,false),"An interrupted drink from plumbing is not completion")
+    player.values.thirst=.2
+    assert(not C.goalSatisfied(player,nil,"water",goal,true),"Plumbing still needs the thirst brought down")
+    -- Thirst already near nothing before the drink, and no lower after: no proof of a drink.
+    player.values.thirst=.0001; goal.baselineNeed=.0001
+    assert(not C.goalSatisfied(player,nil,"water",goal,true),"Plumbing still needs the thirst to drop")
+    goal.baselineNeed=.2
+    goal.worldAmount,goal.expectedRemaining,world.amount=10000,9999.6,10000
     world.external=false; world.kind="IsoWorldInventoryObject"
     assert(not C.goalSatisfied(player,nil,"water",goal,true),"Full ground tank still needs depletion")
     world.kind="IsoObject"; world.reservoir={getAmount=function() return 10000 end}

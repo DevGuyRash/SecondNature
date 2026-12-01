@@ -317,14 +317,21 @@ function Consumables.goalSatisfied(player, item, kind, goal, completed)
         local world = goal.world
         remaining = world:getFluidAmount()
         if remaining <= goal.expectedRemaining + Consumables.restoredThreshold then return true end
+        -- Otherwise only a completed drink that really quenched thirst counts,
+        -- and only from water the fixture itself does not meter: a ground
+        -- vessel always shows the debit.
+        local hydrated = goal.baselineNeed and need < goal.baselineNeed - Consumables.restoredThreshold
+        if completed ~= true or not hydrated or instanceof(world, "IsoWorldInventoryObject") then return false end
+        -- A plumbed sink, tub or toilet draws on a tank or collector it shares
+        -- with every fixture on the pipe, which rain refills and a server owns,
+        -- so its reading need not drop by this sip.
+        if world:getUsesExternalWaterSource() then return true end
         -- Build 42 reports 10000 for both the amount and capacity of unmetered
-        -- water. A full ground vessel or barrel-fed fixture still needs a debit.
-        if completed ~= true or goal.worldAmount ~= 10000 or remaining ~= goal.worldAmount
-                or world:getFluidCapacity() ~= remaining or world:getUsesExternalWaterSource()
-                or instanceof(world, "IsoWorldInventoryObject") then return false end
+        -- (mains) water. Any other unmoved reading still needs a debit.
+        if goal.worldAmount ~= 10000 or remaining ~= goal.worldAmount or world:getFluidCapacity() ~= remaining then return false end
         local reservoir = world:getFluidContainer()
         if reservoir and reservoir:getAmount() == remaining then return false end
-        return goal.baselineNeed and need < goal.baselineNeed - Consumables.restoredThreshold
+        return true
     elseif not item or not item:getContainer() then remaining = 0
     elseif goal.fluid then
         local fluid = Fluids.container(item)

@@ -686,6 +686,7 @@ test("milk care finishes residual thirst from plain water before resuming",funct
     local water={object={},remainingLiters=20,directDrink=true,
         description={remainingLiters=20,hungerEffect=0,thirstEffect=10,hungerRelief=0,thirstRelief=10,food=false,water=true,calories=0}}
     function water.object:getFluidAmount() return water.remainingLiters end
+    function water.object:getUsesExternalWaterSource() return false end
     local drinks=0
     sources.scan=function() return {water} end
     sources.drink=function(player)
@@ -714,11 +715,15 @@ test("a drink that leaves no thirst meets the need: the game adding a little bac
     -- As reported: a Yoga job with both skills at 10, practising in the background;
     -- and at fast-forward, where the creep by the next look (0.0006 a tick, two
     -- ticks on) passes 0.001: the completed drink is what meets the need.
+    -- Both as the log showed it (plumbed) and as a fixture that says nothing of its pipe.
+    for _, plumbed in ipairs({true, false}) do
     for _, creep in ipairs({.00003, .0006}) do
     local p=T.playerNew(); p.values.HUNGER=.2; p.values.THIRST=.16; p.meditation=10; p.yoga={10,100,100}
     local water={object={},directDrink=true,
         description={remainingLiters=600,hungerEffect=0,thirstEffect=10,hungerRelief=0,thirstRelief=10,food=false,water=true,calories=0}}
     function water.object:getFluidAmount() return 600 end
+    function water.object:getFluidCapacity() return 600 end
+    function water.object:getUsesExternalWaterSource() return plumbed end
     local drinks=0
     sources.scan=function() return {water} end
     sources.drink=function(player)
@@ -733,6 +738,7 @@ test("a drink that leaves no thirst meets the need: the game adding a little bac
     assert(drinks==1, "drank "..drinks.." times for a need the first drink met (creep "..creep..")")
     assert(C.status(p).active and C.status(p).phase~="drinking", "the job goes on: "..tostring(C.status(p).phase))
     C.stop(p); drinks=0
+    end
     end
     sources.scan,sources.drink=scan,drink
 end)
@@ -821,6 +827,7 @@ test("unconfirmed fixture intake has one delayed retry and rearms on real supply
     local tap={object={},remainingLiters=amount,directDrink=true,
         description={remainingLiters=amount,hungerEffect=0,thirstEffect=5000,hungerRelief=0,thirstRelief=5000,food=false,water=true,calories=0}}
     function tap.object:getFluidAmount() return amount end
+    function tap.object:getUsesExternalWaterSource() return false end
     sources.scan=function() return {tap} end
     sources.drink=function(player)
         ISTimedActionQueue.add(T.action(player,"world-drink",function()

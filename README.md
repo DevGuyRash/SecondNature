@@ -48,6 +48,7 @@ Press **0** to open or close it, if that key is free, or choose **Show window**.
 | Kitchen | Every stove, microwave, grill, fireplace and campfire nearby and what it needs, food, fridges and freezers, and the dishes it could make. |
 | Log | Recent decisions with their reasons, and **Copy report**. |
 | Guide | What Yoga, Meditation, Mindfulness and Zen do at your rank. |
+| HUD | The on-screen panels: which show, which stats, their order and warning lines, layout and colours (see below). |
 | Settings | Everything in **Options > Mods > Second Nature**, applied as you click. |
 
 The **_** button shrinks a running job to one line that stays on screen, with its progress and **Stop**.
@@ -79,6 +80,20 @@ On a trip Second Nature walks with the game's own pathfinding to a loaded square
 A source that failed is left alone until its surroundings change, and each further failure lengthens the wait. When the game finds no path to two things in the same room, the rest of that room is ruled out with them, and the next known source is tried from where the survivor already is. Opening unknown containers is limited to three fruitless trips per need before backing off.
 
 Unknown contents are unknown, never empty. Second Nature looks into an unopened container only when nothing known will do, between practices, or at a critical need. If the walk home fails three times the job stops with a reason. Borrowed items are returned when their origin is reachable; otherwise they stay with you and the window says so.
+
+## On-screen HUD
+
+![The Vitals panel in two columns, docked beside the body figure](docs/hud/vitals-two-columns.png)
+
+Two small panels stay on screen while you play: **Vitals**, the stats you choose, and the **body figure**, your survivor's outline with each hurt part coloured. They sit docked side by side under the game's top-left buttons; drag either to move both. Right-click a panel for its quick menu: hide it, lock the panels in place, separate them, reset their place, or open the HUD tab for the rest. **Show or hide the HUD** in Options > Mods > Second Nature sets a key (none by default) that hides or shows every panel at once.
+
+**Vitals** offers every stat the game has, other mods' too, read from the game's own list rather than a fixed one. By default it shows health, hunger, thirst, tiredness, endurance, stress, panic, unhappiness, boredom, pain, wetness, sickness, body temperature, carried weight and body weight. Each row has the moodle's picture, a bar with a mark where each moodle tier starts, the value, and an arrow while it is rising or falling; its colour comes from the moodle's tier, so it agrees with the moodle on screen. A stat counts as a problem past its warning line, by default where its moodle's first tier starts; **Only show problems** hides the rest, and a pinned stat always shows. Hover a row for the moodle's own words and when it next gets worse or clears, in game and real time. With nutrition on in the sandbox, calories, carbohydrates, fats and proteins can be shown too, measured against the game's lines for your weight.
+
+![The body figure's badges, and the game's treatment menu from it](docs/hud/body-menu.png)
+
+**Body figure:** each hurt part is coloured by its worst wound, a bleeding part pulses, and badges say what colour alone cannot: **!** bleeding, **B** bite, **\*** glass or a bullet, **~** infected, **D** deep wound, **/** broken, **^** burn, **x** dirty dressing. Hover a part for its wounds in words, when it heals, when its dressing soaks through and what Second Nature would do for it. Right-click a part for the game's own treatment menu for it, with every treatment the game and other mods offer and Second Nature's one-click entries; click it for the Health tab. By default it shows only while a wound needs care, and for 20 seconds after, never while you are pointing at it or using its menu; it can also show always, or never. Another mod's body parts are listed under it.
+
+**HUD tab:** each panel on or off, the body figure's size, which stats show, their order and each one's warning line; the layout (one or two columns, compact rows), names, values (beside the bar, in it, or off), tier marks, trend arrows, width, background, and colours (standard, or colour-blind safe: blue, yellow and orange-red, which differ in lightness too). Each split-screen player has their own HUD. Settings are kept per computer and per player in `Zomboid/Lua/AutoMindful/hud-N.txt`.
 
 ## Prepare supplies
 

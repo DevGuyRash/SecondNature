@@ -2,10 +2,11 @@
 -- each hurt part tinted by its worst wound, a bleeding part pulsing, and a
 -- badge for what colour alone cannot say (! bleeding, B bite, * glass or a
 -- bullet, ~ infected, D deep wound, / broken, ^ burn, x dirty dressing; the
--- two worst). Hover a part for its wounds
+-- two worst), and the survivor's health as a bar. Hover a part for its wounds
 -- in words and Second Nature's plan for it; right-click it for the game's own
--- treatment menu; click it for the Health tab. By default it shows only while
--- something needs care, and stays a little after.
+-- treatment menu; click it for the Health tab; hold to move, drag the corner
+-- grip to resize. By default it shows only while something needs care, and
+-- stays a little after.
 local Panel = require "AutoMindful/Hud/Panel"
 local HudSettings = require "AutoMindful/Hud/HudSettings"
 local Regions = require "AutoMindful/Hud/BodyRegions"
@@ -15,6 +16,7 @@ local CareMenu = require "AutoMindful/CareMenu"
 local FirstAid = require "AutoMindful/FirstAid"
 local Clock = require "AutoMindful/Clock"
 local Theme = require "AutoMindful/Theme"
+local Style = require "AutoMindful/Hud/Style"
 local colors = Theme.colors
 
 local Body = Panel:derive("SecondNatureBody")
@@ -23,7 +25,15 @@ Body.woundsMs = 1000
 -- How long "When hurt" keeps the figure up after the last wound needing care.
 Body.lingerMs = 20000
 Body.pulseMs = 1200
-Body.pad = 6
+Body.pad = 8
+Body.sizeKey, Body.sizeAxis = "bodySize", "y"
+-- How each figure style draws: the whole figure's fill and outline, and a
+-- hurt part's fill (a part that is only healing is softer).
+Body.styles = {
+    silhouette = {fill = 0.20, outline = 0.70, hurt = 0.85, healing = 0.45},
+    outline = {fill = 0.0, outline = 0.85, hurt = 0.80, healing = 0.40},
+    solid = {fill = 0.45, outline = 0.55, hurt = 0.95, healing = 0.60},
+}
 
 
 local function read(fn, fallback)
@@ -34,8 +44,11 @@ end
 
 -- The figure's height in pixels: the chosen size, grown with a larger font.
 local function heightFor(num)
-    return math.floor((tonumber(HudSettings.get(num, "bodySize")) or 170) * math.max(1, Theme.line() / 16) + 0.5)
+    return math.floor((tonumber(HudSettings.get(num, "bodySize")) or 190) * math.max(1, Theme.line() / 16) + 0.5)
 end
+
+-- (The figure's size grows with the font: a grip drag is scaled back.)
+function Body:sizeScale() return math.max(1, Theme.line() / 16) end
 
 local function figureOf(player) return read(function() return player:isFemale() end, false) and "female" or "male" end
 
@@ -105,7 +118,7 @@ function Body:wanted(now)
     local mode = HudSettings.get(self.playerNum, "body")
     if mode == "always" then return true end
     if mode == "off" then return false end
-    if now < self.hurtUntil then return true end
+    if now < self.hurtUntil or self.press then return true end
     if self:getIsVisible() and self:isMouseOver() then return true end
     return self:getIsVisible() and self:menuUp()
 end
@@ -135,37 +148,73 @@ function Body:update()
     if show then self:layout() end
 end
 
--- The size from the setting, a line under the figure for each part it has no
--- place for, and kept inside the survivor's part of the screen.
+-- The size from the setting, the title and health bar, a line under the
+-- figure for each part it has no place for, and kept inside the survivor's
+-- part of the screen.
 function Body:layout()
-    local line, pad = Theme.line(), Body.pad
-    local height = heightFor(self.playerNum)
+    local num, pad = self.playerNum, Body.pad
+    local line, font = self.line, self.font
+    local height = heightFor(num)
     self.scale = height / Regions.canvas[2]
     self.figureWidth, self.figureHeight = math.floor(Regions.canvas[1] * self.scale + 0.5), height
+    self.drawStyle = Body.styles[HudSettings.get(num, "bodyStyle")] or Body.styles.silhouette
+    self.badgesOn = HudSettings.get(num, "badges") == true
+    -- The health bar: its own row above or below the figure.
+    local barAt = HudSettings.get(num, "healthBar")
+    local health = read(function() return self.player:getBodyDamage():getHealth() end, 100)
+    self.health = health
+    self.healthText = math.floor(health + 0.5) .. "%"
+    local barRow = barAt ~= "off" and (line + 4) or 0
     local width = self.figureWidth + 2 * pad
     for _, wound in ipairs(self.others) do
         wound.lineText = Body.otherLine(wound)
-        width = math.max(width, Theme.width(wound.lineText) + 2 * pad)
+        width = math.max(width, Theme.width(wound.lineText, font) + 2 * pad)
     end
+    -- (Kahlua has no next(): count instead.)
+    local care, any = 0, #self.others > 0
+    for _, wound in pairs(self.byType) do
+        any = true
+        if needsCare(wound) then care = care + 1 end
+    end
+    for _, wound in ipairs(self.others) do if needsCare(wound) then care = care + 1 end end
+    self.summary = care == 0 and (any and "Healing" or "Unhurt") or (care == 1 and "1 needs care" or (care .. " need care"))
+    if self.titleH > 0 then width = math.max(width, Theme.width("BODY", font) + Theme.width(self.summary, font) + 32) end
     self:setWidth(width)
-    self:setHeight(height + 2 * pad + #self.others * (line + 2))
+    local top0 = self.titleH > 0 and (self.titleH + 4) or pad
+    self.figureX = math.floor((width - self.figureWidth) / 2)
+    self.figureY = top0 + (barAt == "above" and barRow or 0)
+    local below = self.figureY + height + 4
+    self.othersY = below + (barAt == "below" and barRow or 0)
+    self:setHeight(self.othersY + #self.others * (line + 2) + pad - 4)
+    if barAt ~= "off" then
+        local textW = Theme.width("100%", font) + 6
+        self.bar = {x = pad, y = (barAt == "above" and top0 or below) + math.floor((line - 6) / 2), w = width - 2 * pad - textW, h = 6,
+            textX = width - pad, textY = barAt == "above" and top0 or below}
+    else
+        self.bar = nil
+    end
     local x, y = self:wantedPlace()
     self:setX(x); self:setY(y)
     self:clamp()
     self:arrangeDock()
     -- What render draws, placed once here: each hurt part's box and colour,
-    -- each badge's centre.
+    -- each badge's centre, the health bar's colour.
     local regions, scale = Regions[self.figure], self.scale
-    self.line, self.tones = line, HudSettings.tones(self.playerNum)
-    self.opacity = tonumber(HudSettings.get(self.playerNum, "opacity")) or 0.6
+    self.tones = HudSettings.tones(num)
+    self.opacity = tonumber(HudSettings.get(num, "bodyOpacity")) or 0.72
+    local hs = health >= 75 and 0.25 * (100 - health) / 25 or 0.25 + 0.75 * math.min(1, (75 - health) / 75)
+    self.healthColor = require("AutoMindful/Hud/Vitals").colourInto(self.healthColor or {}, self.look, hs)
+    self.healthFine = hs < 0.25
     self.tinted, self.badges = {}, {}
+    local fx, fy = self.figureX, self.figureY
     for name, wound in pairs(self.byType) do
         local box = regions[name]
         local item = {name = name, wound = wound, color = self.tones[wound.tone] or colors.muted,
-            x = pad + box[1] * scale, y = pad + box[2] * scale, w = box[3] * scale, h = box[4] * scale}
+            x = fx + box[1] * scale, y = fy + box[2] * scale, w = box[3] * scale, h = box[4] * scale}
         self.tinted[#self.tinted + 1] = item
-        if wound.glyph then
-            self.badges[#self.badges + 1] = {glyph = wound.glyph, x = item.x + item.w / 2, y = item.y + item.h / 2 - line / 2}
+        if wound.glyph and self.badgesOn then
+            local bw = Theme.width(wound.glyph, font) + 6
+            self.badges[#self.badges + 1] = {glyph = wound.glyph, x = item.x + item.w / 2, y = item.y + item.h / 2 - line / 2, w = bw, color = item.color}
         end
     end
 end
@@ -174,9 +223,9 @@ end
 -- wins over the forearm box it overlaps.
 function Body:partAt(x, y)
     local regions = Regions[self.figure or "male"]
-    local scale, pad = self.scale or 0, Body.pad
-    if scale <= 0 then return nil end
-    local cx, cy = (x - pad) / scale, (y - pad) / scale
+    local scale = self.scale or 0
+    if scale <= 0 or not self.figureX then return nil end
+    local cx, cy = (x - self.figureX) / scale, (y - self.figureY) / scale
     local best, area
     for name, box in pairs(regions) do
         if cx >= box[1] and cx < box[1] + box[3] and cy >= box[2] and cy < box[2] + box[4] then
@@ -185,8 +234,7 @@ function Body:partAt(x, y)
     end
     if best then return best end
     -- The lines under the figure: another mod's parts.
-    local line = Theme.line()
-    local index = math.floor((y - pad - self.figureHeight) / (line + 2)) + 1
+    local index = math.floor((y - self.othersY) / (self.line + 2)) + 1
     local wound = index >= 1 and self.others[index]
     return wound and wound.type or nil
 end
@@ -202,48 +250,58 @@ end
 
 function Body:prerender()
     -- Nothing until the figure's art has loaded (no empty box for a frame or two).
-    if not self.figure or not texture(self.figure, "body") then return end
-    local opacity = self.opacity or 0.6
-    if opacity > 0 then self:drawRect(0, 0, self.width, self.height, opacity, 0.045, 0.047, 0.05) end
+    if not self.figure or not texture(self.figure, "body") or not self.look then return end
+    self:drawFrame(self.opacity or 0.72)
 end
 
 function Body.otherLine(wound) return (wound.glyph and wound.glyph .. " " or "") .. wound.name end
-local outlineOffsets = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
 
 function Body:render()
-    local figure, scale, pad = self.figure, self.scale, Body.pad
-    if not figure or not scale or not self.tinted then return end
+    local figure, scale = self.figure, self.scale
+    if not figure or not scale or not self.tinted or not self.look then return end
+    local look, font, line = self.look, self.font, self.line
+    local theme, ds = look.theme, self.drawStyle
+    self:drawTitle("BODY", self.summary, self.summary:find("need") and self.tones.warn or theme.muted)
     local base, outline = texture(figure, "body"), texture(figure, "outline")
-    local fw, fh, line = self.figureWidth, self.figureHeight, self.line
-    if base then self:drawTextureScaled(base, pad, pad, fw, fh, 0.22, 0.75, 0.77, 0.8) end
-    local hovered = self:isMouseOver() and self:partAt(self:getMouseX(), self:getMouseY()) or nil
+    local fx, fy, fw, fh = self.figureX, self.figureY, self.figureWidth, self.figureHeight
+    local muted = theme.muted
+    if base and ds.fill > 0 then self:drawTextureScaled(base, fx, fy, fw, fh, ds.fill, muted.r, muted.g, muted.b) end
+    local hovered = (self:isMouseOver() and not self.press and not self.passing) and self:partAt(self:getMouseX(), self:getMouseY()) or nil
     local pulse = 0.5 + 0.5 * math.sin(getTimestampMs() / Body.pulseMs * 2 * math.pi)
     for _, item in ipairs(self.tinted) do
         local tex, wound, c = texture(figure, item.name), item.wound, item.color
         if tex then
-            local alpha = wound.bleeding and (0.45 + 0.5 * pulse) or (wound.tone == "good" and 0.45 or 0.85)
+            local alpha = wound.bleeding and (0.45 + 0.5 * pulse) or (wound.tone == "good" and ds.healing or ds.hurt)
             self:drawTextureScaled(tex, item.x, item.y, item.w, item.h, alpha, c.r, c.g, c.b)
         end
     end
     local box = hovered and Regions[figure][hovered]
     local tex = box and texture(figure, hovered)
-    if tex then self:drawTextureScaled(tex, pad + box[1] * scale, pad + box[2] * scale, box[3] * scale, box[4] * scale, 0.18, 1, 1, 1) end
-    if outline then self:drawTextureScaled(outline, pad, pad, fw, fh, 0.75, 0.86, 0.87, 0.88) end
-    -- Badges on top of everything, centred on their part: a light glyph with a
-    -- dark outline, readable on any tint without hiding it.
+    if tex then self:drawTextureScaled(tex, fx + box[1] * scale, fy + box[2] * scale, box[3] * scale, box[4] * scale, 0.22, 1, 1, 1) end
+    if outline then self:drawTextureScaled(outline, fx, fy, fw, fh, ds.outline, theme.text.r, theme.text.g, theme.text.b) end
+    -- Badges on top of everything, centred on their part: a light glyph on a
+    -- dark chip, readable on any tint without hiding it.
     for _, badge in ipairs(self.badges) do
-        for _, d in ipairs(outlineOffsets) do
-            self:drawTextCentre(badge.glyph, badge.x + d[1], badge.y + d[2], 0.05, 0.05, 0.06, 0.9, UIFont.Small)
-        end
-        self:drawTextCentre(badge.glyph, badge.x, badge.y, 0.97, 0.96, 0.94, 1, UIFont.Small)
+        Style.box(self, badge.x - badge.w / 2, badge.y, badge.w, line, 4, 0.78, theme.bg)
+        Style.edge(self, badge.x - badge.w / 2, badge.y, badge.w, line, 4, 0.9, badge.color)
+        self:drawTextCentre(badge.glyph, badge.x, badge.y, 0.97, 0.96, 0.94, 1, font)
     end
-    local y = pad + fh
+    local bar = self.bar
+    if bar then
+        local track, c = theme.track, self.healthColor
+        Style.pill(self, bar.x, bar.y, bar.w, bar.h, track.a, track)
+        Style.pill(self, bar.x, bar.y, bar.w * math.max(0, math.min(1, self.health / 100)), bar.h, 1, c)
+        Style.text(self, self.healthText, bar.textX, bar.textY, self.healthFine and theme.text or c, 0.95, font, "right", look.shadow)
+    end
+    local y = self.othersY
     for _, wound in ipairs(self.others) do
-        local tone = self.tones[wound.tone] or colors.text
-        if hovered == wound.type then self:drawRect(2, y, self.width - 4, line + 2, 0.08, 1, 1, 1) end
-        self:drawText(wound.lineText or wound.name, pad, y + 1, tone.r, tone.g, tone.b, 1, UIFont.Small)
+        local tone = self.tones[wound.tone] or theme.text
+        if hovered == wound.type then Style.box(self, 3, y, self.width - 6, line + 2, 4, theme.hover.a, theme.hover) end
+        Style.text(self, wound.lineText or wound.name, Body.pad, y + 1, tone, 1, font, nil, look.shadow)
         y = y + line + 2
     end
+    self:drawGrip()
+    self:drawHintBelow()
     self:showTip(hovered)
 end
 
@@ -295,7 +353,7 @@ function Body:tipFor(typeName)
             text = text .. " <LINE> " .. Treat.tip(plan)
         end
     end
-    return text .. " <LINE> " .. Theme.rich({{{"Right-click to treat, click for the Health tab.", c.faint}}})
+    return text .. " <LINE> " .. Theme.rich({{{"Right-click to treat, click for the Health tab, hold to move.", c.faint}}})
 end
 
 -- Click: the game's Health tab, as its own Health button does.
@@ -310,6 +368,8 @@ end
 -- the end; where the game has none to give, Second Nature's own entries.
 -- Anywhere else on the panel: the HUD's quick menu.
 function Body:onRightMouseUp(x, y)
+    if self.passing or not self.rightDown then self.rightDown = nil; return nil end
+    self.rightDown = nil
     local Hud = require "AutoMindful/Hud/Hud"
     local typeName = self:partAt(x, y)
     local part = typeName and self:part(typeName)

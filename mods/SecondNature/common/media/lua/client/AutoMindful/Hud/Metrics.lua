@@ -2,14 +2,20 @@
 -- game. Every CharacterStat the game (or another mod) registers is a metric;
 -- a stat a moodle shows reads through that moodle's own value and tier lines
 -- (MoodleClock.kinds), so the panel and the moodle never disagree, and the
--- moodle's first tier is where a stat starts to count as a problem. A few
--- metrics are not stats (health, carried weight, body weight). A stat the
--- survivor could not know about (zombie infection) is left out.
+-- moodle's first tier is where a stat starts to count as a problem. Every
+-- other moodle the game has is one too, read as its tier (0 to 4), and every
+-- moodle another mod registers. A few
+-- metrics are neither (health, body heat, felt infection, a cold, carried
+-- weight, body weight and the nutrition values). A stat the survivor could not
+-- know about (zombie infection) is left out.
 --
--- A metric: {id, group, label, read(player) -> value or nil, min, max,
--- good = "low" | "high" | "middle" | nil, lines = moodle tier lines or nil,
--- falling = lines fall as it worsens, warn = default problem line, moodle =
--- MoodleType name or nil, icon = texture path or nil, format(value, player)}.
+-- A metric: {id, group, label, about = what it is, read(player) -> value or
+-- nil, min, max, good = "low" | "high" | "middle" | nil, lines = moodle tier
+-- lines or nil, falling = lines fall as it worsens, warn = default problem
+-- line, moodle = MoodleType name or nil, icon = texture path or nil,
+-- format(value, player), percent = shown as a percentage (so it can count
+-- either way), reserve = its name counting down (Hunger: Food), level = read
+-- as a moodle's tier}.
 local MoodleClock = require "AutoMindful/MoodleClock"
 
 local Metrics = {}
@@ -22,38 +28,76 @@ end
 
 local moodleIcon = "media/ui/Moodles/48/"
 -- How each known stat reads to a player: its group, words, which way is good,
--- and the moodle picture for it. Anything else (another mod's stat) goes to
--- Other, named from its id, with no direction assumed.
+-- the moodle picture for it, its name counting down, and what it is. Anything
+-- else (another mod's stat) goes to Other, named from its id, with no
+-- direction assumed.
 Metrics.known = {
-    HUNGER = {group = "Survival", label = "Hunger", icon = "Status_Hunger"},
-    THIRST = {group = "Survival", label = "Thirst", icon = "Status_Thirst"},
-    FATIGUE = {group = "Survival", label = "Tiredness", icon = "Mood_Sleepy"},
-    ENDURANCE = {group = "Survival", label = "Endurance", good = "high", icon = "Mood_Exhausted"},
-    FITNESS = {group = "Survival", label = "Fitness", good = "high"},
-    STRESS = {group = "Mental", label = "Stress", icon = "Mood_Stressed"},
-    PANIC = {group = "Mental", label = "Panic", icon = "Mood_Panicked"},
-    UNHAPPINESS = {group = "Mental", label = "Unhappiness", icon = "Mood_Sad"},
-    BOREDOM = {group = "Mental", label = "Boredom", icon = "Mood_Bored"},
-    ANGER = {group = "Mental", label = "Anger", icon = "Mood_Angry"},
-    MORALE = {group = "Mental", label = "Morale", good = "high"},
-    SANITY = {group = "Mental", label = "Sanity", good = "high"},
-    IDLENESS = {group = "Mental", label = "Idleness"},
-    NICOTINE_WITHDRAWAL = {group = "Mental", label = "Nicotine craving"},
-    PAIN = {group = "Body", label = "Pain", icon = "Mood_Pained"},
-    WETNESS = {group = "Body", label = "Wetness", icon = "Status_Wet"},
-    DISCOMFORT = {group = "Body", label = "Discomfort", icon = "Mood_Discomfort"},
-    SICKNESS = {group = "Body", label = "Sickness", icon = "Mood_Ill"},
-    FOOD_SICKNESS = {group = "Body", label = "Food sickness", icon = "Mood_Nauseous"},
-    POISON = {group = "Body", label = "Poison", icon = "Mood_Nauseous"},
-    INTOXICATION = {group = "Body", label = "Drunkenness", icon = "Mood_Drunk"},
-    TEMPERATURE = {group = "Body", label = "Body temperature", good = "middle", icon = "Status_TemperatureHot"},
+    HUNGER = {group = "Survival", label = "Hunger", reserve = "Food", icon = "Status_Hunger",
+        about = "How hungry the survivor is. The Hungry moodle starts at 15%; starving wears health down."},
+    THIRST = {group = "Survival", label = "Thirst", reserve = "Water", icon = "Status_Thirst",
+        about = "How thirsty the survivor is. Thirsty starts at 12%; at its worst, dehydration wears health down."},
+    FATIGUE = {group = "Survival", label = "Tiredness", reserve = "Rest", icon = "Mood_Sleepy",
+        about = "How tired the survivor is. Sleep brings it down; from 60% they are drowsy, slower and clumsier."},
+    ENDURANCE = {group = "Survival", label = "Endurance", good = "high", reserve = "Exertion", icon = "Mood_Exhausted",
+        about = "Breath for running, fighting and hard work. Low endurance slows every action; resting brings it back."},
+    FITNESS = {group = "Survival", label = "Fitness", good = "high",
+        about = "The game's fitness value, which exercise and regular activity build up."},
+    STRESS = {group = "Mental", label = "Stress", reserve = "Calm", icon = "Mood_Stressed",
+        about = "Stress, with a smoker's craving for a cigarette. It feeds unhappiness and, at its worst, hurts aim."},
+    PANIC = {group = "Mental", label = "Panic", reserve = "Composure", icon = "Mood_Panicked",
+        about = "Panic from zombies seen or heard. It shakes aim and narrows vision; it fades once safe."},
+    UNHAPPINESS = {group = "Mental", label = "Unhappiness", reserve = "Happiness", icon = "Mood_Sad",
+        about = "Unhappiness. At its worst the survivor works slowly and struggles to read. Comfort, books and good food help."},
+    BOREDOM = {group = "Mental", label = "Boredom", reserve = "Interest", icon = "Mood_Bored",
+        about = "Boredom from doing nothing interesting. It feeds unhappiness; reading, music, TV or a change lowers it."},
+    ANGER = {group = "Mental", label = "Anger", icon = "Mood_Angry",
+        about = "Anger, from frustration and some pains and traits."},
+    MORALE = {group = "Mental", label = "Morale", good = "high",
+        about = "The game's sense of the survivor's spirits."},
+    SANITY = {group = "Mental", label = "Sanity", good = "high",
+        about = "The game's sanity value."},
+    IDLENESS = {group = "Mental", label = "Idleness",
+        about = "How long the survivor has been idle, as the game counts it."},
+    NICOTINE_WITHDRAWAL = {group = "Mental", label = "Nicotine craving",
+        about = "A smoker's craving for a cigarette. It adds to stress until they smoke."},
+    PAIN = {group = "Body", label = "Pain", icon = "Mood_Pained",
+        about = "Pain from wounds, fractures and stiffness. It slows actions and spoils sleep; painkillers ease it."},
+    WETNESS = {group = "Body", label = "Wetness", reserve = "Dryness", icon = "Status_Wet",
+        about = "How wet the survivor is. Wet clothes chill the body, risk a cold and add discomfort."},
+    DISCOMFORT = {group = "Body", label = "Discomfort", reserve = "Comfort", icon = "Mood_Discomfort",
+        about = "Discomfort from wet, dirty or bloody clothing and the like. It adds to unhappiness."},
+    SICKNESS = {group = "Body", label = "Sickness", reserve = "Wellness", icon = "Mood_Ill",
+        about = "How sick the survivor feels: illness, food poisoning or an infection they can feel. At its worst it wears health down."},
+    FOOD_SICKNESS = {group = "Body", label = "Food sickness", icon = "Mood_Nauseous",
+        about = "Food poisoning from rotten, raw or tainted food. It makes them sick and can kill."},
+    POISON = {group = "Body", label = "Poison", icon = "Mood_Nauseous",
+        about = "Poison in the body, from poisoned food, bleach and the like. Deadly at high levels."},
+    INTOXICATION = {group = "Body", label = "Drunkenness", reserve = "Sober", icon = "Mood_Drunk",
+        about = "How drunk the survivor is: steadier nerves, worse aim and balance."},
+    TEMPERATURE = {group = "Body", label = "Temperature", good = "middle", icon = "Status_TemperatureHot",
+        about = "Core body temperature; 37 C (98.6 F) is normal. Too cold or too hot slows the survivor and harms them."},
     -- What the survivor cannot feel or know.
     ZOMBIE_INFECTION = {hidden = true}, ZOMBIE_FEVER = {hidden = true},
 }
-Metrics.groups = {"Survival", "Mental", "Body", "Nutrition", "Other"}
--- Shown until the player chooses otherwise.
-Metrics.defaults = {health = true, HUNGER = true, THIRST = true, FATIGUE = true, ENDURANCE = true, STRESS = true, PANIC = true,
-    UNHAPPINESS = true, BOREDOM = true, PAIN = true, WETNESS = true, SICKNESS = true, TEMPERATURE = true, carry = true, weight = true}
+Metrics.groups = {"Survival", "Mental", "Body", "Nutrition", "Moodles", "Other"}
+Metrics.groupAbout = {
+    Survival = "Health, food, water, rest and endurance: what keeps the survivor alive and moving.",
+    Mental = "Stress, panic, mood and boredom.",
+    Body = "Pain, sickness, temperature and the state of the body.",
+    Nutrition = "What they carry, their weight and what they have eaten.",
+    Moodles = "Every other moodle the game has, by its tier (0 to 4).",
+    Other = "Stats other mods add.",
+}
+-- How each shows until the player chooses: "auto" shows (or only as a problem
+-- with Only show problems on); "problem" shows once it passes its warning line.
+-- The rare dangers wait until they matter; the rest is off.
+Metrics.defaults = {health = "auto", HUNGER = "auto", THIRST = "auto", FATIGUE = "auto", ENDURANCE = "auto",
+    STRESS = "auto", PANIC = "auto", UNHAPPINESS = "auto", BOREDOM = "auto",
+    PAIN = "auto", SICKNESS = "auto", TEMPERATURE = "auto", WETNESS = "auto", DISCOMFORT = "problem",
+    FOOD_SICKNESS = "problem", POISON = "problem", INTOXICATION = "problem", ANGER = "problem",
+    NICOTINE_WITHDRAWAL = "problem", infection = "problem", cold = "problem",
+    carry = "auto", weight = "auto",
+    BLEEDING = "problem", HYPOTHERMIA = "problem", HYPERTHERMIA = "problem", WINDCHILL = "problem"}
 
 -- "NicotineWithdrawal" or "NICOTINE_WITHDRAWAL" as "Nicotine withdrawal".
 local function words(id)
@@ -62,10 +106,10 @@ local function words(id)
     return (text:gsub("^%l", string.upper))
 end
 
-local function percent(value, metric)
+local function percentOf(value, metric)
     local span = metric.max - metric.min
-    if span <= 0 then return tostring(value) end
-    return string.format("%d%%", math.floor((value - metric.min) / span * 100 + 0.5))
+    if span <= 0 then return 0 end
+    return math.floor((value - metric.min) / span * 100 + 0.5)
 end
 
 -- The game's stats, as a list of CharacterStat objects. The registry's view of
@@ -114,6 +158,8 @@ function Metrics.fromStat(stat)
     if info.hidden then return nil end
     local kind = kindFor(id)
     local metric = {id = id, group = info.group or "Other", label = info.label or words(id), good = info.good,
+        reserve = info.reserve, percent = true,
+        about = info.about or ("A stat " .. ((info.group and "the game") or "another mod") .. " keeps: " .. words(id) .. "."),
         min = read(function() return stat:getMinimumValue() end, 0), max = read(function() return stat:getMaximumValue() end, 1),
         icon = info.icon and (moodleIcon .. info.icon .. ".png") or nil}
     if not info.label and not info.group then metric.good = nil end
@@ -128,11 +174,11 @@ function Metrics.fromStat(stat)
         if metric.good == "high" then metric.warn = metric.min + 0.75 * (metric.max - metric.min)
         elseif metric.good == "low" then metric.warn = metric.min + 0.25 * (metric.max - metric.min) end
     end
-    metric.format = function(value) return percent(value, metric) end
+    metric.format = function(value) return percentOf(value, metric) .. "%" end
     if id == "TEMPERATURE" then
         -- Body temperature in degrees, as the game's option shows them; a problem
         -- a degree either side of 37 C.
-        metric.min, metric.max, metric.warn, metric.ideal = 33, 41, 1, 37
+        metric.min, metric.max, metric.warn, metric.ideal, metric.percent = 33, 41, 1, 37, false
         metric.format = function(value)
             local celsius = read(function() return getCore():getOptionDisplayAsCelsius() end, true)
             if celsius then return string.format("%.1f C", value) end
@@ -142,16 +188,63 @@ function Metrics.fromStat(stat)
     return metric
 end
 
+-- The moodles no stat shows, read as their tier. Heavy load and discomfort
+-- are stats already (carry, Discomfort); a cold reads as its strength.
+Metrics.moodles = {
+    {name = "BLEEDING", label = "Bleeding", icon = "Status_Bleeding", about = "The game's Bleeding moodle: how many wounds bleed. Bleeding drains health until dressed."},
+    {name = "INJURED", label = "Injured", icon = "Status_InjuredMinor", about = "The game's Injured moodle: how badly hurt the survivor is overall."},
+    {name = "HYPOTHERMIA", label = "Hypothermia", icon = "Status_TemperatureLow", about = "The game's Hypothermia moodle: dangerously cold. Warm clothes, shelter and a fire help."},
+    {name = "HYPERTHERMIA", label = "Hyperthermia", icon = "Status_TemperatureHot", about = "The game's Hyperthermia moodle: dangerously hot. Shed layers, rest and drink."},
+    {name = "WINDCHILL", label = "Wind chill", icon = "Status_Windchill", about = "The game's Wind chill moodle: wind cutting through clothing."},
+    {name = "NOXIOUS_SMELL", label = "Noxious smell", icon = "Mood_NoxiousSmell", about = "The game's Noxious smell moodle: a smell that sickens, like rotting bodies."},
+    {name = "CANT_SPRINT", label = "Can't sprint", icon = "Status_MovementRestricted", about = "The game's moodle for when the survivor cannot sprint."},
+    {name = "FOOD_EATEN", label = "Well fed", icon = "Mood_Happy", positive = true, about = "The game's Well fed moodle: a good meal recently eaten."},
+    {name = "ZOMBIE", label = "Zombified", icon = "Mood_Zombified", about = "The game's Zombified moodle, as the game shows it."},
+}
+
+local function moodleLevel(name)
+    return function(player)
+        local kind = MoodleType and MoodleType[name]
+        if not kind then return nil end
+        return player:getMoodles():getMoodleLevel(kind)
+    end
+end
+
 -- The metrics that are not stats.
 local function derived()
     local list = {}
-    list[#list + 1] = {id = "health", group = "Survival", label = "Health", good = "high", min = 0, max = 100, warn = 75,
-        icon = moodleIcon .. "Status_InjuredMinor.png",
-        read = function(player) return player:getBodyDamage():getHealth() end,
-        format = function(value) return string.format("%d%%", math.floor(value + 0.5)) end}
+    local health = {id = "health", group = "Survival", label = "Health", good = "high", min = 0, max = 100, warn = 75, percent = true,
+        reserve = "Damage", icon = moodleIcon .. "Status_InjuredMinor.png",
+        about = "Overall health. Wounds, sickness, hunger and thirst wear it down; at 0 the survivor dies.",
+        read = function(player) return player:getBodyDamage():getHealth() end}
+    health.format = function(value) return percentOf(value, health) .. "%" end
+    list[#list + 1] = health
+    -- Heat the body makes against what it loses, as the game's temperature panel shows it (0 to 1, balanced in the middle).
+    local heat = {id = "heat", group = "Body", label = "Body heat", good = "middle", min = 0, max = 1, ideal = 0.5, warn = 0.2,
+        about = "Heat the body makes from activity, against what clothing and the weather take away (the game's temperature panel). Balanced in the middle.",
+        read = function(player) return player:getBodyDamage():getThermoregulator():getHeatGenerationUI() end}
+    heat.format = function(value) return percentOf(value, heat) .. "%" end
+    list[#list + 1] = heat
+    -- How infected the survivor feels, as the game lets them feel it (wound infection or worse).
+    local infection = {id = "infection", group = "Body", label = "Infection", good = "low", min = 0, max = 100, warn = 1, percent = true,
+        about = "How infected the survivor feels: a wound gone bad, or worse. Only what the game lets them feel, never more.",
+        read = function(player) return player:getBodyDamage():getApparentInfectionLevel() end}
+    infection.format = function(value) return percentOf(value, infection) .. "%" end
+    list[#list + 1] = infection
+    -- A common cold, on the moodle's own lines.
+    for _, kind in ipairs(MoodleClock.kinds) do
+        if kind.name == "HAS_A_COLD" and kind.lines then
+            local cold = {id = "cold", group = "Body", label = "Cold", good = "low", min = 0, max = 100, lines = kind.lines, warn = kind.lines[1],
+                moodle = kind.name, read = kind.value, icon = moodleIcon .. "Mood_Ill.png", percent = true,
+                about = "A common cold's strength. Sneezing and coughing make noise; rest, warmth and food help it pass."}
+            cold.format = function(value) return percentOf(value, cold) .. "%" end
+            list[#list + 1] = cold
+        end
+    end
     -- Carried weight against what the survivor can carry; past 1 the game's Heavy Load moodle shows.
     list[#list + 1] = {id = "carry", group = "Nutrition", label = "Carried", good = "low", min = 0, max = 2,
         lines = {1, 1.25, 1.5, 1.75}, warn = 1, moodle = "HEAVY_LOAD", icon = moodleIcon .. "Status_HeavyLoad.png",
+        about = "Weight carried against what the survivor can carry. Past it they are heavily loaded: slower and tiring fast.",
         read = function(player) return player:getInventory():getCapacityWeight() / math.max(1, player:getMaxWeight()) end,
         format = function(value, player)
             local max = player and read(function() return player:getMaxWeight() end, nil)
@@ -160,11 +253,41 @@ local function derived()
         end}
     -- Body weight on the game's weight bands: a problem outside the healthy band.
     list[#list + 1] = {id = "weight", group = "Nutrition", label = "Body weight", good = "middle", min = 35, max = 135,
+        about = "Body weight. Between 75 and 85 kg is healthy; lighter or heavier brings the game's weight traits.",
         read = function(player) return player:getNutrition():getWeight() end,
         format = function(value) return string.format("%.1f kg", value) end, band = true}
+    -- The moodles no stat shows, as their tier.
+    for _, m in ipairs(Metrics.moodles) do
+        if not MoodleType or MoodleType[m.name] ~= nil then
+            list[#list + 1] = {id = m.name, group = "Moodles", label = m.label, about = m.about, level = true, positive = m.positive,
+                good = not m.positive and "low" or nil, min = 0, max = 4, lines = {0.5, 1.5, 2.5, 3.5}, warn = not m.positive and 0.5 or nil,
+                moodle = m.name, icon = moodleIcon .. m.icon .. ".png", read = moodleLevel(m.name),
+                format = function(value) return value >= 0.5 and ("Tier " .. math.floor(value + 0.5)) or "None" end}
+        end
+    end
+    -- Moodles other mods register (the game's moodle registry): any that is
+    -- not one of the game's own, by its tier.
+    local registry = Registries and Registries.MOODLE_TYPE
+    local registered = registry and read(function() return registry:values() end, nil)
+    local count = registered and read(function() return registered:size() end, 0) or 0
+    if count > 0 then
+        local vanilla = {}
+        for name, kind in pairs(MoodleType or {}) do if type(name) == "string" and name:match("^[%u_]+$") then vanilla[tostring(kind)] = true end end
+        for index = 0, count - 1 do
+            local kind = read(function() return registered:get(index) end, nil)
+            local id = kind and tostring(kind)
+            if id and not vanilla[id] then
+                local short = id:match("([^:/%.]+)$") or id
+                list[#list + 1] = {id = "moodle:" .. id, group = "Moodles", label = words(short), level = true, good = "low",
+                    about = "A moodle another mod adds (" .. id .. "), by its tier.", min = 0, max = 4, lines = {0.5, 1.5, 2.5, 3.5}, warn = 0.5,
+                    read = function(player) return player:getMoodles():getMoodleLevel(kind) end,
+                    format = function(value) return value >= 0.5 and ("Tier " .. math.floor(value + 0.5)) or "None" end}
+            end
+        end
+    end
     -- With nutrition off in the sandbox, weight and food values mean nothing.
     if SandboxVars and SandboxVars.Nutrition == false then
-        list[#list] = nil
+        for index = #list, 1, -1 do if list[index].id == "weight" then table.remove(list, index) end end
         return list
     end
     -- Calories and the macros on the game's own scales (Nutrition.rules), offered
@@ -173,17 +296,21 @@ local function derived()
     -- line where it slows Strength XP.
     local Nutrition = require "AutoMindful/Nutrition"
     local rules = Nutrition.rules
-    local function nutrient(id, label, getter, warn)
+    local function nutrient(id, label, getter, warn, about)
         return {id = id, group = "Nutrition", label = label, good = "high", min = rules.macros.low, max = rules.macros.high, warn = warn,
-            read = function(player) return player:getNutrition()[getter](player:getNutrition()) end,
+            about = about, read = function(player) return player:getNutrition()[getter](player:getNutrition()) end,
             format = function(value) return string.format("%d g", math.floor(value + 0.5)) end}
     end
     list[#list + 1] = {id = "calories", group = "Nutrition", label = "Calories", good = "middle", min = rules.calories.low, max = rules.calories.high,
+        about = "Calories stored from eating. Below the line the survivor loses weight; above it they gain.",
         read = function(player) return player:getNutrition():getCalories() end, calories = true,
         format = function(value) return string.format("%d kcal", math.floor(value + 0.5)) end}
-    list[#list + 1] = nutrient("proteins", "Protein", "getProteins", rules.protein.penalty)
-    list[#list + 1] = nutrient("carbohydrates", "Carbohydrates", "getCarbohydrates", -300)
-    list[#list + 1] = nutrient("lipids", "Fat", "getLipids", -300)
+    list[#list + 1] = nutrient("proteins", "Protein", "getProteins", rules.protein.penalty,
+        "Protein eaten lately. Too little slows Strength and Fitness gains and healing.")
+    list[#list + 1] = nutrient("carbohydrates", "Carbohydrates", "getCarbohydrates", -300,
+        "Carbohydrates eaten lately; very low slows endurance recovery.")
+    list[#list + 1] = nutrient("lipids", "Fat", "getLipids", -300,
+        "Fat eaten lately; very low slows endurance recovery.")
     return list
 end
 
@@ -232,7 +359,7 @@ end
 
 -- Whether a value is a problem against a warning line (the player's, or the default).
 function Metrics.problem(metric, value, warn, player)
-    if not value then return false end
+    if not value or metric.positive then return false end
     warn = warn or metric.warn
     if metric.band then
         local Nutrition = require "AutoMindful/Nutrition"
@@ -252,29 +379,52 @@ function Metrics.problem(metric, value, warn, player)
     return false
 end
 
--- good, warn or bad for colour: by the moodle tier where there is one, else
--- by the warning line and how far past it.
-function Metrics.tone(metric, value, warn, player)
-    if not value then return "muted" end
+local function clamp01(x) return math.max(0, math.min(1, x)) end
+-- (A saved warning line may come back a hair off.)
+local function same(a, b) return a ~= nil and b ~= nil and math.abs(a - b) <= 1e-6 * math.max(1, math.abs(a)) end
+
+-- How bad it is, 0 fine to 1 at its worst, for its colour: each moodle tier
+-- is a quarter (tier 1 starts at 0.25), and between the lines it moves
+-- smoothly; without a moodle, the warning line is where 0.25 starts.
+function Metrics.severity(metric, value, warn, player)
+    if not value or metric.positive then return 0 end
+    warn = warn or metric.warn
     if metric.band then
         local Nutrition = require "AutoMindful/Nutrition"
         local band = Nutrition.band(value)
-        return band and band.tone or "muted"
+        return (band and band.tone == "bad" and 0.85) or (band and band.tone == "warn" and 0.45) or 0
     end
-    if metric.lines then
+    if metric.calories then return Metrics.problem(metric, value, warn, player) and 0.45 or 0 end
+    if metric.ideal then
+        -- (A line of 0 counts any step off as past it.)
+        local off, line = math.abs(value - metric.ideal), math.max(warn or 1, 1e-6)
+        if off <= line then return 0.25 * off / line end
+        return 0.25 + 0.75 * clamp01((off - line) / (3 * line))
+    end
+    local lines = metric.lines
+    if lines and (not warn or same(warn, metric.warn)) then
         local tier = Metrics.tier(metric, value)
-        if metric.warn ~= (warn or metric.warn) then
-            if not Metrics.problem(metric, value, warn) then return "good" end
-            return tier >= 3 and "bad" or "warn"
-        end
-        return tier == 0 and "good" or tier <= 2 and "warn" or "bad"
+        if tier >= #lines then return 1 end
+        local from = tier == 0 and (metric.falling and metric.max or metric.min) or lines[tier]
+        local to = lines[tier + 1]
+        local t = to ~= from and clamp01((value - from) / (to - from)) or 0
+        return (tier + t) / #lines
     end
-    if not Metrics.problem(metric, value, warn, player) then return "good" end
-    if metric.ideal then return math.abs(value - metric.ideal) > 2 * (warn or 1) and "bad" or "warn" end
-    warn = warn or metric.warn
-    if warn and metric.good == "high" then return value < (metric.min + (warn - metric.min) / 2) and "bad" or "warn" end
-    if warn and metric.good == "low" then return value > (warn + (metric.max - warn) / 2) and "bad" or "warn" end
-    return "warn"
+    if not warn then return 0 end
+    local best = metric.good == "high" and metric.max or metric.min
+    local worst = metric.good == "high" and metric.min or metric.max
+    if not Metrics.problem(metric, value, warn, player) then
+        return warn ~= best and 0.25 * clamp01((value - best) / (warn - best)) or 0
+    end
+    return worst ~= warn and (0.25 + 0.75 * clamp01((value - warn) / (worst - warn))) or 1
+end
+
+-- good, warn or bad as a word, from the severity (tooltips, the summary).
+function Metrics.tone(metric, value, warn, player)
+    if not value then return "muted" end
+    local s = Metrics.severity(metric, value, warn, player)
+    if s < 0.25 then return "good" end
+    return s < 0.75 and "warn" or "bad"
 end
 
 -- Calories between the lines where weight is lost and gained (the game's own
@@ -285,19 +435,41 @@ function Metrics.calorieProblem(value, weight)
     return value < loss or value > gain
 end
 
--- Where the bar is filled to, 0..1: how much of the good thing is left for a
--- metric that is good high, how much of the bad thing for one good low.
-function Metrics.fraction(metric, value)
+-- Where the bar is filled to, 0..1, as the game keeps the value; flipped, the
+-- other way (Hunger at 4% fills a Food bar to 96%).
+function Metrics.fraction(metric, value, flipped)
     if not value or metric.max <= metric.min then return 0 end
-    return math.max(0, math.min(1, (value - metric.min) / (metric.max - metric.min)))
+    local f = clamp01((value - metric.min) / (metric.max - metric.min))
+    return flipped and 1 - f or f
+end
+
+-- Its name and value as shown: counting down, a need goes by its other name
+-- (Hunger as Food) and its percentage the other way.
+function Metrics.labelFor(metric, flipped)
+    if not flipped then return metric.label end
+    if metric.reserve then return metric.reserve end
+    metric.leftLabel = metric.leftLabel or (metric.label .. " left")
+    return metric.leftLabel
+end
+
+function Metrics.text(metric, value, flipped, player)
+    if flipped and metric.percent then return math.floor(Metrics.fraction(metric, value, true) * 100 + 0.5) .. "%" end
+    return metric.format(value, player)
 end
 
 -- Which way it is moving: 1 up, -1 down, 0 still or not known (moodle stats only).
 function Metrics.trend(metric, player)
-    if not metric.moodle then return 0 end
+    if not metric.moodle or metric.level then return 0 end
     local rate = MoodleClock.rate(player, metric.moodle)
     if not rate or math.abs(rate) < 1e-7 then return 0 end
     return rate > 0 and 1 or -1
+end
+
+-- Whether a move that way is a change for the worse.
+function Metrics.worsening(metric, direction)
+    if direction == 0 then return false end
+    if metric.falling or metric.good == "high" then return direction < 0 end
+    return direction > 0
 end
 
 return Metrics

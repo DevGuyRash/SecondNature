@@ -566,7 +566,7 @@ do
     screen.visibleNow, screen.label.name, screen.installButton.enable = true, "UI_ServerWorkshopItemScreen_Prompt", true
     screen.listbox = {items = {{item = {details = true, downloaded = 100}}}}
     Rejoin.workshop()
-    assert(pressed == 2)
+    assert(pressed == 2 and Rejoin.load().since == tostring(now), "a download under way restarts Keep trying for")
     now = now + 299000; Rejoin.workshop()
     assert(left == 2, "still moving within five minutes")
     now = now + 2000; Rejoin.workshop()
@@ -606,23 +606,32 @@ end
 print("PASS a rejoin installs the server's mod updates the game asks for")
 
 do
-    -- A mod the server has not loaded the update to: this computer already has
-    -- Steam's newest copy, so the game has nothing to install, keeps Install off
-    -- and says the version differs. The try ends; after the reload a failed
-    -- connect brings, the note names the mod and why, and the tries go on.
+    -- A mod that is a different version here than on the server: the game
+    -- greys out Install (pressing it again only repeats the error) and says so.
+    -- The try ends with Disconnect, which the game answers by pressing Back on
+    -- its connect screen itself; the menu's countdown then names the mod and
+    -- why, after a reload too, and the tries go on.
     local left = 0
+    local connect = ConnectToServer.instance
     local screen = {visibleNow = true, label = {name = "UI_ServerWorkshopItemScreen_Prompt"}, installButton = {enable = true},
         listbox = {items = {{item = {id = "1", details = {getTitle = function() return "Other mod" end}}},
             {item = {id = "2981463710", details = {getTitle = function() return "CH Status HUD" end}}}}}}
     function screen:getIsVisible() return self.visibleNow end
     function screen:onButtonInstall() self.installButton.enable = false end
-    function screen:onButtonDisconnect() left = left + 1; self.visibleNow = false end
+    -- As the game does: the screen goes, then OnConnectFailed("ServerWorkshopItemsCancelled")
+    -- presses Back on the connect screen while it still says connecting.
+    function screen:onButtonDisconnect()
+        left = left + 1; self.visibleNow = false
+        connect.shown, connect.connecting = true, true
+        connect:onBackButton()
+        connect.connecting = false
+    end
     ServerWorkshopItemScreen = {instance = screen}
     client = false
     Rejoin.auto = true
     local data = Rejoin.load()
     data.ip, data.port, data.name, data.user, data.held, data.told, data.tries = "10.0.0.5", "16261", "Home", "alice", nil, nil, "1"
-    data.pauto, data.last = "1", tostring(now) -- the try under way is ours, as Rejoin.join leaves it
+    data.pauto, data.last, data.since = "1", tostring(now), "777" -- the try under way is ours, as Rejoin.join leaves it
     Rejoin.save(data); Rejoin.data = data
     Rejoin.workshop()
     -- As the game sends it: its event with the item (a Java long) and the error, then its label.
@@ -631,16 +640,16 @@ do
     Rejoin.workshop()
     data = Rejoin.load()
     assert(left == 1 and data.wfail == "mismatch" and data.wmod == "CH Status HUD", tostring(data.wfail) .. " " .. tostring(data.wmod))
-    assert(Rejoin.workshop() == false)
+    assert(data.since == "777", "a mismatch does not restart Keep trying for")
+    assert(Rejoin.workshop() == false and not connect.shown and not Rejoin.cancelled and Rejoin.load().held ~= "cancel")
     ServerWorkshopItemScreen = nil
     reload()
     MainScreen.instance.bottomPanel.shown = true
-    ConnectToServer.instance.shown, ConnectToServer.instance.connecting = true, false
-    ConnectToServer.instance.backBtn.title = "Back"
     joins = {}
     Rejoin.tick()
     local line = text(shown.lines[2])
-    assert(line:find("The server has a different version of CH Status HUD", 1, true) and line:find("Trying again in 30 s", 1, true), line)
+    assert(line:find("CH Status HUD is a different version here than on the server (one side has not updated yet).", 1, true)
+        and line:find("Trying again in 30 s", 1, true), line)
     -- The next try clears it.
     now = now + 60000
     Rejoin.tick()
@@ -654,12 +663,13 @@ do
     screen.label.name = "UI_ServerWorkshopItemError_VersionMismatch"
     Rejoin.workshop()
     assert(left == 1 and Rejoin.load().wfail == "mismatch" and Rejoin.load().wmod == nil)
-    assert(text(Rejoin.workshopLine(Rejoin.load(), 5)) == "The server has a different version of one of its mods (usually not restarted since an update). Trying again in 5 s")
+    assert(text(Rejoin.workshopLine(Rejoin.load(), 5)) == "A mod is a different version here than on the server (one side has not updated yet). Trying again in 5 s")
     Rejoin.workshop()
     -- Every mod looked installed, so the game never showed its screen and fails
     -- the connect itself: the reason is kept all the same.
     screen.visibleNow = false
     local data2 = Rejoin.load(); data2.wfail = nil; Rejoin.save(data2); Rejoin.data = data2
+    Rejoin.auto = true -- a join of ours under way
     workshopListener("Error", 5, "VersionMismatch")
     Rejoin.workshop()
     assert(Rejoin.load().wfail == "mismatch", "kept with no screen up")
@@ -670,7 +680,14 @@ do
     assert(Rejoin.load().wfail == nil)
     ServerWorkshopItemScreen = nil
     assert(text(Rejoin.workshopLine({wfail = "error", wmod = "Mod A"}, 5)) == "Getting Mod A from the Workshop failed. Trying again in 5 s")
-    assert(text(Rejoin.workshopLine({wfail = "stalled"}, 5)) == "Downloading the server's mods stopped moving. Trying again in 5 s")
+    assert(text(Rejoin.workshopLine({wfail = "stalled"}, 5)) == "Getting the server's mods stopped moving. Trying again in 5 s")
+    -- "Keep trying for" ran out with the versions still different: the note says what will change it.
+    data2 = Rejoin.load(); data2.held, data2.told, data2.wfail, data2.wmod = "tries", nil, "mismatch", "CH Status HUD"; Rejoin.save(data2); Rejoin.data = data2
+    MainScreen.instance.bottomPanel.shown, ConnectToServer.instance.shown = true, false
+    Rejoin.tick()
+    local held = text(shown.lines[2])
+    assert(held:find("CH Status HUD still differs from the server's", 1, true) and held:find("restarting Steam", 1, true), held)
+    data2 = Rejoin.load(); data2.held = nil; Rejoin.save(data2); Rejoin.data = data2
     -- Back in the game: nothing left over.
     data = Rejoin.load(); data.wfail, data.wmod = "mismatch", "X"; Rejoin.save(data)
     client = true

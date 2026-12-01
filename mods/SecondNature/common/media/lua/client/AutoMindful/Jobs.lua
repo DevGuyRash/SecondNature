@@ -176,7 +176,7 @@ end
 
 function Jobs.stop(player, source)
     Log.event(player, "ui.stop", "source", source)
-    Controller.stop(player, "You stopped Second Nature.")
+    Controller.stop(player, "You stopped Second Nature.", "player")
     local window = AutoMindful.UI and AutoMindful.UI.windows[player:getPlayerNum()]
     if window then window.startError = nil; window:invalidate() end
 end

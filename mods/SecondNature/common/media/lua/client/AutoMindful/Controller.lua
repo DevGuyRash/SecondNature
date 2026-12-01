@@ -373,6 +373,19 @@ function Controller.count(state,name)
     state.tally[name]=(state.tally[name] or 0)+1
 end
 
+-- Each bag notice once, in the decision log, as a warning under `code`; the
+-- receipt remembers how many were said, whichever job is running. True when
+-- this call said any.
+function Controller.logBagNotices(state, code)
+    local receipt = state.bagPark
+    local notices = receipt and receipt.notices
+    if not notices then return false end
+    local said = receipt.noticesLogged or 0
+    for index = said + 1, #notices do Decisions.note(state, code, notices[index]) end
+    receipt.noticesLogged = #notices
+    return #notices > said
+end
+
 function Controller.stop(player, reason, cause, nativeReason)
     local state = stateFor(player)
     state.switchTo = nil
@@ -798,9 +811,10 @@ function Controller.restoreBags(player, state, now)
         ownBatch(player,state,"restoring-bags",message,queue)
         return true
     end
-    -- A notice already logged while setting them down is not said twice.
-    if receipt.notice and receipt.notice ~= state.bagNotice then Decisions.note(state, "bags-failed", receipt.notice)
-    elseif not receipt.notice then Decisions.note(state, "bags-restored", "Every bag Second Nature set down is back on.") end
+    -- How putting them back on went: any notice it raised, or that they are back on.
+    if not Controller.logBagNotices(state, "bags-not-restored") then
+        Decisions.note(state, "bags-restored", "The bags Second Nature set down are back on.")
+    end
     state.bagPark, state.bagNotice = nil, receipt.notice
     BagPark.close(player, receipt)
     Log.event(player,"bags.restored","notice",receipt.notice)
@@ -2375,11 +2389,8 @@ local function train(player, state, kind, bridge, course)
     -- onAction clears the queue. The session starts at the next boundary.
     -- A bag the game dropped as it came off is picked up and placed first.
     local fix = not course and BagPark.settle(player, state.bagPark)
-    if state.bagPark and state.bagPark.notice then
-        -- Said in the decision log once, as a warning, as well as on the Now tab.
-        if state.bagNotice ~= state.bagPark.notice then Decisions.note(state, "bags-failed", state.bagPark.notice) end
-        state.bagNotice = state.bagPark.notice
-    end
+    if state.bagPark and state.bagPark.notice then state.bagNotice = state.bagPark.notice end
+    Controller.logBagNotices(state, "bags-failed")
     for _, placed in ipairs(state.bagPark and state.bagPark.placed or {}) do
         local floor = placed.z and placed.z ~= 0 and (", floor " .. placed.z) or ""
         Decisions.note(state, "bags-placed", "Your " .. placed.name .. " is placed on the floor at " .. placed.at .. floor .. ".")
@@ -5184,7 +5195,7 @@ local function onPlayerUpdate(player)
         Log.error(player,"Controller.update",message,trace)
         local now=getTimestampMs()
         if not state.recovery or state.mode=="treat" or player:isDead() then
-            Controller.stop(player,"Second Nature stopped after an error. Use Copy report in the Log tab, or see console.txt.")
+            Controller.stop(player,"Second Nature stopped after an error. Use Copy report in the Log tab, or see console.txt.","error")
             return
         end
         -- A survivor left in our hands is not dropped over a bug. Wait longer
@@ -5193,6 +5204,8 @@ local function onPlayerUpdate(player)
         if not errors or now-errors.at>900000 then errors={count=0}; state.errors=errors end
         errors.count,errors.at=errors.count+1,now
         state.errorUntil=now+math.min(60000,1000*2^math.min(errors.count-1,6))
+        -- Said in red even though Autopilot carries on after it.
+        Decisions.note(state, "error-logged", "Autopilot waits a while and tries again. Copy report in the Log tab has the details.")
         pcall(Controller.giveUp,player,"An internal error was logged.","error")
         pcall(Recovery.errorAlert,player,now,errors.count)
     end
@@ -5222,7 +5235,7 @@ Events.OnPlayerDeath.Add(function(player)
         states[player].maskRestore=nil
         BagPark.forget(player, states[player].bagPark)
         states[player].bagPark=nil
-        Controller.stop(player, "Stopped because the survivor died.")
+        Controller.stop(player, "Stopped because the survivor died.", "died")
     end
 end)
 Events.OnGameStart.Add(function() states, resumed, bagsLoaded = {}, {}, {} end)

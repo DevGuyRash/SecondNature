@@ -447,7 +447,8 @@ do
     local entries = rows(window, "entry")
     assert(entries[1].color == c.bad and entries[1].stripe == c.bad, "error in red")
     assert(entries[2].color == c.good, "success in green")
-    assert(entries[3].color == c.faint and entries[3].quiet, "noise faded")
+    assert(entries[3].color == c.muted and entries[3].quiet and not entries[3].stripe, "waiting quieter, no stripe")
+    assert(entries[4].stripe == nil, "an ordinary step has no stripe")
     assert(entries[4].color == c.text, "an ordinary step in text colour")
     assert(entries[5].color == c.warn, "a stop is a warning")
     decisions = {{clock="08:41", code="drinking", label="Drinking", message="Using Water Bottle."}, {clock="08:40", code="stopped", label="Second Nature stopped"}}

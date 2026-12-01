@@ -507,6 +507,19 @@ do
 end
 passed("only Stop ends it; setbacks back off, are announced, and the job left running survives a reload or a rejoin")
 
+do
+    -- Each bag notice reaches the decision log once, as a warning, whichever job
+    -- is running; putting the bags back on reports its own.
+    local D=require "AutoMindful/DecisionHistory"
+    local state={bagPark={notices={"Your bag lies at 3, 4; Second Nature could not place it properly."}}}
+    assert(C.logBagNotices(state,"bags-failed")==true and C.logBagNotices(state,"bags-failed")==false)
+    state.bagPark.notices[2]="A bag could not be put back on."
+    assert(C.logBagNotices(state,"bags-not-restored")==true)
+    local log=D.snapshot(state)
+    assert(#log==2 and log[1].code=="bags-not-restored" and log[1].level=="warn" and log[2].code=="bags-failed",tostring(log[1] and log[1].code))
+end
+passed("bag notices are logged once each, as warnings")
+
 -- Warnings ------------------------------------------------------------------
 do
     local p=survivor(); begin(p)

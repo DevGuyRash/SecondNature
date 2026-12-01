@@ -329,8 +329,6 @@ function Views.rangeLabel(id)
     for _, entry in ipairs(Preferences.ranges) do if entry.id == id then return entry.label end end
 end
 
--- A decision's colour by what it was: stopping and danger red, a block or a
--- missing supply amber, everything else as the row has it.
 -- The colour a decision stands out in, or nil for an ordinary step (the
 -- caller's own colour). One rule for the Log tab and the Now tab: the level.
 function Views.codeTone(code)
@@ -355,8 +353,11 @@ function Views.log(window)
     if #entries == 0 then rows[#rows + 1] = {kind="text", text="Nothing yet. Start a job.", color=colors.muted} end
     for _, entry in ipairs(entries) do
         local level = entry.level or Decisions.level(entry.code)
+        -- A stripe marks what stands out (an error, a warning, a success); an
+        -- ordinary step or a wait has none.
+        local stands = level == "error" or level == "warn" or level == "success"
         rows[#rows + 1] = {kind="entry", clock=entry.clock, text=entry.label, detail=entry.reason or entry.message,
-            color=Theme.levels[level], stripe=Theme.levels[level], quiet=level == "noise"}
+            color=Theme.levels[level], stripe=stands and Theme.levels[level] or nil, quiet=level == "noise"}
     end
     return rows
 end

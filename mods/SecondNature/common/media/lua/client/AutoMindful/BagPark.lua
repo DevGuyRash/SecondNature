@@ -262,7 +262,12 @@ BagPark.finished = finished
 local function release(player, receipt, entry, notice, left)
     placedIds[entry.id] = left and true or nil
     entry.done, entry.left = true, left or nil
-    if notice then receipt.notice = receipt.notice or notice end
+    if notice then
+        receipt.notice = receipt.notice or notice
+        -- Every notice, in order, for the decision log (receipt.notice keeps the first for the Now tab).
+        receipt.notices = receipt.notices or {}
+        receipt.notices[#receipt.notices + 1] = notice
+    end
     BagPark.save(player, receipt)
 end
 

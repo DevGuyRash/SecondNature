@@ -89,9 +89,23 @@ class ReleaseTests(unittest.TestCase):
             for name in ("42/mod.info", "mod.info", "common/mod.info"):
                 self.assertIn("id=SecondNature", package.read("Contents/mods/SecondNature/" + name).decode().splitlines())
 
+    def test_hud_body_art_in_the_actual_archive(self):
+        parts = ["Head", "Neck", "Torso_Upper", "Torso_Lower", "Groin", "UpperArm_R", "ForeArm_R", "Hand_R",
+                 "UpperArm_L", "ForeArm_L", "Hand_L", "UpperLeg_R", "LowerLeg_R", "Foot_R", "UpperLeg_L", "LowerLeg_L", "Foot_L"]
+        with zipfile.ZipFile(self.archive) as package:
+            names = set(package.namelist())
+            for figure in ("male", "female"):
+                for part in parts + ["body", "outline"]:
+                    name = f"Contents/mods/SecondNature/common/media/ui/AutoMindful/hud/{figure}/{part}.png"
+                    self.assertIn(name, names)
+                    data = package.read(name)
+                    # A PNG with an alpha channel (colour type 6), 8 bits per channel.
+                    self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+                    self.assertEqual(struct.unpack(">BB", data[24:26]), (8, 6))
+
     def test_context_menu_art_in_the_actual_archive(self):
         with zipfile.ZipFile(self.archive) as package:
-            icons = {p for p in package.namelist() if p.endswith(".png")}
+            icons = {p for p in package.namelist() if p.endswith(".png") and "/AutoMindful/hud/" not in p}
             self.assertEqual(icons, {"Contents/" + name for name in build.MENU_ICONS})
             images = set()
             for name in icons:

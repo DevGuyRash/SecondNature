@@ -42,7 +42,8 @@ def package_files() -> dict[str, bytes]:
         relative = path.relative_to(ROOT).as_posix()
         if not relative.startswith(f"mods/{MOD_ID}/") or any(part.startswith(".") for part in path.relative_to(ROOT).parts):
             raise ValueError(f"Unexpected mod in package: {relative}")
-        if path.name != "mod.info" and relative not in MENU_ICONS and not (path.suffix == ".lua" and "/media/lua/client/" in relative):
+        hud_art = path.suffix == ".png" and relative.startswith(f"mods/{MOD_ID}/common/media/ui/AutoMindful/hud/")
+        if path.name != "mod.info" and relative not in MENU_ICONS and not hud_art and not (path.suffix == ".lua" and "/media/lua/client/" in relative):
             raise ValueError(f"Unsupported package input: {relative}")
         result["Contents/" + relative] = path.read_bytes()
     if any("Contents/" + icon not in result for icon in MENU_ICONS):

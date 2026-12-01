@@ -92,9 +92,9 @@ local function nextLine(wound)
     if wound.heal and wound.healDressed then
         -- Undressed it heals many times slower: the time a dressing would give first.
         local a, b = when(wound.healDressed)
-        parts[#parts + 1] = "heals in about " .. Clock.game(wound.healDressed) .. " once dressed (" .. Clock.game(wound.heal) .. " undressed)"
-        for _, span in ipairs({{"Heals", colors.good}, {" in about ", colors.muted}, a, b, {" once dressed", colors.muted},
-            {" (" .. Clock.game(wound.heal) .. " undressed)", colors.faint}}) do spans[#spans + 1] = span end
+        parts[#parts + 1] = "heals in about " .. Clock.game(wound.healDressed) .. " once dressed; " .. Clock.game(wound.heal) .. " undressed"
+        for _, span in ipairs({{"Heals", colors.good}, {" in about ", colors.muted}, a, {" once dressed", colors.muted}, b,
+            {"; " .. Clock.game(wound.heal) .. " undressed", colors.faint}}) do spans[#spans + 1] = span end
     elseif wound.heal then
         local a, b = when(wound.heal)
         parts[#parts + 1] = "heals in about " .. Clock.game(wound.heal)

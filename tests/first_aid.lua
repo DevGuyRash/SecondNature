@@ -542,3 +542,71 @@ do
     getGameTime = realClock
 end
 print("PASS an undressed wound shows what a dressing would make of its heal time")
+
+do
+    -- A broken bone mends by its splint: the game speeds it by 10 times the
+    -- splint's factor, (Doctor + 1) / 2. A bone at 20 falling to 19.99 in a
+    -- quarter hour mends in 29985 minutes as it is; at Doctor 0 (factor 0.5,
+    -- 5 times) 5997 once splinted. A quarter hour later at 19.98, at Doctor 3
+    -- (factor 2, 20 times): 29970 as it is, 1498.5 once splinted.
+    local Wounds = require "AutoMindful/Wounds"
+    local hours = 300
+    local realClock = getGameTime
+    getGameTime = function() return {getWorldAgeHours = function() return hours end, getMinutesPerDay = function() return 90 end} end
+    Perks = Perks or {Doctor = "Doctor"}
+    local function bone(kind, fields, extra)
+        local b = part(kind, fields)
+        b.fracture = 20
+        function b:getType()
+            local name = self.kind
+            return setmetatable({toString = function() return name end}, {__tostring = function() return name end})
+        end
+        function b:getHealth() return 90 end
+        for k, v in pairs(extra or {}) do b[k] = v end
+        return b
+    end
+    local arm = bone("ForeArm_L")
+    local splinted = bone("ForeArm_R", {splint = 1})
+    local comfrey = bone("LowerLeg_L")
+    function comfrey:getComfreyFactor() return 1 end
+    local cutToo = bone("LowerLeg_R", {cut = true})
+    cutToo.cutTime = 10
+    function cutToo:getCutTime() return self.cutTime end
+    -- The game splints neither the head or torso nor a stitched part: those
+    -- breaks stay in the heal time, with no "once splinted".
+    local head = bone("Head", {cut = true})
+    local stitchedArm = bone("UpperArm_L", {stitches = true, stitchTime = 5})
+    local p = survivor({arm, splinted, comfrey, cutToo, head, stitchedArm})
+    Wounds.read(p)
+    hours = 300.25
+    for _, b in ipairs({arm, splinted, comfrey, cutToo, head, stitchedArm}) do b.fracture = 19.99 end
+    cutToo.cutTime = 9.99
+    local byType = {}
+    for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
+    local a = byType.ForeArm_L
+    assert(a and math.abs(a.bone - 29985) < 0.01 and math.abs(a.boneSplinted - 5997) < 0.01 and a.heal == nil, tostring(a and a.boneSplinted))
+    assert(byType.ForeArm_R.bone == nil and math.abs(byType.ForeArm_R.heal - 29985) < 0.01, "splinted: its time is the heal time")
+    assert(byType.LowerLeg_L.bone == nil and math.abs(byType.LowerLeg_L.heal - 29985) < 0.01, "comfrey speeds it: in the heal time, no telling")
+    assert(byType.Head and byType.Head.bone == nil and math.abs(byType.Head.heal - 29985) < 0.01, "no splint for the head")
+    assert(byType.UpperArm_L and byType.UpperArm_L.bone == nil and math.abs(byType.UpperArm_L.heal - 29985) < 0.01, "none under stitches")
+    -- A cut beside the break: the cut's own times (14985, 299.7 dressed), not the bone's.
+    local c = byType.LowerLeg_R
+    assert(c and math.abs(c.heal - 14985) < 0.01 and math.abs(c.healDressed - 299.7) < 0.01 and c.bone, tostring(c and c.heal))
+    -- At Doctor 3.
+    p.doctor = 3
+    hours = 300.5
+    for _, b in ipairs({arm, splinted, comfrey, cutToo, head, stitchedArm}) do b.fracture = 19.98 end
+    cutToo.cutTime = 9.98
+    byType = {}
+    for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
+    a = byType.ForeArm_L
+    assert(math.abs(a.bone - 29970) < 0.01 and math.abs(a.boneSplinted - 1498.5) < 0.01, tostring(a.boneSplinted))
+    -- Splinted now: measured again, no stale rate scaled.
+    arm.splint = 1
+    hours = 300.6
+    byType = {}
+    for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
+    assert(byType.ForeArm_L.bone == nil and byType.ForeArm_L.heal == nil, "measured again after splinting")
+    getGameTime = realClock
+end
+print("PASS a broken bone shows what a splint would make of it, at the survivor's Doctor level")

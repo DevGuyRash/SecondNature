@@ -416,6 +416,12 @@ do
     body:update()
     tip = body:tipFor("Hand_L")
     assert(tip:find("once dressed", 1, true) and tip:find("Undressed it takes", 1, true), tip)
+    -- An unsplinted break: what a splint would make of it, then as it is.
+    wounds = {wound("Hand_L", "bad", {{text = "Broken bone", tone = "bad", glyph = "/"}}, {part = hand, bone = 40000, boneSplinted = 8000})}
+    now = now + 1000
+    body:update()
+    tip = body:tipFor("Hand_L")
+    assert(tip:find("Bone mends in about", 1, true) and tip:find("once splinted", 1, true) and tip:find("Unsplinted it takes", 1, true), tip)
     -- Right-click on the hand: the game's own menu for that part, the panel as
     -- the joypad's way back, and the HUD's settings in a submenu at its end.
     local context = newMenu()

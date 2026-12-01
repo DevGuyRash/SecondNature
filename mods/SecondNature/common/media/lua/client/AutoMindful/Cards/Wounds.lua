@@ -58,7 +58,11 @@ function Card.events(m)
     local list = {}
     for _, wound in ipairs(m.list) do
         if wound.dirtyIn then list[#list + 1] = {text = "Dressing on the " .. wound.name:lower() .. " soaks through", minutes = wound.dirtyIn, tone = "warn"} end
-        if wound.heal then list[#list + 1] = {text = wound.name .. " heals", minutes = wound.heal, tone = "good"} end
+        -- With the bone on its own, the heal time is the wounds' only.
+        if wound.heal then
+            list[#list + 1] = {text = wound.bone and ("Wounds on the " .. wound.name:lower() .. " heal") or (wound.name .. " heals"), minutes = wound.heal, tone = "good"}
+        end
+        if wound.bone then list[#list + 1] = {text = "Bone in the " .. wound.name:lower() .. " mends", minutes = wound.bone, tone = "good"} end
     end
     return list
 end
@@ -87,16 +91,25 @@ local function nextLine(wound)
             {{"Needs ", colors.warn}, {plan.missing[1], colors.text}, {", none nearby.", colors.warn}}
     end
     local spans, parts = {}, {}
+    local heals = wound.bone and "Wounds heal" or "Heals"
     if wound.heal and wound.healDressed then
         -- Undressed it heals many times slower: the time a dressing would give first.
         local a, b = when(wound.healDressed)
-        parts[#parts + 1] = "heals in about " .. Clock.game(wound.healDressed) .. " once dressed; " .. Clock.game(wound.heal) .. " undressed"
-        for _, span in ipairs({{"Heals", colors.good}, {" in about ", colors.muted}, a, {" once dressed", colors.muted}, b,
+        parts[#parts + 1] = heals:lower() .. " in about " .. Clock.game(wound.healDressed) .. " once dressed; " .. Clock.game(wound.heal) .. " undressed"
+        for _, span in ipairs({{heals, colors.good}, {" in about ", colors.muted}, a, {" once dressed", colors.muted}, b,
             {"; " .. Clock.game(wound.heal) .. " undressed", colors.faint}}) do spans[#spans + 1] = span end
     elseif wound.heal then
         local a, b = when(wound.heal)
-        parts[#parts + 1] = "heals in about " .. Clock.game(wound.heal)
-        for _, span in ipairs({{"Heals", colors.good}, {" in about ", colors.muted}, a, b}) do spans[#spans + 1] = span end
+        parts[#parts + 1] = heals:lower() .. " in about " .. Clock.game(wound.heal)
+        for _, span in ipairs({{heals, colors.good}, {" in about ", colors.muted}, a, b}) do spans[#spans + 1] = span end
+    end
+    if wound.bone then
+        -- The broken bone: the time a splint would give, else as it is.
+        local a, b = when(wound.boneSplinted or wound.bone)
+        parts[#parts + 1] = "bone mends in about " .. Clock.game(wound.boneSplinted or wound.bone) .. (wound.boneSplinted and " once splinted" or "")
+        if #spans > 0 then spans[#spans + 1] = {"; ", colors.muted} end
+        for _, span in ipairs({{#spans > 0 and "bone mends" or "Bone mends", colors.good}, {" in about ", colors.muted}, a,
+            {wound.boneSplinted and " once splinted" or "", colors.muted}, b}) do spans[#spans + 1] = span end
     end
     if wound.dirtyIn then
         local a, b = when(wound.dirtyIn)
@@ -167,13 +180,21 @@ function Card.rows(window, m, rows)
             if cost then detail[#detail + 1] = {{cost .. ".", colors.text}} end
             if #plan.missing > 0 then detail[#detail + 1] = {{"Not found nearby: ", colors.warn}, {table.concat(plan.missing, "; ") .. ".", colors.text}} end
         end
+        if wound.boneSplinted then
+            local a, b = when(wound.boneSplinted)
+            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.muted}, a, b, {" once splinted; ", colors.muted},
+                {Clock.game(wound.bone) .. " unsplinted.", colors.faint}}
+        elseif wound.bone then
+            local a, b = when(wound.bone)
+            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.muted}, a, b, {" unsplinted.", colors.muted}}
+        end
         if wound.healDressed then
             local a, b = when(wound.healDressed)
-            detail[#detail + 1] = {{"Heals", colors.good}, {" in about ", colors.muted}, a, b, {" once dressed; ", colors.muted},
+            detail[#detail + 1] = {{wound.bone and "Wounds heal" or "Heals", colors.good}, {" in about ", colors.muted}, a, b, {" once dressed; ", colors.muted},
                 {Clock.game(wound.heal) .. " undressed.", colors.faint}}
         elseif wound.heal then
             local a, b = when(wound.heal)
-            detail[#detail + 1] = {{"Heals", colors.good}, {" in about ", colors.muted}, a, b, {" at this rate.", colors.muted}}
+            detail[#detail + 1] = {{wound.bone and "Wounds heal" or "Heals", colors.good}, {" in about ", colors.muted}, a, b, {" at this rate.", colors.muted}}
         end
         if wound.dirtyIn then
             local a, b = when(wound.dirtyIn)

@@ -1,62 +1,149 @@
--- The HUD's settings, each declared once here: the HUD tab draws them, the
--- HUD's right-click menu offers the quick ones, and they are saved per
--- computer and per split-screen player (like the window's place), in
+-- The HUD's settings, each declared once here: the HUD settings window draws
+-- them (its tabs are their sections), the panels' right-click menu offers the
+-- quick ones, every one resets to its default, and they are saved per computer
+-- and per split-screen player (like the window's place), in
 -- Zomboid/Lua/AutoMindful/hud-<player>.txt as key=value lines.
+--
+-- Per stat: how it shows (mode), which way it counts (direction) and where it
+-- starts to count as a problem (warn). Per group: hidden, or folded on the
+-- panel. The panels' places, sizes and docking are saved the same way.
 local Metrics = require "AutoMindful/Hud/Metrics"
-local Theme = require "AutoMindful/Theme"
+local Style = require "AutoMindful/Hud/Style"
 
 local HudSettings = {}
 
--- {key, kind = "toggle" | "choice", default, choices = {{value, label}}, label, tip, quick}
-HudSettings.schema = {
-    {key = "vitals", kind = "toggle", default = true, label = "Show the Vitals panel", quick = true,
-        tip = "A small panel on the screen with the stats you choose, read live from the game."},
-    {key = "body", kind = "choice", default = "hurt", label = "Body figure",
-        choices = {{"hurt", "When hurt"}, {"always", "Always"}, {"off", "Hidden"}},
-        tip = "The survivor's outline, each hurt part coloured by its worst wound. When hurt: shows while a wound needs care and a little after, never while you are pointing at it."},
-    {key = "onlyProblems", kind = "toggle", default = false, label = "Only show problems", quick = true,
-        tip = "Show a stat only once it passes its warning line (pinned stats always show). Nothing showing means nothing is wrong."},
-    {key = "lock", kind = "toggle", default = false, label = "Lock in place", quick = true,
-        tip = "The panels cannot be dragged by accident."},
-    {key = "columns", kind = "choice", default = 1, label = "Layout",
-        choices = {{1, "One column"}, {2, "Two columns"}, {"strip", "Horizontal strip"}},
-        tip = "The stats in one column; split over two side by side (shorter, wider); or as a strip of small cells side by side, each its moodle picture (or its name, where it has none), value and bar, wrapping at the screen's edge."},
-    {key = "compact", kind = "toggle", default = false, label = "Compact rows",
-        tip = "Rows closer together, for more stats in less height. (The strip's cells are always compact.)"},
-    {key = "grouped", kind = "toggle", default = true, label = "Group headings",
-        tip = "Survival, Mental, Body, Nutrition and Other as headings; off lists the stats one after another."},
-    {key = "icons", kind = "toggle", default = true, label = "Icons", tip = "The game's moodle picture beside each stat that has one."},
-    {key = "names", kind = "choice", default = "full", label = "Stat names",
-        choices = {{"full", "Full"}, {"off", "Off (icons only)"}}, tip = "The stat's name beside its bar. (The strip shows a stat's name only where it has no moodle picture.)"},
-    {key = "values", kind = "choice", default = "beside", label = "Values",
-        choices = {{"beside", "Beside the bar"}, {"bar", "In the bar"}, {"off", "Off"}},
-        tip = "The number beside each bar, written over a taller bar, or not at all."},
-    {key = "trend", kind = "toggle", default = true, label = "Trend arrows",
-        tip = "An arrow when a stat is rising or falling, measured over the last game minutes."},
-    {key = "ticks", kind = "toggle", default = true, label = "Moodle tier marks",
-        tip = "A mark on the bar where each moodle tier starts, from the game's own lines."},
-    {key = "width", kind = "choice", default = 200, label = "Width",
-        choices = {{160, "Narrow"}, {200, "Normal"}, {260, "Wide"}, {320, "Widest"}}, tip = "How wide the Vitals panel is. (Each of the strip's cells fits what it holds.)"},
-    {key = "bodySize", kind = "choice", default = 170, label = "Body figure size",
-        choices = {{120, "Small"}, {170, "Normal"}, {230, "Large"}}, tip = "How tall the body figure is."},
-    {key = "palette", kind = "choice", default = "standard", label = "Colours",
-        choices = {{"standard", "Standard"}, {"colourblind", "Colour-blind safe"}},
-        tip = "Good, warning and bad as green, amber and red; or as blue, yellow and orange-red, which differ in lightness too, so they stay apart with any colour vision. The badges on the body figure say it without colour anyway."},
-    {key = "opacity", kind = "choice", default = 0.6, label = "Background",
-        choices = {{0, "None"}, {0.35, "Light"}, {0.6, "Medium"}, {0.85, "Dark"}}, tip = "How dark the panels' background is."},
-}
+local function choicesOf(list)
+    local out = {}
+    for _, item in ipairs(list) do out[#out + 1] = {item.id, item.label, item.tip} end
+    return out
+end
+local accentChoices = {{"theme", "Theme's", "The theme's own accent."}}
+for _, accent in ipairs(Style.accents) do accentChoices[#accentChoices + 1] = {accent.id, accent.label} end
 
--- The colours for good, warning, bad and quiet, by the Colours setting. The
--- colour-blind palette is Okabe and Ito's sky blue, yellow and vermillion.
-HudSettings.palettes = {
-    standard = {good = Theme.colors.good, warn = Theme.colors.warn, bad = Theme.colors.bad, muted = Theme.colors.muted},
-    colourblind = {good = {r = 0.34, g = 0.71, b = 0.91, a = 1}, warn = {r = 0.94, g = 0.89, b = 0.26, a = 1},
-        bad = {r = 0.84, g = 0.37, b = 0.0, a = 1}, muted = Theme.colors.muted},
+-- {key, section, kind = "toggle" | "choice" | "slider", default, choices =
+-- {{value, label, tip}}, min, max, step, unit, label, tip, quick, panel}.
+-- Sections: "panel", "layout", "rows", "style", "body".
+HudSettings.schema = {
+    -- The panel
+    {key = "vitals", section = "panel", kind = "toggle", default = true, label = "Show the Vitals panel", quick = true,
+        tip = "A panel on the screen with the stats you choose, read live from the game."},
+    {key = "lock", section = "panel", kind = "toggle", default = false, label = "Lock in place", quick = true,
+        tip = "The panels cannot be moved or resized, so nothing shifts by accident."},
+    {key = "hold", section = "panel", kind = "choice", default = 400, label = "Hold to move",
+        choices = {{0, "Instant", "Pressing moves the panel at once, as most windows do."},
+            {250, "Short", "Hold the button a quarter of a second, then drag."},
+            {400, "Normal", "Hold the button for 0.4 seconds, then drag. A click, or a quick press while fighting, never moves it."},
+            {700, "Long", "Hold the button for 0.7 seconds, then drag."}},
+        tip = "How long to hold the mouse button on a panel before it follows the mouse. A quick click never moves it, so a panel stays put while you fight or move. The title bar drags at once."},
+    {key = "clickThrough", section = "panel", kind = "toggle", default = true, label = "Clicks pass through while aiming",
+        tip = "While you aim (holding right-click), a swing or shot over a panel reaches the world instead of the panel."},
+    {key = "title", section = "panel", kind = "toggle", default = true, label = "Title bar",
+        tip = "A slim bar on top with the panel's name and how things stand at a glance; drag it to move the panel at once."},
+    {key = "hint", section = "panel", kind = "toggle", default = true, label = "Right-click hint",
+        tip = "A faint \"Right-click for options\" while the pointer is over a panel."},
+    {key = "keyAction", section = "panel", kind = "choice", default = "toggle", label = "HUD key",
+        choices = {{"toggle", "Show / hide", "The key hides every panel, and shows them again."},
+            {"cycle", "Cycle", "Each press steps on: every stat, then only problems, then hidden, then every stat again."}},
+        tip = "What the HUD key does (set the key in Options, Mods, Second Nature)."},
+    {key = "rate", section = "panel", kind = "choice", default = 250, label = "Update rate",
+        choices = {{250, "Instant", "Four times a second."}, {1000, "1 s", "Once a second."}, {5000, "5 s", "Every five seconds."}},
+        tip = "How often the values are read from the game. Slower is lighter; the changes are slow anyway."},
+    -- Arrangement
+    {key = "columns", section = "layout", kind = "choice", default = 1, label = "Arrangement",
+        choices = {{1, "Vertical", "One column of stats."}, {2, "Two columns", "Split over two columns side by side: shorter, wider."},
+            {"strip", "Horizontal", "A strip of small cells side by side, each its picture, value and bar, wrapping at the screen's edge."}},
+        tip = "How the stats are laid out on the panel."},
+    {key = "width", section = "layout", kind = "slider", default = 230, min = 150, max = 600, step = 10, unit = "px", label = "Width",
+        tip = "How wide the Vitals panel (each column) is. Drag the grip at its bottom right corner too; double-click the grip for the default."},
+    {key = "grouped", section = "layout", kind = "toggle", default = true, label = "Group headings",
+        tip = "Survival, Mental, Body, Nutrition, Moodles and Other as headings; off lists the stats one after another."},
+    {key = "foldClick", section = "layout", kind = "toggle", default = true, label = "Click a heading to fold it",
+        tip = "Click a group's heading on the panel to fold it to one line (it still counts its problems), and again to open it."},
+    {key = "onlyProblems", section = "layout", kind = "toggle", default = false, label = "Only show problems", quick = true,
+        tip = "Stats set to Auto show only once they pass their warning line. Nothing showing means nothing is wrong. Stats set to Always still show."},
+    {key = "needs", section = "layout", kind = "choice", default = "left", label = "Needs count",
+        choices = {{"left", "Down (100% is fine)", "Hunger shows as Food, full at 100% and running down as you get hungry, like Health."},
+            {"need", "Up (0% is fine)", "Hunger shows as Hunger, from 0% and rising as you get hungry, as the game counts it."}},
+        tip = "Which way hunger, thirst, tiredness, stress and the other needs count. Down: every bar is full when all is well. Each stat can count its own way (Stats tab)."},
+    -- Rows
+    {key = "rowStyle", section = "rows", kind = "choice", default = "inline", label = "Row layout",
+        choices = {{"inline", "One line", "Picture, name, bar and value in one line, lined up in columns."},
+            {"stacked", "Two lines", "Name and value on top, the bar under them: roomier names on a narrow panel."}},
+        tip = "How each stat's row is laid out (vertical and two-column arrangements)."},
+    {key = "compact", section = "rows", kind = "toggle", default = false, label = "Compact rows",
+        tip = "Rows closer together, for more stats in less height."},
+    {key = "icons", section = "rows", kind = "toggle", default = true, label = "Pictures",
+        tip = "The game's moodle picture beside each stat that has one."},
+    {key = "names", section = "rows", kind = "choice", default = "full", label = "Stat names",
+        choices = {{"full", "Shown", "The stat's name beside its bar."}, {"auto", "Auto", "Names on a wide panel, pictures alone on a narrow one."},
+            {"off", "Hidden", "Pictures only (a stat with no picture keeps its name)."}},
+        tip = "Whether each stat's name shows."},
+    {key = "values", section = "rows", kind = "choice", default = "beside", label = "Values",
+        choices = {{"beside", "Beside the bar", "The number at the end of the row."}, {"bar", "In the bar", "Written over a taller bar."},
+            {"off", "Hidden", "Bars only; hover a row for the number."}},
+        tip = "Where each stat's number shows."},
+    {key = "trend", section = "rows", kind = "toggle", default = true, label = "Trend arrows",
+        tip = "A small arrow when a stat is getting better or worse, from the game's own rate of change."},
+    -- Style
+    {key = "theme", section = "style", kind = "choice", default = "field", label = "Theme", choices = choicesOf(Style.themes),
+        tip = "The panels' look: background, edge, text and bar colours."},
+    {key = "accent", section = "style", kind = "choice", default = "theme", label = "Accent", choices = accentChoices,
+        tip = "The colour of headings, the title and the panel's edge while you move it."},
+    {key = "palette", section = "style", kind = "choice", default = "standard", label = "Colours",
+        choices = {{"standard", "Standard", "Green through amber to red as a stat worsens."},
+            {"colourblind", "Colour-blind safe", "Blue through yellow to vermillion, which differ in lightness too, so they stay apart with any colour vision."},
+            {"grey", "Greys", "Brighter as it worsens; no colour at all."}},
+        tip = "The colours a stat runs through as it worsens."},
+    {key = "gradient", section = "style", kind = "choice", default = "smooth", label = "Colour change",
+        choices = {{"smooth", "Smooth", "The colour shifts a little with every step toward the next moodle tier."},
+            {"steps", "At moodle tiers", "One colour per moodle tier, changing as each tier starts."}},
+        tip = "How a stat's colour follows it as it worsens."},
+    {key = "calm", section = "style", kind = "toggle", default = true, label = "Quiet when fine",
+        tip = "A stat with nothing wrong is drawn in a soft, muted colour; only what needs you stands out."},
+    {key = "bar", section = "style", kind = "choice", default = "pill", label = "Bars",
+        choices = {{"pill", "Rounded", "A smooth bar with round ends."}, {"segments", "Segments", "Split at the moodle's tier lines (or in quarters)."},
+            {"slim", "Slim", "A thin line under the row."}, {"none", "None", "No bar: the value alone, coloured."}},
+        tip = "How each stat's bar is drawn."},
+    {key = "ticks", section = "style", kind = "toggle", default = true, label = "Moodle tier marks",
+        tip = "A small notch on the bar where each of the moodle's tiers starts, from the game's own lines."},
+    {key = "font", section = "style", kind = "choice", default = "small", label = "Text size", choices = {{"small", "Small"}, {"medium", "Medium"}, {"large", "Large"}},
+        tip = "The panels' text, in the game's own fonts so it stays sharp. Small follows the game's font size option."},
+    {key = "opacity", section = "style", kind = "slider", default = 0.72, min = 0, max = 1, step = 0.05, unit = "%", label = "Vitals background",
+        tip = "How solid the Vitals panel's background is, from none to fully dark."},
+    -- Body figure
+    {key = "body", section = "body", kind = "choice", default = "hurt", label = "Body figure",
+        choices = {{"hurt", "When hurt", "Shows while a wound needs care and a little after, and never hides from under the pointer."},
+            {"always", "Always", "Always on screen."}, {"off", "Hidden", "Never shown."}},
+        tip = "The survivor's outline, male or female as they are, each hurt part coloured by its worst wound."},
+    {key = "bodySize", section = "body", kind = "slider", default = 190, min = 110, max = 420, step = 10, unit = "px", label = "Figure size",
+        tip = "How tall the body figure is. Drag the grip at its bottom right corner too; double-click the grip for the default."},
+    {key = "bodyOpacity", section = "body", kind = "slider", default = 0.72, min = 0, max = 1, step = 0.05, unit = "%", label = "Figure background",
+        tip = "How solid the body figure's background is, from none to fully dark."},
+    {key = "bodyStyle", section = "body", kind = "choice", default = "silhouette", label = "Figure style",
+        choices = {{"silhouette", "Silhouette", "A soft filled figure with its outline; hurt parts in their colour."},
+            {"outline", "Outline", "The outline only, so the world shows through; hurt parts still filled."},
+            {"solid", "Solid", "A bold filled figure, easiest to read at a small size."}},
+        tip = "How the figure is drawn."},
+    {key = "healthBar", section = "body", kind = "choice", default = "below", label = "Health bar",
+        choices = {{"below", "Below", "Under the figure."}, {"above", "Above", "Over the figure."}, {"off", "Hidden", "No health bar."}},
+        tip = "The survivor's overall health as a bar with the figure, coloured as it falls."},
+    {key = "badges", section = "body", kind = "toggle", default = true, label = "Wound badges",
+        tip = "A small letter on each hurt part for what colour alone cannot say: ! bleeding, B bite, * glass or a bullet, ~ infected, D deep wound, / broken, ^ burn, x dirty dressing."},
 }
 
 local byKey = {}
 for _, entry in ipairs(HudSettings.schema) do byKey[entry.key] = entry end
 HudSettings.byKey = byKey
+
+-- The settings window's tabs and what each resets.
+HudSettings.tabs = {
+    {id = "stats", label = "Stats", tip = "Which stats show, how, in what order, and which way they count."},
+    {id = "warnings", label = "Warnings", tip = "Where each stat starts to count as a problem."},
+    {id = "layout", label = "Layout", sections = {"panel", "layout", "rows"}, tip = "The panel, the arrangement and the rows."},
+    {id = "style", label = "Style", sections = {"style"}, tip = "Theme, colours, bars and text."},
+    {id = "body", label = "Body", sections = {"body"}, tip = "The body figure."},
+}
+HudSettings.sectionTitles = {panel = "Panel", layout = "Arrangement", rows = "Each stat", style = "Look", body = "Body figure"}
 
 local stores = {}
 
@@ -106,6 +193,8 @@ function HudSettings.save(playerNum)
     return ok
 end
 
+local function changed() HudSettings.revision = (HudSettings.revision or 0) + 1 end
+
 -- A setting's value: the player's, else the schema's default.
 function HudSettings.get(playerNum, key)
     local value = HudSettings.store(playerNum)[key]
@@ -117,25 +206,130 @@ end
 function HudSettings.set(playerNum, key, value)
     HudSettings.store(playerNum)[key] = value
     HudSettings.save(playerNum)
-    HudSettings.revision = (HudSettings.revision or 0) + 1
+    changed()
 end
+
+-- Several at once, saved once: a list of {key, value} (value nil clears it).
+function HudSettings.setMany(playerNum, list)
+    local store = HudSettings.store(playerNum)
+    for _, pair in ipairs(list) do store[pair[1]] = pair[2] end
+    HudSettings.save(playerNum)
+    changed()
+end
+
+function HudSettings.isDefault(playerNum, key) return HudSettings.store(playerNum)[key] == nil end
 
 function HudSettings.label(key, value)
     local entry = byKey[key]
+    if entry and entry.kind == "toggle" then return value and "On" or "Off" end
     for _, choice in ipairs(entry and entry.choices or {}) do
         if choice[1] == value then return choice[2] end
     end
+    if entry and entry.kind == "slider" then return HudSettings.format(entry, value) end
     return tostring(value)
 end
 
--- Per stat: shown, pinned (shows even with only problems), and the warning line.
-function HudSettings.shown(playerNum, metric)
-    local value = HudSettings.store(playerNum)["show." .. metric.id]
-    if value == nil then return Metrics.defaults[metric.id] == true end
-    return value == true
+function HudSettings.format(entry, value)
+    value = tonumber(value) or entry.default
+    if entry.unit == "%" then return math.floor(value * 100 + 0.5) .. "%" end
+    return tostring(math.floor(value + 0.5)) .. (entry.unit == "px" and " px" or "")
 end
 
-function HudSettings.pinned(playerNum, metric) return HudSettings.store(playerNum)["pin." .. metric.id] == true end
+-- A slider's value kept on its steps and inside its range.
+function HudSettings.clampSlider(entry, value)
+    value = math.max(entry.min, math.min(entry.max, tonumber(value) or entry.default))
+    local steps = math.floor((value - entry.min) / entry.step + 0.5)
+    return entry.min + steps * entry.step
+end
+
+-- Back to the defaults: one tab ("stats", "warnings", "layout", "style",
+-- "body") or everything ("all"). The panels' places stay where they are.
+function HudSettings.reset(playerNum, tab)
+    local store = HudSettings.store(playerNum)
+    local sections = {}
+    for _, t in ipairs(HudSettings.tabs) do
+        if tab == "all" or t.id == tab then for _, s in ipairs(t.sections or {}) do sections[s] = true end end
+    end
+    for _, entry in ipairs(HudSettings.schema) do
+        if sections[entry.section] then store[entry.key] = nil end
+    end
+    for key in pairs(store) do
+        local stats = key == "order" or key:find("^show%.") or key:find("^pin%.") or key:find("^mode%.")
+            or key:find("^dir%.") or key:find("^group%.") or key:find("^fold%.")
+        if ((tab == "all" or tab == "stats") and stats) or ((tab == "all" or tab == "warnings") and key:find("^warn%.")) then
+            store[key] = nil
+        end
+    end
+    HudSettings.save(playerNum)
+    changed()
+end
+
+-- How a stat shows: "auto" (follows Only show problems), "always", "problem"
+-- (only once past its warning line) or "off". Settings from before 0.9 (shown,
+-- pinned) read the same way.
+HudSettings.modes = {
+    {"auto", "Auto", "Shows, or only once it is a problem when Only show problems is on."},
+    {"always", "Always", "Always shows, even with Only show problems on."},
+    {"problem", "If a problem", "Shows only once it passes its warning line."},
+    {"off", "Off", "Never shows."},
+}
+function HudSettings.mode(playerNum, metric)
+    local store = HudSettings.store(playerNum)
+    local mode = store["mode." .. metric.id]
+    if mode == "auto" or mode == "always" or mode == "problem" or mode == "off" then return mode end
+    if store["show." .. metric.id] == false then return "off" end
+    if store["pin." .. metric.id] == true then return "always" end
+    if store["show." .. metric.id] == true then return "auto" end
+    return Metrics.defaults[metric.id] or "off"
+end
+
+function HudSettings.setMode(playerNum, metric, mode)
+    local store = HudSettings.store(playerNum)
+    store["show." .. metric.id], store["pin." .. metric.id] = nil, nil
+    store["mode." .. metric.id] = mode ~= (Metrics.defaults[metric.id] or "off") and mode or nil
+    HudSettings.save(playerNum)
+    changed()
+end
+
+function HudSettings.shown(playerNum, metric) return HudSettings.mode(playerNum, metric) ~= "off" end
+
+-- Whether a stat shows now, given whether it is a problem.
+function HudSettings.visible(playerNum, metric, problem)
+    local mode = HudSettings.mode(playerNum, metric)
+    if mode == "off" then return false end
+    if mode == "always" then return true end
+    if mode == "problem" then return problem == true end
+    return problem == true or HudSettings.get(playerNum, "onlyProblems") ~= true
+end
+
+-- Which way a stat counts: "left" (full when fine) or "need" (empty when fine).
+-- A need (good low) follows the Needs count setting; a stat good high counts
+-- down; each can be set its own way.
+function HudSettings.direction(playerNum, metric)
+    local own = HudSettings.store(playerNum)["dir." .. metric.id]
+    if own == "left" or own == "need" then return own end
+    -- Only a need with a name of its own counting down (Hunger: Food) follows
+    -- the setting; Pain, Anger and the like count up as the game keeps them.
+    if metric.good == "low" then
+        return (metric.reserve and metric.percent and HudSettings.get(playerNum, "needs") ~= "need") and "left" or "need"
+    end
+    return metric.good == "high" and "left" or "need"
+end
+
+function HudSettings.setDirection(playerNum, metric, direction)
+    local store = HudSettings.store(playerNum)
+    store["dir." .. metric.id] = nil
+    if direction ~= HudSettings.direction(playerNum, metric) then store["dir." .. metric.id] = direction end
+    HudSettings.save(playerNum)
+    changed()
+end
+
+-- Whether a stat counts the other way from how the game keeps it.
+function HudSettings.flipped(playerNum, metric)
+    if not metric.percent or not metric.good or metric.good == "middle" then return false end
+    local direction = HudSettings.direction(playerNum, metric)
+    return (metric.good == "low") == (direction == "left")
+end
 
 function HudSettings.warn(playerNum, metric)
     local value = HudSettings.store(playerNum)["warn." .. metric.id]
@@ -143,22 +337,18 @@ function HudSettings.warn(playerNum, metric)
     return metric.warn
 end
 
--- Warning lines a player can pick for a stat: its moodle's tier lines where it
--- has one (named by tier), otherwise quarters of its range.
-function HudSettings.warnChoices(metric)
-    local out = {}
-    if metric.lines then
-        for index, line in ipairs(metric.lines) do out[#out + 1] = {line, "From moodle tier " .. index} end
-    elseif metric.ideal then
-        for _, degrees in ipairs({0.5, 1, 1.5, 2}) do out[#out + 1] = {degrees, string.format("%.1f degrees off", degrees)} end
-    elseif metric.good == "high" or metric.good == "low" then
-        for _, part in ipairs({0.25, 0.5, 0.75}) do
-            local value = metric.min + part * (metric.max - metric.min)
-            out[#out + 1] = {value, (metric.good == "high" and "Below " or "Above ") .. math.floor(part * 100 + 0.5) .. "%"}
-        end
-    end
-    return out
+function HudSettings.setWarn(playerNum, metric, value)
+    local store = HudSettings.store(playerNum)
+    store["warn." .. metric.id] = (value ~= nil and not HudSettings.same(value, metric.warn)) and value or nil
+    HudSettings.save(playerNum)
+    changed()
 end
+
+-- A group hidden from the panel (in the settings), or folded on it.
+function HudSettings.groupHidden(playerNum, group) return HudSettings.store(playerNum)["group." .. group] == "hidden" end
+function HudSettings.setGroupHidden(playerNum, group, hidden) HudSettings.set(playerNum, "group." .. group, hidden and "hidden" or nil) end
+function HudSettings.folded(playerNum, group) return HudSettings.store(playerNum)["fold." .. group] == true end
+function HudSettings.setFolded(playerNum, group, folded) HudSettings.set(playerNum, "fold." .. group, folded and true or nil) end
 
 -- The player's order of the stats: id -> position, from "order=id,id,...".
 function HudSettings.rank(playerNum)
@@ -168,6 +358,29 @@ function HudSettings.rank(playerNum)
         for id in text:gmatch("[^,]+") do index = index + 1; rank[id] = index end
     end
     return rank
+end
+
+-- Put a stat at a new place among the stats of its group: before `before`
+-- (another stat of the group), or last with before nil.
+function HudSettings.place(playerNum, metric, before)
+    local list = Metrics.all(HudSettings.rank(playerNum))
+    local ids = {}
+    for _, m in ipairs(list) do
+        if m.id ~= metric.id then
+            if before and m.id == before.id then ids[#ids + 1] = metric.id end
+            ids[#ids + 1] = m.id
+        end
+    end
+    if not before then
+        -- Last of its group: after the group's last stat.
+        local at
+        for index, id in ipairs(ids) do
+            for _, m in ipairs(list) do if m.id == id and m.group == metric.group then at = index end end
+        end
+        table.insert(ids, (at or #ids) + 1, metric.id)
+    end
+    HudSettings.set(playerNum, "order", table.concat(ids, ","))
+    return true
 end
 
 -- Move a stat one place up (-1) or down (1) among the stats of its group.
@@ -188,8 +401,24 @@ end
 -- Whether two warning lines are the same (a saved number may come back a hair off).
 function HudSettings.same(a, b) return a ~= nil and b ~= nil and math.abs(a - b) <= 1e-6 * math.max(1, math.abs(a)) end
 
+-- The look now: the theme, its accent (or the chosen one), the colour ramp,
+-- smooth or stepped, quiet when fine, the bar, the font.
+function HudSettings.look(playerNum)
+    local theme = Style.themeById[HudSettings.get(playerNum, "theme")] or Style.themes[1]
+    local accentId = HudSettings.get(playerNum, "accent")
+    local accent = Style.accentById[accentId ~= "theme" and accentId or theme.accent] or Style.accents[1]
+    return {theme = theme, accent = accent.color, ramp = HudSettings.get(playerNum, "palette"),
+        steps = HudSettings.get(playerNum, "gradient") == "steps", calm = HudSettings.get(playerNum, "calm") == true,
+        bar = HudSettings.get(playerNum, "bar"), font = Style.font(HudSettings.get(playerNum, "font")),
+        shadow = theme.shadow == true}
+end
+
+-- good, warning and bad as single colours (badges, tooltips): from the ramp.
 function HudSettings.tones(playerNum)
-    return HudSettings.palettes[HudSettings.get(playerNum, "palette")] or HudSettings.palettes.standard
+    local ramp = HudSettings.get(playerNum, "palette")
+    local Theme = require "AutoMindful/Theme"
+    return {good = Style.rampInto({}, ramp, 0), warn = Style.rampInto({}, ramp, 0.5), bad = Style.rampInto({}, ramp, 1),
+        muted = Theme.colors.muted}
 end
 
 function HudSettings.forget() stores = {} end

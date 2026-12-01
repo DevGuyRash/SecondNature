@@ -71,8 +71,13 @@ function Hud.set(player, key, value)
     local num = player:getPlayerNum()
     local before = HudSettings.get(num, key)
     local function off(v) return v == false or v == "off" end
+    -- A setting put back to its default is stored as nothing (so it follows the default).
+    local entry = HudSettings.byKey[key]
+    if entry and value == entry.default then value = nil end
+    local effective = value
+    if effective == nil and entry then effective = entry.default end
     for _, kind in ipairs(Hud.kinds) do
-        if kind.key == key and off(before) and not off(value) then HudSettings.store(num).hidden = nil end
+        if kind.key == key and off(before) and not off(effective) then HudSettings.store(num).hidden = nil end
     end
     HudSettings.set(num, key, value)
     Hud.sync(player)
@@ -81,13 +86,23 @@ end
 -- The HUD key: every panel hidden or back at once.
 function Hud.toggle(player)
     local num = player:getPlayerNum()
-    Hud.set(player, "hidden", HudSettings.store(num).hidden ~= true or nil)
+    local hidden = HudSettings.store(num).hidden == true
+    if HudSettings.get(num, "keyAction") == "cycle" then
+        -- Every stat, then only problems, then hidden, then every stat again.
+        local only = HudSettings.get(num, "onlyProblems") == true
+        if hidden then HudSettings.setMany(num, {{"hidden", nil}, {"onlyProblems", nil}})
+        elseif not only then HudSettings.setMany(num, {{"onlyProblems", true}})
+        else HudSettings.setMany(num, {{"hidden", true}, {"onlyProblems", nil}}) end
+        Hud.sync(player)
+        return
+    end
+    Hud.set(player, "hidden", not hidden or nil)
 end
 
--- Right-click on a panel: hide this one, the quick settings, separate the
--- panels when docked, reset its place, and the HUD tab for the rest. With
--- `into` (a menu already open, as the body figure's treatment menu), they go
--- in a submenu at its end.
+-- Right-click on a panel: hide this one, the quick settings, fold or open the
+-- groups, separate the panels when docked, reset its place or size, and the
+-- HUD settings window for the rest. With `into` (a menu already open, as the
+-- body figure's treatment menu), they go in a submenu at its end.
 function Hud.quickMenu(player, panel, into)
     local num = player:getPlayerNum()
     local menu
@@ -99,6 +114,7 @@ function Hud.quickMenu(player, panel, into)
         menu = ISContextMenu.get(num, getMouseX(), getMouseY())
     end
     local key = panel and panel.key or "vitals"
+    menu:addOption("HUD settings...", player, function() Hud.openSettings(player, key == "body" and "body" or "stats") end)
     menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end)
     if key == "body" then
         -- When the figure shows: the choices other than Hidden (that is Hide above).
@@ -118,14 +134,25 @@ function Hud.quickMenu(player, panel, into)
             if option and value then menu:setOptionChecked(option, true) end
         end
     end
+    if key == "vitals" and HudSettings.get(num, "grouped") == true then
+        local Metrics = require "AutoMindful/Hud/Metrics"
+        local function foldAll(folded)
+            local list = {}
+            for _, group in ipairs(Metrics.groups) do list[#list + 1] = {"fold." .. group, folded or nil} end
+            HudSettings.setMany(num, list)
+        end
+        menu:addOption("Fold all groups", player, function() foldAll(true) end)
+        menu:addOption("Open all groups", player, function() foldAll(false) end)
+    end
     if panel and panel:docked() and panel:partner() then
         menu:addOption("Separate the panels", player, function() Hud.set(player, "dock", false) end)
     end
-    if panel then menu:addOption("Reset position", player, function() panel:resetPosition() end) end
-    menu:addOption("HUD settings...", player, function()
-        local window = AutoMindful.UI and AutoMindful.UI.open(player)
-        if window then window:show("hud"); window:invalidate(true) end
-    end)
+    if panel then
+        menu:addOption("Reset position", player, function() panel:resetPosition() end)
+        if panel.sizeKey and not HudSettings.isDefault(num, panel.sizeKey) then
+            menu:addOption("Reset size", player, function() panel:resetSize() end)
+        end
+    end
     if into then return menu end
     -- A controller player gets the menu's focus, as the game's own menus do.
     local joypad = JoypadState and JoypadState.players and JoypadState.players[num + 1]
@@ -135,6 +162,11 @@ function Hud.quickMenu(player, panel, into)
         updateJoypadFocus(joypad)
     end
     return menu
+end
+
+-- The HUD settings window, on a tab.
+function Hud.openSettings(player, tab)
+    return require("AutoMindful/Hud/Studio").open(player, tab)
 end
 
 function Hud.keyPressed(key)

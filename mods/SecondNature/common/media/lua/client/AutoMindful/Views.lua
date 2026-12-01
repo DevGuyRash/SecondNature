@@ -628,33 +628,34 @@ Views.order = {
     {id="guide", title="Guide"}, {id="hud", title="HUD"}, {id="settings", title="Settings"},
 }
 
--- The HUD tab: the on-screen panels' settings (each declared once in
--- HudSettings) and, per stat the game has, whether it shows, whether it is
--- pinned, and where it starts to count as a problem. Changes show on the
--- panel at once.
+-- The HUD tab: the HUD settings window, and the few settings worth having at
+-- hand (each declared once in HudSettings). Changes show on the panels at once.
 function Views.hud(window)
     local Hud = require "AutoMindful/Hud/Hud"
     local HudSettings = require "AutoMindful/Hud/HudSettings"
-    local Metrics = require "AutoMindful/Hud/Metrics"
     local player, rows = window.player, {}
     local num = player:getPlayerNum()
     local function changed(key, value) Hud.set(player, key, value); window:invalidate() end
     head(rows, "On screen")
+    rows[#rows + 1] = {kind="setting", label="HUD settings", value="Open", menu=false,
+        tip="Every HUD setting: which stats show and in what order, warning lines, layout, look and the body figure, with the panels as a live preview.",
+        onClick=function() Hud.openSettings(player, "stats") end}
     if HudSettings.store(num).hidden == true then
         rows[#rows + 1] = {kind="setting", label="Hidden with the HUD key", tip="Every panel is hidden until the key is pressed again.",
             value="Show", menu=false, onClick=function() changed("hidden", nil) end}
     end
-    for _, entry in ipairs(HudSettings.schema) do
-        local value = HudSettings.get(num, entry.key)
+    for _, key in ipairs({"vitals", "body", "onlyProblems", "lock"}) do
+        local entry = HudSettings.byKey[key]
+        local value = HudSettings.get(num, key)
         if entry.kind == "toggle" then
             rows[#rows + 1] = {kind="setting", label=entry.label, tip=entry.tip, toggle=value == true,
-                onClick=function() changed(entry.key, value ~= true) end}
+                onClick=function() changed(key, value ~= true) end}
         else
-            rows[#rows + 1] = {kind="setting", label=entry.label, tip=entry.tip, value=HudSettings.label(entry.key, value), menu=true,
+            rows[#rows + 1] = {kind="setting", label=entry.label, tip=entry.tip, value=HudSettings.label(key, value), menu=true,
                 onClick=function()
                     local menu = window:menu()
                     for _, choice in ipairs(entry.choices) do
-                        local option = menu:addOption(choice[2], nil, function() changed(entry.key, choice[1]) end)
+                        local option = menu:addOption(choice[2], nil, function() changed(key, choice[1]) end)
                         if option and choice[1] == value then menu:setOptionChecked(option, true) end
                     end
                 end}
@@ -663,42 +664,7 @@ function Views.hud(window)
     local key = Options.hudKey and Options.hudKey() or 0
     rows[#rows + 1] = {kind="text", color=colors.faint, text=key ~= 0 and ("Show or hide: " .. tostring(getKeyName and getKeyName(key) or key) .. ".")
         or "A key to show or hide the HUD can be set in Options, Mods, Second Nature."}
-    -- Every stat the game has, by group: shown, pinned or hidden, and its warning line.
-    local group
-    for _, metric in ipairs(Metrics.all(HudSettings.rank(num))) do
-        if metric.group ~= group then group = metric.group; head(rows, group) end
-        local shown, pinned = HudSettings.shown(num, metric), HudSettings.pinned(num, metric)
-        local warn = HudSettings.warn(num, metric)
-        local state = pinned and "Pinned" or shown and "Shown" or "Hidden"
-        local value = Metrics.value(metric, player)
-        rows[#rows + 1] = {kind="setting", label=metric.label, value=state, menu=true,
-            valueColor=shown and colors.recovery or colors.faint,
-            tip=(value and ("Now " .. metric.format(value, player) .. ". ") or "")
-                .. (warn and not metric.band and ("A problem past " .. (metric.ideal and (warn .. " degrees either way") or metric.format(warn, player)) .. ". ") or "")
-                .. "Pinned shows even with only problems on.",
-            onClick=function()
-                local menu = window:menu()
-                local function pick(label, checked, fn)
-                    local option = menu:addOption(label, nil, fn)
-                    if option and checked then menu:setOptionChecked(option, true) end
-                end
-                pick("Shown", shown and not pinned, function() changed("pin." .. metric.id, false); changed("show." .. metric.id, true) end)
-                pick("Pinned (shows even with only problems on)", pinned, function() changed("show." .. metric.id, true); changed("pin." .. metric.id, true) end)
-                pick("Hidden", not shown, function() changed("pin." .. metric.id, false); changed("show." .. metric.id, false) end)
-                menu:addOption("Move up", nil, function() HudSettings.move(num, metric, -1); Hud.sync(player); window:invalidate() end)
-                menu:addOption("Move down", nil, function() HudSettings.move(num, metric, 1); Hud.sync(player); window:invalidate() end)
-                local choices = HudSettings.warnChoices(metric)
-                if #choices > 0 then
-                    local parent = menu:addOption("Counts as a problem")
-                    local sub = ISContextMenu:getNew(menu)
-                    menu:addSubMenu(parent, sub)
-                    for _, choice in ipairs(choices) do
-                        local option = sub:addOption(choice[2], nil, function() changed("warn." .. metric.id, choice[1]) end)
-                        if option and HudSettings.same(choice[1], warn) then sub:setOptionChecked(option, true) end
-                    end
-                end
-            end}
-    end
+    rows[#rows + 1] = {kind="text", color=colors.faint, text="On the panels: hold to move, drag the corner to resize, click a heading to fold it, right-click for options."}
     return rows
 end
 

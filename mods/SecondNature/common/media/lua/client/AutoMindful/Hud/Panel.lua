@@ -1,22 +1,42 @@
--- What every HUD panel shares: its place on the survivor's part of the screen
--- (kept inside it, remembered after a real drag, reset on request), and
--- docking: the body figure sits flush against the Vitals panel's side (the
--- right, unless dropped on the left), the two move, resize and stay on screen
--- as one until separated from the quick menu; dropped beside each other again,
--- they dock again.
+-- What every HUD panel shares: its frame and title bar, its place on the
+-- survivor's part of the screen (kept inside it, remembered after a real move,
+-- reset on request), moving and resizing, and docking.
+--
+-- Moving: hold the mouse button on a panel for a moment (Hold to move), then
+-- drag; a quick click (or a swing while fighting) never moves it. The title
+-- bar drags at once. A thin line along the top fills while you hold.
+-- Resizing: drag the grip in the bottom right corner; double-click it for the
+-- default size. Lock in place stops both.
+-- Docking: the body figure sits flush against the Vitals panel's side (the
+-- right, unless dropped on the left); the two move and stay on screen as one
+-- until separated from the quick menu; dropped beside each other again, they
+-- dock again.
 require "ISUI/ISPanel"
 require "ISUI/ISToolTip"
 local HudSettings = require "AutoMindful/Hud/HudSettings"
+local Style = require "AutoMindful/Hud/Style"
+local Theme = require "AutoMindful/Theme"
 
 local Panel = ISPanel:derive("SecondNatureHudPanel")
 Panel.snap = 16
--- A press and release this close (pixels) is a click, not a drag.
-Panel.clickSlop = 3
+-- A press that wanders further than this (pixels) before the hold is up is
+-- not a hold: the panel stays.
+Panel.slop = 6
+-- Two clicks on the grip this close (ms) reset the size.
+Panel.doubleClickMs = 400
+Panel.radius = 6
+Panel.gripSize = 14
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
     if ok and value ~= nil then return value end
     return fallback
+end
+
+local function now() return getTimestampMs and getTimestampMs() or 0 end
+local function mouseDown()
+    if not isMouseButtonDown then return true end
+    return read(function() return isMouseButtonDown(0) end, true) == true
 end
 
 -- The survivor's part of the screen (all of it, or their split-screen share).
@@ -45,11 +65,26 @@ end
 
 function Panel:initialise()
     ISPanel.initialise(self)
-    self.moveWithMouse = true
+    -- Moving is this file's (hold to move), not ISPanel's.
+    self.moveWithMouse = false
+    self:refreshLook()
 end
 
--- Every frame: the lock setting, and whether the survivor is still in the
--- slot (split-screen, a respawn); one who left takes the panels with them.
+-- The look and text measures, read again whenever a setting changes.
+function Panel:refreshLook()
+    self.look = HudSettings.look(self.playerNum)
+    self.font = self.look.font
+    self.line = Theme.line(self.font)
+    self.locked = HudSettings.get(self.playerNum, "lock") == true
+    self.holdMs = tonumber(HudSettings.get(self.playerNum, "hold")) or 400
+    self.titleH = HudSettings.get(self.playerNum, "title") == true and (self.line + 7) or 0
+    self.hint = HudSettings.get(self.playerNum, "hint") == true
+    self.lookRevision = HudSettings.revision
+end
+
+-- Every frame: the settings, whether the survivor is still in the slot
+-- (split-screen, a respawn; one who left takes the panels with them), clicks
+-- passing through while aiming, and a hold, move or resize under way.
 -- False when the panel was removed.
 function Panel:update()
     ISPanel.update(self)
@@ -58,17 +93,68 @@ function Panel:update()
         Hud.remove(self.playerNum)
         return false
     end
-    self.moveWithMouse = HudSettings.get(self.playerNum, "lock") ~= true
+    if self.lookRevision ~= HudSettings.revision then self:refreshLook() end
+    self:passClicks()
+    self:track()
     return true
+end
+
+-- While the survivor aims, the panel lets the mouse through to the world.
+function Panel:passClicks()
+    local pass = HudSettings.get(self.playerNum, "clickThrough") == true
+        and read(function() return self.player:isAiming() end, false) == true and not self.moving and not self.resizing
+    if pass ~= (self.passing == true) then
+        self.passing = pass
+        if self.javaObject then pcall(function() self.javaObject:setConsumeMouseEvents(not pass) end) end
+        if pass then self:hideTip() end
+    end
+end
+
+-- The hold, move or resize under way, from where the mouse is now.
+function Panel:track()
+    local press = self.press
+    if not press then return end
+    if not mouseDown() then
+        -- Released somewhere the panel did not hear of it.
+        return self:release(nil, nil, false)
+    end
+    local mx, my = getMouseX(), getMouseY()
+    local dx, dy = mx - press.mx, my - press.my
+    if self.resizing then
+        self:resizeTo(press.size, dx, dy)
+        return
+    end
+    if not self.moving then
+        if math.abs(dx) > Panel.slop or math.abs(dy) > Panel.slop then press.wandered = true end
+        if not press.wandered and not self.locked and now() - press.at >= self.holdMs then self:beginMove() end
+    end
+    if self.moving then
+        self:setX(press.x + dx); self:setY(press.y + dy)
+        self:arrangeDock(self)
+    end
+end
+
+function Panel:beginMove()
+    self.moving = true
+    self:hideTip()
+end
+
+-- How far the hold has got, 0..1, while it is being held (for the line along the top).
+function Panel:holdProgress()
+    local press = self.press
+    if not press or self.moving or self.resizing or press.wandered or self.locked or self.holdMs <= 0 then return nil end
+    local t = (now() - press.at) / self.holdMs
+    if t < 0.15 then return nil end
+    return math.min(1, t)
 end
 
 -- The tooltip for what is under the pointer (key: a row, a body part), its
 -- text from self:tipFor(key) only when the key changes. Never over a menu the
--- player opened (the game keeps one per player).
+-- player opened (the game keeps one per player), nor while moving.
 function Panel:showTip(key)
     local menu = getPlayerContextMenu and getPlayerContextMenu(self.playerNum)
     -- (pcall with the method itself: no closure made every frame.)
-    if key == nil or (menu and select(2, pcall(menu.getIsVisible, menu)) == true) then return self:hideTip() end
+    if key == nil or self.press or self.passing or (menu and select(2, pcall(menu.getIsVisible, menu)) == true) then return self:hideTip() end
     if not self.tip then
         self.tip = ISToolTip:new()
         self.tip:initialise()
@@ -83,6 +169,57 @@ end
 
 function Panel:hideTip()
     if self.tip then self.tip:setVisible(false) end
+end
+
+-- The frame: background at this panel's opacity, a thin edge (the accent while
+-- moving), and the hold line.
+function Panel:drawFrame(opacity)
+    local look, r = self.look, Panel.radius
+    local theme = look.theme
+    opacity = opacity * (theme.veil or 1)
+    if opacity > 0 then Style.box(self, 0, 0, self.width, self.height, r, opacity * (theme.bg.a or 1), theme.bg) end
+    if self.moving or self.resizing then
+        Style.edge(self, 0, 0, self.width, self.height, r, 0.9, look.accent)
+    elseif theme.border and opacity > 0 then
+        Style.edge(self, 0, 0, self.width, self.height, r, theme.border.a * math.min(1, opacity * 1.6), theme.border)
+    end
+    local hold = self:holdProgress()
+    if hold then Style.pill(self, r, 1, (self.width - 2 * r) * hold, 2, 0.85, look.accent) end
+end
+
+-- The title bar: the name in the accent, and on the right what to say there
+-- (how things stand), or the right-click hint while pointed at.
+function Panel:drawTitle(title, right, rightColor)
+    if self.titleH <= 0 then return end
+    local look, font = self.look, self.font
+    local theme = look.theme
+    local y = 3
+    Style.text(self, title, 8, y, look.accent, 0.95, font, nil, look.shadow)
+    local hovering = self:isMouseOver() and not self.press
+    if hovering and self.hint then
+        Style.text(self, "Right-click for options", self.width - 8, y, theme.faint, 0.75, font, "right", look.shadow)
+    elseif right then
+        Style.text(self, right, self.width - 8, y, rightColor or theme.muted, 0.95, font, "right", look.shadow)
+    end
+    self:drawRect(8, self.titleH - 2, self.width - 16, 1, 0.07, 1, 1, 1)
+end
+
+-- Without a title bar the hint sits just under the panel while pointed at.
+function Panel:drawHintBelow()
+    if self.titleH > 0 or not self.hint or not self:isMouseOver() or self.press then return end
+    local look = self.look
+    Style.text(self, "Right-click for options", self.width - 4, self.height + 2, look.theme.faint, 0.8, self.font, "right", true)
+end
+
+-- The grip, shown while pointed at (and not locked).
+function Panel:inGrip(x, y)
+    return not self.locked and x >= self.width - Panel.gripSize and y >= self.height - Panel.gripSize
+end
+
+function Panel:drawGrip()
+    if self.locked or not (self:isMouseOver() or self.resizing) then return end
+    local over = self:inGrip(self:getMouseX(), self:getMouseY()) or self.resizing
+    Style.grip(self, self.width - 2, self.height - 2, over and 0.9 or 0.45, over and self.look.accent or self.look.theme.muted)
 end
 
 -- The other panel of the same survivor, when both are up.
@@ -107,7 +244,7 @@ function Panel:pair()
 end
 
 -- Docked: the other panel placed flush against `anchor` (the one being
--- dragged, else the Vitals panel), level with it, and the pair kept inside
+-- moved, else the Vitals panel), level with it, and the pair kept inside
 -- the survivor's screen as one box.
 function Panel:arrangeDock(anchor)
     if not self:docked() then return end
@@ -116,16 +253,17 @@ function Panel:arrangeDock(anchor)
     -- The one under the mouse leads, whoever asks.
     anchor = (body.moving and body) or (vitals.moving and vitals) or anchor or vitals
     local right = HudSettings.get(self.playerNum, "dockSide") ~= "left"
+    local gap = 4
     if anchor == vitals then
-        body:setX(right and (vitals:getX() + vitals.width) or (vitals:getX() - body.width))
+        body:setX(right and (vitals:getX() + vitals.width + gap) or (vitals:getX() - body.width - gap))
         body:setY(vitals:getY())
     else
-        vitals:setX(right and (body:getX() - vitals.width) or (body:getX() + body.width))
+        vitals:setX(right and (body:getX() - vitals.width - gap) or (body:getX() + body.width + gap))
         vitals:setY(body:getY())
     end
     local left, top, width, height = Panel.screen(self.playerNum)
     local x0 = math.min(vitals:getX(), body:getX())
-    local dx = math.max(left, math.min(x0, left + width - vitals.width - body.width)) - x0
+    local dx = math.max(left, math.min(x0, left + width - vitals.width - body.width - gap)) - x0
     local y0 = vitals:getY()
     local dy = math.max(top, math.min(y0, top + height - body.height)) - y0
     if dx ~= 0 or dy ~= 0 then
@@ -135,7 +273,7 @@ end
 
 -- Where the player put the panel, or its default place. Layouts fit it from
 -- there each time, so a panel that grew and was pushed in from an edge goes
--- back once it shrinks. While it (or its docked partner) is being dragged:
+-- back once it shrinks. While it (or its docked partner) is being moved:
 -- where it is now.
 function Panel:wantedPlace()
     local partner = self:partner()
@@ -149,7 +287,7 @@ end
 -- shows or not (When hurt), so the stats do not re-wrap with every wound.
 function Panel:figureRoom()
     local vitals, body = self:pair()
-    return (self == vitals and self:docked()) and body.width or 0
+    return (self == vitals and self:docked()) and (body.width + 4) or 0
 end
 
 -- Inside the survivor's screen, at least the given height of it showing.
@@ -190,40 +328,64 @@ function Panel:dockTo(other)
     return true
 end
 
--- Moving one docked panel brings the other along.
-function Panel:follow()
-    if self.moving then self:arrangeDock(self) end
+-- The size setting a grip drag changes (subclasses: sizeKey, and resizeTo).
+function Panel:sizeValue() return tonumber(HudSettings.get(self.playerNum, self.sizeKey)) end
+
+function Panel:resizeTo(start, dx, dy)
+    local entry = HudSettings.byKey[self.sizeKey]
+    if not entry or not start then return end
+    local value = HudSettings.clampSlider(entry, start + (self.sizeAxis == "y" and dy or dx))
+    if value ~= self:sizeValue() then
+        -- Live, saved on release.
+        HudSettings.store(self.playerNum)[self.sizeKey] = value
+        HudSettings.revision = (HudSettings.revision or 0) + 1
+    end
 end
 
-function Panel:onMouseMove(dx, dy)
-    ISPanel.onMouseMove(self, dx, dy)
-    self:follow()
+function Panel:resetSize()
+    if self.sizeKey then HudSettings.set(self.playerNum, self.sizeKey, nil) end
 end
 
-function Panel:onMouseMoveOutside(dx, dy)
-    ISPanel.onMouseMoveOutside(self, dx, dy)
-    self:follow()
-    self:hideTip()
-end
-
--- Only a real drag is remembered: a plain click leaves the default place free
--- to follow a new screen size.
 function Panel:onMouseDown(x, y)
-    self.pressedAt = {self:getX(), self:getY()}
-    return ISPanel.onMouseDown(self, x, y)
+    local t = now()
+    if self:inGrip(x, y) and self.sizeKey then
+        if self.lastGrip and t - self.lastGrip <= Panel.doubleClickMs then
+            self.lastGrip = nil
+            self:resetSize()
+            return true
+        end
+        self.lastGrip = t
+        self.resizing = true
+        self.press = {at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), size = self:sizeValue()}
+        return true
+    end
+    self.press = {at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), title = y < self.titleH}
+    if not self.locked and (self.holdMs <= 0 or self.press.title) then self:beginMove() end
+    self:hideTip()
+    return true
 end
 
--- Released: a drag is remembered (and docks beside the other panel); a plain
--- click goes to self:clicked(x, y) where the panel has one.
-function Panel:dropped(x, y, inside)
-    local at = self.pressedAt
-    self.pressedAt = nil
-    if not at then return end
-    if math.abs(at[1] - self:getX()) <= Panel.clickSlop and math.abs(at[2] - self:getY()) <= Panel.clickSlop then
-        -- A shaky click: back where it was, nothing saved.
-        self:setX(at[1]); self:setY(at[2])
-        if self:docked() then self:arrangeDock(self) end
-        if inside and self.clicked then self:clicked(x, y) end
+-- Let go: a resize is saved; a move is remembered (and docks beside the other
+-- panel); a press that never became either is a click, handed to
+-- self:clicked(x, y) where the panel has one.
+function Panel:release(x, y, inside)
+    local press = self.press
+    self.press = nil
+    if not press then return end
+    if self.resizing then
+        self.resizing = nil
+        HudSettings.save(self.playerNum)
+        HudSettings.revision = (HudSettings.revision or 0) + 1
+        return
+    end
+    if not self.moving then
+        if inside and not press.wandered and self.clicked then self:clicked(x, y) end
+        return
+    end
+    self.moving = false
+    if math.abs(press.x - self:getX()) <= 1 and math.abs(press.y - self:getY()) <= 1 then
+        -- Held but not moved: nothing saved.
+        if inside and press.title and self.clicked then self:clicked(x, y) end
         return
     end
     local partner = self:partner()
@@ -237,13 +399,21 @@ function Panel:dropped(x, y, inside)
 end
 
 function Panel:onMouseUp(x, y)
-    ISPanel.onMouseUp(self, x, y)
-    self:dropped(x, y, true)
+    self:release(x, y, true)
+    return true
 end
 
 function Panel:onMouseUpOutside(x, y)
-    ISPanel.onMouseUpOutside(self, x, y)
-    self:dropped(x, y, false)
+    self:release(x, y, false)
+end
+
+function Panel:onMouseMove(dx, dy)
+    if self.press then self:track() end
+end
+
+function Panel:onMouseMoveOutside(dx, dy)
+    if self.press then self:track() end
+    self:hideTip()
 end
 
 function Panel:onRightMouseUp(x, y)

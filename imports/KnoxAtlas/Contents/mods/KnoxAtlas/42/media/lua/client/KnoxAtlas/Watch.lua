@@ -1,6 +1,6 @@
 -- Watches the native loot window and transfers, and turns what the player can
 -- actually see into Memory observations. Nothing here opens, requests or moves
--- anything.
+-- anything (it follows the game's own requests for contents: Watch.installAsking).
 local Memory = require "KnoxAtlas/Memory"
 local World = require "KnoxAtlas/World"
 local Names = require "KnoxAtlas/Names"
@@ -16,7 +16,7 @@ local Items = require "KnoxAtlas/Items"
 local Watched = require "KnoxAtlas/Watched"
 local Watch = { visit = nil }
 
-function Watch.reset() Watch.visit, Watch.visits, Watch.inside, Watch.recheck, Watch.was = nil, {}, nil, nil, {} end
+function Watch.reset() Watch.visit, Watch.visits, Watch.inside, Watch.recheck, Watch.was, Watch.asked, Watch.askedCount = nil, {}, nil, nil, {}, {}, 0 end
 -- Each local player's look into a container (split screen: players 1 to 3 have loot windows too);
 -- Watch.visit is player 0's, for the log.
 Watch.visits = {}
@@ -25,6 +25,74 @@ Watch.visits = {}
 local SETTLE_SP, SETTLE_MP = 150, 1200
 -- Past this, a container whose contents have still not arrived is a gap in what could be seen.
 local UNSYNC_MS = 6000
+
+-- The containers this client has asked the server for, by container, with when (ms). On a server the game asks
+-- for a container's contents the first time it is in reach or shown (ItemContainer:requestServerItemsForContainer,
+-- from ISInventoryPage:selectContainer, checkExplored, ISOpenContainerTimedAction and ISObjectClickHandler) and
+-- marks it explored on this client at once, before any reply (javap -c of RequestItemsForContainerPacket and
+-- AddInventoryItemToContainerPacket, game 42.22.2): explored is not "here". The server answers a container it has
+-- not explored with every item in one packet (AddInventoryItemToContainerPacket.processClient adds them in one loop
+-- and fires no event), so a count above zero is the whole answer, and zero is "not here yet" until UNSYNC_MS after
+-- the request; past that a request changes nothing and is let go. Kahlua has no weak tables: the expired go at each
+-- request, and at ASK_MAX the oldest goes, so the newest request is always held. (The admin refill in
+-- ISInventoryPage:onBackpackRightMouseDown asks again for a container already looked at: that look is counted, so
+-- its record goes to 0 and then to what comes; not covered.)
+Watch.asked, Watch.askedCount = {}, 0
+local ASK_MAX = 64
+
+local function dropAsked(c) Watch.asked[c] = nil Watch.askedCount = Watch.askedCount - 1 end
+
+-- Notes that this client asked the server for `container`'s contents.
+function Watch.noteAsked(container)
+    local now = getTimestampMs()
+    local oldest, oldestAt = nil, nil
+    for c, at in pairs(Watch.asked) do
+        if now - at >= UNSYNC_MS then dropAsked(c)
+        elseif c ~= container and (oldestAt == nil or at < oldestAt) then oldest, oldestAt = c, at end
+    end
+    if Watch.asked[container] == nil then
+        if Watch.askedCount >= ASK_MAX and oldest then
+            dropAsked(oldest)
+            Log.debug("seen", { what = "too many requests at once; the oldest let go", limit = ASK_MAX, oldestMs = now - oldestAt })
+        end
+        Watch.askedCount = Watch.askedCount + 1
+    end
+    Watch.asked[container] = now
+    Log.debug("seen", { what = "asked the server for the contents", type = container:getType(), items = container:getItems():size(), held = Watch.askedCount })
+end
+
+-- When this client asked for `container`'s contents (ms), while that still matters.
+function Watch.askedAt(container)
+    local at = Watch.asked[container]
+    if at and getTimestampMs() - at >= UNSYNC_MS then dropAsked(container) return nil end
+    return at
+end
+
+function Watch.forget(container)
+    if Watch.asked[container] ~= nil then dropAsked(container) end
+end
+
+-- Follows the game's requests for a container's contents (see Watch.asked). The method is the engine's
+-- (ItemContainer), reached through its class's metatable, the table every Lua call of it goes through; the
+-- wrapper calls the original with the same argument first, so the request is the game's own.
+function Watch.installAsking()
+    if Watch.askingHooked then return end
+    local metas = __classmetatables
+    local class = ItemContainer and ItemContainer.class
+    local index = metas and class and metas[class] and metas[class].__index
+    local original = type(index) == "table" and index.requestServerItemsForContainer or nil
+    if not original then
+        Log.warn("seen", { why = "cannot follow the game's requests for contents; on a server a container may be looked at before they arrive", metas = metas ~= nil, class = class ~= nil, index = type(index) })
+        return
+    end
+    Watch.askingHooked = true
+    index.requestServerItemsForContainer = function(self, ...)
+        local result = original(self, ...)
+        Log.guard("seen:asked", Watch.noteAsked, self)
+        return result
+    end
+    Log.info("seen", { what = "following the game's requests for contents" })
+end
 
 -- Only things that stay put can be remembered by position.
 local function fixture(container)
@@ -455,6 +523,12 @@ function Watch.watchedHere(record, visit, pn)
     Log.info("watched", { what = "on the list, seen here", key = record.key, hits = hits, told = told, listed = Watched.count, player = pn })
 end
 
+-- A look that ended while it waited for the server's reply: nothing was learned from it, and that is said.
+function Watch.heldBack(visit, now)
+    if not visit or visit.counted or not visit.waiting then return end
+    Log.info("seen", { why = "closed before the server's reply came; nothing recorded", key = visit.key, askedMs = visit.asked and now - visit.asked or nil, ms = now - visit.began })
+end
+
 -- Called a few times a second.
 function Watch.tick(player)
     local pn = player:getPlayerNum()
@@ -465,11 +539,13 @@ function Watch.tick(player)
     local now = getTimestampMs()
     if not container then
         if visit and visit.counted then Log.debug("visit", { what = "ended", key = visit.key, ms = now - visit.began, items = visit.items }) end
+        Watch.heldBack(visit, now)
         setVisit(nil)
         return
     end
     if not visit or visit.container ~= container then
         if visit and visit.counted then Log.debug("visit", { what = "ended", key = visit.key, ms = now - visit.began, items = visit.items }) end
+        Watch.heldBack(visit, now)
         local key, skip = Watch.key(container)
         visit = { container = container, key = key, skip = skip, began = now, counted = false }
         setVisit(visit)
@@ -487,6 +563,26 @@ function Watch.tick(player)
         return
     end
     local size = container:getItems():size()
+    if not visit.counted then
+        local at = Watch.askedAt(container)
+        if at then visit.asked = at end
+    end
+    local asked = not visit.counted and visit.asked or nil
+    if asked and size == 0 then
+        -- Asked for and nothing yet: the reply is on its way (see Watch.asked).
+        if now - asked < UNSYNC_MS then
+            if not visit.waiting then
+                visit.waiting = true
+                Log.debug("visit", { what = "waiting for the server's reply", key = visit.key, askedMs = now - asked })
+            end
+            return
+        end
+        -- An empty reply, a late one and none at all look the same here: it is taken as empty, and said (in the
+        -- log's info when this look waited for it, else as detail: most such are empty containers).
+        local fields = { why = "no items came within 6 s of asking the server; taken as empty (an empty reply, a later one or none at all look the same)", key = visit.key, askedMs = now - asked, waited = visit.waiting == true }
+        if visit.waiting then Log.info("seen", fields) else Log.debug("seen", fields) end
+    end
+    if asked then Watch.forget(container) end
     if visit.counted and size == visit.items and now - visit.checked < 2000 then return end
     local first = not visit.counted
     local record, change = see(container, first and "opened" or "still open", first)

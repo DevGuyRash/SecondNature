@@ -399,6 +399,7 @@ local function onStart()
         Watch.installTransfers()
         Watch.installMoves()
         Watch.installEmptying()
+        Watch.installAsking()
         ActionLog.install()
     end)
 end

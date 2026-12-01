@@ -23,7 +23,9 @@ is not in the bytecode), which is why UI calls with a world class's name need an
 A game global kept in a local is followed within the function that read it, not
 through an upvalue or a parameter: ActionLog's before(ISBaseTimedAction, "begin", ...)
 writes class[method] on its parameter and is not seen (it calls the original; read by
-hand). The reasons below were read from the code by hand; the check does not prove that
+hand). Watch.installAsking wraps the engine's ItemContainer:requestServerItemsForContainer through its class's
+metatable (a table read from __classmetatables, kept in a local) and is not seen either: the wrapper calls the
+original first with the same arguments and only notes the time (read by hand). The reasons below were read from the code by hand; the check does not prove that
 a wrapper calls its original.
 """
 import collections, pathlib, re, subprocess

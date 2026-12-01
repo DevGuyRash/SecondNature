@@ -181,10 +181,9 @@ end
 function Loot.builder(env)
     local st = newState()
     -- Each task makes the job that does it (a step function of `over`, true when done): a list is read an item at a time.
-    local tasks = {}
-    for key, def in pairs(env.procedural or {}) do
-        if type(def) == "table" then tasks[#tasks + 1] = function() return listReader(key, def, env, st) end end
-    end
+    -- The tasks are found one at a time as the steps need them (nextTask), not all before the first step: the tables hold
+    -- thousands of containers. The order is that of the tables' own traversal (`next`, as `pairs` does it): the procedural lists,
+    -- then the suburbs' bags and containers, then the vehicles' parts.
     local function direct(room, container, def)
         if def.procedural then
             return function() addProcedural(room, container, def, st) return true end
@@ -195,50 +194,94 @@ function Loot.builder(env)
         end
         return function() return true end
     end
-    for room, def in pairs(env.suburbs or {}) do
-        if type(def) == "table" then
-            if def.rolls then
-                tasks[#tasks + 1] = function()
-                    return listReader("bag/" .. room, def, env, st, function(list)
-                        addUse(list, newPlace({ bag = room }, st), 1, nil, nil, st)
-                    end)
-                end
-            else
-                for container, inner in pairs(def) do
-                    if type(inner) == "table" then tasks[#tasks + 1] = function() return direct(room, container, inner) end end
-                end
-            end
+    local function procedural(key, def) return function() return listReader(key, def, env, st) end end
+    local function bag(room, def)
+        return function()
+            return listReader("bag/" .. room, def, env, st, function(list)
+                addUse(list, newPlace({ bag = room }, st), 1, nil, nil, st)
+            end)
         end
     end
-    local vehicles = env.vehicles and env.vehicles[1]
-    for name, def in pairs(vehicles or {}) do
-        if type(def) == "table" and type(def.Normal) == "table" then
-            for part, inner in pairs(def.Normal) do
-                if type(inner) == "table" then
-                    tasks[#tasks + 1] = function()
-                        if inner.items then
-                            return listReader("vehicle/" .. name .. "/" .. part, inner, env, st, function(list)
-                                addUse(list, newPlace({ vehicle = name, part = part }, st), 1, nil, nil, st)
-                            end)
-                        end
-                        return function() return true end
-                    end
+    local function container(room, name, inner) return function() return direct(room, name, inner) end end
+    local function part(name, partName, inner)
+        return function()
+            if inner.items then
+                return listReader("vehicle/" .. name .. "/" .. partName, inner, env, st, function(list)
+                    addUse(list, newPlace({ vehicle = name, part = partName }, st), 1, nil, nil, st)
+                end)
+            end
+            return function() return true end
+        end
+    end
+    local vehicles = env.vehicles and env.vehicles[1] or {}
+    -- `walker(t)` gives the entries of a table one call at a time, in the order `pairs` gives them (Kahlua has no `next`).
+    -- Kahlua's `pairs` copies the table's key set when the walk opens (KahluaTableImpl.iterator, keySet().toArray(): javap), so a
+    -- walk is of the keys the table had then. A distribution entry that another mod replaces while the build runs is read
+    -- when the build reaches it (the tables used to be captured whole at the start): that difference is accepted.
+    local function walker(t)
+        local iter, walk, ctl = pairs(t)
+        return function()
+            local k, v = iter(walk, ctl)
+            ctl = k
+            return k, v
+        end
+    end
+    local stage, outer, outerDef, outerWalk, innerWalk = 1, nil, nil, walker(env.procedural or {}), nil
+    -- The next task, nil when there are no more, or false when the step's time (`over`) ran out looking for one: every entry
+    -- looked at and passed over (a room with no containers, a scalar) is charged to the step like a unit of work.
+    local function nextTask(over)
+        local looked = false
+        while true do
+            if looked and over() then return false end
+            looked = true
+            if stage == 1 then
+                local key, def = outerWalk()
+                if key == nil then stage, outerWalk = 2, walker(env.suburbs or {})
+                elseif type(def) == "table" then return procedural(key, def) end
+            elseif stage == 2 then
+                if outerDef == nil then
+                    outer, outerDef = outerWalk()
+                    if outer == nil then stage, outerWalk = 3, walker(vehicles)
+                    elseif type(outerDef) ~= "table" then outerDef = nil
+                    elseif outerDef.rolls then
+                        local room, def = outer, outerDef
+                        outerDef = nil
+                        return bag(room, def)
+                    else innerWalk = walker(outerDef) end
+                else
+                    local name, def = innerWalk()
+                    if name == nil then outerDef = nil
+                    elseif type(def) == "table" then return container(outer, name, def) end
                 end
+            elseif stage == 3 then
+                if outerDef == nil then
+                    outer, outerDef = outerWalk()
+                    if outer == nil then stage = 4
+                    elseif type(outerDef) ~= "table" or type(outerDef.Normal) ~= "table" then outerDef = nil
+                    else innerWalk = walker(outerDef.Normal) end
+                else
+                    local name, def = innerWalk()
+                    if name == nil then outerDef = nil
+                    elseif type(def) == "table" then return part(outer, name, def) end
+                end
+            else
+                return nil
             end
         end
     end
     -- Procedural lists were queued first, so every procList reference resolves.
     -- A step ends when its time is up (`Util.slice`: about a millisecond, looked at every 8 items and between tasks) or at
     -- the units it always had (the lists of an item a step: 25 items in the second part), whichever comes first.
-    local i, k, at, cur = 1, 1, 1, nil
+    local k, at, cur, tasksDone = 1, 1, nil, false
     return function()
         local over = Util.slice(8)
-        if tasks[i] then
-            cur = cur or tasks[i]()
-            if cur(over) then
-                cur, tasks[i] = nil, nil
-                i = i + 1
-            end
+        if not cur and not tasksDone then
+            local task = nextTask(over)
+            if task == false then return false end
+            if task then cur = task() else tasksDone = true end
+        end
+        if cur then
+            if cur(over) then cur = nil end
             return false
         end
         local list = st.order[k]

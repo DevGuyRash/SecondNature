@@ -67,6 +67,8 @@ Search.freshness = freshness
 local function itemRecord(group, ctx)
     -- The lower case IDs are made as the group is looked at and let go, not kept on it (a table for each of 5,000 groups).
     local ids = lowerAll(group.types)
+    -- Read once for each group looked at; the ranking takes the count from the record (record.seen) instead of asking again
+    -- (the row that is kept asks once more, for the newest look as well, and only if it is kept).
     local seen, newest = seenInfo(group)
     local record = { text = group.lower, ids = ids, seen = seen, alias = group.tags }
     record.field = function(name)
@@ -490,14 +492,15 @@ function Search.job(text, x, y, limit, env)
     local function addItem(group, ok, score, why, record)
         -- Nothing but filters: everything that passes them, in name order.
         if ok == true and not score then score = 5 + #group.lower / 100 end
-        take("item", ok, score and score - (seenInfo(group) > 0 and 0.6 or 0), why, function()
+        take("item", ok, score and score - (record.seen > 0 and 0.6 or 0), why, function()
             local seen, newest = seenInfo(group)
             return { title = group.name, group = group, seen = seen, newest = newest }
         end, function()
             -- Counted by the game's own category name, which a filter can hold as it is.
             if group.category then
                 count(job.facets.cat, group.category)
-                job.labels[group.category] = Items.categoryName(group)
+                -- Its label is translated once for a category, not for every item of it.
+                if job.labels[group.category] == nil then job.labels[group.category] = Items.categoryName(group) end
             end
             local mods = {}
             for _, t in ipairs(group.types) do

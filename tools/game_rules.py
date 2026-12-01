@@ -8,7 +8,8 @@ of quietly making every forecast wrong. The server clock sync interval
 (GameTime.SYNC_CLOCK_MS) is checked the same way, and so are the moodle tier
 lines MoodleClock.lua copies from MoodleStat (which Lua cannot read), and
 the Strength and Fitness idle-decay numbers SkillDecay.lua replays from the
-game's XpSystem/XpUpdate.lua.
+game's XpSystem/XpUpdate.lua, and the heal rates with and without a dressing
+HealRates.lua copies from BodyPart.DamageUpdate.
 """
 
 import argparse
@@ -25,6 +26,7 @@ NUTRITION = "zombie.characters.BodyDamage.Nutrition"
 XP = "zombie.characters.IsoGameCharacter$XP"
 GAMETIME = "zombie.GameTime"
 MOODLESTAT = "zombie.characters.Moodles.MoodleStat"
+BODYPART = "zombie.characters.BodyDamage.BodyPart"
 
 # Each rule and where the game keeps it: a constant field, or a literal in a method.
 # A rule given as "a/b" is checked as the ratio (the game stores a multiplier).
@@ -73,6 +75,13 @@ EXPECTED = [
     # How often a server sets the client's clock (Clock.syncMs): it bounds how far
     # a countdown can be set back.
     ("clock.syncMs", GAMETIME, "field", "SYNC_CLOCK_MS"),
+    # How much a wound heals per tick with a dressing on and without (Wounds' "once dressed").
+    ("heal.scratch.dressed", BODYPART, "DamageUpdate", None),
+    ("heal.scratch.open", BODYPART, "DamageUpdate", None),
+    ("heal.cut.dressed", BODYPART, "DamageUpdate", None),
+    ("heal.cut.open", BODYPART, "DamageUpdate", None),
+    ("heal.deep.dressed", BODYPART, "DamageUpdate", None),
+    ("heal.deep.open", BODYPART, "DamageUpdate", None),
 ]
 
 # Prints every rule (and each band's upper weight) as one JSON object.
@@ -80,7 +89,11 @@ DUMP = r'''
 package.path = "%s/?.lua;" .. package.path
 local Nutrition = require "AutoMindful/Nutrition"
 local Clock = require "AutoMindful/Clock"
+local HealRates = require "AutoMindful/HealRates"
 local out = {string.format('"clock.syncMs": %%.17g', Clock.syncMs)}
+for kind, rates in pairs(HealRates) do
+    for key, value in pairs(rates) do out[#out + 1] = string.format('"heal.%%s.%%s": %%.17g', kind, key, value) end
+end
 for group, values in pairs(Nutrition.rules) do
     for key, value in pairs(values) do out[#out + 1] = string.format('"%%s.%%s": %%.17g', group, key, value) end
 end
@@ -209,7 +222,7 @@ def check(game: Path) -> list[str]:
         raise RuntimeError("Needs the installed game JAR, a JDK's javap and lua5.1")
     rules = json.loads(subprocess.run([lua, "-e", DUMP % CLIENT.as_posix()], check=True,
                                       capture_output=True, text=True).stdout)
-    disassembled = {cls: disassemble(javap, jar, cls) for cls in {NUTRITION, XP, GAMETIME}}
+    disassembled = {cls: disassemble(javap, jar, cls) for cls in {NUTRITION, XP, GAMETIME, BODYPART}}
     problems = []
     for key, cls, where, field in EXPECTED:
         value = ours(rules, key)

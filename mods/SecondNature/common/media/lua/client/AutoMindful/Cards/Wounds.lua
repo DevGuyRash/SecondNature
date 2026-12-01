@@ -58,7 +58,9 @@ function Card.events(m)
     local list = {}
     for _, wound in ipairs(m.list) do
         if wound.dirtyIn then list[#list + 1] = {text = "Dressing on the " .. wound.name:lower() .. " soaks through", minutes = wound.dirtyIn, tone = "warn"} end
-        if wound.heal then list[#list + 1] = {text = wound.name .. " heals", minutes = wound.heal, tone = "good"} end
+        if wound.heal then
+            list[#list + 1] = {text = wound.name .. (wound.healDressed and " heals once dressed" or " heals"), minutes = wound.healDressed or wound.heal, tone = "good"}
+        end
     end
     return list
 end
@@ -87,7 +89,13 @@ local function nextLine(wound)
             {{"Needs ", colors.warn}, {plan.missing[1], colors.text}, {", none nearby.", colors.warn}}
     end
     local spans, parts = {}, {}
-    if wound.heal then
+    if wound.heal and wound.healDressed then
+        -- Undressed it heals many times slower: the time a dressing would give first.
+        local a, b = when(wound.healDressed)
+        parts[#parts + 1] = "heals in about " .. Clock.game(wound.healDressed) .. " once dressed (" .. Clock.game(wound.heal) .. " undressed)"
+        for _, span in ipairs({{"Heals", colors.good}, {" in about ", colors.muted}, a, b, {" once dressed", colors.muted},
+            {" (" .. Clock.game(wound.heal) .. " undressed)", colors.faint}}) do spans[#spans + 1] = span end
+    elseif wound.heal then
         local a, b = when(wound.heal)
         parts[#parts + 1] = "heals in about " .. Clock.game(wound.heal)
         for _, span in ipairs({{"Heals", colors.good}, {" in about ", colors.muted}, a, b}) do spans[#spans + 1] = span end

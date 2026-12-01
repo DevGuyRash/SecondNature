@@ -5,6 +5,7 @@
 -- infection, or a wound infection a low Doctor level would not spot).
 local Clock = require "AutoMindful/Clock"
 local FirstAid = require "AutoMindful/FirstAid"
+local HealRates = require "AutoMindful/HealRates"
 local Wounds = {}
 
 local function read(fn, fallback)
@@ -101,7 +102,9 @@ local function eta(part)
 end
 
 -- Every part with anything to see, most dangerous first:
--- {part, type, name, tags, tone, danger, covered, heal (minutes to heal), dirtyIn (dressing)}.
+-- {part, type, name, tags, tone, danger, covered, heal (minutes to heal),
+-- healDressed (minutes once dressed, for an undressed wound that would heal
+-- faster with one), dirtyIn (dressing)}.
 function Wounds.read(player)
     local parts = read(function() return player:getBodyDamage():getBodyParts() end, nil)
     if not parts then return {} end
@@ -112,15 +115,22 @@ function Wounds.read(player)
         if #tags > 0 then
             local danger = FirstAid.danger(player, part)
             local times = eta(part) or {}
-            local heal
+            local covered = part:bandaged()
+            local heal, healDressed
             for _, key in ipairs({"deep", "bite", "cut", "scratch", "burn", "fracture"}) do
-                if times[key] then heal = math.max(heal or 0, times[key]) end
+                if times[key] then
+                    heal = math.max(heal or 0, times[key])
+                    -- Measured as it is; a dressing would speed it by the game's own factor.
+                    local rate = not covered and HealRates[key]
+                    healDressed = math.max(healDressed or 0, rate and times[key] * rate.open / rate.dressed or times[key])
+                end
             end
+            if not heal or healDressed >= heal - 1 then healDressed = nil end
             local tone = tags[1].tone
             list[#list + 1] = {part = part, type = tostring(read(function() return part:getType():toString() end, "")),
-                name = FirstAid.partName(part), tags = tags, tone = tone, danger = danger, covered = part:bandaged(),
+                name = FirstAid.partName(part), tags = tags, tone = tone, danger = danger, covered = covered,
                 -- An infection soaks a dressing faster: unknown, it must not show in the countdown.
-                heal = heal, dirtyIn = part:bandaged() and not part:isBandageDirty()
+                heal = heal, healDressed = healDressed, dirtyIn = covered and not part:isBandageDirty()
                     and (FirstAid.infectionKnown(player, part) or not read(function() return part:isInfectedWound() end, false))
                     and times.dressing or nil,
                 health = read(function() return part:getHealth() end, 100)}

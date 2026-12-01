@@ -475,3 +475,40 @@ do
     assert(step and step.kind == "bandage" and step.item.item == fresh, "the replacement is not forgotten once the part is bare")
 end
 print("PASS a replacement asked for on a healed part is finished")
+
+do
+    -- Heal times come from how fast the game's own wound timers fall. An
+    -- undressed wound also gets the time a dressing would give, by the game's
+    -- factors (BodyPart.DamageUpdate: a cut heals 50 times faster dressed).
+    -- A cut at 10 that falls to 9.99 in a quarter hour falls 0.04 an hour:
+    -- 249.75 hours (14985 minutes) as it is, 299.7 minutes once dressed.
+    local Wounds = require "AutoMindful/Wounds"
+    local hours = 100
+    local realClock = getGameTime
+    getGameTime = function() return {getWorldAgeHours = function() return hours end, getMinutesPerDay = function() return 90 end} end
+    local function timed(fields, cut)
+        local b = part("Hand_L", fields)
+        b.cutTime = cut
+        function b:getCutTime() return self.cutTime end
+        -- As the game's BodyPartType: an enum with toString.
+        function b:getType()
+            local name = self.kind
+            return setmetatable({toString = function() return name end}, {__tostring = function() return name end})
+        end
+        function b:getHealth() return 90 end
+        return b
+    end
+    local open = timed({cut = true}, 10)
+    local dressed = timed({cut = true, cover = true}, 10)
+    dressed.kind = "Hand_R"
+    local p = survivor({open, dressed})
+    Wounds.read(p)
+    hours, open.cutTime, dressed.cutTime = 100.25, 9.99, 9.99
+    local byType = {}
+    for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
+    local a, b = byType.Hand_L, byType.Hand_R
+    assert(a and math.abs(a.heal - 14985) < 0.01 and math.abs(a.healDressed - 299.7) < 0.01, tostring(a and a.heal) .. " " .. tostring(a and a.healDressed))
+    assert(b and math.abs(b.heal - 14985) < 0.01 and b.healDressed == nil, "already dressed: no second time")
+    getGameTime = realClock
+end
+print("PASS an undressed wound shows what a dressing would make of its heal time")

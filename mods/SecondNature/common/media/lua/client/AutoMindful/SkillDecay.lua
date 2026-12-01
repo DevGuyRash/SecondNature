@@ -8,9 +8,15 @@
 -- when the next loss comes is exact while nothing is trained. How much each
 -- loss takes is not: the game scales it like any XP (protein for Strength,
 -- traits, boosts, sandbox), takes nothing while the survivor sleeps, and
--- none from Fitness while weight keeps Fitness XP from changing. On a server
--- the timer that counts is the server's (training lowers only that one), so
--- there is no forecast there.
+-- none from Fitness while weight keeps Fitness XP from changing.
+--
+-- On a server the timer that counts is the server's: the game fires its AddXP
+-- event (which winds the timer back) only there, and sends the client nothing
+-- but the XP itself. So the client mirrors it: from the timer it has when the
+-- survivor joins, stepped every ten minutes as the server steps it, wound back
+-- 3000 for every rise in the skill's XP the client receives, and set to the
+-- line just crossed whenever the skill loses XP to it (the server's timer is
+-- then just past a multiple of 1200). That forecast is an estimate, and says so.
 local Clock = require "AutoMindful/Clock"
 
 local SkillDecay = {}
@@ -78,6 +84,81 @@ function SkillDecay.replay(timer, mod, count, first)
     return times
 end
 
+-- The mirror of the server's timers, per local player number: {player,
+-- [skill] = {timer, mod, xp}}.
+SkillDecay.mirrors = {}
+
+local function onServer() return isClient and read(function() return isClient() end, false) == true end
+
+local function xpOf(player, skill)
+    return read(function() return player:getXp():getXP(Perks[skill]) end, nil)
+end
+
+function SkillDecay.mirror(player)
+    local num = read(function() return player:getPlayerNum() end, 0)
+    local mirror = SkillDecay.mirrors[num]
+    if mirror and mirror.player == player then return mirror end
+    -- Joined (or a new survivor in the slot): from the timer the client was given.
+    local data = read(function() return player:getModData() end, nil) or {}
+    mirror = {player = player}
+    for skill, keys in pairs(SkillDecay.skills) do
+        mirror[skill] = {timer = tonumber(data[keys.timer]) or SkillDecay.fresh, mod = tonumber(data[keys.mod]) or 0, xp = xpOf(player, skill)}
+    end
+    SkillDecay.mirrors[num] = mirror
+    return mirror
+end
+
+-- Every ten minutes, as the server's XpUpdate steps it. A loss can only come
+-- with that step, so an XP fall seen long after one is something else (the
+-- server correcting what the client guessed).
+SkillDecay.lossWindowMs = 10000
+local function now() return getTimestampMs and getTimestampMs() or 0 end
+function SkillDecay.tenMinutes()
+    SkillDecay.steppedAt = now()
+    for _, mirror in pairs(SkillDecay.mirrors) do
+        for skill in pairs(SkillDecay.skills) do
+            local m = mirror[skill]
+            m.timer, m.mod = SkillDecay.step(m.timer, m.mod)
+        end
+    end
+end
+
+-- The skill's XP as the server last sent it: a rise is training (the server
+-- took 3000 off its timer for it); a fall is the timer costing XP.
+function SkillDecay.watch(player)
+    local mirror = SkillDecay.mirrors[read(function() return player:getPlayerNum() end, -1)]
+    if not mirror or mirror.player ~= player then return end
+    for skill in pairs(SkillDecay.skills) do
+        local m, xp = mirror[skill], xpOf(player, skill)
+        if xp and m.xp then
+            if xp > m.xp + 1e-4 then
+                m.timer = math.max(SkillDecay.fresh, m.timer - SkillDecay.trained)
+            elseif xp < m.xp - 1e-4 and SkillDecay.steppedAt and now() - SkillDecay.steppedAt <= SkillDecay.lossWindowMs then
+                -- A loss happens only as the timer passes a multiple of 1200 above 20000.
+                local line = math.max(math.floor(SkillDecay.start / SkillDecay.every) + 1, math.floor(m.timer / SkillDecay.every + 0.5))
+                m.timer, m.mod = line * SkillDecay.every, line
+            end
+        end
+        m.xp = xp or m.xp
+    end
+end
+
+function SkillDecay.install()
+    local old = SkillDecay.hooks
+    if old then
+        Events.EveryTenMinutes.Remove(old.ten)
+        Events.OnPlayerUpdate.Remove(old.update)
+    end
+    SkillDecay.hooks = {
+        ten = function() if onServer() then pcall(SkillDecay.tenMinutes) end end,
+        update = function(player)
+            if onServer() and read(function() return player:isLocalPlayer() end, false) then pcall(SkillDecay.watch, player) end
+        end,
+    }
+    if Events and Events.EveryTenMinutes then Events.EveryTenMinutes.Add(SkillDecay.hooks.ten) end
+    if Events and Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(SkillDecay.hooks.update) end
+end
+
 -- {skill, level, xp, over = XP above the line for this level, losing = losses
 -- under way, next = minutes to the next loss, held = Fitness XP held by
 -- weight}, or nil.
@@ -88,13 +169,18 @@ function SkillDecay.forecast(player, skill)
     if not data then return nil end
     local timer = tonumber(data[keys.timer]) or SkillDecay.fresh
     local mod = tonumber(data[keys.mod]) or 0
+    local server = onServer()
+    if server then
+        local m = SkillDecay.mirror(player)[skill]
+        timer, mod = m.timer, m.mod
+    end
     local level = read(function() return player:getPerkLevel(perk) end, 0)
     local xp = read(function() return player:getXp():getXP(perk) end, 0)
     local line = level >= 1 and read(function() return PerkFactory.getPerk(perk):getTotalXpForLevel(level) end, nil) or nil
     local out = {skill = skill, level = level, xp = xp, timer = timer, over = line and math.max(0, xp - line) or nil}
-    out.server = isClient and read(function() return isClient() end, false) == true
+    out.estimated = server
     out.held = skill == "Fitness" and read(function() return not player:getNutrition():canAddFitnessXp() end, false) == true
-    if xp <= 0 or out.held or out.server then return out end
+    if xp <= 0 or out.held then return out end
     out.next = SkillDecay.replay(timer, mod, 1, Clock.untilTick(10))[1]
     -- Losing: past the line with the next loss a step of 1200 away at most (not
     -- the pause after the last one).
@@ -112,10 +198,7 @@ function SkillDecay.tooltip(f)
     local function both(minutes) return Clock.game(minutes) .. " (" .. Clock.real(Clock.realSeconds(minutes)) .. " real)" end
     local every = Clock.game(SkillDecay.every)
     local lines = {rgb(c.muted) .. Theme.brand .. ": going untrained"}
-    if f.server then
-        lines[#lines + 1] = rgb(c.muted) .. "On a server, the server keeps this timer; Second Nature cannot read it."
-        return table.concat(lines, " <LINE> ")
-    elseif f.held then
+    if f.held then
         lines[#lines + 1] = rgb(c.muted) .. "Your weight holds Fitness XP where it is: none is lost while it does."
     elseif f.xp <= 0 or not f.next then
         lines[#lines + 1] = rgb(c.good) .. "No XP to lose."
@@ -138,6 +221,9 @@ function SkillDecay.tooltip(f)
     else
         lines[#lines + 1] = rgb(c.faint) .. "Each " .. f.skill .. " XP gain winds the timer back " .. Clock.game(SkillDecay.trained) .. ", up to a limit."
     end
+    if f.estimated and f.next then
+        lines[#lines + 1] = rgb(c.faint) .. "On a server this is an estimate: the server keeps the timer, so it is followed here from your XP since you joined."
+    end
     return table.concat(lines, " <LINE> ")
 end
 
@@ -149,7 +235,7 @@ function SkillDecay.events(player, within)
     for _, skill in ipairs({"Strength", "Fitness"}) do
         local f = read(function() return SkillDecay.forecast(player, skill) end, nil)
         if f and f.next and f.next <= (within or math.huge) then
-            list[#list + 1] = {text = f.skill .. " loses XP (untrained)", minutes = f.next, tone = f.over and f.over < 10 and "warn" or "muted"}
+            list[#list + 1] = {text = f.skill .. " loses XP (untrained" .. (f.estimated and ", estimated" or "") .. ")", minutes = f.next, tone = f.over and f.over < 10 and "warn" or "muted"}
         end
     end
     return list

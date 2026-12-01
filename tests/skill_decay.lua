@@ -101,12 +101,68 @@ do
     data.strengthUpTimer, data.strengthMod = 30500, 25
     local pause = SkillDecay.forecast(player, "Strength")
     assert(not pause.losing and pause.next == 10 + 2051 * 10, pause.next)
-    -- On a server the server's timer counts, which a client cannot read.
+    -- On a server the server's timer counts; the client follows it from the
+    -- timer it had on joining, and says it is an estimate.
     function isClient() return true end
+    clock = 0
+    function getTimestampMs() return clock end
+    player.getPlayerNum = function() return 0 end
+    data.strengthUpTimer, data.strengthMod = 20005, 16
     Bar.updateTooltip(bar, 5)
-    assert(plain(bar.message):find("On a server, the server keeps this timer; Second Nature cannot read it.", 1, true))
-    assert(#SkillDecay.events(player) == 0)
+    text = plain(bar.message)
+    assert(text:find("Losing XP about every 20h: next in 6h 40m", 1, true), text)
+    assert(text:find("On a server this is an estimate", 1, true), text)
+    assert(SkillDecay.events(player)[1].text == "Strength loses XP (untrained, estimated)")
+    -- The client's own copy moving (it is never wound back there) changes nothing.
+    data.strengthUpTimer = 25000
+    assert(SkillDecay.forecast(player, "Strength").next == 400)
+    -- Training: XP rises, the server took 3000 off (20005 -> 17005); the next
+    -- loss is when the timer reaches 20400 again: the 340th step, 10 + 339 * 10.
+    xp = 1003.5
+    SkillDecay.watch(player)
+    local f = SkillDecay.forecast(player, "Strength")
+    assert(not f.losing and f.next == 3400, f.next)
+    -- Ten minutes on, as the server steps it: one step nearer.
+    SkillDecay.tenMinutes()
+    assert(SkillDecay.forecast(player, "Strength").next == 3390)
+    -- A loss puts the timer on the line it just crossed: seen with the mirror
+    -- a step behind (21590), the server is at 21600; the next loss is at 22800,
+    -- 120 steps on: 10 + 119 * 10.
+    SkillDecay.mirrors[0].Strength.timer = 21590
+    -- Long after the step, a fall is the server correcting a guess, not a loss.
+    clock = 60000
+    xp = 1003.4
+    SkillDecay.watch(player)
+    assert(SkillDecay.mirrors[0].Strength.timer == 21590)
+    SkillDecay.tenMinutes()
+    SkillDecay.mirrors[0].Strength.timer = 21590
+    clock = 62000
+    xp = 1002.5
+    SkillDecay.watch(player)
+    f = SkillDecay.forecast(player, "Strength")
+    assert(f.losing and f.next == 1200 and SkillDecay.mirrors[0].Strength.mod == 18, f.next)
+    -- A new survivor in the slot starts a new mirror from their own timer.
+    local other = setmetatable({}, {__index = player})
+    data.strengthUpTimer, data.strengthMod = 19995, 0
+    assert(SkillDecay.forecast(other, "Strength").next == 10)
+    -- The events only act on a server, and only for this computer's survivors.
+    local handlers = {}
+    Events = {EveryTenMinutes = {Add = function(fn) handlers.ten = fn end, Remove = function() end},
+        OnPlayerUpdate = {Add = function(fn) handlers.update = fn end, Remove = function() end}}
+    SkillDecay.install()
+    other.isLocalPlayer = function() return false end
+    xp = 1010
+    handlers.update(other)
+    assert(SkillDecay.mirrors[0].Strength.timer == 19995, "another computer's survivor is not watched")
+    other.isLocalPlayer = function() return true end
+    handlers.update(other)
+    assert(SkillDecay.mirrors[0].Strength.timer == 16995)
+    handlers.ten()
+    assert(SkillDecay.mirrors[0].Strength.timer == 17005)
     isClient = nil
+    handlers.ten()
+    assert(SkillDecay.mirrors[0].Strength.timer == 17005, "single player keeps the game's own timer")
+    Events, xp = nil, 1002.5
     local cooking = setmetatable({perk = {getId = function() return "Cooking" end}, char = player}, {__index = Bar})
     Bar.updateTooltip(cooking, 2)
     assert(cooking.message == "Strength Level 6", "another skill's hover is left alone")

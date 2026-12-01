@@ -47,6 +47,9 @@ local windowKeyLabel = "Open AutoMindful window"
 local key = settings:getOption("openWindow") or settings:addKeyBind("openWindow",
     windowKeyLabel, 0,
     "Set a shortcut to open the window without starting or stopping a mode. Leave unassigned to use 0 if the default is enabled and the key is free.")
+local hudKey = settings:getOption("hudKey") or settings:addKeyBind("hudKey", "Show or hide the HUD", 0,
+    "A shortcut to show or hide Second Nature's on-screen HUD (the Vitals panel). Unassigned by default.")
+function Options.hudKey() return tonumber(hudKey:getValue()) or 0 end
 local defaultKey = settings:getOption("defaultWindowKey") or settings:addTickBox("defaultWindowKey",
     "Use 0 when the open shortcut is unassigned", true,
     "Use the number-row 0 as a fallback. Second Nature leaves the key alone if another game or mod binding uses it.")

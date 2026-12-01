@@ -1,0 +1,213 @@
+-- The HUD's Vitals: the metric registry built from the game's own stat list,
+-- warning lines from the moodles' tier lines, what counts as a problem, the
+-- panel's rows, its settings saved and read back, and the panel made and
+-- removed with the survivor. Expected values are worked out by hand from the
+-- game's tier lines (Build 42 MoodleStat) and the stats' ranges.
+package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
+package.loaded["ISUI/ISPanel"], package.loaded["ISUI/ISToolTip"] = true, true
+
+-- ---------------------------------------------------------------- doubles
+local now = 1000
+function getTimestampMs() return now end
+UIFont = {Small = 1, Medium = 2}
+function getTextManager() return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #tostring(t) * 7 end} end
+function getCore() return {getOptionDisplayAsCelsius = function() return true end, isDoingTextEntry = function() return false end} end
+function getTexture() return nil end
+function getMouseX() return 0 end
+function getMouseY() return 0 end
+local files = {}
+function getFileReader(name)
+    local text = files[name]
+    if not text then return nil end
+    local lines, i = {}, 0
+    for line in text:gmatch("[^\n]+") do lines[#lines + 1] = line end
+    return {readLine = function() i = i + 1; return lines[i] end, close = function() end}
+end
+function getFileWriter(name)
+    local parts = {}
+    return {write = function(_, t) parts[#parts + 1] = t end, close = function() files[name] = table.concat(parts) end}
+end
+local drawn = {}
+ISPanel = {}
+ISPanel.__index = ISPanel
+function ISPanel:derive(name) local cls = setmetatable({Type = name}, {__index = self}); cls.__index = cls; return cls end
+function ISPanel.new(cls, x, y, w, h) return setmetatable({x = x, y = y, width = w, height = h, visible = true}, cls) end
+function ISPanel:initialise() end
+function ISPanel:update() end
+function ISPanel:onMouseUp() end
+function ISPanel:onMouseMoveOutside() end
+function ISPanel:addToUIManager() self.added = true end
+function ISPanel:removeFromUIManager() self.added = false end
+function ISPanel:setVisible(v) self.visible = v end
+function ISPanel:setWidth(w) self.width = w end
+function ISPanel:setHeight(h) self.height = h end
+function ISPanel:getX() return self.x end
+function ISPanel:getY() return self.y end
+function ISPanel:isMouseOver() return false end
+function ISPanel:getMouseY() return 0 end
+function ISPanel:drawRect() end
+function ISPanel:drawTextureScaledAspect() end
+function ISPanel:drawText(text) drawn[#drawn + 1] = text end
+ISToolTip = {new = function() return {initialise = function() end, addToUIManager = function() end, setOwner = function() end,
+    setAlwaysOnTop = function() end, setVisible = function() end, setDesiredPosition = function() end} end}
+local menus = {}
+ISContextMenu = {get = function()
+    local m = {options = {}}
+    function m:addOption(name, target, fn) local o = {name = name, fn = fn}; self.options[#self.options + 1] = o; return o end
+    function m:setOptionChecked(o) o.checked = true end
+    menus[#menus + 1] = m
+    return m
+end}
+Events = {}
+for _, name in ipairs({"OnCreatePlayer", "OnPlayerDeath", "OnGameStart", "OnKeyPressed", "EveryOneMinute"}) do
+    Events[name] = {list = {}, Add = function(fn) end, Remove = function() end}
+end
+
+-- The game's stats: a Java map of CharacterStat, each with an id and a range.
+local function characterStat(id, min, max) return {id = id, getId = function(s) return s.id end,
+    getMinimumValue = function() return min end, getMaximumValue = function() return max end} end
+local registered = {characterStat("HUNGER", 0, 1), characterStat("ENDURANCE", 0, 1), characterStat("STRESS", 0, 1),
+    characterStat("MORALE", 0, 1), characterStat("TEMPERATURE", 20, 45), characterStat("ZOMBIE_INFECTION", 0, 100),
+    characterStat("OTHERMOD_HOMESICK", 0, 100)}
+CharacterStat = {REGISTRY = {values = function()
+    local i = 0
+    return {iterator = function() return {hasNext = function() return i < #registered end, next = function() i = i + 1; return registered[i] end} end}
+end}}
+for _, stat in ipairs(registered) do CharacterStat[stat.id] = stat end
+MoodleType = {HUNGRY = "HUNGRY", ENDURANCE = "ENDURANCE", STRESS = "STRESS"}
+
+local values = {HUNGER = 0.3, ENDURANCE = 0.9, MORALE = 0.8, TEMPERATURE = 37.2, OTHERMOD_HOMESICK = 10}
+local stress, health, carried, maxWeight, weight = 0.1, 100, 6, 12, 80
+local dead = false
+local player = {
+    getPlayerNum = function() return 0 end, isLocalPlayer = function() return true end, isDead = function() return dead end,
+    getStats = function() return {get = function(_, stat) return values[stat.id] end, getNicotineStress = function() return stress end} end,
+    getBodyDamage = function() return {getHealth = function() return health end, getApparentInfectionLevel = function() return 0 end} end,
+    getInventory = function() return {getCapacityWeight = function() return carried end} end,
+    getMaxWeight = function() return maxWeight end,
+    getNutrition = function() return {getWeight = function() return weight end} end,
+    getMoodles = function() return {getMoodleLevel = function() return 0 end} end,
+}
+function getSpecificPlayer(n) return n == 0 and player or nil end
+
+local Metrics = require "AutoMindful/Hud/Metrics"
+local HudSettings = require "AutoMindful/Hud/HudSettings"
+local Hud = require "AutoMindful/Hud/Hud"
+
+local function byId(list) local out = {} for _, m in ipairs(list) do out[m.id] = m end return out end
+
+do
+    -- Every stat the game registers is a metric, another mod's too (in Other,
+    -- named from its id); zombie infection is not, the survivor cannot know it.
+    local all = byId(Metrics.all())
+    assert(all.HUNGER and all.ENDURANCE and all.STRESS and all.MORALE and all.TEMPERATURE and all.health and all.carry and all.weight)
+    assert(not all.ZOMBIE_INFECTION, "nothing the survivor could not know")
+    assert(all.OTHERMOD_HOMESICK.group == "Other" and all.OTHERMOD_HOMESICK.label == "Othermod homesick" and all.OTHERMOD_HOMESICK.good == nil)
+    -- A stat a moodle shows takes the moodle's lines, and its first tier as the warning line:
+    -- Hungry from 0.15, Endurance (falling) from 0.75.
+    assert(all.HUNGER.moodle == "HUNGRY" and all.HUNGER.warn == 0.15 and all.HUNGER.good == "low")
+    assert(all.ENDURANCE.falling and all.ENDURANCE.warn == 0.75 and all.ENDURANCE.good == "high")
+    -- Stress reads through the moodle's own value (with the craving for a smoke).
+    assert(Metrics.value(all.STRESS, player) == 0.1)
+    -- Groups in order: Survival, Mental, Body, Nutrition, Other.
+    local order, rank = {}, {Survival = 1, Mental = 2, Body = 3, Nutrition = 4, Other = 5}
+    for _, m in ipairs(Metrics.all()) do order[#order + 1] = rank[m.group] end
+    for i = 2, #order do assert(order[i] >= order[i - 1], "grouped") end
+    print("hud: every game stat (another mod's too), moodle lines as warning lines, nothing the survivor cannot know")
+end
+
+do
+    local all = byId(Metrics.all())
+    -- Hunger 0.3 is past Hungry's second line (0.25): tier 2, a problem, amber.
+    assert(Metrics.tier(all.HUNGER, 0.3) == 2 and Metrics.problem(all.HUNGER, 0.3) and Metrics.tone(all.HUNGER, 0.3) == "warn")
+    -- 0.5 is past 0.45 (tier 3): red. 0.1 is below 0.15: fine, green.
+    assert(Metrics.tone(all.HUNGER, 0.5) == "bad" and Metrics.tone(all.HUNGER, 0.1) == "good" and not Metrics.problem(all.HUNGER, 0.1))
+    -- Endurance falls: 0.9 fine, 0.6 at or under 0.75 (tier 1), 0.2 under 0.25 (tier 3).
+    assert(Metrics.tier(all.ENDURANCE, 0.9) == 0 and Metrics.tier(all.ENDURANCE, 0.6) == 1 and Metrics.tier(all.ENDURANCE, 0.2) == 3)
+    -- Health: good high, a problem under 75.
+    assert(not Metrics.problem(all.health, 80) and Metrics.problem(all.health, 70))
+    -- Body temperature: a problem more than a degree from 37 either way.
+    assert(not Metrics.problem(all.TEMPERATURE, 37.8) and Metrics.problem(all.TEMPERATURE, 38.2) and Metrics.problem(all.TEMPERATURE, 35.9))
+    assert(all.TEMPERATURE.format(37.25) == "37.2 C" or all.TEMPERATURE.format(37.25) == "37.3 C")
+    -- Carried: 6 of 12 is half, no problem; past what can be carried (the Heavy Load line, 1) it is.
+    assert(not Metrics.problem(all.carry, 0.5) and Metrics.problem(all.carry, 1.1) and all.carry.format(0.5, player) == "6.0 / 12")
+    -- A player's own warning line for Hunger: the third tier (0.45); then 0.3 is fine.
+    assert(not Metrics.problem(all.HUNGER, 0.3, 0.45) and Metrics.tone(all.HUNGER, 0.3, 0.45) == "good")
+    print("hud: problems and colours from the moodle tiers or the warning line")
+end
+
+do
+    -- Settings: the schema's defaults, then the player's, saved and read back.
+    assert(HudSettings.get(0, "vitals") == true and HudSettings.get(0, "onlyProblems") == false and HudSettings.get(0, "width") == 200)
+    HudSettings.set(0, "width", 260)
+    HudSettings.set(0, "show.MORALE", true)
+    HudSettings.set(0, "warn.HUNGER", 0.45)
+    HudSettings.forget()
+    assert(HudSettings.get(0, "width") == 260 and HudSettings.store(0)["show.MORALE"] == true, files["AutoMindful/hud-0.txt"])
+    local all = byId(Metrics.all())
+    assert(HudSettings.warn(0, all.HUNGER) == 0.45 and HudSettings.shown(0, all.MORALE) and HudSettings.shown(0, all.HUNGER))
+    assert(not HudSettings.shown(0, all.OTHERMOD_HOMESICK), "another mod's stat is offered, not shown by default")
+    -- Warning-line choices: the moodle's tiers for Hunger, quarters for Morale.
+    local choices = HudSettings.warnChoices(all.HUNGER)
+    assert(#choices == 4 and choices[3][1] == 0.45 and choices[3][2] == "From moodle tier 3")
+    assert(HudSettings.warnChoices(all.MORALE)[1][2] == "Below 25%")
+    HudSettings.set(0, "warn.HUNGER", nil)
+    HudSettings.set(0, "width", nil)
+    print("hud: settings default, change, and come back after a reload")
+end
+
+do
+    -- The panel is made with the survivor, follows the settings, and goes when they die.
+    Hud.sync(player)
+    local vitals = Hud.panels[0].vitals
+    assert(vitals and vitals.added)
+    vitals:update()
+    local labels = {}
+    for _, row in ipairs(vitals.rows) do labels[#labels + 1] = row.heading or row.metric.label end
+    -- Defaults shown, in groups: Survival (health, hunger, endurance), Mental (stress, morale),
+    -- Body (temperature), Nutrition (carried, weight).
+    assert(table.concat(labels, ",") == "Survival,Health,Hunger,Endurance,Mental,Stress,Morale,Body,Body temperature,Nutrition,Carried,Body weight",
+        table.concat(labels, ","))
+    drawn = {}
+    vitals:render()
+    local text = table.concat(drawn, "|")
+    assert(text:find("Hunger", 1, true) and text:find("30%", 1, true) and text:find("6.0 / 12", 1, true), text)
+    -- Only problems: Hunger (tier 2) shows; the rest is fine and hides, unless pinned.
+    Hud.set(player, "onlyProblems", true)
+    vitals:update()
+    labels = {}
+    for _, row in ipairs(vitals.rows) do if row.metric then labels[#labels + 1] = row.metric.id end end
+    assert(table.concat(labels, ",") == "HUNGER", table.concat(labels, ","))
+    Hud.set(player, "pin.MORALE", true)
+    vitals:update()
+    labels = {}
+    for _, row in ipairs(vitals.rows) do if row.metric then labels[#labels + 1] = row.metric.id end end
+    assert(table.concat(labels, ",") == "HUNGER,MORALE", table.concat(labels, ","))
+    -- Nothing wrong at all: the panel says so instead of showing an empty box.
+    values.HUNGER = 0.05
+    Hud.set(player, "pin.MORALE", false)
+    vitals:update()
+    drawn = {}
+    vitals:render()
+    assert(#vitals.rows == 0 and drawn[1] == "All well")
+    values.HUNGER = 0.3
+    Hud.set(player, "onlyProblems", false)
+    -- The quick menu: only problems, lock, hide, and the HUD tab.
+    menus = {}
+    Hud.quickMenu(player)
+    local names = {}
+    for _, o in ipairs(menus[1].options) do names[#names + 1] = o.name end
+    assert(table.concat(names, ",") == "Hide this panel,Only show problems,Lock in place,HUD settings...", table.concat(names, ","))
+    menus[1].options[1].fn()
+    assert(Hud.panels[0].vitals == nil and not vitals.added, "hidden from its own menu")
+    Hud.toggle(player)
+    assert(Hud.panels[0].vitals and Hud.panels[0].vitals.added, "the HUD key brings it back")
+    -- The survivor dies: the panel goes.
+    dead = true
+    Hud.sync(player)
+    assert(Hud.panels[0].vitals == nil)
+    dead = false
+    HudSettings.set(0, "show.MORALE", nil)
+    print("hud: the panel follows the settings, shows only problems, and goes with the survivor")
+end
+print("HUD PASS")

@@ -28,7 +28,10 @@ function getText(key) return ({UI_Policy_Kick = "You have been kicked from this 
 function getCore() return {getScreenWidth = function() return 1920 end, isDoingTextEntry = function() return false end} end
 function getTextManager() return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #t * 7 end} end
 UIFont = {Small = 1}
-Events = {OnFETick = {Add = function() end}, OnGameStart = {Add = function() end}}
+-- The game's Workshop event: whatever Rejoin registers last is what the game would call.
+local workshopListener
+Events = {OnFETick = {Add = function() end}, OnGameStart = {Add = function() end},
+    OnServerWorkshopItems = {Add = function(fn) workshopListener = fn end}}
 
 local delayIndex, rejoinOn, intervalS, forMinutes = 3, true, 30, 60
 local seconds = {0, 5, 10, 15, 30, 60}
@@ -623,7 +626,7 @@ do
     Rejoin.save(data); Rejoin.data = data
     Rejoin.workshop()
     -- As the game sends it: its event with the item (a Java long) and the error, then its label.
-    Rejoin.workshopEvent("Error", 2981463710, "VersionMismatch")
+    workshopListener("Error", 2981463710, "VersionMismatch")
     screen.label.name = "UI_ServerWorkshopItemError_VersionMismatch"
     Rejoin.workshop()
     data = Rejoin.load()
@@ -637,13 +640,35 @@ do
     joins = {}
     Rejoin.tick()
     local line = text(shown.lines[2])
-    assert(line:find("The server has not loaded the update to CH Status HUD yet.", 1, true) and line:find("Trying again in 30 s", 1, true), line)
+    assert(line:find("The server has a different version of CH Status HUD", 1, true) and line:find("Trying again in 30 s", 1, true), line)
     -- The next try clears it.
     now = now + 60000
     Rejoin.tick()
     assert(#joins == 1 and Rejoin.load().wfail == nil and Rejoin.load().wmod == nil)
-    -- The label alone (no event, so no name): still the update the server lacks.
-    assert(text(Rejoin.workshopLine({wfail = "mismatch"}, 5)) == "The server has not loaded the update to one of its mods yet. Trying again in 5 s")
+    -- The label alone (no event, so no name): still a version the server differs on.
+    Rejoin.auto = true
+    left = 0
+    screen.visibleNow, screen.label.name, screen.installButton.enable = true, "UI_ServerWorkshopItemScreen_Prompt", true
+    ServerWorkshopItemScreen = {instance = screen}
+    Rejoin.workshop()
+    screen.label.name = "UI_ServerWorkshopItemError_VersionMismatch"
+    Rejoin.workshop()
+    assert(left == 1 and Rejoin.load().wfail == "mismatch" and Rejoin.load().wmod == nil)
+    assert(text(Rejoin.workshopLine(Rejoin.load(), 5)) == "The server has a different version of one of its mods (usually not restarted since an update). Trying again in 5 s")
+    Rejoin.workshop()
+    -- Every mod looked installed, so the game never showed its screen and fails
+    -- the connect itself: the reason is kept all the same.
+    screen.visibleNow = false
+    local data2 = Rejoin.load(); data2.wfail = nil; Rejoin.save(data2); Rejoin.data = data2
+    workshopListener("Error", 5, "VersionMismatch")
+    Rejoin.workshop()
+    assert(Rejoin.load().wfail == "mismatch", "kept with no screen up")
+    -- The player's own join: nothing kept.
+    data2 = Rejoin.load(); data2.wfail = nil; Rejoin.save(data2); Rejoin.data = data2
+    Rejoin.auto = false
+    workshopListener("Error", 5, "VersionMismatch")
+    assert(Rejoin.load().wfail == nil)
+    ServerWorkshopItemScreen = nil
     assert(text(Rejoin.workshopLine({wfail = "error", wmod = "Mod A"}, 5)) == "Getting Mod A from the Workshop failed. Trying again in 5 s")
     assert(text(Rejoin.workshopLine({wfail = "stalled"}, 5)) == "Downloading the server's mods stopped moving. Trying again in 5 s")
     -- Back in the game: nothing left over.

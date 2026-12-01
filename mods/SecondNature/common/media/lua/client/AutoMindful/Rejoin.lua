@@ -367,9 +367,19 @@ end
 Rejoin.workshopStallMs = 300000
 
 -- The game's Workshop screen says what went wrong only in its label; its
--- event says which mod and why. Kept for the screen it came from.
+-- event says which mod and why. Kept for the screen it came from. With no
+-- screen up (every mod looked installed, so the game never showed it) the game
+-- fails the connect itself: the reason is kept for the note straight away.
 function Rejoin.workshopEvent(flag, id, why)
-    if flag == "Error" then Rejoin.workshopError = {id = tostring(id), why = tostring(why or "")} end
+    if flag ~= "Error" then return end
+    Rejoin.workshopError = {id = tostring(id), why = tostring(why or "")}
+    local screen = ServerWorkshopItemScreen and ServerWorkshopItemScreen.instance
+    if Rejoin.auto == true and not visible(screen) then
+        local data = Rejoin.data or Rejoin.load()
+        data.wfail, data.wmod = why == "VersionMismatch" and "mismatch" or "error", nil
+        Rejoin.save(data)
+        Rejoin.data = data
+    end
 end
 
 -- Why a Workshop screen ended a try, and the mod's name when the game said
@@ -395,9 +405,10 @@ function Rejoin.workshopLine(data, seconds)
     local again = {{"Trying again in ", colors.muted}, {seconds .. " s", colors.text}}
     local first
     if data.wfail == "mismatch" then
-        -- Steam already gave this computer the newest copy (else the game
-        -- would have offered to install it): the server is the one behind.
-        first = {"The server has not loaded the update to " .. (mod or "one of its mods") .. " yet. ", colors.warn}
+        -- The game installs Steam's newest copy whenever this computer's is
+        -- older, so a copy that still differs from the server's is usually
+        -- the server's, not restarted since the update.
+        first = {"The server has a different version of " .. (mod or "one of its mods") .. " (usually not restarted since an update). ", colors.warn}
     elseif data.wfail == "stalled" then
         first = {"Downloading " .. (mod or "the server's mods") .. " stopped moving. ", colors.warn}
     else

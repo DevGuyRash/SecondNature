@@ -409,6 +409,12 @@ do
     body:update()
     local tip = body:tipFor("Hand_L")
     assert(tip:find("Bleeding", 1, true) and tip:find("Laceration", 1, true) and tip:find("Heals in about", 1, true) and tip:find("Right-click to treat", 1, true), tip)
+    -- Undressed and healing slowly: the dressed time first, then as it is.
+    wounds = {wound("Hand_L", "warn", {{text = "Laceration", tone = "warn"}, {text = "Not dressed", tone = "warn"}}, {part = hand, heal = 100000, healDressed = 2000})}
+    now = now + 1000
+    body:update()
+    tip = body:tipFor("Hand_L")
+    assert(tip:find("once dressed", 1, true) and tip:find("Undressed it takes", 1, true), tip)
     -- Right-click on the hand: the game's own menu for that part, the panel as
     -- the joypad's way back, and the HUD's settings in a submenu at its end.
     local context = newMenu()

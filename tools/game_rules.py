@@ -8,7 +8,8 @@ of quietly making every forecast wrong. The server clock sync interval
 (GameTime.SYNC_CLOCK_MS) is checked the same way, and so are the moodle tier
 lines MoodleClock.lua copies from MoodleStat (which Lua cannot read), and
 the Strength and Fitness idle-decay numbers SkillDecay.lua replays from the
-game's XpSystem/XpUpdate.lua.
+game's XpSystem/XpUpdate.lua, and the heal rates with and without a dressing
+HealRates.lua copies from BodyPart.DamageUpdate.
 """
 
 import argparse
@@ -25,6 +26,7 @@ NUTRITION = "zombie.characters.BodyDamage.Nutrition"
 XP = "zombie.characters.IsoGameCharacter$XP"
 GAMETIME = "zombie.GameTime"
 MOODLESTAT = "zombie.characters.Moodles.MoodleStat"
+BODYPART = "zombie.characters.BodyDamage.BodyPart"
 
 # Each rule and where the game keeps it: a constant field, or a literal in a method.
 # A rule given as "a/b" is checked as the ratio (the game stores a multiplier).
@@ -201,6 +203,56 @@ def check_decay(game: Path, lua: str) -> tuple[int, list[str]]:
     return len(DECAY), problems
 
 
+# HealRates: each kind's timer in BodyPart, and the rates printed as JSON.
+HEAL_TIMERS = {"scratch": "Scratch", "cut": "Cut", "burn": "Burn", "bite": "Bite"}
+HEAL_DUMP = r'''
+package.path = "%s/?.lua;" .. package.path
+local HealRates = require "AutoMindful/HealRates"
+local out = {}
+for kind, rates in pairs(HealRates) do
+    out[#out + 1] = string.format('"%%s": {"dressed": %%.17g, "open": %%.17g}', kind, rates.dressed, rates.open)
+end
+print("{" .. table.concat(out, ", ") .. "}")
+'''
+
+
+def heal_literals(javap: str, jar: Path) -> dict[str, set[float]]:
+    """Per wound timer, the numbers BodyPart.DamageUpdate uses between reading it and setting it."""
+    text = subprocess.run([javap, "-c", "-p", "-constants", "-cp", str(jar), BODYPART],
+                          check=True, capture_output=True, text=True).stdout
+    start = text.index("public void DamageUpdate();")
+    found, current, pending = {}, None, []
+    for line in text[start:text.index("\n\n", start)].splitlines():
+        getter = re.search(r"Method get(\w+)Time:\(\)F", line)
+        if getter:
+            current, pending = getter.group(1), []
+            continue
+        if current:
+            pending += [float(m.group(1)) for m in NUMBER.finditer(line) if m.group(1)]
+            setter = re.search(r"Method set(\w+)Time:\(F\)V", line)
+            if setter and setter.group(1) == current:
+                found.setdefault(current, set()).update(pending)
+                current = None
+    return found
+
+
+def check_heal(javap: str, jar: Path, lua: str) -> tuple[int, list[str]]:
+    ours_rates = json.loads(subprocess.run([lua, "-e", HEAL_DUMP % CLIENT.as_posix()], check=True,
+                                           capture_output=True, text=True).stdout)
+    game = heal_literals(javap, jar)
+    problems = []
+    for kind, rates in sorted(ours_rates.items()):
+        timer = HEAL_TIMERS.get(kind)
+        used = game.get(timer, set())
+        for which in ("dressed", "open"):
+            # Relative: these rates are millionths, an absolute tolerance would match anything.
+            if not any(abs(value - rates[which]) <= 1e-9 * max(abs(value), abs(rates[which])) for value in used):
+                problems.append(f"heal.{kind}.{which} = {rates[which]:g}, but BodyPart.DamageUpdate sets {timer}Time with {sorted(used)}")
+        if not rates["dressed"] > rates["open"]:
+            problems.append(f"heal.{kind}: dressed {rates['dressed']:g} should heal faster than open {rates['open']:g}")
+    return 2 * len(ours_rates), problems
+
+
 def check(game: Path) -> list[str]:
     jar = game / "projectzomboid.jar"
     javap = shutil.which("javap")
@@ -222,8 +274,9 @@ def check(game: Path) -> list[str]:
             problems.append(f"{key} = {value:g} is not among the numbers in {cls}.{where}")
     count, moodle_problems = check_moodles(javap, jar, lua)
     decay_count, decay_problems = check_decay(game, lua)
-    check.moodles = count + decay_count
-    return problems + moodle_problems + decay_problems
+    heal_count, heal_problems = check_heal(javap, jar, lua)
+    check.moodles = count + decay_count + heal_count
+    return problems + moodle_problems + decay_problems + heal_problems
 
 
 def main() -> int:

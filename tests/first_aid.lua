@@ -475,3 +475,70 @@ do
     assert(step and step.kind == "bandage" and step.item.item == fresh, "the replacement is not forgotten once the part is bare")
 end
 print("PASS a replacement asked for on a healed part is finished")
+
+do
+    -- Heal times come from how fast the game's own wound timers fall. An
+    -- undressed wound also gets the time a dressing would give, by the game's
+    -- factors (BodyPart.DamageUpdate: a cut heals 50 times faster dressed).
+    -- A cut at 10 that falls to 9.99 in a quarter hour falls 0.04 an hour:
+    -- 249.75 hours (14985 minutes) as it is, 299.7 minutes once dressed.
+    local Wounds = require "AutoMindful/Wounds"
+    local hours = 100
+    local realClock = getGameTime
+    getGameTime = function() return {getWorldAgeHours = function() return hours end, getMinutesPerDay = function() return 90 end} end
+    local function timed(fields, cut)
+        local b = part("Hand_L", fields)
+        b.cutTime = cut
+        function b:getCutTime() return self.cutTime end
+        -- As the game's BodyPartType: an enum with toString.
+        function b:getType()
+            local name = self.kind
+            return setmetatable({toString = function() return name end}, {__tostring = function() return name end})
+        end
+        function b:getHealth() return 90 end
+        return b
+    end
+    local open = timed({cut = true}, 10)
+    local dressed = timed({cut = true, cover = true}, 10)
+    dressed.kind = "Hand_R"
+    local p = survivor({open, dressed})
+    Wounds.read(p)
+    hours, open.cutTime, dressed.cutTime = 100.25, 9.99, 9.99
+    local byType = {}
+    for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
+    local a, b = byType.Hand_L, byType.Hand_R
+    assert(a and math.abs(a.heal - 14985) < 0.01 and math.abs(a.healDressed - 299.7) < 0.01, tostring(a and a.heal) .. " " .. tostring(a and a.healDressed))
+    assert(b and math.abs(b.heal - 14985) < 0.01 and b.healDressed == nil, "already dressed: no second time")
+
+    -- A cut and a burn, both undressed: the burn (5 to 4.99 in a quarter hour)
+    -- takes 7485 minutes as it is, 374.25 once dressed (20 times faster);
+    -- the part heals when both have: 14985 as it is, 374.25 once dressed.
+    -- A poultice on an undressed cut: no telling what a dressing would do.
+    -- A deep wound undressed, or dressed with glass in it: the game never lets
+    -- it heal, so no time at all.
+    hours = 200
+    local both = timed({cut = true}, 10); both.kind = "ForeArm_L"
+    both.burn = 5
+    local poulticed = timed({cut = true}, 10); poulticed.kind = "ForeArm_R"
+    function poulticed:getPlantainFactor() return 1 end
+    local deep = timed({deep = true}, 10); deep.kind = "UpperLeg_L"
+    local glassy = timed({deep = true, cover = true, glass = true}, 10); glassy.kind = "UpperLeg_R"
+    p = survivor({both, poulticed, deep, glassy})
+    Wounds.read(p)
+    hours, both.cutTime, both.burn, poulticed.cutTime, deep.cutTime, glassy.cutTime = 200.25, 9.99, 4.99, 9.99, 9.99, 9.99
+    byType = {}
+    for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
+    local w = byType.ForeArm_L
+    assert(w and math.abs(w.heal - 14985) < 0.01 and math.abs(w.healDressed - 374.25) < 0.01, tostring(w and w.healDressed))
+    assert(byType.ForeArm_R and byType.ForeArm_R.heal and byType.ForeArm_R.healDressed == nil, "a poultice: no dressed time")
+    assert(byType.UpperLeg_L and byType.UpperLeg_L.heal == nil and byType.UpperLeg_L.healDressed == nil, "an undressed deep wound never heals")
+    assert(byType.UpperLeg_R and byType.UpperLeg_R.heal == nil, "nor one with glass in it")
+    -- Dressed now: the undressed measurement no longer holds; measured again.
+    both.cover = true
+    hours = 200.3
+    byType = {}
+    for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
+    assert(byType.ForeArm_L.heal == nil and byType.ForeArm_L.healDressed == nil, "no stale rate scaled after a change of dressing")
+    getGameTime = realClock
+end
+print("PASS an undressed wound shows what a dressing would make of its heal time")

@@ -676,6 +676,11 @@ do
             tags={{text="Dirty dressing", tone="warn"}, {text="Laceration", tone="warn"}}},
         {part=bodyPart(false, true), name="Upper Torso", danger=0, tone="good", covered=true, heal=3000,
             tags={{text="Stitched", tone="good"}, {text="Dressed", tone="good"}}},
+        -- An undressed cut, as the game has one: in need of a dressing (danger 30),
+        -- healing 50 times slower than it would dressed (Wounds' healDressed).
+        {part=bodyPart(false, false), name="Left Forearm", danger=30, tone="warn", covered=false, heal=50000, healDressed=1000,
+            plan={steps={"Dress it with Rag"}, missing={}, items={"Rag"}, count=1, danger=30},
+            tags={{text="Laceration", tone="warn"}, {text="Not dressed", tone="warn"}}},
     }}
     require("AutoMindful/Cards/Wounds").read = function() return wounds end
     local Nutrition = require "AutoMindful/Nutrition"
@@ -721,7 +726,7 @@ do
     -- What a survivor would read: the plan, the cost, the forecast with real time.
     local kinds = {}
     for _, row in ipairs(window.body.rows) do kinds[row.kind] = (kinds[row.kind] or 0) + 1 end
-    assert(kinds.card == 3 and kinds.wound == 3 and kinds.headline == 1 and kinds.meter == 5 and not kinds.gauges, "three cards, three parts, the meters")
+    assert(kinds.card == 3 and kinds.wound == 4 and kinds.headline == 1 and kinds.meter == 5 and not kinds.gauges, "three cards, four parts, the meters")
     -- Bleeding comes before the timeline; the calm cards after it.
     local order = {}
     for _, row in ipairs(window.body.rows) do
@@ -738,6 +743,16 @@ do
     assert(plainTip(leg.buttons[1].tip):find("1. Take the old dressing off", 1, true) and plainTip(leg.tip):find("4 steps, uses Tweezers", 1, true))
     local hand = rows(window, "wound")[2]
     assert(hand.sub == "Needs a suture needle, or a needle and thread, none nearby." and hand.buttons[1].text == "Dressing")
+    -- The undressed cut: its next step on the row; on hover, the time a
+    -- dressing would give first, then as it is. Coming up keeps to what
+    -- happens as things stand (35 days: past its 24 hours).
+    local forearm
+    for _, row in ipairs(rows(window, "wound")) do if (row.title or row.text or ""):find("Left Forearm", 1, true) then forearm = row end end
+    assert(forearm and forearm.sub == "Next: Dress it with Rag", forearm and forearm.sub)
+    assert(plainTip(forearm.tip):find("Heals in about %S+ %S+ %(.+ real%) once dressed; %S+ %S+ undressed%."), plainTip(forearm.tip))
+    for _, event in ipairs(require("AutoMindful/Cards/Wounds").events(wounds)) do
+        if event.text:find("Left Forearm", 1, true) then assert(event.minutes == 50000, "as things stand") end
+    end
     -- Coloured spans read as one line of text.
     local function joined(spans) local out = {} for _, span in ipairs(spans or {}) do out[#out + 1] = span[1] end return table.concat(out) end
     -- 2900 in-game minutes is 48 h 20 min, so 2d; at the default hour-long day, 120.8 real minutes, so 2h 1m.
@@ -847,7 +862,7 @@ do
     assert(head.title == "Nutrition"); click(window, head)
     assert(#rows(window, "headline") == 0 and rows(window, "card")[2].collapsed)
     click(window, rows(window, "card")[2]); assert(#rows(window, "headline") == 1)
-    click(window, rows(window, "card")[1]); assert(#rows(window, "wound") == 3, "bleeding never folds away")
+    click(window, rows(window, "card")[1]); assert(#rows(window, "wound") == 4, "bleeding never folds away")
     window.cardDetail = nil
     window:show("now")
 end

@@ -711,7 +711,10 @@ test("a drink that leaves no thirst meets the need: the game adding a little bac
     -- (0.00003 here, between updates). One drink, not one every second.
     local sources=require "AutoMindful/WaterSources"
     local scan,drink=sources.scan,sources.drink
-    -- As reported: a Yoga job with both skills at 10, practising in the background.
+    -- As reported: a Yoga job with both skills at 10, practising in the background;
+    -- and at fast-forward, where the creep by the next look (0.0006 a tick, two
+    -- ticks on) passes 0.001: the completed drink is what meets the need.
+    for _, creep in ipairs({.00003, .0006}) do
     local p=T.playerNew(); p.values.HUNGER=.2; p.values.THIRST=.16; p.meditation=10; p.yoga={10,100,100}
     local water={object={},directDrink=true,
         description={remainingLiters=600,hungerEffect=0,thirstEffect=10,hungerRelief=0,thirstRelief=10,food=false,water=true,calories=0}}
@@ -725,11 +728,13 @@ test("a drink that leaves no thirst meets the need: the game adding a little bac
     assert(C.start(p,"yoga",true))
     for i=1,30 do
         T.tick(p)
-        if p.values.THIRST<.01 then p.values.THIRST=p.values.THIRST+.00003 end
+        if p.values.THIRST<.01 then p.values.THIRST=p.values.THIRST+creep end
     end
-    assert(drinks==1, "drank "..drinks.." times for a need the first drink met")
+    assert(drinks==1, "drank "..drinks.." times for a need the first drink met (creep "..creep..")")
     assert(C.status(p).active and C.status(p).phase~="drinking", "the job goes on: "..tostring(C.status(p).phase))
-    C.stop(p); sources.scan,sources.drink=scan,drink
+    C.stop(p); drinks=0
+    end
+    sources.scan,sources.drink=scan,drink
 end)
 test("paired care remembers hunger even when milk restores thirst first",function()
     local p=T.playerNew(); p.values.HUNGER=.2; p.values.THIRST=.15

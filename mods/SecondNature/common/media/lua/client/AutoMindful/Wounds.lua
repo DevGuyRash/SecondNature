@@ -70,11 +70,12 @@ local timers = {scratch = "getScratchTime", cut = "getCutTime", deep = "getDeepW
 local samples = setmetatable({}, {__mode = "k"})
 local sampleHours = 1 / 6
 
-local function sample(part, hours)
+local function sample(part, hours, covered)
     local now = {}
     for key, method in pairs(timers) do now[key] = read(function() return part[method](part) end, 0) end
     local seen = samples[part]
-    if not seen then samples[part] = {at = hours, values = now}; return nil end
+    -- Dressed or undressed heals at another rate: measured again from here.
+    if not seen or seen.covered ~= covered then samples[part] = {at = hours, values = now, covered = covered}; return nil end
     -- Rates over the last span long enough to measure; a fresh wound starts again.
     if hours - seen.at >= sampleHours then
         local span = hours - seen.at
@@ -84,15 +85,15 @@ local function sample(part, hours)
             if value > 0 and before > value then rates[key] = (before - value) / span end
         end
         seen.rates, seen.at, seen.values = rates, hours, now
-    elseif hours < seen.at then samples[part] = {at = hours, values = now} end
+    elseif hours < seen.at then samples[part] = {at = hours, values = now, covered = covered} end
     return seen.rates, now
 end
 
 -- In-game minutes until each timer reaches zero at the rate it is going, or nil.
-local function eta(part)
+local function eta(part, covered)
     local hours = Clock.worldHours()
     if not hours then return nil end
-    local rates, now = sample(part, hours)
+    local rates, now = sample(part, hours, covered)
     if not rates then return nil end
     local out = {}
     for key, rate in pairs(rates) do
@@ -114,18 +115,25 @@ function Wounds.read(player)
         local tags = part.bandaged and Wounds.tags(player, part) or {}
         if #tags > 0 then
             local danger = FirstAid.danger(player, part)
-            local times = eta(part) or {}
             local covered = part:bandaged()
+            local times = eta(part, covered) or {}
             local heal, healDressed
-            for _, key in ipairs({"deep", "bite", "cut", "scratch", "burn", "fracture"}) do
-                if times[key] then
-                    heal = math.max(heal or 0, times[key])
-                    -- Measured as it is; a dressing would speed it by the game's own factor.
-                    local rate = not covered and HealRates[key]
-                    healDressed = math.max(healDressed or 0, rate and times[key] * rate.open / rate.dressed or times[key])
+            -- The game holds a deep wound short of healing while it is undressed
+            -- or has glass in it: no heal time then (stitches end it anyway).
+            local held = read(function() return part:getDeepWoundTime() > 0 end, false) and (not covered or part:haveGlass())
+            if not held then
+                for _, key in ipairs({"deep", "bite", "cut", "scratch", "burn", "fracture"}) do
+                    if times[key] then
+                        heal = math.max(heal or 0, times[key])
+                        -- Measured as it is; a dressing would speed it by the game's own factor.
+                        local rate = not covered and HealRates[key]
+                        healDressed = math.max(healDressed or 0, rate and times[key] * rate.open / rate.dressed or times[key])
+                    end
                 end
             end
-            if not heal or healDressed >= heal - 1 then healDressed = nil end
+            -- A poultice adds its own speed under a dressing: no telling then.
+            local poultice = read(function() return part:getPlantainFactor() > 0 end, false)
+            if not heal or poultice or healDressed >= heal - 1 then healDressed = nil end
             local tone = tags[1].tone
             list[#list + 1] = {part = part, type = tostring(read(function() return part:getType():toString() end, "")),
                 name = FirstAid.partName(part), tags = tags, tone = tone, danger = danger, covered = covered,

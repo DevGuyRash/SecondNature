@@ -199,6 +199,8 @@ function Body:part(typeName)
 end
 
 function Body:prerender()
+    -- Nothing until the figure's art has loaded (no empty box for a frame or two).
+    if not self.figure or not texture(self.figure, "body") then return end
     local opacity = self.opacity or 0.6
     if opacity > 0 then self:drawRect(0, 0, self.width, self.height, opacity, 0.045, 0.047, 0.05) end
 end

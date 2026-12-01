@@ -19,6 +19,8 @@ local function stat(id)
     return function(player) return player:getStats():get(CharacterStat[id]) end
 end
 
+-- stat: the CharacterStat the moodle shows (the HUD's Vitals read it through
+-- value, so a composite such as Stress agrees with the moodle).
 -- name: the MoodleType field. value(player): what the game compares with the
 -- lines (Moodle.Update). lines: where tiers 1 to 4 start, in the order the
 -- moodle gets worse; falling for Endurance, which worsens as it drops.
@@ -26,23 +28,23 @@ end
 -- shown, only without a clock. The list stands in for the registry only on a
 -- game without one.
 MoodleClock.kinds = {
-    {name = "HUNGRY", value = stat("HUNGER"), lines = {0.15, 0.25, 0.45, 0.7}},
-    {name = "THIRST", value = stat("THIRST"), lines = {0.12, 0.25, 0.7, 0.84}},
-    {name = "TIRED", value = stat("FATIGUE"), lines = {0.6, 0.7, 0.8, 0.9}},
-    {name = "ENDURANCE", value = stat("ENDURANCE"), lines = {0.75, 0.5, 0.25, 0.1}, falling = true},
-    {name = "BORED", value = stat("BOREDOM"), lines = {25, 50, 75, 90}},
-    {name = "UNHAPPY", value = stat("UNHAPPINESS"), lines = {20, 45, 60, 80}},
+    {name = "HUNGRY", stat = "HUNGER", value = stat("HUNGER"), lines = {0.15, 0.25, 0.45, 0.7}},
+    {name = "THIRST", stat = "THIRST", value = stat("THIRST"), lines = {0.12, 0.25, 0.7, 0.84}},
+    {name = "TIRED", stat = "FATIGUE", value = stat("FATIGUE"), lines = {0.6, 0.7, 0.8, 0.9}},
+    {name = "ENDURANCE", stat = "ENDURANCE", value = stat("ENDURANCE"), lines = {0.75, 0.5, 0.25, 0.1}, falling = true},
+    {name = "BORED", stat = "BOREDOM", value = stat("BOREDOM"), lines = {25, 50, 75, 90}},
+    {name = "UNHAPPY", stat = "UNHAPPINESS", value = stat("UNHAPPINESS"), lines = {20, 45, 60, 80}},
     -- Stress counts the craving for a smoke too.
-    {name = "STRESS", value = function(player) return player:getStats():getNicotineStress() end, lines = {0.25, 0.5, 0.75, 0.9}},
-    {name = "PANIC", value = stat("PANIC"), lines = {6, 30, 65, 80}},
-    {name = "PAIN", value = stat("PAIN"), lines = {10, 20, 50, 75}},
+    {name = "STRESS", stat = "STRESS", value = function(player) return player:getStats():getNicotineStress() end, lines = {0.25, 0.5, 0.75, 0.9}},
+    {name = "PANIC", stat = "PANIC", value = stat("PANIC"), lines = {6, 30, 65, 80}},
+    {name = "PAIN", stat = "PAIN", value = stat("PAIN"), lines = {10, 20, 50, 75}},
     -- Sickness counts how infected the survivor feels, as a fraction.
-    {name = "SICK", value = function(player)
+    {name = "SICK", stat = "SICKNESS", value = function(player)
         return player:getBodyDamage():getApparentInfectionLevel() / 100 + player:getStats():get(CharacterStat.SICKNESS)
     end, lines = {0.25, 0.5, 0.75, 0.9}},
-    {name = "WET", value = stat("WETNESS"), lines = {15, 40, 70, 90}},
-    {name = "ANGRY", value = stat("ANGER"), lines = {0.1, 0.25, 0.5, 0.75}},
-    {name = "DRUNK", value = stat("INTOXICATION"), lines = {10, 30, 50, 70}},
+    {name = "WET", stat = "WETNESS", value = stat("WETNESS"), lines = {15, 40, 70, 90}},
+    {name = "ANGRY", stat = "ANGER", value = stat("ANGER"), lines = {0.1, 0.25, 0.5, 0.75}},
+    {name = "DRUNK", stat = "INTOXICATION", value = stat("INTOXICATION"), lines = {10, 30, 50, 70}},
     {name = "HAS_A_COLD", value = function(player) return player:getBodyDamage():getColdStrength() end, lines = {20, 40, 60, 75}},
     {name = "HEAVY_LOAD"}, {name = "INJURED"}, {name = "BLEEDING"}, {name = "HYPOTHERMIA"}, {name = "HYPERTHERMIA"},
     {name = "WINDCHILL"}, {name = "UNCOMFORTABLE"}, {name = "NOXIOUS_SMELL"}, {name = "CANT_SPRINT"},

@@ -17,6 +17,7 @@ local Autocook = require "AutoMindful/Autocook"
 local HealthPanel = require "AutoMindful/HealthPanel"
 require("AutoMindful/Rejoin").install()
 require("AutoMindful/MoodleClock").install()
+require("AutoMindful/Hud/Hud").install()
 FoodHover.install()
 HealthPanel.install()
 Log.setLevelSource(Options.logLevel)

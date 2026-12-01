@@ -458,6 +458,21 @@ click(window, button(window, "Copy report"))
 assert(Clipboard.text:find("Second Nature report", 1, true) and Clipboard.text:find("08:41 Drinking", 1, true))
 passed("supplies, log and report show live facts and scan only when looked at")
 
+do
+    -- The HUD tab: the panel's settings from their one declaration, and every
+    -- stat offered with its state; a click changes the setting at once.
+    local HudSettings = require "AutoMindful/Hud/HudSettings"
+    window:show("hud")
+    local toggle = setting(window, "Only show problems")
+    assert(toggle and toggle.toggle == false and setting(window, "Show the Vitals panel") and setting(window, "Width").value == "Normal")
+    click(window, toggle)
+    assert(HudSettings.get(window.player:getPlayerNum(), "onlyProblems") == true and setting(window, "Only show problems").toggle == true)
+    click(window, setting(window, "Only show problems"))
+    local health = setting(window, "Health")
+    assert(health and health.value == "Shown" and health.menu, "a stat row, with its menu")
+end
+passed("the HUD tab shows the panel's settings and every stat, and changes them at once")
+
 window:show("kitchen")
 local kitchen = text(window)
 assert(kitchen:find("Stove, 2 tiles: No power", 1, true) and kitchen:find("Fireplace, 5 tiles: Not lit: needs a lighter or matches", 1, true), kitchen)

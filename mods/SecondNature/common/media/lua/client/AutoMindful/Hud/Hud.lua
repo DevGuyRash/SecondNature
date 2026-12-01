@@ -15,35 +15,47 @@ local function read(fn, fallback)
     return fallback
 end
 
--- The panels match the settings: made, kept or removed.
+-- Each panel: its module, and whether the player's settings want it made
+-- (the Body figure, once made, decides itself when to show).
+Hud.kinds = {
+    {key = "vitals", module = "AutoMindful/Hud/Vitals", wanted = function(num) return HudSettings.get(num, "vitals") == true end},
+    {key = "body", module = "AutoMindful/Hud/Body", wanted = function(num) return HudSettings.get(num, "body") ~= "off" end},
+}
+
+-- The panels match the settings: made, kept or removed. The HUD key hides
+-- them all ("hidden") without touching each panel's own choice.
 function Hud.sync(player)
     if not player or not read(function() return player:isLocalPlayer() end, false) then return end
     local num = player:getPlayerNum()
-    local panels = Hud.panels[num] or {}
-    Hud.panels[num] = panels
-    if panels.player ~= player then
+    local panels = Hud.panels[num]
+    if not panels or panels.player ~= player then
         Hud.remove(num)
         panels = {player = player}
         Hud.panels[num] = panels
     end
     local alive = not read(function() return player:isDead() end, true)
-    local want = alive and HudSettings.get(num, "vitals") == true
-    if want and not panels.vitals then
-        local Vitals = require "AutoMindful/Hud/Vitals"
-        panels.vitals = Vitals:new(player)
-        panels.vitals:initialise()
-        panels.vitals:addToUIManager()
-    elseif not want and panels.vitals then
-        panels.vitals:close()
-        panels.vitals = nil
+    local hidden = HudSettings.store(num).hidden == true
+    for _, kind in ipairs(Hud.kinds) do
+        local want = alive and not hidden and kind.wanted(num)
+        if want and not panels[kind.key] then
+            local panel = require(kind.module):new(player)
+            panel:initialise()
+            panel:addToUIManager()
+            panels[kind.key] = panel
+        elseif not want and panels[kind.key] then
+            panels[kind.key]:close()
+            panels[kind.key] = nil
+        end
     end
 end
 
 function Hud.remove(num)
     local panels = Hud.panels[num]
     if not panels then return end
-    if panels.vitals then panels.vitals:close() end
     Hud.panels[num] = nil
+    for _, kind in ipairs(Hud.kinds) do
+        if panels[kind.key] then panels[kind.key]:close() end
+    end
 end
 
 function Hud.syncAll()
@@ -53,39 +65,55 @@ function Hud.syncAll()
     end
 end
 
--- A setting changed (from the HUD tab or the quick menu).
+-- A setting changed (from the HUD tab or the quick menu). Turning a panel on
+-- also undoes the HUD key's hiding, or nothing would appear.
 function Hud.set(player, key, value)
-    HudSettings.set(player:getPlayerNum(), key, value)
+    local num = player:getPlayerNum()
+    for _, kind in ipairs(Hud.kinds) do
+        if kind.key == key and value ~= false and value ~= "off" then HudSettings.store(num).hidden = nil end
+    end
+    HudSettings.set(num, key, value)
     Hud.sync(player)
 end
 
--- The HUD key: everything on or off at once.
+-- The HUD key: every panel hidden or back at once.
 function Hud.toggle(player)
     local num = player:getPlayerNum()
-    Hud.set(player, "vitals", HudSettings.get(num, "vitals") ~= true)
+    Hud.set(player, "hidden", HudSettings.store(num).hidden ~= true or nil)
 end
 
--- Right-click on a panel: the quick settings, and the HUD tab for the rest.
-function Hud.quickMenu(player)
+-- Right-click on a panel: hide this one, the quick settings, separate the
+-- panels when docked, reset its place, and the HUD tab for the rest. With
+-- `into` (a menu already open, as the body figure's treatment menu), they go
+-- in a submenu at its end.
+function Hud.quickMenu(player, panel, into)
     local num = player:getPlayerNum()
-    local menu = ISContextMenu.get(num, getMouseX(), getMouseY())
+    local menu
+    if into then
+        local parent = into:addOption(Theme.brand .. " HUD")
+        menu = ISContextMenu:getNew(into)
+        into:addSubMenu(parent, menu)
+    else
+        menu = ISContextMenu.get(num, getMouseX(), getMouseY())
+    end
+    local key = panel and panel.key or "vitals"
+    menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end)
     for _, entry in ipairs(HudSettings.schema) do
-        if entry.quick and entry.kind == "toggle" then
+        if entry.quick and entry.kind == "toggle" and entry.key ~= "vitals" then
             local value = HudSettings.get(num, entry.key) == true
-            local option = menu:addOption(entry.key == "vitals" and "Hide this panel" or entry.label, player, function()
-                Hud.set(player, entry.key, not value)
-            end)
-            if option and entry.key ~= "vitals" and value then menu:setOptionChecked(option, true) end
+            local option = menu:addOption(entry.label, player, function() Hud.set(player, entry.key, not value) end)
+            if option and value then menu:setOptionChecked(option, true) end
         end
     end
-    local panels = Hud.panels[num]
-    if panels and panels.vitals then
-        menu:addOption("Reset position", player, function() panels.vitals:resetPosition() end)
+    if panel and panel:docked() then
+        menu:addOption("Separate the panels", player, function() Hud.set(player, "dock", nil) end)
     end
+    if panel then menu:addOption("Reset position", player, function() panel:resetPosition() end) end
     menu:addOption("HUD settings...", player, function()
         local window = AutoMindful.UI and AutoMindful.UI.open(player)
         if window then window:show("hud"); window:invalidate(true) end
     end)
+    if into then return menu end
     -- A controller player gets the menu's focus, as the game's own menus do.
     local joypad = JoypadState and JoypadState.players and JoypadState.players[num + 1]
     if joypad and updateJoypadFocus then

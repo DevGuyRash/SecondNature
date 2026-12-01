@@ -10,6 +10,9 @@ local HudSettings = {}
 HudSettings.schema = {
     {key = "vitals", kind = "toggle", default = true, label = "Show the Vitals panel", quick = true,
         tip = "A small panel on the screen with the stats you choose, read live from the game."},
+    {key = "body", kind = "choice", default = "hurt", label = "Body figure",
+        choices = {{"hurt", "When hurt"}, {"always", "Always"}, {"off", "Hidden"}},
+        tip = "The survivor's outline, each hurt part coloured by its worst wound. When hurt: shows while a wound needs care and a little after, never while you are pointing at it."},
     {key = "onlyProblems", kind = "toggle", default = false, label = "Only show problems", quick = true,
         tip = "Show a stat only once it passes its warning line (pinned stats always show). Nothing showing means nothing is wrong."},
     {key = "lock", kind = "toggle", default = false, label = "Lock in place", quick = true,
@@ -27,8 +30,10 @@ HudSettings.schema = {
         tip = "A mark on the bar where each moodle tier starts, from the game's own lines."},
     {key = "width", kind = "choice", default = 200, label = "Width",
         choices = {{160, "Narrow"}, {200, "Normal"}, {260, "Wide"}, {320, "Widest"}}, tip = "How wide the Vitals panel is."},
+    {key = "bodySize", kind = "choice", default = 170, label = "Body figure size",
+        choices = {{120, "Small"}, {170, "Normal"}, {230, "Large"}}, tip = "How tall the body figure is."},
     {key = "opacity", kind = "choice", default = 0.6, label = "Background",
-        choices = {{0, "None"}, {0.35, "Light"}, {0.6, "Medium"}, {0.85, "Dark"}}, tip = "How dark the panel's background is."},
+        choices = {{0, "None"}, {0.35, "Light"}, {0.6, "Medium"}, {0.85, "Dark"}}, tip = "How dark the panels' background is."},
 }
 
 local byKey = {}

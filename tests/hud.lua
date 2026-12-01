@@ -1,10 +1,16 @@
--- The HUD's Vitals: the metric registry built from the game's own stat list,
+-- The HUD's Vitals and Body panels: the metric registry built from the game's own stat list,
 -- warning lines from the moodles' tier lines, what counts as a problem, the
 -- panel's rows, its settings saved and read back, and the panel made and
--- removed with the survivor. Expected values are worked out by hand from the
--- game's tier lines (Build 42 MoodleStat) and the stats' ranges.
+-- removed with the survivor; the body figure's showing, hit test, badges,
+-- clicks and docking. Expected values are worked out by hand from the game's
+-- tier lines (Build 42 MoodleStat), the stats' ranges and BodyRegions' boxes.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 package.loaded["ISUI/ISPanel"], package.loaded["ISUI/ISToolTip"] = true, true
+-- The figure's wound and treatment rules have their own tests; stand-ins here.
+package.loaded["AutoMindful/Wounds"] = {read = function() return {} end}
+package.loaded["AutoMindful/FirstAid"] = {partName = function(part) return part.name end, danger = function() return 0 end}
+package.loaded["AutoMindful/Treat"] = {plan = function() return {count = 0, steps = {}, missing = {}, items = {}} end,
+    cost = function() return nil end, tip = function() return "" end}
 
 -- ---------------------------------------------------------------- doubles
 local now = 1000
@@ -36,30 +42,40 @@ function ISPanel:initialise() end
 function ISPanel:update() end
 function ISPanel:onMouseUp() end
 function ISPanel:onMouseMoveOutside() end
+function ISPanel:onMouseMove() end
+function ISPanel:onMouseDown() return true end
+function ISPanel:onMouseUpOutside() end
 function ISPanel:addToUIManager() self.added = true end
 function ISPanel:removeFromUIManager() self.added = false end
 function ISPanel:setVisible(v) self.visible = v end
+function ISPanel:getIsVisible() return self.visible end
+function ISPanel:getMouseX() return self.mouseX or 0 end
+function ISPanel:drawTextureScaled() end
+function ISPanel:drawTextCentre(text) drawn[#drawn + 1] = text end
 function ISPanel:setWidth(w) self.width = w end
 function ISPanel:setHeight(h) self.height = h end
 function ISPanel:getX() return self.x end
 function ISPanel:getY() return self.y end
 function ISPanel:setX(x) self.x = x end
 function ISPanel:setY(y) self.y = y end
-function ISPanel:isMouseOver() return false end
-function ISPanel:getMouseY() return 0 end
+function ISPanel:isMouseOver() return self.mouseOver == true end
+function ISPanel:getMouseY() return self.mouseY or 0 end
 function ISPanel:drawRect() end
 function ISPanel:drawTextureScaledAspect() end
 function ISPanel:drawText(text) drawn[#drawn + 1] = text end
 ISToolTip = {new = function() return {initialise = function() end, addToUIManager = function() end, setOwner = function() end,
     setAlwaysOnTop = function() end, setVisible = function() end, setDesiredPosition = function() end} end}
 local menus = {}
-ISContextMenu = {get = function()
+local function newMenu()
     local m = {options = {}}
     function m:addOption(name, target, fn) local o = {name = name, fn = fn}; self.options[#self.options + 1] = o; return o end
     function m:setOptionChecked(o) o.checked = true end
+    function m:addSubMenu(o, sub) o.sub = sub end
+    function m:getIsVisible() return self.shown == true end
     menus[#menus + 1] = m
     return m
-end}
+end
+ISContextMenu = {get = function() return newMenu() end, getNew = function() return newMenu() end}
 Events = {}
 for _, name in ipairs({"OnCreatePlayer", "OnPlayerDeath", "OnGameStart", "OnKeyPressed", "EveryOneMinute"}) do
     Events[name] = {list = {}, Add = function(fn) end, Remove = function() end}
@@ -200,14 +216,23 @@ do
     Hud.set(player, "onlyProblems", false)
     -- The quick menu: only problems, lock, hide, and the HUD tab.
     menus = {}
-    Hud.quickMenu(player)
+    Hud.quickMenu(player, vitals)
     local names = {}
     for _, o in ipairs(menus[1].options) do names[#names + 1] = o.name end
     assert(table.concat(names, ",") == "Hide this panel,Only show problems,Lock in place,Reset position,HUD settings...", table.concat(names, ","))
     menus[1].options[1].fn()
-    assert(Hud.panels[0].vitals == nil and not vitals.added, "hidden from its own menu")
+    assert(Hud.panels[0].vitals == nil and not vitals.added and HudSettings.get(0, "vitals") == false, "hidden from its own menu")
+    Hud.set(player, "vitals", true)
+    assert(Hud.panels[0].vitals and Hud.panels[0].vitals.added, "turned back on")
+    -- The HUD key hides every panel and brings them back, each panel's own choice untouched.
     Hud.toggle(player)
-    assert(Hud.panels[0].vitals and Hud.panels[0].vitals.added, "the HUD key brings it back")
+    assert(Hud.panels[0].vitals == nil and Hud.panels[0].body == nil and HudSettings.get(0, "vitals") == true)
+    Hud.toggle(player)
+    assert(Hud.panels[0].vitals and Hud.panels[0].body, "the HUD key brings them back")
+    -- Hidden with the key, then a panel turned on in the HUD tab: it shows.
+    Hud.toggle(player)
+    Hud.set(player, "vitals", true)
+    assert(Hud.panels[0].vitals and HudSettings.store(0).hidden == nil)
     -- The survivor dies: the panel goes.
     dead = true
     Hud.sync(player)
@@ -293,5 +318,164 @@ do
     getPlayerScreenLeft, getPlayerScreenTop, getPlayerScreenWidth, getPlayerScreenHeight = nil, nil, nil, nil
     HudSettings.set(0, "vitals.x", nil); HudSettings.set(0, "vitals.y", nil)
     print("hud: kept on screen, overflow counted, position reset or kept, gone with its survivor")
+end
+do
+    -- The body figure. Wounds come from Wounds.read (its own tests cover the
+    -- rules); here a list stands in for it.
+    local Wounds = require "AutoMindful/Wounds"
+    local CareMenu = require "AutoMindful/CareMenu"
+    local wounds = {}
+    local realOpen = CareMenu.openGameMenu
+    Wounds.read = function() return wounds end
+    local function part(name) return {name = name, bleeding = function() return name == "Hand_L" end} end
+    local hand = part("Hand_L")
+    local function wound(type, tone, tags, extra)
+        local w = {type = type, name = type:gsub("_", " "), part = part(type), tone = tone, danger = 0, tags = tags}
+        for k, v in pairs(extra or {}) do w[k] = v end
+        return w
+    end
+    female = false
+    player.isFemale = function() return female end
+    HudSettings.set(0, "vitals", true)
+    Hud.sync(player)
+    local body = Hud.panels[0].body
+    assert(body and body.added and body.key == "body")
+    -- When hurt (the default): nothing needs care, so hidden.
+    now = 100000
+    body:update()
+    assert(not body.visible, "no wound, no figure")
+    -- A bleeding hand: shown, its badge "!" drawn on the figure.
+    wounds = {wound("Hand_L", "bad", {{text = "Bleeding", tone = "bad", glyph = "!"}}, {part = hand, danger = 1})}
+    now = now + 1000
+    body:update()
+    assert(body.visible and body.byType.Hand_L and body.byType.Hand_L.glyph == "!" and body.byType.Hand_L.bleeding)
+    -- Size 170 at the normal font: the figure is 170 high, 400/900 of that wide (76), padded 6 each side.
+    assert(body.height == 182 and body.width == 88, body.width .. "x" .. body.height)
+    drawn = {}
+    body:render()
+    assert(table.concat(drawn, "|"):find("!", 1, true), "the badge")
+    -- Healed: still up for the linger (20 s), then gone.
+    wounds = {}
+    now = now + 1000
+    body:update()
+    assert(body.visible, "lingers")
+    now = now + 20001
+    body:update()
+    assert(not body.visible, "gone after the linger")
+    -- Never hidden from under the pointer.
+    body:setVisible(true); body.mouseOver = true
+    now = now + 1000
+    body:update()
+    assert(body.visible, "not while pointed at")
+    body.mouseOver = false
+    -- Always: up with no wound. Hidden: the panel goes.
+    Hud.set(player, "body", "always")
+    now = now + 1000
+    body:update()
+    assert(body.visible)
+    -- The hit test, in BodyRegions' male boxes scaled by 170/900 and padded 6:
+    -- the left hand's middle (358, 480) is the hand; where the forearm's box
+    -- (y to 443) overlaps the hand's (from 442), the smaller box, the hand, wins;
+    -- between the thighs (199, 500) is no part.
+    local s = 170 / 900
+    assert(body:partAt(6 + 358 * s, 6 + 480 * s) == "Hand_L")
+    assert(body:partAt(6 + 340 * s, 6 + 442.5 * s) == "Hand_L")
+    assert(body:partAt(6 + 340 * s, 6 + 400 * s) == "ForeArm_L")
+    assert(body:partAt(6 + 199 * s, 6 + 500 * s) == nil)
+    -- A female survivor gets the female figure: her head's box starts at 10, not 17.
+    female = true
+    now = now + 1000
+    body:update()
+    assert(body.figure == "female" and body:partAt(6 + 200 * s, 6 + 12 * s) == "Head")
+    female = false
+    now = now + 1000
+    body:update()
+    assert(body.figure == "male" and body:partAt(6 + 200 * s, 6 + 12 * s) == nil, "above the male head")
+    -- Another mod's body part has no place on the figure: a line under it (16 + 2 high).
+    wounds = {wound("Tail", "warn", {{text = "Scratch", tone = "warn"}})}
+    now = now + 1000
+    body:update()
+    assert(#body.others == 1 and body.height == 182 + 18 and body:partAt(10, 6 + 170 + 5) == "Tail")
+    -- Hover text: the wounds in words, when it heals, how to act.
+    wounds = {wound("Hand_L", "bad", {{text = "Bleeding", tone = "bad", glyph = "!"}, {text = "Laceration", tone = "warn"}}, {part = hand, danger = 1, heal = 600})}
+    now = now + 1000
+    body:update()
+    local tip = body:tipFor("Hand_L")
+    assert(tip:find("Bleeding", 1, true) and tip:find("Laceration", 1, true) and tip:find("Heals in about", 1, true) and tip:find("Right-click to treat", 1, true), tip)
+    -- Right-click on the hand: the game's own menu for that part, the panel as
+    -- the joypad's way back, and the HUD's settings in a submenu at its end.
+    local context = newMenu()
+    context.shown = true
+    function getPlayerContextMenu() return context end
+    local asked
+    CareMenu.openGameMenu = function(p, bodyPart, origin) asked = {p, bodyPart, origin}; return true end
+    body:onRightMouseUp(6 + 358 * s, 6 + 480 * s)
+    assert(asked[1] == player and asked[2] == hand and asked[3] == body)
+    local last = context.options[#context.options]
+    assert(last.name == "Second Nature HUD" and last.sub and last.sub.options[1].name == "Hide this panel")
+    -- While that menu is open the figure stays, even with nothing to show.
+    Hud.set(player, "body", "hurt")
+    wounds = {}
+    now = now + 30000
+    body:update()
+    assert(body.visible, "kept while its menu is open")
+    context.shown = false
+    now = now + 1000
+    body:update()
+    assert(not body.visible, "hidden once the menu closes")
+    getPlayerContextMenu = nil
+    -- A click on a part: the game's Health tab, as its Health button opens it.
+    Hud.set(player, "body", "always")
+    now = now + 1000
+    body:update()
+    local toggled
+    xpSystemText = {health = "Health"}
+    function getPlayerInfoPanel() return {toggleView = function(_, name) toggled = name end} end
+    body:onMouseDown(6 + 358 * s, 6 + 480 * s); body:onMouseUp(6 + 358 * s, 6 + 480 * s)
+    assert(toggled == "Health")
+    toggled = nil
+    body:onMouseDown(1, 1); body:onMouseUp(1, 1)
+    assert(toggled == nil, "not off the figure")
+    -- Right-click off the figure: the quick menu, whose Hide puts the figure away.
+    menus = {}
+    body:onRightMouseUp(1, 1)
+    assert(menus[1].options[1].name == "Hide this panel")
+    menus[1].options[1].fn()
+    assert(Hud.panels[0].body == nil and HudSettings.get(0, "body") == "off" and not body.added)
+    print("hud: body figure shows when hurt and lingers, badges, hit test, both figures, hover, menus, Health tab")
+
+    -- Docking: dropped within 16 px of the Vitals panel's right side and level
+    -- with it, the figure snaps beside it; then moving one moves both, until
+    -- separated from the quick menu.
+    Hud.set(player, "body", "always")
+    local vitals = Hud.panels[0].vitals
+    body = Hud.panels[0].body
+    vitals.x, vitals.y, vitals.width, vitals.height = 70, 120, 200, 150
+    body:onMouseDown(1, 1)
+    body.x, body.y = 70 + 200 + 10, 130
+    body:onMouseUp(1, 1)
+    assert(body.x == 270 and body.y == 120 and HudSettings.get(0, "dock") == true, body.x .. "," .. body.y)
+    assert(HudSettings.store(0)["vitals.x"] == 70 and HudSettings.store(0)["body.x"] == 270)
+    vitals.moving = true
+    vitals:onMouseMove(15, 5)
+    assert(body.x == 285 and body.y == 125, "moves with it")
+    vitals.moving = nil
+    -- Too far (20 px) does not dock.
+    HudSettings.set(0, "dock", nil)
+    body:onMouseDown(1, 1)
+    body.x = 70 + 200 + 20
+    body:onMouseUp(1, 1)
+    assert(HudSettings.get(0, "dock") ~= true)
+    HudSettings.set(0, "dock", true)
+    menus = {}
+    Hud.quickMenu(player, vitals)
+    local names = {}
+    for _, o in ipairs(menus[1].options) do names[#names + 1] = o.name end
+    assert(table.concat(names, ","):find("Separate the panels", 1, true), table.concat(names, ","))
+    for _, o in ipairs(menus[1].options) do if o.name == "Separate the panels" then o.fn() end end
+    assert(HudSettings.get(0, "dock") ~= true)
+    for _, key in ipairs({"vitals.x", "vitals.y", "body.x", "body.y", "body"}) do HudSettings.set(0, key, nil) end
+    CareMenu.openGameMenu = realOpen
+    print("hud: panels dock side by side, move together, and separate")
 end
 print("HUD PASS")

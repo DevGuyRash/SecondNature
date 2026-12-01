@@ -640,6 +640,10 @@ function Views.hud(window)
     local num = player:getPlayerNum()
     local function changed(key, value) Hud.set(player, key, value); window:invalidate() end
     head(rows, "On screen")
+    if HudSettings.store(num).hidden == true then
+        rows[#rows + 1] = {kind="setting", label="Hidden with the HUD key", tip="Every panel is hidden until the key is pressed again.",
+            value="Show", menu=false, onClick=function() changed("hidden", nil) end}
+    end
     for _, entry in ipairs(HudSettings.schema) do
         local value = HudSettings.get(num, entry.key)
         if entry.kind == "toggle" then

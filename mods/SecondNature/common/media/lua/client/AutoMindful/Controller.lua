@@ -34,6 +34,7 @@ local RouteOutcome = require "AutoMindful/RouteOutcome"
 local SurvivalRoute = require "AutoMindful/SurvivalRoute"
 local ScoutEgress = require "AutoMindful/ScoutEgress"
 local Log = require "AutoMindful/Log"
+local Alerts = require "AutoMindful/Alerts"
 local Snap = require "AutoMindful/Snapshot"
 local Recovery = require "AutoMindful/Recovery"
 local Clock = require "AutoMindful/Clock"
@@ -384,6 +385,14 @@ function Controller.logBagNotices(state, code)
     for index = said + 1, #notices do Decisions.note(state, code, notices[index]) end
     receipt.noticesLogged = #notices
     return #notices > said
+end
+
+-- A storey in a player's words: the game counts from 0 at the ground, so z 1
+-- is the second floor; nothing for the ground floor.
+function Controller.floorText(z)
+    if z and z > 0 then return ", floor " .. (z + 1) end
+    if z and z < 0 then return ", basement " .. -z end
+    return ""
 end
 
 function Controller.stop(player, reason, cause, nativeReason)
@@ -2398,7 +2407,7 @@ local function train(player, state, kind, bridge, course)
     if state.bagPark and state.bagPark.notice then state.bagNotice = state.bagPark.notice end
     Controller.logBagNotices(state, "bags-failed")
     for _, placed in ipairs(state.bagPark and state.bagPark.placed or {}) do
-        local floor = placed.z and placed.z ~= 0 and (", floor " .. placed.z) or ""
+        local floor = Controller.floorText(placed.z)
         Decisions.note(state, "bags-placed", "Your " .. placed.name .. " is placed on the floor at " .. placed.at .. floor .. ".")
         Log.event(player, "bags.settled", "item", placed.name, "at", placed.at, "z", placed.z)
     end
@@ -4905,7 +4914,9 @@ local function begin(player, mode, collectNearby, tier, switching)
     if old.releasePending and not clearOwned(player, old) then return false, "Waiting for the previous action to settle." end
     -- Taking over from a running job: passing input pauses the new one like any
     -- other moment would, instead of leaving the player with neither.
-    local ready, message = admission(player, mode, tier, switching)
+    -- Carrying on after loading asks only about lasting danger: walking about
+    -- or an action under way is the job's own to wait out, as when switching.
+    local ready, message = admission(player, mode, tier, switching or Controller.resuming)
     if not ready then return false, message end
     local tierKind=tierModes[mode]
     local recovery=mode=="recovery" or mode=="treat"
@@ -4916,7 +4927,8 @@ local function begin(player, mode, collectNearby, tier, switching)
     -- A one-off First aid job leaves a remembered Autopilot to resume.
     -- First aid leaves a remembered Autopilot to resume, nothing else: a
     -- training it replaced is not running any more.
-    if mode~="treat" then Recovery.rememberJob(player,mode,tier)
+    if Controller.keepJob then -- (Autopilot standing in: the job left running stays the one to carry on with)
+    elseif mode~="treat" then Recovery.rememberJob(player,mode,tier)
     elseif Recovery.rememberedJob(player)~="recovery" then Recovery.rememberJob(player,nil) end
     -- A job the player starts settles what was waiting to carry on after loading.
     if not Controller.resuming and Controller.settleResume then Controller.settleResume(player) end
@@ -5136,6 +5148,7 @@ end
 -- practice or a tier) goes on after loading. After an automatic rejoin with no
 -- job left running, Autopilot takes over: nobody is at the keyboard.
 local resumed={}
+local handBacks={}
 local resumeAfterMs=5000
 
 -- Whether this load came from an automatic rejoin; read once.
@@ -5157,6 +5170,7 @@ end
 -- The player started or stopped a job themselves: nothing is carried on after
 -- loading any more, and an automatic rejoin's word is used up.
 function Controller.settleResume(player)
+    handBacks[player]=nil
     if resumed[player]==true then return end
     resumed[player]=true
     takeRejoin()
@@ -5173,19 +5187,63 @@ function Controller.resumeAfterLoad(player)
     -- Chosen once: the rejoin's word is used up when read.
     if at.mode==nil and not at.chosen then at.mode, at.tier, at.why = resumeChoice(player); at.chosen=true end
     if not at.mode then resumed[player]=true; return end
-    Controller.resuming=true
+    Controller.resuming, Controller.keepJob = true, at.keep
     local ok,started,message=pcall(Controller.start,player,at.mode,Recovery.collectNearby(player),at.tier)
-    Controller.resuming=nil
+    Controller.resuming, Controller.keepJob = nil, nil
     if not ok then started,message=false,tostring(started) end
-    Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1)
-    -- Lifestyle may still be loading. It is not going to be after ten minutes:
-    -- a job that still will not start is not carried on next time either.
-    if started then resumed[player]=true
-    elseif at.tries<6 then at.at, at.tries = now, at.tries+1
-    else
+    Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1,"from",at.from)
+    if started then
         resumed[player]=true
-        if at.why=="resume" then Recovery.rememberJob(player,nil) end
+        if at.from then
+            -- Autopilot keeps the survivor going and hands back to the job as
+            -- soon as it can start (Controller.handBack).
+            handBacks[player]={mode=at.from,tier=at.fromTier,next=now+Controller.handBackMs}
+            Alerts.notice(player,"Autopilot took over","Could not carry on with "..(modeTitles[at.from] or at.from)
+                ..(at.fromReason and (" yet: "..tostring(at.fromReason):gsub("%.%s*$","")) or " yet")
+                ..". Back to "..(modeTitles[at.from] or at.from).." as soon as it can start.")
+        end
+        return
     end
+    -- Lifestyle may still be loading, or the survivor is busy, so a job is tried
+    -- a few times. One that still will not start hands over to Autopilot (when
+    -- Autopilot after a rejoin is on), which keeps the survivor going and gives
+    -- the job back once it can start; the job stays the one to carry on with.
+    -- Autopilot itself, and a job with no fallback, are tried for ten minutes in all.
+    local fallback=at.mode~="recovery" and not at.from and Options.rejoinAutopilot()
+    local limit=fallback and Controller.resumeFallbackTries or 6
+    if at.tries<limit then at.at, at.tries = now, at.tries+1; return end
+    if fallback then
+        at.from, at.fromTier, at.fromReason = at.mode, at.tier, message
+        -- A job this version no longer knows is not carried on again.
+        if not modeTitles[at.from] then Recovery.rememberJob(player,nil); at.from=nil end
+        -- At once, not after another wait; Autopilot does not become the job to carry on with.
+        at.mode, at.tier, at.why, at.at, at.tries, at.keep = "recovery", nil, "fallback", now-resumeAfterMs, 0, at.from~=nil
+        return
+    end
+    resumed[player]=true
+    if at.why=="resume" and at.mode~="recovery" then Recovery.rememberJob(player,nil) end
+end
+-- A job that will not start hands over to Autopilot after its third try,
+-- about half a minute in (the tries come 5, 10 and 20 seconds apart); then
+-- every 15 seconds Autopilot checks whether the job can start yet.
+Controller.resumeFallbackTries=2
+Controller.handBackMs=15000
+
+-- Autopilot standing in for a job that could not start after loading: once
+-- the job can start, it takes over again. The player starting or stopping
+-- anything themselves ends the wait.
+function Controller.handBack(player,state,now)
+    local back=handBacks[player]
+    if not back then return end
+    if not state or not state.active or state.mode~="recovery" then handBacks[player]=nil; return end
+    if now<back.next then return end
+    back.next=now+Controller.handBackMs
+    if not admission(player,back.mode,back.tier,true) then return end
+    handBacks[player]=nil
+    Controller.resuming=true
+    local ok,started,message=pcall(Controller.launch,player,back.mode,Recovery.collectNearby(player),back.tier)
+    Controller.resuming=nil
+    Log.headline(player,"job.handback","mode",back.mode,"tier",back.tier,"started",ok and started,"message",ok and message or tostring(started))
 end
 
 local bagsLoaded = {}
@@ -5199,6 +5257,8 @@ local function onPlayerUpdate(player)
     end
     local state = states[player]
     if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
+    -- (Read again: carrying on may have just made the state.)
+    if handBacks[player] then Controller.handBack(player,states[player],getTimestampMs()) end
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
             and not state.bagPark and not state.switchTo) then return end
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end

@@ -1027,6 +1027,10 @@ function Memory.saveJob(frozen)
     -- The part being cut: its lines so far, the rows already done, where the walk is, and the part's count of changes when
     -- it was begun.
     local lines, done, phase, iter, walk, ctl, gen = nil, nil, nil, nil, nil, nil, nil
+    -- A row taken from the walk that waits for the next step is kept here and taken up from here, not asked of the walk
+    -- again: the game's pairs (KahluaTableImpl.iterator, javap) hands out its keys in turn and ignores the key it is
+    -- given, so asking again would go on to the next row and this one would never be written, with the round said whole.
+    local heldKey, heldValue, held = nil, nil, false
     -- The part being written.
     local step, out, current = nil, nil, nil
     -- A row being turned into its line in pieces: its encoder and where its text is made.
@@ -1105,8 +1109,11 @@ function Memory.saveJob(frozen)
                 if (Memory.gen[current] or 0) ~= gen then
                     gen = Memory.gen[current] or 0
                     iter, walk, ctl = pairs(liveTable(current))
+                    -- The walk begun again comes to the held row again (or finds it gone): nothing is held over it.
+                    held = false
                 end
-                local key, value = iter(walk, ctl)
+                local key, value
+                if held then key, value, held = heldKey, heldValue, false else key, value = iter(walk, ctl) end
                 if key == nil then
                     -- From here nothing of the part is kept any more: what was changed is in `kept`, and the walk of it is
                     -- over a table that does not grow.
@@ -1119,7 +1126,7 @@ function Memory.saveJob(frozen)
                     local cost = 1
                     if not done[key] and first ~= false then cost = weight(current, rowOf(current, key, first or value)) end
                     -- A row dearer than what is left of the step waits for the next, unless it would wait for ever.
-                    if cost > budget and budget < Memory.FREEZE_STEP then return false end
+                    if cost > budget and budget < Memory.FREEZE_STEP then heldKey, heldValue, held = key, value, true return false end
                     ctl = key
                     -- A row that is split costs the step only the start of it (the rest is charged a piece at a time).
                     local spend = cost > Memory.ROW_SPLIT and 1 or cost
@@ -1140,7 +1147,8 @@ function Memory.saveJob(frozen)
                     end
                 end
             else
-                local key, first = iter(walk, ctl)
+                local key, first
+                if held then key, first, held = heldKey, heldValue, false else key, first = iter(walk, ctl) end
                 if key == nil then
                     state.kept[current] = nil
                     step, out = Store.saveJob(current, lines, nil, true)
@@ -1150,7 +1158,7 @@ function Memory.saveJob(frozen)
                     return false
                 end
                 local cost = first and not done[key] and weight(current, rowOf(current, key, first)) or 1
-                if cost > budget and budget < Memory.FREEZE_STEP then return false end
+                if cost > budget and budget < Memory.FREEZE_STEP then heldKey, heldValue, held = key, first, true return false end
                 ctl = key
                 local spend = cost > Memory.ROW_SPLIT and 1 or cost
                 budget, result.work = budget - spend, result.work + spend

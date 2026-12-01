@@ -67,7 +67,8 @@ end
 -- player opened (the game keeps one per player).
 function Panel:showTip(key)
     local menu = getPlayerContextMenu and getPlayerContextMenu(self.playerNum)
-    if key == nil or (menu and read(function() return menu:getIsVisible() end, false)) then return self:hideTip() end
+    -- (pcall with the method itself: no closure made every frame.)
+    if key == nil or (menu and select(2, pcall(menu.getIsVisible, menu)) == true) then return self:hideTip() end
     if not self.tip then
         self.tip = ISToolTip:new()
         self.tip:initialise()

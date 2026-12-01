@@ -113,7 +113,7 @@ end
 -- A menu opened from the figure (the treatment menu or the quick menu) still open.
 function Body:menuUp()
     local menu = getPlayerContextMenu and getPlayerContextMenu(self.playerNum)
-    return menu ~= nil and menu.origin == self and read(function() return menu:getIsVisible() end, false) == true
+    return menu ~= nil and menu.origin == self and select(2, pcall(menu.getIsVisible, menu)) == true
 end
 
 function Body:update()
@@ -155,6 +155,7 @@ function Body:layout()
     -- each badge's centre.
     local regions, scale = Regions[self.figure], self.scale
     self.line, self.tones = line, HudSettings.tones(self.playerNum)
+    self.opacity = tonumber(HudSettings.get(self.playerNum, "opacity")) or 0.6
     self.tinted, self.badges = {}, {}
     for name, wound in pairs(self.byType) do
         local box = regions[name]
@@ -198,7 +199,7 @@ function Body:part(typeName)
 end
 
 function Body:prerender()
-    local opacity = tonumber(HudSettings.get(self.playerNum, "opacity")) or 0.6
+    local opacity = self.opacity or 0.6
     if opacity > 0 then self:drawRect(0, 0, self.width, self.height, opacity, 0.045, 0.047, 0.05) end
 end
 
@@ -254,7 +255,7 @@ function Body:tipFor(typeName)
     local name = wound and wound.name or (part and FirstAid.partName(part)) or typeName
     local lines = {{{name, c.text}}}
     if not wound then
-        lines[#lines + 1] = {{"No injuries.", c.good}}
+        lines[#lines + 1] = {{"No injuries.", tones.good}}
     else
         for _, tag in ipairs(wound.tags) do
             lines[#lines + 1] = {{(tag.glyph and tag.glyph .. " " or "- "), c.faint}, {tag.text, tones[tag.tone] or c.text}}
@@ -263,8 +264,8 @@ function Body:tipFor(typeName)
             local game, real = Clock.parts(minutes)
             lines[#lines + 1] = {{words, c.muted}, {game, tone}, {" (" .. real .. " real)", c.faint}}
         end
-        if wound.heal then at(wound.heal, "Heals in about ", c.good) end
-        if wound.dirtyIn then at(wound.dirtyIn, "Dressing soaks through in about ", c.warn) end
+        if wound.heal then at(wound.heal, "Heals in about ", tones.good) end
+        if wound.dirtyIn then at(wound.dirtyIn, "Dressing soaks through in about ", tones.warn) end
     end
     local text = Theme.rich(lines)
     if part and wound and needsCare(wound) then

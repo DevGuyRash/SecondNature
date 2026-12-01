@@ -83,12 +83,13 @@ function Vitals:layout()
     self.style = style
     local rows = self.rows
     local function h(row) return row.heading and style.headH or style.rowH end
-    -- Two columns only where they fit side by side.
+    self.opacity = tonumber(HudSettings.get(num, "opacity")) or 0.6
+    self.emptyText = HudSettings.get(num, "onlyProblems") and "All well" or "No stats chosen"
+    -- Two columns only where both fit side by side, with a docked figure beside them.
     local colW = math.min(widthFor(num), width)
-    local columns = (tonumber(HudSettings.get(num, "columns")) == 2 and colW * 2 <= width) and 2 or 1
-    style.colW = colW
-    self:setWidth(colW * columns)
-    self:setX(math.max(left, math.min(self:getX(), left + width - self.width)))
+    local _, body = self:pair()
+    local figure = (body and self:docked() and body:getIsVisible()) and body.width or 0
+    local columns = (tonumber(HudSettings.get(num, "columns")) == 2 and colW * 2 + figure <= width) and 2 or 1
     -- The second column starts at the group heading nearest half the height,
     -- so no group is cut in two; without headings, once the first holds half.
     local total = 0
@@ -102,6 +103,11 @@ function Vitals:layout()
             acc = acc + h(row)
         end
     end
+    -- Nothing for a second column (one group, one row): one column.
+    if split > #rows then columns = 1 end
+    style.colW = colW
+    self:setWidth(colW * columns)
+    self:setX(math.max(left, math.min(self:getX(), left + width - self.width)))
     local tall = {0, 0}
     for index, row in ipairs(rows) do
         local column = index < split and 1 or 2
@@ -111,37 +117,58 @@ function Vitals:layout()
     local full = math.max(line, tall[1], tall[2]) + 8
     self:setY(math.max(top, math.min(self:getY(), top + height - full)))
     local room = top + height - self:getY() - 8
-    local cut = tall[1] > room or tall[2] > room
-    local limit = cut and (room - line - 2) or room
-    local used, more, y, column = 0, 0, 4, 1
-    for index, row in ipairs(rows) do
-        if index == split then column, y = 2, 4 end
-        local rh = h(row)
-        row.shown = y - 4 + rh <= limit
-        if row.shown then
-            row.x0, row.y = (column - 1) * colW, y
-            y = y + rh
-            used = math.max(used, y - 4)
-        elseif row.metric then
-            more = more + 1
+    local limit = (tall[1] > room or tall[2] > room) and (room - line - 2) or room
+    -- Each column in order until a row does not fit; the rest of it is counted.
+    -- A heading left with none of its stats under it goes too.
+    local used, more = 0, 0
+    local function fill(first, last, x0)
+        local y, open, lastShown = 4, true, nil
+        for index = first, last do
+            local row = rows[index]
+            local rh = h(row)
+            row.shown = open and y - 4 + rh <= limit
+            if row.shown then
+                row.x0, row.y, lastShown = x0, y, row
+                y = y + rh
+            else
+                open = false
+                if row.metric then more = more + 1 end
+            end
         end
+        if lastShown and lastShown.heading then lastShown.shown, y = false, lastShown.y end
+        used = math.max(used, y - 4)
     end
+    fill(1, split - 1, 0)
+    if split <= #rows then fill(split, #rows, colW) end
     self.more, self.moreY = more, used + 4
+    self.moreText = more > 0 and ("+" .. more .. " more (screen edge)") or nil
     self:setHeight(math.max(line + 8, used + 8 + (more > 0 and line + 2 or 0)))
-    -- Each stat row: the value and arrow take their room first, the name gives way, then the bar.
+    -- Each stat row: the value and arrow take their room first, the name gives
+    -- way, then the bar. A value too wide for its bar goes beside it.
     local beside, inBar = style.values == "beside", style.values == "bar"
     for _, row in ipairs(rows) do
         if row.metric and row.shown then
             local x = row.x0 + pad + (style.icons and line + 4 or 0)
-            row.valueWidth = beside and Theme.width(row.text) + 6 or 0
+            local textWidth = Theme.width(row.text)
             row.trendWidth = row.trend ~= 0 and Theme.width("^") + 4 or 0
-            local free = row.x0 + colW - x - pad - row.valueWidth - row.trendWidth
-            row.nameWidth = style.names and math.max(0, math.min(math.floor(free * 0.45), free - 24)) or 0
+            local function place(side)
+                row.valueWidth = side and textWidth + 6 or 0
+                local free = row.x0 + colW - x - pad - row.valueWidth - row.trendWidth
+                row.nameWidth = style.names and math.max(0, math.min(math.floor(free * 0.45), free - 24)) or 0
+                row.barX, row.barW = x + row.nameWidth, math.max(0, free - row.nameWidth)
+            end
+            place(beside)
+            row.valueInBar = inBar and textWidth + 6 <= row.barW
+            if inBar and not row.valueInBar then place(true) end
+            row.valueBeside = row.valueWidth > 0
             row.name = row.nameWidth > 0 and Theme.fit(row.metric.label, row.nameWidth - 4) or nil
-            row.barX, row.barW = x + row.nameWidth, math.max(0, free - row.nameWidth)
-            row.barH = inBar and line or (compact and 4 or 5)
+            row.barH = row.valueInBar and line or (compact and 4 or 5)
             row.barY = row.y + math.floor((line - row.barH) / 2)
+            row.valueX = row.barX + row.barW / 2
             row.trendX = row.barX + row.barW + 4
+            -- Tier marks across a thin bar; along the bottom edge of one with the value on it.
+            row.tickY = row.valueInBar and (row.barY + row.barH - 3) or (row.barY - 1)
+            row.tickH = row.valueInBar and 4 or (row.barH + 2)
             row.ticks = nil
             if style.ticks and row.metric.lines and row.barW > 0 then
                 row.ticks = {}
@@ -164,9 +191,10 @@ function Vitals:update()
 end
 
 local function color(c, alpha) return alpha or c.a or 1, c.r, c.g, c.b end
+local outline = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
 
 function Vitals:prerender()
-    local opacity = tonumber(HudSettings.get(self.playerNum, "opacity")) or 0.6
+    local opacity = self.opacity or 0.6
     if opacity > 0 then self:drawRect(0, 0, self.width, self.height, opacity, 0.045, 0.047, 0.05) end
 end
 
@@ -177,12 +205,11 @@ function Vitals:render()
     local line, pad, tones, colW = style.line, style.pad, style.tones, style.colW
     if #self.rows == 0 then
         self:hideTip()
-        self:drawText(HudSettings.get(self.playerNum, "onlyProblems") and "All well" or "No stats chosen", pad, 4,
+        self:drawText(self.emptyText or "", pad, 4,
             colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
         return
     end
     local hovered = self:isMouseOver() and self:rowAt(self:getMouseX(), self:getMouseY()) or nil
-    local inBar, beside = style.values == "bar", style.values == "beside"
     local m, t = colors.muted, colors.text
     for _, row in ipairs(self.rows) do
         if row.shown and row.heading then
@@ -197,23 +224,24 @@ function Vitals:render()
             if row.name then self:drawText(row.name, row.barX - row.nameWidth, y, t.r, t.g, t.b, 1, UIFont.Small) end
             if row.barW > 0 then
                 self:drawRect(row.barX, row.barY, row.barW, row.barH, color(colors.line))
-                self:drawRect(row.barX, row.barY, row.barW * row.fraction, row.barH, inBar and 0.7 or 1, tone.r, tone.g, tone.b)
+                self:drawRect(row.barX, row.barY, row.barW * row.fraction, row.barH, row.valueInBar and 0.7 or 1, tone.r, tone.g, tone.b)
                 if row.ticks then
-                    for _, tx in ipairs(row.ticks) do self:drawRect(tx, row.barY - 1, 1, row.barH + 2, 0.7, 0.92, 0.92, 0.9) end
+                    for _, tx in ipairs(row.ticks) do self:drawRect(tx, row.tickY, 1, row.tickH, 0.7, 0.92, 0.92, 0.9) end
                 end
-                if inBar then
-                    -- A dark shadow keeps the value readable on any fill.
-                    local cx = row.barX + row.barW / 2
-                    self:drawTextCentre(row.text, cx + 1, y + 1, 0, 0, 0, 0.85, UIFont.Small)
-                    self:drawTextCentre(row.text, cx, y, t.r, t.g, t.b, 1, UIFont.Small)
+                if row.valueInBar then
+                    -- A dark outline keeps the value readable on any fill.
+                    for _, d in ipairs(outline) do
+                        self:drawTextCentre(row.text, row.valueX + d[1], y + d[2], 0, 0, 0, 0.9, UIFont.Small)
+                    end
+                    self:drawTextCentre(row.text, row.valueX, y, t.r, t.g, t.b, 1, UIFont.Small)
                 end
             end
             if row.trend ~= 0 then self:drawText(row.trend > 0 and "^" or "v", row.trendX, y, m.r, m.g, m.b, 1, UIFont.Small) end
-            if beside then self:drawText(row.text, row.trendX + row.trendWidth + 2, y, tone.r, tone.g, tone.b, 1, UIFont.Small) end
+            if row.valueBeside then self:drawText(row.text, row.trendX + row.trendWidth + 2, y, tone.r, tone.g, tone.b, 1, UIFont.Small) end
         end
     end
-    if self.more > 0 then
-        self:drawText("+" .. self.more .. " more (screen edge)", pad, self.moreY, colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
+    if self.moreText then
+        self:drawText(self.moreText, pad, self.moreY, colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
     end
     self:showTip(hovered)
 end

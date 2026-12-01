@@ -4881,7 +4881,7 @@ local function begin(player, mode, collectNearby, tier, switching)
         message = "Checking supplies and training requirements.", rejected = {}, careNeeds = {}, failures = 0}
     if player:getSquare() then ActionYield.rememberPosition(state, player) end
     -- A one-off First aid job leaves a remembered Autopilot to resume.
-    if mode~="treat" then Recovery.remember(player,recovery) end
+    if mode~="treat" then Recovery.rememberJob(player,mode,tier) end
     -- A job the player just chose starts at once: the opening left for other
     -- actions is for the gaps between them, not for this first choice.
     if mode=="treat" then
@@ -5091,22 +5091,37 @@ function Controller.prepare(player, collectNearby, showNearby, force)
     return report
 end
 
--- Recovery that was on when the survivor was last played goes on after loading.
+-- The job left running when the survivor was last played (Autopilot, training,
+-- practice or a tier) goes on after loading. After an automatic rejoin with no
+-- job left running, Autopilot takes over: nobody is at the keyboard.
 local resumed={}
 local resumeAfterMs=5000
+
+-- mode, tier, why: what to start after this load, or nil.
+local function resumeChoice(player)
+    local rejoined = false
+    local Rejoin = package.loaded["AutoMindful/Rejoin"]
+    if Rejoin and Rejoin.takeAutomaticJoin then rejoined = Rejoin.takeAutomaticJoin() end
+    local mode, tier = Recovery.rememberedJob(player)
+    if mode and Options.resumeRecovery() then return mode, tier, "resume" end
+    if not mode and rejoined and Options.rejoinAutopilot() then return "recovery", nil, "rejoin" end
+end
+
 function Controller.resumeAfterLoad(player)
     local now=getTimestampMs()
     local at=resumed[player]
     if at==true then return end
     if not at then resumed[player]={at=now,tries=0}; return end
     if now>=at.at and now-at.at<resumeAfterMs*2^at.tries then return end
-    if player:isAsleep() then resumed[player]={at=now,tries=at.tries}; return end
-    resumed[player]=true
-    if not Recovery.remembered(player) or not Options.resumeRecovery() or player:isDead() then return end
-    local started,message=Controller.start(player,"recovery",Recovery.collectNearby(player))
-    Log.headline(player,"recovery.resumed","started",started,"message",message,"try",at.tries+1)
+    if player:isAsleep() then at.at=now; return end
+    if player:isDead() then resumed[player]=true; return end
+    -- Chosen once: the rejoin's word is used up when read.
+    if at.mode==nil and not at.chosen then at.mode, at.tier, at.why = resumeChoice(player); at.chosen=true end
+    if not at.mode then resumed[player]=true; return end
+    local started,message=Controller.start(player,at.mode,Recovery.collectNearby(player),at.tier)
+    Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1)
     -- Lifestyle may still be loading. It is not going to be after ten minutes.
-    if not started and at.tries<6 then resumed[player]={at=now,tries=at.tries+1} end
+    if not started and at.tries<6 then at.at, at.tries = now, at.tries+1 else resumed[player]=true end
 end
 
 local bagsLoaded = {}

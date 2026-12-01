@@ -29,7 +29,7 @@ local FILE = "AutoMindful/rejoin.txt"
 -- since: when the first of the tries in a row began (for "Keep trying for").
 -- pok: the game said the join under way connected (the evidence menuStart needs).
 -- last: when the last try began (a streak long cold starts again).
-local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok"}
+local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "joinedAuto"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -264,6 +264,9 @@ local function promote(data)
     if not data.pip or data.pip == "" or not data.puser or data.puser == "" then return false end
     data.ip, data.port, data.name, data.user = data.pip, data.pport, data.pname, data.puser
     local auto = data.pauto == "1"
+    -- Kept for the game about to load: its Lua starts afresh, so it reads this
+    -- back once (Rejoin.takeAutomaticJoin) to carry on with Autopilot.
+    data.joinedAuto = auto and "1" or nil
     data.pip, data.pport, data.pname, data.puser, data.pauto, data.pat, data.pok = nil, nil, nil, nil, nil, nil, nil
     -- A join the player made themselves: a fresh start, whatever held it.
     if not auto then data.tries, data.since, data.last, data.held, data.told = nil, nil, nil, nil, nil end
@@ -317,6 +320,17 @@ function Rejoin.menuStart()
     Rejoin.save(data)
 end
 
+-- Whether the game just loaded came from an automatic rejoin. Read once: a
+-- later respawn or load in the same session is not a rejoin.
+function Rejoin.takeAutomaticJoin()
+    if not isClient() then return false end
+    local data = Rejoin.load()
+    if data.joinedAuto ~= "1" then return false end
+    data.joinedAuto = nil
+    Rejoin.save(data)
+    return true
+end
+
 -- The character died on the server: the game's own Exit leads to the menu,
 -- where a new character is the player's to make, not a rejoin's.
 function Rejoin.died(player)
@@ -338,8 +352,42 @@ end
 
 -- ------------------------------------------------------------------ the tick
 
+-- A server whose mods changed, or that needs ones not installed yet, shows the
+-- game's Workshop screen before the join can go on. A join of ours presses its
+-- Install as soon as the game allows it (once it has the items' details), as
+-- the player would. A download that fails goes back to the connect screen with
+-- Disconnect, so the next try comes round as for any failed try. Returns true
+-- while that screen is up.
+function Rejoin.workshop()
+    local screen = ServerWorkshopItemScreen and ServerWorkshopItemScreen.instance
+    if not visible(screen) then Rejoin.installPressed, Rejoin.installGaveUp = nil, nil; return false end
+    if Rejoin.auto ~= true or not Options.rejoinInstallMods() then return true end
+    local prompt = read(function() return getText("UI_ServerWorkshopItemScreen_Prompt") end, nil)
+    local label = screen.label and screen.label.name
+    if Rejoin.installPressed and prompt and label and label ~= prompt then
+        -- The game put an error where its prompt was: this try failed.
+        if not Rejoin.installGaveUp then
+            Rejoin.installGaveUp = true
+            pcall(function() screen:onButtonDisconnect() end)
+        end
+        return true
+    end
+    local button = screen.installButton
+    local ready = button and (button.enable == true or read(function() return button:isEnabled() end, false) == true)
+    if ready and not Rejoin.installPressed then
+        Rejoin.installPressed = true
+        pcall(function() screen:onButtonInstall() end)
+    end
+    local data = Rejoin.data or Rejoin.load()
+    local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
+    Rejoin.show({{"Rejoining ", colors.muted}, {name, colors.text}},
+        {{Rejoin.installPressed and "Installing the mods the server needs first." or "Waiting for the list of mods the server needs.", colors.muted}}, false)
+    return true
+end
+
 function Rejoin.tick()
     if not Options.autoRejoin() or Rejoin.cancelled then Rejoin.hide(); return end
+    if Rejoin.workshop() then return end
     local failed = Rejoin.failedTry()
     local data = Rejoin.data or Rejoin.load()
     Rejoin.data = data

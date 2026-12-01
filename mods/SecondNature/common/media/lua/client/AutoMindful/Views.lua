@@ -527,6 +527,8 @@ function Views.settings(window)
     choice(window, rows, "rejoinDelay")
     choice(window, rows, "rejoinInterval")
     choice(window, rows, "rejoinFor")
+    toggle(window, rows, "rejoinInstallMods")
+    toggle(window, rows, "rejoinAutopilot")
     head(rows, "Diagnostics")
     choice(window, rows, "logLevel")
     return rows

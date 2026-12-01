@@ -383,6 +383,7 @@ function Controller.stop(player, reason, cause, nativeReason)
     end
     MaskRestore.observe(player,state.maskRestore,queueFor(player))
     if cause ~= "switch" and state.mode ~= "treat" then Recovery.remember(player, false) end
+    if cause ~= "switch" and Controller.settleResume then Controller.settleResume(player) end
     Recovery.ended(player)
     state.parkedTrip, state.aidTry, state.bedTry, state.lastResort, state.dressTry = nil, nil, nil, nil, nil
     state.dressBusy, state.dressLoans, state.aidLoans, state.aidIdle = nil, nil, nil, nil
@@ -3192,6 +3193,8 @@ function Controller.finishTierGoal(player,state)
     state.active,state.trainingKind=false,nil
     closePractice(state)
     if state.pending then clearOwned(player,state) end
+    -- Reached: nothing to carry on with after loading.
+    Recovery.rememberJob(player,nil)
     state.endPhase,state.endMessage="complete","Reached "..(Tiers.label(goal.kind,goal.target) or "the selected tier")..". Practice finished."
     setPhase(state,state.endPhase,state.endMessage)
     showSessionEnd(player,state)
@@ -4881,7 +4884,12 @@ local function begin(player, mode, collectNearby, tier, switching)
         message = "Checking supplies and training requirements.", rejected = {}, careNeeds = {}, failures = 0}
     if player:getSquare() then ActionYield.rememberPosition(state, player) end
     -- A one-off First aid job leaves a remembered Autopilot to resume.
-    if mode~="treat" then Recovery.rememberJob(player,mode,tier) end
+    -- First aid leaves a remembered Autopilot to resume, nothing else: a
+    -- training it replaced is not running any more.
+    if mode~="treat" then Recovery.rememberJob(player,mode,tier)
+    elseif Recovery.rememberedJob(player)~="recovery" then Recovery.rememberJob(player,nil) end
+    -- A job the player starts settles what was waiting to carry on after loading.
+    if not Controller.resuming and Controller.settleResume then Controller.settleResume(player) end
     -- A job the player just chose starts at once: the opening left for other
     -- actions is for the gaps between them, not for this first choice.
     if mode=="treat" then
@@ -4940,6 +4948,9 @@ function Controller.launch(player, mode, collectNearby, tier)
         return false,reason
     end
     state.session=nil -- one continuous sitting, not a completed session card
+    -- The job to carry on with is the one being switched to, even if the
+    -- connection drops before it has started.
+    Recovery.rememberJob(player,mode,tier)
     Controller.stop(player,"Switching to "..modeTitles[mode]..".","switch")
     state.switchTo={mode=mode,collect=collectNearby,tier=tier,expires=getTimestampMs()+switchTimeout}
     local started,message=Controller.continueSwitch(player,state)
@@ -5097,14 +5108,28 @@ end
 local resumed={}
 local resumeAfterMs=5000
 
+-- Whether this load came from an automatic rejoin; read once.
+local function takeRejoin()
+    local ok, Rejoin = pcall(require, "AutoMindful/Rejoin")
+    if not ok or type(Rejoin) ~= "table" or not Rejoin.takeAutomaticJoin then return false end
+    local read, rejoined = pcall(Rejoin.takeAutomaticJoin)
+    return read and rejoined == true
+end
+
 -- mode, tier, why: what to start after this load, or nil.
 local function resumeChoice(player)
-    local rejoined = false
-    local Rejoin = package.loaded["AutoMindful/Rejoin"]
-    if Rejoin and Rejoin.takeAutomaticJoin then rejoined = Rejoin.takeAutomaticJoin() end
+    local rejoined = takeRejoin()
     local mode, tier = Recovery.rememberedJob(player)
     if mode and Options.resumeRecovery() then return mode, tier, "resume" end
     if not mode and rejoined and Options.rejoinAutopilot() then return "recovery", nil, "rejoin" end
+end
+
+-- The player started or stopped a job themselves: nothing is carried on after
+-- loading any more, and an automatic rejoin's word is used up.
+function Controller.settleResume(player)
+    if resumed[player]==true then return end
+    resumed[player]=true
+    takeRejoin()
 end
 
 function Controller.resumeAfterLoad(player)
@@ -5118,10 +5143,19 @@ function Controller.resumeAfterLoad(player)
     -- Chosen once: the rejoin's word is used up when read.
     if at.mode==nil and not at.chosen then at.mode, at.tier, at.why = resumeChoice(player); at.chosen=true end
     if not at.mode then resumed[player]=true; return end
-    local started,message=Controller.start(player,at.mode,Recovery.collectNearby(player),at.tier)
+    Controller.resuming=true
+    local ok,started,message=pcall(Controller.start,player,at.mode,Recovery.collectNearby(player),at.tier)
+    Controller.resuming=nil
+    if not ok then started,message=false,tostring(started) end
     Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1)
-    -- Lifestyle may still be loading. It is not going to be after ten minutes.
-    if not started and at.tries<6 then at.at, at.tries = now, at.tries+1 else resumed[player]=true end
+    -- Lifestyle may still be loading. It is not going to be after ten minutes:
+    -- a job that still will not start is not carried on next time either.
+    if started then resumed[player]=true
+    elseif at.tries<6 then at.at, at.tries = now, at.tries+1
+    else
+        resumed[player]=true
+        if at.why=="resume" then Recovery.rememberJob(player,nil) end
+    end
 end
 
 local bagsLoaded = {}

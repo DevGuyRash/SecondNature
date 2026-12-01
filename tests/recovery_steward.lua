@@ -493,6 +493,17 @@ do
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(off) end
     assert(not C.status(off).active)
     package.loaded["AutoMindful/Rejoin"]=nil
+    -- The player's own Stop during the wait before carrying on wins: nothing starts.
+    local waiting=survivor(); waiting.data.SecondNatureResume="meditation"
+    T.now=T.now+250; Events.OnPlayerUpdate.callback(waiting)
+    assert(C.start(waiting,"recovery",false)); C.stop(waiting)
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(waiting) end
+    assert(not C.status(waiting).active,"Stop settles what was waiting to carry on")
+    -- A remembered job that never starts (here an unknown mode) is tried for a
+    -- while, then forgotten.
+    local stale=survivor(); stale.data.SecondNatureResume="retired-mode"
+    for _=1,4000 do T.now=T.now+1000; Events.OnPlayerUpdate.callback(stale) end
+    assert(not C.status(stale).active and stale.data.SecondNatureResume==nil,tostring(stale.data.SecondNatureResume))
 end
 passed("only Stop ends it; setbacks back off, are announced, and the job left running survives a reload or a rejoin")
 

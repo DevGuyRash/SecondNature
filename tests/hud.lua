@@ -169,6 +169,21 @@ do
     HudSettings.reset(0, "all")
     assert(HudSettings.get(0, "width") == 230 and HudSettings.get(0, "theme") == "field" and HudSettings.get(0, "vitals.x") == 123)
     HudSettings.set(0, "vitals.x", nil)
+    -- Settings from before 0.9 had one background for both panels: the
+    -- figure's starts from it (once); the Vitals panel keeps it.
+    D.files["AutoMindful/hud-0.txt"] = "opacity=0\nwidth=260\n"
+    HudSettings.forget()
+    assert(HudSettings.get(0, "bodyOpacity") == 0 and HudSettings.get(0, "opacity") == 0 and HudSettings.get(0, "width") == 260)
+    HudSettings.set(0, "bodyOpacity", 0.5)
+    HudSettings.forget()
+    assert(HudSettings.get(0, "bodyOpacity") == 0.5, "migrated once, then the player's")
+    HudSettings.reset(0, "all"); HudSettings.set(0, "opacity", nil)
+    -- Reset everything brings the panels back too, even hidden with the HUD key.
+    HudSettings.store(0).hidden = true
+    HudSettings.reset(0, "all")
+    assert(HudSettings.store(0).hidden == nil)
+    -- A temperature line of 0 counts any step off as past it, and 37 exactly as fine (not a broken number).
+    assert(Metrics.severity(all.TEMPERATURE, 37, 0) == 0 and Metrics.severity(all.TEMPERATURE, 37.1, 0) > 0.25)
     -- Sliders on their steps and inside their range: 237 px is 240; 9999 is 600; 72% shows as "72%".
     local width = HudSettings.byKey.width
     assert(HudSettings.clampSlider(width, 237) == 240 and HudSettings.clampSlider(width, 9999) == 600)
@@ -386,6 +401,12 @@ do
     for _, row in ipairs(vitals.rows) do if row.metric then ys[row.y] = true end end
     for _ in pairs(ys) do lines = lines + 1 end
     assert(lines > 1 and vitals.width <= 300, "wraps")
+    -- The strip draws no headings: a folded group's stats still show there, and
+    -- it sizes itself to its cells, so it has no resize grip.
+    HudSettings.setFolded(0, "Survival", true)
+    tick(vitals)
+    assert(vitals.rows[2].label == "Health" and not vitals:inGrip(vitals.width - 4, vitals.height - 4))
+    HudSettings.setFolded(0, "Survival", false)
     function getPlayerScreenWidth() return 800 end
     HudSettings.set(0, "columns", nil)
     tick(vitals)
@@ -417,13 +438,23 @@ do
     assert(vitals.x == x0 + 100 and vitals.y == y0 + 60, vitals.x .. "," .. vitals.y)
     D.button = false; vitals:onMouseUpOutside(0, 0)
     assert(not vitals.moving and HudSettings.get(0, "vitals.x") == x0 + 100 and HudSettings.get(0, "vitals.y") == y0 + 60)
-    -- The title bar drags at once.
+    -- The title bar holds like the rest: a quick drag across it moves nothing.
     D.button, D.mouseX, D.mouseY = true, 300, 300
     vitals:onMouseDown(20, 5)
+    D.now = D.now + 100; D.mouseX = 330; vitals:update()
+    assert(not vitals.moving)
+    D.button = false; vitals:onMouseUp(20, 5)
+    assert(HudSettings.get(0, "vitals.x") == x0 + 100)
+    -- Hold to move set to Instant: a press moves it at once, anywhere.
+    HudSettings.set(0, "hold", 0)
+    vitals:update()
+    D.button, D.mouseX, D.mouseY = true, 300, 300
+    vitals:onMouseDown(20, 60)
     assert(vitals.moving)
     D.mouseX = 330; vitals:update()
-    D.button = false; vitals:onMouseUp(20, 5)
+    D.button = false; vitals:onMouseUp(20, 60)
     assert(HudSettings.get(0, "vitals.x") == x0 + 130)
+    HudSettings.set(0, "hold", nil)
     -- Locked: no hold moves it.
     HudSettings.set(0, "lock", true)
     vitals:update()
@@ -465,6 +496,8 @@ do
     vitals.javaObject = {setConsumeMouseEvents = function(_, v) consumed = v end}
     D.aiming = true; vitals:update()
     assert(consumed == false and vitals.passing)
+    -- The panel's own handlers let the click go too (nil: not consumed), and nothing starts.
+    assert(vitals:onMouseDown(20, 60) == nil and vitals.press == nil and vitals:onMouseUp(20, 60) == nil and vitals:onRightMouseUp(20, 60) == nil)
     D.aiming = false; vitals:update()
     assert(consumed == true and not vitals.passing)
     HudSettings.set(0, "clickThrough", false)
@@ -656,6 +689,7 @@ do
     local function drag(panel, dx, dy)
         D.button, D.mouseX, D.mouseY = true, 100, 100
         panel:onMouseDown(10, 5)
+        D.now = D.now + 500; panel:update()
         D.mouseX, D.mouseY = 100 + dx, 100 + dy; panel:update()
         D.button = false; panel:onMouseUp(10, 5)
     end

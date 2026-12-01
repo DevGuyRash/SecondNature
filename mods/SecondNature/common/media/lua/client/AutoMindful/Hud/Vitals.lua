@@ -68,6 +68,8 @@ function Vitals:collect(now)
         self.metricsRevision = HudSettings.revision
     end
     local grouped = HudSettings.get(num, "grouped") == true
+    -- The strip draws no headings, so nothing in it can be folded away.
+    local strip = HudSettings.get(num, "columns") == "strip"
     local trend = HudSettings.get(num, "trend") == true
     local look = self.look
     local rows, heading = {}, nil
@@ -81,7 +83,7 @@ function Vitals:collect(now)
                 local s = Metrics.severity(metric, value, warn, player)
                 if problem then problems, worst = problems + 1, math.max(worst, s) end
                 if grouped and (not heading or heading.heading ~= metric.group) then
-                    heading = {heading = metric.group, folded = HudSettings.folded(num, metric.group), problems = 0, worst = 0, hidden = 0}
+                    heading = {heading = metric.group, folded = not strip and HudSettings.folded(num, metric.group), problems = 0, worst = 0, hidden = 0}
                     rows[#rows + 1] = heading
                 end
                 if heading and problem then heading.problems, heading.worst = heading.problems + 1, math.max(heading.worst, s) end
@@ -524,6 +526,12 @@ function Vitals:rowAt(x, y)
     for _, row in ipairs(self.rows) do
         if row.shown and row.left and x >= row.left and x < row.right and y >= row.top and y < row.bottom then return row end
     end
+end
+
+-- The strip sizes itself to its cells: no grip to resize it.
+function Vitals:inGrip(x, y)
+    if self.style and self.style.strip then return false end
+    return Panel.inGrip(self, x, y)
 end
 
 -- A click on a heading folds or opens its group.

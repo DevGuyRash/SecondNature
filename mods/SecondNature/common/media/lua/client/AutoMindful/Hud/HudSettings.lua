@@ -34,11 +34,11 @@ HudSettings.schema = {
             {250, "Short", "Hold the button a quarter of a second, then drag."},
             {400, "Normal", "Hold the button for 0.4 seconds, then drag. A click, or a quick press while fighting, never moves it."},
             {700, "Long", "Hold the button for 0.7 seconds, then drag."}},
-        tip = "How long to hold the mouse button on a panel before it follows the mouse. A quick click never moves it, so a panel stays put while you fight or move. The title bar drags at once."},
+        tip = "How long to hold the mouse button on a panel (or a stat in the settings) before it follows the mouse. A quick click never moves it, so a panel stays put while you fight or move."},
     {key = "clickThrough", section = "panel", kind = "toggle", default = true, label = "Clicks pass through while aiming",
         tip = "While you aim (holding right-click), a swing or shot over a panel reaches the world instead of the panel."},
     {key = "title", section = "panel", kind = "toggle", default = true, label = "Title bar",
-        tip = "A slim bar on top with the panel's name and how things stand at a glance; drag it to move the panel at once."},
+        tip = "A slim bar on top with the panel's name and how things stand at a glance."},
     {key = "hint", section = "panel", kind = "toggle", default = true, label = "Right-click hint",
         tip = "A faint \"Right-click for options\" while the pointer is over a panel."},
     {key = "keyAction", section = "panel", kind = "choice", default = "toggle", label = "HUD key",
@@ -154,6 +154,16 @@ local function decode(text)
     return tonumber(text) or text
 end
 
+-- Settings from before 0.9 had one background for both panels: the figure's
+-- starts from it.
+local function migrate(store)
+    if store.settings == nil then
+        if store.bodyOpacity == nil and type(store.opacity) == "number" then store.bodyOpacity = store.opacity end
+        store.settings = 2
+    end
+    return store
+end
+
 local function load(playerNum)
     local store = {}
     if getFileReader then
@@ -174,7 +184,7 @@ end
 
 function HudSettings.store(playerNum)
     playerNum = playerNum or 0
-    stores[playerNum] = stores[playerNum] or load(playerNum)
+    stores[playerNum] = stores[playerNum] or migrate(load(playerNum))
     return stores[playerNum]
 end
 
@@ -260,6 +270,8 @@ function HudSettings.reset(playerNum, tab)
             store[key] = nil
         end
     end
+    -- Everything back means the panels showing too, not still hidden by the HUD key.
+    if tab == "all" then store.hidden = nil end
     HudSettings.save(playerNum)
     changed()
 end
@@ -403,14 +415,19 @@ function HudSettings.same(a, b) return a ~= nil and b ~= nil and math.abs(a - b)
 
 -- The look now: the theme, its accent (or the chosen one), the colour ramp,
 -- smooth or stepped, quiet when fine, the bar, the font.
+local looks = {}
 function HudSettings.look(playerNum)
+    local cached = looks[playerNum or 0]
+    if cached and cached.revision == HudSettings.revision then return cached end
     local theme = Style.themeById[HudSettings.get(playerNum, "theme")] or Style.themes[1]
     local accentId = HudSettings.get(playerNum, "accent")
     local accent = Style.accentById[accentId ~= "theme" and accentId or theme.accent] or Style.accents[1]
-    return {theme = theme, accent = accent.color, ramp = HudSettings.get(playerNum, "palette"),
+    cached = {theme = theme, accent = accent.color, ramp = HudSettings.get(playerNum, "palette"),
         steps = HudSettings.get(playerNum, "gradient") == "steps", calm = HudSettings.get(playerNum, "calm") == true,
         bar = HudSettings.get(playerNum, "bar"), font = Style.font(HudSettings.get(playerNum, "font")),
-        shadow = theme.shadow == true}
+        shadow = theme.shadow == true, revision = HudSettings.revision}
+    looks[playerNum or 0] = cached
+    return cached
 end
 
 -- good, warning and bad as single colours (badges, tooltips): from the ramp.
@@ -421,6 +438,6 @@ function HudSettings.tones(playerNum)
         muted = Theme.colors.muted}
 end
 
-function HudSettings.forget() stores = {} end
+function HudSettings.forget() stores, looks = {}, {} end
 
 return HudSettings

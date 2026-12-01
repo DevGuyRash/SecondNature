@@ -375,7 +375,8 @@ function Metrics.severity(metric, value, warn, player)
     end
     if metric.calories then return Metrics.problem(metric, value, warn, player) and 0.45 or 0 end
     if metric.ideal then
-        local off, line = math.abs(value - metric.ideal), warn or 1
+        -- (A line of 0 counts any step off as past it.)
+        local off, line = math.abs(value - metric.ideal), math.max(warn or 1, 1e-6)
         if off <= line then return 0.25 * off / line end
         return 0.25 + 0.75 * clamp01((off - line) / (3 * line))
     end
@@ -425,7 +426,9 @@ end
 -- (Hunger as Food) and its percentage the other way.
 function Metrics.labelFor(metric, flipped)
     if not flipped then return metric.label end
-    return metric.reserve or (metric.label .. " left")
+    if metric.reserve then return metric.reserve end
+    metric.leftLabel = metric.leftLabel or (metric.label .. " left")
+    return metric.leftLabel
 end
 
 function Metrics.text(metric, value, flipped, player)

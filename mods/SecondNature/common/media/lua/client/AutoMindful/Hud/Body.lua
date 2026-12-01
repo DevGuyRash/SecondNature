@@ -365,6 +365,7 @@ end
 -- the end; where the game has none to give, Second Nature's own entries.
 -- Anywhere else on the panel: the HUD's quick menu.
 function Body:onRightMouseUp(x, y)
+    if self.passing then return nil end
     local Hud = require "AutoMindful/Hud/Hud"
     local typeName = self:partAt(x, y)
     local part = typeName and self:part(typeName)

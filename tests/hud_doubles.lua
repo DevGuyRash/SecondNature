@@ -13,10 +13,12 @@ local D = {now = 1000, mouseX = 0, mouseY = 0, button = false, drawn = {}, drawn
 function getTimestampMs() return D.now end
 function getTimestamp() return math.floor(D.now / 1000) end
 UIFont = {Small = 1, Medium = 2, Large = 3}
--- Every font 16 px high, 7 px a letter.
-function getTextManager() return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #tostring(t) * 7 end} end
-function getCore() return {getOptionDisplayAsCelsius = function() return true end, isDoingTextEntry = function() return false end,
-    getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end} end
+-- Every font 16 px high, 7 px a letter. (One object each, as the game's are.)
+local textManager = {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #t * 7 end}
+function getTextManager() return textManager end
+local core = {getOptionDisplayAsCelsius = function() return true end, isDoingTextEntry = function() return false end,
+    getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end}
+function getCore() return core end
 function getTexture() return nil end
 function getMouseX() return D.mouseX end
 function getMouseY() return D.mouseY end

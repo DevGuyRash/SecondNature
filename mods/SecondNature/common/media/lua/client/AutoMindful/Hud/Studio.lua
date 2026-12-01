@@ -1,8 +1,9 @@
 -- The HUD settings window: every HUD setting (HudSettings.schema) on five
 -- tabs, with the panels on screen as the live preview.
 --   Stats: each stat's checkbox, how it shows, which way it counts and its
---     value now; drag a stat by its handle (or hold its row) to reorder it in
---     its group; each group can be hidden, shown all or none.
+--     value now; hold a stat a moment, then drag it to reorder it in its
+--     group (Hold to move sets how long); each group can be hidden, shown all
+--     or none.
 --   Warnings: where each stat starts to count as a problem, on a slider
 --     notched at the moodle's tiers.
 --   Layout, Style, Body: switches, choices and sliders.
@@ -47,7 +48,8 @@ function Studio:new(player)
     local o = ISPanel.new(self, math.max(0, math.min(x, sw - width)), math.max(0, math.min(y, sh - 60)), width, height)
     o.player, o.playerNum, o.tab, o.scroll = player, num, "stats", 0
     o.background, o.border = false, false
-    o.values, o.nextValues = {}, 0
+    o.values, o.texts, o.flippedTexts, o.nextValues = {}, {}, {}, 0
+    o.swatch, o.tabBoxes = {}, {}
     return o
 end
 
@@ -84,7 +86,7 @@ function Studio:build()
     local line = self.line
     if self.tab == "stats" or self.tab == "warnings" then
         local text = self.tab == "stats"
-            and "Tick the stats to show. Drag a stat by its handle (or hold its row) to reorder it. Hover anything for what it is."
+            and "Tick the stats to show. Hold a stat a moment, then drag it to reorder it. Hover anything for what it is."
             or "Drag where each stat starts to count as a problem: its colour turns there, and Only show problems shows it from there. The notches are the moodle's tiers."
         add({kind = "note", text = text, h = #Theme.wrap(text, self.width - 2 * self.pad - 8, self.font) * line + 10})
         local group
@@ -154,7 +156,7 @@ function Studio:update()
     local t = now()
     if t >= self.nextValues then
         self.nextValues = t + Studio.valuesMs
-        self.values = {}
+        self.values, self.texts, self.flippedTexts = {}, {}, {}
     end
     self:track()
 end
@@ -176,9 +178,10 @@ function Studio:track()
             self:clampScroll()
         end
     elseif press.kind == "stat" then
-        if not press.dragging and (press.handle or now() - press.at >= Studio.holdMs) and math.abs(my - press.my) <= 8 then
-            press.dragging = true
-        end
+        -- Held still a moment (Hold to move, at least a short hold): then it drags.
+        if math.abs(my - press.my) > 8 and not press.dragging then press.wandered = true end
+        local hold = math.max(Studio.holdMs, tonumber(HudSettings.get(self.playerNum, "hold")) or 400)
+        if not press.dragging and not press.wandered and now() - press.at >= hold then press.dragging = true end
         if press.dragging then press.targetY = self:getMouseY() end
     end
 end
@@ -202,11 +205,11 @@ function Studio:render()
     local overClose = self:isMouseOver() and self:over(cx - 4, 4, line + 8, line + 8)
     if overClose then Style.box(self, cx - 4, 4, line + 8, line + 8, 4, 0.12, theme.text) end
     Style.text(self, "x", cx + line / 2, 6, overClose and theme.text or theme.muted, 1, font, "centre")
-    self.closeBox = {cx - 4, 4, line + 8, line + 8}
+    self.closeBox = self.closeBox or {}
+    self.closeBox[1], self.closeBox[2], self.closeBox[3], self.closeBox[4] = cx - 4, 4, line + 8, line + 8
     -- Tabs.
     local x, ty = pad, self.headerH
-    self.tabBoxes = {}
-    for _, tab in ipairs(HudSettings.tabs) do
+    for index, tab in ipairs(HudSettings.tabs) do
         local w = Theme.width(tab.label, font) + 20
         local selected = tab.id == self.tab
         local over = self:isMouseOver() and self:over(x, ty, w, self.tabsH)
@@ -216,7 +219,9 @@ function Studio:render()
             Style.box(self, x, ty + 2, w, self.tabsH - 4, 5, theme.hover.a * 1.5, theme.hover)
         end
         Style.text(self, tab.label, x + w / 2, ty + math.floor((self.tabsH - line) / 2), selected and look.accent or (over and theme.text or theme.muted), 1, font, "centre")
-        self.tabBoxes[#self.tabBoxes + 1] = {x, ty, w, self.tabsH, tab}
+        local box = self.tabBoxes[index] or {}
+        box[1], box[2], box[3], box[4], box[5] = x, ty, w, self.tabsH, tab
+        self.tabBoxes[index] = box
         x = x + w + 4
     end
     self:drawRect(pad, self.bodyTop - 1, self.width - 2 * pad, 1, 0.08, 1, 1, 1)
@@ -248,7 +253,8 @@ function Studio:drawItem(item, y, hovered, look)
         Style.box(self, pad - 6, y, self.width - 2 * pad + 2, item.h, 5, theme.hover.a, theme.hover)
     end
     if kind == "note" then
-        local lines = Theme.wrap(item.text, self.width - 2 * pad - 8, font)
+        item.lines = item.lines or Theme.wrap(item.text, self.width - 2 * pad - 8, font)
+        local lines = item.lines
         for index, text in ipairs(lines) do Style.text(self, text, pad, y + 4 + (index - 1) * line, theme.muted, 1, font) end
     elseif kind == "section" then
         self:drawHeading(item.title, y, look, nil)
@@ -295,14 +301,16 @@ function Studio:drawHeading(title, y, look, rightWidth)
 end
 
 -- A small text button: returns its box.
-function Studio:smallButton(text, xRight, y, look, active)
+function Studio:smallButton(text, xRight, y, look, active, box)
     local font, line = self.font, self.line
     local w = Theme.width(text, font) + 14
     local x = xRight - w
     local over = self:isMouseOver() and self:over(x, y, w, line + 4)
     Style.box(self, x, y, w, line + 4, 4, active and 0.85 or (over and 0.16 or 0.07), active and look.accent or look.theme.text)
     Style.text(self, text, x + w / 2, y + 2, active and look.theme.bg or (over and look.theme.text or look.theme.muted), 1, font, "centre")
-    return {x, y, w, line + 4}
+    box = box or {}
+    box[1], box[2], box[3], box[4] = x, y, w, line + 4
+    return box
 end
 
 function Studio:drawGroup(item, y, look)
@@ -310,12 +318,13 @@ function Studio:drawGroup(item, y, look)
     local hidden = HudSettings.groupHidden(num, item.group)
     local right = self.width - self.pad
     local by = y + 6
-    item.buttons = {}
+    local b = item.buttons or {}
+    item.buttons = b
     if self.tab == "stats" then
-        item.buttons.none = self:smallButton("None", right, by, look); right = item.buttons.none[1] - 4
-        item.buttons.all = self:smallButton("All", right, by, look); right = item.buttons.all[1] - 4
+        b.none = self:smallButton("None", right, by, look, false, b.none); right = b.none[1] - 4
+        b.all = self:smallButton("All", right, by, look, false, b.all); right = b.all[1] - 4
     end
-    item.buttons.hide = self:smallButton(hidden and "Hidden" or "Shown", right, by, look, not hidden); right = item.buttons.hide[1] - 4
+    b.hide = self:smallButton(hidden and "Hidden" or "Shown", right, by, look, not hidden, b.hide); right = b.hide[1] - 4
     self:drawHeading(item.group, y, look, self.width - self.pad - right)
 end
 
@@ -356,7 +365,8 @@ function Studio:drawSlider(item, y, look)
     self:drawRect(x + w * d, cy - 5, 1, 10, 0.35, theme.text.r, theme.text.g, theme.text.b)
     Style.box(self, x + w * f - 6, cy - 6, 12, 12, 6, 1, theme.text)
     Style.text(self, HudSettings.format(entry, value), self.width - self.pad, cy - math.floor(self.line / 2), theme.text, 1, self.font, "right")
-    item.track = {x, w}
+    item.track = item.track or {}
+    item.track[1], item.track[2] = x, w
 end
 
 -- Set a slider from where the mouse is on it.
@@ -382,6 +392,18 @@ function Studio:valueOf(metric)
     return v or nil
 end
 
+-- Its value as text, made once per reading (not every frame).
+function Studio:valueText(metric, flipped)
+    local texts = flipped and self.flippedTexts or self.texts
+    local text = texts[metric.id]
+    if text == nil then
+        local value = self:valueOf(metric)
+        text = value and Metrics.text(metric, value, flipped, self.player) or "-"
+        texts[metric.id] = text
+    end
+    return text
+end
+
 local modeWords = {auto = "Auto", always = "Always", problem = "If a problem", off = "Off"}
 function Studio:drawStat(item, y, hovered, look)
     local num, metric = self.playerNum, item.metric
@@ -398,7 +420,8 @@ function Studio:drawStat(item, y, hovered, look)
     Style.box(self, bx, y + math.floor(item.h / 2) - 7, 14, 14, 3, on and 0.95 or 0.14, on and look.accent or theme.text)
     local tick = on and Style.texture("check")
     if tick then self:drawTextureScaled(tick, bx + 1, y + math.floor(item.h / 2) - 6, 12, 12, 1, theme.bg.r, theme.bg.g, theme.bg.b) end
-    item.check = {bx - 2, y, 18, item.h}
+    item.check = item.check or {}
+    item.check[1], item.check[2], item.check[3], item.check[4] = bx - 2, y, 18, item.h
     local x = bx + 22
     local tex = texture(metric.icon)
     if tex then self:drawTextureScaledAspect(tex, x, cy, line, line, alpha, 1, 1, 1) end
@@ -407,8 +430,7 @@ function Studio:drawStat(item, y, hovered, look)
     local label = Metrics.labelFor(metric, flipped)
     -- Right side: the value now, which way it counts, how it shows.
     local right = self.width - pad - 6
-    local value = self:valueOf(metric)
-    local valueText = value and Metrics.text(metric, value, flipped, self.player) or "-"
+    local valueText = self:valueText(metric, flipped)
     local vw = Theme.width("10.0 / 50", font)
     Style.text(self, valueText, right, cy, theme.faint, alpha, font, "right")
     right = right - vw - 8
@@ -422,7 +444,9 @@ function Studio:drawStat(item, y, hovered, look)
         Style.box(self, right - w, y + 3, w, item.h - 6, 4, over and 0.16 or 0.07, theme.text)
         Style.arrow(self, right - w + 6, y + math.floor(item.h / 2) - 2, 6, not down, alpha * 0.8, theme.muted)
         Style.text(self, text, right - w / 2 + 5, cy, over and theme.text or theme.muted, alpha, font, "centre")
-        item.dir = {right - w, y + 3, w, item.h - 6}
+        item.dirBox = item.dirBox or {}
+        item.dirBox[1], item.dirBox[2], item.dirBox[3], item.dirBox[4] = right - w, y + 3, w, item.h - 6
+        item.dir = item.dirBox
         right = right - w - 6
     end
     local mw = Theme.width("If a problem", font) + 14
@@ -430,9 +454,11 @@ function Studio:drawStat(item, y, hovered, look)
     local strong = mode == "always" or mode == "problem"
     Style.box(self, right - mw, y + 3, mw, item.h - 6, 4, strong and 0.22 or (overMode and 0.16 or 0.07), strong and look.accent or theme.text)
     Style.text(self, modeWords[mode], right - mw / 2, cy, strong and look.accent or (overMode and theme.text or theme.muted), alpha, font, "centre")
-    item.mode = {right - mw, y + 3, mw, item.h - 6}
+    item.mode = item.mode or {}
+    item.mode[1], item.mode[2], item.mode[3], item.mode[4] = right - mw, y + 3, mw, item.h - 6
     right = right - mw - 8
-    Style.text(self, Theme.fit(label, right - x, font), x, cy, theme.text, alpha, font)
+    if item.fitFor ~= label or item.fitWidth ~= right - x then item.fitFor, item.fitWidth, item.fit = label, right - x, Theme.fit(label, right - x, font) end
+    Style.text(self, item.fit, x, cy, theme.text, alpha, font)
 end
 
 -- The dragged stat follows the mouse; a line shows where it will land.
@@ -494,31 +520,35 @@ function Studio:drawWarning(item, y, look)
         return
     end
     local custom = not HudSettings.same(warn, metric.warn)
-    -- The words on the right: where it counts as a problem.
-    local words
-    if metric.ideal then words = "more than " .. string.format("%g", math.floor(warn * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and " C" or "") .. " off"
+    -- The words on the right: where it counts as a problem (made again when a setting changes).
+    local words = item.wordsRevision == HudSettings.revision and item.words
+    if words then
+    elseif metric.ideal then words = "more than " .. string.format("%g", math.floor(warn * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and " C" or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
     else
         -- As the panel reads it: a bar full when fine is a problem below the line.
         local down = HudSettings.direction(num, metric) == "left"
         words = (down and "below " or "above ") .. Metrics.text(metric, warn, flipped, self.player)
     end
+    item.words, item.wordsRevision = words, HudSettings.revision
     local ww = Theme.width(words, font)
     Style.text(self, words, self.width - pad, y + 4, custom and look.accent or theme.muted, 1, font, "right")
     if custom then
-        item.reset = self:smallButton("Reset", self.width - pad - ww - 8, y + 2, look)
+        item.reset = self:smallButton("Reset", self.width - pad - ww - 8, y + 2, look, false, item.resetBox)
+        item.resetBox = item.reset
     end
     -- The slider, as the bar on the panel reads (counting down: full is fine).
     local sx, sw = x, self.width - pad - x
     local sy = y + line + 9
     local lo, hi = metric.min, metric.max
-    if metric.ideal then lo, hi = 0, (metric.max - metric.min) / 2 end
+    -- Around an ideal: from a tenth of a degree (a line of 0 would count any step off).
+    if metric.ideal then lo, hi = (metric.max - metric.min) / 80, (metric.max - metric.min) / 2 end
     local f = (warn - lo) / (hi - lo)
     if flipped and not metric.ideal then f = 1 - f end
     f = math.max(0, math.min(1, f))
     local ramp, steps = look.ramp, look.steps
     -- The track coloured as the stat would be along it.
-    local seg, c = 24, {}
+    local seg, c = 24, self.swatch
     for i = 0, seg - 1 do
         local t = (i + 0.5) / seg
         local v = lo + (flipped and not metric.ideal and (1 - t) or t) * (hi - lo)
@@ -534,7 +564,9 @@ function Studio:drawWarning(item, y, look)
         end
     end
     Style.box(self, sx + sw * f - 6, sy - 4, 12, 12, 6, 1, theme.text)
-    item.track, item.lo, item.hi, item.flipped = {sx, sw}, lo, hi, flipped and not metric.ideal
+    item.track = item.trackBox or {}
+    item.track[1], item.track[2] = sx, sw
+    item.trackBox, item.lo, item.hi, item.flipped = item.track, lo, hi, flipped and not metric.ideal
 end
 
 function Studio:slideWarning(item, mx)
@@ -562,29 +594,39 @@ function Studio:drawScrollbar(look)
     local y = self.bodyTop + (self.bodyH - h) * self.scroll / (contentH - self.bodyH)
     local x = self.width - 7
     Style.pill(self, x, y, 4, h, (self.press and self.press.kind == "scroll") and 0.6 or 0.3, look.theme.text)
-    self.thumb = {x - 4, y, 12, h}
+    self.thumbBox = self.thumbBox or {}
+    self.thumbBox[1], self.thumbBox[2], self.thumbBox[3], self.thumbBox[4] = x - 4, y, 12, h
+    self.thumb = self.thumbBox
+end
+
+-- A footer button: returns its box (the same table each frame).
+function Studio:footerButton(look, text, x, by, primary, danger, box)
+    local theme, font, line = look.theme, self.font, self.line
+    local w = Theme.width(text, font) + 20
+    local over = self:isMouseOver() and self:over(x, by, w, line + 6)
+    local c = primary and look.accent or (danger and Style.rampInto(self.swatch, look.ramp, 1) or theme.text)
+    Style.box(self, x, by, w, line + 6, 5, primary and (over and 1 or 0.85) or (over and 0.2 or 0.08), c)
+    Style.text(self, text, x + w / 2, by + 3, primary and theme.bg or (danger and c or (over and theme.text or theme.muted)), 1, font, "centre")
+    box = box or {}
+    box[1], box[2], box[3], box[4] = x, by, w, line + 6
+    return box
 end
 
 function Studio:drawFooter(look)
-    local theme, font, line, pad = look.theme, self.font, self.line, self.pad
+    local font, line, pad = self.font, self.line, self.pad
     local y = self.height - self.footerH
     self:drawRect(pad, y, self.width - 2 * pad, 1, 0.08, 1, 1, 1)
     local by = y + math.floor((self.footerH - line - 6) / 2)
-    local function button(text, x, primary, danger)
-        local w = Theme.width(text, font) + 20
-        local over = self:isMouseOver() and self:over(x, by, w, line + 6)
-        local c = primary and look.accent or (danger and Style.rampInto({}, look.ramp, 1) or theme.text)
-        Style.box(self, x, by, w, line + 6, 5, primary and (over and 1 or 0.85) or (over and 0.2 or 0.08), c)
-        Style.text(self, text, x + w / 2, by + 3, primary and theme.bg or (danger and c or (over and theme.text or theme.muted)), 1, font, "centre")
-        return {x, by, w, line + 6}
-    end
     local tabLabel
     for _, tab in ipairs(HudSettings.tabs) do if tab.id == self.tab then tabLabel = tab.label end end
-    self.resetTab = button("Reset " .. (tabLabel or ""), pad, false)
+    self.resetLabel = (self.resetLabelTab == self.tab and self.resetLabel) or ("Reset " .. (tabLabel or ""))
+    self.resetLabelTab = self.tab
+    self.resetTab = self:footerButton(look, self.resetLabel, pad, by, false, false, self.resetTab)
     local confirming = self.confirmAll and now() < self.confirmAll
-    self.resetAll = button(confirming and "Click again to reset everything" or "Reset everything", self.resetTab[1] + self.resetTab[3] + 6, false, confirming)
+    self.resetAll = self:footerButton(look, confirming and "Click again to reset everything" or "Reset everything",
+        self.resetTab[1] + self.resetTab[3] + 6, by, false, confirming, self.resetAll)
     local cw = Theme.width("Close", font) + 20
-    self.closeButton = button("Close", self.width - pad - cw, true)
+    self.closeButton = self:footerButton(look, "Close", self.width - pad - cw, by, true, false, self.closeButton)
 end
 
 -- ---------------------------------------------------------------- mouse
@@ -599,7 +641,8 @@ end
 local function inside(box, x, y) return box and x >= box[1] and x < box[1] + box[3] and y >= box[2] and y < box[2] + box[4] end
 
 function Studio:onMouseDown(x, y)
-    local num = self.playerNum
+    -- A release acts only on a press that began here.
+    self.downHere = true
     if inside(self.closeBox, x, y) then return true end
     if y < self.headerH then
         self.press = {kind = "window", mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY()}
@@ -622,13 +665,15 @@ function Studio:onMouseDown(x, y)
         if item.track then self.press = {kind = "slider", item = item}; self:slide(item, x) end
     elseif item.kind == "stat" then
         if inside(item.check, x, y) or inside(item.mode, x, y) or inside(item.dir, x, y) then return true end
-        self.press = {kind = "stat", item = item, at = now(), my = getMouseY(), startY = y, handle = x < self.pad + 8}
+        self.press = {kind = "stat", item = item, at = now(), my = getMouseY(), startY = y}
     end
     return true
 end
 
 function Studio:onMouseUp(x, y)
-    if self.press then return self:release(x, y) end
+    if self.press then self.downHere = nil; return self:release(x, y) end
+    if not self.downHere then return true end
+    self.downHere = nil
     local num = self.playerNum
     if inside(self.closeBox, x, y) or inside(self.closeButton, x, y) then return self:close() end
     if inside(self.resetTab, x, y) then HudSettings.reset(num, self.tab); self:sync(); return true end
@@ -724,6 +769,7 @@ function Studio:release(x, y)
 end
 
 function Studio:onMouseUpOutside(x, y)
+    self.downHere = nil
     if self.press then self:release(nil, nil) end
 end
 
@@ -760,7 +806,22 @@ end
 -- ---------------------------------------------------------------- tips
 function Studio:tipFor(item)
     if not item or (self.press and self.press.dragging) then return self:hideTip() end
-    local text = self:tipText(item)
+    -- A choice's tip names the button under the pointer: worked out again when that changes.
+    local sub = nil
+    if item.kind == "choice" then
+        local mx, my = self:getMouseX(), self:getMouseY()
+        for index, b in ipairs(item.buttons or {}) do
+            if b.y and mx >= b.x and mx < b.x + b.w and my >= b.y and my < b.y + self.line + 6 then sub = index end
+        end
+    end
+    local same = self.tipItem == item and self.tipRevision == HudSettings.revision and self.tipSub == sub
+    if same and self.tipEmpty then return self:hideTip() end
+    if not same then
+        self.tipText0 = self:tipText(item)
+        self.tipItem, self.tipRevision, self.tipSub, self.tipEmpty = item, HudSettings.revision, sub, self.tipText0 == nil
+        if self.tip and self.tipText0 then self.tip.description = self.tipText0 end
+    end
+    local text = self.tipText0
     if not text then return self:hideTip() end
     if not self.tip then
         self.tip = ISToolTip:new()
@@ -769,9 +830,7 @@ function Studio:tipFor(item)
         self.tip:setOwner(self)
         self.tip:setAlwaysOnTop(true)
     end
-    if self.tipItem ~= item or self.tipRevision ~= HudSettings.revision then
-        self.tipItem, self.tipRevision, self.tip.description = item, HudSettings.revision, text
-    end
+    self.tip.description = text
     self.tip:setVisible(true)
     self.tip:setDesiredPosition(getMouseX() + 22, getMouseY() + 22)
 end
@@ -806,7 +865,7 @@ function Studio:tipText(item)
             for _, m in ipairs(HudSettings.modes) do
                 if m[1] == mode then lines[#lines + 1] = {{m[2] .. ": ", c.text}, {m[3], c.muted}} end
             end
-            lines[#lines + 1] = {{"Drag the handle (or hold the row) to reorder; right-click to put it back.", c.faint}}
+            lines[#lines + 1] = {{"Hold it a moment, then drag to reorder; right-click to put it back.", c.faint}}
         else
             lines[#lines + 1] = {{"Past this line its colour turns and Only show problems shows it. Right-click for the moodle's own line.", c.faint}}
         end

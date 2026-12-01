@@ -1,7 +1,8 @@
 -- The HUD settings window: its tabs, switches, choices and sliders change the
 -- settings and the panels follow; stats are ticked, set how they show and
 -- which way they count, and dragged into order; groups hidden or shown all or
--- none; warning lines dragged (snapping to the moodle's lines); right-click
+-- none; warning lines dragged (snapping to the moodle's lines, never to 0 around
+-- an ideal); right-click
 -- puts a row back; the footer resets a tab, or everything on a second click;
 -- every row says what it does. Places are worked out by hand from the window's
 -- layout (500 x 640, 16 px text, 7 px a letter in these doubles).
@@ -91,6 +92,11 @@ do
     assert(HudSettings.get(0, "theme") == "glass", "asked again")
     HudSettings.set(0, "theme", nil)
     studio.scroll = 0
+    -- A release with no press here (pressed outside, let go over a switch) does nothing.
+    frame()
+    vitals = item(function(it) return it.entry and it.entry.key == "vitals" end)
+    studio:onMouseUp(100, screenY(vitals, 10))
+    assert(HudSettings.get(0, "vitals") == true, "nothing was pressed here")
     print("hud studio: switches, choices and sliders change the panels at once; right-click, reset a tab, reset everything on a second click")
 end
 
@@ -139,16 +145,18 @@ do
     frame()
     studio:onRightMouseUp(100, screenY(hunger, 6))
     assert(HudSettings.mode(0, all.HUNGER) == "auto" and HudSettings.flipped(0, all.HUNGER))
-    -- Dragged by its handle (left of 22), Endurance goes before Health, the
-    -- first of Survival: a line shows where; Survival's order changes, and so
-    -- does the panel's.
+    -- Held a moment (Hold to move: 0.4 s), Endurance is dragged before Health,
+    -- the first of Survival: a line shows where; Survival's order changes, and
+    -- so does the panel's.
     frame()
     local health, endurance = statItem("health"), statItem("ENDURANCE")
     studio.mouseY = screenY(endurance, 6)
     D.button, D.mouseY = true, 500
     studio:onMouseDown(10, screenY(endurance, 6))
     studio:update()
-    assert(studio.press.dragging, "the handle drags at once")
+    assert(not studio.press.dragging, "not before the hold")
+    D.now = D.now + 450; studio:update()
+    assert(studio.press.dragging, "held: it drags")
     studio.mouseY = screenY(health, 2)
     studio:update(); studio:render()
     assert(studio:dropTarget() == health)
@@ -157,15 +165,14 @@ do
     local ids = {}
     for _, m in ipairs(Metrics.all(HudSettings.rank(0))) do if m.group == "Survival" then ids[#ids + 1] = m.id end end
     assert(table.concat(ids, ",") == "ENDURANCE,health,HUNGER", table.concat(ids, ","))
-    -- Pressing elsewhere on a row drags only once held (0.22 s); a quick press is a click.
+    -- Moved more than 8 px before the hold is up: no drag at all, whatever the wait.
     frame()
     hunger = statItem("HUNGER")
-    D.button = true
+    D.button, D.mouseY = true, 500
     studio:onMouseDown(200, screenY(hunger, 6))
-    studio:update()
-    assert(not studio.press.dragging)
-    D.now = D.now + 300; studio:update()
-    assert(studio.press.dragging, "held: it drags")
+    D.mouseY = 520; studio:update()
+    D.now = D.now + 900; studio:update()
+    assert(not studio.press.dragging, "wandered: no drag")
     D.button = false
     studio:onMouseUp(200, screenY(hunger, 6))
     HudSettings.set(0, "order", nil)
@@ -240,5 +247,29 @@ do
     assert(bodyFigure and bodyFigure.kind == "choice")
     studio:close()
     print("hud studio: moved by its header and remembered, closed, opened on the tab asked for")
+end
+do
+    -- Open and still, the window makes no garbage frame after frame (each tab,
+    -- the pointer on a row and its tooltip). Measured in standard Lua only.
+    if pcall(collectgarbage, "stop") then
+        collectgarbage("restart")
+        studio = Hud.openSettings(player, "stats")
+        D.recording = false
+        for _, tab in ipairs({"stats", "warnings", "layout"}) do
+            studio.tab, studio.scroll = tab, 0
+            studio.mouseOver, studio.mouseX, studio.mouseY = true, 200, 150
+            frame(); frame()
+            collectgarbage("collect"); collectgarbage("stop")
+            local before = collectgarbage("count")
+            for _ = 1, 300 do studio:prerender(); studio:render() end
+            local grown = collectgarbage("count") - before
+            collectgarbage("restart")
+            -- (Under 30 bytes a frame.)
+            assert(grown < 9, string.format("%s: %.1f KB of garbage in 300 frames", tab, grown))
+        end
+        D.recording = true
+        studio:close()
+        print("hud studio: 300 frames of each tab leave next to no garbage")
+    end
 end
 print("HUD STUDIO PASS")

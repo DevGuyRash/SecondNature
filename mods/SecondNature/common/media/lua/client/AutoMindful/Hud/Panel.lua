@@ -3,8 +3,9 @@
 -- reset on request), moving and resizing, and docking.
 --
 -- Moving: hold the mouse button on a panel for a moment (Hold to move), then
--- drag; a quick click (or a swing while fighting) never moves it. The title
--- bar drags at once. A thin line along the top fills while you hold.
+-- drag; a quick click (or a swing while fighting) never moves it, anywhere on
+-- the panel (Instant moves it at once). A thin line along the top fills while
+-- you hold.
 -- Resizing: drag the grip in the bottom right corner; double-click it for the
 -- default size. Lock in place stops both.
 -- Docking: the body figure sits flush against the Vitals panel's side (the
@@ -265,7 +266,7 @@ function Panel:arrangeDock(anchor)
     local x0 = math.min(vitals:getX(), body:getX())
     local dx = math.max(left, math.min(x0, left + width - vitals.width - body.width - gap)) - x0
     local y0 = vitals:getY()
-    local dy = math.max(top, math.min(y0, top + height - body.height)) - y0
+    local dy = math.max(top, math.min(y0, top + height - math.max(vitals.height, body.height))) - y0
     if dx ~= 0 or dy ~= 0 then
         for _, panel in ipairs({vitals, body}) do panel:setX(panel:getX() + dx); panel:setY(panel:getY() + dy) end
     end
@@ -347,6 +348,8 @@ function Panel:resetSize()
 end
 
 function Panel:onMouseDown(x, y)
+    -- Aiming: the click is the world's (nil: not consumed).
+    if self.passing then return nil end
     local t = now()
     if self:inGrip(x, y) and self.sizeKey then
         if self.lastGrip and t - self.lastGrip <= Panel.doubleClickMs then
@@ -360,7 +363,7 @@ function Panel:onMouseDown(x, y)
         return true
     end
     self.press = {at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), title = y < self.titleH}
-    if not self.locked and (self.holdMs <= 0 or self.press.title) then self:beginMove() end
+    if not self.locked and self.holdMs <= 0 then self:beginMove() end
     self:hideTip()
     return true
 end
@@ -399,6 +402,7 @@ function Panel:release(x, y, inside)
 end
 
 function Panel:onMouseUp(x, y)
+    if self.passing and not self.press then return nil end
     self:release(x, y, true)
     return true
 end
@@ -417,6 +421,7 @@ function Panel:onMouseMoveOutside(dx, dy)
 end
 
 function Panel:onRightMouseUp(x, y)
+    if self.passing then return nil end
     local Hud = require "AutoMindful/Hud/Hud"
     Hud.quickMenu(self.player, self)
     return true

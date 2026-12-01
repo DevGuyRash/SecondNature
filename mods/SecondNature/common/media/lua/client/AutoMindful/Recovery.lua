@@ -140,16 +140,25 @@ end
 -- Who the job belongs to on a server: the server, the account and the survivor.
 function Recovery.jobOwner(player)
     if not (isClient and readValue(isClient) == true) then return nil end
-    local Rejoin = readValue(function() return require "AutoMindful/Rejoin" end)
-    local data = Rejoin and readValue(Rejoin.load) or {}
-    local user = readValue(function() return player:getUsername() end) or data.user
+    -- The server the game says it is connected to; the one Rejoin last joined if it cannot say.
+    local ip = getServerIP and readValue(getServerIP)
+    local port = getServerPort and readValue(getServerPort)
+    if not ip or ip == "" then
+        local Rejoin = readValue(function() return require "AutoMindful/Rejoin" end)
+        local data = Rejoin and readValue(Rejoin.load) or {}
+        ip, port = data.ip, data.port
+    end
+    local user = readValue(function() return player:getUsername() end)
     local name = readValue(function()
         local d = player:getDescriptor()
         return d:getForename() .. " " .. d:getSurname()
     end)
-    if not data.ip or not user or not name then return nil end
-    return table.concat({data.ip, tostring(data.port or ""), user, name}, "|"):gsub("[\r\n=]", " ")
+    if not ip or ip == "" or not user or not name then return nil end
+    return (table.concat({tostring(ip), tostring(port or ""), user, name}, "|"):gsub("[\r\n=]", " "))
 end
+
+local function nowSeconds() return getTimestamp and readValue(getTimestamp) or 0 end
+local function hoursSurvived(player) return readValue(function() return player:getHoursSurvived() end) or 0 end
 
 local function readJobFile()
     local out = {}
@@ -167,20 +176,26 @@ local function readJobFile()
     return out
 end
 
-local function writeJobFile(owner, job)
+local function writeJobFile(owner, job, at, hours)
     pcall(function()
         local writer = getFileWriter(Recovery.jobFile, true, false)
         if not writer then return end
-        writer:write("owner=" .. owner .. "\n" .. "job=" .. (job or "") .. "\n")
+        writer:write("owner=" .. owner .. "\n" .. "job=" .. (job or "") .. "\n" .. "at=" .. tostring(at) .. "\n"
+            .. "hours=" .. string.format("%.3f", hours) .. "\n")
         writer:close()
     end)
 end
 
+-- When the job was last chosen (real seconds), kept beside it on both copies,
+-- so the newer word wins: stopped from another computer, the server's.
+local resumeAtKey = "SecondNatureResumeAt"
 function Recovery.rememberJob(player, mode, tier)
     local job = mode and (mode .. (tier ~= nil and (":" .. tostring(tier)) or "")) or nil
+    local at = nowSeconds()
     Saved.set(player, resumeKey, job)
+    Saved.set(player, resumeAtKey, at > 0 and at or nil)
     local owner = Recovery.jobOwner(player)
-    if owner then writeJobFile(owner, job) end
+    if owner then writeJobFile(owner, job, at, hoursSurvived(player)) end
     -- Before 0.7.7 only Autopilot was kept, under its own key.
     if player:getModData().AutoMindfulRecovery ~= nil then Saved.set(player, "AutoMindfulRecovery", nil) end
 end
@@ -197,7 +212,11 @@ function Recovery.rememberedJob(player)
     local owner = Recovery.jobOwner(player)
     if owner then
         local kept = readJobFile()
-        if kept.owner == owner then value = kept.job end
+        local keptAt, savedAt = tonumber(kept.at) or 0, tonumber(data[resumeAtKey]) or 0
+        -- The same life: a survivor of the same name made after this one died
+        -- has survived fewer hours than this was written at.
+        local sameLife = hoursSurvived(player) + 0.05 >= (tonumber(kept.hours) or 0)
+        if kept.owner == owner and sameLife and keptAt >= savedAt then value = kept.job end
     end
     if type(value) == "string" and value ~= "" then
         local mode, tier = value:match("^([^:]+):?(.*)$")

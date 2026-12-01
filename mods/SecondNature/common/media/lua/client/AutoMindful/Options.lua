@@ -29,7 +29,7 @@ Options.windowText = {
     rejoinInterval = {"Retry every", "When a try does not connect (a server restarting), how long until the next."},
     rejoinFor = {"Keep trying for", "How long it keeps trying a server that does not answer. A kick, a ban, a wrong password or another game version stops it at once."},
     rejoinInstallMods = {"Install mod updates to rejoin", "When the server's mods changed and the game asks to download them before joining, an automatic rejoin presses Install for you."},
-    rejoinAutopilot = {"Autopilot after a rejoin", "After the server went away and an automatic rejoin brought you back, Autopilot takes over if no Second Nature job was running. A job that was running carries on if Carry on after loading is on."},
+    rejoinAutopilot = {"Autopilot after a rejoin", "After the server went away and an automatic rejoin brought you back, Autopilot takes over if no Second Nature job was running. A job that was running carries on if Carry on after loading is on; if it cannot start yet, Autopilot stands in and hands it back as soon as it can."},
 }
 
 -- Settings with a list of choices: their entries ({label, short, help}) and
@@ -65,7 +65,7 @@ local rejoinOption = settings:getOption("autoRejoin") or settings:addTickBox("au
     "Rejoin the last server", true, "On the main menu or the server list, join the server you last played on with the same account (and so its character) after a countdown you can cancel. Needs the account's password saved.")
 function Options.autoRejoin() return rejoinOption:getValue() == true end
 local rejoinAutopilotOption = settings:getOption("rejoinAutopilot") or settings:addTickBox("rejoinAutopilot",
-    "Rejoin: Autopilot if nothing was running", true, "After the server went away and an automatic rejoin brought you back, Autopilot takes over if no Second Nature job was running. A job that was running carries on if Carry on after loading is on.")
+    "Rejoin: Autopilot if nothing was running", true, "After the server went away and an automatic rejoin brought you back, Autopilot takes over if no Second Nature job was running. A job that was running carries on if Carry on after loading is on; if it cannot start yet, Autopilot stands in and hands it back as soon as it can.")
 function Options.rejoinAutopilot() return rejoinAutopilotOption:getValue() == true end
 local rejoinInstallOption = settings:getOption("rejoinInstallMods") or settings:addTickBox("rejoinInstallMods",
     "Rejoin: install the server's mod updates", true, "When the server's mods changed and the game asks to download them before joining, an automatic rejoin presses Install for you. A join you start yourself is left to you.")

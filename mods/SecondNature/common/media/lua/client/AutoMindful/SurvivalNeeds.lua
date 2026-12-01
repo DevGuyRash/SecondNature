@@ -1,6 +1,11 @@
 -- Shared admission for supplies and native hunger relief. A native first
 -- moodle is evidence of a need, not a receipt or permission to force intake.
-local Needs={careThreshold=0.15,restoredThreshold=0.000001}
+-- residualThreshold: a need being finished off (care already started on it)
+-- carries on only while more than this is left. Well under a portion's worth
+-- of leftovers (half a percent is still finished), well over what the game's
+-- metabolism adds back in the second after a drink or meal (0.00003), which
+-- is not a reason to drink or eat again.
+local Needs={careThreshold=0.15,restoredThreshold=0.000001,residualThreshold=0.001}
 
 function Needs.level(player,kind)
     return player:getMoodles():getMoodleLevel(kind=="water" and MoodleType.THIRST or MoodleType.HUNGRY)

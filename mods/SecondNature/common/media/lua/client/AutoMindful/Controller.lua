@@ -2225,6 +2225,12 @@ end
 
 local function supply(player, state, kind, onlyWorldWater, waterObject, exactContainer, confirmedOnly, localOnly)
     if kind == "pain" and not wantsPainCare(player, state, getTimestampMs()) then return false end
+    -- Nothing worth a sip or a bite left: never queue one (it would only be
+    -- the game's own creep since the last, and the next would follow it).
+    if (kind == "water" or kind == "food") and stat(player, kind == "water" and "THIRST" or "HUNGER") <= Needs.residualThreshold then
+        state.careNeeds[kind] = nil
+        return false
+    end
     if kind == "literature" and player:tooDarkToRead() then return not localOnly and beginExcursion(player,state,kind,onlyWorldWater,nil,nil,confirmedOnly) end
     state.supplyMissingReason = nil
     local collect = not state.carriedOnly and (state.collectNearby or Options.searchNearby() or state.excursion ~= nil)
@@ -2661,7 +2667,7 @@ local function chooseCare(player, state)
     local emergency=criticalFood or criticalWater
     state.noEmergencyDrink=nil
     local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
-    local remainder=state.recovery and recoveryPolicy.remainder or Consumables.restoredThreshold
+    local remainder=state.recovery and recoveryPolicy.remainder or Needs.residualThreshold
     local order=criticalFood and not criticalWater and {"food","water"} or {"water","food"}
     for _,kind in ipairs(order) do
         local value=stat(player,kind=="water" and "THIRST" or "HUNGER")
@@ -3132,7 +3138,7 @@ function Controller.continueErrands(player,state,now)
     end
     local function needs(kind)
         local value=stat(player,kind=="water" and "THIRST" or "HUNGER")
-        return Needs.due(player,kind) or (state.careNeeds[kind] and value>(state.recovery and recoveryPolicy.remainder or Consumables.restoredThreshold))
+        return Needs.due(player,kind) or (state.careNeeds[kind] and value>(state.recovery and recoveryPolicy.remainder or Needs.residualThreshold))
     end
     local urgentWater,urgentFood=criticalNeed(player,"water"),criticalNeed(player,"food")
     if urgentWater or urgentFood then
@@ -3886,6 +3892,12 @@ local function finishPending(player, state, now)
                 local partial=not verifiedGoal and ((kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
                     or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold))
                 Controller.scoutRelief(state,kind,partial)
+                -- Read as it completes, before the game adds any back: drunk
+                -- or eaten down to (next to) nothing is the need met, whatever
+                -- the goal check made of the source (a sink the mains refill
+                -- never shows the debit).
+                local left=(kind=="food" and stat(player,"HUNGER")) or (kind=="water" and stat(player,"THIRST")) or nil
+                if left and left<=Needs.residualThreshold then state.careNeeds[kind]=nil end
             end
             failed = false
             if state.supplyKind == "literature" then Supplies.markRead(player, state.supplyItem)

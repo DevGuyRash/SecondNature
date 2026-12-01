@@ -72,15 +72,23 @@ end
 -- The game's own Health-tab menu for a part, at the mouse: every treatment the
 -- game (and other mods) offer for it, with Second Nature's entries chained in
 -- by HealthPanel. Uses the survivor's own Health panel, which the game makes
--- with the character info window; false when there is none yet.
-function CareMenu.openGameMenu(player, part)
+-- with the character info window, shown or not. `origin` is where a joypad's
+-- focus goes back when the menu closes (the caller, not the hidden panel).
+-- Like the Health tab, nothing opens while the game is paused. True when a
+-- menu is showing.
+function CareMenu.openGameMenu(player, part, origin)
     local info = getPlayerInfoPanel and getPlayerInfoPanel(player:getPlayerNum())
     local health = info and info.healthView
     if not health or not health.doBodyPartContextMenu or health.character ~= player then return false end
+    local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
+    if speed and speed:getCurrentGameSpeed() == 0 and not (getDebug and getDebug()) then return false end
     -- The game places the menu at the panel's corner plus the offset given.
     local x, y = getMouseX() - health:getAbsoluteX(), getMouseY() - health:getAbsoluteY()
     health:doBodyPartContextMenu(part, x, y)
-    return true
+    local context = getPlayerContextMenu and getPlayerContextMenu(player:getPlayerNum())
+    if not context then return false end
+    if origin then context.origin = origin end
+    return context:getIsVisible() == true
 end
 
 return CareMenu

@@ -5,10 +5,8 @@
 require "ISUI/ISButton"
 require "ISUI/ISToolTip"
 local Clock = require "AutoMindful/Clock"
-local FirstAid = require "AutoMindful/FirstAid"
 local Nutrition = require "AutoMindful/Nutrition"
 local Theme = require "AutoMindful/Theme"
-local Treat = require "AutoMindful/Treat"
 local CareMenu = require "AutoMindful/CareMenu"
 local colors = Theme.colors
 
@@ -23,14 +21,6 @@ local function open(player, card)
     window.focusCard = card
     window:show("body")
     window:invalidate(true)
-end
-
-local function tooltip(text)
-    local tip = ISToolTip:new()
-    tip:initialise()
-    tip:setVisible(false)
-    tip.description = text
-    return tip
 end
 
 -- One line on nutrition for the strip under the body picture, longest

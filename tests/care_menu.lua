@@ -102,7 +102,21 @@ do
     function getPlayerInfoPanel(num) return num == 0 and {healthView = health} or nil end
     function getMouseX() return 640 end
     function getMouseY() return 300 end
-    assert(CareMenu.openGameMenu(player, arm) == true and asked.p == arm and asked.x == 540 and asked.y == 250)
+    local shown, speed = true, 1
+    local context = {getIsVisible = function() return shown end}
+    function getPlayerContextMenu() return context end
+    UIManager = {getSpeedControls = function() return {getCurrentGameSpeed = function() return speed end} end}
+    local hud = {}
+    assert(CareMenu.openGameMenu(player, arm, hud) == true and asked.p == arm and asked.x == 540 and asked.y == 250)
+    assert(context.origin == hud, "a joypad's focus goes back to the HUD, not the hidden Health panel")
+    -- Nothing to offer (the game left its menu hidden): the caller is told.
+    shown = false
+    assert(CareMenu.openGameMenu(player, arm) == false)
+    shown = true
+    -- Paused, like the Health tab: nothing opens.
+    speed, asked = 0, nil
+    assert(CareMenu.openGameMenu(player, arm) == false and asked == nil)
+    speed = 1
     -- No panel yet, or the panel showing someone else: nothing opened.
     health.character = {}
     assert(CareMenu.openGameMenu(player, arm) == false)

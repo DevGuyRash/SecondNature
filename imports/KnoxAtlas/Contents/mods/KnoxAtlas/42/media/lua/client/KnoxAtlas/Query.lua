@@ -44,9 +44,9 @@ Query.FIELDS = {
     -- How long ago the player last saw one (day: within 24 hours, week: within 168, older).
     fresh = { text = true, order = { "day", "week", "older" } },
     -- Where a record has a state of its own: a recipe (free, learned, locked), a saved place
-    -- (shown, hidden), a setting (default, changed, world), a source (ok, off, and every state Packs gives one:
+    -- (shown, hidden), a setting (default, changed, world, session), a source (ok, off, and every state Packs gives one:
     -- Packs.decide's and Packs.refuse's). Each has its words, UI_KnoxAtlas_facet_state_<value>.
-    state = { text = true, order = { "free", "learned", "locked", "shown", "hidden", "default", "changed", "world", "ok", "off", "stale", "older", "quarantined", "absent", "error", "incompatible", "unapproved" } },
+    state = { text = true, order = { "free", "learned", "locked", "shown", "hidden", "default", "changed", "world", "session", "ok", "off", "stale", "older", "quarantined", "absent", "error", "incompatible", "unapproved" } },
     -- The map's own named region (the game's "Region" zones), where the game gives one.
     region = { text = true },
     -- The ways into a building as this client has seen them (Access): open, a door or window

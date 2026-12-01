@@ -130,7 +130,14 @@ function Store.worldKey()
     return name .. "-" .. data.world
 end
 
-local function path(name) return Store.root .. Store.world .. "/" .. name .. ".txt" end
+-- A file every world shares (the settings profiles) is named "shared/<name>" and kept outside any world's folder: a newer
+-- version having written this world does not make it read-only, since it is not this world's.
+local function shared(name) return string.sub(name, 1, 7) == "shared/" end
+Store.shared = shared
+local function path(name)
+    if shared(name) then return Store.root .. name .. ".txt" end
+    return Store.root .. Store.world .. "/" .. name .. ".txt"
+end
 
 -- Keeps unreadable lines where the player (or a later version) can get at them, and
 -- says whether that worked. An earlier damaged copy is never written over.
@@ -198,7 +205,7 @@ function Store.loadJob(name, accept)
         out.damaged = true
         -- Written by a newer version: rows this one cannot read are its, and stay where they
         -- are, since nothing is written over them.
-        if Store.readOnly then
+        if Store.readOnly and not shared(name) then
             Store.blocked[name] = true
             Log.warn("store", { what = "rows not read, left where they are (newer version)", file = name, lines = #text })
             return
@@ -261,7 +268,7 @@ function Store.saveJob(name, rows, encode, raw)
     out.stop = function() if file then file.stop() end end
     return function()
         -- Written by a newer version, or what is there could not be put safely aside.
-        if Store.readOnly or Store.blocked[name] then return true end
+        if (Store.readOnly and not shared(name)) or Store.blocked[name] then return true end
         if #lines < #rows then
             local row = rows[#lines + 1]
             lines[#lines + 1] = Json.encode(encode and encode(row) or row)
@@ -306,7 +313,12 @@ end
 -- and gets a separate history, anything closer as a restored backup. A server wiped
 -- without either changing cannot be told apart; Store.startOver is for that.
 function Store.open(worldAgeHours)
-    Store.readOnly, Store.broken, Store.blocked, Store.ledgerSeen = false, {}, {}, nil
+    -- What is known of a shared file (a copy not to trust, a file whose unreadable lines could not be set aside) is not
+    -- this world's, so it outlives the world being opened again (Start over opens it again without reading them again).
+    local broken, blocked = {}, {}
+    for name, v in pairs(Store.broken) do if shared(name) then broken[name] = v end end
+    for name, v in pairs(Store.blocked) do if shared(name) then blocked[name] = v end end
+    Store.readOnly, Store.broken, Store.blocked, Store.ledgerSeen = false, broken, blocked, nil
     local base = Store.worldKey()
     Store.world = base
     local meta = Store.load("world")

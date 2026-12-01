@@ -33,7 +33,12 @@ local function menuActions()
         Actions.pauseTrip,
         Actions.chime,
         { id = "reset", label = t("hudReset"), when = function() return Options.hud ~= nil, "not moved" end, run = function() Options.hud = nil Route.dirty = true end },
-        { id = "hide", label = t("hideHud"), run = function() Options.set("hud", false) end },
+        { id = "hide", label = t("hideHud"), run = function()
+            -- In the layer the value comes from, as a setting's own menu does; a refusal is said, not taken for done.
+            local ok = Options.set("hud", false, Options.scope("hud"))
+            if not ok then Game.tell("saveFailed") end
+            return ok
+        end },
         { id = "clear", label = t("routeClear"), run = function() Route.clear() end },
     }
 end

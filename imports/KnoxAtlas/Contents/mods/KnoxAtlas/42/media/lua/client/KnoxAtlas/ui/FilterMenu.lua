@@ -17,7 +17,7 @@ local FilterMenu = {}
 -- Sizes of an area offered as choices, in tiles.
 FilterMenu.RADII = { 50, 100, 250, 500 }
 
-FilterMenu.KINDS = { "item", "recipe", "place", "building", "room", "container", "fixture", "stop", "street", "saved", "listed", "vehicle", "model", "fluid", "trait", "profession", "skill", "route", "collection", "search", "setting", "source" }
+FilterMenu.KINDS = { "item", "recipe", "place", "building", "room", "container", "fixture", "stop", "street", "saved", "listed", "vehicle", "model", "fluid", "trait", "profession", "skill", "route", "collection", "search", "setting", "profile", "source" }
 
 -- field:value as the query language writes it: plain where it can be (an underscore for
 -- a space), in quotes where the value holds anything else, so it is always one condition.

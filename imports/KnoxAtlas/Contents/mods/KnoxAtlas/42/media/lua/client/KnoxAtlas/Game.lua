@@ -965,7 +965,8 @@ local function loader()
     return function()
         if stage == 1 then
             Store.open(getGameTime():getWorldAgeHours())
-            Options.loadWorld()
+            Options.loadWorld(tostring(getWorld():getWorld()))
+            if not Options.profilesLoaded then Options.loadProfiles() end
             stage = 1.2
         elseif stage == 1.2 then
             Game.checkManifest()
@@ -1614,6 +1615,76 @@ function Game.importPlaces()
     Ask.confirm("places.import", getText("UI_KnoxAtlas_importAsk", counted(#plan.places, "placesCountOne", "placesCount"), counted(#plan.routes, "routesCountOne", "routesCount"), counted(#plan.collections, "collectionsCountOne", "collectionsCount"), counted(plan.already, "importAlreadyOne", "importAlready"), counted(plan.bad, "importBadOne", "importBad")), function()
         local ok = Places.importApply(plan)
         if not ok then Game.tell("saveFailed") end
+        return ok
+    end)
+end
+
+-- The settings profiles, in a file of their own: settings only, apart from places and
+-- anything seen (PRD section 13: presets exported separately from private observations).
+local PROFILES_IN = "import-profiles.txt"
+function Game.exportProfiles()
+    local Ask = require "KnoxAtlas/ui/Ask"
+    if #Options.profiles == 0 then Ask.tell("profiles.export", getText("UI_KnoxAtlas_profilesNone")) return false end
+    -- A new file, never over one there: a second export in the same second takes the next free name.
+    local stamp, name, ok = getTimestamp(), nil, false
+    for n = 1, 20 do
+        name = n == 1 and string.format("profiles-%d.txt", stamp) or string.format("profiles-%d-%d.txt", stamp, n)
+        -- A name taken by a file (whole or not) is passed over; a write to a free name that fails stops the export, so a
+        -- failing disk is not left holding a broken file for every name tried.
+        local _, why = Store.readFile(name, 1000)
+        if why == "missing" then
+            ok = Store.writeFile(name, Options.exportRows())
+            break
+        end
+    end
+    Log.info("store", { what = "profiles exported", ok = ok, profiles = #Options.profiles, file = name })
+    if ok then Game.told("exported", "Zomboid/Lua/KnoxAtlas/" .. name) else Game.tell("exportFailed") end
+    return ok
+end
+
+-- The values in force, saved as a profile under a name the player gives; one of the same name is
+-- replaced only on yes. Asked from a setting's menu or the Mod Options page.
+function Game.saveProfile()
+    local Ask = require "KnoxAtlas/ui/Ask"
+    Ask.text("profile.save", getText("UI_KnoxAtlas_profileSaveAsk"), "", function(name)
+        local function save(replace)
+            local profile, why = Options.saveProfile(name, replace)
+            if not profile then
+                Ask.tell("profile.save", getText("UI_KnoxAtlas_profileRefused_" .. string.gsub(why or "not saved", " ", "_")))
+                return false
+            end
+            Game.told("profileSaved", profile.name)
+            return true
+        end
+        local there = Options.findProfile(Options.profileName(name) or "")
+        if there then Ask.confirm("profile.replace", getText("UI_KnoxAtlas_profileReplaceAsk", there.name), function() return save(true) end) else return save(false) end
+    end, false, Options.LONGEST_NAME)
+end
+
+-- Reads Zomboid/Lua/KnoxAtlas/import-profiles.txt, says what it would add, and adds it on yes.
+function Game.importProfiles()
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local where = "Zomboid/Lua/KnoxAtlas/" .. PROFILES_IN
+    local rows, why, unreadable = Store.readFile(PROFILES_IN, Options.MOST_PROFILES + 100)
+    if not rows then
+        local key = why == "missing" and "UI_KnoxAtlas_importMissing" or (why == "cut short" and "UI_KnoxAtlas_importCut" or "UI_KnoxAtlas_importTooLong")
+        Log.info("store", { what = "profiles not imported", why = why, file = where })
+        Ask.tell("profiles.import", getText(key, where))
+        return
+    end
+    local plan, refused = Options.importPlan(rows, unreadable)
+    if not plan then
+        Log.info("store", { what = "profiles not imported", why = refused, file = where })
+        Ask.tell("profiles.import", getText(refused == "newer" and "UI_KnoxAtlas_profilesImportNewer" or "UI_KnoxAtlas_profilesImportNotOurs"))
+        return
+    end
+    if #plan.add == 0 then
+        Ask.tell("profiles.import", getText("UI_KnoxAtlas_profilesImportNothing", tostring(plan.bad), tostring(plan.over)))
+        return
+    end
+    Ask.confirm("profiles.import", getText("UI_KnoxAtlas_profilesImportAsk", tostring(#plan.add), tostring(plan.renamed), tostring(plan.bad), tostring(plan.over)), function()
+        local ok, why = Options.importApply(plan)
+        if not ok then Ask.tell("profiles.import", getText("UI_KnoxAtlas_profileRefused_" .. string.gsub(why or "not saved", " ", "_"))) end
         return ok
     end)
 end

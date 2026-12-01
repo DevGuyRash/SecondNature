@@ -895,6 +895,7 @@ function Search.job(text, x, y, limit, env)
             end)
             add("route", Places.routes, function(route) near("route", -0.4, route.name, { title = route.name, route = route }, { count = #route.stops, tag = route.tags, evidence = EVIDENCE.saved }, nil) end)
             add("search", Places.searches, function(saved) near("search", -0.5, saved.name, { title = saved.name, search = saved }, { evidence = EVIDENCE.saved }, nil) end)
+            add("profile", env.profiles or {}, function(pr) near("profile", -0.5, pr.name, { title = pr.name, profile = pr }, { evidence = EVIDENCE.saved }, nil) end)
             add("setting", env.settings or {}, function(st) near("setting", 0.5, st.name, { title = st.name, setting = st.id }, { state = st.state }, { { string.lower(st.tip), "explanation" } }) end)
             local Packs = require "KnoxAtlas/Packs"
             add("source", Packs.list, function(id)

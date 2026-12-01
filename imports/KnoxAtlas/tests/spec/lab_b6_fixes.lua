@@ -455,7 +455,7 @@ for _, px in ipairs({ STAND, GAME }) do
         useFont(px)
         local row = shown("state:foo")
         eq(row.title, "state:foo can't be searched for")
-        eq(row.lines[1], "state takes free, learned, locked, shown, hidden, default, changed, world, ok, off, stale, older, quarantined, absent, error, incompatible or unapproved")
+        eq(row.lines[1], "state takes free, learned, locked, shown, hidden, default, changed, world, session, ok, off, stale, older, quarantined, absent, error, incompatible or unapproved")
         assert(#row.lines[1] > 100, "longer than a row's title can be")
         composedRow(row)
     end)

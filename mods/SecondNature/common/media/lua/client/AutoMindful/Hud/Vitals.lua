@@ -23,6 +23,7 @@ local function read(fn, fallback)
 end
 
 local textures = {}
+Vitals.textures = textures
 local function texture(path)
     if not path then return nil end
     if textures[path] == nil then textures[path] = (getTexture and read(function() return getTexture(path) end, false)) or false end
@@ -85,6 +86,8 @@ function Vitals:layout()
     local function h(row) return row.heading and style.headH or style.rowH end
     self.opacity = tonumber(HudSettings.get(num, "opacity")) or 0.6
     self.emptyText = HudSettings.get(num, "onlyProblems") and "All well" or "No stats chosen"
+    style.strip = HudSettings.get(num, "columns") == "strip"
+    if style.strip then return self:layoutStrip(style, left, top, width, height) end
     -- Two columns only where both fit side by side, with a docked figure beside them.
     local colW = math.min(widthFor(num), width)
     local _, body = self:pair()
@@ -179,6 +182,68 @@ function Vitals:layout()
     end
 end
 
+-- The horizontal strip: each stat a small cell, its moodle picture (or, in a
+-- cell twice as wide, its name where it has none) and value on top, its bar
+-- with tier marks below; a little gap between groups; wrapping at the
+-- screen's edge, short of a docked figure. Lines that do not fit are counted.
+Vitals.stripCell = 70
+function Vitals:layoutStrip(style, left, top, width, height)
+    local num, line, pad, rows = self.playerNum, style.line, 3, self.rows
+    local scale = math.max(1, line / 16)
+    local cellW, cellH, gap = math.floor(Vitals.stripCell * scale + 0.5), line + 8, 6
+    local _, body = self:pair()
+    local figure = (body and self:docked() and body:getIsVisible()) and body.width or 0
+    local avail = math.max(cellW + 8, width - figure)
+    -- Place every cell first; then cut the lines below the screen's edge.
+    local x, y, widest, started = 4, 4, 0, false
+    for _, row in ipairs(rows) do
+        if row.heading then
+            if started and x > 4 then x = x + gap end
+        else
+            row.iconTex = style.icons and texture(row.metric.icon) or nil
+            row.cellW = row.iconTex and cellW or 2 * cellW
+            if x + row.cellW > avail - 4 and x > 4 then x, y = 4, y + cellH end
+            row.x0, row.y, started = x, y, true
+            x = x + row.cellW
+            widest = math.max(widest, x)
+        end
+    end
+    self:setWidth(math.max(cellW, widest) + 4)
+    self:setX(math.max(left, math.min(self:getX(), left + width - self.width)))
+    local full = y + cellH + 4
+    self:setY(math.max(top, math.min(self:getY(), top + height - full)))
+    local room = top + height - self:getY()
+    local cut = full > room
+    local limit = cut and (room - line - 6) or room
+    local used, more = 0, 0
+    for _, row in ipairs(rows) do
+        row.shown = false
+        if row.metric then
+            row.shown = row.y + cellH <= limit
+            if row.shown then used = math.max(used, row.y + cellH) else more = more + 1 end
+        end
+    end
+    self.more, self.moreY = more, used + 2
+    self.moreText = more > 0 and ("+" .. more .. " more (screen edge)") or nil
+    self:setHeight(math.max(line + 8, used + 4 + (more > 0 and line + 2 or 0)))
+    style.cellW = cellW
+    for _, row in ipairs(rows) do
+        if row.shown then
+            local x0, y0, w = row.x0, row.y, row.cellW
+            row.left, row.right, row.top, row.bottom = x0, x0 + w, y0, y0 + cellH
+            row.valueRight = x0 + w - pad
+            row.name = (not row.iconTex) and Theme.fit(row.metric.label, math.max(0, w - Theme.width(row.text) - 3 * pad)) or nil
+            row.barX, row.barW, row.barY, row.barH = x0 + pad, w - 2 * pad, y0 + line + 2, 3
+            row.tickY, row.tickH = row.barY - 1, row.barH + 2
+            row.ticks = nil
+            if style.ticks and row.metric.lines then
+                row.ticks = {}
+                for k, at in ipairs(row.metric.lines) do row.ticks[k] = row.barX + math.floor(row.barW * Metrics.fraction(row.metric, at)) end
+            end
+        end
+    end
+end
+
 function Vitals:update()
     if not Panel.update(self) then return end
     local now = getTimestampMs()
@@ -211,6 +276,7 @@ function Vitals:render()
     end
     local hovered = self:isMouseOver() and self:rowAt(self:getMouseX(), self:getMouseY()) or nil
     local m, t = colors.muted, colors.text
+    if style.strip then return self:renderStrip(style, hovered) end
     for _, row in ipairs(self.rows) do
         if row.shown and row.heading then
             self:drawText(row.heading, row.x0 + pad, row.y, m.r, m.g, m.b, 0.9, UIFont.Small)
@@ -242,6 +308,31 @@ function Vitals:render()
     end
     if self.moreText then
         self:drawText(self.moreText, pad, self.moreY, colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
+    end
+    self:showTip(hovered)
+end
+
+function Vitals:renderStrip(style, hovered)
+    local line, tones, t = style.line, style.tones, colors.text
+    for _, row in ipairs(self.rows) do
+        if row.shown then
+            local tone = tones[row.tone] or colors.muted
+            if hovered == row then self:drawRect(row.left + 1, row.top + 1, row.right - row.left - 2, row.bottom - row.top - 2, 0.08, 1, 1, 1) end
+            if row.iconTex then
+                self:drawTextureScaledAspect(row.iconTex, row.left + 3, row.top + 1, line, line, 1, 1, 1, 1)
+            elseif row.name then
+                self:drawText(row.name, row.left + 3, row.top + 1, t.r, t.g, t.b, 1, UIFont.Small)
+            end
+            self:drawTextRight(row.text, row.valueRight, row.top + 1, tone.r, tone.g, tone.b, 1, UIFont.Small)
+            self:drawRect(row.barX, row.barY, row.barW, row.barH, color(colors.line))
+            self:drawRect(row.barX, row.barY, row.barW * row.fraction, row.barH, 1, tone.r, tone.g, tone.b)
+            if row.ticks then
+                for _, tx in ipairs(row.ticks) do self:drawRect(tx, row.tickY, 1, row.tickH, 0.7, 0.92, 0.92, 0.9) end
+            end
+        end
+    end
+    if self.moreText then
+        self:drawText(self.moreText, 4, self.moreY, colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
     end
     self:showTip(hovered)
 end

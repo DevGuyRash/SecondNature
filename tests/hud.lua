@@ -64,6 +64,7 @@ function ISPanel:getMouseY() return self.mouseY or 0 end
 function ISPanel:drawRect() end
 function ISPanel:drawTextureScaledAspect() end
 function ISPanel:drawText(text) if recording then drawn[#drawn + 1] = text end end
+function ISPanel:drawTextRight(text, x, y) if recording then drawn[#drawn + 1] = text; drawnAt[#drawnAt + 1] = {text, x, y} end end
 ISToolTip = {new = function() return {initialise = function() end, addToUIManager = function() end, setOwner = function() end,
     setAlwaysOnTop = function() end, setVisible = function() end, setDesiredPosition = function() end} end}
 local menus = {}
@@ -666,6 +667,51 @@ do
     tick()
     print("hud: two columns, compact rows, values in the bar, colour-blind colours")
 
+    -- The horizontal strip, worked out by hand: cells 70 wide from x 4 (140
+    -- for a stat with no moodle picture, Body weight), a gap of 6 between
+    -- groups, 16 + 8 high. Health 4, Hunger 74, Endurance 144; Stress 220;
+    -- Body temperature 296; Carried 372, Body weight 442 to 582: 586 wide.
+    local stripArt = {getName = function() return "art" end}
+    local realGetTexture = getTexture
+    getTexture = function() return stripArt end
+    local Vitals = require "AutoMindful/Hud/Vitals"
+    for path in pairs(Vitals.textures) do Vitals.textures[path] = nil end
+    HudSettings.set(0, "columns", "strip")
+    tick()
+    local at = {}
+    for _, row in ipairs(vitals.rows) do if row.metric then at[#at + 1] = row.x0 .. "," .. row.y end end
+    assert(table.concat(at, " ") == "4,4 74,4 144,4 220,4 296,4 372,4 442,4" and vitals.width == 586 and vitals.height == 32,
+        table.concat(at, " ") .. " " .. vitals.width .. "x" .. vitals.height)
+    -- A picture and the value at the cell's right; Body weight, with none, its name in full.
+    drawn, drawnAt = {}, {}
+    vitals:render()
+    local healthRow, weightRow = vitals.rows[2], vitals.rows[11]
+    assert(healthRow.iconTex and not healthRow.name and healthRow.valueRight == 4 + 70 - 3 and vitals:rowAt(10, 10) == healthRow)
+    assert(weightRow.metric.id == "weight" and weightRow.name == "Body weight" and weightRow.right == 582)
+    local valueAt
+    for _, d in ipairs(drawnAt) do if d[1] == healthRow.text then valueAt = d end end
+    assert(valueAt and valueAt[2] == 71, "the value right-aligned in its cell")
+    -- A 400 px screen with the figure docked (88) leaves 312: Body temperature
+    -- wraps to a second line at 4, 28; Carried 80, Body weight 150 to 290; 294 wide, 56 high.
+    function getPlayerScreenWidth() return 400 end
+    tick(); tick()
+    at = {}
+    for _, row in ipairs(vitals.rows) do if row.metric then at[#at + 1] = row.x0 .. "," .. row.y end end
+    assert(table.concat(at, " ") == "4,4 74,4 144,4 220,4 4,28 80,28 150,28" and vitals.width == 294 and vitals.height == 56,
+        table.concat(at, " ") .. " " .. vitals.width .. "x" .. vitals.height)
+    assert(body.x == vitals.x + vitals.width and body.x + body.width <= 400, "the docked figure still fits")
+    -- 50 px high: only the first line fits once a line is kept for "+N more".
+    function getPlayerScreenHeight() return 50 end
+    tick()
+    assert(vitals.more == 3 and vitals.moreText and not vitals.rows[8].shown and vitals.rows[2].shown, vitals.more)
+    function getPlayerScreenHeight() return 600 end
+    function getPlayerScreenWidth() return 800 end
+    HudSettings.set(0, "columns", nil)
+    getTexture = realGetTexture
+    for path in pairs(Vitals.textures) do Vitals.textures[path] = nil end
+    tick(); tick()
+    print("hud: the horizontal strip, wrapping short of the docked figure, cut at the bottom")
+
     -- A frame draws without making garbage: a thousand frames of both panels,
     -- with the figure's art loaded, leave under 1 KB.
     local realExists, realTexture = fileExists, getTexture
@@ -693,6 +739,15 @@ do
         local grown = collectgarbage("count") - before
         collectgarbage("restart")
         assert(grown < 1, string.format("%.1f KB of garbage in 1000 frames", grown))
+        -- The strip too.
+        collectgarbage("restart")
+        HudSettings.set(0, "columns", "strip"); tick(); vitals:render()
+        collectgarbage("collect"); collectgarbage("stop")
+        before = collectgarbage("count")
+        for _ = 1, 1000 do vitals:render() end
+        local strip = collectgarbage("count") - before
+        collectgarbage("restart")
+        assert(strip < 1, string.format("%.1f KB of garbage in 1000 strip frames", strip))
         print(string.format("hud: 1000 frames of both panels leave %.2f KB", grown))
     else
         for _ = 1, 1000 do vitals:render(); body:render() end

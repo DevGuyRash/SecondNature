@@ -3,8 +3,7 @@
 -- way it is moving; coloured by the moodle's tier (or the warning line). It
 -- stays put on the screen; hover a row for what it means and when it next
 -- changes, right-click for the quick settings, drag it to move it.
-require "ISUI/ISPanel"
-require "ISUI/ISToolTip"
+local Panel = require "AutoMindful/Hud/Panel"
 local Metrics = require "AutoMindful/Hud/Metrics"
 local HudSettings = require "AutoMindful/Hud/HudSettings"
 local MoodleClock = require "AutoMindful/MoodleClock"
@@ -12,7 +11,7 @@ local Clock = require "AutoMindful/Clock"
 local Theme = require "AutoMindful/Theme"
 local colors = Theme.colors
 
-local Vitals = ISPanel:derive("SecondNatureVitals")
+local Vitals = Panel:derive("SecondNatureVitals")
 Vitals.refreshMs = 250
 Vitals.metricsMs = 10000
 
@@ -31,46 +30,15 @@ local function texture(path)
     return textures[path] or nil
 end
 
--- The survivor's part of the screen (all of it, or their split-screen share).
-local function screen(num)
-    local left = getPlayerScreenLeft and read(function() return getPlayerScreenLeft(num) end, 0) or 0
-    local top = getPlayerScreenTop and read(function() return getPlayerScreenTop(num) end, 0) or 0
-    local width = getPlayerScreenWidth and read(function() return getPlayerScreenWidth(num) end, nil)
-        or read(function() return getCore():getScreenWidth() end, 1920)
-    local height = getPlayerScreenHeight and read(function() return getPlayerScreenHeight(num) end, nil)
-        or read(function() return getCore():getScreenHeight() end, 1080)
-    return left, top, width, height
-end
-
 -- Width in pixels: the chosen width at the game's normal font, grown with a larger font.
 local function widthFor(num)
     return math.floor((tonumber(HudSettings.get(num, "width")) or 200) * math.max(1, Theme.line() / 16) + 0.5)
 end
 
 function Vitals:new(player)
-    local num = player:getPlayerNum()
-    local left, top = screen(num)
-    local x = tonumber(HudSettings.get(num, "vitals.x")) or (left + 70)
-    local y = tonumber(HudSettings.get(num, "vitals.y")) or (top + 120)
-    local o = ISPanel.new(self, x, y, widthFor(num), 40)
-    o.player, o.playerNum = player, num
-    o.background, o.border = false, false
+    local o = Panel.new(self, player, "vitals", 70, 120, widthFor(player:getPlayerNum()), 40)
     o.rows, o.nextRefresh, o.nextMetrics, o.more = {}, 0, 0, 0
     return o
-end
-
-function Vitals:initialise()
-    ISPanel.initialise(self)
-    self.moveWithMouse = true
-end
-
--- Back where the default puts it.
-function Vitals:resetPosition()
-    local left, top = screen(self.playerNum)
-    self:setX(left + 70); self:setY(top + 120)
-    local store = HudSettings.store(self.playerNum)
-    store["vitals.x"], store["vitals.y"] = nil, nil
-    HudSettings.save(self.playerNum)
 end
 
 -- What to show now: the rows (headings and stats).
@@ -106,7 +74,7 @@ end
 -- do not fit are counted on a last line instead of running off the edge.
 function Vitals:layout()
     local line = Theme.line()
-    local left, top, width, height = screen(self.playerNum)
+    local left, top, width, height = Panel.screen(self.playerNum)
     self:setWidth(math.min(widthFor(self.playerNum), width))
     self:setX(math.max(left, math.min(self:getX(), left + width - self.width)))
     -- Moved up as far as it needs to fit, never above the top; only then are rows cut.
@@ -142,20 +110,15 @@ function Vitals:layout()
 end
 
 function Vitals:update()
-    ISPanel.update(self)
-    -- A survivor who left the slot (split-screen, a respawn) takes the panel with them.
-    if getSpecificPlayer and getSpecificPlayer(self.playerNum) ~= self.player then
-        local Hud = require "AutoMindful/Hud/Hud"
-        Hud.remove(self.playerNum)
-        return
-    end
+    if not Panel.update(self) then return end
     local now = getTimestampMs()
     if now < self.nextRefresh and self.revision == HudSettings.revision then return end
     self.nextRefresh, self.revision = now + Vitals.refreshMs, HudSettings.revision
-    self.moveWithMouse = HudSettings.get(self.playerNum, "lock") ~= true
     self.rows = self:collect(now)
-    self.tipRow = nil
+    -- Last frame's hit boxes belong to the old rows.
+    self.tipKey, self.hits = nil, nil
     self:layout()
+    self:arrangeDock()
 end
 
 local function color(c, alpha) return alpha or c.a or 1, c.r, c.g, c.b end
@@ -174,7 +137,7 @@ function Vitals:render()
     local hovered = self:isMouseOver() and self:rowAt(self:getMouseY()) or nil
     self.hits = {}
     if #self.rows == 0 then
-        self:updateTip(nil)
+        self:hideTip()
         self:drawText(HudSettings.get(num, "onlyProblems") and "All well" or "No stats chosen", pad, y,
             colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
         return
@@ -219,7 +182,8 @@ function Vitals:render()
     if self.more > 0 then
         self:drawText("+" .. self.more .. " more (screen edge)", pad, y, colors.faint.r, colors.faint.g, colors.faint.b, 1, UIFont.Small)
     end
-    self:updateTip(hovered)
+    local row = hovered and self.rows[hovered]
+    self:showTip(row and row.metric and row or nil)
 end
 
 function Vitals:rowAt(mouseY)
@@ -258,79 +222,6 @@ function Vitals:tipFor(row)
     end
     lines[#lines + 1] = {{"Right-click for HUD settings.", c.faint}}
     return Theme.rich(lines)
-end
-
--- The tooltip for the row under the pointer, worked out once per refresh.
-function Vitals:updateTip(index)
-    local row = index and self.rows[index]
-    -- Not over a menu the player opened (the game keeps one per player).
-    local menu = getPlayerContextMenu and getPlayerContextMenu(self.playerNum)
-    local menuOpen = menu and read(function() return menu:getIsVisible() end, false)
-    if not row or row.heading or menuOpen then
-        if self.tip then self.tip:setVisible(false) end
-        return
-    end
-    if not self.tip then
-        self.tip = ISToolTip:new()
-        self.tip:initialise()
-        self.tip:addToUIManager()
-        self.tip:setOwner(self)
-        self.tip:setAlwaysOnTop(true)
-    end
-    if self.tipRow ~= row then self.tipRow, self.tip.description = row, self:tipFor(row) end
-    self.tip:setVisible(true)
-    self.tip:setDesiredPosition(getMouseX() + 22, getMouseY() + 22)
-end
-
-function Vitals:onMouseMoveOutside(dx, dy)
-    ISPanel.onMouseMoveOutside(self, dx, dy)
-    if self.tip then self.tip:setVisible(false) end
-end
-
--- Where it was dropped, kept for next time (a drag can end outside it, too).
-function Vitals:remember()
-    local num = self.playerNum
-    local x, y = math.floor(self:getX()), math.floor(self:getY())
-    if x ~= HudSettings.get(num, "vitals.x") or y ~= HudSettings.get(num, "vitals.y") then
-        local store = HudSettings.store(num)
-        store["vitals.x"], store["vitals.y"] = x, y
-        HudSettings.save(num)
-    end
-end
-
--- Only a real drag is remembered: a plain click leaves the default place free
--- to follow a new screen size.
-function Vitals:onMouseDown(x, y)
-    self.pressedAt = {self:getX(), self:getY()}
-    return ISPanel.onMouseDown and ISPanel.onMouseDown(self, x, y)
-end
-
-local function moved(self)
-    local at = self.pressedAt
-    self.pressedAt = nil
-    return at and (at[1] ~= self:getX() or at[2] ~= self:getY())
-end
-
-function Vitals:onMouseUp(x, y)
-    ISPanel.onMouseUp(self, x, y)
-    if moved(self) then self:remember() end
-end
-
-function Vitals:onMouseUpOutside(x, y)
-    if ISPanel.onMouseUpOutside then ISPanel.onMouseUpOutside(self, x, y) end
-    if moved(self) then self:remember() end
-end
-
-function Vitals:onRightMouseUp(x, y)
-    local Hud = require "AutoMindful/Hud/Hud"
-    Hud.quickMenu(self.player)
-    return true
-end
-
-function Vitals:close()
-    if self.tip then self.tip:setVisible(false); self.tip:removeFromUIManager(); self.tip = nil end
-    self:setVisible(false)
-    self:removeFromUIManager()
 end
 
 return Vitals

@@ -31,21 +31,22 @@ Wounds.rank = rank
 -- warn needs care, good is cared for, muted is only worth knowing.
 function Wounds.tags(player, part)
     local tags = {}
-    local function tag(text, tone) tags[#tags + 1] = {text = text, tone = tone} end
+    -- glyph: the HUD figure's badge for the part, so a state reads without its colour.
+    local function tag(text, tone, glyph) tags[#tags + 1] = {text = text, tone = tone, glyph = glyph} end
     local w = FirstAid.wound
     local covered = part:bandaged()
-    if covered and part:getBleedingTime() > 0 then tag("Bleeding under the dressing", "warn")
-    elseif part:bleeding() then tag("Bleeding", "bad") end
-    if part:haveGlass() then tag("Glass in it", "bad") end
-    if part:haveBullet() then tag("Bullet in it", "bad") end
-    if FirstAid.infectionKnown(player, part) then tag("Infected", "bad") end
-    if w.deep(part) and not w.stitched(part) then tag("Deep wound", "bad") end
-    if w.bitten(part) then tag("Bite", "bad") end
-    if FirstAid.fractured(part) then tag("Broken bone", "bad") end
+    if covered and part:getBleedingTime() > 0 then tag("Bleeding under the dressing", "warn", "!")
+    elseif part:bleeding() then tag("Bleeding", "bad", "!") end
+    if part:haveGlass() then tag("Glass in it", "bad", "*") end
+    if part:haveBullet() then tag("Bullet in it", "bad", "*") end
+    if FirstAid.infectionKnown(player, part) then tag("Infected", "bad", "~") end
+    if w.deep(part) and not w.stitched(part) then tag("Deep wound", "bad", "D") end
+    if w.bitten(part) then tag("Bite", "bad", "B") end
+    if FirstAid.fractured(part) then tag("Broken bone", "bad", "/") end
     if w.cut(part) then tag("Laceration", "warn") end
     if w.scratched(part) then tag("Scratch", "warn") end
-    if part:getBurnTime() > 0 then tag(part:isNeedBurnWash() and "Burn, needs cleaning" or "Burn", part:isNeedBurnWash() and "warn" or "muted") end
-    if covered and part:isBandageDirty() then tag("Dirty dressing", "warn") end
+    if part:getBurnTime() > 0 then tag(part:isNeedBurnWash() and "Burn, needs cleaning" or "Burn", part:isNeedBurnWash() and "warn" or "muted", "^") end
+    if covered and part:isBandageDirty() then tag("Dirty dressing", "warn", "x") end
     if not covered and FirstAid.dressable(part) and not part:bleeding() then tag("Not dressed", "warn") end
     if w.stitched(part) then
         if part:getStitchTime() > FirstAid.policy.goodStitch then tag("Stitches can come out", "muted") else tag("Stitched", "good") end

@@ -13,8 +13,13 @@
 -- (ProceduralDistributions, SuburbsDistributions, VehicleDistributions, Distributions, by every key
 -- and value). A part is a count and a polynomial hash mod 2^32 of its text, so two runs are
 -- compared by eye or by diff.
-DEP04 = {}
-local START = { x = 10837.5, y = 10144.5, z = 0 }
+--
+-- On a dedicated server (lab batch 9b) the same file runs in the server's own Lua through the lab's server
+-- REPL (tools/lab.py lua --server - < lab/dep04.lua), so the containers, sandbox options, ModData and loot
+-- tables are the server's, and the player is the one online; DEP04.START is then set to where the player
+-- stands (DEP04.START = { x = ..., y = ..., z = 0 }) before fingerprinting, on both sides.
+DEP04 = DEP04 or {}
+DEP04.START = DEP04.START or { x = 10837.5, y = 10144.5, z = 0 }
 local RADIUS = 25
 
 local function hash(text)
@@ -40,7 +45,7 @@ end
 
 function DEP04.containers()
     local cell, out = getCell(), {}
-    local cx, cy = math.floor(START.x), math.floor(START.y)
+    local cx, cy = math.floor(DEP04.START.x), math.floor(DEP04.START.y)
     for x = cx - RADIUS, cx + RADIUS do
         for y = cy - RADIUS, cy + RADIUS do
             for z = 0, 1 do
@@ -65,8 +70,18 @@ function DEP04.containers()
     return out
 end
 
+-- The player: this client's, or on a server the one player online.
+local function thePlayer()
+    if isServer() then
+        local online = getOnlinePlayers()
+        return online and online:size() > 0 and online:get(0) or nil
+    end
+    return getPlayer()
+end
+
 function DEP04.player()
-    local p, out = getPlayer(), {}
+    local p, out = thePlayer(), {}
+    if not p then return { "no player" } end
     itemLines(p:getInventory(), "inventory:", out)
     out[#out + 1] = string.format("position:%.2f,%.2f,%d", p:getX(), p:getY(), p:getZ())
     return out
@@ -136,11 +151,11 @@ end
 
 -- The same scripted actions every run: stand at START, take everything from the counter on its west
 -- side into the inventory, open the door of the building if there is one in reach.
-function DEP04.act()
-    local p = getPlayer()
+function DEP04.act(cx, cy)
+    local p, START = getPlayer(), DEP04.START
     p:setX(START.x) p:setY(START.y) p:setLastX(START.x) p:setLastY(START.y)
     local said = {}
-    local sq = getCell():getGridSquare(10836, 10143, 0)
+    local sq = getCell():getGridSquare(cx or 10836, cy or 10143, 0)
     local counter = nil
     if sq then
         local objects = sq:getObjects()
@@ -157,7 +172,7 @@ function DEP04.act()
         end
         said[#said + 1] = "queued " .. #list .. " transfers from the counter"
     else
-        said[#said + 1] = "no counter at 10836,10143"
+        said[#said + 1] = "no counter at " .. tostring(cx or 10836) .. "," .. tostring(cy or 10143)
     end
     return table.concat(said, "; ")
 end

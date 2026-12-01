@@ -8,8 +8,8 @@ It is kept light on a shared machine: drawn by the CPU (Mesa's llvmpipe in Xvfb,
 GPU), at the game's lowest graphics settings, the game and its server pinned to two cores
 (--cores), and one lab at a time on this machine: a client, with at most its own server.
 
-  lab.py --root DIR start [--at X Y Z] [--zombies 1-6] [--size 1600x900] [--no-atlas] [--keep] [--server] [--join PORT --user NAME]
-  lab.py --root DIR lua 'return getPlayer():getX()'     (or '-' for stdin)
+  lab.py --root DIR start [--at X Y Z] [--zombies 1-6] [--size 1600x900] [--no-atlas] [--keep] [--server [--no-pause-empty]] [--join PORT --user NAME]
+  lab.py --root DIR lua 'return getPlayer():getX()'     (or '-' for stdin; --server runs it in the dedicated server's Lua)
   lab.py --root DIR shot out.png
   lab.py --root DIR x click 100 200 [button] | move X Y | key Escape | keydown w | keyup w | type text | wheel X Y up|down
   lab.py --root DIR log [pattern] | stop
@@ -115,6 +115,10 @@ class Lab:
             extra = pathlib.Path(extra).resolve()
             link(mods / extra.name, extra)
             enabled.append(extra.name)
+        # A mod linked by an earlier start and not asked for now is unlinked: a continued save names the mods it was
+        # made with, and the game loads any of them still in the folder (lab batch 9b: --no-atlas with --continue-save
+        # ran with KnoxAtlas, whose link the first start had left).
+        unlink_others(mods, enabled)
         (mods / "default.txt").write_text("VERSION = 1,\n\nmods\n{\n" + "".join(f"    mod = {m},\n" for m in enabled) + "}\n\nmaps\n{\n}\n")
         (mods / "reset-mods-42_00.txt").write_text("If this file does not exist, default.txt will be reset to empty (no mods active).")
         w, h = args.size.split("x")
@@ -122,7 +126,7 @@ class Lab:
             (self.cache / "options.ini").write_text(OPTIONS.format(w=w, h=h, font=args.font))
         for stale in self.lua.glob("*.txt"):
             stale.unlink()
-        server = self.serve(enabled, args.keep) if args.server else None
+        server = self.serve(enabled, args.keep, not args.no_pause_empty) if args.server else None
         if server:
             (self.lua / "connect.txt").write_text(f"{args.user}\nlab-only-password\n{server['port']}\n")
         elif args.join:
@@ -159,13 +163,14 @@ class Lab:
         RUNNING.write_text(json.dumps({"root": str(self.root), "java": java.pid, **({"server": server["pid"]} if server else {})}))
         print(json.dumps(self.state))
 
-    def serve(self, enabled, keep):
+    def serve(self, enabled, keep, pause_empty=True):
         """A private dedicated server on loopback, with checksums on as in real play."""
         cache = self.root / "server"
         if cache.exists() and not keep:
             shutil.rmtree(cache)
         (cache / "Server").mkdir(parents=True, exist_ok=True)
         (cache / "mods").mkdir(exist_ok=True)
+        unlink_others(cache / "mods", enabled)
         for name in enabled:
             link(cache / "mods" / name, (self.cache / "mods" / name).resolve())
         port = 42760
@@ -178,7 +183,7 @@ class Lab:
                 if line.startswith(("ResetID=", "ServerPlayerID=")):
                     reset += line + "\n"
         ini.write_text(f"DefaultPort={port}\nUDPPort={port + 1}\nMods={';'.join(enabled)}\nWorkshopItems=\nDoLuaChecksum=true\nPublic=false\nUPnP=false\n"
-            "Open=true\nAutoCreateUserInWhiteList=true\nMaxPlayers=4\nPauseEmpty=true\nMap=Muldraugh, KY\n" + reset)
+            f"Open=true\nAutoCreateUserInWhiteList=true\nMaxPlayers=4\nPauseEmpty={'true' if pause_empty else 'false'}\nMap=Muldraugh, KY\n" + reset)
         log_path = self.root / "server.log"
         log = open(log_path, "wb")
         env = dict(os.environ, LD_LIBRARY_PATH=f"{GAME}/natives:{GAME}:{GAME}/jre64/lib")
@@ -195,14 +200,17 @@ class Lab:
                 break
         return {"pid": process.pid, "port": port}
 
-    def run_lua(self, code, timeout):
+    def run_lua(self, code, timeout, server=False):
         if code == "-":
             code = sys.stdin.read()
         ident = str(time.time_ns())
-        tmp = self.lua / "cmd.tmp"
+        # The server's REPL (lab/AtlasLab/42/media/lua/server/AtlasLabServer.lua) reads its own cache folder.
+        folder = self.root / "server" / "Lua" / "atlaslab" if server else self.lua
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / "cmd.tmp"
         tmp.write_text(f"{ident}\n{code}\n--end--\n")
-        tmp.replace(self.lua / "cmd.txt")
-        out = self.lua / f"out-{ident}.txt"
+        tmp.replace(folder / "cmd.txt")
+        out = folder / f"out-{ident}.txt"
         deadline = time.time() + timeout
         while time.time() < deadline:
             if out.exists():
@@ -210,8 +218,8 @@ class Lab:
                 if text.rstrip().endswith("--end--"):
                     out.unlink()
                     return text.rstrip()[:-7].rstrip()
-            if not alive(self.state["java"]):
-                sys.exit("game is not running; see client.log")
+            if not alive(self.state["server" if server else "java"]):
+                sys.exit("server is not running; see server.log" if server else "game is not running; see client.log")
             time.sleep(0.05)
         sys.exit("timed out waiting for the game")
 
@@ -284,6 +292,13 @@ def alive(pid):
         return False
 
 
+def unlink_others(folder, enabled):
+    """Removes the links in a mods folder that name no mod of `enabled` (only links: nothing else is touched)."""
+    for entry in folder.iterdir():
+        if entry.is_symlink() and entry.name not in enabled:
+            entry.unlink()
+
+
 def link(path, target):
     if path.is_symlink() or path.exists():
         path.unlink()
@@ -304,11 +319,13 @@ def main():
     p.add_argument("--continue-save", action="store_true", help="load the latest save of the cache (implies --keep)")
     p.add_argument("--debug", action="store_true")
     p.add_argument("--server", action="store_true", help="also run a private dedicated server and join it")
+    p.add_argument("--no-pause-empty", action="store_true", help="the server's world goes on with no player on it (PauseEmpty=false)")
     p.add_argument("--join", type=int, metavar="PORT", help="join a server already running on this port (another lab root's --server) as a second player")
     p.add_argument("--user", default="lab", help="the account name to join with (a second player needs another)")
     p.add_argument("--mod", action="append")
     p.add_argument("--cores", help="the cores the game and its server may use, as taskset -c takes them (default: the last two)")
     p = sub.add_parser("lua"); p.add_argument("code"); p.add_argument("--timeout", type=float, default=60)
+    p.add_argument("--server", action="store_true", help="run it in the dedicated server's Lua (the lab's server REPL)")
     p = sub.add_parser("shot"); p.add_argument("path")
     p = sub.add_parser("x"); p.add_argument("argv", nargs="+")
     p = sub.add_parser("log"); p.add_argument("pattern", nargs="?")
@@ -319,7 +336,7 @@ def main():
     if args.cmd == "start":
         lab.start(args)
     elif args.cmd == "lua":
-        print(lab.run_lua(args.code, args.timeout))
+        print(lab.run_lua(args.code, args.timeout, args.server))
     elif args.cmd == "shot":
         subprocess.run(["import", "-display", lab.state["display"], "-window", "root", args.path], check=True)
     elif args.cmd == "x":

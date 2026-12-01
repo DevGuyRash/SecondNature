@@ -29,7 +29,10 @@ local FILE = "AutoMindful/rejoin.txt"
 -- since: when the first of the tries in a row began (for "Keep trying for").
 -- pok: the game said the join under way connected (the evidence menuStart needs).
 -- last: when the last try began (a streak long cold starts again).
-local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "joinedAuto", "dropped"}
+-- wfail, wmod: why the last try stopped on the game's Workshop screen
+-- (mismatch: the server has not loaded a mod's update; stalled; error) and
+-- which mod, for the note until the next try.
+local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "joinedAuto", "dropped", "wfail", "wmod"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -187,6 +190,7 @@ function Rejoin.join(target, data)
     local tries = tonumber(data.tries) or 0
     if tries == 0 or not data.since then data.since = tostring(getTimestampMs()) end
     data.tries, data.last = tostring(tries + 1), tostring(getTimestampMs())
+    data.wfail, data.wmod = nil, nil
     Rejoin.save(data)
     Rejoin.joining = true
     Rejoin.deadline, Rejoin.goNow = nil, nil
@@ -299,6 +303,7 @@ function Rejoin.inGame()
     local data = Rejoin.load()
     promote(data)
     data.tries, data.since, data.last, data.newCharacter, data.held, data.told = nil, nil, nil, nil, nil, nil
+    data.wfail, data.wmod = nil, nil
     Rejoin.save(data)
 end
 
@@ -361,36 +366,92 @@ end
 
 Rejoin.workshopStallMs = 300000
 
+-- The game's Workshop screen says what went wrong only in its label; its
+-- event says which mod and why. Kept for the screen it came from. With no
+-- screen up (every mod looked installed, so the game never showed it) the game
+-- fails the connect itself: the reason is kept for the note straight away.
+function Rejoin.workshopEvent(flag, id, why)
+    if flag ~= "Error" then return end
+    Rejoin.workshopError = {id = tostring(id), why = tostring(why or "")}
+    local screen = ServerWorkshopItemScreen and ServerWorkshopItemScreen.instance
+    if Rejoin.auto == true and not visible(screen) then
+        local data = Rejoin.data or Rejoin.load()
+        data.wfail, data.wmod = why == "VersionMismatch" and "mismatch" or "error", nil
+        Rejoin.save(data)
+        Rejoin.data = data
+    end
+end
+
+-- Why a Workshop screen ended a try, and the mod's name when the game said
+-- which (its title from the screen's own list).
+function Rejoin.workshopFailure(screen, label, stalled)
+    if stalled then return "stalled", nil end
+    local err = Rejoin.workshopError
+    local title
+    for _, entry in ipairs(screen.listbox and screen.listbox.items or {}) do
+        local item = entry.item or {}
+        if err and item.details and tostring(item.id) == err.id then
+            title = read(function() return item.details:getTitle() end, nil)
+        end
+    end
+    local mismatchText = read(function() return getText("UI_ServerWorkshopItemError_VersionMismatch") end, nil)
+    local mismatch = (err and err.why == "VersionMismatch") or (mismatchText ~= nil and label == mismatchText)
+    return mismatch and "mismatch" or "error", title
+end
+
+-- The note's second line after a try the Workshop screen ended.
+function Rejoin.workshopLine(data, seconds)
+    local mod = (data.wmod and data.wmod ~= "") and Theme.fit(data.wmod, 260) or nil
+    local again = {{"Trying again in ", colors.muted}, {seconds .. " s", colors.text}}
+    local first
+    if data.wfail == "mismatch" then
+        -- The game's own words: either side may be the one not updated yet
+        -- (a server not restarted since, or Steam not fetched it here).
+        first = {(mod or "A mod") .. " is a different version here than on the server (one side has not updated yet). ", colors.warn}
+    elseif data.wfail == "stalled" then
+        first = {"Getting the server's mods stopped moving. ", colors.warn}
+    else
+        first = {"Getting " .. (mod or "the server's mods") .. " from the Workshop failed. ", colors.warn}
+    end
+    table.insert(again, 1, first)
+    return again
+end
+
 -- A server whose mods changed, or that needs ones not installed yet, shows the
 -- game's Workshop screen before the join can go on. A join of ours presses its
 -- Install as soon as the game allows it (once it has the items' details), as
--- the player would. A download that fails goes back to the connect screen with
--- Disconnect, so the next try comes round as for any failed try. Returns true
--- while that screen is up.
+-- the player would. A download that fails, or a mod the server has not loaded
+-- the update to (Install stays off: there is nothing to install), goes back to
+-- the connect screen with Disconnect, so the next try comes round as for any
+-- failed try, saying why. Returns true while that screen is up.
 function Rejoin.workshop()
     local screen = ServerWorkshopItemScreen and ServerWorkshopItemScreen.instance
     if not visible(screen) then
         Rejoin.installPressed, Rejoin.installGaveUp, Rejoin.workshopSeen, Rejoin.workshopMoved = nil, nil, nil, nil
+        Rejoin.workshopError, Rejoin.downloadSeen = nil, nil
         return false
     end
     if Rejoin.auto ~= true or not Options.rejoinInstallMods() then return true end
-    if not Rejoin.workshopSeen then
-        -- The server answered: "Keep trying for" (time without an answer) starts
-        -- again, so a long download does not use it up.
-        Rejoin.workshopSeen = true
-        local data = Rejoin.load()
-        data.since = tostring(getTimestampMs())
-        Rejoin.save(data)
-        Rejoin.data = data
-    end
+    Rejoin.workshopSeen = true
     local prompt = read(function() return getText("UI_ServerWorkshopItemScreen_Prompt") end, nil)
     local label = screen.label and screen.label.name
     -- A download that has not moved for five minutes (Steam offline, or the
     -- server gone meanwhile) is a failed try too.
-    local moved = 0
+    local moved, downloaded = 0, 0
     for _, entry in ipairs(screen.listbox and screen.listbox.items or {}) do
         local item = entry.item or {}
+        downloaded = downloaded + (tonumber(item.downloaded) or 0)
         moved = moved + (tonumber(item.downloaded) or 0) + (item.details and 1 or 0)
+    end
+    if downloaded > 0 and not Rejoin.downloadSeen then
+        -- A download under way: "Keep trying for" (time without getting in)
+        -- starts again, so a long download does not use it up. A server that
+        -- only answers with a mismatch does not: those tries end in time.
+        Rejoin.downloadSeen = true
+        local data = Rejoin.load()
+        data.since = tostring(getTimestampMs())
+        Rejoin.save(data)
+        Rejoin.data = data
     end
     local now = getTimestampMs()
     if not Rejoin.workshopMoved or Rejoin.workshopMoved.amount ~= moved then Rejoin.workshopMoved = {amount = moved, at = now} end
@@ -400,6 +461,10 @@ function Rejoin.workshop()
         -- this try failed. Its Disconnect ends it like a failed connect, not a
         -- player's Abort, so the next try comes round.
         if not Rejoin.installGaveUp then
+            local data = Rejoin.data or Rejoin.load()
+            data.wfail, data.wmod = Rejoin.workshopFailure(screen, label, stalled)
+            Rejoin.save(data)
+            Rejoin.data = data
             Rejoin.installGaveUp, Rejoin.workshopQuit, Rejoin.pressingBack = true, true, true
             pcall(function() screen:onButtonDisconnect() end)
             Rejoin.pressingBack = nil
@@ -452,6 +517,10 @@ function Rejoin.tick()
     if data.held == "cancel" then Rejoin.hide(); return end
     if data.held == "kick" then return note("kick", "The server kicked or banned this account: join yourself when you mean to.", colors.bad) end
     if data.held == "login" then return note("login", "The server would not take this account (password, account or game version).", colors.bad) end
+    if data.held == "tries" and data.wfail == "mismatch" then
+        return note("tries", ((data.wmod and data.wmod ~= "") and data.wmod or "A mod") .. " still differs from the server's after "
+            .. Options.rejoinForLabel() .. ": restarting Steam fetches the newest copy; or join yourself once the server has updated.", colors.warn)
+    end
     if data.held == "tries" then return note("tries", "No answer for " .. Options.rejoinForLabel() .. ": join yourself when the server is back.", colors.warn) end
     if data.newCharacter then return note("died", "Your character there has died: join once yourself to make a new one.", colors.muted) end
     if not data.ip then Rejoin.hide(); return end
@@ -479,7 +548,10 @@ function Rejoin.tick()
     end
     local seconds = math.ceil(left / 1000)
     local first = {{"Rejoining ", colors.muted}, {target.name, colors.text}, {" as ", colors.muted}, {target.user, colors.text}}
-    local second = failed and {{"It did not connect. ", colors.warn}, {"Trying again in ", colors.muted}, {seconds .. " s", colors.text}}
+    -- The game answers our Disconnect on its Workshop screen by pressing Back
+    -- itself: the countdown is then the menu's, and the reason goes on it too.
+    local second = data.wfail and Rejoin.workshopLine(data, seconds)
+        or failed and {{"It did not connect. ", colors.warn}, {"Trying again in ", colors.muted}, {seconds .. " s", colors.text}}
         or {{"In ", colors.muted}, {seconds .. " s", colors.text}, {tries > 0 and ("  (try " .. (tries + 1) .. ")") or "", colors.faint}}
     Rejoin.show(first, second, true)
 end
@@ -641,6 +713,9 @@ function Rejoin.install()
         end)
     end
     Events.OnGameStart.Add(Rejoin.inGame)
+    if Events.OnServerWorkshopItems then
+        Events.OnServerWorkshopItems.Add(function(flag, a, b) pcall(Rejoin.workshopEvent, flag, a, b) end)
+    end
     if Events.OnPlayerDeath then Events.OnPlayerDeath.Add(function(player) pcall(Rejoin.died, player) end) end
     if Events.OnCreatePlayer then Events.OnCreatePlayer.Add(function(index, player) pcall(Rejoin.playerCreated, index, player) end) end
 end

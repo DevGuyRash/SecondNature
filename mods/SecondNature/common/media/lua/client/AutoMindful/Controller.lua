@@ -2661,7 +2661,7 @@ local function chooseCare(player, state)
     local emergency=criticalFood or criticalWater
     state.noEmergencyDrink=nil
     local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
-    local remainder=state.recovery and recoveryPolicy.remainder or Consumables.restoredThreshold
+    local remainder=state.recovery and recoveryPolicy.remainder or Needs.residualThreshold
     local order=criticalFood and not criticalWater and {"food","water"} or {"water","food"}
     for _,kind in ipairs(order) do
         local value=stat(player,kind=="water" and "THIRST" or "HUNGER")
@@ -3132,7 +3132,7 @@ function Controller.continueErrands(player,state,now)
     end
     local function needs(kind)
         local value=stat(player,kind=="water" and "THIRST" or "HUNGER")
-        return Needs.due(player,kind) or (state.careNeeds[kind] and value>(state.recovery and recoveryPolicy.remainder or Consumables.restoredThreshold))
+        return Needs.due(player,kind) or (state.careNeeds[kind] and value>(state.recovery and recoveryPolicy.remainder or Needs.residualThreshold))
     end
     local urgentWater,urgentFood=criticalNeed(player,"water"),criticalNeed(player,"food")
     if urgentWater or urgentFood then

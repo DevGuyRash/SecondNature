@@ -539,6 +539,8 @@ function Places.change(place, field, value, later)
     end
     Log.step("place changed", { id = place.id, field = field, from = place[field], to = value })
     place[field] = value
+    -- A place moved is found again where it is now (the map keeps the places by square of the world).
+    if field == "x" or field == "y" then Places.moved = (Places.moved or 0) + 1 end
     if not later then return Places.save() end
     return true
 end

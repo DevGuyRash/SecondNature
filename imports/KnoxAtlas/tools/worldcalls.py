@@ -64,6 +64,7 @@ VANILLA_EXTRA = {"ISTimedActionQueue.add": "queues a timed action for the player
 # KnoxAtlas/, name) -> reason. An entry that no longer matches a call is a problem too.
 ALLOWED = {
     ("Gas.lua", "getModData"): "read only, and only after hasModData() says the pump's table is there, so none is made; the pump's level is never asked for with getPipedFuelAmount",
+    ("Install.lua", "ISWorldMap.onConfirmForget"): "the original Forget, called by the mod's wrapper of it with the player's own answer, exactly as the game would call it",
     ("ui/Ask.lua", "addChild"): "ISUIElement:addChild on the mod's own dialog, not IsoObject",
     ("ui/Dock.lua", "addChild"): "ISUIElement:addChild on the mod's own panel",
     ("ui/SearchBox.lua", "addChild"): "ISUIElement:addChild on the mod's own search panel",
@@ -101,6 +102,7 @@ HOOKS = {
     ("Install.lua", "ISWorldMap.ShowWorldMap"): "calls the original, then puts the mod's panels on the map it opened",
     ("Install.lua", "ISWorldMap.prerender"): "wraps the map's drawing for the mod's layer; calls the original",
     ("Install.lua", "ISWorldMap.close"): "closes the mod's search, then calls the original",
+    ("Install.lua", "ISWorldMap.onConfirmForget"): "calls the original (the player's own Forget, which the game asked them to confirm), then, where they said yes, has the route's stretches worked out again; adds nothing to what the game does",
     ("Install.lua", "ISWorldMap.onRightMouseUp"): "calls the original first; where it showed nothing, the mod's menu for the player's right-click",
     ("Install.lua", "ISWorldMap.onMouseUp"): "the player's click on one of the mod's own targets is the mod's; any other goes to the original",
     ("Install.lua", "ISWorldMap.onKeyRelease"): "keys typed into the mod's search are the mod's; any other goes to the original",

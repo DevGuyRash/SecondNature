@@ -52,9 +52,24 @@ Rows.SUB_SEP_SHORT = " - "
 -- rule). Where the whole does not fit, the parts that are not states go from the last, and then the states are said in their short wording
 -- from the first, and last of all with the parts closer together (Rows.SUB_SEP_SHORT): no state is dropped and none is cut in two. A row with
 -- no parts shows `sub` as it is. (If even that is too wide, Rows.layout breaks it into lines between the parts, Rows.subLines, and the row is taller.)
+local subTextOf
 function Rows.subText(row, width)
     local parts = row.subParts
     if not parts then return row.sub end
+    -- Kept on the row for the width and text size it was made for: a list draws its rows every frame. The parts are
+    -- given whole when a row is made (a new table for new parts), so the table they are in says which they are.
+    local kept = row.subKept
+    if not (kept and kept.width == width and kept.parts == parts and kept.version == Theme.version and kept.sep == Rows.SUB_SEP) then
+        local text, pieces = subTextOf(row, parts, width)
+        kept = { width = width, parts = parts, version = Theme.version, sep = Rows.SUB_SEP, text = text, pieces = pieces }
+        row.subKept = kept
+    end
+    -- One value where the text fitted, two (the text and its pieces) where it did not, as it was made.
+    if kept.pieces then return kept.text, kept.pieces end
+    return kept.text
+end
+
+subTextOf = function(row, parts, width)
     local state, short = row.subState or {}, row.subShort or {}
     local n = #parts
     local kept, shortened = {}, {}
@@ -169,11 +184,24 @@ end
 
 function Rows:clamp() self.scroll = Util.clamp(self.scroll, 0, math.max(0, (self.total or 0) - self.height)) end
 
+-- The first row whose bottom is below `at` (rows are in order of their tops, each starting where the one before ends),
+-- by halving: a list of results may be hundreds of rows, of which a dozen are on show.
+local function firstBelow(rows, at)
+    local lo, hi = 1, #rows
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        local row = rows[mid]
+        if row.top + row.height > at then hi = mid else lo = mid + 1 end
+    end
+    return lo
+end
+
 function Rows:rowAt(y)
     local at = y + self.scroll
-    for i, row in ipairs(self.rows) do
-        if at >= row.top and at < row.top + row.height then return i, row end
-    end
+    local rows = self.rows
+    local i = firstBelow(rows, at)
+    local row = rows[i]
+    if row and at >= row.top and at < row.top + row.height then return i, row end
     return nil
 end
 
@@ -182,9 +210,12 @@ function Rows:prerender()
     self.hover = nil
     if self:isMouseOver() and mx >= 0 and mx < self.width then self.hover = self:rowAt(my) end
     self:setStencilRect(0, 0, self.width, self.height)
-    for i, row in ipairs(self.rows) do
+    local rows = self.rows
+    for i = firstBelow(rows, self.scroll), #rows do
+        local row = rows[i]
         local y = row.top - self.scroll
-        if y + row.height > 0 and y < self.height then self:drawRow(i, row, y) end
+        if y >= self.height then break end
+        if y + row.height > 0 then self:drawRow(i, row, y) end
     end
     if self.dragging and self.dropAt then
         local row = self.rows[self.dropAt]

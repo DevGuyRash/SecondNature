@@ -15,9 +15,11 @@ local Options = require "KnoxAtlas/Options"
 local Sightings = require "KnoxAtlas/Sightings"
 local Game = require "KnoxAtlas/Game"
 local Util = require "KnoxAtlas/Util"
+local Log = require "KnoxAtlas/Log"
 local MapLayer = { hits = {} }
 
 local SIZE = 22
+local OWN_VEHICLE = { 0.6, 0.85, 1 }
 
 -- World to screen for this frame. The map's own projection is a straight scaling and
 -- turning, so three points give all of it; asking the engine for each point costs far
@@ -135,6 +137,8 @@ MapLayer.runsRev = 0
 local function runsOf(leg, order)
     local all = Options.get("unexplored") == true
     local now = getTimestampMs()
+    -- Worked out from these points: a leg whose points were replaced (made again from part of an old one) is worked out again.
+    if leg.runsPts ~= leg.pts then leg.runs, leg.runsDone = nil, nil end
     if leg.runs and leg.runsAll == all and (leg.runsDone or now - leg.runsAt < 4000 + order * 350) then return leg.runs end
     local pts, n = leg.pts, #leg.pts / 2
     -- One leg a frame; the others wait their turn.
@@ -180,8 +184,18 @@ local function runsOf(leg, order)
         end
     end
     if not same then MapLayer.runsRev = MapLayer.runsRev + 1 end
-    leg.runs, leg.runsAll, leg.runsAt, leg.runsDone = runs, all, now, not hiddenAny
+    leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.runsPts = runs, all, now, not hiddenAny, leg.pts
     return runs
+end
+
+-- What is known of the world was let go (the map's Forget, which empties WorldMapVisited): every leg's stretches are
+-- worked out again, those found wholly discovered too (they are otherwise never asked about again), and what was drawn
+-- from them is not replayed. Only the map's own button is seen (ISWorldMap:onConfirmForget, Install); a reset of the
+-- record made any other way is not.
+function MapLayer.forgetKnown()
+    for _, leg in ipairs(Route.legs) do leg.runs, leg.runsAll, leg.runsAt, leg.runsDone = nil, nil, nil, nil end
+    MapLayer.runsRev = MapLayer.runsRev + 1
+    Log.info("map", { what = "discovery forgotten: the route's stretches worked out again", legs = #Route.legs })
 end
 
 -- A run for a zoom, worked out once per doubling of it: simplified, and cut into
@@ -311,7 +325,7 @@ local function drawRoute(map, to, scale, mini, view)
     -- lines, cut on their own.
     local w, h = map.width, map.height
     local function offPanel(leg)
-        local b = leg.kaBox
+        local b = leg.kaBoxPts == leg.pts and leg.kaBox or nil
         if not b then
             local p = leg.pts
             b = { p[1], p[2], p[1], p[2] }
@@ -320,7 +334,7 @@ local function drawRoute(map, to, scale, mini, view)
                 if px < b[1] then b[1] = px elseif px > b[3] then b[3] = px end
                 if py < b[2] then b[2] = py elseif py > b[4] then b[4] = py end
             end
-            leg.kaBox = b
+            leg.kaBox, leg.kaBoxPts = b, leg.pts
         end
         local ax, ay = to(b[1], b[2])
         local bx, by = to(b[3], b[2])
@@ -409,18 +423,48 @@ local function drawRoute(map, to, scale, mini, view)
 end
 MapLayer.drawRoute = drawRoute
 
--- A square pin with a symbol. Returns its rectangle when it is on screen.
+-- A square pin with a symbol. Returns its rectangle when it is on screen. Drawn on the panel's Java object straight away,
+-- making the calls ISUIElement's drawRect, drawRectBorder, drawTextureScaledAspect and drawTextCentre make (vanilla
+-- ISUIElement.lua: the same calls in the same order, the rectangle and the text left out of a collapsed panel) without going
+-- through those three or four Lua calls (six Java draws for a pin with a symbol); in the game a drawRect through its
+-- wrapper took 1.5 us against 0.45 us for the Java call alone (lab batch 11). As for the route's lines (drawLineKept), a
+-- mod that replaces the map panel's Lua drawing methods is not called for these.
 local function pin(map, x, y, icon, c, size, label)
     if x < -size or y < -size or x > map.width + size or y > map.height + size then return nil end
     local half = size / 2
-    map:drawRect(x - half, y - half, size, size, 0.9, 0.06, 0.06, 0.07)
-    map:drawRectBorder(x - half, y - half, size, size, 1, c[1], c[2], c[3])
-    if icon then map:drawTextureScaledAspect(Theme.icon(icon), x - half + 3, y - half + 3, size - 6, size - 6, 1, c[1], c[2], c[3])
-    elseif label then map:drawTextCentre(label, x, y - Theme.smallH / 2, 1, 1, 1, 1, Theme.small) end
+    local jo = map.javaObject
+    if jo then
+        local left, top, r, g, b = x - half, y - half, c[1], c[2], c[3]
+        local shown = not map.isCollapsed
+        if shown then jo:DrawTextureScaledColor(nil, left, top, size, size, 0.06, 0.06, 0.07, 0.9) end
+        jo:DrawTextureScaledColor(nil, left, top, 1, size, r, g, b, 1)
+        jo:DrawTextureScaledColor(nil, left + 1, top, size - 2, 1, r, g, b, 1)
+        jo:DrawTextureScaledColor(nil, left + size - 1, top, 1, size, r, g, b, 1)
+        jo:DrawTextureScaledColor(nil, left + 1, top + size - 1, size - 2, 1, r, g, b, 1)
+        if icon then jo:DrawTextureScaledAspect(Theme.icon(icon), left + 3, top + 3, size - 6, size - 6, r, g, b, 1)
+        elseif label and shown then jo:DrawTextCentre(Theme.small, label, x, y - Theme.smallH / 2, 1, 1, 1, 1) end
+    end
     return { x1 = x - half, y1 = y - half, x2 = x + half, y2 = y + half }
 end
 
 local function inside(map, x, y, pad) return x > -pad and y > -pad and x < map.width + pad and y < map.height + pad end
+
+-- The part of the world on show: the box, in world terms, of the panel's four corners (the map may be turned), the panel
+-- widened by `pad` pixels on every side.
+local function viewBox(map, pad)
+    pad = pad or 0
+    local api, w, h = map.mapAPI, map.width, map.height
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    for corner = 0, 3 do
+        local ux, uy = (corner == 1 or corner == 2) and w + pad or -pad, corner >= 2 and h + pad or -pad
+        local x, y = api:uiToWorldX(ux, uy), api:uiToWorldY(ux, uy)
+        if x < x1 then x1 = x end
+        if x > x2 then x2 = x end
+        if y < y1 then y1 = y end
+        if y > y2 then y2 = y end
+    end
+    return x1, y1, x2, y2
+end
 
 -- Buildings the player has been in, by map square, so only those on screen are visited.
 local SQUARE = 128
@@ -448,15 +492,8 @@ local LOOKS = {
 }
 local MOST = 250
 
-local function drawBuildings(map, to)
-    local api, w, h = map.mapAPI, map.width, map.height
-    local x1, y1, x2, y2 = nil, nil, nil, nil
-    for corner = 0, 3 do
-        local ux, uy = (corner == 1 or corner == 2) and w or 0, corner >= 2 and h or 0
-        local x, y = api:uiToWorldX(ux, uy), api:uiToWorldY(ux, uy)
-        x1, x2 = x1 and math.min(x1, x) or x, x2 and math.max(x2, x) or x
-        y1, y2 = y1 and math.min(y1, y) or y, y2 and math.max(y2, y) or y
-    end
+local function drawBuildings(map, to, x1, y1, x2, y2)
+    local w, h = map.width, map.height
     local taken, drawn = {}, 0
     for cx = math.floor(x1 / SQUARE), math.floor(x2 / SQUARE) do
         for cy = math.floor(y1 / SQUARE), math.floor(y2 / SQUARE) do
@@ -484,28 +521,18 @@ end
 -- Where zombies were seen, one mark to an area, fainter as the evidence ages. The list is
 -- made again only when the evidence or the hour changes; a frame goes through it, drawing
 -- what is on screen.
-local seenList = { stamp = nil, list = {} }
-local function drawSightings(map, to)
+local seenList = { version = nil, hour = nil, life = nil, list = {} }
+local function drawSightings(map, to, x1, y1, x2, y2)
     local now, life = getGameTime():getWorldAgeHours(), Options.get("sightingLife")
-    local stamp = tostring(Sightings.version) .. ":" .. tostring(math.floor(now)) .. ":" .. tostring(life)
-    if seenList.stamp ~= stamp then
+    local hour = math.floor(now)
+    if seenList.version ~= Sightings.version or seenList.hour ~= hour or seenList.life ~= life then
         local list = {}
         Sightings.each(now, life, function(cx, cy, n, w)
             list[#list + 1] = { (cx + 0.5) * Sightings.CELL, (cy + 0.5) * Sightings.CELL, w }
         end)
-        seenList.stamp, seenList.list = stamp, list
+        seenList.version, seenList.hour, seenList.life, seenList.list = Sightings.version, hour, life, list
     end
-    -- Only what lies in the part of the world on show is projected and drawn: the box of the
-    -- panel's corners in world terms, with a cell's width to spare.
-    local api = map.mapAPI
-    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
-    for _, c in ipairs({ { 0, 0 }, { map.width, 0 }, { 0, map.height }, { map.width, map.height } }) do
-        local wx, wy = api:uiToWorldX(c[1], c[2]), api:uiToWorldY(c[1], c[2])
-        if wx < x1 then x1 = wx end
-        if wx > x2 then x2 = wx end
-        if wy < y1 then y1 = wy end
-        if wy > y2 then y2 = wy end
-    end
+    -- Only what lies in the part of the world on show (viewBox) is projected and drawn, with a cell's width to spare.
     local pad = Sightings.CELL
     for _, c in ipairs(seenList.list) do
         if c[1] >= x1 - pad and c[1] <= x2 + pad and c[2] >= y1 - pad and c[2] <= y2 + pad then
@@ -513,6 +540,75 @@ local function drawSightings(map, to)
             if inside(map, x, y, 10) then map:drawTextureScaledAspect(Theme.icon("map_skull"), x - 8, y - 8, 16, 16, 0.25 + 0.7 * c[3], 0.9, 0.2, 0.2) end
         end
     end
+end
+
+-- Saved places by square of the world, so a frame visits only the squares near the part on show, not every place: with 500
+-- places, 46 of them on show, the map took 2.7 ms a frame for them (lab batch 11), visiting all 500 each frame. Made again when the list is another one, has another length or last place, or a place was moved (Places.moved):
+-- Places changes its list only by adding, removing, importing and loading. Each square holds indices into the list in
+-- its order, and the squares on show are merged in that order, so the places are drawn, and found under the cursor, as
+-- before. (Merged, not sorted: the game's table.sort is a quicksort on the first element, which takes n squared steps on
+-- a list already in order, as one square's is.)
+local PLACE_CELL = 300
+local placeGrid = { list = nil, n = -1, last = nil, moved = nil, cells = {}, keys = {} }
+local function placeCells()
+    local list = Places.list
+    local n = #list
+    if placeGrid.list == list and placeGrid.n == n and placeGrid.last == list[n] and placeGrid.moved == Places.moved then return placeGrid end
+    local cells, keys = {}, {}
+    for i = 1, n do
+        local p = list[i]
+        local cx, cy = math.floor(p.x / PLACE_CELL), math.floor(p.y / PLACE_CELL)
+        local k = cx * 100000 + cy
+        local c = cells[k]
+        if not c then
+            c = { cx = cx, cy = cy }
+            cells[k] = c
+            keys[#keys + 1] = k
+        end
+        c[#c + 1] = i
+    end
+    placeGrid.list, placeGrid.n, placeGrid.last, placeGrid.moved, placeGrid.cells, placeGrid.keys = list, n, list[n], Places.moved, cells, keys
+    return placeGrid
+end
+
+-- Two lists of indices, each in order, as one in order.
+local function merged(a, b)
+    local out, i, j, na, nb = {}, 1, 1, #a, #b
+    while i <= na and j <= nb do
+        if a[i] < b[j] then out[#out + 1] = a[i] i = i + 1 else out[#out + 1] = b[j] j = j + 1 end
+    end
+    for k = i, na do out[#out + 1] = a[k] end
+    for k = j, nb do out[#out + 1] = b[k] end
+    return out
+end
+
+-- The indices of the saved places that may be in a box of the world, in the list's order (each square's list is in
+-- order; pairs of them are merged until one is left). A square's own list is handed back as it is: it is not changed.
+local function placesIn(x1, y1, x2, y2)
+    local grid = placeCells()
+    local runs = {}
+    local cx1, cx2, cy1, cy2 = math.floor(x1 / PLACE_CELL), math.floor(x2 / PLACE_CELL), math.floor(y1 / PLACE_CELL), math.floor(y2 / PLACE_CELL)
+    if (cx2 - cx1 + 1) * (cy2 - cy1 + 1) > #grid.keys then
+        -- Zoomed far out: fewer squares hold places than are on show.
+        for _, k in ipairs(grid.keys) do
+            local c = grid.cells[k]
+            if c.cx >= cx1 and c.cx <= cx2 and c.cy >= cy1 and c.cy <= cy2 then runs[#runs + 1] = c end
+        end
+    else
+        for cx = cx1, cx2 do
+            for cy = cy1, cy2 do
+                local c = grid.cells[cx * 100000 + cy]
+                if c then runs[#runs + 1] = c end
+            end
+        end
+    end
+    if #runs == 0 then return runs end
+    while #runs > 1 do
+        local next = {}
+        for k = 1, #runs, 2 do next[#next + 1] = runs[k + 1] and merged(runs[k], runs[k + 1]) or runs[k] end
+        runs = next
+    end
+    return runs[1]
 end
 
 -- Full map: called after the map is drawn and before its panels.
@@ -523,13 +619,16 @@ function MapLayer.draw(map)
     local to, view = projector(map)
     local function hit(rect, target) if rect then rect.target = target hits[#hits + 1] = rect end end
     local labels = Options.get("labels")
+    -- The part of the world on show, asked of the engine only for a layer that needs it.
+    local x1, y1, x2, y2
+    local function box() if not x1 then x1, y1, x2, y2 = viewBox(map) end return x1, y1, x2, y2 end
 
     if Options.get("layerBuildings") then
         index()
-        if scale > 0.6 then drawBuildings(map, to) end
+        if scale > 0.6 then drawBuildings(map, to, box()) end
     end
 
-    if Options.get("layerSightings") then drawSightings(map, to) end
+    if Options.get("layerSightings") then drawSightings(map, to, box()) end
 
     if #Route.legs > 0 then drawRoute(map, to, scale, false, view) end
 
@@ -557,22 +656,29 @@ function MapLayer.draw(map)
     end
 
     if Options.get("layerSaved") then
-        for _, place in ipairs(Places.list) do
-            local x, y = -1000, -1000
-            if Places.shown(place) then x, y = to(place.x, place.y) end
-            local rect = pin(map, x, y, place.icon, Places.color(place), SIZE)
-            if rect then
-                -- The map is flat: a place on another floor says which.
-                local floor = Theme.floor(place.z)
-                local label = floor and (place.name .. "  (" .. floor .. ")") or place.name
-                if scale > 0.5 and labels then Theme.chip(map, label, x, rect.y2 + 2, Theme.text, true) end
-                hit(rect, Targets.saved(place))
+        -- Where a pin is drawn: its centre within a pin's size of the panel (pin). The box of the world that the panel so
+        -- widened covers, from its corners (the map's projection is a straight scaling and turning, so every point inside
+        -- falls in the box of the corners), with a tile to spare.
+        local px1, py1, px2, py2 = viewBox(map, SIZE)
+        local list = Places.list
+        for _, i in ipairs(placesIn(px1 - 1, py1 - 1, px2 + 1, py2 + 1)) do
+            local place = list[i]
+            if Places.shown(place) then
+                local x, y = to(place.x, place.y)
+                local rect = pin(map, x, y, place.icon, Places.color(place), SIZE)
+                if rect then
+                    -- The map is flat: a place on another floor says which.
+                    local floor = Theme.floor(place.z)
+                    local label = floor and (place.name .. "  (" .. floor .. ")") or place.name
+                    if scale > 0.5 and labels then Theme.chip(map, label, x, rect.y2 + 2, Theme.text, true) end
+                    hit(rect, Targets.saved(place))
+                end
             end
         end
         for _, v in pairs(Memory.vehicles) do
             if v.own then
                 local x, y = to(v.x, v.y)
-                local rect = pin(map, x, y, "map_steeringwheel", { 0.6, 0.85, 1 }, 18)
+                local rect = pin(map, x, y, "map_steeringwheel", OWN_VEHICLE, 18)
                 if rect then hit(rect, Targets.vehicle(v)) end
             end
         end

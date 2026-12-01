@@ -131,6 +131,16 @@ local function hookMap()
         end)
     end
 
+    -- The map's Forget empties what is known of the world: the route's stretches are worked out again.
+    local forget = ISWorldMap.onConfirmForget
+    if forget then
+        ISWorldMap.onConfirmForget = function(self, button, ...)
+            local result = forget(self, button, ...)
+            if button and button.internal == "YES" then Log.guard("map:forget", MapLayer.forgetKnown) end
+            return result
+        end
+    end
+
     local close = ISWorldMap.close
     ISWorldMap.close = function(self)
         Log.guard("map:close", function()

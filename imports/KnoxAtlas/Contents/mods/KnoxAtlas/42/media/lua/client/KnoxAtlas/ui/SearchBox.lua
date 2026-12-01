@@ -693,6 +693,16 @@ function SearchBox:layoutAgain()
     if self.bar.all then self.bar:setChips(self.bar.all) end
 end
 
+local SEARCH_ICON = nil
+-- An element moved or sized only where it is to be somewhere else: each set is a call into Java (vanilla setWidth also
+-- sends the x again), and most frames nothing has moved.
+local function place(el, x, y, w, h)
+    if x and el.x ~= x then el:setX(x) end
+    if y and el.y ~= y then el:setY(y) end
+    if w and el.width ~= w then el:setWidth(w) end
+    if h and el.height ~= h then el:setHeight(h) end
+end
+
 function SearchBox:prerender()
     -- The game has one right-click menu for everything: once the one a chip opened has
     -- closed, a menu opened later elsewhere is not this panel's.
@@ -704,13 +714,12 @@ function SearchBox:prerender()
     -- on + Filter takes focus from the field; the box must not move under the pointer).
     local active = self:isTyping() or self.lastText ~= "" or (self.panel:isVisible() and (self.panel:isMouseOver() or Menus.isOpenFrom(self.menuOpen, false))) or false
     local w = math.min(active and 460 or 260, right - left - 24)
-    self:setWidth(w)
-    self:setX(math.floor((left + right - w) / 2))
-    self:setY(10)
-    -- Text size can change while the map is open.
-    self:setHeight(Theme.button + 8)
-    self.entry:setHeight(Theme.button)
-    self.entry:setWidth(w - 32)
+    -- Set only when it is another (each set is a call into Java, and most frames nothing has moved). Text size can change
+    -- while the map is open.
+    local x, h = math.floor((left + right - w) / 2), Theme.button + 8
+    place(self, nil, nil, w, nil)
+    place(self, x, 10, nil, h)
+    place(self.entry, nil, nil, w - 32, Theme.button)
     -- What was laid out by the font it had (the rows' heights and lines broken to fit, where each chip goes) is laid out again
     -- when the text size changes (Theme.apply, from the option's watcher): until then the rows and chips of an answer on show
     -- kept the sizes of the old font, until the text or the width changed.
@@ -720,7 +729,8 @@ function SearchBox:prerender()
     end
     self.backgroundColor.a = (active or self:isMouseOver()) and 0.92 or 0.75
     ISPanelJoypad.prerender(self)
-    self:drawTextureScaledAspect(getTexture("media/ui/Search_Icon_On.png"), 7, (self.height - 16) / 2, 16, 16, 0.9, 1, 1, 1)
+    if not SEARCH_ICON then SEARCH_ICON = getTexture("media/ui/Search_Icon_On.png") end
+    self:drawTextureScaledAspect(SEARCH_ICON, 7, (self.height - 16) / 2, 16, 16, 0.9, 1, 1, 1)
 
     local text = self.entry:getInternalText()
     local now = getTimestampMs()
@@ -778,9 +788,7 @@ function SearchBox:prerender()
     end
     -- An empty field being typed in offers + Filter, to build a search by clicking.
     if Util.trim(text) == "" and self.entry:isFocused() and #self.list.rows == 0 then self:showStart(text) end
-    self.bar:setX(self.x)
-    self.bar:setY(self:getBottom() + 2)
-    self.bar:setWidth(w)
+    place(self.bar, self.x, self:getBottom() + 2, w, nil)
     local barH = self:syncBar()
     -- Shown for a search, or while the field is being typed in (an empty one offers + Filter).
     -- (and while the mouse is on the panel, so a click on + Filter is not lost when the
@@ -789,17 +797,13 @@ function SearchBox:prerender()
     local show = (#self.list.rows > 0 and (Util.trim(self.lastText) ~= "" or self.entry:isFocused() or (self.panel:isVisible() and self.panel:isMouseOver()) or Menus.isOpenFrom(self.menuOpen, false))) and true or false
     if show then
         local h = math.min(self.list.total + 8, self.map.height * 0.6)
-        self.panel:setX(self.x)
-        self.panel:setY(self:getBottom() + 2 + (barH > 0 and barH + 2 or 0))
-        self.panel:setWidth(w)
-        self.chips:setWidth(w - 2)
+        place(self.panel, self.x, self:getBottom() + 2 + (barH > 0 and barH + 2 or 0), w, nil)
+        place(self.chips, nil, nil, w - 2, nil)
         local top = self.chips.height + 4
         -- However many chips there are, two rows of results stay visible.
         h = math.max(math.min(h + top, self.map.height * 0.6), top + Theme.row * 2 + 4)
-        self.panel:setHeight(h)
-        self.list:setY(top)
-        self.list:setWidth(w - 2)
-        self.list:setHeight(h - top - 4)
+        place(self.panel, nil, nil, nil, h)
+        place(self.list, nil, top, w - 2, h - top - 4)
         self.list:clamp()
     end
     if show ~= self.panel:isVisible() then

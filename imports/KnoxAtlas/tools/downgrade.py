@@ -62,6 +62,52 @@ KNOWN_SAME = [
 # seeds the road pace again from `drive`, as a prior, and its trips do not count in the statistics until it has learned.
 IGNORE_SAME = [(re.compile(r"/prefs(\.new)?\.txt$"), ("driveRoad", "driveRoadPrior"))]
 
+# Rows the older release's own session replaces with a newer one of the same kind, because the session does what this
+# version's did (tools/downgrade.lua): a release that knows the file passes the same building's door later (a row of the
+# access file is the newest passage of a building, by its id and kind), and starts a trip of its own that waits in the
+# road estimate's file in place of the one waiting before (the round trip below says the same of a trip waiting), and,
+# with the save ledger, takes the span a marker file held for a journal or sightings file back out once that file is
+# written whole (Game's mirrorsFor: the marker is for 2.3.x, which has no ledger; the failed save's own checks below still
+# ask that the gap be shown). Each applies only to a release whose code has what makes such rows (the word given is
+# looked for in its client code): a row this version wrote that is gone otherwise is still a row lost.
+def _without(row, keys):
+    return {k: v for k, v in row.items() if k not in keys}
+
+
+def _newer_passage(row, new):
+    """A row of the same building and kind that holds the rest of the row and a passage of its own (`u`, the way through,
+    and `w`, the ways, each a non-empty string where the row had one), as Access.passed writes it."""
+    def holds(r):
+        if not (isinstance(r, dict) and r.get("id") == row.get("id") and r.get("t") == row.get("t")):
+            return False
+        for k in ("u", "w"):
+            if k in row and not (isinstance(r.get(k), str) and r.get(k) != ""):
+                return False
+        at, was = r.get("at"), row.get("at")
+        if isinstance(was, (int, float)) and not (isinstance(at, (int, float)) and at >= was):
+            return False
+        return covers(_without(row, ("u", "w")), r)
+    return any(holds(r) for r in new)
+
+
+def _own_waiting(row, new):
+    """In place of a trip waiting, one waiting of the session's own (the driver names them "<tag>waiting"), the rest of the
+    row held."""
+    if row.get("t") != "pending":
+        return False
+    return any(isinstance(r, dict) and r.get("t") == "pending" and isinstance(r.get("trip"), str) and r["trip"].endswith("waiting")
+               and r.get("trip") != row.get("trip") and covers(_without(row, ("trip",)), r) for r in new)
+
+
+SUPERSEDED_SAME = [
+    (re.compile(r"/access(\.new)?\.txt$"), b"Access.passed", _newer_passage,
+     "the release's own session passed the same building's door later: its newer passage, whole, is the row of that building"),
+    (re.compile(r"/roadtravel(\.new)?\.txt$"), b"roadtravel", _own_waiting,
+     "the release's own session left a trip of its own waiting in place of the one waiting before, the rest of the row held"),
+    (re.compile(r"/(unsaved|otherslost)(\.new)?\.txt$"), b"mirrorsFor", lambda row, new: row.get("by") == "rounds",
+     "the release has the save ledger and took its marker's span back out once the file it stood for was written whole"),
+]
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = "Contents/mods/KnoxAtlas/42/media/lua/client"
 STORE = CLIENT + "/KnoxAtlas/Store.lua"
@@ -229,7 +275,8 @@ def judge(name, zomboid, before, code, lines, err, problems, known=(), said=()):
     report(name, files, verdict, found, excused, [t for t in told if t != "readOnly"], problems)
 
 
-def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, known=()):
+def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, known=(), release=b""):
+    """`release` is the older release's client code (a tar of it), for the rows it supersedes (SUPERSEDED_SAME)."""
     """A tree of the same format: it writes, and must keep every row this version wrote."""
     after = rows(zomboid)
     told = [l.split(" ", 1)[1] for l in lines if l.startswith("TOLD ")]
@@ -259,7 +306,14 @@ def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, kno
                     if note not in knownlost:
                         knownlost.append(note)
             if not any(covers(row, r) for r in new):
-                found.append(f"{path}: a row this version wrote is not there: {json.dumps(row, sort_keys=True)}")
+                superseded = next((why for pattern, word, test, why in SUPERSEDED_SAME
+                                   if word in release and pattern.search(path) and isinstance(row, dict) and test(row, new)), None)
+                if superseded:
+                    note = f"{path}: {superseded}"
+                    if note not in knownlost:
+                        knownlost.append(note)
+                else:
+                    found.append(f"{path}: a row this version wrote is not there: {json.dumps(row, sort_keys=True)}")
         if re.search(r"/world(\.new)?\.txt$", path):
             was = [r.get("format") for r in old if isinstance(r, dict)]
             is_ = [r.get("format") for r in new if isinstance(r, dict)]
@@ -270,7 +324,9 @@ def judge_same(name, zomboid, before, kept, now, code, lines, err, problems, kno
     if found:
         verdict = f"{len(found)} problem(s)"
     else:
-        verdict = f"all {count} rows still there (numbers moved on and fields added only), nothing set aside, format {now} kept"
+        superseded = sum(1 for n in knownlost if "the release's own session" in n or "took its marker's span" in n)
+        verdict = (f"all {count} rows still there or superseded by the release's own newer ones (said below)" if superseded
+                   else f"all {count} rows still there") + f" (numbers moved on and fields added only), nothing set aside, format {now} kept"
         if excused:
             verdict += f"; {len(excused)} known finding(s) of that release, below"
     report(name, files, verdict, found, excused, told, problems)
@@ -385,6 +441,11 @@ def main():
     if not before_format:
         print(f"downgrade: no release before format {fmt(store)} in the git history (a shallow clone?); not tested")
         problems.append("no release before the current format")
+    # And the last release without the save ledger (2.3.1): the one that reads the marker files alone, for whom the failed
+    # save's span must be in those files and end where the memory was written.
+    ledgerless = next((r for r in past if b"mirrorsFor" not in git("archive", "--format=tar", r[0], CLIENT, text=False)), None)
+    if ledgerless and ledgerless not in [p[1] for p in picked]:
+        picked.append(("last release without the save ledger", ledgerless))
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)
         sp = write(scratch / "sp-written", False, problems)
@@ -412,8 +473,14 @@ def main():
                 if their < ours:
                     judge(name, zomboid, before, code, lines, err, problems, KNOWN_OLD)
                 else:
-                    judge_same(name, zomboid, before, kept, ours, code, lines, err, problems, KNOWN_SAME)
-                    round_trip(name, zomboid, mode, problems)
+                    source = git("archive", "--format=tar", commit, CLIENT, text=False)
+                    judge_same(name, zomboid, before, kept, ours, code, lines, err, problems, KNOWN_SAME, source)
+                    # The round trip is of a release from before the road estimate (2.4.0 added it): one that has it keeps
+                    # the road pace's key and the trip waiting as this version does, so there is no migration to go through.
+                    if b"roadtravel" in source:
+                        print(f"    {name.replace('to ', 'round trip through ', 1)}: not run, the release has the road estimate itself")
+                    else:
+                        round_trip(name, zomboid, mode, problems)
 
         # A save in which the journal and the sightings files could not be written, so the container memory is on disk
         # newer than them, over a release that reads the marker files (2.3.1 has them): it knows nothing of the ledger,
@@ -425,14 +492,14 @@ def main():
                 continue
             tree = extract(commit, scratch)
             for mode in (False, True):
-                failed = write(scratch / ("mp-failed" if mode else "sp-failed"), mode, problems, "fail")
+                failed = write(scratch / (("mp-failed-" if mode else "sp-failed-") + commit[:12]), mode, problems, "fail")
                 if not failed:
                     return 1
                 over(failed, zomboid)
                 before, kept = snapshot(zomboid), rows(zomboid)
                 code, lines, err = session(tree, zomboid, "reread", mode)
                 name = f"to {version} ({why}, {commit[:10]}) from a failed save in a {'multiplayer' if mode else 'single player'} world"
-                judge_same(name, zomboid, before, kept, written(store, mode), code, lines, err, problems, KNOWN_SAME)
+                judge_same(name, zomboid, before, kept, written(store, mode), code, lines, err, problems, KNOWN_SAME, source)
                 found = []
                 if not any(l.startswith("JOURNALGAPS ") and int(l.split()[1]) >= 1 for l in lines):
                     found.append("it shows no gap in the journal for the entries that were not saved")
@@ -456,15 +523,21 @@ def main():
                 again = []
                 if code != 0 or "LOADED true" not in lines:
                     again.append(f"the session failed: {err.splitlines()[-1] if err else code}")
+                # A release with the save ledger (2.4.0 on) keeps the world's ledger as this version does, so the span is said as
+                # this version says it of its own failed save: to the load (checked: this version over its own failed save,
+                # then again, ends at hour 230 both times). The end at 201 is asked of a release without the ledger only.
+                ledger = b"mirrorsFor" in source
                 if not ends:
                     again.append("the span of the failed save is not said at all")
-                elif max(ends) > 201.0001:
+                elif not ledger and max(ends) > 201.0001:
                     again.append(f"the span of the failed save runs on to hour {max(ends)}, over what the older version wrote whole")
+                elif ledger and abs(max(ends) - 230) > 0.0001:
+                    again.append(f"the span of the failed save ends at hour {max(ends)}, not at the load (230) as this version says it of its own")
                 for f in again:
                     print("  ", f)
                     problems.append(f"{back}: {f}")
                 if not again:
-                    print(f"    {back}: the span ends at hour {max(ends):g}")
+                    print(f"    {back}: the span ends at hour {max(ends):g}" + (" (a release with the save ledger: as this version says it)" if ledger else ""))
 
         # This version meeting a later one's files: world.txt (both copies) one format newer than
         # any this version writes (Store.FORMAT + 1; FORMAT_SP may be older than FORMAT).

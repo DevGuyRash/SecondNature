@@ -1006,6 +1006,9 @@ rawApproachJob = function(input, opts, old, j, joinLength)
         -- not repriced here.
         leg.cost, leg.cum, leg.boxes, leg.groups, leg.at, leg.index, leg.onVia = nil, nil, nil, nil, nil, nil, nil
         leg.undoTo, leg.prev, leg.redoTo, leg.next = nil, nil, nil, nil
+        -- What the map worked out from the old points (its stretches, known or not, and the box around them) is not this
+        -- leg's: kept, the map drew the old way, or left the new one out as off the panel.
+        leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.kaBox = nil, nil, nil, nil, nil
         -- The stretches driven: those up to the join as they were, then the new ones.
         if old.driven and found.driven then
             local driven = {}
@@ -1113,6 +1116,9 @@ rawEntryJob = function(input, opts, old, span)
         -- it is no longer one cost.
         leg.cost, leg.cum, leg.boxes, leg.groups, leg.at, leg.index, leg.onVia = nil, nil, nil, nil, nil, nil, nil
         leg.undoTo, leg.prev, leg.redoTo, leg.next = nil, nil, nil, nil
+        -- What the map worked out from the old points (its stretches, known or not, and the box around them) is not this
+        -- leg's: kept, the map drew the old way, or left the new one out as off the panel.
+        leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.kaBox = nil, nil, nil, nil, nil
         leg.sig, leg.stop, leg.vias = input.sig, input.stop, input.choices
         -- Made from the old leg with a part kept as it was: not from these inputs alone, so none are said.
         leg.input = nil

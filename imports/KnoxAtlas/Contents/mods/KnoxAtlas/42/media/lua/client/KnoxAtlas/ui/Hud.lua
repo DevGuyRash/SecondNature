@@ -77,17 +77,34 @@ end
 
 function Hud:lines(view) return Navigate.lines(view) end
 
+-- What the strip says and how wide it wants to be, for one view of the trip. Trip.view is made again a few times a second
+-- (Game.tick, every 250 ms) and the strip is drawn every frame: the words, the fuel and the sizes are worked out once for
+-- each view (and again for another text size, screen width, vehicle or units), so a frame only places and draws them.
+function Hud:said(view)
+    local screenW = getCore():getScreenWidth()
+    -- What the words also read at the moment they are drawn: the vehicle the player is in (its fuel line, gone at once
+    -- when they get out) and the units. A street discovered, or a tank filled, shows with the next view.
+    local player = Game.player()
+    local vehicle = player and player:getVehicle() or false
+    local imperial = Game.imperial()
+    local kept = self.kept
+    if kept and kept.view == view and kept.theme == Theme.version and kept.screenW == screenW and kept.vehicle == vehicle and kept.imperial == imperial then return kept end
+    local main, sub = self:lines(view)
+    local fuel = player and Vehicles.assess(player, view.total)
+    local warn = fuel and Fuel.hud(fuel, t) or nil
+    local w = math.max(Theme.width(main, Theme.medium), Theme.width(sub), warn and Theme.width(warn) or 0) + 72
+    kept = { view = view, theme = Theme.version, screenW = screenW, vehicle = vehicle, imperial = imperial, main = main, sub = sub, warn = warn,
+        w = Util.clamp(w, 260, screenW * 0.5), h = Theme.mediumH + Theme.smallH * (warn and 2 or 1) + 14 }
+    self.kept = kept
+    return kept
+end
+
 function Hud:prerender()
     local view = Trip.view
     if not view then return end
     self:announce(view)
-    local main, sub = self:lines(view)
-    local player = Game.player()
-    local fuel = player and Vehicles.assess(player, view.total)
-    local warn = fuel and Fuel.hud(fuel, t) or nil
-    local w = math.max(Theme.width(main, Theme.medium), Theme.width(sub), warn and Theme.width(warn) or 0) + 72
-    w = Util.clamp(w, 260, getCore():getScreenWidth() * 0.5)
-    local h = Theme.mediumH + Theme.smallH * (warn and 2 or 1) + 14
+    local said = self:said(view)
+    local main, sub, warn, w, h = said.main, said.sub, said.warn, said.w, said.h
     local grown = Navigate.stripWidth(self.width, w)
     if grown or h ~= self.height then
         self:setWidth(w)
@@ -102,8 +119,9 @@ function Hud:prerender()
         if dash and dash:isReallyVisible() then bottom = dash:getY() - 6
         elseif hotbar and hotbar:isReallyVisible() then bottom = hotbar:getY() - 8 end
         if place then cx, bottom = place.x * screenW, place.y * screenH end
-        self:setX(Util.clamp(cx - self.width / 2, 0, screenW - self.width))
-        self:setY(Util.clamp(bottom - self.height, 0, screenH - self.height))
+        local x, y = Util.clamp(cx - self.width / 2, 0, screenW - self.width), Util.clamp(bottom - self.height, 0, screenH - self.height)
+        if x ~= self.x then self:setX(x) end
+        if y ~= self.y then self:setY(y) end
     end
     ISPanel.prerender(self)
     local angle
@@ -115,8 +133,11 @@ function Hud:prerender()
     end
     if self.arrow then self:DrawTextureAngle(self.arrow, 32, self.height / 2, angle) end
     local c = view.off and Theme.bad or Theme.text
-    -- Not room for the maneuver: the street's name is shortened, the distance is kept.
-    if Theme.width(main, Theme.medium) > self.width - 68 then main = (Navigate.lines(view, self.width - 68, Theme.medium)) end
+    -- Not room for the maneuver: the street's name is shortened, the distance is kept (kept with the view, for this width).
+    if Theme.width(main, Theme.medium) > self.width - 68 then
+        if said.shortFor ~= self.width then said.short, said.shortFor = (Navigate.lines(view, self.width - 68, Theme.medium)), self.width end
+        main = said.short
+    end
     self:drawText(Theme.fit(main, self.width - 68, Theme.medium), 60, 5, c[1], c[2], c[3], 1, Theme.medium)
     self:drawText(Theme.fit(sub, self.width - 68), 60, 6 + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small)
     if warn then self:drawText(warn, 60, 6 + Theme.mediumH + Theme.smallH, Theme.bad[1], Theme.bad[2], Theme.bad[3], 1, Theme.small) end

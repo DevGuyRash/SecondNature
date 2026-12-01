@@ -183,6 +183,25 @@ First baseline, commit b566865, plain Lua 5.1 (the instruction, allocation, disk
 
 The same run against an earlier commit (`python3 tools/bench.py ec90ae9 b566865`) pairs every job and shows, for example, memory save 13 percent fewer instructions and the same 1,398,552 bytes, and memory load 28 percent more instructions; nothing here claims a cause. No budget is set from these figures yet: the accepted frame-tail, latency, memory, allocation and disk budgets of the PRD are not stated as numbers for the mod's jobs, so a pass or fail against them is not made here.
 
+### Per-frame cost in the game (SYS-03, SYS-05)
+
+`lab/frames.lua` reads the mod's own per-hook counters (`Log.perf`, timed by `Log.guard` in whole milliseconds: one call under a millisecond is not resolved, and the total over hundreds of calls is close to the true time only while the calls do not keep step with the clock's ticks, which nothing makes sure of) over a window of real frames: `FRAMES="begin"` clears them and holds back the minute's `perf` line, the game runs (walk, drive, keep the map open), and `FRAMES="end"` prints each hook's calls, total, cost a frame and dearest call, frames being the calls of the end-of-frame hook (`work:frame`).
+
+What a call costs in Kahlua (lab batch 11, 42.22.2, single player, drawn by the CPU on two cores, from the REPL, 20,000 calls each): `MeasureStringX` 0.55 us, a vanilla `drawRect` through its Lua wrapper 1.5 us against 0.45 us for the Java call it makes, `worldToUIX` 0.75 us, `Options.get` 2.45 us, `require` of a loaded module 3.4 us, an empty Lua call 0.15 us, a table of four fields 0.45 us. Drawn inside a frame, a draw call costs more than that (about 3 to 4 us each for a saved place's pin, below).
+
+Lab batch 11: the frame changes (commit 63cb7bd, after the first reviews: the places merged in order, not sorted, and the hover targets made as they are drawn) against 2.4.0's code in one running game, the old module loaded from git into it (`loadstring` of `git show 19ea523:...`) and put in the new one's place for every other window of 20 s (15 s for the strip), the same view throughout: 500 saved places, 46 of them on show at zoom 15.5, a route of three stops followed, the search panel showing 57 results. The machine was shared and its load moved the frame rate between 9 and 21 a second, which moves every figure, so windows are paired with the one next to them at the same frame rate:
+
+| Hook | Frames a second | 2.4.0 (ms a frame) | Now |
+|---|---|---|---|
+| map:draw | 13.5 | 4.31 | 1.94 |
+| map:draw | 20.6 | 2.83 | 1.97 |
+| map:draw | 20.6 | 2.82 | 1.97 (20.3) |
+| map:draw | 9 | 6.93 | 4.52 |
+| hud:draw (map closed) | 5 | 0.62 | 0.55 |
+| hud:draw (map closed) | 7 to 10 | 0.32 | 0.28 |
+
+Measured once each, before and after, in two sessions (not paired, the load average 17 and then 40 to 50): map:dock 0.45 and 0.05 ms a frame, rows:draw 0.42 and 0.30. In the same session the map with the saved places emptied cost 0.4 to 0.7 ms a frame and with them 1.9 to 2.7 ms: what is left is drawing the 46 on show, their labels about 0.25 ms of it, the engine's own drawing.
+
 ### Memory budget (DAT-08)
 
 `tests/spec/memory.lua` fills each structure to the size its own limit allows (the game's own sizes for what the game defines: 5,451 item groups, 10,000 buildings with 86,446 rooms, 3,554 loot lists of 117,000 entries over 4,539 items, 1,405 recipes, the real streets of Muldraugh, KY when the game's media folder is given) and measures what it holds twice: with `collectgarbage("count")` in plain Lua 5.1, after a full collection before and after, and by counting the tables reachable from the structure and pricing them as the game does (below). It fails when a structure is over its guard in either, when the plain budgets add up to more than 64 MiB or the guards in the game's costs to more than the PRD's 96 MiB, when the total at the measured costs is over 96 MiB (or over the 128 MiB cap). It prints the total with every key string fresh as well. The total is skipped, not passed, where the streets were not measured. The names are made up (random words), so their lengths are a guess. Without the game's media folder the streets are not measured and the test says so as skipped (in its output and in the last line of `tests/run.lua`), not as passed.

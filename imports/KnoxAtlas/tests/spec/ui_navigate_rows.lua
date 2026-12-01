@@ -387,7 +387,10 @@ test("a journal row says what changed, when, and what that time cannot rule out,
         -- (1024 wide: 348, the list 346). An icon row's text starts at the padding (8), the icon
         -- (28) and its gap (6), 42 in, and ends at the padding and 4 more from the right.
         for _, size in ipairs({ 7, 10 }) do
+            -- Another font size in the same stand-in: what Theme kept of the other one is let go (in the game a font's
+            -- measures hold for the session).
             px = size
+            Theme.forget()
             for _, width in ipairs({ 398, 346 }) do
                 local what = title .. " at " .. width .. ", " .. size .. " px"
                 local room = width - 12 - 42
@@ -402,6 +405,7 @@ test("a journal row says what changed, when, and what that time cannot rule out,
     end
     -- In single player the gap's note does not speak of players.
     px = 7
+    Theme.forget()
     eq(Actions.journalRow(Journal.recent(15)[1], now, false).lines[3], "includes time this journal has no record of")
     -- A list made before its width is known lays its rows out again when given one (the dock
     -- sets the width after the rows).

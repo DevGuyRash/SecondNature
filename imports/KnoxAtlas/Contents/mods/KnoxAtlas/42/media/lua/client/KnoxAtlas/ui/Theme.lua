@@ -54,18 +54,73 @@ function Theme.icon(name)
     return icon
 end
 
-function Theme.width(text, font) return getTextManager():MeasureStringX(font or Theme.small, text) end
+-- What text measures and how it is cut to a width, kept: the panels draw the same text every frame, and a measure is
+-- a call into Java (MeasureStringX, about 0.55 us in the game, lab batch 11). A font's measures hold for the whole Lua
+-- session: the game's own font size option is applied by reloading Lua (MainOptions: setOptionFontSize, then resetLua,
+-- which the game does once it is back at its menu), and the mod's text size swaps the font (Theme.apply), which is part
+-- of the key. Both stores are bounded: when full they are let go and filled again, which costs only the measures.
+local KEPT_MAX = 2000
+local widths, widthsN = {}, 0
+local fits, fitsN = {}, 0
 
--- Shortens text to fit, measuring rather than guessing by character count.
-function Theme.fit(text, width, font)
+-- Lets every kept measure and cut go (the tests, which stand in fonts of other sizes, call it).
+function Theme.forget() widths, widthsN, fits, fitsN = {}, 0, {}, 0 end
+
+-- The game's text manager is one for the session; another function standing in for it (only ever in the tests) lets
+-- what was kept go. Comparing the function costs nothing; calling it would be a call into Java for every measure kept.
+local keptFrom = nil
+local function current()
+    if getTextManager ~= keptFrom then keptFrom = getTextManager Theme.forget() end
+end
+
+function Theme.width(text, font)
+    font = font or Theme.small
+    current()
+    if text == nil then return getTextManager():MeasureStringX(font, text) end
+    local byFont = widths[font]
+    local w = byFont and byFont[text]
+    if w then return w end
+    if widthsN >= KEPT_MAX then widths, widthsN, byFont = {}, 0, nil end
+    if not byFont then byFont = {} widths[font] = byFont end
+    w = getTextManager():MeasureStringX(font, text)
+    byFont[text], widthsN = w, widthsN + 1
+    return w
+end
+
+-- The starts tried on the way to a cut are measured but not kept: only the text asked about and the answer are.
+local function fitted(text, width, font)
     if Theme.width(text, font) <= width then return text end
+    local tm = getTextManager()
     local lo, hi = 0, #text
     while lo < hi do
         local mid = math.ceil((lo + hi) / 2)
-        if Theme.width(string.sub(text, 1, mid) .. "...", font) <= width then lo = mid else hi = mid - 1 end
+        if tm:MeasureStringX(font, string.sub(text, 1, mid) .. "...") <= width then lo = mid else hi = mid - 1 end
     end
     return string.sub(text, 1, lo) .. "..."
 end
+
+-- Shortens text to fit, measuring rather than guessing by character count.
+function Theme.fit(text, width, font)
+    font = font or Theme.small
+    current()
+    -- No text, or a width that is not a number (NaN never equals itself), is not kept: it is measured as it was.
+    if text == nil or width ~= width then return fitted(text, width, font) end
+    local byFont = fits[font]
+    local byWidth = byFont and byFont[width]
+    local out = byWidth and byWidth[text]
+    if out then return out end
+    out = fitted(text, width, font)
+    -- Room for the answer and, at a new width, its table: the bound is never passed.
+    if fitsN + 2 > KEPT_MAX then fits, fitsN, byFont, byWidth = {}, 0, nil, nil end
+    if not byFont then byFont = {} fits[font] = byFont end
+    -- A table for each width is counted as an entry as well, so the bound holds for what is kept, not only the cuts.
+    if not byWidth then byWidth = {} byFont[width] = byWidth fitsN = fitsN + 1 end
+    byWidth[text], fitsN = out, fitsN + 1
+    return out
+end
+
+-- How many measures and cuts are kept (the tests read it).
+function Theme.keptCounts() return widthsN, fitsN end
 
 -- The second half of a character outside the basic plane (an emoji): the game's strings are Java strings, and its Lua's
 -- string.byte gives a UTF-16 unit (Kahlua StringLib.stringByte: String.charAt), so a cut before such a unit splits a character.
@@ -74,12 +129,15 @@ local function lowHalf(word, i)
     return u ~= nil and u >= 0xDC00 and u <= 0xDFFF
 end
 
+-- Measured each time, not kept: the words and lines tried while breaking text are many and seldom asked for again.
+local function measure(text, font) return getTextManager():MeasureStringX(font or Theme.small, text) end
+
 -- The longest start of `word` that fits `width`: at least one character, never half of one.
 local function fitting(word, width, font)
     local lo, hi = 1, #word
     while lo < hi do
         local mid = math.ceil((lo + hi) / 2)
-        if Theme.width(string.sub(word, 1, mid), font) <= width then lo = mid else hi = mid - 1 end
+        if measure(string.sub(word, 1, mid), font) <= width then lo = mid else hi = mid - 1 end
     end
     if lowHalf(word, lo + 1) then lo = lo > 1 and lo - 1 or lo + 1 end
     return lo
@@ -91,11 +149,11 @@ function Theme.wrap(text, width, font)
     local lines, line = {}, ""
     for word in string.gmatch(text, "%S+") do
         local try = line == "" and word or (line .. " " .. word)
-        if Theme.width(try, font) <= width then line = try
+        if measure(try, font) <= width then line = try
         else
             if line ~= "" then lines[#lines + 1] = line end
             line = word
-            while #line > 1 and Theme.width(line, font) > width do
+            while #line > 1 and measure(line, font) > width do
                 local n = fitting(line, width, font)
                 if n >= #line then break end
                 lines[#lines + 1] = string.sub(line, 1, n)
@@ -122,12 +180,17 @@ function Theme.menuLine()
 end
 
 -- A label readable on the light map paper.
+-- Drawn on the panel's Java object as ISUIElement's drawRect and drawText do (nothing on a collapsed panel), without
+-- their Lua calls: the map draws one for every saved place on show.
 function Theme.chip(ui, text, x, y, c, centred)
     local w = Theme.width(text) + 8
     if centred then x = x - w / 2 end
-    ui:drawRect(x, y, w, Theme.smallH + 2, 0.78, 0.05, 0.05, 0.06)
     c = c or Theme.text
-    ui:drawText(text, x + 4, y + 1, c[1], c[2], c[3], 1, Theme.small)
+    local jo = ui.javaObject
+    if jo and not ui.isCollapsed then
+        jo:DrawTextureScaledColor(nil, x, y, w, Theme.smallH + 2, 0.05, 0.05, 0.06, 0.78)
+        jo:DrawText(Theme.small, text, x + 4, y + 1, c[1], c[2], c[3], 1)
+    end
     return w
 end
 

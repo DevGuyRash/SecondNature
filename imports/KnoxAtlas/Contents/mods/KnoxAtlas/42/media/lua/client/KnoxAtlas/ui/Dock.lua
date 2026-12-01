@@ -634,12 +634,20 @@ local function tripView()
     return { title = Route.plan.name or t("route"), sub = sub, rows = rows, icon = "map_arroweast", trip = true }
 end
 
+-- Modules that require this one's, found once (a require is a lookup by name, 3.4 us in the game, lab batch 11, and the
+-- stamp is made every frame).
+local Journal, Watched, Others
+local function late()
+    Journal, Watched, Others = require("KnoxAtlas/Journal"), require("KnoxAtlas/Watched"), require("KnoxAtlas/Others")
+end
+
 -- A value that changes whenever the contents should be rebuilt.
 local function stamp(dock)
+    if not Others then late() end
     local sel = Select.current
     -- Text size, the journal (reminders), and the hour, for "due in" to move on.
-    local look = tostring(Theme.version) .. ":" .. tostring(require("KnoxAtlas/Journal").version) .. "w" .. tostring(require("KnoxAtlas/Watched").version) .. ":" .. tostring(math.floor(getGameTime():getWorldAgeHours()))
-    if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) .. tostring(require("KnoxAtlas/Others").version) end
+    local look = tostring(Theme.version) .. ":" .. tostring(Journal.version) .. "w" .. tostring(Watched.version) .. ":" .. tostring(math.floor(getGameTime():getWorldAgeHours()))
+    if sel then return look .. "c" .. tostring(sel) .. tostring(sel.version) .. tostring(Picked.version) .. tostring(Route.exists()) .. tostring(Memory.version) .. tostring(Options.get("unexplored")) .. tostring(Others.version) end
     local v = Trip.view
     local nav = ""
     -- The maneuver, the street and being off the route change what Navigate says.
@@ -726,6 +734,19 @@ function Dock:wanted()
     return Route.exists() and not self.hideTrip
 end
 
+-- Laid out again only when something it is laid out by has changed (a frame where nothing has is most of them): the map's
+-- size, the text size, the rows' height, the buttons, and where the map's own legend ends. The contents being made again
+-- (Dock:sync) always lays it out.
+function Dock:layoutIfChanged()
+    local key = self.laidOut
+    local legend = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getBottom() or false
+    if key and key.w == self.map.width and key.h == self.map.height and key.theme == Theme.version and key.total == self.list.total
+        and key.buttons == self.buttonCount and key.legend == legend then return false end
+    self:layout()
+    self.laidOut = { w = self.map.width, h = self.map.height, theme = Theme.version, total = self.list.total, buttons = self.buttonCount, legend = legend }
+    return true
+end
+
 function Dock:layout()
     local pad = Theme.pad
     local w = math.min(400, self.map.width * 0.34)
@@ -781,8 +802,9 @@ function Dock:sync()
         self.version = now
         Log.guard("dock:rebuild", self.rebuild, self)
         Log.guard("dock:tabs", self.tabs, self)
+        self.laidOut = nil
     end
-    if self.view then self:layout() end
+    if self.view then self:layoutIfChanged() end
 end
 
 function Dock:prerender()

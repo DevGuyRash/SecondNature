@@ -140,7 +140,27 @@ do
     xp = 1002.5
     SkillDecay.watch(player)
     f = SkillDecay.forecast(player, "Strength")
+    -- (21605, the middle of the step past 21600: 22805 is 120 steps on.)
     assert(f.losing and f.next == 1200 and SkillDecay.mirrors[0].Strength.mod == 18, f.next)
+    -- The first loss of a run comes on the first step past 20000, not on a
+    -- multiple of 1200: seen with the mirror at 20010, the server is at about
+    -- 20005 (mod 16) and the next loss is at 20400, 40 steps on: 10 + 39 * 10.
+    SkillDecay.tenMinutes(); clock = clock + 1000
+    SkillDecay.mirrors[0].Strength.timer, SkillDecay.mirrors[0].Strength.mod = 20010, 0
+    xp = 1001.5
+    SkillDecay.watch(player)
+    f = SkillDecay.forecast(player, "Strength")
+    assert(SkillDecay.mirrors[0].Strength.timer == 20005 and SkillDecay.mirrors[0].Strength.mod == 16 and f.next == 400, f.next)
+    xp = 1002.5
+    -- The mirror starts when the survivor is first seen (they join), not on the
+    -- first hover: training before anyone looks is counted.
+    local joined = setmetatable({}, {__index = player})
+    data.strengthUpTimer, data.strengthMod = 25000, 20
+    SkillDecay.watch(joined)
+    xp = 1012.5
+    SkillDecay.watch(joined)
+    assert(SkillDecay.mirrors[0].player == joined and SkillDecay.mirrors[0].Strength.timer == 22000)
+    xp = 1002.5
     -- A new survivor in the slot starts a new mirror from their own timer.
     local other = setmetatable({}, {__index = player})
     data.strengthUpTimer, data.strengthMod = 19995, 0

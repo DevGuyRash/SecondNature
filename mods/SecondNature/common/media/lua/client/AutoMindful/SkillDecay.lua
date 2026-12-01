@@ -125,18 +125,30 @@ end
 
 -- The skill's XP as the server last sent it: a rise is training (the server
 -- took 3000 off its timer for it); a fall is the timer costing XP.
+-- Where the server's timer is just after a loss, nearest the mirror's guess:
+-- the first step past 20000 (a new run of losses), or just past a multiple of
+-- 1200 above it. The middle of the step it can be in, and the mod it set.
+function SkillDecay.afterLoss(timer, size)
+    local half = (size or 10) / 2
+    local first = SkillDecay.start + half
+    local line = math.max(math.floor(SkillDecay.start / SkillDecay.every) + 1, math.floor((timer - half) / SkillDecay.every + 0.5))
+    local crossing = line * SkillDecay.every + half
+    if math.abs(timer - first) <= math.abs(timer - crossing) then return first, math.floor(first / SkillDecay.every) end
+    return crossing, line
+end
+
+-- (Started the first time the survivor is seen, so it follows the XP from
+-- the moment they join. The server sends XP about once a second: two gains
+-- inside one second look like one here, which errs towards an earlier loss.)
 function SkillDecay.watch(player)
-    local mirror = SkillDecay.mirrors[read(function() return player:getPlayerNum() end, -1)]
-    if not mirror or mirror.player ~= player then return end
+    local mirror = SkillDecay.mirror(player)
     for skill in pairs(SkillDecay.skills) do
         local m, xp = mirror[skill], xpOf(player, skill)
         if xp and m.xp then
             if xp > m.xp + 1e-4 then
                 m.timer = math.max(SkillDecay.fresh, m.timer - SkillDecay.trained)
             elseif xp < m.xp - 1e-4 and SkillDecay.steppedAt and now() - SkillDecay.steppedAt <= SkillDecay.lossWindowMs then
-                -- A loss happens only as the timer passes a multiple of 1200 above 20000.
-                local line = math.max(math.floor(SkillDecay.start / SkillDecay.every) + 1, math.floor(m.timer / SkillDecay.every + 0.5))
-                m.timer, m.mod = line * SkillDecay.every, line
+                m.timer, m.mod = SkillDecay.afterLoss(m.timer, tick(m.timer))
             end
         end
         m.xp = xp or m.xp

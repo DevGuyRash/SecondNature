@@ -10,7 +10,7 @@ local labels = {
     travelling="Walking for supplies or care", scouting="Checking supplies", returning="Returning borrowed supplies",
     transferring="Preparing a drink", preparing="Opening a supply", collecting="Collecting a supply",
     sitting="Sitting down", standing="Standing up", between="Leaving an opening for other actions",
-    ["restoring-mask"]="Putting the mask back on", ["parking-bags"]="Setting bags down before practice", ["restoring-bags"]="Putting bags back on", ["bags-placed"]="Bag set down", ["return-wait"]="Waiting to retry the way back", care="Taking a care break",
+    ["restoring-mask"]="Putting the mask back on", ["parking-bags"]="Setting bags down before practice", ["restoring-bags"]="Putting bags back on", ["bags-placed"]="Bag set down", ["bags-failed"]="Bag not set down properly", ["bags-restored"]="Bags back on", error="Stopped after an internal error", ["return-wait"]="Waiting to retry the way back", care="Taking a care break",
     resuming="Rechecking after a pause", stopped="Second Nature stopped", complete="Mode complete",
     ["current-action"]="Waiting for your current action", walking="Waiting for movement to settle",
     ["manual-input"]="Waiting for your controls to settle", ["recovery-danger"]="Careful: not safe here",
@@ -23,6 +23,25 @@ local labels = {
     ["care-menu"]="Care paused for an open context menu", ["care-window"]="Care paused for an open game window",
     ["care-settle"]="Care is waiting for another action",
 }
+
+-- How each decision reads at a glance, as log levels: error, warn, success,
+-- info (the default) and noise (waiting for an opening, nothing decided).
+-- The Log tab and the Now tab's status line both colour by this.
+local levels = {
+    error="error",
+    stopped="warn", ["recovery-danger"]="warn", ["admission-retry"]="warn", interrupted="warn", ["bags-failed"]="warn",
+    complete="success", ["bags-placed"]="success", ["bags-restored"]="success",
+    between="noise", ["settling-action"]="noise", walking="noise", ["manual-input"]="noise", ["current-action"]="noise",
+    ["inspection-open"]="noise", ["care-menu"]="noise", ["care-window"]="noise", ["care-settle"]="noise",
+    resuming="noise", sitting="noise", standing="noise",
+}
+
+function Decisions.level(code)
+    code = code or ""
+    if levels[code] then return levels[code] end
+    if code:find("%-gate$") or code:find("%-unavailable$") or code:find("%-restricted$") then return "warn" end
+    return "info"
+end
 
 local liveDetails = {
     ["current-action"]="Second Nature will resume once it finishes.",
@@ -67,7 +86,7 @@ local function record(state, code, reason)
     if not log then log={revision=0, entries={}}; state.decisionLog=log end
     local latest=log.entries[1]
     if latest and latest.code==code and latest.reason==reason then return end
-    table.insert(log.entries,1,{code=code,label=label,reason=reason,clock=clock(),
+    table.insert(log.entries,1,{code=code,label=label,reason=reason,clock=clock(),level=Decisions.level(code),
         message=not reason and nativeText(state.message)~=label and nativeText(state.message) or nil})
     if #log.entries>limit then table.remove(log.entries) end
     log.revision=log.revision+1
@@ -105,7 +124,7 @@ function Decisions.snapshot(state)
     local result={}
     local log=state and state.decisionLog
     for i,entry in ipairs(log and log.entries or {}) do
-        result[i]={code=entry.code,label=entry.label,reason=entry.reason,clock=entry.clock,message=entry.message}
+        result[i]={code=entry.code,label=entry.label,reason=entry.reason,clock=entry.clock,message=entry.message,level=entry.level}
     end
     return result
 end

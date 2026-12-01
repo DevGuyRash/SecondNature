@@ -272,17 +272,24 @@ kinds.setting = {
 kinds.entry = {
     measure=function(row, w)
         local line = Theme.line()
-        row.clockWidth = Theme.width(row.clock or "") + 10
+        row.clockWidth = Theme.width(row.clock or "") + 10 + (row.stripe and 6 or 0)
         row.lines = Theme.wrap(row.text, w - row.clockWidth)
         row.details = row.detail and Theme.wrap(row.detail, w - row.clockWidth) or {}
         return (#row.lines + #row.details) * line + 5
     end,
     draw=function(self, row, x, y)
         local line = Theme.line()
+        -- A stripe in the level's colour beside the time: the level reads at a
+        -- glance, without the text colour alone carrying it.
+        if row.stripe then
+            self:drawRect(x, y + 2, 3, (#row.lines + #row.details) * line - 2, color(row.stripe, row.quiet and 0.45 or 0.9))
+            x = x + 6
+        end
         self:text(row.clock or "", x, y, colors.faint)
-        for index, value in ipairs(row.lines) do self:text(value, x + row.clockWidth, y + (index - 1) * line, row.color or colors.text) end
+        local textX = x + row.clockWidth - (row.stripe and 6 or 0)
+        for index, value in ipairs(row.lines) do self:text(value, textX, y + (index - 1) * line, row.color or colors.text) end
         for index, value in ipairs(row.details) do
-            self:text(value, x + row.clockWidth, y + (#row.lines + index - 1) * line, colors.muted)
+            self:text(value, textX, y + (#row.lines + index - 1) * line, row.quiet and colors.faint or colors.muted)
         end
     end,
 }

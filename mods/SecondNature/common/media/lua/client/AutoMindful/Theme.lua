@@ -28,6 +28,11 @@ Theme.colors = {
     bad = rgb(0.93, 0.43, 0.38),
 }
 
+-- Log levels as colour (DecisionHistory.level): errors red, warnings amber,
+-- successes green, ordinary steps in text colour, noise faded.
+Theme.levels = {error = Theme.colors.bad, warn = Theme.colors.warn, success = Theme.colors.good,
+    info = Theme.colors.text, noise = Theme.colors.faint}
+
 -- Time left as colour: strong green when a span has just begun, through
 -- amber and red to dark red as it runs out. fraction: 1 full .. 0 empty.
 local timeStops = {

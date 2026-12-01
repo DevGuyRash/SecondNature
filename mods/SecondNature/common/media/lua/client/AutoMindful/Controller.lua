@@ -798,6 +798,9 @@ function Controller.restoreBags(player, state, now)
         ownBatch(player,state,"restoring-bags",message,queue)
         return true
     end
+    -- A notice already logged while setting them down is not said twice.
+    if receipt.notice and receipt.notice ~= state.bagNotice then Decisions.note(state, "bags-failed", receipt.notice)
+    elseif not receipt.notice then Decisions.note(state, "bags-restored", "Every bag Second Nature set down is back on.") end
     state.bagPark, state.bagNotice = nil, receipt.notice
     BagPark.close(player, receipt)
     Log.event(player,"bags.restored","notice",receipt.notice)
@@ -2372,7 +2375,11 @@ local function train(player, state, kind, bridge, course)
     -- onAction clears the queue. The session starts at the next boundary.
     -- A bag the game dropped as it came off is picked up and placed first.
     local fix = not course and BagPark.settle(player, state.bagPark)
-    if state.bagPark and state.bagPark.notice then state.bagNotice = state.bagPark.notice end
+    if state.bagPark and state.bagPark.notice then
+        -- Said in the decision log once, as a warning, as well as on the Now tab.
+        if state.bagNotice ~= state.bagPark.notice then Decisions.note(state, "bags-failed", state.bagPark.notice) end
+        state.bagNotice = state.bagPark.notice
+    end
     for _, placed in ipairs(state.bagPark and state.bagPark.placed or {}) do
         local floor = placed.z and placed.z ~= 0 and (", floor " .. placed.z) or ""
         Decisions.note(state, "bags-placed", "Your " .. placed.name .. " is placed on the floor at " .. placed.at .. floor .. ".")

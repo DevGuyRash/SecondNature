@@ -280,7 +280,9 @@ local function seeCargo(container, why, fresh)
     end
     local record = Memory.observeCargo(v, part:getId(), { key = "v" .. v.key .. ":" .. part:getId(), x = v.x, y = v.y, z = 0, type = container:getType(), vehicle = v.key,
         items = counts, count = n, at = getGameTime():getWorldAgeHours(), change = change or (old and old.change) or nil })
-    if fresh or not old or old.count ~= n then Log.debug("seen", { why = why, key = record.key, fresh = fresh, container = Snap.container(container), change = change }) end
+    -- The container's contents as counted just now go to the line: its list is not read a second time for it, nor at all
+    -- for a line that would not be written.
+    if (fresh or not old or old.count ~= n) and Snap.wanted("D") then Log.debug("seen", { why = why, key = record.key, fresh = fresh, container = Snap.container(container, nil, counts, n), change = change }) end
     return record, change
 end
 
@@ -288,7 +290,10 @@ local function see(container, why, fresh)
     if container:getVehiclePart() then return seeCargo(container, why, fresh) end
     local key, skip, sq, parent = Watch.key(container)
     if not key then return nil, skip end
-    local record, change, old, rebased = Memory.observe(describe(container, key, sq, parent), fresh)
+    local seen = describe(container, key, sq, parent)
+    -- What it holds as counted for this look (Memory.observe keeps it as a string and lets go of the table), for the log line below.
+    local counts, n = seen.items, seen.count
+    local record, change, old, rebased = Memory.observe(seen, fresh)
     -- In multiplayer, was another player seen in or near this building between the two visits (RSP-05)?
     -- "seen": the change may be theirs; "lost": what was seen then was let go; "unseen": not known (a
     -- player beyond this client's loaded area, or while it was away, cannot be ruled out). Not asked in
@@ -333,11 +338,15 @@ local function see(container, why, fresh)
             Log.debug("revisit", { key = key, found = found, outcome = outcome, hours = Util.round(record.at - old.at), container = record.key, others = others })
         end
     end
-    local sameAsBefore = old and old.count == record.count and not change and Util.isEmpty((Memory.diff(Memory.itemsOf(old), Memory.itemsOf(record))))
-    if fresh or not sameAsBefore then
-        Log.write(change and "I" or "D", "seen", { why = why, key = key, fresh = fresh, container = Snap.container(container), room = record.room, building = record.building,
-            hoursSince = old and (record.at - old.at), change = change and { added = change.added, removed = change.removed, became = change.became } or nil, rebased = rebased or nil,
-            others = others, otherAt = otherAt, journal = again, since = again and old and old.at or nil })
+    -- A look at one already on screen that found it as before says nothing; what the line says is only worked out when it is written.
+    local level = change and "I" or "D"
+    if Snap.wanted(level) then
+        local sameAsBefore = not fresh and old and old.count == record.count and not change and Util.isEmpty((Memory.diff(Memory.itemsOf(old), Memory.itemsOf(record))))
+        if fresh or not sameAsBefore then
+            Log.write(level, "seen", { why = why, key = key, fresh = fresh, container = Snap.container(container, nil, counts, n), room = record.room, building = record.building,
+                hoursSince = old and (record.at - old.at), change = change and { added = change.added, removed = change.removed, became = change.became } or nil, rebased = rebased or nil,
+                others = others, otherAt = otherAt, journal = again, since = again and old and old.at or nil })
+        end
     end
     return record, change
 end

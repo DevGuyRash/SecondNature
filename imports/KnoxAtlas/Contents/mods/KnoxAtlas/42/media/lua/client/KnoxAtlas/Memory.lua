@@ -222,7 +222,8 @@ local function index(record, on)
             if not newest or record.at >= newest then Memory.itemNewest[item], Memory.itemNewestStale[item] = record.at, nil end
         elseif was then
             set[key] = nil
-            Memory.itemTotals[item] = (Memory.itemTotals[item] or 0) - Memory.countOf(was, item)
+            -- The record itself: the count the loop has just read from it, not found again (a refresh of an open crate took every kind out and back).
+            Memory.itemTotals[item] = (Memory.itemTotals[item] or 0) - (was == record and n or Memory.countOf(was, item))
             if was.at >= (Memory.itemNewest[item] or -1) then Memory.itemNewestStale[item] = true end
         end
     end

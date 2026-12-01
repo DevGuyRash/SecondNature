@@ -25,14 +25,27 @@ function Snap.object(o)
     return { class = o.getObjectName and o:getObjectName(), sprite = sprite and sprite:getName(), index = o.getObjectIndex and o:getObjectIndex() }
 end
 
--- Counts by type, largest first, so a line stays readable for a full crate.
-function Snap.contents(container, limit)
-    local items = container:getItems()
-    local counts, order = {}, {}
-    for i = 0, items:size() - 1 do
-        local t = items:get(i):getFullType()
-        if not counts[t] then counts[t] = 0 order[#order + 1] = t end
-        counts[t] = counts[t] + 1
+-- Whether a line at this level (D, I, W or E) would be written at all (Log.write), so that a caller can leave out making what
+-- only that line holds.
+function Snap.wanted(level)
+    if level == "E" then return true end
+    return Log.enabled and (level ~= "D" or Log.detailed) or false
+end
+
+-- Counts by type, largest first, so a line stays readable for a full crate. `counts` is what the caller has counted already
+-- ({ [type] = n }, as Watch reads a container): the list is not read again for it.
+function Snap.contents(container, limit, counts)
+    local order = {}
+    if counts then
+        for t in pairs(counts) do order[#order + 1] = t end
+    else
+        local items = container:getItems()
+        counts = {}
+        for i = 0, items:size() - 1 do
+            local t = items:get(i):getFullType()
+            if not counts[t] then counts[t] = 0 order[#order + 1] = t end
+            counts[t] = counts[t] + 1
+        end
     end
     table.sort(order, function(a, b)
         if counts[a] ~= counts[b] then return counts[a] > counts[b] end
@@ -43,11 +56,12 @@ function Snap.contents(container, limit)
     return out, #order
 end
 
-function Snap.container(c, limit)
+-- `counts` and `n` (how many items), when the caller has them from the same look at the container: see Snap.contents.
+function Snap.container(c, limit, counts, n)
     if not c then return nil end
     local parent = c:getParent()
-    local contents, kinds = Snap.contents(c, limit)
-    local out = { type = c:getType(), items = c:getItems():size(), kinds = kinds, contents = contents,
+    local contents, kinds = Snap.contents(c, limit, counts)
+    local out = { type = c:getType(), items = counts and n or c:getItems():size(), kinds = kinds, contents = contents,
         kg = r1(c:getContentsWeight()), capacity = c:getCapacity(), explored = c:isExplored(), looted = c:isHasBeenLooted(),
         parent = Snap.object(parent), square = Snap.square(c:getSourceGrid()) }
     local holder = c:getContainingItem()

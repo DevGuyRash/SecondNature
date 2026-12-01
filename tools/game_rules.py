@@ -220,22 +220,27 @@ print("{" .. table.concat(out, ", ") .. "}")
 
 
 def heal_literals(javap: str, jar: Path) -> dict[str, set[float]]:
-    """Per wound timer, the numbers BodyPart.DamageUpdate uses between reading it and setting it."""
+    """Per wound timer, the numbers BodyPart.DamageUpdate uses between reading it and setting it.
+    heal_literals.scaled: the numbers in a step that also multiplies by getSplintFactor."""
     text = subprocess.run([javap, "-c", "-p", "-constants", "-cp", str(jar), BODYPART],
                           check=True, capture_output=True, text=True).stdout
     start = text.index("public void DamageUpdate();")
-    found, current, pending = {}, None, []
+    found, current, pending, scaled, factor = {}, None, [], {}, False
     for line in text[start:text.index("\n\n", start)].splitlines():
         getter = re.search(r"Method get(\w+)Time:\(\)F", line)
         if getter:
-            current, pending = getter.group(1), []
+            current, pending, factor = getter.group(1), [], False
             continue
         if current:
             pending += [float(m.group(1)) for m in NUMBER.finditer(line) if m.group(1)]
+            factor = factor or "getSplintFactor:()F" in line
             setter = re.search(r"Method set(\w+)Time:\(F\)V", line)
             if setter and setter.group(1) == current:
                 found.setdefault(current, set()).update(pending)
+                if factor:
+                    scaled.setdefault(current, set()).update(pending)
                 current = None
+    heal_literals.scaled = scaled
     return found
 
 
@@ -256,6 +261,9 @@ def check_heal(javap: str, jar: Path, lua: str, game_folder: Path) -> tuple[int,
             # Relative: these rates are millionths, an absolute tolerance would match anything.
             if not any(abs(value - rates[which]) <= 1e-9 * max(abs(value), abs(rates[which])) for value in used):
                 problems.append(f"heal.{kind}.{which} = {rates[which]:g}, but BodyPart.DamageUpdate sets {timer}Time with {sorted(used)}")
+        # The splint's rate is the one the game multiplies by the splint's factor.
+        if kind == "splint" and not any(abs(v - rates["dressed"]) <= 1e-9 * v for v in heal_literals.scaled.get(timer, ())):
+            problems.append(f"heal.splint.splinted = {rates['dressed']:g} is not the rate DamageUpdate multiplies by getSplintFactor")
         if not rates["dressed"] > rates["open"]:
             problems.append(f"heal.{kind}: dressed {rates['dressed']:g} should heal faster than open {rates['open']:g}")
     return 2 * len(ours_rates) + 1, problems

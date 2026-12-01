@@ -71,8 +71,9 @@ local samples = setmetatable({}, {__mode = "k"})
 local sampleHours = 1 / 6
 
 local function sample(part, hours, covered)
-    -- A splint changes the bone's rate as a dressing changes a wound's.
+    -- A splint changes the bone's rate as a dressing changes a wound's, and comfrey adds its own.
     covered = tostring(covered) .. "/" .. tostring(read(function() return part:getSplintFactor() > 0 end, false))
+        .. "/" .. tostring(read(function() return part:getComfreyFactor() > 0 end, false))
     local now = {}
     for key, method in pairs(timers) do now[key] = read(function() return part[method](part) end, 0) end
     local seen = samples[part]
@@ -121,17 +122,16 @@ function Wounds.read(player)
             local covered = part:bandaged()
             local times = eta(part, covered) or {}
             local heal, healDressed, bone, boneSplinted
-            -- An unsplinted broken bone, measured: its own time, apart from the
-            -- wounds', and what a splint would make of it. A comfrey poultice
-            -- adds its own speed: no telling then.
-            local splinted = read(function() return part:getSplintFactor() > 0 end, false)
-            if times.fracture and not splinted then
+            -- A broken bone the game would splint now (not the head or torso, not
+            -- under stitches), with no comfrey speeding it: its own time, apart
+            -- from the wounds', and what a splint at the survivor's Doctor level
+            -- would make of it. Any other break stays in the heal time.
+            local comfrey = read(function() return part:getComfreyFactor() > 0 end, false)
+            if times.fracture and FirstAid.fractured(part) and not FirstAid.wound.stitched(part) and not comfrey then
                 bone = times.fracture
-                if not read(function() return part:getComfreyFactor() > 0 end, false) then
-                    local s = HealRates.splint
-                    local factor = (read(function() return player:getPerkLevel(Perks.Doctor) end, 0) + s.doctorAdd) / s.doctorDivide
-                    boneSplinted = bone * s.open / (s.splinted * factor)
-                end
+                local s = HealRates.splint
+                local factor = (read(function() return player:getPerkLevel(Perks.Doctor) end, 0) + s.doctorAdd) / s.doctorDivide
+                boneSplinted = bone * s.open / (s.splinted * factor)
             end
             -- The game holds a deep wound short of healing while it is undressed
             -- or has glass in it: no heal time then (stitches end it anyway).

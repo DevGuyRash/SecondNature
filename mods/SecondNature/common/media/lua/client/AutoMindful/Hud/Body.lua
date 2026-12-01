@@ -278,10 +278,10 @@ function Body:tipFor(typeName)
         if wound.healDressed then
             -- Undressed it heals many times slower: the time a dressing would give first.
             local game, real = Clock.parts(wound.healDressed)
-            lines[#lines + 1] = {{"Heals in about ", c.muted}, {game, tones.good}, {" once dressed", c.muted}, {" (" .. real .. " real)", c.faint}}
+            lines[#lines + 1] = {{wound.bone and "Wounds heal in about " or "Heals in about ", c.muted}, {game, tones.good}, {" once dressed", c.muted}, {" (" .. real .. " real)", c.faint}}
             lines[#lines + 1] = {{"Undressed it takes " .. Clock.game(wound.heal) .. ".", c.faint}}
         elseif wound.heal then
-            at(wound.heal, "Heals in about ", tones.good)
+            at(wound.heal, wound.bone and "Wounds heal in about " or "Heals in about ", tones.good)
         end
         if wound.dirtyIn then at(wound.dirtyIn, "Dressing soaks through in about ", tones.warn) end
     end

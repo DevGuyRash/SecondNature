@@ -572,24 +572,30 @@ do
     local cutToo = bone("LowerLeg_R", {cut = true})
     cutToo.cutTime = 10
     function cutToo:getCutTime() return self.cutTime end
-    local p = survivor({arm, splinted, comfrey, cutToo})
+    -- The game splints neither the head or torso nor a stitched part: those
+    -- breaks stay in the heal time, with no "once splinted".
+    local head = bone("Head", {cut = true})
+    local stitchedArm = bone("UpperArm_L", {stitches = true, stitchTime = 5})
+    local p = survivor({arm, splinted, comfrey, cutToo, head, stitchedArm})
     Wounds.read(p)
     hours = 300.25
-    for _, b in ipairs({arm, splinted, comfrey, cutToo}) do b.fracture = 19.99 end
+    for _, b in ipairs({arm, splinted, comfrey, cutToo, head, stitchedArm}) do b.fracture = 19.99 end
     cutToo.cutTime = 9.99
     local byType = {}
     for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end
     local a = byType.ForeArm_L
     assert(a and math.abs(a.bone - 29985) < 0.01 and math.abs(a.boneSplinted - 5997) < 0.01 and a.heal == nil, tostring(a and a.boneSplinted))
     assert(byType.ForeArm_R.bone == nil and math.abs(byType.ForeArm_R.heal - 29985) < 0.01, "splinted: its time is the heal time")
-    assert(byType.LowerLeg_L.bone and byType.LowerLeg_L.boneSplinted == nil, "comfrey: no telling")
+    assert(byType.LowerLeg_L.bone == nil and math.abs(byType.LowerLeg_L.heal - 29985) < 0.01, "comfrey speeds it: in the heal time, no telling")
+    assert(byType.Head and byType.Head.bone == nil and math.abs(byType.Head.heal - 29985) < 0.01, "no splint for the head")
+    assert(byType.UpperArm_L and byType.UpperArm_L.bone == nil and math.abs(byType.UpperArm_L.heal - 29985) < 0.01, "none under stitches")
     -- A cut beside the break: the cut's own times (14985, 299.7 dressed), not the bone's.
     local c = byType.LowerLeg_R
     assert(c and math.abs(c.heal - 14985) < 0.01 and math.abs(c.healDressed - 299.7) < 0.01 and c.bone, tostring(c and c.heal))
     -- At Doctor 3.
     p.doctor = 3
     hours = 300.5
-    for _, b in ipairs({arm, splinted, comfrey, cutToo}) do b.fracture = 19.98 end
+    for _, b in ipairs({arm, splinted, comfrey, cutToo, head, stitchedArm}) do b.fracture = 19.98 end
     cutToo.cutTime = 9.98
     byType = {}
     for _, wound in ipairs(Wounds.read(p)) do byType[wound.type] = wound end

@@ -499,11 +499,77 @@ do
     assert(C.start(waiting,"recovery",false)); C.stop(waiting)
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(waiting) end
     assert(not C.status(waiting).active,"Stop settles what was waiting to carry on")
-    -- A remembered job that never starts (here an unknown mode) is tried for a
-    -- while, then forgotten.
+    -- A remembered job that will not start (here an unknown mode) is tried for
+    -- about half a minute (5, 10 and 20 seconds apart), then Autopilot takes
+    -- over and says why; the old job is not carried on again.
     local stale=survivor(); stale.data.SecondNatureResume="retired-mode"
-    for _=1,4000 do T.now=T.now+1000; Events.OnPlayerUpdate.callback(stale) end
-    assert(not C.status(stale).active and stale.data.SecondNatureResume==nil,tostring(stale.data.SecondNatureResume))
+    local t0=T.now
+    for _=1,4000 do T.now=T.now+250; Events.OnPlayerUpdate.callback(stale); if C.status(stale).active then break end end
+    assert(C.status(stale).mode=="recovery" and stale.data.SecondNatureResume=="recovery",tostring(stale.data.SecondNatureResume))
+    assert(T.now-t0>=35000 and T.now-t0<60000,"hands over after about half a minute: "..(T.now-t0))
+    local told=stale.cards[#stale.cards]
+    assert(told and told.title=="Autopilot took over" and told.detail=="Could not carry on with retired-mode: Unknown training mode.",
+        tostring(told and told.detail))
+    C.stop(stale)
+    -- Yoga, Meditation and Both each come back as themselves.
+    for _,mode in ipairs({"yoga","meditation","both"}) do
+        local left=survivor(); left.yoga={10,100,100}
+        assert(C.start(left,mode,false) and left.data.SecondNatureResume==mode)
+        local back=survivor(); back.yoga={10,100,100}; back.data.SecondNatureResume=left.data.SecondNatureResume
+        C.stop(left)
+        for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(back) end
+        assert(C.status(back).active and C.status(back).mode==mode,mode.." came back as "..tostring(C.status(back).mode))
+        C.stop(back)
+    end
+end
+do
+    -- On a server, this computer keeps its own copy of the job: a server that
+    -- crashed comes back with the job from its last save (or none), and the
+    -- copy, written with every change, wins for the same survivor on the same
+    -- server; another survivor's copy is not theirs.
+    local R=require "AutoMindful/Recovery"
+    local files={}
+    local oldReader,oldWriter=getFileReader,getFileWriter
+    function getFileWriter(name)
+        local parts={}
+        return {write=function(_,text) parts[#parts+1]=text end,close=function() files[name]=table.concat(parts) end}
+    end
+    function getFileReader(name)
+        local text=files[name]
+        if not text then return nil end
+        local lines={}
+        for line in text:gmatch("[^\n]+") do lines[#lines+1]=line end
+        local i=0
+        return {readLine=function() i=i+1; return lines[i] end,close=function() end}
+    end
+    package.loaded["AutoMindful/Rejoin"]={load=function() return {ip="10.0.0.5",port="16261",user="Doodle"} end,
+        takeAutomaticJoin=function() return true end}
+    local function named(first)
+        local p=survivor(); p.yoga={10,100,100}
+        function p:getUsername() return "Doodle" end
+        function p:getDescriptor() return {getForename=function() return first end,getSurname=function() return "Ladd" end} end
+        return p
+    end
+    T.client=true
+    local before=named("Cynthia")
+    assert(C.start(before,"yoga",false))
+    assert(files[R.jobFile]=="owner=10.0.0.5|16261|Doodle|Cynthia Ladd\njob=yoga\n",files[R.jobFile])
+    C.stop(before); assert(files[R.jobFile]:find("job=\n",1,true),"Stop clears this computer's copy too")
+    assert(C.start(before,"yoga",false)); local copy=files[R.jobFile]
+    -- The server saved before Yoga started: it still says Meditation.
+    local back=named("Cynthia"); back.data.SecondNatureResume="meditation"
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(back) end
+    assert(C.status(back).mode=="yoga","this computer's newer copy wins: "..tostring(C.status(back).mode))
+    C.stop(back)
+    -- Another survivor on the same account: their own (server) memory, not the copy.
+    files[R.jobFile]=copy
+    local other=named("Beth"); other.data.SecondNatureResume="meditation"
+    for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(other) end
+    assert(C.status(other).mode=="meditation",tostring(C.status(other).mode))
+    C.stop(other)
+    T.client=nil
+    package.loaded["AutoMindful/Rejoin"]=nil
+    getFileReader,getFileWriter=oldReader,oldWriter
 end
 passed("only Stop ends it; setbacks back off, are announced, and the job left running survives a reload or a rejoin")
 

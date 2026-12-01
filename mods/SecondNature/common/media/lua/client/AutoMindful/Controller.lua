@@ -34,6 +34,7 @@ local RouteOutcome = require "AutoMindful/RouteOutcome"
 local SurvivalRoute = require "AutoMindful/SurvivalRoute"
 local ScoutEgress = require "AutoMindful/ScoutEgress"
 local Log = require "AutoMindful/Log"
+local Alerts = require "AutoMindful/Alerts"
 local Snap = require "AutoMindful/Snapshot"
 local Recovery = require "AutoMindful/Recovery"
 local Clock = require "AutoMindful/Clock"
@@ -5177,16 +5178,33 @@ function Controller.resumeAfterLoad(player)
     local ok,started,message=pcall(Controller.start,player,at.mode,Recovery.collectNearby(player),at.tier)
     Controller.resuming=nil
     if not ok then started,message=false,tostring(started) end
-    Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1)
-    -- Lifestyle may still be loading. It is not going to be after ten minutes:
-    -- a job that still will not start is not carried on next time either.
-    if started then resumed[player]=true
-    elseif at.tries<6 then at.at, at.tries = now, at.tries+1
-    else
+    Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1,"from",at.from)
+    if started then
         resumed[player]=true
-        if at.why=="resume" then Recovery.rememberJob(player,nil) end
+        if at.from then
+            Alerts.notice(player,"Autopilot took over","Could not carry on with "..(modeTitles[at.from] or at.from)
+                ..(at.fromReason and (": "..tostring(at.fromReason):gsub("%.%s*$","")) or "")..".")
+        end
+        return
     end
+    -- Lifestyle may still be loading, so a job is tried a few times. One that
+    -- still will not start hands over to Autopilot, which keeps the survivor
+    -- going (the job is not carried on next time either); Autopilot itself is
+    -- tried for ten minutes in all.
+    local limit=at.mode=="recovery" and 6 or Controller.resumeFallbackTries
+    if at.tries<limit then at.at, at.tries = now, at.tries+1; return end
+    if at.why=="resume" and at.mode~="recovery" then Recovery.rememberJob(player,nil) end
+    if at.mode~="recovery" and not at.from then
+        at.from, at.fromReason = at.mode, message
+        -- At once, not after another wait.
+        at.mode, at.tier, at.why, at.at, at.tries = "recovery", nil, "fallback", now-resumeAfterMs, 0
+        return
+    end
+    resumed[player]=true
 end
+-- A job that will not start hands over to Autopilot after its third try,
+-- about half a minute in (the tries come 5, 10 and 20 seconds apart).
+Controller.resumeFallbackTries=2
 
 local bagsLoaded = {}
 

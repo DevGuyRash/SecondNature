@@ -126,8 +126,61 @@ end
 -- cleared only when a job really ends (Stop, done, refused, death), not when the
 -- game or the connection closes.
 local resumeKey = "SecondNatureResume"
+-- On a server it is also kept on this computer, for this server, account and
+-- survivor: the server saves the survivor only now and then, and a server
+-- that crashed (the usual reason for a rejoin) comes back with the job from
+-- its last save, or none.
+Recovery.jobFile = "AutoMindful/resume.txt"
+
+local function readValue(fn)
+    local ok, value = pcall(fn)
+    if ok then return value end
+end
+
+-- Who the job belongs to on a server: the server, the account and the survivor.
+function Recovery.jobOwner(player)
+    if not (isClient and readValue(isClient) == true) then return nil end
+    local Rejoin = readValue(function() return require "AutoMindful/Rejoin" end)
+    local data = Rejoin and readValue(Rejoin.load) or {}
+    local user = readValue(function() return player:getUsername() end) or data.user
+    local name = readValue(function()
+        local d = player:getDescriptor()
+        return d:getForename() .. " " .. d:getSurname()
+    end)
+    if not data.ip or not user or not name then return nil end
+    return table.concat({data.ip, tostring(data.port or ""), user, name}, "|"):gsub("[\r\n=]", " ")
+end
+
+local function readJobFile()
+    local out = {}
+    pcall(function()
+        local reader = getFileReader(Recovery.jobFile, false)
+        if not reader then return end
+        local line = reader:readLine()
+        while line do
+            local key, value = line:match("^(%w+)=(.*)$")
+            if key then out[key] = value end
+            line = reader:readLine()
+        end
+        reader:close()
+    end)
+    return out
+end
+
+local function writeJobFile(owner, job)
+    pcall(function()
+        local writer = getFileWriter(Recovery.jobFile, true, false)
+        if not writer then return end
+        writer:write("owner=" .. owner .. "\n" .. "job=" .. (job or "") .. "\n")
+        writer:close()
+    end)
+end
+
 function Recovery.rememberJob(player, mode, tier)
-    Saved.set(player, resumeKey, mode and (mode .. (tier ~= nil and (":" .. tostring(tier)) or "")) or nil)
+    local job = mode and (mode .. (tier ~= nil and (":" .. tostring(tier)) or "")) or nil
+    Saved.set(player, resumeKey, job)
+    local owner = Recovery.jobOwner(player)
+    if owner then writeJobFile(owner, job) end
     -- Before 0.7.7 only Autopilot was kept, under its own key.
     if player:getModData().AutoMindfulRecovery ~= nil then Saved.set(player, "AutoMindfulRecovery", nil) end
 end
@@ -139,6 +192,13 @@ function Recovery.remember(player, on) Recovery.rememberJob(player, on and "reco
 function Recovery.rememberedJob(player)
     local data = player:getModData()
     local value = data[resumeKey]
+    -- This computer's copy, when it is this survivor's on this server, is the
+    -- newest word (it is written with every change, the server's only when it saves).
+    local owner = Recovery.jobOwner(player)
+    if owner then
+        local kept = readJobFile()
+        if kept.owner == owner then value = kept.job end
+    end
     if type(value) == "string" and value ~= "" then
         local mode, tier = value:match("^([^:]+):?(.*)$")
         return mode, tonumber(tier) or (tier ~= "" and tier or nil)

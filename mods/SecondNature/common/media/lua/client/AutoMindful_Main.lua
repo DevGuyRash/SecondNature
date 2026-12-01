@@ -7,6 +7,7 @@ local WorldMenu = require "AutoMindful/WorldMenu"
 require "XpSystem/ISUI/ISCharacterInfo"
 require("AutoMindful/SkillsPane").install()
 require("AutoMindful/SkillDecay").installTooltip(ISSkillProgressBar)
+require("AutoMindful/SkillDecay").install()
 local ZenMoodle = require "AutoMindful/ZenMoodle"
 ZenMoodle.install()
 ZenMoodle.watch()

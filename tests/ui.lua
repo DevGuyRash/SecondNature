@@ -678,7 +678,7 @@ do
             tags={{text="Stitched", tone="good"}, {text="Dressed", tone="good"}}},
         -- An undressed cut, as the game has one: in need of a dressing (danger 30),
         -- healing 50 times slower than it would dressed (Wounds' healDressed).
-        {part=bodyPart(false, false), name="Left Forearm", danger=30, tone="warn", covered=false, heal=50000, healDressed=1000,
+        {part=bodyPart(false, false), name="Left Forearm", danger=30, tone="warn", covered=false, heal=50000, healDressed=1000, bone=40000, boneSplinted=8000,
             plan={steps={"Dress it with Rag"}, missing={}, items={"Rag"}, count=1, danger=30},
             tags={{text="Laceration", tone="warn"}, {text="Not dressed", tone="warn"}}},
     }}
@@ -750,6 +750,13 @@ do
     for _, row in ipairs(rows(window, "wound")) do if (row.title or row.text or ""):find("Left Forearm", 1, true) then forearm = row end end
     assert(forearm and forearm.sub == "Next: Dress it with Rag", forearm and forearm.sub)
     assert(plainTip(forearm.tip):find("Heals in about %S+ %S+ %(.+ real%) once dressed; %S+ %S+ undressed%."), plainTip(forearm.tip))
+    -- Its broken bone too: the time a splint would give, then as it is, and its own entry in Coming up.
+    assert(plainTip(forearm.tip):find("Bone mends in about %S+ %S+ %(.+ real%) once splinted; %S+ %S+ unsplinted%."), plainTip(forearm.tip))
+    local boneEvent
+    for _, event in ipairs(require("AutoMindful/Cards/Wounds").events(wounds)) do
+        if event.text == "Bone in the left forearm mends" then boneEvent = event end
+    end
+    assert(boneEvent and boneEvent.minutes == 40000)
     for _, event in ipairs(require("AutoMindful/Cards/Wounds").events(wounds)) do
         if event.text:find("Left Forearm", 1, true) then assert(event.minutes == 50000, "as things stand") end
     end

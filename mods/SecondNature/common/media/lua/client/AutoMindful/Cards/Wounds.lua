@@ -59,6 +59,7 @@ function Card.events(m)
     for _, wound in ipairs(m.list) do
         if wound.dirtyIn then list[#list + 1] = {text = "Dressing on the " .. wound.name:lower() .. " soaks through", minutes = wound.dirtyIn, tone = "warn"} end
         if wound.heal then list[#list + 1] = {text = wound.name .. " heals", minutes = wound.heal, tone = "good"} end
+        if wound.bone then list[#list + 1] = {text = "Bone in the " .. wound.name:lower() .. " mends", minutes = wound.bone, tone = "good"} end
     end
     return list
 end
@@ -166,6 +167,14 @@ function Card.rows(window, m, rows)
             local cost = Treat.cost(plan)
             if cost then detail[#detail + 1] = {{cost .. ".", colors.text}} end
             if #plan.missing > 0 then detail[#detail + 1] = {{"Not found nearby: ", colors.warn}, {table.concat(plan.missing, "; ") .. ".", colors.text}} end
+        end
+        if wound.boneSplinted then
+            local a, b = when(wound.boneSplinted)
+            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.muted}, a, b, {" once splinted; ", colors.muted},
+                {Clock.game(wound.bone) .. " unsplinted.", colors.faint}}
+        elseif wound.bone then
+            local a, b = when(wound.bone)
+            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.muted}, a, b, {" unsplinted.", colors.muted}}
         end
         if wound.healDressed then
             local a, b = when(wound.healDressed)

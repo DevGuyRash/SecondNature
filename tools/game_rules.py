@@ -204,14 +204,17 @@ def check_decay(game: Path, lua: str) -> tuple[int, list[str]]:
 
 
 # HealRates: each kind's timer in BodyPart, and the rates printed as JSON.
-HEAL_TIMERS = {"scratch": "Scratch", "cut": "Cut", "burn": "Burn", "bite": "Bite"}
+HEAL_TIMERS = {"scratch": "Scratch", "cut": "Cut", "burn": "Burn", "bite": "Bite", "splint": "Fracture"}
 HEAL_DUMP = r'''
 package.path = "%s/?.lua;" .. package.path
 local HealRates = require "AutoMindful/HealRates"
 local out = {}
 for kind, rates in pairs(HealRates) do
-    out[#out + 1] = string.format('"%%s": {"dressed": %%.17g, "open": %%.17g}', kind, rates.dressed, rates.open)
+    -- A splint is the bone's dressing; its Doctor formula is printed apart.
+    out[#out + 1] = string.format('"%%s": {"dressed": %%.17g, "open": %%.17g}', kind, rates.dressed or rates.splinted, rates.open)
 end
+local s = HealRates.splint
+out[#out + 1] = string.format('"splintFactor": {"add": %%d, "divide": %%d}', s.doctorAdd, s.doctorDivide)
 print("{" .. table.concat(out, ", ") .. "}")
 '''
 
@@ -236,11 +239,16 @@ def heal_literals(javap: str, jar: Path) -> dict[str, set[float]]:
     return found
 
 
-def check_heal(javap: str, jar: Path, lua: str) -> tuple[int, list[str]]:
+def check_heal(javap: str, jar: Path, lua: str, game_folder: Path) -> tuple[int, list[str]]:
     ours_rates = json.loads(subprocess.run([lua, "-e", HEAL_DUMP % CLIENT.as_posix()], check=True,
                                            capture_output=True, text=True).stdout)
     game = heal_literals(javap, jar)
     problems = []
+    formula = ours_rates.pop("splintFactor")
+    source = (game_folder / "media/lua/shared/TimedActions/ISSplint.lua").read_text(encoding="utf-8")
+    found = re.findall(r"splintFactor = \(self\.doctorLevel \+ (\d+)\) / (\d+)", source)
+    if found != [(str(formula["add"]), str(formula["divide"]))]:
+        problems.append(f"splint factor (Doctor + {formula['add']}) / {formula['divide']}, but ISSplint.lua has {found or 'no such line'}")
     for kind, rates in sorted(ours_rates.items()):
         timer = HEAL_TIMERS.get(kind)
         used = game.get(timer, set())
@@ -250,7 +258,7 @@ def check_heal(javap: str, jar: Path, lua: str) -> tuple[int, list[str]]:
                 problems.append(f"heal.{kind}.{which} = {rates[which]:g}, but BodyPart.DamageUpdate sets {timer}Time with {sorted(used)}")
         if not rates["dressed"] > rates["open"]:
             problems.append(f"heal.{kind}: dressed {rates['dressed']:g} should heal faster than open {rates['open']:g}")
-    return 2 * len(ours_rates), problems
+    return 2 * len(ours_rates) + 1, problems
 
 
 def check(game: Path) -> list[str]:
@@ -274,7 +282,7 @@ def check(game: Path) -> list[str]:
             problems.append(f"{key} = {value:g} is not among the numbers in {cls}.{where}")
     count, moodle_problems = check_moodles(javap, jar, lua)
     decay_count, decay_problems = check_decay(game, lua)
-    heal_count, heal_problems = check_heal(javap, jar, lua)
+    heal_count, heal_problems = check_heal(javap, jar, lua, game)
     check.moodles = count + decay_count + heal_count
     return problems + moodle_problems + decay_problems + heal_problems
 

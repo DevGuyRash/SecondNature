@@ -102,6 +102,25 @@ do
     panel.otherPlayer = {}
     draw()
     assert(not panel.secondNature.visible and lines == 1, "nothing of ours on someone else's panel")
+    -- The right-click: the game's menu first, then Second Nature's shared care
+    -- entries; a menu the game left empty is shown once ours is in it; nothing
+    -- of ours on someone else's panel.
+    local CareMenu = require "AutoMindful/CareMenu"
+    local filled, visible = 0, false
+    local context = {isEmpty = function() return filled == 0 end, getIsVisible = function() return visible end,
+        setVisible = function(_, v) visible = v end}
+    function getPlayerContextMenu() return context end
+    panel.character.getPlayerNum = function() return 0 end
+    local fill = CareMenu.fill
+    CareMenu.fill = function(menu, player, part) filled = filled + 1; assert(menu == context and player == panel.character and part == "arm") end
+    panel.otherPlayer = nil
+    ISHealthPanel.doBodyPartContextMenu(panel, "arm", 10, 10)
+    assert(filled == 1 and visible, "our entries, and the menu shown")
+    panel.otherPlayer = {}
+    ISHealthPanel.doBodyPartContextMenu(panel, "arm", 10, 10)
+    assert(filled == 1, "not on someone else's panel")
+    CareMenu.fill = fill
 end
 print("PASS the Health tab: one button after Fitness, one weight line, however often it is wrapped")
+print("PASS the Health tab's right-click adds the shared care entries and shows the menu")
 print("Health panel PASS")

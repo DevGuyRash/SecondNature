@@ -5,10 +5,9 @@
 require "ISUI/ISButton"
 require "ISUI/ISToolTip"
 local Clock = require "AutoMindful/Clock"
-local FirstAid = require "AutoMindful/FirstAid"
 local Nutrition = require "AutoMindful/Nutrition"
 local Theme = require "AutoMindful/Theme"
-local Treat = require "AutoMindful/Treat"
+local CareMenu = require "AutoMindful/CareMenu"
 local colors = Theme.colors
 
 AutoMindful = AutoMindful or {}
@@ -22,14 +21,6 @@ local function open(player, card)
     window.focusCard = card
     window:show("body")
     window:invalidate(true)
-end
-
-local function tooltip(text)
-    local tip = ISToolTip:new()
-    tip:initialise()
-    tip:setVisible(false)
-    tip.description = text
-    return tip
 end
 
 -- One line on nutrition for the strip under the body picture, longest
@@ -125,36 +116,7 @@ local function menuFor(panel, part)
     if panel.otherPlayer or not player or not player:isLocalPlayer() then return end
     local context = getPlayerContextMenu and getPlayerContextMenu(player:getPlayerNum())
     if not context or panel.blockingMessage then return end
-    local allowed, why = Treat.allowed(player)
-    local plan = Treat.plan(player, part)
-    local name = FirstAid.partName(part)
-    local option = context:addOption(Theme.brand .. ": treat the " .. name:lower(), player, function() Treat.request(player, part) end)
-    if option then
-        local cost = Treat.cost(plan)
-        local bleeder = Treat.bleedingElsewhere(player, part)
-        if plan.count == 0 or not allowed then option.notAvailable = true end
-        local text = plan.count > 0 and (cost .. ". <LINE> " .. Treat.tip(plan, bleeder and ("The bleeding " .. bleeder:lower() .. " is dressed first.") or nil))
-            or (#plan.missing > 0 and ("Not found nearby: " .. table.concat(plan.missing, "; ") .. ".") or "Nothing to do for it now.")
-        if not allowed then text = why .. " <LINE> " .. text end
-        option.toolTip = tooltip(text)
-    end
-    local dressings = Treat.dressings(player)
-    if (part:bandaged() or plan.count > 0) and #dressings > 0 and allowed then
-        local parent = context:addOption(Theme.brand .. ": " .. (part:bandaged() and "fresh dressing" or "dress with"))
-        local sub = ISContextMenu:getNew(context)
-        context:addSubMenu(parent, sub)
-        for _, choice in ipairs(dressings) do
-            sub:addOption(choice.name .. " (" .. choice.where .. ")", player, function()
-                Treat.request(player, part, {change = true, prefer = choice.item})
-            end)
-        end
-    end
-    local parts, count = player:getBodyDamage():getBodyParts(), 0
-    for index = 0, parts:size() - 1 do if FirstAid.danger(player, parts:get(index)) > 0 then count = count + 1 end end
-    if count > 1 then
-        local all = context:addOption(Theme.brand .. ": treat all " .. count .. " wounds", player, function() Treat.request(player, nil) end)
-        if all and not allowed then all.notAvailable = true; all.toolTip = tooltip(why) end
-    end
+    CareMenu.fill(context, player, part)
     -- The game hides a menu it left empty; ours may have filled it, and a
     -- joypad needs the focus the game would have given it.
     if not context:isEmpty() and not context:getIsVisible() then

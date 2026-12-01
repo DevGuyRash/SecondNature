@@ -5,6 +5,7 @@ local Controller = require "AutoMindful/Controller"
 local Options = require "AutoMindful/Options"
 local Theme = require "AutoMindful/Theme"
 local Treat = require "AutoMindful/Treat"
+local CareMenu = require "AutoMindful/CareMenu"
 local Wounds = require "AutoMindful/Wounds"
 local colors = Theme.colors
 
@@ -105,19 +106,7 @@ local function nextLine(wound)
 end
 
 local function dressingMenu(window, player, wound)
-    local menu = window:menu()
-    local current = Treat.dressingName(wound.part)
-    if current then menu:addOption("On it now: " .. current .. (wound.part:isBandageDirty() and ", dirty" or "")) end
-    local choices = Treat.dressings(player)
-    if #choices == 0 then
-        local option = menu:addOption("No clean dressing within reach")
-        if option then option.notAvailable = true end
-        return
-    end
-    for index, choice in ipairs(choices) do
-        menu:addOption((wound.covered and "Replace with " or "Dress with ") .. choice.name .. ", " .. choice.where .. (index == 1 and ", best" or ""), player,
-            function() Treat.request(player, wound.part, {change = true, prefer = choice.item}) end)
-    end
+    CareMenu.dressings(window:menu(), player, wound.part)
 end
 
 function Card.rows(window, m, rows)

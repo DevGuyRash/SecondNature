@@ -25,7 +25,6 @@ Body.lingerMs = 20000
 Body.pulseMs = 1200
 Body.pad = 6
 
-local tones = {good = colors.good, warn = colors.warn, bad = colors.bad, muted = colors.muted}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -43,11 +42,12 @@ local function figureOf(player) return read(function() return player:isFemale() 
 -- Textures per figure and part, found once (a texture still loading is asked for again).
 local textures = {}
 local function texture(figure, name)
-    local key = figure .. "/" .. name
-    local tex = textures[key]
+    local set = textures[figure]
+    if not set then set = {}; textures[figure] = set end
+    local tex = set[name]
     if not tex then
-        tex = Theme.file("media/ui/AutoMindful/hud/" .. key .. ".png")
-        textures[key] = tex
+        tex = Theme.file("media/ui/AutoMindful/hud/" .. figure .. "/" .. name .. ".png")
+        set[name] = tex
     end
     return tex
 end
@@ -113,7 +113,7 @@ end
 -- A menu opened from the figure (the treatment menu or the quick menu) still open.
 function Body:menuUp()
     local menu = getPlayerContextMenu and getPlayerContextMenu(self.playerNum)
-    return menu ~= nil and menu.origin == self and read(function() return menu:getIsVisible() end, false) == true
+    return menu ~= nil and menu.origin == self and select(2, pcall(menu.getIsVisible, menu)) == true
 end
 
 function Body:update()
@@ -143,11 +143,29 @@ function Body:layout()
     self.scale = height / Regions.canvas[2]
     self.figureWidth, self.figureHeight = math.floor(Regions.canvas[1] * self.scale + 0.5), height
     local width = self.figureWidth + 2 * pad
-    for _, wound in ipairs(self.others) do width = math.max(width, Theme.width(Body.otherLine(wound)) + 2 * pad) end
+    for _, wound in ipairs(self.others) do
+        wound.lineText = Body.otherLine(wound)
+        width = math.max(width, Theme.width(wound.lineText) + 2 * pad)
+    end
     self:setWidth(width)
     self:setHeight(height + 2 * pad + #self.others * (line + 2))
     self:clamp()
     self:arrangeDock()
+    -- What render draws, placed once here: each hurt part's box and colour,
+    -- each badge's centre.
+    local regions, scale = Regions[self.figure], self.scale
+    self.line, self.tones = line, HudSettings.tones(self.playerNum)
+    self.opacity = tonumber(HudSettings.get(self.playerNum, "opacity")) or 0.6
+    self.tinted, self.badges = {}, {}
+    for name, wound in pairs(self.byType) do
+        local box = regions[name]
+        local item = {name = name, wound = wound, color = self.tones[wound.tone] or colors.muted,
+            x = pad + box[1] * scale, y = pad + box[2] * scale, w = box[3] * scale, h = box[4] * scale}
+        self.tinted[#self.tinted + 1] = item
+        if wound.glyph then
+            self.badges[#self.badges + 1] = {glyph = wound.glyph, x = item.x + item.w / 2, y = item.y + item.h / 2 - line / 2}
+        end
+    end
 end
 
 -- The part under a point of the panel: the smallest box holding it, so a hand
@@ -181,56 +199,45 @@ function Body:part(typeName)
 end
 
 function Body:prerender()
-    local opacity = tonumber(HudSettings.get(self.playerNum, "opacity")) or 0.6
+    local opacity = self.opacity or 0.6
     if opacity > 0 then self:drawRect(0, 0, self.width, self.height, opacity, 0.045, 0.047, 0.05) end
 end
 
-local function rgb(c) return c.r, c.g, c.b end
 function Body.otherLine(wound) return (wound.glyph and wound.glyph .. " " or "") .. wound.name end
 local outlineOffsets = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
 
 function Body:render()
     local figure, scale, pad = self.figure, self.scale, Body.pad
-    if not figure or not scale then return end
+    if not figure or not scale or not self.tinted then return end
     local base, outline = texture(figure, "body"), texture(figure, "outline")
-    local fw, fh = self.figureWidth, self.figureHeight
+    local fw, fh, line = self.figureWidth, self.figureHeight, self.line
     if base then self:drawTextureScaled(base, pad, pad, fw, fh, 0.22, 0.75, 0.77, 0.8) end
     local hovered = self:isMouseOver() and self:partAt(self:getMouseX(), self:getMouseY()) or nil
     local pulse = 0.5 + 0.5 * math.sin(getTimestampMs() / Body.pulseMs * 2 * math.pi)
-    local regions, line = Regions[figure], Theme.line()
-    for name, box in pairs(regions) do
-        local wound = self.byType[name]
-        local x, y, w, h = pad + box[1] * scale, pad + box[2] * scale, box[3] * scale, box[4] * scale
-        if wound or hovered == name then
-            local tex = texture(figure, name)
-            if tex then
-                if wound then
-                    local alpha = wound.bleeding and (0.45 + 0.5 * pulse) or (wound.tone == "good" and 0.45 or 0.85)
-                    local r, g, b = rgb(tones[wound.tone] or colors.muted)
-                    self:drawTextureScaled(tex, x, y, w, h, alpha, r, g, b)
-                end
-                if hovered == name then self:drawTextureScaled(tex, x, y, w, h, 0.18, 1, 1, 1) end
-            end
+    for _, item in ipairs(self.tinted) do
+        local tex, wound, c = texture(figure, item.name), item.wound, item.color
+        if tex then
+            local alpha = wound.bleeding and (0.45 + 0.5 * pulse) or (wound.tone == "good" and 0.45 or 0.85)
+            self:drawTextureScaled(tex, item.x, item.y, item.w, item.h, alpha, c.r, c.g, c.b)
         end
     end
+    local box = hovered and Regions[figure][hovered]
+    local tex = box and texture(figure, hovered)
+    if tex then self:drawTextureScaled(tex, pad + box[1] * scale, pad + box[2] * scale, box[3] * scale, box[4] * scale, 0.18, 1, 1, 1) end
     if outline then self:drawTextureScaled(outline, pad, pad, fw, fh, 0.75, 0.86, 0.87, 0.88) end
     -- Badges on top of everything, centred on their part: a light glyph with a
     -- dark outline, readable on any tint without hiding it.
-    for name, wound in pairs(self.byType) do
-        local box = regions[name]
-        if wound.glyph and box then
-            local cx, cy = pad + (box[1] + box[3] / 2) * scale, pad + (box[2] + box[4] / 2) * scale - line / 2
-            for _, d in ipairs(outlineOffsets) do
-                self:drawTextCentre(wound.glyph, cx + d[1], cy + d[2], 0.05, 0.05, 0.06, 0.9, UIFont.Small)
-            end
-            self:drawTextCentre(wound.glyph, cx, cy, 0.97, 0.96, 0.94, 1, UIFont.Small)
+    for _, badge in ipairs(self.badges) do
+        for _, d in ipairs(outlineOffsets) do
+            self:drawTextCentre(badge.glyph, badge.x + d[1], badge.y + d[2], 0.05, 0.05, 0.06, 0.9, UIFont.Small)
         end
+        self:drawTextCentre(badge.glyph, badge.x, badge.y, 0.97, 0.96, 0.94, 1, UIFont.Small)
     end
     local y = pad + fh
     for _, wound in ipairs(self.others) do
-        local tone = tones[wound.tone] or colors.text
+        local tone = self.tones[wound.tone] or colors.text
         if hovered == wound.type then self:drawRect(2, y, self.width - 4, line + 2, 0.08, 1, 1, 1) end
-        self:drawText(Body.otherLine(wound), pad, y + 1, tone.r, tone.g, tone.b, 1, UIFont.Small)
+        self:drawText(wound.lineText or wound.name, pad, y + 1, tone.r, tone.g, tone.b, 1, UIFont.Small)
         y = y + line + 2
     end
     self:showTip(hovered)
@@ -239,7 +246,7 @@ end
 -- A part in words: its wounds worst first, when it heals and when the dressing
 -- soaks through, then what Second Nature would do for it and what that uses.
 function Body:tipFor(typeName)
-    local c = colors
+    local c, tones = colors, HudSettings.tones(self.playerNum)
     local wound = self.byType[typeName]
     if not wound then
         for _, other in ipairs(self.others) do if other.type == typeName then wound = other end end
@@ -248,7 +255,7 @@ function Body:tipFor(typeName)
     local name = wound and wound.name or (part and FirstAid.partName(part)) or typeName
     local lines = {{{name, c.text}}}
     if not wound then
-        lines[#lines + 1] = {{"No injuries.", c.good}}
+        lines[#lines + 1] = {{"No injuries.", tones.good}}
     else
         for _, tag in ipairs(wound.tags) do
             lines[#lines + 1] = {{(tag.glyph and tag.glyph .. " " or "- "), c.faint}, {tag.text, tones[tag.tone] or c.text}}
@@ -257,8 +264,8 @@ function Body:tipFor(typeName)
             local game, real = Clock.parts(minutes)
             lines[#lines + 1] = {{words, c.muted}, {game, tone}, {" (" .. real .. " real)", c.faint}}
         end
-        if wound.heal then at(wound.heal, "Heals in about ", c.good) end
-        if wound.dirtyIn then at(wound.dirtyIn, "Dressing soaks through in about ", c.warn) end
+        if wound.heal then at(wound.heal, "Heals in about ", tones.good) end
+        if wound.dirtyIn then at(wound.dirtyIn, "Dressing soaks through in about ", tones.warn) end
     end
     local text = Theme.rich(lines)
     if part and wound and needsCare(wound) then

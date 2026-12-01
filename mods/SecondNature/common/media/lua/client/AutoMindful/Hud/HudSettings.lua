@@ -3,6 +3,7 @@
 -- computer and per split-screen player (like the window's place), in
 -- Zomboid/Lua/AutoMindful/hud-<player>.txt as key=value lines.
 local Metrics = require "AutoMindful/Hud/Metrics"
+local Theme = require "AutoMindful/Theme"
 
 local HudSettings = {}
 
@@ -17,13 +18,18 @@ HudSettings.schema = {
         tip = "Show a stat only once it passes its warning line (pinned stats always show). Nothing showing means nothing is wrong."},
     {key = "lock", kind = "toggle", default = false, label = "Lock in place", quick = true,
         tip = "The panels cannot be dragged by accident."},
+    {key = "columns", kind = "choice", default = 1, label = "Layout",
+        choices = {{1, "One column"}, {2, "Two columns"}}, tip = "The stats in one column, or split over two side by side (shorter, wider)."},
+    {key = "compact", kind = "toggle", default = false, label = "Compact rows",
+        tip = "Rows closer together, for more stats in less height."},
     {key = "grouped", kind = "toggle", default = true, label = "Group headings",
         tip = "Survival, Mental, Body, Nutrition and Other as headings; off lists the stats one after another."},
     {key = "icons", kind = "toggle", default = true, label = "Icons", tip = "The game's moodle picture beside each stat that has one."},
     {key = "names", kind = "choice", default = "full", label = "Stat names",
         choices = {{"full", "Full"}, {"off", "Off (icons only)"}}, tip = "The stat's name beside its bar."},
     {key = "values", kind = "choice", default = "beside", label = "Values",
-        choices = {{"beside", "Beside the bar"}, {"off", "Off"}}, tip = "The number beside each bar."},
+        choices = {{"beside", "Beside the bar"}, {"bar", "In the bar"}, {"off", "Off"}},
+        tip = "The number beside each bar, written over a taller bar, or not at all."},
     {key = "trend", kind = "toggle", default = true, label = "Trend arrows",
         tip = "An arrow when a stat is rising or falling, measured over the last game minutes."},
     {key = "ticks", kind = "toggle", default = true, label = "Moodle tier marks",
@@ -32,8 +38,19 @@ HudSettings.schema = {
         choices = {{160, "Narrow"}, {200, "Normal"}, {260, "Wide"}, {320, "Widest"}}, tip = "How wide the Vitals panel is."},
     {key = "bodySize", kind = "choice", default = 170, label = "Body figure size",
         choices = {{120, "Small"}, {170, "Normal"}, {230, "Large"}}, tip = "How tall the body figure is."},
+    {key = "palette", kind = "choice", default = "standard", label = "Colours",
+        choices = {{"standard", "Standard"}, {"colourblind", "Colour-blind safe"}},
+        tip = "Good, warning and bad as green, amber and red; or as blue, yellow and orange-red, which differ in lightness too, so they stay apart with any colour vision. The badges on the body figure say it without colour anyway."},
     {key = "opacity", kind = "choice", default = 0.6, label = "Background",
         choices = {{0, "None"}, {0.35, "Light"}, {0.6, "Medium"}, {0.85, "Dark"}}, tip = "How dark the panels' background is."},
+}
+
+-- The colours for good, warning, bad and quiet, by the Colours setting. The
+-- colour-blind palette is Okabe and Ito's sky blue, yellow and vermillion.
+HudSettings.palettes = {
+    standard = {good = Theme.colors.good, warn = Theme.colors.warn, bad = Theme.colors.bad, muted = Theme.colors.muted},
+    colourblind = {good = {r = 0.34, g = 0.71, b = 0.91, a = 1}, warn = {r = 0.94, g = 0.89, b = 0.26, a = 1},
+        bad = {r = 0.84, g = 0.37, b = 0.0, a = 1}, muted = Theme.colors.muted},
 }
 
 local byKey = {}
@@ -169,6 +186,10 @@ end
 
 -- Whether two warning lines are the same (a saved number may come back a hair off).
 function HudSettings.same(a, b) return a ~= nil and b ~= nil and math.abs(a - b) <= 1e-6 * math.max(1, math.abs(a)) end
+
+function HudSettings.tones(playerNum)
+    return HudSettings.palettes[HudSettings.get(playerNum, "palette")] or HudSettings.palettes.standard
+end
 
 function HudSettings.forget() stores = {} end
 

@@ -33,7 +33,7 @@ function getFileWriter(name)
     local parts = {}
     return {write = function(_, t) parts[#parts + 1] = t end, close = function() files[name] = table.concat(parts) end}
 end
-local drawn = {}
+local drawn, recording, drawnAt = {}, true, {}
 ISPanel = {}
 ISPanel.__index = ISPanel
 function ISPanel:derive(name) local cls = setmetatable({Type = name}, {__index = self}); cls.__index = cls; return cls end
@@ -52,7 +52,7 @@ function ISPanel:setVisible(v) self.visible = v end
 function ISPanel:getIsVisible() return self.visible end
 function ISPanel:getMouseX() return self.mouseX or 0 end
 function ISPanel:drawTextureScaled() end
-function ISPanel:drawTextCentre(text) drawn[#drawn + 1] = text end
+function ISPanel:drawTextCentre(text, x, y) if recording then drawn[#drawn + 1] = text; drawnAt[#drawnAt + 1] = {text, x, y} end end
 function ISPanel:setWidth(w) self.width = w end
 function ISPanel:setHeight(h) self.height = h end
 function ISPanel:getX() return self.x end
@@ -63,7 +63,7 @@ function ISPanel:isMouseOver() return self.mouseOver == true end
 function ISPanel:getMouseY() return self.mouseY or 0 end
 function ISPanel:drawRect() end
 function ISPanel:drawTextureScaledAspect() end
-function ISPanel:drawText(text) drawn[#drawn + 1] = text end
+function ISPanel:drawText(text) if recording then drawn[#drawn + 1] = text end end
 ISToolTip = {new = function() return {initialise = function() end, addToUIManager = function() end, setOwner = function() end,
     setAlwaysOnTop = function() end, setVisible = function() end, setDesiredPosition = function() end} end}
 local menus = {}
@@ -461,7 +461,11 @@ do
     Hud.set(player, "body", "always")
     local vitals = Hud.panels[0].vitals
     body = Hud.panels[0].body
-    local function tick() now = now + 1000; vitals.nextRefresh, body.nextRefresh = 0, 0; vitals:update(); body:update() end
+    local function tick()
+        now = now + 1000
+        vitals.nextRefresh = 0; vitals:update()
+        if body then body.nextRefresh = 0; body:update() end
+    end
     local function drag(panel, dx, dy) panel:onMouseDown(1, 1); panel:onMouseMove(dx, dy); panel:onMouseUp(1, 1) end
     local function flush() return body.x == vitals.x + vitals.width and body.y == vitals.y end
     tick()
@@ -544,12 +548,155 @@ do
         {text = "Laceration", tone = "warn"}}, {danger = 100})}
     tick()
     assert(body.visible and body.byType.LowerLeg_R.glyph == "!/")
-    -- The pointer rests where last frame's row 1 was a stat and is now the
-    -- "Survival" heading (a stat was turned off): no tooltip, no error.
-    vitals.mouseOver, vitals.mouseY = true, 5
-    vitals.hits = {[1] = {top = 0, bottom = 100}}
-    assert(vitals.rows[1].heading and pcall(vitals.render, vitals), "a heading under a stale hover")
-    vitals.mouseOver = nil
+    -- The hover boxes are the current rows': a heading is no stat (no tooltip),
+    -- the row under it is. (Rows: Survival, Health, ... at 4, 22, ...; 18 a heading, 20 a stat.)
+    HudSettings.set(0, "body", "off")
+    tick()
+    assert(vitals.rows[1].heading == "Survival" and vitals:rowAt(10, 10) == nil and vitals:rowAt(10, 30) == vitals.rows[2])
+    assert(pcall(vitals.render, vitals))
+
+    -- The layout options, worked out by hand for the stats shown here: Survival
+    -- (Health, Hunger, Endurance), Mental (Stress), Body (Body temperature),
+    -- Nutrition (Carried, Body weight): 4 headings of 18 px, 7 stats of 20 px.
+    local labels = {}
+    for _, row in ipairs(vitals.rows) do labels[#labels + 1] = row.heading or row.metric.label end
+    assert(table.concat(labels, ",") == "Survival,Health,Hunger,Endurance,Mental,Stress,Body,Body temperature,Nutrition,Carried,Body weight", table.concat(labels, ","))
+    assert(vitals.height == 4 * 18 + 7 * 20 + 8 and vitals.width == 200)
+    -- Two columns: the second starts at the heading nearest half of 212 px
+    -- (Mental at 78, Body at 116, Nutrition at 154): Body; twice as wide, 116 + 8 high.
+    HudSettings.set(0, "columns", 2)
+    tick()
+    local bodyHeading = vitals.rows[7]
+    assert(vitals.width == 400 and vitals.height == 124 and bodyHeading.heading == "Body" and bodyHeading.x0 == 200 and bodyHeading.y == 4,
+        vitals.width .. "x" .. vitals.height)
+    assert(vitals:rowAt(210, 30) == vitals.rows[8], "Body temperature, top of the second column")
+    -- No room for two side by side (a 300 px screen): one column.
+    function getPlayerScreenWidth() return 300 end
+    tick()
+    assert(vitals.width == 200)
+    function getPlayerScreenWidth() return 800 end
+    -- Without headings: the 7 stats of 20 px split once the first holds half (70): after 4 rows.
+    HudSettings.set(0, "grouped", false)
+    tick()
+    assert(vitals.width == 400 and vitals.rows[5].x0 == 200 and vitals.rows[4].x0 == 0 and vitals.height == 88, vitals.height)
+    HudSettings.set(0, "grouped", nil)
+    HudSettings.set(0, "columns", nil)
+    -- Compact: headings 16, stats 17: 64 + 119 + 8.
+    HudSettings.set(0, "compact", true)
+    tick()
+    assert(vitals.height == 191, vitals.height)
+    HudSettings.set(0, "compact", nil)
+    -- Cut at the screen's edge, one column, 102 px high: room 94, less a line
+    -- for "+N more" leaves 76: Survival (18), Health (38), Hunger (58) fit,
+    -- Endurance (78) does not, and nothing after it shows, no later heading
+    -- either. Five stats counted; 58 + 8 + 18 high.
+    function getPlayerScreenHeight() return 102 end
+    tick()
+    local shown = {}
+    for _, row in ipairs(vitals.rows) do if row.shown then shown[#shown + 1] = row.heading or row.metric.label end end
+    assert(table.concat(shown, ",") == "Survival,Health,Hunger" and vitals.more == 5 and vitals.height == 84, table.concat(shown, ",") .. " " .. vitals.height)
+    -- 130 px: room 122, 104 for rows: Mental (96) fits but Stress (116) does
+    -- not, and a heading with nothing under it goes too.
+    function getPlayerScreenHeight() return 130 end
+    tick()
+    assert(vitals.rows[4].shown and not vitals.rows[5].shown and vitals.more == 4 and vitals.height == 104, vitals.height)
+    -- Two columns, 103 px: 77 for rows. First column Survival, Health, Hunger;
+    -- second Body, Body temperature, Nutrition, Carried (76); Endurance, Stress
+    -- and Body weight counted.
+    HudSettings.set(0, "columns", 2)
+    tick()
+    function getPlayerScreenHeight() return 103 end
+    tick()
+    shown = {}
+    for _, row in ipairs(vitals.rows) do if row.shown then shown[#shown + 1] = row.heading or row.metric.label end end
+    assert(table.concat(shown, ",") == "Survival,Health,Hunger,Body,Body temperature,Nutrition,Carried" and vitals.more == 3 and vitals.height == 102,
+        table.concat(shown, ",") .. " " .. vitals.more .. " " .. vitals.height)
+    function getPlayerScreenHeight() return 600 end
+    -- One group only (only problems: Survival, Hunger): nothing for a second column, one wide.
+    Hud.set(player, "onlyProblems", true)
+    tick()
+    assert(#vitals.rows == 2 and vitals.width == 200, vitals.width)
+    Hud.set(player, "onlyProblems", false)
+    -- A 450 px screen holds two columns (400) but not the docked figure beside them (88): one column.
+    function getPlayerScreenWidth() return 450 end
+    Hud.set(player, "body", "always")
+    body = Hud.panels[0].body
+    tick(); tick()
+    assert(vitals.width == 200 and body.x + body.width <= 450, vitals.width .. " " .. body.x)
+    function getPlayerScreenWidth() return 800 end
+    HudSettings.set(0, "columns", nil)
+    Hud.set(player, "body", "off")
+    body = nil
+    tick()
+    -- Values in the bar: no room taken beside it, a bar as tall as the text, the value on
+    -- its middle (dark outline first, then the value), the tier marks along its bottom edge.
+    HudSettings.set(0, "values", "bar")
+    tick()
+    local health = vitals.rows[2]
+    assert(health.valueWidth == 0 and health.barH == 16 and health.barY == health.y and health.valueInBar)
+    drawn, drawnAt = {}, {}
+    vitals:render()
+    local at
+    for _, d in ipairs(drawnAt) do if d[1] == health.text and d[3] == health.y then at = d end end
+    assert(at and at[2] == health.barX + health.barW / 2, "the value on its own bar's middle")
+    local hunger = vitals.rows[3]
+    assert(hunger.ticks and hunger.tickY == hunger.barY + 13 and hunger.tickH == 4)
+    -- A value too wide for its bar (a larger font, 14 px a letter) goes beside it.
+    local realText = getTextManager
+    getTextManager = function() return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #tostring(t) * 14 end} end
+    tick()
+    local carried = vitals.rows[10]
+    assert(carried.metric.id == "carry" and not carried.valueInBar and carried.valueBeside and carried.barH == 5, tostring(carried.valueInBar))
+    getTextManager = realText
+    HudSettings.set(0, "values", nil)
+    -- Colour-blind palette: both panels take its colours.
+    HudSettings.set(0, "palette", "colourblind")
+    Hud.set(player, "body", "always")
+    body = Hud.panels[0].body
+    tick()
+    assert(vitals.style.tones == HudSettings.palettes.colourblind and body.tones == HudSettings.palettes.colourblind)
+    assert(body.tinted[1].color == HudSettings.palettes.colourblind.bad, "the bleeding shin")
+    HudSettings.set(0, "palette", nil)
+    tick()
+    print("hud: two columns, compact rows, values in the bar, colour-blind colours")
+
+    -- A frame draws without making garbage: a thousand frames of both panels,
+    -- with the figure's art loaded, leave under 1 KB.
+    local realExists, realTexture = fileExists, getTexture
+    local art = {getName = function() return "art" end}
+    fileExists = function() return true end
+    getTexture = function() return art end
+    recording = false
+    -- The busiest frames: two columns, values in the bar, cut at the edge
+    -- ("+N more"), the pointer on a stat and on a body part, the player's
+    -- (hidden) context menu present as it always is in the game.
+    HudSettings.set(0, "columns", 2); HudSettings.set(0, "values", "bar")
+    function getPlayerScreenHeight() return 103 end
+    tick()
+    local playerMenu = {getIsVisible = function() return false end}
+    getPlayerContextMenu = function() return playerMenu end
+    vitals.mouseOver, vitals.mouseX, vitals.mouseY = true, 10, 30
+    body.mouseOver, body.mouseX, body.mouseY = true, 6 + 358 * s, 6 + 480 * s
+    assert(vitals.moreText and vitals:rowAt(10, 30))
+    vitals:render(); body:render()
+    -- The game's Lua (Kahlua) cannot pause its collector: measured in standard Lua only.
+    if pcall(collectgarbage, "stop") then
+        collectgarbage("restart"); collectgarbage("collect"); collectgarbage("stop")
+        local before = collectgarbage("count")
+        for _ = 1, 1000 do vitals:render(); body:render() end
+        local grown = collectgarbage("count") - before
+        collectgarbage("restart")
+        assert(grown < 1, string.format("%.1f KB of garbage in 1000 frames", grown))
+        print(string.format("hud: 1000 frames of both panels leave %.2f KB", grown))
+    else
+        for _ = 1, 1000 do vitals:render(); body:render() end
+        print("hud: 1000 frames of both panels drawn (garbage is measured in standard Lua)")
+    end
+    recording, fileExists, getTexture = true, realExists, realTexture
+    getPlayerContextMenu, vitals.mouseOver, body.mouseOver = nil, nil, nil
+    HudSettings.set(0, "columns", nil); HudSettings.set(0, "values", nil)
+    function getPlayerScreenHeight() return 600 end
+    tick()
     getPlayerScreenLeft, getPlayerScreenTop, getPlayerScreenWidth, getPlayerScreenHeight = nil, nil, nil, nil
     for _, key in ipairs({"vitals.x", "vitals.y", "body.x", "body.y", "body", "dock", "dockSide"}) do HudSettings.set(0, key, nil) end
     CareMenu.openGameMenu = realOpen

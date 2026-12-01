@@ -1,0 +1,4 @@
+# Second Nature 0.8.1
+
+- **Drinking loop fixed:** with hunger due and no food found, a survivor beside a plumbed sink could drink again every couple of seconds after thirst was already gone. The game adds a little thirst back every tick, and that kept a finished need open. A completed drink or meal that leaves a need at next to nothing now counts as met, and nothing is drunk or eaten for less.
+- **Heal times once splinted:** a broken bone the game would splint now says how long it takes as it is and how long once splinted, at your Doctor level. A splint mends a bone 5 times faster at Doctor 0, up to 55 times at Doctor 10. The figure's hover, the Body tab and Coming up show it, and the other wounds on that part read as "Wounds heal". The head, the torso, a stitched part and a comfrey-treated break are left as before.

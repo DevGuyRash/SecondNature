@@ -90,8 +90,7 @@ function Vitals:layout()
     if style.strip then return self:layoutStrip(style, left, top, width, height) end
     -- Two columns only where both fit side by side, with a docked figure beside them.
     local colW = math.min(widthFor(num), width)
-    local _, body = self:pair()
-    local figure = (body and self:docked() and body:getIsVisible()) and body.width or 0
+    local figure = self:figureRoom()
     local columns = (tonumber(HudSettings.get(num, "columns")) == 2 and colW * 2 + figure <= width) and 2 or 1
     -- The second column starts at the group heading nearest half the height,
     -- so no group is cut in two; without headings, once the first holds half.
@@ -110,7 +109,8 @@ function Vitals:layout()
     if split > #rows then columns = 1 end
     style.colW = colW
     self:setWidth(colW * columns)
-    self:setX(math.max(left, math.min(self:getX(), left + width - self.width)))
+    local wantX, wantY = self:wantedPlace()
+    self:setX(math.max(left, math.min(wantX, left + width - self.width)))
     local tall = {0, 0}
     for index, row in ipairs(rows) do
         local column = index < split and 1 or 2
@@ -118,7 +118,7 @@ function Vitals:layout()
     end
     -- Moved up as far as it needs to fit, never above the top; only then are rows cut.
     local full = math.max(line, tall[1], tall[2]) + 8
-    self:setY(math.max(top, math.min(self:getY(), top + height - full)))
+    self:setY(math.max(top, math.min(wantY, top + height - full)))
     local room = top + height - self:getY() - 8
     local limit = (tall[1] > room or tall[2] > room) and (room - line - 2) or room
     -- Each column in order until a row does not fit; the rest of it is counted.
@@ -182,57 +182,67 @@ function Vitals:layout()
     end
 end
 
--- The horizontal strip: each stat a small cell, its moodle picture (or, in a
--- cell twice as wide, its name where it has none) and value on top, its bar
+-- The horizontal strip: each stat a small cell, its moodle picture and value
+-- on top (a stat with no picture: its name, in a cell twice as wide), its bar
 -- with tier marks below; a little gap between groups; wrapping at the
 -- screen's edge, short of a docked figure. Lines that do not fit are counted.
+-- Values off and trend arrows apply; names, compact rows and width are the
+-- columns' (each cell fits what it holds).
 Vitals.stripCell = 70
 function Vitals:layoutStrip(style, left, top, width, height)
-    local num, line, pad, rows = self.playerNum, style.line, 3, self.rows
+    local line, pad, rows = style.line, 3, self.rows
     local scale = math.max(1, line / 16)
     local cellW, cellH, gap = math.floor(Vitals.stripCell * scale + 0.5), line + 8, 6
-    local _, body = self:pair()
-    local figure = (body and self:docked() and body:getIsVisible()) and body.width or 0
-    local avail = math.max(cellW + 8, width - figure)
-    -- Place every cell first; then cut the lines below the screen's edge.
+    local values = style.values ~= "off"
+    local arrow = Theme.width("^") + 2
+    local avail = math.max(cellW + 8, width - self:figureRoom())
+    -- Each cell's width from what it holds, never wider than a line.
     local x, y, widest, started = 4, 4, 0, false
     for _, row in ipairs(rows) do
         if row.heading then
             if started and x > 4 then x = x + gap end
         else
             row.iconTex = style.icons and texture(row.metric.icon) or nil
-            row.cellW = row.iconTex and cellW or 2 * cellW
+            row.valueWidth = values and Theme.width(row.text) or 0
+            row.trendWidth = row.trend ~= 0 and arrow or 0
+            local needs = (row.iconTex and line or 0) + row.valueWidth + row.trendWidth + 4 * pad
+            row.cellW = math.min(math.max(row.iconTex and cellW or 2 * cellW, needs), avail - 8)
             if x + row.cellW > avail - 4 and x > 4 then x, y = 4, y + cellH end
             row.x0, row.y, started = x, y, true
             x = x + row.cellW
             widest = math.max(widest, x)
         end
     end
-    self:setWidth(math.max(cellW, widest) + 4)
-    self:setX(math.max(left, math.min(self:getX(), left + width - self.width)))
+    local wantX, wantY = self:wantedPlace()
     local full = y + cellH + 4
-    self:setY(math.max(top, math.min(self:getY(), top + height - full)))
+    self:setY(math.max(top, math.min(wantY, top + height - full)))
     local room = top + height - self:getY()
-    local cut = full > room
-    local limit = cut and (room - line - 6) or room
-    local used, more = 0, 0
+    local limit = full > room and (room - line - 6) or room
+    local used, more, any = 0, 0, false
     for _, row in ipairs(rows) do
         row.shown = false
         if row.metric then
+            any = true
             row.shown = row.y + cellH <= limit
             if row.shown then used = math.max(used, row.y + cellH) else more = more + 1 end
         end
     end
     self.more, self.moreY = more, used + 2
     self.moreText = more > 0 and ("+" .. more .. " more (screen edge)") or nil
+    -- Short of room, the short form.
+    if self.moreText and Theme.width(self.moreText) + 8 > avail then self.moreText = "+" .. more .. " more" end
+    -- Wide enough for its cells, and for the "+N more" line or the empty note.
+    local textWidth = (self.moreText and Theme.width(self.moreText)) or ((not any) and Theme.width(self.emptyText)) or 0
+    self:setWidth(math.min(math.max(widest, textWidth + 4, cellW) + 4, avail))
+    self:setX(math.max(left, math.min(wantX, left + width - self.width)))
     self:setHeight(math.max(line + 8, used + 4 + (more > 0 and line + 2 or 0)))
-    style.cellW = cellW
     for _, row in ipairs(rows) do
         if row.shown then
             local x0, y0, w = row.x0, row.y, row.cellW
             row.left, row.right, row.top, row.bottom = x0, x0 + w, y0, y0 + cellH
             row.valueRight = x0 + w - pad
-            row.name = (not row.iconTex) and Theme.fit(row.metric.label, math.max(0, w - Theme.width(row.text) - 3 * pad)) or nil
+            row.trendX = row.valueRight - row.valueWidth - row.trendWidth
+            row.name = (not row.iconTex) and Theme.fit(row.metric.label, math.max(0, w - row.valueWidth - row.trendWidth - 3 * pad)) or nil
             row.barX, row.barW, row.barY, row.barH = x0 + pad, w - 2 * pad, y0 + line + 2, 3
             row.tickY, row.tickH = row.barY - 1, row.barH + 2
             row.ticks = nil
@@ -323,7 +333,8 @@ function Vitals:renderStrip(style, hovered)
             elseif row.name then
                 self:drawText(row.name, row.left + 3, row.top + 1, t.r, t.g, t.b, 1, UIFont.Small)
             end
-            self:drawTextRight(row.text, row.valueRight, row.top + 1, tone.r, tone.g, tone.b, 1, UIFont.Small)
+            if row.valueWidth > 0 then self:drawTextRight(row.text, row.valueRight, row.top + 1, tone.r, tone.g, tone.b, 1, UIFont.Small) end
+            if row.trend ~= 0 then self:drawText(row.trend > 0 and "^" or "v", row.trendX, row.top + 1, colors.muted.r, colors.muted.g, colors.muted.b, 1, UIFont.Small) end
             self:drawRect(row.barX, row.barY, row.barW, row.barH, color(colors.line))
             self:drawRect(row.barX, row.barY, row.barW * row.fraction, row.barH, 1, tone.r, tone.g, tone.b)
             if row.ticks then

@@ -127,6 +127,20 @@ function Navigate.riskRow()
     return { title = t("quietNoSightings"), sub = t("quietNoSightingsTag"), explain = { t("quietNoSightingsHelp") }, icon = "map_skull" }
 end
 
+-- A route not worked out because its turn rules cannot be read (Route.calculate refused it): a row that says so, for as
+-- long as it lasts, in the Plan view and here; activating it (a click, Enter, the A button) opens the Turns menu, any choice
+-- in which replaces the rules. Nil otherwise. `Navigate.turnMenu()` gives the Turns menu's rows (set by ui/Actions, which
+-- requires this module).
+Navigate.turnMenu = function() return {} end
+function Navigate.unreadableRow()
+    if not (Route.refused and Route.refused.plan == Route.plan) then return nil end
+    return { title = t("turnsUnreadableTitle"), sub = t("turnsUnreadableTag"), color = Theme.bad, icon = "map_exclamation", openOnActivate = true,
+        menu = function(_, sx, sy, list)
+            local Menus = require "KnoxAtlas/ui/Menus"
+            Menus.open(Navigate.turnMenu(), { surface = list and list.surface or "trip", focus = list }, sx, sy)
+        end }
+end
+
 -- { title, sub, rows, icon, navigate = true } for the dock. `placeMenu(target)` gives a
 -- row its menu, as in the Plan view; `centerOn(x, y)` is what clicking a row does.
 function Navigate.view(placeMenu, centerOn)
@@ -146,6 +160,13 @@ function Navigate.view(placeMenu, centerOn)
         -- Not being followed: said, with what could be.
         local coming = Route.nextStop()
         title = following and t("navNoGuidance") or t("navNotFollowing")
+        -- Not "yet": with rules that cannot be read there is no guidance until the player replaces them, said by the row (and,
+        -- while following, by the title in other words); a paused trip still says it is not followed.
+        local unreadable = Navigate.unreadableRow()
+        if unreadable then
+            if following then title = t("navUnreadable") end
+            rows[#rows + 1] = unreadable
+        end
         sub = coming and t("navNext", coming.name, tostring(#Route.pending())) or t("navDone")
     end
     local risk = Navigate.riskRow()

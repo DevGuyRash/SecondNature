@@ -73,7 +73,7 @@ GAME_GLOBALS = {"getTimestampMs", "getGameTime", "getText", "isClient", "getCore
     "getPlayerHotbar", "getMouseYScaled", "getMouseXScaled", "getModFileReader", "getLotDirectories", "getFileWriter",
     "getFileReader", "getGameFilesInput", "getAverageFPS", "getActivatedMods", "fileExists", "ISMoveableSpriteProps", "ISInventoryPane", "getCell", "ItemContainer", "__classmetatables",
     "getOnlinePlayers", "IsoDoor", "getClimateManager", "SandboxVars", "Fluid", "CharacterTraitDefinition",
-    "CharacterProfessionDefinition", "PerkFactory"}
+    "CharacterProfessionDefinition", "PerkFactory", "Vector3f"}
 
 
 def check_global_reads():

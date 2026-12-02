@@ -255,9 +255,15 @@ function Trip.update(x, y, z)
             end
             trackVias(current, at, true, off, toStop)
         end
-        -- Getting there is not driving the road chosen for it: said, not passed over.
+        -- Getting there is not driving the road chosen for it: said, not passed over. With no leg to this stop at all (the
+        -- route could not be worked out: turn rules that cannot be read), nothing was followed to tell either way: not
+        -- known, so not said (Opus review), and logged as such.
+        local tracked = current and current.stop and current.stop.id == stop.id
         for _, v in ipairs(Route.plan.vias) do
-            if v.stop == stop.id and not v.passed and not v.lost then reached.withoutRoad = true end
+            if v.stop == stop.id and not v.passed and not v.lost then
+                if tracked then reached.withoutRoad = true
+                else Log.step("chosen road not tracked", { stop = stop.name, road = v.key, why = "no leg to this stop to follow" }) end
+            end
         end
         if reached.withoutRoad then Log.step("reached without the chosen road", { stop = stop.name }) end
         local following = Route.nextStop()
@@ -271,7 +277,8 @@ function Trip.update(x, y, z)
     end
     local leg = Route.legs[1]
     if not leg or leg.stop.id ~= stop.id then Route.calculate("leg missing") leg = Route.legs[1] end
-    if not leg then return nil end
+    -- No leg (the route could not be worked out): nothing to guide by, so no view rather than the last one.
+    if not leg or leg.stop.id ~= stop.id then Trip.view = nil return nil end
     if Trip.leg ~= leg then Trip.leg, Trip.turns, Trip.offSince = leg, Trip.maneuvers(leg), nil end
     local off, at, plannedX, plannedY = locate(leg, x, y)
     local total = leg.cum[#leg.cum]

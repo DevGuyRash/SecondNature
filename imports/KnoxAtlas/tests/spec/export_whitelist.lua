@@ -345,4 +345,77 @@ test("plain collections omit remembered container and vehicle members while full
     worldName = "Test"
 end)
 
+test("turn rules that cannot be read go through a file and back as they were read, so the route stays flagged", function()
+    -- GPT's re-review: a ban of "yes" was dropped on import (0 bad rows) and the route worked out with U-turns allowed.
+    local foreign = { t = "route", name = "Odd", objective = "fast", avoidHighways = false, nextId = 2, floorsKnown = true,
+        stops = { { id = 1, name = "a", x = 100, y = 40 } }, vias = {}, avoid = {}, prefer = {}, areas = {}, turns = { turn = 30, noUturn = "yes" } }
+    local plan = throughAFile({ { t = "knoxatlas", format = 1 }, foreign })
+    eq(plan.bad, 0) eq(#plan.routes, 1)
+    local kept = plan.routes[1]
+    eq(kept.turns.turn, 30) eq(kept.turns.noUturn, "yes", "kept as read, not dropped")
+    -- Loaded, it is not worked out: no leg rather than one with U-turns allowed.
+    Route.clear() Route.resetUndo()
+    Route.load(kept)
+    eq(Route.plan.turns.noUturn, "yes") eq(#Route.legs, 0)
+    eq(Route.planTurns(), nil)
+    -- The full export writes them as they are, too.
+    Places.saveRoute("Odd", Route.plan)
+    local exported
+    for _, row in ipairs(Places.exportRows(true)) do if row.t == "route" and row.name == "Odd" then exported = row end end
+    eq(assert(exported).turns.noUturn, "yes") eq(exported.turns.turn, 30)
+    Route.clear() Route.resetUndo()
+end)
+
+test("turn rules that cannot be read are never made into weaker rules that can, through import or export and back", function()
+    -- Opus's re-review: { noUturn = "yes", uturn = 120 } lost its ban, and { turn = false, noUturn = true } became all zero
+    -- with the ban, both readable, when cleaned. Copied exactly as read, each stays unreadable both ways.
+    for _, turns in ipairs({ { noUturn = "yes", uturn = 120 }, { turn = false, noUturn = true } }) do
+        local foreign = { t = "route", name = "Odd", objective = "fast", avoidHighways = false, nextId = 2, floorsKnown = true,
+            stops = { { id = 1, name = "a", x = 100, y = 40 } }, vias = {}, avoid = {}, prefer = {}, areas = {}, turns = turns }
+        local plan = throughAFile({ { t = "knoxatlas", format = 1 }, foreign })
+        eq(plan.bad, 0)
+        local kept = plan.routes[1]
+        for k, v in pairs(turns) do eq(kept.turns[k], v, k) end
+        eq(Roads.checkTurns(kept.turns), nil, "still unreadable")
+        -- Exported in full and read back.
+        Places.routes = {}
+        Places.saveRoute("Odd", kept)
+        local rows = { { t = "knoxatlas", format = 1 } }
+        for _, row in ipairs(Places.exportRows(true)) do if row.t == "route" then rows[#rows + 1] = row end end
+        local again = throughAFile(rows)
+        eq(again.bad, 0)
+        for k, v in pairs(turns) do eq(again.routes[1].turns[k], v, "again " .. k) end
+        eq(Roads.checkTurns(again.routes[1].turns), nil)
+    end
+end)
+
+test("a turn cost that is not finite stays unreadable through import, saving, reloading, export and the prefs plan", function()
+    -- Opus's round 3: 1e999 in a file is infinite; the writer writes it as null, so after saving and reading back the cost was
+    -- gone and the rules read as weaker ones (sharp 0, the ban kept). Kept as the text "inf", it is written and read as it is.
+    local foreign = { t = "route", name = "Inf", objective = "fast", avoidHighways = false, nextId = 2, floorsKnown = true,
+        stops = { { id = 1, name = "a", x = 100, y = 40 } }, vias = {}, avoid = {}, prefer = {}, areas = {}, turns = { sharp = 12345, noUturn = true } }
+    files = {} worldName = "Written" Store.open(1) Places.load()
+    assert(Store.writeFile("export.txt", { { t = "knoxatlas", format = 1 }, foreign }))
+    local written = files["KnoxAtlas/export.txt"]:gsub("12345", "1e999")
+    files = {} worldName = "Read" Store.open(1) Places.load()
+    files["KnoxAtlas/import.txt"] = written
+    local plan = Places.importPlan((Store.readFile("import.txt")))
+    eq(plan.bad, 0)
+    eq(plan.routes[1].turns.sharp, "inf") eq(plan.routes[1].turns.noUturn, true) eq(Roads.checkTurns(plan.routes[1].turns), nil)
+    Places.importApply(plan)
+    Store.open(1) Places.load()
+    local back
+    for _, r in ipairs(Places.routes) do if r.name == "Inf" then back = r end end
+    eq(assert(back).turns.sharp, "inf", "saved and read back") eq(Roads.checkTurns(back.turns), nil)
+    local rows = { { t = "knoxatlas", format = 1 } }
+    for _, row in ipairs(Places.exportRows(true)) do if row.t == "route" and row.name == "Inf" then rows[#rows + 1] = row end end
+    local again = throughAFile(rows)
+    eq(again.routes[1].turns.sharp, "inf", "exported and imported again")
+    -- The prefs plan is read with Places.aRoute and written as JSON: a plan read with 1e999 keeps the marker.
+    local inPrefs = assert(Places.aRoute({ stops = { { id = 1, name = "a", x = 1, y = 2 } }, turns = { uturn = math.huge, slight = -math.huge, turn = 0 / 0 } }))
+    local reread = Json.decode(Json.encode(inPrefs))
+    eq(reread.turns.uturn, "inf") eq(reread.turns.slight, "-inf") eq(reread.turns.turn, "nan")
+    eq(Roads.checkTurns(reread.turns), nil)
+end)
+
 T.finish()

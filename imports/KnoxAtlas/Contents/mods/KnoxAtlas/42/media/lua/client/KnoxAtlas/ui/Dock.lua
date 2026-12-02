@@ -367,7 +367,7 @@ end
 -- Why a leg is a straight line, where the player can do something about it.
 -- A straight leg for a reason that is not a fault (close by, shorter on foot) says it in its own short words,
 -- with the sentence in the stop's menu (WHY_SENTENCE).
-local WHY = { ["close"] = "whyClose", ["shorter on foot"] = "whyFoot", ["inside a no-go area"] = "whyArea", ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen" }
+local WHY = { ["close"] = "whyClose", ["shorter on foot"] = "whyFoot", ["inside a no-go area"] = "whyArea", ["no road nearby"] = "whyNoRoad", ["no connected road"] = "whyNoWay", ["avoided roads"] = "whyAvoided", ["the chosen road cannot be reached"] = "whyChosen", ["no route under turn rules"] = "whyTurns" }
 
 local WHY_SENTENCE = {
     ["close"] = function() return t("whyCloseWhy", Game.distance(Route.DIRECT)) end,
@@ -561,6 +561,10 @@ local function tripView()
         rows[#rows + 1] = { title = t("orderBroken", bad.name, need.name), sub = t("orderBrokenTag"), explain = { t("orderBrokenWhy", bad.name, need.name), t("orderBrokenHelp") }, color = Theme.bad, icon = "map_exclamation",
             run = function() Actions.centerOn(bad.x, bad.y) end }
     end
+    -- A route not worked out because its turn rules cannot be read: no leg, so no guidance; said for as long as it lasts,
+    -- with the Turns menu, any choice in which replaces them.
+    local unreadable = Navigate.unreadableRow()
+    if unreadable then rows[#rows + 1] = unreadable end
     -- A chosen road that the roads never driven keep out of reach: shown with the ways
     -- out, for the player to pick; nothing gives way by itself.
     for _, leg in ipairs(Route.legs) do
@@ -580,6 +584,15 @@ local function tripView()
                     -- What keeps the road out of reach, said once, before the choices.
                     choices = explained({ t("conflictHelp") }, choices)
                     Menus.open(choices, { surface = "trip", focus = list }, sx, sy)
+                end }
+        end
+        -- A leg with no way only because the route's turn rules refuse turning back at a junction: the same, with its ways
+        -- out (Actions.turnWaysOut).
+        if leg.direct and leg.why == "no route under turn rules" then
+            local stop = leg.stop
+            rows[#rows + 1] = { title = t("turnConflict"), sub = t("conflictTag"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
+                menu = function(_, sx, sy, list)
+                    Menus.open(explained({ t("turnConflictHelp") }, Actions.turnWaysOut(stop)), { surface = "trip", focus = list }, sx, sy)
                 end }
         end
     end

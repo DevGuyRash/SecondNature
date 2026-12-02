@@ -754,20 +754,28 @@ end
 
 -- Explicit policy, in the objective's cost units; these are not measured delays.
 local turnNames = { "straight", "slight", "turn", "sharp", "uturn" }
-function Roads.turnOptions(value)
+-- The rules as given, read without throwing: the rules, whether any is in force and a key for
+-- signatures; or nil and why they cannot be read (Route refuses such a plan before it lets go
+-- of anything).
+function Roads.checkTurns(value)
     local t, active, key = {}, false, {}
     if value == nil then value = {} end
-    assert(type(value) == "table", "invalid turn options")
+    if type(value) ~= "table" then return nil, "invalid turn options" end
     for _, name in ipairs(turnNames) do
         local n = value[name]
         if n == nil then n = 0 end
-        assert(type(n) == "number" and n >= 0 and n < math.huge, "invalid turn cost: " .. name)
+        if not (type(n) == "number" and n >= 0 and n < math.huge) then return nil, "invalid turn cost: " .. name end
         t[name], key[#key + 1] = n, string.format("%.17g", n)
         active = active or n > 0
     end
-    assert(value.noUturn == nil or type(value.noUturn) == "boolean", "invalid noUturn")
+    if not (value.noUturn == nil or type(value.noUturn) == "boolean") then return nil, "invalid noUturn" end
     t.noUturn = value.noUturn == true
     return t, active or t.noUturn, table.concat(key, ",") .. tostring(t.noUturn)
+end
+function Roads.turnOptions(value)
+    local t, active, key = Roads.checkTurns(value)
+    assert(t, active)
+    return t, active, key
 end
 
 -- Endpoint tangents, not the chord of a curved stretch. Direction is 1 a->b, 2 b->a.
@@ -781,33 +789,86 @@ local function tangent(e, dir, arriving)
     return (p[3] - p[1]) * sign, (p[4] - p[2]) * sign
 end
 
-local function turnCost(incoming, edge, dir, turns)
-    if not incoming then return 0 end
-    local reverse = incoming.edge == edge and incoming.dir ~= dir
-    if reverse and turns.noUturn then return nil end
-    local ax, ay = tangent(incoming.edge, incoming.dir, true)
-    local bx, by = tangent(edge, dir, false)
+-- The direction along a stretch at the place `at` along it, going `dir`: a tile either side, so a
+-- stop part-way along a bend is left in the direction of the road there, not of its ends.
+local function tangentAt(e, at, dir)
+    local ax, ay = Roads.pointAlong(e.pts, e.cum, math.max(at - 1, 0))
+    local bx, by = Roads.pointAlong(e.pts, e.cum, math.min(at + 1, e.length))
+    if ax == bx and ay == by then return tangent(e, dir, false) end
+    local sign = dir == 1 and 1 or -1
+    return (bx - ax) * sign, (by - ay) * sign
+end
+
+-- The class of the absolute change of heading from one direction to another.
+local function classify(ax, ay, bx, by)
     local norm = math.sqrt((ax * ax + ay * ay) * (bx * bx + by * by))
     local cosine = norm > 0 and (ax * bx + ay * by) / norm or 1
     local angle = math.acos(math.max(-1, math.min(1, cosine))) * 180 / math.pi
-    local class = reverse and "uturn" or angle <= 15 and "straight" or angle <= 45 and "slight"
-        or angle <= 120 and "turn" or angle <= 165 and "sharp" or "uturn"
-    return turns[class]
+    return angle <= 15 and "straight" or angle <= 45 and "slight" or angle <= 120 and "turn" or angle <= 165 and "sharp" or "uturn"
 end
 
--- States identify the junction and arriving stretch/direction, or an unknown heading. Relaxation and traceback
--- each consume one work unit, including at a junction with many incident stretches.
-local function turnSearcher(from, to, opts, turns)
-    local function endpoint(place, start)
-        local h = place.hits and place.hits[1]
-        if h and h.d <= 0.01 and (h.at <= 0.01 or h.at >= h.edge.length - 0.01) then
-            local n = h.at <= 0.01 and h.edge.a or h.edge.b
-            return { node = n, incoming = place.incoming, outgoing = place.outgoing or
-                (not start and h.dir and { edge = h.edge, dir = h.dir } or nil) }
-        end
-        return place
+-- What going on along `edge` in `dir` costs after `incoming`: a stretch and direction arriving at the
+-- junction, or a heading { vx, vy } with no stretch (the vehicle's own, or the one a stop was reached
+-- with). Turning back onto the stretch arrived by is a U-turn; under noUturn it is refused at a
+-- junction, but not at a stop (`atStop`), where turning round is allowed and costs `uturn`.
+local function turnCost(incoming, edge, dir, turns, atStop)
+    if not incoming then return 0 end
+    if incoming.edge == edge and incoming.dir ~= dir then
+        if turns.noUturn and not atStop then return nil end
+        return turns.uturn
     end
-    from, to = endpoint(from, true), endpoint(to, false)
+    local ax, ay
+    if incoming.vx then ax, ay = incoming.vx, incoming.vy else ax, ay = tangent(incoming.edge, incoming.dir, true) end
+    local bx, by = tangent(edge, dir, false)
+    return turns[classify(ax, ay, bx, by)]
+end
+
+-- States identify the junction and arriving stretch/direction, a heading with no stretch, or an unknown
+-- heading; a state at the start that is a stop is one of its own (turning round is allowed there).
+-- Relaxation and traceback each consume one work unit, including at a junction with many incident stretches.
+-- A place exactly on a road end or junction keeps every stretch near it (a start at the end of a road also
+-- reaches a road beside it); a start is a stop unless it is a chosen part's end (`hit.dir`) or the end of a
+-- road kept as it was (`from.boundary`, Route's approach-only), which goes on as a junction does.
+-- `out.found.uturn` says whether the way found turns back along the stretch it came by where that is not a
+-- stop (what noUturn refuses): Roads.routeJob blames the ban only for a way that does that.
+local function turnSearcher(from, to, opts, turns)
+    local inc = from.incoming
+    -- The way the start is travelled, as a direction at the start point: a heading as it is; the stretch
+    -- arrived by at the place on it nearest the start where the start lies on it, else at its arriving end.
+    local heading = nil
+    if inc and inc.vx then heading = inc
+    elseif inc then
+        local hx, hy
+        for _, h in ipairs(from.hits or {}) do
+            if h.edge == inc.edge and not hx then hx, hy = tangentAt(h.edge, h.at, inc.dir) end
+        end
+        if not hx then hx, hy = tangent(inc.edge, inc.dir, true) end
+        heading = { vx = hx, vy = hy }
+    end
+    -- Leaving the start along a stretch it lies on, part-way along (not at a junction): back along the stretch
+    -- arrived by is a U-turn, allowed at a stop; onto any other stretch near it, the change of heading is
+    -- priced against the way the start was reached, so turning round cannot be had free through a road
+    -- beside it. Going on the way it was going costs nothing (no junction is passed). A chosen part's
+    -- end (`hit.dir`) goes on the way it was driven, and is not charged. At the end of a road kept as it was
+    -- (`from.boundary`) turning back along it is what noUturn refuses (nil), and going straight on is charged
+    -- as at a junction. The second value says whether it turned back where that is not a stop.
+    local function departCost(hit, dir)
+        if not inc or not hit or hit.dir then return 0, false end
+        if inc.edge == hit.edge then
+            if inc.dir == dir then return 0, false end
+            if from.boundary then
+                if turns.noUturn then return nil, false end
+                return turns.uturn, true
+            end
+            return turns.uturn, false
+        end
+        local bx, by = tangentAt(hit.edge, hit.at, dir)
+        local class = classify(heading.vx, heading.vy, bx, by)
+        -- Straight on is free part-way along a road; from a start on a junction it passes the junction, and is charged there.
+        local atJunction = hit.d <= 0.01 and (hit.at <= 0.01 or hit.at >= hit.edge.length - 0.01)
+        if class == "straight" and not from.boundary and not atJunction then return 0, false end
+        return turns[class], false
+    end
     local starts, ends = seedsFor(from, opts, "start"), seedsFor(to, opts, "end")
     local out, heap, best, came, closed, states = {}, {}, {}, {}, {}, {}
     if #starts == 0 or #ends == 0 then return function() return true end, out end
@@ -818,73 +879,95 @@ local function turnSearcher(from, to, opts, turns)
     local floor = 1
     if opts.prefer then for _ in pairs(opts.prefer) do floor = 0.5 break end end
     local function bound(n) return math.max(0, Util.dist(n.x, n.y, gx, gy) - slack) * floor end
-    local function stopCost(hit, dir)
-        local h = from.incoming
-        if not h or not hit or hit.dir or h.edge ~= hit.edge then return 0 end
-        return h.dir ~= dir and turns.uturn or 0
-    end
-    local function state(node, incoming)
-        local key = "n" .. node.id .. (incoming and ("/" .. incoming.edge.id .. "/" .. incoming.dir) or "")
-        if not states[key] then states[key] = { id = key, node = node, incoming = incoming } end
+    local function state(node, incoming, atStop)
+        local key = (atStop and "s" or "n") .. node.id .. (incoming and (incoming.vx and "/v" or ("/" .. incoming.edge.id .. "/" .. incoming.dir)) or "")
+        if not states[key] then states[key] = { id = key, node = node, incoming = incoming, atStop = atStop or nil } end
         return states[key]
     end
+    -- How a start seed arrives at its junction: along its stretch when it drives some of it; else (the
+    -- start is at that junction) by the stretch arrived on when that ends there, or with the heading the
+    -- start was reached with (nil when that is not known).
     local function arrival(seed)
         if seed.hit then
             local h = seed.hit
             local distance = seed.node == h.edge.a and h.at or h.edge.length - h.at
             if distance > 0.01 then return { edge = h.edge, dir = seed.node == h.edge.b and 1 or 2 } end
         end
-        local h = from.incoming
-        if h and (h.dir == 1 and h.edge.b or h.edge.a) == seed.node then return h end
-        return nil
+        if inc and not inc.vx and (inc.dir == 1 and inc.edge.b or inc.edge.a) == seed.node then return inc end
+        return heading
     end
+    -- How an end seed leaves its junction: along its stretch when it drives some of it; at the junction itself,
+    -- in a chosen part's direction (a part that begins there), else as the target place says (a required road's
+    -- entry), else not at all (a stop there).
     local function departure(seed)
         if seed.hit then
             local h = seed.hit
             local distance = seed.node == h.edge.a and h.at or h.edge.length - h.at
             if distance > 0.01 then return { edge = h.edge, dir = seed.node == h.edge.a and 1 or 2 } end
+            if h.dir then return { edge = h.edge, dir = h.dir } end
         end
         return to.outgoing
     end
     for _, seed in ipairs(starts) do
-        seed.cost = seed.cost + stopCost(seed.hit, seed.hit and (seed.node == seed.hit.edge.b and 1 or 2))
-        local n = state(seed.node, arrival(seed))
-        if not best[n.id] or seed.cost < best[n.id] then
-            best[n.id], came[n.id] = seed.cost, { seed = seed }
-            heapPush(heap, seed.cost + bound(seed.node), n)
+        -- A seed that drives part of its stretch pays for the way it leaves the start; one at its junction
+        -- already is a start that is a stop, unless it is a chosen part's end or a kept road's end.
+        local h, atStop, extra, back = seed.hit, false, 0, nil
+        if h then
+            local distance = seed.node == h.edge.a and h.at or h.edge.length - h.at
+            if distance > 0.01 then extra, back = departCost(h, seed.node == h.edge.b and 1 or 2)
+            else atStop = not h.dir and not from.boundary end
+        end
+        if extra then
+            seed.cost, seed.uturn = seed.cost + extra, back
+            local n = state(seed.node, arrival(seed), atStop)
+            if not best[n.id] or seed.cost < best[n.id] then
+                best[n.id], came[n.id] = seed.cost, { seed = seed }
+                heapPush(heap, seed.cost + bound(seed.node), n)
+            end
         end
     end
     local finish, finishState, finishCost, direct
     if from.hits and to.hits then
         for _, a in ipairs(from.hits) do for _, b in ipairs(to.hits) do
-            local dir = b.at >= a.at and 1 or 2
-            if a.edge == b.edge and (not a.dir or a.dir == dir) and (not b.dir or b.dir == dir) then
-                local c = edgeCost(a.edge, opts)
-                -- A zero-length connector at a via boundary must still price the join.
-                local extra = stopCost(a, dir)
-                if from.incoming and from.incoming.edge ~= a.edge then extra = turnCost(from.incoming, a.edge, dir, turns) end
-                if c and extra then
-                    local cost = (a.d + b.d) * OFFROAD + math.abs(a.at - b.at) * c / math.max(a.edge.length, 0.01) + extra
-                    if not direct or cost < direct.cost then direct = { cost = cost, h1 = a, h2 = b } end
+            -- Along the stretch from one to the other; where both are at the same place (a chosen part that begins at the
+            -- stop) it can be either way, so a part to be driven westward from a stop is not taken for an eastward one.
+            local first, last = b.at >= a.at and 1 or 2, b.at >= a.at and 1 or 2
+            if math.abs(b.at - a.at) <= 0.01 then first, last = 1, 2 end
+            for dir = first, last do
+                if a.edge == b.edge and (not a.dir or a.dir == dir) and (not b.dir or b.dir == dir) then
+                    local c = edgeCost(a.edge, opts)
+                    -- A zero-length connector at a via boundary must still price the join.
+                    local extra, back = departCost(a, dir)
+                    if c and extra then
+                        local cost = (a.d + b.d) * OFFROAD + math.abs(a.at - b.at) * c / math.max(a.edge.length, 0.01) + extra
+                        if not direct or cost < direct.cost then direct = { cost = cost, h1 = a, h2 = b, uturn = back } end
+                    end
                 end
             end
         end end
     end
-    local current, index, goalIndex, tracing, back, chain, reverseIndex
+    local current, index, goalIndex, tracing, back, chain, reverseIndex, finishBack, turnedBack
+    -- Whether going on along `edge` in `dir` from a state turns back along the stretch it came by, not at a stop.
+    local function turnsBack(st, edge, dir)
+        local i = st.incoming
+        return i ~= nil and not st.atStop and i.edge == edge and i.dir ~= dir
+    end
     local function conclude()
         if direct and (not finishCost or direct.cost <= finishCost) then
-            out.found = { cost = direct.cost, direct = direct }
+            out.found = { cost = direct.cost, direct = direct, uturn = direct.uturn or nil }
             return true
         end
         if not finish then return true end
-        tracing, back, chain = finishState, {}, {}
+        tracing, back, chain, turnedBack = finishState, {}, {}, finishBack
         return false
     end
     return function()
         for _ = 1, 12 do
             if tracing then
                 local c = came[tracing.id]
-                if c.edge then back[#back + 1], tracing = c, c.prev
+                if c.edge then
+                    back[#back + 1], tracing = c, c.prev
+                    turnedBack = turnedBack or c.uturn
                 else
                     reverseIndex = reverseIndex or #back
                     if reverseIndex > 0 then
@@ -892,7 +975,7 @@ local function turnSearcher(from, to, opts, turns)
                         chain[#chain + 1] = { edge = b.edge, from = b.from }
                         reverseIndex = reverseIndex - 1
                     else
-                        out.found = { cost = finishCost, chain = chain, startSeed = c.seed, endSeed = finish }
+                        out.found = { cost = finishCost, chain = chain, startSeed = c.seed, endSeed = finish, uturn = (turnedBack or c.seed.uturn) or nil }
                         return true
                     end
                 end
@@ -904,16 +987,17 @@ local function turnSearcher(from, to, opts, turns)
                     if g.node == n then
                         local dep = departure(g)
                         local extra = 0
-                        if dep then extra = turnCost(current.incoming, dep.edge, dep.dir, turns) end
+                        if dep then extra = turnCost(current.incoming, dep.edge, dep.dir, turns, current.atStop) end
                         if extra and (not finishCost or best[current.id] + g.cost + extra < finishCost) then
                             finish, finishState, finishCost = g, current, best[current.id] + g.cost + extra
+                            finishBack = dep and turnsBack(current, dep.edge, dep.dir) or nil
                         end
                     end
                 elseif index <= #n.edges then
                     local e = n.edges[index]
                     index = index + 1
                     local dir = e.a == n and 1 or 2
-                    local extra = turnCost(current.incoming, e, dir, turns)
+                    local extra = turnCost(current.incoming, e, dir, turns, current.atStop)
                     if extra then
                         local c = edgeCost(e, opts)
                         if c then
@@ -922,8 +1006,8 @@ local function turnSearcher(from, to, opts, turns)
                             local o = states[key]
                             local cost = best[current.id] + c + extra
                             if not closed[key] and (not best[key] or cost < best[key]) then
-                                o = o or state(node, { edge = e, dir = dir })
-                                best[o.id], came[o.id] = cost, { edge = e, from = n, prev = current }
+                                o = o or state(node, { edge = e, dir = dir }, false)
+                                best[o.id], came[o.id] = cost, { edge = e, from = n, prev = current, uturn = turnsBack(current, e, dir) or nil }
                                 heapPush(heap, cost + bound(o.node), o)
                             end
                         end
@@ -948,7 +1032,9 @@ end
 -- Returns step, which returns true when finished, and a table that then holds `found`.
 local function searcher(from, to, opts)
     local turns, active = Roads.turnOptions(opts.turns)
-    if active then return turnSearcher(from, to, opts, turns) end
+    -- `opts.directed`: the directed search even with no rule in force (Roads.routeJob's question without the ban, which
+    -- has to say whether its way turns back, and works in steps to the end).
+    if active or opts.directed then return turnSearcher(from, to, opts, turns) end
     local out = {}
     local starts, ends = seedsFor(from, opts, "start"), seedsFor(to, opts, "end")
     if #starts == 0 or #ends == 0 then return function() return true end, out end
@@ -1181,17 +1267,20 @@ end
 -- `heading` (optional) is the way the start is being travelled, { dx, dy }: the start is then
 -- the nearest stretch, left only in that direction (a way in worked out again from the middle
 -- of a road never turns round there, as no route the planner makes does).
-function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
+-- opts.incoming (turn rules in force) is how the start is travelled: { edge, dir } arriving at it, or
+-- a heading { vx, vy } with no stretch; nil when not known.
+local function plainRouteJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
     local out = {}
     opts, vias, dirs, intervals = opts or {}, vias or {}, dirs or {}, intervals or {}
     local _, turnsActive = Roads.turnOptions(opts.turns)
+    turnsActive = turnsActive or opts.directed == true
     local from, to, states, stage, dir, s = nil, nil, nil, 1, 1, 0
     local nextStates, best, running, result, cost = nil, nil, nil, nil, 0
     local assembling, assembled
 
     local function build(last)
         -- viaSpans[i] is where along the result the i-th chosen road starts and ends.
-        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, turnAware = turnsActive or nil, viaArrivals = turnsActive and {} or nil, viaSpans = {}, firstDriven = #vias > 0 and {} or nil, driven = {} }
+        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, turnAware = turnsActive or nil, uturn = last.uturn, viaArrivals = turnsActive and {} or nil, viaSpans = {}, firstDriven = #vias > 0 and {} or nil, driven = {} }
         if turnsActive then
             assembled, assembling = route, assemblyJob(route, last)
             return
@@ -1219,7 +1308,18 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
         if not from then
             nearFrom = nearFrom or Roads.nearJob(x1, y1)
             if not nearFrom.step() then return false end
-            from = { x = x1, y = y1, hits = nearFrom.hits, incoming = turnsActive and opts.incoming or nil }
+            -- The end of a road kept as it was (Route's approach only and way to a road, `opts.keptEnd`, or a start given the
+            -- heading it is travelled with) goes on as a junction does, not as a stop, and from the road it is on only: as the
+            -- whole leg would from there, never joined off the road to a stretch beside it (GPT's review found approach only
+            -- joining one that way through a no-go area).
+            local boundary = (opts.keptEnd or heading ~= nil) or nil
+            local hits = nearFrom.hits
+            if boundary then
+                local on = {}
+                for _, h in ipairs(hits) do if h.d <= 0.01 then on[#on + 1] = h end end
+                if #on > 0 then hits = on elseif hits[1] then hits = { hits[1] } end
+            end
+            from = { x = x1, y = y1, hits = hits, incoming = turnsActive and opts.incoming or nil, boundary = boundary }
             -- Only inside a stretch: at a junction (a chosen road's end) the way on may take any
             -- stretch meeting there, as the planner does (Claude's review: forcing one made a detour).
             local inside = heading and from.hits[1] and from.hits[1].at > 1 and from.hits[1].at < from.hits[1].edge.length - 1
@@ -1265,7 +1365,7 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
                 end
                 return false
             end
-            if best then build(best) else out.why = turnsActive and opts.turns.noUturn and "no route under turn rules" or "no connected road" end
+            if best then build(best) else out.why = "no connected road" end
             return not assembling
         end
         local target = to
@@ -1314,10 +1414,10 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
                 else
                     parts[#parts + 1] = { edge = via, dir = dir }
                 end
-                best = { place = place, cost = total, parts = parts }
+                best = { place = place, cost = total, parts = parts, uturn = st.uturn or found.uturn }
             end
         elseif not best or st.cost + found.cost < best.cost then
-            best = { cost = st.cost + found.cost, parts = st.parts, last = found }
+            best = { cost = st.cost + found.cost, parts = st.parts, last = found, uturn = st.uturn or found.uturn }
         end
     end
 
@@ -1336,6 +1436,41 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
         if running() then take() end
         return false
     end, out
+end
+
+-- The job as the router runs it. Under noUturn a question with no way is asked again with turning round at
+-- junctions allowed (the same costs, in steps): the ban is blamed ("no route under turn rules") only when that
+-- finds a way; otherwise the reason is the one the question has without it (so "no connected road" is not
+-- hidden behind the rules, and Route can still say it was the roads avoided).
+function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
+    opts = opts or {}
+    local step, out = plainRouteJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
+    local turns = Roads.checkTurns(opts.turns)
+    if not (turns and turns.noUturn) then return step, out end
+    local result, again, againOut = {}, nil, nil
+    return function()
+        if again then
+            if not again() then return false end
+            -- The ban is blamed only for a way that turns back along a stretch at a junction (what it refuses); a way
+            -- without that means the ban was not the cause, and the question's own reason stands.
+            if againOut.route and againOut.route.uturn then result.why = "no route under turn rules"
+            elseif againOut.route then result.why = out.why
+            else result.why = againOut.why end
+            return true
+        end
+        if not step() then return false end
+        if out.route or (out.why ~= "no connected road" and out.why ~= "the chosen road cannot be reached") then
+            result.route, result.why = out.route, out.why
+            return true
+        end
+        local relaxed, allowed = {}, {}
+        for k, v in pairs(opts) do relaxed[k] = v end
+        for k, v in pairs(turns) do allowed[k] = v end
+        allowed.noUturn = false
+        relaxed.turns, relaxed.directed = allowed, true
+        again, againOut = plainRouteJob(x1, y1, x2, y2, relaxed, vias, dirs, intervals, heading)
+        return false
+    end, result
 end
 
 function Roads.route(x1, y1, x2, y2, opts, vias)

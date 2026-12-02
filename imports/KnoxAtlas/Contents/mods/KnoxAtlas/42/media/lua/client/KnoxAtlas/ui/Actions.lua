@@ -303,7 +303,9 @@ local function roadChildren(ctx)
         if info.whole then
             -- The whole leg is worked out, not a way: nothing is kept to say.
             Actions.entryStreet = nil
-            if info.blocked then Game.tell("approachBlocked") else Game.tell("entryWhole") end
+            if info.blocked then Game.tell("approachBlocked")
+            elseif info.rules then Game.tell("keptNotUnderRules")
+            else Game.tell("entryWhole") end
         end
         return info.whole and "whole leg" or "way to the road"
     end }
@@ -375,6 +377,7 @@ local function stopChildren(ctx)
             Actions.approachWaiting = nil
             if not ok then Actions.approachDone = nil return false, "no leg to work out" end
             if info.blocked then Game.tell("approachBlocked")
+            elseif info.rules then Game.tell("keptNotUnderRules")
             elseif info.whole then Game.tell("approachWhole")
             else
                 local street = info.street and Game.known(stop.x, stop.y) and info.street or t("theRoad")
@@ -471,6 +474,14 @@ function Actions.preview(label, change, adding, start, edit)
             if applied then Game.tell("editNoChange", label) end
             return
         end
+        -- An edit of weights (the Turns menu, `edit.sameRoad`) after which every leg goes the same way as the one on screen
+        -- (Route.preview compared them, `p.sameRoad`): nothing on the road to ask about, so applied, one undo, and said so.
+        if edit and edit.sameRoad and p.sameRoad then
+            local applied = apply(p)
+            Log.step(applied and "edit applied without a preview" or "edit not applied", { label = label, why = "every leg goes the same way", legs = #p.legs, applied = applied and true or false })
+            if applied then Game.tell("editNoChange", label) end
+            return
+        end
         local now, fromElsewhere = Actions.previewNow(p)
         local shorter = p.length < now - 0.5
         local text = shorter and t("previewAsk", label, Game.distance(p.length), Game.distance(now)) or t("previewSame", label, Game.distance(p.length), Game.distance(now))
@@ -490,6 +501,7 @@ function Actions.preview(label, change, adding, start, edit)
             elseif b.why == "avoided roads" then reason = t("brokeAvoided")
             elseif b.why == "inside a no-go area" then reason = t("brokeArea")
             elseif b.why == "roads not ready" then reason = t("brokeNotReady")
+            elseif b.why == "no route under turn rules" then reason = t("brokeTurns")
             else reason = t("brokeNoRoad") end
             broke = #p.broke == 1 and t("brokeAsk", b.stop or "?", reason) or t("brokeAskMany", b.stop or "?", reason, tostring(#p.broke))
             Log.step("preview leaves a leg without a road", { label = label, legs = #p.broke, why = b.why, stop = b.stop })
@@ -525,7 +537,7 @@ end
 -- then had to be worked out whole (Route.recalculateApproach).
 Route.onApproach = function(stop, failed)
     if failed then
-        Game.tell("approachFailed")
+        if failed == Route.WHOLE_FOR_RULES then Game.tell("keptNotUnderRules") else Game.tell("approachFailed") end
         if Actions.approachWaiting then Actions.approachDone = "failed" end
     elseif Actions.approachStreet then Game.tell("approachKept", Actions.approachStreet)
     elseif Actions.approachWaiting then Actions.approachDone = "kept" end
@@ -534,7 +546,8 @@ end
 
 -- The same for the way to a chosen road (Route.recalculateRoadApproach).
 Route.onEntry = function(_, failed)
-    if failed then Game.tell("entryFailed")
+    if failed == Route.WHOLE_FOR_RULES then Game.tell("keptNotUnderRules")
+    elseif failed then Game.tell("entryFailed")
     elseif Actions.entryStreet then Game.tell("entryKept", Actions.entryStreet) end
     Actions.entryStreet = nil
 end
@@ -605,6 +618,98 @@ local stopMenu = { id = "stopMenu", icon = "map_target", label = function(ctx) r
 local function objective(id)
     return { id = id, label = t("obj_" .. id), checked = function() return (Route.plan and Route.plan.objective or Route.objective) == id end, run = function() Route.setObjective(id) return id end }
 end
+
+-- The route's turn rules (NAV-23): how much the turns a way takes weigh, from the choices in Route.TURN_COSTS, and whether
+-- it may turn round at a junction. Weights the player picks, not measured delays (the first row says so). Each is an edit
+-- of the plan, shown first when it moves the road (Actions.edit); once made, it is also what a new plan starts with.
+local TURN_LEVELS = { "off", "some", "strong" }
+local function turnLevel(turns)
+    for _, id in ipairs(TURN_LEVELS) do
+        local same = true
+        for k, v in pairs(Route.TURN_COSTS[id]) do if turns[k] ~= v then same = false end end
+        if same then return id end
+    end
+    return nil
+end
+-- `planOnly`: the change is for this route alone (a way out of a conflict, said "on this route"), not also what a new plan
+-- starts with, as a choice in the Turns menu is.
+local function editTurns(label, change, planOnly)
+    local function edit()
+        -- The plan's rules with one choice changed (on the preview's copy).
+        local now = Route.planTurns()
+        change(now)
+        return Route.setTurns(now)
+    end
+    local function after()
+        if planOnly then return end
+        Route.turns = Route.planTurns() or Route.turns
+        Route.dirty = true
+    end
+    -- Rules that cannot be read (a saved route's, kept as they were) leave nothing to compare with: the choice replaces them
+    -- whole, at once, one undo, and that is said (the route was not worked out until now).
+    local readable, bad = Route.planTurns()
+    if not readable then
+        local now = Roads.checkTurns(nil)
+        change(now)
+        local ok = Route.setTurns(now)
+        Log.step(ok and "turn rules replaced" or "turn rules not replaced", { label = label, why = bad })
+        if not ok then return false end
+        after()
+        Game.tell("turnsReplaced", label)
+        return true
+    end
+    -- Asked about only when the road moves: weights that leave every leg the same way are applied at once.
+    return Actions.preview(label, nil, false, function(done) return Route.preview(edit, done, nil, { sameRoad = true }) end, { after = after, sameRoad = true })
+end
+-- A route that is not worked out because its turn rules cannot be read is said once (Route.calculate): the way out is a
+-- choice in its Turns menu, which replaces them.
+Route.onRefuse = function(why) Game.tell("turnsUnreadable") end
+
+-- The ways out of a leg that has no way only because turning back along a road at a junction is refused (NAV-19: nothing
+-- gives way by itself): allow it for this route, or let go of a road chosen for the stop. Each is an edit with its preview.
+function Actions.turnWaysOut(stop)
+    local rows = { { id = "allowUturn", label = t("turnConflictAllow"), when = function()
+            local now = Route.planTurns()
+            return now ~= nil and now.noUturn, "U-turns are allowed"
+        end, run = function() return editTurns(t("turnConflictAllow"), function(turns) turns.noUturn = false end, true) end } }
+    for _, v in ipairs(Route.plan and Route.plan.vias or {}) do
+        if v.stop == stop.id then
+            rows[#rows + 1] = { id = "drop" .. #rows, label = t("conflictDrop", Actions.roadName(v.key)), run = function()
+                return Actions.edit(t("conflictDrop", Actions.roadName(v.key)), function() return Route.dropRoad(v.key) end)
+            end }
+        end
+    end
+    return rows
+end
+local function turnChildren()
+    -- What the weights are, a sentence broken to fit (a menu row has one line); first, rules saved with the route that cannot
+    -- be read, which any choice below replaces.
+    local rows = {}
+    local readable = Route.planTurns()
+    if not readable then
+        for _, piece in ipairs(Theme.wrap(t("turnsUnreadableRow"), Theme.menuLine(), Theme.menuFont())) do rows[#rows + 1] = { id = "turnsBad" .. tostring(#rows), info = true, label = piece } end
+    end
+    for _, piece in ipairs(Theme.wrap(t("turnsAbout"), Theme.menuLine(), Theme.menuFont())) do rows[#rows + 1] = { id = "turnsAbout" .. tostring(#rows), info = true, label = piece } end
+    for _, id in ipairs(TURN_LEVELS) do
+        local costs = Route.TURN_COSTS[id]
+        local label = t("turnsOff")
+        if id == "some" then label = t("turns_some", tostring(costs.turn), tostring(costs.uturn))
+        elseif id == "strong" then label = t("turns_strong", tostring(costs.turn), tostring(costs.uturn)) end
+        rows[#rows + 1] = { id = "turns." .. id, label = label,
+            checked = function() local now = Route.planTurns() return now ~= nil and turnLevel(now) == id end,
+            run = function() return editTurns(label, function(turns) for k, v in pairs(costs) do turns[k] = v end end) end }
+    end
+    for _, ban in ipairs({ false, true }) do
+        local label = ban and t("turnsUturnBan") or t("turnsUturnAllow")
+        rows[#rows + 1] = { id = ban and "uturn.ban" or "uturn.allow", label = label,
+            checked = function() local now = Route.planTurns() return now ~= nil and now.noUturn == ban end,
+            run = function() return editTurns(label, function(turns) turns.noUturn = ban end) end }
+    end
+    return rows
+end
+-- The Turns menu's rows, for the route panel's row of rules that cannot be read too (Navigate.unreadableRow).
+Actions.turnChildren = turnChildren
+Navigate.turnMenu = turnChildren
 local function savedRoutes()
     local rows = {}
     for _, saved in ipairs(Places.routes) do
@@ -777,6 +882,7 @@ Actions.routeChildren = function()
                 { id = "surfaces", info = true, label = t("surfacesUnknown") },
                 { id = "highways", label = t("avoidHighways"), checked = function() return Route.plan and Route.plan.avoidHighways == true end, run = function() Route.setHighways(not (Route.plan and Route.plan.avoidHighways)) end } }
         end },
+        { id = "turns", label = t("routeTurns"), when = function() return Route.exists(), "no route" end, children = turnChildren },
         gasStations,
         fuelAbout,
         { id = "order", label = t("routeOrder"), when = function() return pendingCount() >= 3, "fewer than three stops" end, run = function()

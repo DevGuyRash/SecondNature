@@ -134,6 +134,53 @@ function Game.sampleSpeed(player, now)
     speeds[#speeds + 1] = kmh / 3.6
     if #speeds > 16 then table.remove(speeds, 1) end
 end
+-- The way the vehicle faces, on the map: `BaseVehicle:getForwardVector(Vector3f)` is the third column of its physics
+-- rotation (javap, 42.22.2), and the game's own `isPointLeftOfCenter` and `isInvalidChunkAhead` read its x and z as the
+-- map's x and y, ahead of the vehicle; the vanilla Lua makes a `Vector3f.new()` and reads it with `:x()` and `:z()`
+-- (DebugUIs). Read from the bytecode and the vanilla Lua; not yet run in the game. Nil, said once, if the call fails.
+local forward, facingFailed = nil, false
+function Game.facing(vehicle)
+    local ok, fx, fy = pcall(function()
+        forward = forward or Vector3f.new()
+        local v = vehicle:getForwardVector(forward)
+        return v:x(), v:z()
+    end)
+    if not ok then
+        if not facingFailed then Log.warn("heading", { what = "the vehicle's facing not read", why = tostring(fx), using = "the way it moved" }) end
+        facingFailed = true
+        return nil
+    end
+    if type(fx) ~= "number" or type(fy) ~= "number" or (fx == 0 and fy == 0) then return nil end
+    return fx, fy
+end
+-- The way the vehicle is going to drive, for the first leg (Route.env.heading): the way it faces, so that a vehicle
+-- reversed out of a driveway is not taken to be heading backwards (Opus review). Only if the facing cannot be read, the
+-- way it moved over the last two seconds (eight looks a quarter of a second apart, paused time left out), once that is
+-- HEADING_MOVE tiles or more, kept while the player stays in that vehicle (another vehicle starts again). Nil on foot,
+-- and when neither is known.
+local tracks, lastHeading, tracked, HEADING_MOVE = {}, nil, nil, 2
+function Game.sampleHeading(player)
+    local vehicle = player:getVehicle()
+    -- Another vehicle (or none) is another heading: a vehicle standing still has not moved any way yet.
+    if vehicle ~= tracked then tracks, lastHeading, tracked = {}, nil, vehicle end
+    if not vehicle then return end
+    if isGamePaused() then return end
+    tracks[#tracks + 1] = { player:getX(), player:getY() }
+    if #tracks > 8 then table.remove(tracks, 1) end
+    local a, b = tracks[1], tracks[#tracks]
+    local dx, dy = b[1] - a[1], b[2] - a[2]
+    if dx * dx + dy * dy >= HEADING_MOVE * HEADING_MOVE then lastHeading = { dx, dy } end
+end
+function Game.heading()
+    local player = Game.player()
+    local vehicle = player and player:getVehicle()
+    if not vehicle then return nil end
+    local fx, fy = Game.facing(vehicle)
+    if fx then return fx, fy end
+    if not lastHeading or tracked ~= vehicle then return nil end
+    return lastHeading[1], lastHeading[2]
+end
+
 function Game.steadySpeed()
     if #speeds < 8 then return nil end
     local sum, lo, hi = 0, nil, nil
@@ -1088,6 +1135,11 @@ local function loader()
             if prefs.walk then Route.pace.walk = prefs.walk end
             Vehicles.fuel = prefs.fuel or {}
             Route.objective, Route.avoidHighways = prefs.objective or "fast", prefs.avoidHighways or false
+            -- The turn rules a new plan starts with (Route.setTurns): none when never chosen; rules that cannot be read are
+            -- not used, and said (the next save writes the rules in force, none).
+            local turns, bad = Roads.checkTurns(prefs.turns)
+            if not turns then Log.info("prefs", { what = "turn rules not read", why = bad, turns = prefs.turns, using = "none" }) end
+            Route.turns = turns or Roads.checkTurns(nil)
             Options.hud = prefs.hud
             Route.plan, Route.dirty = nil, false
             Route.resetUndo()
@@ -1175,7 +1227,7 @@ end
 
 local function savePrefs()
     if not (Route.dirty or Route.paceDirty) then return end
-    local ok = Store.save("prefs", { { drive = Route.pace.plain, driveRoad = Route.pace.drive, driveRoadPrior = Route.pace.prior, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, hud = Options.hud, plan = Route.plan, drafts = Route.Drafts.fromPrefs and Route.drafts or nil } })
+    local ok = Store.save("prefs", { { drive = Route.pace.plain, driveRoad = Route.pace.drive, driveRoadPrior = Route.pace.prior, walk = Route.pace.walk, fuel = Vehicles.fuel, objective = Route.objective, avoidHighways = Route.avoidHighways, turns = Route.turns, hud = Options.hud, plan = Route.plan, drafts = Route.Drafts.fromPrefs and Route.drafts or nil } })
     if ok then Route.dirty, Route.paceDirty = false, false end
 end
 
@@ -2016,7 +2068,7 @@ local function sightedNow()
     return function(x, y) return Sightings.risk(x, y, now, life) end, "s" .. tostring(Sightings.version) .. ":" .. tostring(math.floor(now)) .. ":" .. tostring(life)
 end
 
-Route.env = { position = Game.position, driving = Game.driving, risk = Game.risk, priorOn = function() return Options.get("riskMap") end, sightings = sightedNow, later = function(step, done, failed) Work.now("route", step, done, failed) end,
+Route.env = { position = Game.position, driving = Game.driving, heading = Game.heading, risk = Game.risk, priorOn = function() return Options.get("riskMap") end, sightings = sightedNow, later = function(step, done, failed) Work.now("route", step, done, failed) end,
     background = function(step, done, failed, key) Work.now(key or "routePreview", step, done, failed) end }
 Trip.env = { now = function() return getTimestampMs() end, arrive = function() return Options.get("arrive") end, offMs = function() return Options.get("reroute") * 1000 end }
 
@@ -2076,6 +2128,16 @@ local function budgets()
 end
 
 local fast, slow, minute, autosave, ruleCheck = 0, 0, 0, 0, 0
+-- What runs four times a second for the player. The vehicle's heading is read before the trip is: reaching a stop starts
+-- the next leg's calculation, which starts with that heading (GPT's review: read after, the next leg began with the look
+-- before, a corner short).
+function Game.fastTick(player, now)
+    Log.guard("heading", Game.sampleHeading, player)
+    Log.guard("trip", Trip.update, player:getX(), player:getY(), player:getZ())
+    Log.guard("speed", Game.sampleSpeed, player, now)
+    Log.guard("sightings", Game.sight, player)
+    Log.guard("legs", Game.timeLegs, player, now)
+end
 function Game.tick()
     local now = getTimestampMs()
     if Game.loadAt and now >= Game.loadAt and Game.player() then
@@ -2089,10 +2151,7 @@ function Game.tick()
     if not player then return end
     if now - fast >= 250 then
         fast = now
-        Log.guard("trip", Trip.update, player:getX(), player:getY(), player:getZ())
-        Log.guard("speed", Game.sampleSpeed, player, now)
-        Log.guard("sightings", Game.sight, player)
-        Log.guard("legs", Game.timeLegs, player, now)
+        Game.fastTick(player, now)
         -- The minimap follows speed even with the world map closed.
         if Game.onFastTick then Log.guard("fast", Game.onFastTick) end
         if not isGamePaused() then

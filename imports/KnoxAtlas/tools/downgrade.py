@@ -60,7 +60,10 @@ KNOWN_SAME = [
 # the rest of the row is there. The road pace is `driveRoad` (and what is left of its prior, `driveRoadPrior`) in the
 # prefs row, beside `drive`, the plain pace the older release reads and writes as its own; without them this version
 # seeds the road pace again from `drive`, as a prior, and its trips do not count in the statistics until it has learned.
-IGNORE_SAME = [(re.compile(r"/prefs(\.new)?\.txt$"), ("driveRoad", "driveRoadPrior"))]
+# `turns` is the turn rules a new plan starts with (Route.turns, NAV-23): without it this version reads none (no field is
+# none), so a plan made after such a downgrade starts without turn rules until the player chooses again. What an older
+# release does with a plan's own rules (`plan.turns`) is not checked here: the plans written by this test have none.
+IGNORE_SAME = [(re.compile(r"/prefs(\.new)?\.txt$"), ("driveRoad", "driveRoadPrior", "turns"))]
 
 # Rows the older release's own session replaces with a newer one of the same kind, because the session does what this
 # version's did (tools/downgrade.lua): a release that knows the file passes the same building's door later (a row of the

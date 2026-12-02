@@ -143,6 +143,14 @@ function Places.aRoute(row)
     if row.objective == nil then row.objective = "fast" end
     if not OBJECTIVES[row.objective] then return nil end
     row.avoidHighways = row.avoidHighways == true
+    -- Turn rules (Route.setTurns): rules that ask nothing are none. Rules that cannot be read are not guessed at, and not
+    -- dropped either: the route is kept with them as they are (written back as read), Route refuses to work it out and
+    -- says so, and a choice in its Turns menu replaces them (the player's intent kept and flagged, not lost).
+    if row.turns ~= nil then
+        local turns, active = require("KnoxAtlas/Roads").checkTurns(row.turns)
+        if turns then row.turns = active and turns or nil
+        else row.turns = Places.unreadableTurns(row.turns) end
+    end
     local next = 1
     for _, stop in ipairs(row.stops) do if stop.id >= next then next = stop.id + 1 end end
     if type(row.nextId) ~= "number" or row.nextId < next then row.nextId = next end
@@ -244,6 +252,23 @@ local function road(k)
     return { street = whole(k.street), x = num(k.x), y = num(k.y) }
 end
 
+-- Turn rules that cannot be read, kept so: the six fields of them as read, except that a number that is not finite (which a
+-- file can hold as 1e999 but the writer would write as null, read back as no field: a weaker rule that can be read) becomes
+-- the text "inf", "-inf" or "nan", which is written and read as it is and never read as a cost (GPT's and Opus's reviews).
+local TURN_FIELDS = { "straight", "slight", "turn", "sharp", "uturn", "noUturn" }
+function Places.unreadableTurns(t)
+    local function keep(v)
+        if type(v) == "number" and v ~= v then return "nan" end
+        if v == math.huge then return "inf" end
+        if v == -math.huge then return "-inf" end
+        return Util.copy(v)
+    end
+    if type(t) ~= "table" then return keep(t) end
+    local out = {}
+    for _, k in ipairs(TURN_FIELDS) do out[k] = keep(t[k]) end
+    return out
+end
+
 local STOP_FLAGS = { "locked", "optional", "back" }
 function Places.cleanRoute(r)
     local out = { name = str(r.name), rid = whole(r.rid), from = whole(r.from), trip = whole(r.trip), objective = str(r.objective),
@@ -282,6 +307,15 @@ function Places.cleanRoute(r)
     end
     for _, a in ipairs(r.areas or {}) do
         if type(a) == "table" then out.areas[#out.areas + 1] = { x = num(a.x), y = num(a.y), r = num(a.r), hard = a.hard == true or nil } end
+    end
+    -- The turn rules. Rules that can be read are written as the five costs and the ban, every field there. Rules that cannot
+    -- be read are copied exactly as read, the six fields of them (anything else in them is left out), so that they stay
+    -- unreadable and the route flagged until the player replaces them: cleaning them could turn them into weaker rules that
+    -- can be read (a ban of "yes" dropped; GPT's and Opus's reviews of 10e8323). Turns that are not a table are kept as read.
+    if r.turns ~= nil then
+        local readable = require("KnoxAtlas/Roads").checkTurns(r.turns)
+        if readable then out.turns = readable
+        else out.turns = Places.unreadableTurns(r.turns) end
     end
     return out
 end

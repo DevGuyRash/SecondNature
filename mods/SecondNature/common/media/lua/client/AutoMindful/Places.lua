@@ -401,8 +401,15 @@ end
 
 -- Settings: "building" (the whole place), "floor", "room"; floors up and down are limits or
 -- nil for no limit. Read from Options when it is loaded; defaults otherwise.
+local optionsModule, optionsTried
 function Places.settings()
-    local options = package.loaded["AutoMindful/Options"]
+    -- The game's Lua has no `package` table: ask require, once, and never throw.
+    if not optionsTried then
+        optionsTried = true
+        local ok, loaded = pcall(require, "AutoMindful/Options")
+        if ok and type(loaded) == "table" then optionsModule = loaded end
+    end
+    local options = optionsModule
     local mode = options and options.searchScope and options.searchScope() or "building"
     local up = options and options.searchFloorsUp and options.searchFloorsUp() or nil
     local down = options and options.searchFloorsDown and options.searchFloorsDown() or nil

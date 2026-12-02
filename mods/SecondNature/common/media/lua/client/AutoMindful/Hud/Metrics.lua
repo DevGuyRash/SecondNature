@@ -14,7 +14,8 @@
 -- lines or nil, falling = lines fall as it worsens, warn = default problem
 -- line, moodle = MoodleType name or nil, icon = texture path or nil,
 -- format(value, player), percent = shown as a percentage (so it can count
--- either way), reserve = its name counting down (Hunger: Food), level = read
+-- either way), need = a need the Needs count setting turns (hunger, stress and
+-- the like: the game has no such list), level = read
 -- as a moodle's tier}.
 --
 -- Skills are metrics too, one per perk the game (or a mod) lists in
@@ -34,54 +35,54 @@ end
 
 local moodleIcon = "media/ui/Moodles/48/"
 -- How each known stat reads to a player: its group, words, which way is good,
--- the moodle picture for it, its name counting down, and what it is. Anything
+-- the moodle picture for it, and what it is (its name is the game's). Anything
 -- else (another mod's stat) goes to Other, named from its id, with no
 -- direction assumed.
 Metrics.known = {
-    HUNGER = {group = "Survival", label = "Hunger", reserve = "Food", icon = "Status_Hunger",
-        about = "How hungry the survivor is. The Hungry moodle starts at 15%; starving wears health down."},
-    THIRST = {group = "Survival", label = "Thirst", reserve = "Water", icon = "Status_Thirst",
-        about = "How thirsty the survivor is. Thirsty starts at 12%; at its worst, dehydration wears health down."},
-    FATIGUE = {group = "Survival", label = "Tiredness", reserve = "Rest", icon = "Mood_Sleepy",
-        about = "How tired the survivor is. Sleep brings it down; from 60% they are drowsy, slower and clumsier."},
-    ENDURANCE = {group = "Survival", label = "Endurance", good = "high", reserve = "Exertion", icon = "Mood_Exhausted",
+    HUNGER = {need = true, group = "Survival", icon = "Status_Hunger",
+        about = "How hungry the survivor is. Starving wears health down."},
+    THIRST = {need = true, group = "Survival", icon = "Status_Thirst",
+        about = "How thirsty the survivor is. At its worst, dehydration wears health down."},
+    FATIGUE = {need = true, group = "Survival", icon = "Mood_Sleepy",
+        about = "How tired the survivor is. Sleep brings it down; tired, they are slower and clumsier."},
+    ENDURANCE = {group = "Survival", good = "high", icon = "Mood_Exhausted",
         about = "Breath for running, fighting and hard work. Low endurance slows every action; resting brings it back."},
     -- Fitness is a skill: its row is the Fitness perk's, in Skills.
     FITNESS = {hidden = true},
-    STRESS = {group = "Mental", label = "Stress", reserve = "Calm", icon = "Mood_Stressed",
+    STRESS = {need = true, group = "Mental", icon = "Mood_Stressed",
         about = "Stress, with a smoker's craving for a cigarette. It feeds unhappiness and, at its worst, hurts aim."},
-    PANIC = {group = "Mental", label = "Panic", reserve = "Composure", icon = "Mood_Panicked",
+    PANIC = {need = true, group = "Mental", icon = "Mood_Panicked",
         about = "Panic from zombies seen or heard. It shakes aim and narrows vision; it fades once safe."},
-    UNHAPPINESS = {group = "Mental", label = "Unhappiness", reserve = "Happiness", icon = "Mood_Sad",
+    UNHAPPINESS = {need = true, group = "Mental", icon = "Mood_Sad",
         about = "Unhappiness. At its worst the survivor works slowly and struggles to read. Comfort, books and good food help."},
-    BOREDOM = {group = "Mental", label = "Boredom", reserve = "Interest", icon = "Mood_Bored",
+    BOREDOM = {need = true, group = "Mental", icon = "Mood_Bored",
         about = "Boredom from doing nothing interesting. It feeds unhappiness; reading, music, TV or a change lowers it."},
-    ANGER = {group = "Mental", label = "Anger", icon = "Mood_Angry",
+    ANGER = {group = "Mental", icon = "Mood_Angry",
         about = "Anger, from frustration and some pains and traits."},
-    MORALE = {group = "Mental", label = "Morale", good = "high",
+    MORALE = {group = "Mental", good = "high",
         about = "The game's sense of the survivor's spirits."},
-    SANITY = {group = "Mental", label = "Sanity", good = "high",
+    SANITY = {group = "Mental", good = "high",
         about = "The game's sanity value."},
-    IDLENESS = {group = "Mental", label = "Idleness",
+    IDLENESS = {group = "Mental",
         about = "How long the survivor has been idle, as the game counts it."},
-    NICOTINE_WITHDRAWAL = {group = "Mental", label = "Nicotine craving",
+    NICOTINE_WITHDRAWAL = {group = "Mental",
         about = "A smoker's craving for a cigarette. It adds to stress until they smoke."},
-    PAIN = {group = "Body", label = "Pain", icon = "Mood_Pained",
+    PAIN = {group = "Body", icon = "Mood_Pained",
         about = "Pain from wounds, fractures and stiffness. It slows actions and spoils sleep; painkillers ease it."},
-    WETNESS = {group = "Body", label = "Wetness", reserve = "Dryness", icon = "Status_Wet",
+    WETNESS = {need = true, group = "Body", icon = "Status_Wet",
         about = "How wet the survivor is. Wet clothes chill the body, risk a cold and add discomfort."},
-    DISCOMFORT = {group = "Body", label = "Discomfort", reserve = "Comfort", icon = "Mood_Discomfort",
+    DISCOMFORT = {need = true, group = "Body", icon = "Mood_Discomfort",
         about = "Discomfort from wet, dirty or bloody clothing and the like. It adds to unhappiness."},
-    SICKNESS = {group = "Body", label = "Sickness", reserve = "Wellness", icon = "Mood_Ill",
+    SICKNESS = {need = true, group = "Body", icon = "Mood_Ill",
         about = "How sick the survivor feels: illness, food poisoning or an infection they can feel. At its worst it wears health down."},
-    FOOD_SICKNESS = {group = "Body", label = "Food sickness", icon = "Mood_Nauseous",
+    FOOD_SICKNESS = {group = "Body", icon = "Mood_Nauseous",
         about = "Food poisoning from rotten, raw or tainted food. It makes them sick and can kill."},
-    POISON = {group = "Body", label = "Poison", icon = "Mood_Nauseous",
+    POISON = {group = "Body", icon = "Mood_Nauseous",
         about = "Poison in the body, from poisoned food, bleach and the like. Deadly at high levels."},
-    INTOXICATION = {group = "Body", label = "Drunkenness", reserve = "Sober", icon = "Mood_Drunk",
+    INTOXICATION = {need = true, group = "Body", icon = "Mood_Drunk",
         about = "How drunk the survivor is: steadier nerves, worse aim and balance."},
-    TEMPERATURE = {group = "Body", label = "Temperature", good = "middle", icon = "Status_TemperatureHot",
-        about = "Core body temperature; 37 C (98.6 F) is normal. Too cold or too hot slows the survivor and harms them."},
+    TEMPERATURE = {group = "Body", good = "middle", icon = "Status_TemperatureHot",
+        about = "Core body temperature. Too cold or too hot slows the survivor and harms them."},
     -- The Knox infection has its own metric (knox, below); the fever is part of
     -- what the survivor feels as Infection.
     ZOMBIE_INFECTION = {hidden = true}, ZOMBIE_FEVER = {hidden = true},
@@ -106,7 +107,7 @@ Metrics.defaults = {health = "auto", HUNGER = "auto", THIRST = "auto", FATIGUE =
     PAIN = "auto", SICKNESS = "auto", TEMPERATURE = "auto", WETNESS = "auto", DISCOMFORT = "problem",
     FOOD_SICKNESS = "problem", POISON = "problem", INTOXICATION = "problem", ANGER = "problem",
     NICOTINE_WITHDRAWAL = "problem", infection = "problem", knox = "problem", cold = "problem",
-    carry = "auto", weight = "auto", ["perk:Fitness"] = "auto", ["perk:Strength"] = "auto",
+    carry = "auto", weight = "auto",
     BLEEDING = "problem", HYPOTHERMIA = "problem", HYPERTHERMIA = "problem", WINDCHILL = "problem"}
 
 -- "NicotineWithdrawal" or "NICOTINE_WITHDRAWAL" as "Nicotine withdrawal".
@@ -114,6 +115,27 @@ local function words(id)
     local text = tostring(id):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
     text = string.lower(text)
     return (text:gsub("^%l", string.upper))
+end
+
+-- The game's own name for a stat, in the player's language: what its stats
+-- panel calls it (IGUI_StatsAndBody_<Name>, the stat's id run together:
+-- FOOD_SICKNESS is FoodSickness). A mod's stat can name itself the same way.
+local function pascal(id)
+    id = tostring(id)
+    -- A mod's stat already in CamelCase (its own id) stays as it is.
+    if not id:find("_") and id:find("%l") then return (id:gsub("^%l", string.upper)) end
+    return (string.lower(id):gsub("^%l", string.upper):gsub("_(%w)", function(c) return string.upper(c) end))
+end
+function Metrics.gameName(id)
+    if not getTextOrNull then return nil end
+    local name = read(function() return getTextOrNull("IGUI_StatsAndBody_" .. pascal(id)) end, nil)
+    return name ~= "" and name or nil
+end
+
+-- Any of the game's own words by key, else ours.
+local function gameText(key, fallback)
+    local text = getTextOrNull and read(function() return getTextOrNull(key) end, nil)
+    return (text and text ~= "") and text or fallback
 end
 
 local function percentOf(value, metric)
@@ -167,12 +189,12 @@ function Metrics.fromStat(stat)
     local info = Metrics.known[id] or {}
     if info.hidden then return nil end
     local kind = kindFor(id)
-    local metric = {id = id, group = info.group or "Other", label = info.label or words(id), good = info.good,
-        reserve = info.reserve, percent = true,
+    local metric = {id = id, group = info.group or "Other", label = Metrics.gameName(id) or words(id), good = info.good,
+        percent = true, need = info.need,
         about = info.about or ("A stat " .. ((info.group and "the game") or "another mod") .. " keeps: " .. words(id) .. "."),
         min = read(function() return stat:getMinimumValue() end, 0), max = read(function() return stat:getMaximumValue() end, 1),
         icon = info.icon and (moodleIcon .. info.icon .. ".png") or nil}
-    if not info.label and not info.group then metric.good = nil end
+    if not info.group then metric.good = nil end
     if kind then
         metric.lines, metric.falling, metric.moodle = kind.lines, kind.falling, kind.name
         metric.good = metric.good or (kind.falling and "high" or "low")
@@ -223,8 +245,8 @@ end
 -- The metrics that are not stats.
 local function derived()
     local list = {}
-    local health = {id = "health", group = "Survival", label = "Health", good = "high", min = 0, max = 100, warn = 75, percent = true,
-        reserve = "Damage", icon = moodleIcon .. "Status_InjuredMinor.png",
+    local health = {id = "health", group = "Survival", label = gameText("IGUI_StatsAndBody_OverallBodyHealth", "Health"), good = "high", min = 0, max = 100, warn = 75, percent = true,
+        icon = moodleIcon .. "Status_InjuredMinor.png",
         about = "Overall health. Wounds, sickness, hunger and thirst wear it down; at 0 the survivor dies.",
         read = function(player) return player:getBodyDamage():getHealth() end}
     health.format = function(value) return percentOf(value, health) .. "%" end
@@ -297,8 +319,11 @@ local function derived()
             return string.format("%d%%", math.floor(value * 100 + 0.5))
         end}
     -- Body weight on the game's weight bands: a problem outside the healthy band.
-    list[#list + 1] = {id = "weight", group = "Nutrition", label = "Body weight", good = "middle", min = 35, max = 135,
-        about = "Body weight. Between 75 and 85 kg is healthy; lighter or heavier brings the game's weight traits.",
+    local bands = require("AutoMindful/Nutrition")
+    local fit = bands.bands[bands.healthy()]
+    local under = bands.bands[bands.healthy() - 1]
+    list[#list + 1] = {id = "weight", group = "Nutrition", label = gameText("IGUI_StatsAndBody_Weight", "Weight"), good = "middle", min = 35, max = 135,
+        about = "Body weight. Between " .. under.upTo .. " and " .. fit.upTo .. " kg is healthy; lighter or heavier brings the game's weight traits.",
         read = function(player) return player:getNutrition():getWeight() end,
         format = function(value) return string.format("%.1f kg", value) end, band = true}
     -- The moodles no stat shows, as their tier.
@@ -346,15 +371,15 @@ local function derived()
             about = about, read = function(player) return player:getNutrition()[getter](player:getNutrition()) end,
             format = function(value) return string.format("%d g", math.floor(value + 0.5)) end}
     end
-    list[#list + 1] = {id = "calories", group = "Nutrition", label = "Calories", good = "middle", min = rules.calories.low, max = rules.calories.high,
+    list[#list + 1] = {id = "calories", group = "Nutrition", label = gameText("IGUI_StatsAndBody_Calories", "Calories"), good = "middle", min = rules.calories.low, max = rules.calories.high,
         about = "Calories stored from eating. Below the line the survivor loses weight; above it they gain.",
         read = function(player) return player:getNutrition():getCalories() end, calories = true,
         format = function(value) return string.format("%d kcal", math.floor(value + 0.5)) end}
-    list[#list + 1] = nutrient("proteins", "Protein", "getProteins", rules.protein.penalty,
+    list[#list + 1] = nutrient("proteins", gameText("Tooltip_food_Prots", "Proteins"), "getProteins", rules.protein.penalty,
         "Protein eaten lately. Too little slows Strength and Fitness gains and healing.")
-    list[#list + 1] = nutrient("carbohydrates", "Carbohydrates", "getCarbohydrates", -300,
+    list[#list + 1] = nutrient("carbohydrates", gameText("Tooltip_food_Carbs", "Carbohydrates"), "getCarbohydrates", -300,
         "Carbohydrates eaten lately; very low slows endurance recovery.")
-    list[#list + 1] = nutrient("lipids", "Fat", "getLipids", -300,
+    list[#list + 1] = nutrient("lipids", gameText("Tooltip_food_Fat", "Fat"), "getLipids", -300,
         "Fat eaten lately; very low slows endurance recovery.")
     return list
 end
@@ -370,10 +395,14 @@ local ownIconDir = "media/ui/AutoMindful/hud/icons/"
 -- Where a texture for a skill (or any metric) can come from, in turn: this
 -- table, id -> texture path (a mod, or art added later, sets
 -- Metrics.icons["perk:Cooking"] = "media/ui/..."); a texture file named for the
--- perk in one of these folders (%s is the perk's id), looked for when the
--- skills are listed; then a moodle of the same name (a perk called Endurance
--- gets the Endurance moodle's picture). Otherwise it has none. The game gives
--- a perk no picture of its own to ask for.
+-- perk in one of these folders (%s is the perk's id); then what the game
+-- itself ties to the skill: the icon of a weapon that trains it, else of the
+-- trait or profession that boosts it most when making a character, else of a
+-- skill book that trains it and no other skill (gameIcons, below); then a good
+-- moodle of the same name; and last the skill-book cover the game's books share,
+-- so every skill has a picture (and its name can be hidden). The game gives a
+-- perk no picture of its own to ask for, so a mod's skill, book or trait counts
+-- the same as the game's.
 Metrics.icons = {}
 Metrics.skillIconPaths = {"media/ui/AutoMindful/hud/skills/%s.png", "media/ui/Perks/%s.png"}
 
@@ -386,6 +415,141 @@ local function moodleIconFor(id)
     local want = plain(id)
     for _, m in ipairs(Metrics.moodles) do
         if m.positive and plain(m.name) == want then return moodleIcon .. m.icon .. ".png" end
+    end
+end
+
+local function textureName(texture) return texture and read(function() return texture:getName() end, nil) end
+
+-- A script item's picture: its texture once loaded, else the icon its script
+-- names (an item whose picture is picked per copy, IconsForTexture, has no
+-- texture until one is made).
+local function itemTexture(item)
+    local loaded = textureName(read(function() return item:getNormalTexture() end, nil))
+    if loaded then return loaded end
+    local icon = read(function() return item:getIcon() end, nil)
+    if not icon or icon == "" then return nil end
+    local name = "Item_" .. icon
+    return (not getTexture or read(function() return getTexture(name) end, nil)) and name or nil
+end
+
+-- The game's pictures for skills, by plain skill id (and English name: the
+-- game's own Carpentry is Woodwork), worked out once: {weapons, boosts, books,
+-- generic}, each key -> texture name; generic is the book cover most skills share.
+local gameIconCache
+
+-- Every definition's boosts as {key -> {amount, count, tex, order}}; the
+-- strongest per skill wins, on a tie the one boosting fewest skills (the more
+-- particular), then the earlier source (a trait before a profession), then the
+-- first the game lists.
+local function addBoosts(best, list, keep, order)
+    for index = 0, list and list:size() - 1 or -1 do
+        local def = list:get(index)
+        local map = keep(def) and read(function() return transformIntoKahluaTable(def:getXpBoosts()) end, nil)
+        local tex = map and textureName(read(function() return def:getTexture() end, nil))
+        if tex then
+            local count = 0
+            for _ in pairs(map) do count = count + 1 end
+            for perk, amount in pairs(map) do
+                -- (A Java Integer reaches Lua as userdata: tonumber alone gives nil.)
+                local value, key = tonumber(tostring(amount)), plain(read(function() return perk:getId() end, perk))
+                local have = best[key]
+                if value and value > 0 and (not have or value > have.amount or (value == have.amount
+                        and (count < have.count or (count == have.count and order < have.order)))) then
+                    best[key] = {amount = value, count = count, tex = tex, order = order}
+                end
+            end
+        end
+    end
+end
+
+-- The skill a book trains: the game's own table where it is loaded
+-- (SkillBook.Carpentry.perk is Woodwork), else the name as written.
+local function bookSkill(skill)
+    local entry = SkillBook and SkillBook[skill]
+    local perk = entry and entry.perk
+    return plain(perk and read(function() return perk:getId() end, skill) or skill)
+end
+
+local function gameIcons()
+    if gameIconCache then return gameIconCache end
+    local covers, weapons, best = {}, {}, {}
+    -- Weapons: their categories name the skill they train (base:spear). The
+    -- truest weapon stands for it: one the game files as a Weapon, then any
+    -- other made one (a tool), then one crafted by hand, then an improvised
+    -- one, a broken one last; of those, the hardest hitting (its MaxDamage),
+    -- then the shortest name (Sledgehammer before RailroadSpikePuller), then
+    -- the first alphabetically, whatever order mods list them in. (The game's
+    -- categories are a Java Set, which Lua cannot walk: read from its text.)
+    -- Skill books: an item's SkillTrained names the skill; every volume's cover is noted.
+    local items = read(function() return getScriptManager():getAllItems() end, nil)
+    for index = 0, items and items:size() - 1 or -1 do
+        local item = items:get(index)
+        local cats = read(function() return tostring(item:getWeaponCategories()) end, nil)
+        if cats and cats ~= "[]" then
+            local shown = read(function() return item:getDisplayCategory() end, nil)
+            local damage = tonumber(tostring(read(function() return item:getMaxDamage() end, 0))) or 0
+            local name = read(function() return item:getName() end, "")
+            local rank = (shown == "BrokenWeapon" and 4) or (cats:find("improvised", 1, true) and 3)
+                or (shown == "Weapon" and 0) or (shown == "WeaponCrafted" and 2) or 1
+            for word in cats:gmatch("[^%[%],%s]+") do
+                local key = plain(word:match(":(.+)$") or word)
+                local have = best[key]
+                local better = not have or rank < have.rank or (rank == have.rank and (damage > have.damage or (damage == have.damage
+                    and (#name < #have.name or (#name == #have.name and name < have.name)))))
+                if key ~= "improvised" and better then
+                    local tex = itemTexture(item)
+                    if tex then weapons[key], best[key] = tex, {rank = rank, damage = damage, name = name} end
+                end
+            end
+        end
+        local skill = read(function() return item:getSkillTrained() end, nil)
+        if skill and skill ~= "" then
+            local tex = itemTexture(item)
+            if tex then
+                covers[#covers + 1] = {key = bookSkill(skill), level = read(function() return item:getLevelSkillTrained() end, 0), tex = tex}
+            end
+        end
+    end
+    -- A book's cover only where no other skill's books share it (most share
+    -- the game's generic cover, which would say nothing); that shared cover is
+    -- kept as the picture of last resort for any skill.
+    local owners, books, low = {}, {}, {}
+    for _, cover in ipairs(covers) do
+        owners[cover.tex] = owners[cover.tex] or {}
+        owners[cover.tex][cover.key] = true
+    end
+    local generic, most = nil, 1
+    for tex, keys in pairs(owners) do
+        local n = 0
+        for _ in pairs(keys) do n = n + 1 end
+        if n > most then generic, most = tex, n end
+    end
+    for _, cover in ipairs(covers) do
+        local n = 0
+        for _ in pairs(owners[cover.tex]) do n = n + 1 end
+        if n == 1 and (not low[cover.key] or cover.level < low[cover.key]) then books[cover.key], low[cover.key] = cover.tex, cover.level end
+    end
+    local boosts = {}
+    -- Only a trait worth taking: a skill's picture should not be a weakness.
+    addBoosts(boosts, CharacterTraitDefinition and read(function() return CharacterTraitDefinition.getTraits() end, nil),
+        function(def) return read(function() return def:getCost() end, 0) > 0 end, 1)
+    addBoosts(boosts, CharacterProfessionDefinition and read(function() return CharacterProfessionDefinition.getProfessions() end, nil),
+        function() return true end, 2)
+    local boosted = {}
+    for key, entry in pairs(boosts) do boosted[key] = entry.tex end
+    gameIconCache = {weapons = weapons, boosts = boosted, books = books, generic = generic}
+    return gameIconCache
+end
+
+-- The game's picture for a skill: a weapon that trains it, the trait or
+-- profession boosting it most, its own book; else, the generic skill-book
+-- cover (so every skill has a picture).
+local function gameIconFor(id, name)
+    local icons = gameIcons()
+    local a, b = plain(id), plain(name or id)
+    for _, source in ipairs({icons.weapons, icons.boosts, icons.books}) do
+        local tex = source[a] or source[b]
+        if tex then return tex end
     end
 end
 
@@ -413,6 +577,8 @@ local function levelValue(perk, kind)
 end
 
 local skillCache
+-- Work the game's pictures out again (and so the skills' rows).
+function Metrics.gameIcons() gameIconCache, skillCache = nil, nil; return gameIcons() end
 -- The skills the game lists now: {categories = {{id, key, label}, in the
 -- game's order}, metrics = {...}}. Worked out again only when the game's perk
 -- list changes size (a mod's perks arrive with the game), not on every call.
@@ -464,7 +630,7 @@ local function skillCatalog()
             about = name .. ", a skill in " .. cat.label .. ": its level (0 to " .. Metrics.maxLevel .. ") and a bar filling toward the next, on the game's own XP lines.",
             read = levelValue(perk, kind),
             format = function(value) return "Lv " .. math.floor(value) end}
-        metric.iconAuto = textureFor(pid) or moodleIconFor(pid)
+        metric.iconAuto = textureFor(pid) or gameIconFor(pid, name) or moodleIconFor(pid) or gameIcons().generic
         if decay[pid] then metric.decay = pid end
         catalog.metrics[#catalog.metrics + 1] = metric
     end
@@ -667,19 +833,11 @@ function Metrics.fraction(metric, value, flipped)
     return flipped and 1 - f or f
 end
 
--- Its name and value as shown: counting down, a need goes by its other name
--- (Hunger as Food) and its percentage the other way.
-function Metrics.labelFor(metric, flipped)
-    if not flipped then return metric.label end
-    if metric.reserve then return metric.reserve end
-    metric.leftLabel = metric.leftLabel or (metric.label .. " left")
-    return metric.leftLabel
-end
+-- A stat's name and number are always the game's, whichever way its bar runs
+-- (counting down turns the bar round, nothing else): the one place both are made.
+function Metrics.labelFor(metric) return metric.label end
 
-function Metrics.text(metric, value, flipped, player)
-    if flipped and metric.percent then return math.floor(Metrics.fraction(metric, value, true) * 100 + 0.5) .. "%" end
-    return metric.format(value, player)
-end
+function Metrics.text(metric, value, _, player) return metric.format(value, player) end
 
 -- Which way it is moving: 1 up, -1 down, 0 still or not known (moodle stats only).
 function Metrics.trend(metric, player)

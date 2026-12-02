@@ -74,7 +74,7 @@ function Studio:measure()
     self.pad = 14
     -- Fixed labels, measured once per font.
     self.statValueW = Theme.width("10.0 / 50", self.font)
-    self.statDirectionW = Theme.width("Counts down", self.font) + 24
+    self.statDirectionW = Theme.width("Bar runs down", self.font) + 24
     self.statModeW = Theme.width("If a problem", self.font) + 14
 end
 
@@ -92,7 +92,7 @@ function Studio:build()
     local line = self.line
     if self.tab == "stats" or self.tab == "warnings" then
         local text = self.tab == "stats"
-            and "Tick the stats to show. Hold a stat or a group heading a moment, then drag it to reorder it. Hover anything for what it is."
+            and "Tick the stats to show. Drag a stat or a group heading by its handle to reorder it. Hover anything for what it is."
             or "Drag where each stat starts to count as a problem: its colour turns there, and Only show problems shows it from there. The notches are the moodle's tiers."
         add({kind = "note", text = text, h = #Theme.wrap(text, self.width - 2 * self.pad - 8, self.font) * line + 10})
         local group, sub
@@ -220,10 +220,12 @@ function Studio:track()
             self:clampScroll()
         end
     elseif press.kind == "stat" or press.kind == "group" then
-        -- Held still a moment (Hold to move, at least a short hold): then it drags.
-        if math.abs(my - press.my) > 8 and not press.dragging then press.wandered = true end
-        local hold = math.max(Studio.holdMs, tonumber(HudSettings.get(self.playerNum, "hold")) or 400)
-        if not press.dragging and not press.wandered and now() - press.at >= hold then press.dragging = true end
+        -- It drags from its handle at once; elsewhere once moved up or down a few
+        -- pixels, or held still a moment (Hold to move, at least a short hold).
+        if not press.dragging then
+            local hold = math.max(Studio.holdMs, tonumber(HudSettings.get(self.playerNum, "hold")) or 400)
+            if press.grip or math.abs(my - press.my) > 8 or now() - press.at >= hold then press.dragging = true end
+        end
         if press.dragging then press.targetY = self:getMouseY() end
     end
 end
@@ -370,7 +372,7 @@ function Studio:drawGroup(item, y, look)
         b.all = self:smallButton("All", right, by, look, false, b.all); right = b.all[1] - 4
     end
     b.hide = self:smallButton(own and "Hidden" or "Shown", right, by, look, not hidden, b.hide); right = b.hide[1] - 4
-    -- The handle: a group is held a moment, then dragged into order (Stats tab).
+    -- The handle: a group is dragged into order by it (Stats tab).
     if self.tab == "stats" then Style.handle(self, item.depth and (self.pad + 2) or 3, y + 9, 0.3, look.theme.muted) end
     self:drawHeading(item.label or item.group, y, look, self.width - self.pad - right, item.depth and 14 or nil)
 end
@@ -494,8 +496,8 @@ function Studio:drawStat(item, y, hovered, look)
     right = right - vw - 8
     item.dir = nil
     if metric.percent and metric.good and metric.good ~= "middle" then
-        -- Which way it runs as things get worse: down from 100% (fine when full) or up from 0%.
-        local text = down and "Counts down" or "Counts up"
+        -- Which way its bar runs as things get worse: down (full when fine) or up (empty when fine).
+        local text = down and "Bar runs down" or "Bar runs up"
         local w = self.statDirectionW
         local over = hovered and self:over(right - w, y + 3, w, item.h - 6)
         Style.box(self, right - w, y + 3, w, item.h - 6, 4, over and 0.16 or 0.07, theme.text)
@@ -616,8 +618,8 @@ function Studio:drawWarning(item, y, look)
         words = "more than " .. string.format("%g", math.floor(degrees * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and (celsius and " C" or " F") or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
     else
-        -- As the panel reads it: a bar full when fine is a problem below the line.
-        words = (down and "below " or "above ") .. Metrics.text(metric, warn, flipped, self.player)
+        -- In the game's numbers: a need is a problem above its line, the rest below.
+        words = (metric.good == "high" and "below " or "above ") .. Metrics.text(metric, warn, flipped, self.player)
     end
     item.words, item.wordsRevision = words, HudSettings.revision
     local ww = Theme.width(words, font)
@@ -764,12 +766,12 @@ function Studio:onMouseDown(x, y)
         if item.track then self.press = {kind = "slider", item = item}; self:slide(item, x) end
     elseif item.kind == "stat" then
         if inside(item.check, x, y) or inside(item.mode, x, y) or inside(item.dir, x, y) then return true end
-        self.press = {kind = "stat", item = item, at = now(), my = getMouseY(), startY = y}
+        self.press = {kind = "stat", item = item, at = now(), my = getMouseY(), startY = y, grip = x < self.pad + 10}
     elseif item.kind == "group" and self.tab == "stats" and item.buttons then
         -- A group's heading is held, then dragged into order; its buttons are clicked.
         local b = item.buttons
         if inside(b.hide, x, y) or inside(b.all, x, y) or inside(b.none, x, y) then return true end
-        self.press = {kind = "group", item = item, at = now(), my = getMouseY(), startY = y}
+        self.press = {kind = "group", item = item, at = now(), my = getMouseY(), startY = y, grip = x < (item.depth and self.pad + 14 or 14)}
     end
     return true
 end
@@ -978,7 +980,7 @@ function Studio:tipText(item)
         local metric = item.metric
         local flipped = HudSettings.flipped(num, metric)
         lines = {{{Metrics.labelFor(metric, flipped), c.text}}}
-        if flipped then lines[#lines + 1] = {{"(" .. metric.label .. ", counting down)", c.faint}} end
+        if flipped then lines[#lines + 1] = {{"(its bar counts down: full when all is well)", c.faint}} end
         lines[#lines + 1] = {{metric.about or "", c.muted}}
         local value = self:valueOf(metric)
         if value then lines[#lines + 1] = {{"Now ", c.muted}, {Metrics.text(metric, value, flipped, self.player), c.text}} end
@@ -987,7 +989,7 @@ function Studio:tipText(item)
             for _, m in ipairs(HudSettings.modes) do
                 if m[1] == mode then lines[#lines + 1] = {{m[2] .. ": ", c.text}, {m[3], c.muted}} end
             end
-            lines[#lines + 1] = {{"Hold it a moment, then drag to reorder; right-click to put it back.", c.faint}}
+            lines[#lines + 1] = {{"Drag it by its handle to reorder; right-click to put it back.", c.faint}}
         else
             lines[#lines + 1] = {{"Past this line its colour turns and Only show problems shows it. Right-click for the moodle's own line.", c.faint}}
         end
@@ -995,7 +997,7 @@ function Studio:tipText(item)
         lines = {{{item.label or item.group, c.text}},
             {{Metrics.groupAbout[item.group] or ("The skills in " .. (item.label or item.group) .. ", from the game's own list."), c.muted}},
             {{"Shown or Hidden: the whole group on the panel. All or None: tick every stat in it, or none.", c.faint}}}
-        if self.tab == "stats" then lines[#lines + 1] = {{"Hold it a moment, then drag to put it in order; right-click to show it again.", c.faint}} end
+        if self.tab == "stats" then lines[#lines + 1] = {{"Drag it by its handle to put it in order; right-click to show it again.", c.faint}} end
     else
         return nil
     end

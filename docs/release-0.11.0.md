@@ -1,0 +1,8 @@
+# Second Nature 0.11.0
+
+- **The game's own names.** Every HUD stat now goes by the game's name for it, read from the game in your language (Fatigue, Intoxication, Overall Body Health, Weight, Proteins), instead of names Second Nature made up. Counting down no longer renames a need: Panic stays Panic and Sickness stays Sickness, not Composure or Wellness.
+- **The game's own numbers.** A stat's number is always the game's, so Hunger at 30% reads 30% whichever way its bar runs. **Needs count** now only turns the needs' bars round (full when all is well) and starts as **Up**, as the game counts. Pain, anger and the like keep running up. Each stat's **Bar runs up/down** button in HUD settings turns its bar alone. Warnings and hover text say where a stat becomes a problem in the game's numbers, and the trend arrow follows the number.
+- **A picture for every skill.** Each skill takes a picture the game ties to it: the truest weapon that trains it (the Katana for Long Blade), else the trait or profession that boosts it most, else a skill book only it has, else the game's skill-book cover. Another mod's skill, weapon, book or trait counts the same. With stat names off, skills now show only their pictures. The dumbbell is Strength's.
+- **Skills start hidden.** Tick the ones you want in HUD settings (Fitness and Strength no longer show by default).
+- **Drag and drop in HUD settings works.** Grab a stat or group heading by its handle and it follows the pointer at once; anywhere else on the row, it follows once moved a few pixels. A press that does not move is still a click.
+- Descriptions no longer repeat thresholds the game already shows, and the healthy weight band is read from the same rules as the Nutrition card.

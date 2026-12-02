@@ -107,7 +107,13 @@ end
 function BagPark.plan(player, kind)
     if not BagPark.strips(player, kind) then return nil end
     local bags = wornBags(player)
-    if #bags == 0 or read(function() return player:isUnlimitedCarry() end, false) then return nil end
+    if #bags == 0 then return nil end
+    local everyone = {}
+    for index = 1, #bags do everyone[index] = true end
+    -- Unlimited carry: nothing to set down, but they still come off, and go back on after.
+    if read(function() return player:isUnlimitedCarry() end, false) then
+        return {bags = {}, keep = bags, kept = everyone, after = BagPark.weightAfter(player, kind, bags), limit = nil}
+    end
     local inventory = player:getInventory()
     local room = read(function() return inventory:getEffectiveCapacity(player) end, nil)
     local lines = loadLines()
@@ -129,14 +135,13 @@ function BagPark.plan(player, kind)
         for index, bag in ipairs(bags) do
             if kept[index] then
                 weight = weight - bag.item:getEquippedWeight() + bag.item:getUnequippedWeight()
-                if room and hundredths(weight) + bag.item:getUnequippedWeight() > room then return false, "room" end
+                -- (The game adds in single precision: a sum that lands on the room exactly fits.)
+                if room and hundredths(weight) + bag.item:getUnequippedWeight() > room + 0.001 then return false, "room" end
             end
         end
         if standing and lines and weight >= max * lines[2] then return false, "load" end
         return true
     end
-    local everyone = {}
-    for index = 1, #bags do everyone[index] = true end
     local all, max = BagPark.weightAfter(player, kind, bags)
     local fine, why = fits(everyone, max)
     -- Nothing to set down: Lifestyle takes them all off, and they go back on after.
@@ -282,11 +287,13 @@ function BagPark.load(player, keepLeft)
     return #receipt.bags > 0 and receipt or nil
 end
 
--- A bag already in the receipt and not yet back on is recorded anew, not twice.
+-- A bag already in the receipt is recorded anew, not twice: it is on the
+-- survivor again, so whatever an older entry said of it (even one left on the
+-- floor) is over.
 local function forget(receipt, id)
+    placedIds[id] = nil
     for index = #receipt.bags, 1, -1 do
-        local entry = receipt.bags[index]
-        if entry.id == id and not entry.done then table.remove(receipt.bags, index) end
+        if receipt.bags[index].id == id then table.remove(receipt.bags, index) end
     end
 end
 
@@ -393,6 +400,17 @@ end
 -- action finished. Returns a function that queues the next fix, or nil.
 function BagPark.settle(player, receipt)
     for _, entry in ipairs(receipt and receipt.bags or {}) do
+        -- A kept bag the game dropped after all (as it came off), seen while the
+        -- survivor is still beside it: treated as any dropped bag, picked back up
+        -- and placed (or, too heavy for that, its spot told), so the cleanup never takes it.
+        if entry.kept and not entry.done and not wornState(player, entry) and not player:getInventory():getItemById(entry.id) then
+            local _, _, square = findOnFloor(player, entry)
+            if square then
+                entry.kept, entry.settling = nil, true
+                entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
+                BagPark.save(player, receipt)
+            end
+        end
         if entry.settling and not entry.done then
             local inventory = player:getInventory()
             local wearing = wornState(player, entry)
@@ -474,7 +492,10 @@ local function step(player, entry)
         return "wear", action
     end
     local world, item, square = findOnFloor(player, entry)
-    if not world then return "manual", "A bag Second Nature set down is no longer where it was left." end
+    if not world then
+        if entry.kept then return "manual", "A bag that came off for the session is not in your inventory or where it fell. Check your equipment." end
+        return "manual", "A bag Second Nature set down is no longer where it was left."
+    end
     local here = player:getCurrentSquare()
     if here ~= square and not square:isAdjacentTo(here) then
         -- Only as far as Second Nature looks for supplies: further off, it is the player's call.

@@ -306,11 +306,13 @@ function Rejoin.wantsStart()
     return not (Options and Options.rejoinStart) or Options.rejoinStart()
 end
 
--- True when LuaBuddy took the request.
-function Rejoin.skipClickToStart()
+-- True when LuaBuddy took the request; false withdraws one still waiting.
+function Rejoin.skipClickToStart(want)
     local skip = LuaBuddy and LuaBuddy.skipClickToStart
     if not skip then return false end
-    local ok, accepted = pcall(skip, 600)
+    local seconds = 600
+    if want == false then seconds = false end
+    local ok, accepted = pcall(skip, seconds)
     return ok and accepted == true
 end
 
@@ -331,6 +333,9 @@ end
 -- A join with no such word (the game closed while connecting) is dropped.
 function Rejoin.menuStart()
     if isClient() then return end
+    -- Back on the menu, any join is over (cancelled in its queue, failed, or
+    -- left): a request to go past Click to Start must not wait for a later one.
+    Rejoin.skipClickToStart(false)
     local data = Rejoin.load()
     -- A join with no word that it connected (the game closed while connecting): dropped.
     if data.pip and data.pok ~= "1" then Rejoin.dropPending(); data = Rejoin.load() end

@@ -704,9 +704,16 @@ do
     -- With LuaBuddy: our try back to the same character asks it to go past
     -- Click to Start (for up to ten minutes); a join by hand, a new character,
     -- the setting off, or no LuaBuddy at all: nothing asked, nothing broken.
-    local asked = {}
-    LuaBuddy = {skipClickToStart = function(seconds) asked[#asked + 1] = seconds; return true end}
+    local asked, cancels = {}, 0
+    LuaBuddy = {skipClickToStart = function(seconds)
+        if seconds == false then cancels = cancels + 1 else asked[#asked + 1] = seconds end
+        return true
+    end}
     reload()
+    -- Back on the menu (the join cancelled in its queue, or failed): any request still waiting is withdrawn.
+    cancels = 0
+    Rejoin.menuStart()
+    assert(cancels == 1, "the menu withdraws a waiting request")
     joins, now = {}, 9000000
     savedPlayer = true
     Rejoin.tick(); now = now + 10000; Rejoin.tick()

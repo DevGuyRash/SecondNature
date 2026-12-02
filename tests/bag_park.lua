@@ -147,13 +147,22 @@ do
     player = survivor(47, 10, {{item = light, slot = "Back"}})
     player.primary, player.inventory.cap = axe, 50
     assert(keepsAll(BagPark.plan(player, "meditation")), "the hands come later")
+    -- The game rounds the carried weight to hundredths before adding the bag,
+    -- and adds in single precision, so a sum on the room exactly fits: at
+    -- 46.2049 with a bag of 1 on and 2.4 off, it is 47.6049 off, rounded to
+    -- 47.60, plus 2.4 is 50 against 50: kept (unrounded it would be 50.0049).
+    local exact = item("InventoryContainer", 1, 2.4)
+    player = survivor(46.2049, 10, {{item = exact, slot = "Back"}})
+    player.inventory.cap = 50
+    assert(keepsAll(BagPark.plan(player, "meditation")), "rounded as the game rounds, it fits exactly")
     -- Exactly 1.25 x 10 standing already stops endurance coming back: at 11.5
     -- the bag off makes 12.5, so it goes down.
     plan = BagPark.plan(survivor(11.5, 10, {{item = light, slot = "Back"}}), "yoga")
     assert(plan and #plan.bags == 1 and plan.why == "load", "12.5 is the second tier already")
-    -- Unlimited carry never sets anything down; no bag or no stripping, no plan.
+    -- Unlimited carry never sets anything down, but the bags still come off and
+    -- go back on after; no bag or no stripping, no plan.
     player.unlimited = true
-    assert(BagPark.plan(player, "meditation") == nil)
+    assert(keepsAll(BagPark.plan(player, "meditation")))
     assert(BagPark.plan(survivor(5, 10, {}), "yoga") == nil and BagPark.plan(survivor(5, 10, {{item = pack, slot = "Back"}}, 3), "meditation") == nil)
     -- A worn item that is not a bag is never counted as one.
     assert(BagPark.plan(survivor(5, 10, {{item = item("Clothing", 0.1, 20, "Base.Shirt"), slot = "Torso"}}), "yoga") == nil)
@@ -380,6 +389,24 @@ do
     receipt = {bags = {{id = pack:getID(), fullType = pack:getFullType(), slot = "Back", kept = true}}}
     assert(BagPark.next(player, receipt) == "done")
     assert(receipt.bags[1].at and receipt.bags[1].at.x == 10 and receipt.notice:find("dropped", 1, true) and not receipt.notice:find("not cleaned up", 1, true), tostring(receipt.notice))
+end
+do
+    -- A bag left on the floor once, then worn again by the player and kept in
+    -- a later session: one entry, the new one (the old spot is over).
+    local pack = item("InventoryContainer", 1, 2)
+    local player = survivor(5, 10, {{item = pack, slot = "Back"}})
+    local receipt = {bags = {{id = pack:getID(), fullType = pack:getFullType(), slot = "Back", at = {x = 3, y = 3, z = 0}, done = true, left = true}}}
+    receipt = BagPark.keep(player, BagPark.plan(player, "yoga"), receipt)
+    assert(#receipt.bags == 1 and receipt.bags[1].kept and receipt.bags[1].at == nil and not BagPark.placed(pack))
+    -- A kept bag the game dropped after all, seen at the next settle while
+    -- the survivor is beside it: it becomes a dropped bag to pick up and place.
+    player.worn = {}
+    local world = lay(pack, player.here)
+    picked = nil
+    local fix = BagPark.settle(player, receipt)
+    assert(not receipt.bags[1].kept and receipt.bags[1].at and receipt.bags[1].at.x == 10, "its spot is noted")
+    fix()
+    assert(picked and picked.world == world, "picked back up, to be placed")
 end
 print("PASS kept bags go back on after the job too")
 

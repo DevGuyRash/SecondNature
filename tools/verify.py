@@ -68,7 +68,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("wellness-provider", "wellness_provider.lua"),
                          ("tier-goals-integration", "tier_goals_integration.lua"), ("tier-one-shot-witness", "tier_one_shot_witness.lua"),
                          ("hunger-relief", "hunger_relief.lua"), ("hunger-prerequisite", "hunger_prerequisite.lua"), ("practice-care", "practice_care.lua"), ("practice-care-integration", "practice_care_integration.lua"),
-                         ("recovery-mode", "recovery_mode.lua"), ("smarter-recovery", "smarter_recovery.lua"), ("strict-recovery-tier", "strict_recovery_tier.lua"), ("sleep-healing", "sleep_healing.lua"), ("walking-handoff", "walking_handoff.lua"),
+                         ("recovery-mode", "recovery_mode.lua"), ("smarter-recovery", "smarter_recovery.lua"), ("strict-recovery-tier", "strict_recovery_tier.lua"), ("idle", "idle.lua"), ("sleep-healing", "sleep_healing.lua"), ("walking-handoff", "walking_handoff.lua"),
                          ("progress-contracts", "progress.lua"),
                          ("skills-pane-contracts", "skills_pane.lua"), ("yoga-bar-contracts", "yoga_bar.lua"),
                          ("wellness-guide-contracts", "wellness.lua"), ("zen-moodle", "zen_moodle.lua"),

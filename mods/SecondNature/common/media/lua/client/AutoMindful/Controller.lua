@@ -419,6 +419,7 @@ function Controller.stop(player, reason, cause, nativeReason)
     if ActionYield.hasForeign(queueFor(player), state) then
         for _, loan in ipairs(state.loans) do loan.interference = true end
     end
+    Controller.closeStudy(player,state,getTimestampMs(),"stop")
     clearOwned(player, state)
     Recovery.kitchenStopped(player)
     Supplies.finishLoan(player, state.supplyLoan)
@@ -1279,6 +1280,7 @@ local function yieldToPlayer(player, state, unexplained, walking, settling, paus
         yieldPractice(player,state,not unexplained and not walking)
         state.yielding = true
         if state.practiceCare then state.practiceCareNext=getTimestampMs()+120000 end
+        Controller.closeStudy(player,state,getTimestampMs(),"yield")
         for _, loan in ipairs(state.loans) do loan.interference = true; if not loan.held then loan.defer = nil end end
         Supplies.finishLoan(player, state.supplyLoan)
         PainCare.detach(player, state, getTimestampMs())
@@ -3233,6 +3235,71 @@ function Controller.fetchWater(player,state)
     return started
 end
 
+-- ------------------------------------------------------------- idle study
+
+local function pagesRead(player,item)
+    return math.max(item:getAlreadyReadPages() or 0,player:getAlreadyReadPages(item:getFullType()) or 0)
+end
+
+-- Idle time: read a skill book for a skill at its levels. One out of reach of
+-- the hands is borrowed and goes back once the reading ends, however it ends.
+function Controller.study(player,state,now)
+    if player:tooDarkToRead() then return false,"too-dark" end
+    local book,counts,why=Supplies.skillBook(player)
+    if not book then
+        local passed={}
+        for key,value in pairs(counts or {}) do if key~="seen" then passed[#passed+1]=key.."="..value end end
+        table.sort(passed)
+        return false,why or (counts and counts.seen>0 and "none-useful("..table.concat(passed,",")..")" or "no-skill-books")
+    end
+    local item=book.item
+    local loan=not book.inHand and loanFor(player,state,item) or nil
+    if loan then loan.defer=true end
+    state.study={item=item,loan=loan,read=book.read,pages=book.pages,skill=book.skill,startedAt=now}
+    local queued=ownBatch(player,state,"studying","Reading "..item:getDisplayName().." for "..book.skill.." while nothing needs doing.",function()
+        if item:getContainer()~=player:getInventory() then ISInventoryPaneContextMenu.transferIfNeeded(player,item) end
+        ISTimedActionQueue.add(ISReadABook:new(player,item))
+    end)
+    Log.event(player,"idle.study","book",Snap.item(item),"skill",book.skill,"level",book.level,"levels",book.from.."-"..book.to,
+        "pagesRead",book.read,"pages",book.pages,"borrowed",loan~=nil,"queued",queued)
+    if not queued then
+        if loan then loan.defer=nil end
+        state.study=nil
+        return false,"not-queued"
+    end
+    return true
+end
+
+-- However the reading ended: the book may go back, and what it gave is logged.
+function Controller.closeStudy(player,state,now,cause)
+    local study=state.study
+    if not study then return end
+    state.study=nil
+    if study.loan then study.loan.defer=nil end
+    local read=pagesRead(player,study.item)
+    Log.event(player,"idle.study.end","book",Snap.item(study.item),"skill",study.skill,"cause",cause,
+        "pagesBefore",study.read,"pagesAfter",read,"pages",study.pages,"ranMs",now-study.startedAt)
+    state.idleStudyEnd={at=now,cause=cause,progressed=read>study.read}
+end
+
+-- What puts the book down, checked on every tick while reading: the same
+-- needs that keep idle work from starting, so it never starts again at once.
+function Controller.studyBreak(player,state,now,urgent,bedtime)
+    return urgent and "critical-food-or-water"
+        or Needs.due(player,"water") and "water" or Needs.due(player,"food") and "food"
+        or state.lowHealth and "low-health"
+        or not state.contextVisible and painAvailable(player,state,now) and "painkillers-available"
+        or not state.contextVisible and lifestyleReady(player,state,now) and "lifestyle-care"
+        or stat(player,"BOREDOM")>=interruptBoredom and Controller.polled(player,state,"literature",true) and "boredom-reading"
+        or sleepAdmitted(bedtime) and Recovery.permit(player,state,"sleep",now) and "sleep"
+        or Coexist.owner(player) and "other-automation"
+        or (not Options.idleStudy or not Options.idleStudy()) and "turned-off"
+        -- Mindfulness lapsed while reading: renewing it comes first, by the
+        -- very test that starts it, so the book is picked up again after.
+        or Controller.prepareReady(player,state,now) and "prepare-mindfulness"
+        or nil
+end
+
 function Controller.finishTierGoal(player,state)
     local goal=state.tierGoal
     state.active,state.trainingKind=false,nil
@@ -3281,7 +3348,13 @@ end
 
 function Controller.endRecoveryTier(state,goal,now,result,reason)
     state.recoveryTier,goal.result=nil,result
-    if result=="failed" then
+    if goal.prepare then
+        -- Built ahead of need, never for one: nothing to suppress. Reached, it
+        -- rests a while; refused, much longer. A cancel needs no rest: the idle
+        -- permit and Lifestyle's gate already keep it from starting again.
+        state.idlePrepareNext=result=="failed" and now+1800000 or result=="met" and now+300000 or nil
+        Log.event(state.player,"idle.prepare.end","result",result,"reason",reason,"target",goal.target,"best",goal.best)
+    elseif result=="failed" then
         -- Don't immediately reseed the same failed minimum from the same
         -- lingering symptom. Ordinary Recovery keeps looking after needs.
         state.recoveryTierSuppressed=state.recoveryTierSuppressed or {}
@@ -3321,8 +3394,17 @@ function Controller.resumeRecoveryTier(player,state,now,med,yoga)
     if goal.nextAt and now<goal.nextAt then return true end
     local rank=goal.kind=="meditation" and med or yoga
     local gate=goal.kind=="meditation" and meditationGate(player) or yogaAdmission(player)
-    if not gate.ready or player:isSittingOnFurniture() or player:getModData().IsSittingOnSeat
-            or not careGearSafe(player,goal.kind,rank) then
+    local blocked=not gate.ready or player:isSittingOnFurniture() or player:getModData().IsSittingOnSeat
+        or not careGearSafe(player,goal.kind,rank)
+    if goal.prepare and (blocked or not Recovery.permit(player,state,"idle",now)) then
+        -- Optional work holds nothing: it gives way rather than waits, so a
+        -- tier a real need calls for is never kept out by this one.
+        Controller.endRecoveryTier(state,goal,now,"cancelled",blocked
+            and "Lifestyle does not allow Meditation here now. Building Mindfulness ahead waits."
+            or "You are at the controls. Building Mindfulness ahead waits until you step away.")
+        return false
+    end
+    if blocked then
         goal.waiting="Autopilot tier pending: "..(Tiers.label(goal.kind,goal.target) or "selected tier")
             ..". Waiting for Lifestyle's requirements or safe equipment."
         -- Normal care may remove the blocker, including a different useful
@@ -3334,12 +3416,60 @@ function Controller.resumeRecoveryTier(player,state,now,med,yoga)
         earlierRecovery=true,rank=rank,startedAt=now,before=practiceReadings(player,med,true)},now)
 end
 
+function Controller.preparingEnabled(state)
+    return state.mode=="recovery" and Options.idlePrepare~=nil and Options.idlePrepare()==true
+        and (not Options.practiceCare or Options.practiceCare())
+end
+
+-- Whether prepareTier would start now: the goal it would set, or why not.
+function Controller.prepareReady(player,state,now)
+    if not Controller.preparingEnabled(state) then return nil,"off" end
+    if not Tiers.lifestylePresent() or not Tiers.wellnessEnabled() or not Controller.mindfulnessEnabled()
+            or not WellnessInfo.supported() then return nil,"no-mindfulness" end
+    if state.recoveryTier then return nil,"tier-pending" end
+    if state.idlePrepareNext and now<state.idlePrepareNext and state.idlePrepareNext-now<=1800000 then return nil,"resting" end
+    local med=levels(player)
+    local selected=Options.minimumTier("recovery","meditation")
+    if selected==0 then return nil,"no-relief-tier" end
+    local target=Tiers.clamp("meditation",selected,med)
+    if target==0 then return nil,"meditation-locked" end
+    local current=Tiers.current(player,"meditation")
+    if current==nil then return nil,"tier-unreadable" end
+    if current>=target then return nil,"active" end
+    if not meditationGate(player).ready then return nil,"lifestyle-gate" end
+    if player:isSittingOnFurniture() or player:getModData().IsSittingOnSeat or not careGearSafe(player,"meditation",med) then
+        return nil,"seat-or-gear"
+    end
+    return {kind="meditation",target=target,selected=selected,floor=0,best=current,prepare=true}
+end
+
+-- Idle time: meditate until the relief Mindfulness tier is active, so it is
+-- already easing stress, panic, pain or hunger when they come. The same goal
+-- strict Autopilot tiers use, marked prepare: it never waits and never blocks.
+-- Returns whether it started, or why not.
+function Controller.prepareTier(player,state,now)
+    local goal,why=Controller.prepareReady(player,state,now)
+    if not goal then return false,why end
+    local med,yoga=levels(player)
+    local current=goal.best
+    local target=goal.target
+    state.recoveryTier=goal
+    Log.event(player,"idle.prepare","target",target,"current",current,"rank",med)
+    if Controller.resumeRecoveryTier(player,state,now,med,yoga) then return true end
+    if state.recoveryTier==goal then Controller.endRecoveryTier(state,goal,now,"failed","Meditation did not start.") end
+    return false,"not-started"
+end
+
 -- Read even during foreign work: observing that the badge is genuinely active
 -- can satisfy the objective without claiming credit for somebody else's action.
 function Controller.observeRecoveryTier(player,state,queue,now,paused)
     local goal=state.recoveryTier
     if not goal and not state.recoveryTierSuppressed then return end
-    if not Controller.strictRecoveryEnabled(state) then
+    if goal and goal.prepare and not Controller.preparingEnabled(state) then
+        Controller.endRecoveryTier(state,goal,now,"cancelled","Building Mindfulness ahead was turned off.")
+        return
+    end
+    if not (goal and goal.prepare) and not Controller.strictRecoveryEnabled(state) then
         state.recoveryTierSuppressed=nil
         if goal then Controller.endRecoveryTier(state,goal,now,"cancelled","Strict Autopilot tier target was turned off.") end
         return
@@ -3374,6 +3504,10 @@ function Controller.observeRecoveryTier(player,state,queue,now,paused)
     local ownCourse=course and course.strictTier==goal
     local running=ownCourse and head and head.autoMindfulOwner==state and isPractice(head,goal.kind)
         and not head.autoMindfulFinished and not head.autoMindfulStopped
+    if goal.prepare and not running and not Recovery.permit(player,state,"idle",now) then
+        Controller.endRecoveryTier(state,goal,now,"cancelled","You are at the controls. Building Mindfulness ahead waits until you step away.")
+        return
+    end
     local yogaMayForfeit=running and goal.kind=="yoga" and head:isStarted()
         and (type(head.skillLevel)=="number" and head.skillLevel or course.rank)<10 and head.gainedXP~=0
     if current>=goal.target and not yogaMayForfeit then
@@ -3678,6 +3812,15 @@ local function advance(player, state)
 end
 
 local function finishPending(player, state, now)
+    if state.phase=="studying" then
+        local cut=false
+        for _, action in ipairs(state.pending) do
+            if not action.autoMindfulFinished or action.autoMindfulStopped then cut=true end
+        end
+        Controller.closeStudy(player,state,now,cut and "cut" or "finished")
+        state.pending=nil
+        return false
+    end
     if state.phase=="kitchen" then
         local cut=false
         for _, action in ipairs(state.pending) do
@@ -4192,7 +4335,9 @@ function Controller.updateStrictRecoveryPractice(player,state,course,head,now,pr
     end
     state.practiceCare=nil
     state.practiceCareNext=now+120000
-    breakForCare(player,state,priority and (state.recoveryTier and "Prioritizing care. The Autopilot tier will resume when safe."
+    breakForCare(player,state,priority and (state.recoveryTier and (state.recoveryTier.prepare
+            and "Prioritizing care. Mindfulness is built ahead again once nothing needs doing."
+            or "Prioritizing care. The Autopilot tier will resume when safe.")
         or "Prioritizing a more urgent need.") or goal.result=="met" and "Autopilot tier reached. Leaving room for other actions."
         or "Ending the Autopilot tier practice and checking other needs.")
     state.cooperativePending={}
@@ -4626,6 +4771,12 @@ function Controller.update(player)
         local bedtime=sleepReadiness(player,state)
         if state.practiceCare then
             Controller.updateCarePractice(player,state,queue[1],now,urgent,bedtime)
+        elseif state.phase == "studying" then
+            local reason=Controller.studyBreak(player,state,now,urgent,bedtime)
+            if reason then
+                Controller.closeStudy(player,state,now,"care:"..reason)
+                breakForCare(player,state,"Putting the book down: something needs doing.",reason)
+            end
         elseif state.phase == "meditation" then
             local meditation, yoga = levels(player)
             local work,cycle=state.practiceWork,state.cycle
@@ -4702,6 +4853,7 @@ function Controller.update(player)
         local interrupted = false
         for _, action in ipairs(state.pending or {}) do if not action.autoMindfulFinished then interrupted = true end end
         if interrupted then
+            Controller.closeStudy(player,state,now,"context-menu")
             Supplies.finishLoan(player, state.supplyLoan)
             for _, loan in ipairs(state.loans) do if not loan.held then loan.defer = nil end end
             PainCare.detach(player, state, now)
@@ -5329,6 +5481,8 @@ Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFo
     practiceCare=practiceCare, meditationGate=meditationGate, yogaAdmission=yogaAdmission, waitForSleep=waitForSleep,
     restNaturally=restNaturally, sampleIdle=sampleRecoveryIdle, rememberOrigin=rememberOrigin, endurance=Endurance.read,
     resumeTier=Controller.resumeRecoveryTier, lookInside=Controller.lookInside, fetchWater=Controller.fetchWater,
+    prepareTier=Controller.prepareTier, study=Controller.study,
+    sleepDue=function(player,state) return sleepAdmitted(sleepReadiness(player,state)) end,
     painReady=function(player,state,now) return wantsPainCare(player,state,now) end,
     prepareWalk=prepareScoutWalk,
     -- Borrow a tool for the kitchen: it goes back where it came from once lent=false.

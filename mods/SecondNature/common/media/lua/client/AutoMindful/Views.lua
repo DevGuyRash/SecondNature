@@ -515,6 +515,8 @@ function Views.settings(window)
         toggle(window, rows, id)
         if id == "recoveryCook" then choice(window, rows, "cookTraining") end
     end
+    head(rows, "Autopilot when idle")
+    for _, id in ipairs(Options.idleToggles) do toggle(window, rows, id) end
     head(rows, "Body")
     choice(window, rows, "foodTooltip")
     choice(window, rows, "foodHover")

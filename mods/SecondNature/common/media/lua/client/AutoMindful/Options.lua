@@ -204,6 +204,25 @@ Options.lastResort, Options.alertSound, Options.resumeRecovery = ticked("recover
 Options.cookMeals, Options.makeSoup = ticked("recoveryCook"), ticked("recoverySoup")
 Options.rottenRecipes = ticked("recoveryRotten")
 
+-- What Autopilot does once every need is met and nobody has touched the
+-- controls for a while. Each is on by default and gives way to any need,
+-- danger or input.
+local idleTicks = {}
+for _, row in ipairs({
+    {"idlePrepare", "Autopilot when idle: build Mindfulness ahead of need", "With Lifestyle: Hobbies, meditates until the Autopilot / relief Mindfulness tier is active, so stress, panic, pain and hunger are eased before they build up.",
+        "Build Mindfulness ahead of need", "Meditates up to the relief Mindfulness tier, so it is already active when stress, panic, pain or hunger come."},
+    {"idleStudy", "Autopilot when idle: read skill books", "Reads unfinished skill books it carries or can reach without walking, for skills at the book's levels, and puts borrowed books back.",
+        "Read skill books", "Unfinished skill books for skills at the book's levels, carried or within reach. Borrowed books go back."},
+    {"idleStock", "Autopilot when idle: stock up before night", "In the evening eats and drinks what is at hand so the night starts full, and fills carried bottles at known clean water within the search radius.",
+        "Stock up before night", "Evening bites and sips from what is at hand, and carried bottles filled at nearby clean water."},
+}) do
+    idleTicks[row[1]] = settings:getOption(row[1]) or settings:addTickBox(row[1], row[2], true, row[3])
+    Options.windowText[row[1]] = {row[4], row[5]}
+end
+Options.idleToggles = {"idlePrepare", "idleStudy", "idleStock"}
+local function idleTicked(id) return function() return idleTicks[id]:getValue() == true end end
+Options.idlePrepare, Options.idleStudy, Options.idleStock = idleTicked("idlePrepare"), idleTicked("idleStudy"), idleTicked("idleStock")
+
 -- PZ stores the combo's index. Keep this order stable.
 local practiceChoices = {
     {id="spoiling", label="Cook food that would spoil", short="Spoiling food", help="Raw food that would spoil within three days."},

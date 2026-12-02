@@ -45,8 +45,11 @@ local function joypadActive(player)
         -- The buttons the game lets Lua poll (LuaManager.GlobalObject): the pad,
         -- the shoulders and triggers, the stick clicks. The face buttons reach
         -- only the focused UI, but a player pressing them is moving or aiming too.
-        for _, pressed in ipairs({isJoypadUp, isJoypadDown, isJoypadLeft, isJoypadRight, isJoypadLBPressed, isJoypadRBPressed,
-                isJoypadLTPressed, isJoypadRTPressed, isJoypadLeftStickButtonPressed, isJoypadRightStickButtonPressed}) do
+        -- (By index: a call the game lacks leaves a hole that ipairs would stop at.)
+        local buttons = {isJoypadUp, isJoypadDown, isJoypadLeft, isJoypadRight, isJoypadLBPressed, isJoypadRBPressed,
+            isJoypadLTPressed, isJoypadRTPressed, isJoypadLeftStickButtonPressed, isJoypadRightStickButtonPressed}
+        for index = 1, 10 do
+            local pressed = buttons[index]
             if pressed and pressed(id) then return true end
         end
         return false

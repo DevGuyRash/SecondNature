@@ -7,6 +7,7 @@ local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
 local Preferences = require "AutoMindful/Preferences"
 local Progress = require "AutoMindful/Progress"
+local Registry = require "AutoMindful/Registry"
 local Theme = require "AutoMindful/Theme"
 local Tiers = require "AutoMindful/TierTargets"
 local Wellness = require "AutoMindful/WellnessInfo"
@@ -91,25 +92,19 @@ local function chips(rows, player)
     if #list > 0 then rows[#rows + 1] = {kind="chips", chips=list} end
 end
 
-local skillKeys = {yoga="Yoga", meditation="Meditation", cooking="Cooking"}
-
+-- One bar for each skill the running job trains (its entry says which).
 local function skillBars(rows, status)
-    for _, kind in ipairs({"yoga", "meditation", "cooking"}) do
-        local trained
-        if kind == "cooking" then trained = status.mode == "recovery" and Options.cookMeals() and Options.cookTraining() ~= "off"
-        else
-            trained = status.mode == kind or status.mode == "both"
-                or kind == "yoga" and status.mode == "yogaTo" or kind == "meditation" and status.mode == "meditateTo"
-        end
+    for _, skill in ipairs(Registry.all("training")) do
+        local kind = skill.id
         local progress = status.progress and status.progress[kind]
-        if trained and progress then
+        if progress and Registry.trained(status, skill) then
             local change = Progress.change(status.startProgress and status.startProgress[kind], progress)
             local gain = change and (change.amount and (Progress.number(change.amount) .. " XP") or (change.levels .. " level")) or nil
-            rows[#rows + 1] = {kind="bar", label=Theme.skillName(skillKeys[kind]) .. " " .. progress.level,
+            rows[#rows + 1] = {kind="bar", label=Registry.skillName(kind) .. " " .. progress.level,
                 right=progress.capped and "Max" or nil,
                 rightSpans=not progress.capped and {{Progress.number(progress.current), colors.text},
                     {" / " .. Progress.number(progress.required) .. " XP", colors.muted}} or nil,
-                fraction=progress.capped and 1 or progress.fraction, color=colors[kind] or colors.warn,
+                fraction=progress.capped and 1 or progress.fraction, color=skill.color or colors.warn,
                 gain=gain and ((change.positive and "+" or "") .. gain), loss=change and not change.positive}
             -- At this session's pace, how long to the next level (real time).
             local elapsed = status.elapsed
@@ -202,11 +197,11 @@ function Views.now(window)
     if status.active or status.switching then
         local label, detail, tone = activity(status)
         rows[#rows + 1] = {kind="title", text=Jobs.title(status), right=status.elapsed and elapsed(status.elapsed),
-            color=colors[Jobs.colors[status.mode] or "recovery"], icon=Theme.icon(Jobs.icons[status.mode] or "Mindful")}
+            color=Registry.color(status.mode) or colors.recovery, icon=Theme.icon(Registry.icon(status.mode) or Theme.defaultIcon)}
         gap(rows, 4)
         rows[#rows + 1] = {kind="text", text=label, color=tone, tight=detail ~= nil}
         -- A practice that is simply running needs no second sentence.
-        if status.phase == "yoga" or status.phase == "meditation" then detail = nil end
+        if Registry.isWorkPhase(status.phase) then detail = nil end
         if detail then rows[#rows + 1] = {kind="text", text=detail, color=colors.muted} end
         local goal = status.tierGoal
         if goal then
@@ -216,9 +211,9 @@ function Views.now(window)
             rows[#rows + 1] = {kind="text", color=colors.tier, spans=spans, text=Theme.joinSpans(spans)}
         end
         local cycle = status.mode == "both" and status.cycle
-        if cycle and (cycle.due == "yoga" or cycle.due == "meditation") and status.phase ~= cycle.due then
+        if cycle and Registry.isWorkPhase(cycle.due) and status.phase ~= cycle.due then
             local gate = cycle.gates and cycle.gates[cycle.due]
-            local spans = {{"Next: ", colors.muted}, {Theme.skillName(cycle.due == "yoga" and "Yoga" or "Meditation"), colors[cycle.due] or colors.text}}
+            local spans = {{"Next: ", colors.muted}, {Registry.skillName(cycle.due), Registry.color(cycle.due) or colors.text}}
             local reason = gate and not gate.ready and Theme.plain(gate.reason)
             if reason then spans[#spans + 1] = {" - ", colors.muted}; spans[#spans + 1] = {reason, colors.warn} end
             rows[#rows + 1] = {kind="text", spans=spans, text=Theme.joinSpans(spans), color=colors.muted}
@@ -268,7 +263,7 @@ function Views.now(window)
             rows[#rows + 1] = {kind="job", title=job.title, sub=job.disabled and job.reason or job.sub,
                 subSpans=not job.disabled and job.subSpans or nil, menu=job.menu,
                 tone=job.disabled and colors.warn or job.tone and colors[job.tone], disabled=job.disabled, fraction=job.fraction,
-                color=colors[job.color], icon=Theme.icon(job.icon),
+                color=job.color, icon=Theme.icon(job.icon),
                 onClick=function() window:chooseJob(job) end}
         end
     end
@@ -374,13 +369,13 @@ function Views.guide(window)
     window.topic = chosen.title
     local buttons = {}
     for _, section in ipairs(sections) do
-        local c = colors[topics[section.title] or "meditation"]
+        local c = Registry.color(topics[section.title] or "meditation")
         buttons[#buttons + 1] = {text=section.title, color=section == chosen and c or colors.faint,
             onClick=function() window.topic = section.title; window:invalidate(true) end}
         if #buttons == 3 then rows[#rows + 1] = {kind="buttons", buttons=buttons}; buttons = {} end
     end
     if #buttons > 0 then rows[#rows + 1] = {kind="buttons", buttons=buttons} end
-    local accent = colors[topics[chosen.title] or "meditation"]
+    local accent = Registry.color(topics[chosen.title] or "meditation")
     if chosen.subtitle then rows[#rows + 1] = {kind="text", text=chosen.subtitle, color=accent} end
     for _, line in ipairs(chosen.lines) do
         local label, detail = line:match("^([^:]+):%s+(.+)$")
@@ -418,9 +413,11 @@ local function capital(text) return (text:gsub("^%l", string.upper)) end
 -- The kitchen at a glance: what can cook, what there is to cook, where it keeps.
 function Views.kitchen(window)
     local player, status, summary, rows = window.player, window.status or {}, window.kitchen, {}
-    local cooking = Perks and Perks.Cooking and Progress.perk(player, Perks.Cooking)
+    -- The same reader as the Now tab's bar: the cooking entry's.
+    local skill = Registry.get("cooking")
+    local cooking = skill and Registry.progress(player, skill)
     if cooking then
-        rows[#rows + 1] = {kind="bar", label=Theme.skillName("Cooking") .. " " .. cooking.level, color=colors.cooking or colors.warn,
+        rows[#rows + 1] = {kind="bar", label=Registry.skillName("cooking") .. " " .. cooking.level, color=skill.color or colors.warn,
             right=cooking.capped and "Max" or nil,
             rightSpans=not cooking.capped and {{Progress.number(cooking.current), colors.text}, {" / " .. Progress.number(cooking.required) .. " XP", colors.muted}} or nil,
             fraction=cooking.capped and 1 or cooking.fraction}

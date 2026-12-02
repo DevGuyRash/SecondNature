@@ -9,7 +9,7 @@ Local candidates can be built and tested without creating a release tag, publish
 ## Build a release
 
 1. Set `modversion` in `mods/SecondNature/42/mod.info` to the next stable version. This file is the authoritative package version.
-2. Merge the change to `main` after checks pass.
+2. Merge the change to `main` after checks pass, including the full local check with the game and Lifestyle (`python3 tools/verify.py --game /path/to/ProjectZomboid/projectzomboid --lifestyle /path/to/workshop/mods/Lifestyle`): without `--lifestyle` the Lifestyle suites are skipped, and CI runs only the portable checks.
 3. Publish a GitHub release with a matching tag such as `v0.1.2`, pointing to that commit on `main`.
 4. Wait for **Build release assets** to pass. It verifies tagged source and main-branch ancestry, runs the portable checks, and attaches `SecondNature-<version>.zip`, `manifest.json`, and `release-notes.txt` to that release.
 

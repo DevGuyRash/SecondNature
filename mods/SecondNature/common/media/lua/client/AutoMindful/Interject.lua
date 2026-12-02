@@ -15,6 +15,9 @@ local Supplies = require "AutoMindful/Supplies"
 
 local Interject = {}
 local retryMs, confirmMs, blockedRetryMs, tries = 20000, 10000, 60000, 6
+-- From the third moodle of hunger or thirst, with Take over for severe needs on,
+-- a bite or sip is retried promptly: waiting a minute is how a survivor starves.
+local severeLevel, severeRetryMs, severeBlockedMs = 3, 5000, 10000
 
 local function stat(player, kind)
     return player:getStats():get(kind == "water" and CharacterStat.THIRST or CharacterStat.HUNGER)
@@ -38,10 +41,17 @@ function Interject.supply(player, kind, rejected)
     end
 end
 
+-- Whether a need this serious may be met more urgently (the controller sets
+-- state.takeOver from the setting "Take over for severe needs").
+function Interject.severe(player, state)
+    if not state.takeOver then return false end
+    return Needs.level(player, "food") >= severeLevel or Needs.level(player, "water") >= severeLevel
+end
+
 -- Most pressing first. One that cannot be met must not hide one that can.
-local function due(player)
+local function due(player, minLevel)
     local kinds = {}
-    for _, kind in ipairs({"water", "food"}) do if Needs.level(player, kind) >= 1 then kinds[#kinds + 1] = kind end end
+    for _, kind in ipairs({"water", "food"}) do if Needs.level(player, kind) >= (minLevel or 1) then kinds[#kinds + 1] = kind end end
     if #kinds == 2 and Needs.level(player, "food") > Needs.level(player, "water") then kinds = {"food", "water"} end
     return kinds
 end
@@ -55,6 +65,7 @@ end
 -- asked for it and wrong when a bite could not be finished.
 local function protect(action, player, receipt)
     action.autoMindfulOwner = receipt
+    action.autoMindfulIntake = true
     local begin, validStart, stop, perform = action.begin, action.isValidStart, action.stop, action.perform
     action.perform = function(self, ...)
         self.autoMindfulFinished = true
@@ -94,6 +105,7 @@ local function chooser(player, state, kind, receipt)
         if mask then state.maskRestore = MaskRestore.track(mask, receipt.actions) end
     end)
     action.autoMindfulInterject = true
+    action.autoMindfulIntake = true
     function action:start()
         self:beginAddingActions()
         local ok, message = pcall(self.addActionsFunction, self.character)
@@ -125,12 +137,15 @@ function Interject.settle(player, state, queue, now)
     for _, action in ipairs(receipt.actions) do if action.autoMindfulStopped then interrupted = true end end
     if not helped and not interrupted then Supplies.rejectScoutIntake(state.rejected, receipt.item, receipt.kind, true) end
     state.interject = nil
-    state.interjectNext = now + (helped and retryMs or blockedRetryMs)
+    local severe = Interject.severe(player, state)
+    state.interjectNext = now + (helped and (severe and severeRetryMs or retryMs) or (severe and severeBlockedMs or blockedRetryMs))
     return false
 end
 
 -- queue[1] is foreign and running. Returns the kind when something was placed.
-function Interject.consider(player, state, queue, now)
+-- minLevel: only needs at least this serious (Autopilot's own switch for
+-- eating between actions may be off while severe needs are still met).
+function Interject.consider(player, state, queue, now, minLevel)
     if Interject.settle(player, state, queue, now) then return nil end
     if state.interjectNext and now < state.interjectNext and state.interjectNext - now <= blockedRetryMs then return nil end
     local head = queue[1]
@@ -138,9 +153,9 @@ function Interject.consider(player, state, queue, now)
     if not head or head.autoMindfulOwner == state or not head.isStarted or not head:isStarted() or head.autoMindfulStopped
             or timed.current ~= head or timed:isCurrentActionAddingOtherActions() or timed.autoMindfulHandoff then return nil end
     if not allowed(player, state) then return nil end
-    local kinds = due(player)
+    local kinds = due(player, minLevel)
     if #kinds == 0 then return nil end
-    state.interjectNext = now + retryMs
+    state.interjectNext = now + (Interject.severe(player, state) and severeRetryMs or retryMs)
     local kind
     for _, candidate in ipairs(kinds) do
         if not kind and Interject.supply(player, candidate, state.rejected) then kind = candidate end

@@ -212,4 +212,36 @@ do
         assert(not consider(p,state) and names(p)=="chop1",case)
     end
 end
+-- Take over for severe needs, present at the third moodle: food in a carried bag goes after
+-- the running action (a transfer out of the bag, then the bite), and is retried promptly.
+for _,severe in ipairs({true,false}) do
+    local p,state=survivor(),{rejected={},active=true,recovery=true,takeOver=severe or nil}
+    local trees={work(p,"chop1"),work(p,"chop2"),work(p,"chop3")}
+    for _,tree in ipairs(trees) do ISTimedActionQueue.add(tree) end
+    p.moodles.hungry,p.stats.HUNGER=3,.6
+    local bagInventory={}
+    entry={kind="food",owned=true,description={},item={getID=function() return 9 end,getContainer=function() return bagInventory end}}
+    local bites=0
+    intake=function(who)
+        bites=bites+1
+        ISTimedActionQueue.add(work(who,"transfer"))
+        local meal=work(who,"eat")
+        function meal:perform() p.stats.HUNGER=p.stats.HUNGER-.1; ISBaseTimedAction.perform(self) end
+        ISTimedActionQueue.add(meal)
+    end
+    -- Only the severe needs when Eat and drink between actions is off (minimum level 3).
+    p.moodles.hungry=1
+    assert(not Interject.consider(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,now,3),"a first moodle is not severe")
+    p.moodles.hungry=3; now=now+30000
+    assert(Interject.consider(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,now,3)=="food" and names(p)=="chop1 chooser chop2 chop3",names(p))
+    finish(p); settle(p)
+    assert(names(p)=="transfer eat chop2 chop3",names(p))
+    finish(p); finish(p)
+    assert(bites==1 and names(p)=="chop2 chop3" and trees[2].starts==1 and not trees[2].cancelled)
+    now=now+1000; consider(p,state)
+    -- Still at the third moodle: 6 s later severe tries again, the ordinary wait is 20 s.
+    now=now+5000
+    local again=Interject.consider(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,now,3)
+    assert((again=="food")==severe,"retry prompt when severe: "..tostring(again))
+end
 print("PASS one ready bite or sip between someone else's actions; their queue keeps its order and every action")

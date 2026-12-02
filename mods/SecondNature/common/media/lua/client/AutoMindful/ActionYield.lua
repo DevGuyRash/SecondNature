@@ -92,6 +92,100 @@ local function removeOwnWaiters(timed, owner)
     end
 end
 
+-- What eats, drinks or takes medicine, by what the action is and carries rather than
+-- by one name: an eat percentage (the stock "Open and Eat" is a handcraft action with
+-- one), the stock intake classes (a mod's subclass of them counts), the marker this
+-- mod puts on its own bite or sip, and the usual names as a last hint. Intake is never
+-- cancelled by anything that clears a queue for somebody else's need.
+local intakeClasses = {ISEatFoodAction=true, ISDrinkFluidAction=true, ISTakePillAction=true, ISTakeWaterAction=true,
+    ISDrinkFromBottle=true}
+local intakeNames = {"eatfood", "drink", "takewater", "fluidtransfer", "takepill", "pill", "medicine", "swallow", "consume"}
+function ActionYield.intake(action)
+    if type(action) ~= "table" then return false end
+    if action.autoMindfulIntake == true then return true end
+    local percentage = action.eatPercentage
+    if type(percentage) == "number" and percentage > 0 then return true end
+    -- The class chain of a stock action: the metatable of each is its parent class.
+    local class = action
+    for _ = 1, 12 do
+        local type_ = type(class) == "table" and rawget(class, "Type")
+        if type_ and intakeClasses[type_] then return true end
+        class = type(class) == "table" and getmetatable(class) or nil
+        if type(class) ~= "table" then break end
+    end
+    local kind = string.lower(tostring(action.Type or ""))
+    if kind == "eat" then return true end
+    for _, hint in ipairs(intakeNames) do
+        if kind:find(hint, 1, true) then return true end
+    end
+    return false
+end
+
+-- Whether any intake waits in the queue, and where.
+function ActionYield.firstIntake(queue)
+    for index, action in ipairs(queue) do
+        if ActionYield.intake(action) then return action, index end
+    end
+end
+
+-- What only gets intake ready (taking the item out of its bag, putting a mask back).
+local supportClasses = {ISInventoryTransferAction=true, ISWearClothing=true, ISUnequipAction=true, ISQueueActionsAction=true}
+local function supports(action)
+    if action.autoMindfulInterject then return true end
+    local class = action
+    for _ = 1, 12 do
+        local type_ = type(class) == "table" and rawget(class, "Type")
+        if type_ and supportClasses[type_] then return true end
+        class = type(class) == "table" and getmetatable(class) or nil
+        if type(class) ~= "table" then break end
+    end
+    return supportClasses[tostring(action.Type)] == true
+end
+
+-- Somebody else's actions still waiting behind the running one (never the
+-- running action, never one of this owner's, never intake): cancelled so the queue
+-- drains once the running action finishes. Returns how many. With an intake in the
+-- queue nothing ahead of it is dropped: what readies it (a transfer, a mask) and what it
+-- depends on (a drop that makes room for that transfer: stock checks the room again when
+-- it runs, and a refusal there stops the intake with it) stay in order. Only what waits
+-- behind the intake can go.
+function ActionYield.dropWaiting(player, owner)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    local queue, dropped = timed.queue, 0
+    local _, keepAt = ActionYield.firstIntake(queue)
+    for index = #queue, 2, -1 do
+        local action = queue[index]
+        if action.autoMindfulOwner ~= owner and not action:isStarted() and not ActionYield.intake(action)
+                and not (keepAt and (index < keepAt or supports(action))) then
+            timed:removeFromQueue(action)
+            action:forceCancel()
+            dropped = dropped + 1
+        end
+    end
+    return dropped
+end
+
+-- Our own bite stalled behind a foreign running head: only that head is stopped, so the
+-- bite comes next. It is ours and whole (it queues the eating when it starts, with nothing
+-- foreign it leans on), unlike somebody else's meal. Returns how many it took out.
+function ActionYield.stopHeadForBite(player, owner)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    local queue = timed.queue
+    local head, bite = queue[1], queue[2]
+    if not head or not bite or not bite.autoMindfulInterject or ActionYield.intake(head) or head.autoMindfulInterject
+            or head.autoMindfulOwner == owner or timed.autoMindfulHandoff
+            or timed:isCurrentActionAddingOtherActions() then return 0 end
+    local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
+    if not ok then error(reason) end
+    if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return 1 end
+    if not player:getCharacterActions():isEmpty() then
+        deferHandoff(player, timed, head)
+        return 1
+    end
+    advanceAfterStop(timed, head)
+    return 1
+end
+
 function ActionYield.nativeStop(player, owner, head, original, ...)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     if timed.current ~= head or timed.queue[1] ~= head or timed:isCurrentActionAddingOtherActions() then
@@ -174,6 +268,23 @@ end
 -- Stock map reading ends its timed action before the map closes. Paper maps
 -- are nonmodal windows, unlike a true blocking dialog. Neither the minimap
 -- nor an always-open inventory panel is evidence of a player taking over.
+-- Windows the player reads or works in (the stock ones that are not modal): open, they
+-- mean somebody is looking, like a map. Inventory panes are always up and do not count.
+local inspectWindows = {ISCharacterInfoWindow=true, ISVehicleMechanics=true, ISHandcraftWindow=true,
+    ISBuildWindow=true, ISBaseEntityWindow=true, ISEntityWindow=true, ISEntityTabWindow=true}
+
+-- The panel's own class or one it derives from (the game's derive sets each class as the
+-- metatable of the next), so a mod's or the game's subclass of one counts too.
+local function inspectWindow(panel)
+    local class = panel and getmetatable(panel)
+    for _ = 1, 12 do
+        if type(class) ~= "table" then return false end
+        if inspectWindows[rawget(class, "Type") or false] then return true end
+        class = getmetatable(class)
+    end
+    return false
+end
+
 function ActionYield.inspecting(player, state, now)
     local index = player:getPlayerNum()
     local world = ISWorldMap_instance
@@ -192,8 +303,9 @@ function ActionYield.inspecting(player, state, now)
     for i = 0, elements:size()-1 do
         local element = elements:get(i)
         local panel = element and element.getTable and element:getTable()
-        if panel and panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum == index
-                and not panel.isCollapsed and panel:isReallyVisible() then
+        local owner = panel and (panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum
+            or (inspectWindows[panel.Type or false] or inspectWindow(panel)) and (panel.playerNum or index))
+        if owner == index and not panel.isCollapsed and panel:isReallyVisible() then
             state.paperMapOpen = true
             break
         end

@@ -27,12 +27,14 @@ function Progress.perk(player, perk)
     return sample(level, total - perk:getTotalXpForLevel(level), required, total)
 end
 
+-- Every declared skill that can be read, by the entry that owns it.
 function Progress.snapshot(player)
     local result = {}
     if not player then return result end
-    result.meditation = Progress.perk(player, Perks and Perks.Meditation)
-    result.yoga = Progress.yoga(player)
-    result.cooking = Progress.perk(player, Perks and Perks.Cooking)
+    local Registry = require "AutoMindful/Registry"
+    for _, entry in ipairs(Registry.all()) do
+        result[entry.id] = Registry.progress(player, entry)
+    end
     return result
 end
 

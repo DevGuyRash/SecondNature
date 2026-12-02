@@ -188,6 +188,23 @@ local function mindfulness(input, m, y, yogaPain, boredom, pain, canStart)
     return match("stress", PracticeCare.needsRelief("stress","meditation",level,stress,true), false)
 end
 
+-- Meditation's Mindfulness eases hunger from the rank Lifestyle gives it, but
+-- Lifestyle starts Meditation only with boredom at or under its gate. With no
+-- food confirmed and boredom above the gate, Yoga (which lowers boredom with each
+-- pose) is the free step that unlocks it. The caller bounds the repeats by what it
+-- measured. It is run like the starvation Yoga the controller already guards.
+local function hungerBridge(input, y, boredom)
+    if input.hungerBridge ~= true or input.mindfulEnabled ~= true or input.confirmedFood ~= false
+            or input.acquireHunger == false or not y then return nil end
+    local level, tier = rank(input.meditationRank), mindTier(input)
+    if not level or tier == nil or not PracticeCare.hungerUnlocked(level) or tier >= effects.hunger.tier then return nil end
+    if not PracticeCare.hungry(measure(input, "hunger"), input.hungerLevel) then return nil end
+    if not boredom or boredom <= Facts.meditationBoredomGate then return nil end
+    local plan = course("yoga", "boredom", yogaBudget(y))
+    plan.hungerPrerequisite = true
+    return plan
+end
+
 -- "confirmed" literature and painTreatment=true mean ordinary care wins.
 -- The second return is a passive observation, never an action or a wait.
 function PracticeCare.choose(input)
@@ -209,6 +226,10 @@ function PracticeCare.choose(input)
     -- Only a real, actionable hunger fallback may outrank optional comfort Yoga.
     -- Hunger acquisition is care even when the scheduled XP leg is Meditation.
     local attempt,passive=mindfulness(input,m,y,yogaPain,boredom,pain,canStart)
+    if not attempt and not input.healthOnly then
+        local bridge=hungerBridge(input,y,boredom)
+        if bridge then return bridge,passive end
+    end
     if input.hungerOnly or input.healthOnly or (attempt and attempt.target=="hunger") then return attempt,passive end
     if yogaNeed and canStart then
         if input.preferTraining ~= "yoga" then return course("yoga", yogaNeed, yogaBudget(y)) end

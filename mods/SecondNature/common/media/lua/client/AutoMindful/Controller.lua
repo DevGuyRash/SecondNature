@@ -10,6 +10,7 @@ local Consumables = require "AutoMindful/Consumables"
 local Needs = require "AutoMindful/SurvivalNeeds"
 local WaterSources = require "AutoMindful/WaterSources"
 local Progress = require "AutoMindful/Progress"
+local Registry = require "AutoMindful/Registry"
 local TrainingCycle = require "AutoMindful/TrainingCycle"
 local Decisions = require "AutoMindful/DecisionHistory"
 local PracticeCare = require "AutoMindful/PracticeCare"
@@ -39,18 +40,24 @@ local Snap = require "AutoMindful/Snapshot"
 local Recovery = require "AutoMindful/Recovery"
 local Clock = require "AutoMindful/Clock"
 local Coexist = require "AutoMindful/Coexist"
+local Presence = require "AutoMindful/Presence"
+local Danger = require "AutoMindful/Danger"
+local Interject = require "AutoMindful/Interject"
 require "TimedActions/WalkToTimedAction"
 
 AutoMindful = AutoMindful or {}
 local Controller = {}
 AutoMindful.Controller = Controller
+-- Bounds of the care added for starvation, in one table (the file is near Lua's limit of locals).
+local Tune = {careBagsQuietMs=15000, bridgeSessions=6, bridgeProgress=1, severeLevel=3, severeWaitMs=60000, asideMs=300000,
+    takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=45000, takeOverHoldMs=10000, takeOverHoldClears=4, takeOverQuietMs=5000}
 local states = {}
-local modeTitles = {both = "Training", meditation = "Meditation", yoga = "Yoga",
-    recovery = "Autopilot", meditateTo = "Meditation", yogaTo = "Yoga", treat = "First aid"}
-local tierModes = {meditateTo="meditation", yogaTo="yoga"}
+-- A mode's name for cards and notices; the registry holds the wording.
+-- The code a skill's Lifestyle gate is recorded under; the entry declares it.
+local function gateCode(kind) return Registry.gatePhase(kind) end
+local function modeTitle(mode) return Registry.sessionTitle(mode) or tostring(mode) end
 local tierAttempts, tierWorkMs, tierWaitingMs = 4, 480000, 480000
 local recoveryTierMs = {[1]=90000, [2]=240000, [3]=420000}
-local practiceClasses = {meditation="LSMeditateAction", yoga="LSYogaAction"}
 local aimStopMessage = "Cancelled because you started aiming."
 local homeCancel = "The return walk was cancelled. Start again when you are ready."
 local homeRetryDelay, homeSettleTimeout, homeAttemptLimit = 750, 5000, 3
@@ -92,11 +99,11 @@ local function sampleInspection(player, state, queue, now)
 end
 
 local function trainingPhase(phase)
-    return phase == "meditation" or phase == "yoga"
+    return Registry.isWorkPhase(phase)
 end
 
 local function isPractice(action, kind)
-    local className = practiceClasses[kind]
+    local className = Registry.practiceClass(kind)
     if not className or not action then return false end
     local class = _G[className]
     local expected = class and class.Type or className
@@ -140,7 +147,7 @@ end
 
 local function newCycle(player)
     local last = player:getModData().AutoMindfulLastCompleted
-    if not practiceClasses[last] then last=nil end
+    if not Registry.practiceClass(last) then last=nil end
     return {policy=currentCyclePolicy(player), lastCompleted=last, gates={},
         skills={meditation=skillCounters(), yoga=skillCounters()}}
 end
@@ -230,7 +237,7 @@ local function stalledMessage(kind)
     if kind=="yoga" then
         return "Yoga retained no XP over six game hours of practice. Early stops can undo pose XP. Let a session finish or check Lifestyle XP settings."
     end
-    return modeTitles[kind].." produced no XP for six game hours of practice. Check Lifestyle XP settings or server restrictions."
+    return modeTitle(kind).." produced no XP for six game hours of practice. Check Lifestyle XP settings or server restrictions."
 end
 
 local function closePractice(state)
@@ -340,22 +347,22 @@ local function showSessionEnd(player, state)
         detail[#detail+1]=Tiers.label(state.tierGoal.kind,state.tierGoal.target) or "Requested tier"
     end
     local progress = Progress.snapshot(player)
-    for _, kind in ipairs({"meditation", "yoga"}) do
-        if state.mode == "both" or state.mode == kind then
-            local before, after = session.progress[kind], progress[kind]
-            local change = Progress.change(before, after)
-            if change and change.amount then
-                local sign = change.amount > 0 and "+" or ""
-                table.insert(detail, sign .. Progress.number(change.amount) .. " " .. modeTitles[kind] .. " XP")
-            elseif change and change.levels then
-                table.insert(detail, string.format("%s level %d to %d", modeTitles[kind], before.level, after.level))
-            end
+    local mode = Registry.get(state.mode)
+    for _, skill in ipairs(mode and mode.cardXP ~= false and Registry.skillsOf(state.mode) or {}) do
+        local kind = skill.id
+        local before, after = session.progress[kind], progress[kind]
+        local change = Progress.change(before, after)
+        if change and change.amount then
+            local sign = change.amount > 0 and "+" or ""
+            table.insert(detail, sign .. Progress.number(change.amount) .. " " .. modeTitle(kind) .. " XP")
+        elseif change and change.levels then
+            table.insert(detail, string.format("%s level %d to %d", modeTitle(kind), before.level, after.level))
         end
     end
     local stopped = state.endPhase == "stopped"
     hud.show(player:getPlayerNum(), {
         brand=Theme.brandMark, theme="mindful",
-        title=modeTitles[state.mode] .. (stopped and " session stopped" or " session complete"),
+        title=modeTitle(state.mode) .. (stopped and " session stopped" or " session complete"),
         detail=table.concat(detail, " | "),
         status=state.endPhase, note=stopped and state.endMessage or nil,
     })
@@ -681,7 +688,7 @@ local function ownAction(player, state, action)
                     if pending and state.active and queue[1] == self and (trainingPhase(state.phase) or state.practiceCare) then
                         local stoppedAt = getTimestampMs()
                         self.autoMindfulNativeStoppedAt = stoppedAt
-                        if self.Type == practiceClasses.yoga and state.actionStarted and stoppedAt-state.actionStarted < 1000 then
+                        if self.Type == Registry.practiceClass("yoga") and state.actionStarted and stoppedAt-state.actionStarted < 1000 then
                             Log.event(player,"practice.startup-stop","practice","yoga","afterMs",stoppedAt-state.actionStarted,"started",self:isStarted())
                         end
                         sampleInspection(player, state, queue, stoppedAt)
@@ -806,12 +813,51 @@ function Controller.restoreMask(player, state, now)
     return false
 end
 
+-- Bags a practice took off go back on once the practice is over even though Autopilot
+-- stays active, whichever job opened the receipt (the receipt is saved and reloaded
+-- with the survivor, and a job's receipt may be handed to Autopilot).
+function Controller.markCareBags(state)
+    local receipt = state.bagPark
+    if receipt then receipt.careAt, receipt.release = getTimestampMs(), nil end
+end
+
+-- Autopilot walking off from bags lying on the floor would leave them behind: they
+-- go back on first. True when a walk must wait for that. Every walk away goes through
+-- here (trips, first aid, the kitchen, the way to a bed). The bags go back on at once,
+-- the wait for another Yoga session of the hunger bridge included; the bridge itself
+-- stays open, so that a look into a container that held nothing does not end it.
+function Controller.bagsHold(state)
+    local receipt = state.bagPark
+    if not receipt or not state.recovery then return false end
+    receipt.careAt = 0
+    receipt.release = true
+    return true
+end
+
+-- Whether Autopilot's care practice is over and its bags may go back on while the
+-- job carries on: no practice, no pending batch, no trip, and a quiet spell with
+-- nothing of ours in the queue (the next session of a repeated practice starts
+-- within it and takes the bags off no more than once).
+local function careBagsDue(state, receipt, now)
+    if receipt.restoring then return true end
+    if not (state.recovery and state.mode ~= "treat") then return false end
+    if state.practiceCare or state.pending or state.excursion or state.collectingItem or state.guard or state.yielding then return false end
+    -- The next Yoga session of the hunger bridge needs them off: not between two of them
+    -- (unless a walk is waiting for them).
+    if not receipt.release and Controller.hungerBridgeWaiting(state) then return false end
+    if not receipt.careAt or now < receipt.careAt then receipt.careAt = now end
+    return now - receipt.careAt >= Tune.careBagsQuietMs
+end
+
 -- Once the job has ended, the bags its sessions took off go back on, picked
 -- up first from where they were set down.
 function Controller.restoreBags(player, state, now)
     local receipt = state.bagPark
-    if not receipt or state.active then return false end
-    if player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return true end
+    if not receipt then return false end
+    if state.active then
+        if not careBagsDue(state, receipt, now) then return false end
+        if player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return false end
+    elseif player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return true end
     if not receipt.restoring then BagPark.restart(receipt); receipt.restoring = true end
     local kind, queue = BagPark.next(player, receipt)
     if kind ~= "done" then
@@ -1247,7 +1293,7 @@ end
 
 local function restForYoga(player, state, reason)
     if sit(player, state) then
-        setPhase(state, "resting", "Resting until Lifestyle's endurance requirement for yoga is met.", "yoga-gate", reason)
+        setPhase(state, "resting", "Resting until Lifestyle's endurance requirement for yoga is met.", gateCode("yoga"), reason)
     end
 end
 
@@ -1289,6 +1335,7 @@ local function yieldToPlayer(player, state, unexplained, walking, settling, paus
         PainCare.detach(player, state, getTimestampMs())
         resetSupply(state)
         state.collectingItem, state.contextInterrupted, state.travelScan = nil, nil, nil
+        Controller.refundBridgeSession(player,state,state.practiceCare)
         state.lifestyleCourse, state.lifestylePickup, state.lifestyleScan, state.practiceCare, state.mindfulnessWatch = nil, nil, nil, nil, nil
         state.utilityTierRetry=nil
         if state.hungerAid and not state.hungerAid.failed then state.hungerAid=nil end -- discard ambiguous player-work baselines
@@ -1931,6 +1978,9 @@ end
 
 -- Opening unknown containers one after another is bounded per need, not only
 -- per container. Relief, a worse need, or a new place starts over.
+-- From the third food moodle the wait never grows past a minute, and a container
+-- that ended unconfirmed twice in a row is set aside for a while instead of
+-- counting as one more blind trip, so other sources are tried meanwhile.
 local blindTrips, blindWaitMs, blindWaitLimitMs = 3, 60000, 600000
 function Controller.scoutCooling(player,state,kind,now)
     local record=state.scoutBackoff and state.scoutBackoff[kind]
@@ -1941,7 +1991,10 @@ function Controller.scoutCooling(player,state,kind,now)
         state.scoutBackoff[kind]=nil
         return false
     end
-    return record.count>=blindTrips and now<record.nextAt
+    if record.count<blindTrips then return false end
+    local nextAt=record.nextAt or 0
+    if (kind=="food" or kind=="water") and level>=Tune.severeLevel and record.at then nextAt=math.min(nextAt,record.at+Tune.severeWaitMs) end
+    return now<nextAt
 end
 
 function Controller.noteBlindTrip(player,state,trip,now)
@@ -1954,9 +2007,29 @@ function Controller.noteBlindTrip(player,state,trip,now)
             x=here.x or here:getX(),y=here.y or here:getY(),z=here.z or here:getZ()}
         state.scoutBackoff[trip.kind]=record
     end
+    -- The same container ending unconfirmed again, with no other trip between.
+    local key=trip.target.key
+    if not trip.streakNoted then
+        trip.streakNoted=true
+        record.streak=key~=nil and record.lastKey==key and (record.streak or 1)+1 or 1
+        record.lastKey=key
+    end
+    if (record.streak or 0)>=2 and key~=nil then
+        -- Set aside, and the need's own wait starts at once at a flat length: a source
+        -- that does not look at the set-aside still cannot be inspected over and over.
+        state.travelRejected=state.travelRejected or {}
+        SurvivalRoute.aside(state.travelRejected,trip.target,now,Tune.asideMs)
+        record.count=math.max(record.count,blindTrips)
+        record.at=now
+        record.nextAt=math.max(record.nextAt or 0,now+blindWaitMs)
+        Log.event(player,"trip.aside","need",trip.kind,"key",key,"inARow",record.streak,"waitS",Tune.asideMs/1000)
+        return
+    end
     record.count=record.count+1
+    record.at=now
     if record.count>=blindTrips then
         local wait=math.min(blindWaitLimitMs,blindWaitMs*2^(record.count-blindTrips))
+        if (trip.kind=="food" or trip.kind=="water") and Needs.level(player,trip.kind)>=Tune.severeLevel then wait=math.min(wait,Tune.severeWaitMs) end
         record.nextAt=now+wait
         Log.event(player,"trip.backoff","need",trip.kind,"failedTrips",record.count,"waitS",wait/1000)
     end
@@ -1966,7 +2039,7 @@ end
 -- occupied by a crate. First offer a native step onto clear floor; never
 -- teleport, climb an edge, or stand on that same occupied tile again.
 function Controller.scoutEgress(player,state,kind,target,here)
-    if state.excursion or target.unknown or (kind~="water" and kind~="food")
+    if state.excursion or target.unknown or (kind~="water" and kind~="food") or Controller.bagsHold(state)
             or not ISPathFindAction or not ISPathFindAction.pathToNearest then return false end
     -- A tile can look clear and still have no way out; several failed walks in a
     -- row from one spot say so better than its flags do.
@@ -2005,6 +2078,8 @@ function Controller.settleScoutEgress(player,state,trip,failedPath)
 end
 
 local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target)
+    -- Bags set down for a practice go back on before Autopilot walks away from them.
+    if Controller.bagsHold(state) then return false end
     local worldWater = kind == "water" and target.object ~= nil and not target.container
     local waterObject = worldWater and Nearby.waterObject(player, target) or nil
     local exact=target.container and (target.remembered and target
@@ -2322,8 +2397,10 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
     return useSupply(player, state, kind, item, loan)
 end
 
--- Optional cross-practice may not surprise the player by removing or
--- dropping equipment. Unknown equipment state is not permission.
+-- Optional cross-practice may not surprise the player by dropping equipment.
+-- Unknown equipment state is not permission. Worn bags are not a reason to
+-- refuse: the practice sets down the fewest the game's rules need and puts them
+-- all back on afterwards (BagPark), as a training job does.
 local function careGearSafe(player,kind,rank)
     if not player.getPrimaryHandItem or not player.getSecondaryHandItem then return false end
     local function safe(item)
@@ -2336,7 +2413,11 @@ local function careGearSafe(player,kind,rank)
     if not worn then return false end
     for i=0,worn:size()-1 do
         local item=worn:get(i):getItem()
-        if item and instanceof(item,"InventoryContainer") then return false end
+        if item and instanceof(item,"InventoryContainer") then
+            -- Only when the fewest bags can really be set down somewhere.
+            local plan=BagPark.plan(player,kind)
+            return plan~=nil and BagPark.canPlace(player,plan)
+        end
     end
     return true
 end
@@ -2346,7 +2427,7 @@ function Controller.suspendTurnTier(state,goal,reason)
     state.tierSuppressed[goal.kind]={group=goal.group,chosen=goal.chosen}
     state.turnTier=nil
     if goal.addedDebt and state.cycle.owed==goal.kind then setCycleDebt(state.cycle,nil) end
-    state.tierNotice=reason.." Continuing normal "..modeTitles[goal.kind].." without this minimum for now."
+    state.tierNotice=reason.." Continuing normal "..modeTitle(goal.kind).." without this minimum for now."
     state.tierNoticeUntil=getTimestampMs()+15000
 end
 
@@ -2382,10 +2463,10 @@ local function train(player, state, kind, bridge, course)
             if state.cycle then
                 state.cycle.gates.meditation=gate
                 noteCycle(state,"recheck","meditation",nil)
-                Decisions.transition(state,state.phase,"meditation-gate",gate.reason)
+                Decisions.transition(state,state.phase,gateCode("meditation"),gate.reason)
                 return
             end
-            Controller.giveUp(player,gate.reason,"meditation-gate",gate.reason)
+            Controller.giveUp(player,gate.reason,gateCode("meditation"),gate.reason)
             return
         end
     else
@@ -2397,7 +2478,7 @@ local function train(player, state, kind, bridge, course)
         if not gate.ready then
             if not course then
                 noteCycle(state,"recheck","yoga",nil)
-                Decisions.transition(state,state.phase,"yoga-gate",gate.reason)
+                Decisions.transition(state,state.phase,gateCode("yoga"),gate.reason)
             end
             return false
         end
@@ -2410,7 +2491,7 @@ local function train(player, state, kind, bridge, course)
     -- body, they are set down first, in a batch of their own: Lifestyle's
     -- onAction clears the queue. The session starts at the next boundary.
     -- A bag the game dropped as it came off is picked up and placed first.
-    local fix = not course and BagPark.settle(player, state.bagPark)
+    local fix = BagPark.settle(player, state.bagPark)
     if state.bagPark and state.bagPark.notice then state.bagNotice = state.bagPark.notice end
     Controller.logBagNotices(state, "bags-failed")
     for _, placed in ipairs(state.bagPark and state.bagPark.placed or {}) do
@@ -2420,7 +2501,7 @@ local function train(player, state, kind, bridge, course)
     end
     if state.bagPark then state.bagPark.placed = nil end
     if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
-    local bags = not course and BagPark.plan(player, kind)
+    local bags = BagPark.plan(player, kind)
     -- Nothing to set down: Lifestyle takes the bags off, and they go back on after the job.
     if bags and #bags.bags == 0 then
         state.bagPark = BagPark.keep(player, bags, state.bagPark) or state.bagPark
@@ -2438,13 +2519,20 @@ local function train(player, state, kind, bridge, course)
         if receipt then
             state.bagPark = receipt
             Log.event(player,"bags.placed","count",#bags.bags,"why",bags.why,"weight",bags.after,"limit",bags.limit)
+            Controller.markCareBags(state)
             return queued
         end
         -- Lifestyle would take them off and the game might drop them: not this session.
+        -- An optional relief practice just does not start.
+        if course then
+            state.careNotice = "There is no floor space nearby to set " .. which .. " down for " .. (course.need or "relief") .. ". Practice skipped."
+            return false
+        end
         Controller.giveUp(player, "There is no floor space nearby to set " .. which .. " down, and " .. why .. ". "
             .. "Move somewhere with room, or take a bag off yourself.", "bags")
         return false
     end
+    Controller.markCareBags(state)
     local cycle=state.cycle
     local target=not course and not bridge and (state.tierGoal or state.turnTier)
     if target and target.kind==kind then
@@ -2462,6 +2550,10 @@ local function train(player, state, kind, bridge, course)
     if course then
         if not careGearSafe(player,kind,course.rank) then return false end
         state.practiceCare=course
+        if course.hungerPrerequisite then
+            course.bridgePrior=state.hungerBridge and {sessions=state.hungerBridge.sessions,last=state.hungerBridge.last} or false
+            Controller.noteBridgeSession(state,course.before and course.before.BOREDOM)
+        end
         if course.target=="hunger" then
             state.hungerAid={tried=true,best=state.hungerAid and state.hungerAid.best}
         end
@@ -2609,6 +2701,45 @@ local function lifestyleCare(player,state,target,now)
     return queueLifestyle(player,state,target,now)
 end
 
+-- Yoga that brings boredom under Meditation's gate, so Mindfulness can ease
+-- hunger when no food is at hand, repeats while each session measurably lowers
+-- boredom (Lifestyle takes about 5 off per pose) and stops at the first that did
+-- not, or after a bounded number of sessions.
+function Controller.noteBridgeSession(state,boredom)
+    local bridge=state.hungerBridge or {sessions=0}
+    bridge.sessions=bridge.sessions+1
+    bridge.last=boredom
+    state.hungerBridge=bridge
+end
+
+-- A session that ended before one pose lowered boredom, because food turned up or the
+-- player took over, is no evidence that Yoga does not work: it does not count toward the
+-- bridge's no-progress stall (nor toward its limit), the way it stood before the session.
+function Controller.refundBridgeSession(player,state,course)
+    if not course or not course.hungerPrerequisite or course.bridgePrior==nil or not state.hungerBridge then return end
+    local before=course.before and course.before.BOREDOM
+    if before and stat(player,"BOREDOM")<=before-Tune.bridgeProgress then return end
+    state.hungerBridge=course.bridgePrior or nil
+    course.bridgePrior=nil
+end
+
+function Controller.hungerBridgeOpen(player,state)
+    local bridge=state.hungerBridge
+    if not bridge then return true end
+    if bridge.stalled or bridge.sessions>=Tune.bridgeSessions then return false end
+    if bridge.last and stat(player,"BOREDOM")>bridge.last-Tune.bridgeProgress then
+        bridge.stalled=true
+        return false
+    end
+    return true
+end
+
+-- A real book comes before Yoga: it lowers boredom for nothing but time.
+function Controller.bookFirst(player,state)
+    return not state.prerequisiteReadAttempted and not player:tooDarkToRead()
+        and comfortSupplyAvailable(player,state,"literature",true,true)
+end
+
 -- Only undo a known native blocker with bounded, ordinary care. Never
 -- treat Yoga or a lower boredom reading as a hunger receipt.
 function Controller.hungerPrerequisite(player,state)
@@ -2640,7 +2771,7 @@ function Controller.hungerPrerequisite(player,state)
     if Needs.lowHealth(player) then
         return false,"Boredom blocks Meditation. Read eligible literature; low health rules out optional Yoga."
     end
-    if state.prerequisiteYogaAttempted then
+    if state.prerequisiteYogaAttempted or not Controller.hungerBridgeOpen(player,state) then
         return false,"Boredom still blocks Meditation after a bounded Yoga attempt. Read eligible literature or find safe food."
     end
     local y=yogaAdmission(player)
@@ -2651,10 +2782,7 @@ function Controller.hungerPrerequisite(player,state)
     local readings={BOREDOM=stat(player,"BOREDOM")}
     local course={kind="yoga",need="boredom",rank=yoga,startedAt=now,before=readings,
         hungerPrerequisite=true,maxMs=math.min(450000,240000+math.floor(yoga/4)*90000)}
-    if train(player,state,"yoga",false,course) then
-        state.prerequisiteYogaAttempted=true
-        return true
-    end
+    if train(player,state,"yoga",false,course) then return true end
     if state.pending and #state.pending>0 or state.phase=="standing" or state.phase=="between" and state.cycleUntil then return true end
     if state.practiceCare==course then state.practiceCare,state.pending=nil,nil end
     state.prerequisiteYogaAttempted=true
@@ -2664,17 +2792,79 @@ end
 -- Ask whether native relief is a real alternative *before* rummaging through
 -- unreplicated MP storage. Always run the ordinary supply/known-route path first.
 function Controller.hungerOpportunity(player,state)
+    local course,passive,watching=Controller.hungerPlan(player,state)
+    return course~=nil or passive~=nil or watching==true
+end
+
+-- The practice that would ease hunger now (a Meditation course to start), or the
+-- native relief already running (passive, or a watch still open).
+function Controller.hungerPlan(player,state)
     if not Controller.mindfulnessEnabled() or not WellnessInfo.supported()
-            or (Options.practiceCare and not Options.practiceCare()) then return false end
+            or (Options.practiceCare and not Options.practiceCare()) then return nil end
     local aid,watch=state.hungerAid,state.mindfulnessWatch
-    if aid and aid.failed then return false end
-    if watch and watch.target=="hunger" then return true end -- a late native flush may outlive the badge
+    if aid and aid.failed then return nil end
+    if watch and watch.target=="hunger" then return nil,nil,true end -- a late native flush may outlive the badge
     local med=levels(player)
     local tier=Tiers.current(player,"meditation")
     local ready=PracticeCare.hungerUnlocked(med) and not (aid and aid.tried and not aid.helped) and not player:isSittingOnFurniture()
         and not player:getModData().IsSittingOnSeat and meditationGate(player).ready and careGearSafe(player,"meditation",med)
-    local course,passive=PracticeCare.hungerPlan(stat(player,"HUNGER"),med,tier,ready,Needs.level(player,"food"))
-    return course~=nil or passive~=nil
+    return PracticeCare.hungerPlan(stat(player,"HUNGER"),med,tier,ready,Needs.level(player,"food"))
+end
+
+-- What practiceCare itself refuses before it chooses anything: a trip under way, the
+-- setting, Lifestyle's wellness gate, a posture retry. Takeover asks the same, so that
+-- it never clears work for a practice that would not start.
+function Controller.practiceBlocked(state,now)
+    return state.excursion~=nil or not Tiers.wellnessEnabled() or (Options.practiceCare and not Options.practiceCare())
+        or (state.postureRetryAt~=nil and now<state.postureRetryAt and now>=state.postureRetryAt-60000)
+end
+
+-- A container nobody has looked into, within reach of a look: real food comes
+-- before any practice, so the bridge waits for that look.
+function Controller.unexploredInReach(player,state)
+    local target=nearbyTarget(player,state,"food",false)
+    return target~=nil and target.unknown==true
+end
+
+-- The settings and the state in which the hunger bridge can run at all: the practice
+-- admission, Lifestyle's Mindfulness, Meditation's rank and tier, and no real hunger
+-- aid tried and failed. Takeover, the practice choice and the wait for another session
+-- all ask this one question.
+function Controller.bridgeOn(player,state,now)
+    if Controller.practiceBlocked(state,now) or not Controller.mindfulnessEnabled() or not WellnessInfo.supported() then return false end
+    local med=levels(player)
+    local tier=Tiers.current(player,"meditation")
+    local aid=state.hungerAid
+    return tier~=nil and tier<2 and PracticeCare.hungerUnlocked(med) and PracticeCare.hungry(stat(player,"HUNGER"),Needs.level(player,"food"))
+        and not (aid and aid.tried and not aid.helped) and not Needs.lowHealth(player)
+end
+
+-- Food comes before the bridge: it needs a bridge still open, no book to read first and
+-- no container within reach to look into.
+function Controller.bridgeWanted(player,state)
+    return Needs.due(player,"food") and Controller.hungerBridgeOpen(player,state)
+        and not Controller.bookFirst(player,state) and not Controller.unexploredInReach(player,state)
+end
+
+-- Whether Yoga would now be the free step that lets Meditation ease hunger.
+function Controller.hungerBridgeable(player,state,now)
+    now=now or getTimestampMs()
+    if not Controller.bridgeOn(player,state,now) or player:isSittingOnFurniture() or player:getModData().IsSittingOnSeat then return false end
+    local gate=meditationGate(player)
+    if gate.ready or gate.kind~="boredom" then return false end
+    local _,yoga=levels(player)
+    return yogaAdmission(player).ready and careGearSafe(player,"yoga",yoga) and Controller.bridgeWanted(player,state)
+end
+
+-- Another Yoga session of the bridge is expected (bags stay off until then): only while
+-- the bridge could really run, so a setting turned off afterwards does not keep them off.
+function Controller.hungerBridgeWaiting(state)
+    local bridge,player=state.hungerBridge,state.player
+    if not bridge or bridge.stalled or bridge.sessions>=Tune.bridgeSessions or not player or not Needs.due(player,"food") then return false end
+    if bridge.last and stat(player,"BOREDOM")>bridge.last-Tune.bridgeProgress then return false end
+    if not Controller.bridgeOn(player,state,getTimestampMs()) then return false end
+    local gate=meditationGate(player)
+    return not gate.ready and gate.kind=="boredom"
 end
 
 function Controller.firstHungerCourse(player,state)
@@ -2687,7 +2877,7 @@ end
 local function chooseCare(player, state)
     state.careNotice,state.sleepBlock,state.noConfirmedFood,state.recoveryStockWaiting=nil,nil,nil,nil
     if not Needs.due(player,"food") then
-        state.hungerAid,state.prerequisiteReadAttempted,state.prerequisiteYogaAttempted=nil,nil,nil
+        state.hungerAid,state.prerequisiteReadAttempted,state.prerequisiteYogaAttempted,state.hungerBridge=nil,nil,nil,nil
     elseif state.hungerAid and not criticalNeed(player,"food") then state.hungerAid.best=nil end
     local criticalFood,criticalWater=criticalNeed(player,"food"),criticalNeed(player,"water")
     local emergency=criticalFood or criticalWater
@@ -2957,9 +3147,8 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
     if retry and (now<retry.startedAt or now>=retry.expires) then state.utilityTierRetry=nil; retry=nil end
     local cooling=state.practiceCareNext and now<state.practiceCareNext
     local sleepForRelief=state.sleepBlock=="pain" or state.sleepBlock=="panic"
-    if state.excursion or (cooling and not healthOnly and not retry and not state.recovery and not state.noConfirmedFood and not sleepForRelief)
-            or not Tiers.wellnessEnabled() or (Options.practiceCare and not Options.practiceCare()) then return false end
-    if state.postureRetryAt and now<state.postureRetryAt and now>=state.postureRetryAt-60000 then return false end
+    if (cooling and not healthOnly and not retry and not state.recovery and not state.noConfirmedFood and not sleepForRelief)
+            or Controller.practiceBlocked(state,now) then return false end
     local seated=state.recovery and player:isSittingOnFurniture()
     local readings=practiceReadings(player,meditation)
     local nextAt=state.practiceCareNext
@@ -2977,10 +3166,12 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
         if (readings.mindTier or 0)<3 and now-state.healSample.since<1000 then return false end
         retry=nil
     end
+    local meditationReady=not seated and m.ready and careGearSafe(player,"meditation",meditation)
+    local yogaReady=not seated and y.ready and careGearSafe(player,"yoga",yoga)
     local course,passive=PracticeCare.choose({now=now,nextAt=nextAt,
         meditationRank=meditation,yogaRank=yoga,
-        meditationReady=not seated and m.ready and careGearSafe(player,"meditation",meditation),
-        yogaReady=not seated and y.ready and careGearSafe(player,"yoga",yoga),
+        meditationReady=meditationReady,
+        yogaReady=yogaReady,
         boredom=readings.BOREDOM,pain=readings.PAIN,stress=readings.STRESS,stiffness=readings.stiffness,
         reading=reading,painTreatment=pain,painReliefActive=readings.painReliefActive,
         preferTraining=not state.sleepBlock and training or nil,recovery=state.recovery,sleepRelief=sleepForRelief,
@@ -2990,11 +3181,14 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
         sleepBlocked=state.sleepBlock=="panic",confirmedFood=not state.noConfirmedFood,
         mindfulEnabled=Controller.mindfulnessEnabled() and WellnessInfo.supported(),
         hungerOnly=hungerOnly,healthOnly=healthOnly,renewHunger=not state.hungerAid or state.hungerAid.helped,
+        hungerBridge=not healthOnly and state.noConfirmedFood and Controller.bridgeWanted(player,state) or nil,
         acquireHunger=not (state.hungerAid and state.hungerAid.tried and not state.hungerAid.helped)})
+    -- What chooses is the combined readiness: Lifestyle's own gate and the gear
+    -- (hands, bags) the practice needs; the raw gates are kept beside it.
     Log.change(player,"relief",(course and course.kind.."|"..course.need or "none")..(passive and "|passive" or "")
-            ..tostring(m.ready)..tostring(y.ready)..tostring(reading)..tostring(pain),
+            ..tostring(m.ready)..tostring(y.ready)..tostring(meditationReady)..tostring(yogaReady)..tostring(reading)..tostring(pain),
         "chosen",course and course.kind or "none","need",course and course.need,"effect",course and course.target,"passive",passive and passive.target,
-        "meditationReady",m.ready,"yogaReady",y.ready,"reading",reading,"painkillers",pain,"hungerOnly",hungerOnly,"healthOnly",healthOnly,
+        "meditationReady",meditationReady,"yogaReady",yogaReady,"meditationNative",m.ready,"yogaNative",y.ready,"reading",reading,"painkillers",pain,"hungerOnly",hungerOnly,"healthOnly",healthOnly,
         "mindTier",readings.mindTier,"withdrawal",readings.withdrawal,"stiffness",readings.stiffness)
     if passive then Controller.armMindfulnessWatch(player,state,now,passive,readings,
         hungerOnly and not (state.mindfulnessWatch and state.mindfulnessWatch.target=="hunger")) end
@@ -3009,7 +3203,7 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
     course.rank=course.kind=="yoga" and yoga or meditation
     course.earlierRecovery=state.recovery==true
     course.lowHealthHeal=healthOnly or nil
-    if not healthOnly and Options.minimumTier and course.need~="unhappiness" then
+    if not healthOnly and Options.minimumTier and course.need~="unhappiness" and not course.hungerPrerequisite then
         local desired=Tiers.clamp(course.kind,Options.minimumTier("recovery",course.kind),course.rank)
         if desired>0 and Tiers.current(player,course.kind)~=nil then
             course.tierMinimum={kind=course.kind,target=desired}
@@ -3025,7 +3219,7 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
             if cooling then return false end
         else course.tierRetry=true end
     end
-    if not hungerOnly and not healthOnly and Controller.pinRecoveryTier(player,state,course) then
+    if not hungerOnly and not healthOnly and not course.hungerPrerequisite and Controller.pinRecoveryTier(player,state,course) then
         state.utilityTierRetry=nil
         return Controller.runRecoveryTierCourse(player,state,course,now)
     end
@@ -3083,7 +3277,7 @@ local function waitForYoga(player,state,gate,bored)
         restForYoga(player,state,gate.reason)
     elseif gate.kind=="embarrassment" and sit(player,state) then
         setPhase(state,"recovering",bored and "Waiting for embarrassment to fade so yoga can relieve boredom."
-            or "Waiting for Lifestyle embarrassment to fade before the next yoga session.", "yoga-gate",gate.reason)
+            or "Waiting for Lifestyle embarrassment to fade before the next yoga session.", gateCode("yoga"),gate.reason)
     end
 end
 
@@ -3578,13 +3772,13 @@ function Controller.waitTierGate(player,state,goal,gate)
             or budget(goal,getTimestampMs(),"waitAt","waitMs")>=tierWaitingMs then
         local reason="Lifestyle kept blocking the selected tier practice."
         if state.tierGoal then Controller.giveUp(player,reason.." Check its requirements, then start again.",
-            goal.kind.."-gate",gate.reason)
+            gateCode(goal.kind),gate.reason)
         else Controller.suspendTurnTier(state,goal,reason) end
         return
     end
     if goal.kind=="yoga" and gate.temporary then waitForYoga(player,state,gate,false)
     else setPhase(state,"recovering","Waiting for Lifestyle to allow the tier practice. Other actions can take over.",
-        goal.kind.."-gate",gate.reason) end
+        gateCode(goal.kind),gate.reason) end
 end
 
 local function advanceTierGoal(player,state)
@@ -3617,7 +3811,7 @@ local function advanceTierGoal(player,state)
     local gate=goal.kind=="meditation" and meditationGate(player) or yogaAdmission(player)
     if gate.ready then train(player,state,goal.kind); return end
     if gate.temporary then Controller.waitTierGate(player,state,goal,gate); return end
-    Controller.giveUp(player,gate.reason or "Lifestyle blocked the selected practice.",goal.kind.."-gate",gate.reason)
+    Controller.giveUp(player,gate.reason or "Lifestyle blocked the selected practice.",gateCode(goal.kind),gate.reason)
 end
 
 local function configuredTierGroup(state)
@@ -3831,24 +4025,24 @@ local function advance(player, state)
     if state.backgroundPractice then
         local gate=preferred=="yoga" and y or m
         setPhase(state,"recovering","Waiting until the selected practice is available. Other actions can take over.",
-            preferred=="yoga" and "yoga-gate" or "meditation-gate",gate.reason)
+            gateCode(preferred=="yoga" and "yoga" or "meditation"),gate.reason)
         return
     end
     if boredBlock then
         if state.practiceCareRelieved and y.ready and state.practiceCareNext and now<state.practiceCareNext
                 and (not Options.practiceCare or Options.practiceCare()) then
             setPhase(state,"recovering","Yoga eased boredom but Meditation is still blocked. Waiting briefly before trying care again.",
-                "meditation-gate",m.reason)
+                gateCode("meditation"),m.reason)
             return
         end
         Controller.giveUp(player,"Lifestyle blocked meditation because boredom is too high. "
             ..(player:tooDarkToRead() and "Move to a lit spot to read. " or "Bring eligible leisure literature. ")
             ..(state.mode=="both" and "Yoga is currently unavailable." or "Select Train both if you also want yoga."),
-            "meditation-gate",m.reason)
+            gateCode("meditation"),m.reason)
     else
         local reason=needsYoga and y.reason or m.reason
         Controller.giveUp(player,reason or "The selected practice is unavailable. Check Lifestyle's requirements.",
-            needsYoga and "yoga-gate" or "meditation-gate",reason)
+            gateCode(needsYoga and "yoga" or "meditation"),reason)
     end
 end
 
@@ -4389,12 +4583,18 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
     if course.hungerPrerequisite then
         -- Starvation is why this bounded Yoga was admitted. It must not
         -- interrupt itself; newly usable food, water or hard danger still win.
+        -- Real food or water anywhere reachable (known stock at hand, or a known way to it)
+        -- ends the bridge; a session can run for minutes, so the look is not limited to
+        -- what is within immediate reach. Peeking: the walk itself is decided afterwards.
+        state.travelPeek=true
         local water=criticalNeed(player,"water")
-            or (Needs.due(player,"water") and comfortSupplyAvailable(player,state,"water",true,true))
-        local food=Needs.due(player,"food") and comfortSupplyAvailable(player,state,"food",true,true)
+            or (Needs.due(player,"water") and comfortSupplyAvailable(player,state,"water",true))
+        local food=Needs.due(player,"food") and comfortSupplyAvailable(player,state,"food",true)
+        state.travelPeek=nil
         -- Sleep only once Autopilot would really go to bed: the bedtime path waits for the sleep permit too.
         local priority=water or food or (not urgent and (sleepAdmitted(bedtime) and (not state.recovery or Recovery.permit(player,state,"sleep",now)))) or Needs.lowHealth(player)
         local unblocked=meditationGate(player).ready
+        if priority then Controller.refundBridgeSession(player,state,course) end
         if priority or unblocked or not Tiers.wellnessEnabled() or not Controller.mindfulnessEnabled()
                 or (Options.practiceCare and not Options.practiceCare()) or now-course.startedAt>=course.maxMs then
             state.practiceCare=nil
@@ -4557,6 +4757,167 @@ function Controller.traceWalkStop(player,trip,action,nativeFailure)
         "to",trip.target and Snap.square(trip.target.square) or nil,"approaches",action.autoMindfulApproaches or "stock")
 end
 
+-- Autopilot's answer to a severe need while somebody else's actions keep the queue
+-- busy, with "Take over for severe needs" on (Interject has already tried a bite or
+-- sip from what is carried, bags included, right after the running action):
+--   away (no input for the away period, or "I am going AFK") from the third food
+--   or thirst moodle: the foreign queue is cleared, and ordinary care, trips
+--   included, runs.
+-- Never with the player present: what is queued then may be the player's own work, and
+-- nothing in a queued action says who queued it. Never while the player is moving or
+-- aiming, or with a menu, window or map open. Intake being eaten or drunk (or a pill
+-- being taken) is never cancelled, whoever queued it: a meal still waiting behind work
+-- that has not ended after a bounded time is cleared with that work, and Autopilot
+-- fetches the food itself. True when it took over. A read is stopped like any other head: with
+-- the player away and a need severe, nothing says the book matters more than the meal.
+-- What Autopilot would do instead, concretely: a confirmed reachable supply, a route
+-- to known food or water, the Yoga/Meditation bridge for hunger (asked the same way
+-- the practice itself is), or, with nothing else possible, a look into a container
+-- nobody has opened. Never just "the need is severe".
+local function takeOverPlan(player,state,now)
+    for _,kind in ipairs({"food","water"}) do
+        local level=Needs.level(player,kind)
+        if level>=Tune.severeLevel then
+            local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
+            if not (kind=="food" and full) then
+                if comfortSupplyAvailable(player,state,kind,true) then return kind end
+                -- One admission for every practice plan: the one the runner asks (a posture retry included).
+                if kind=="food" and not Controller.practiceBlocked(state,now)
+                        and (Controller.hungerPlan(player,state) or Controller.hungerBridgeable(player,state,now)) then return "practice" end
+                -- At Critical Autopilot looks into unknown containers as a last resort.
+                state.desperate=level>=4 or nil
+                local target=nearbyTarget(player,state,kind,kind=="water" and full)
+                state.desperate=nil
+                if target and target.unknown then return "inspect" end
+            end
+        end
+    end
+end
+
+-- Whether the player's own doing rules a takeover out: moving, aiming, fighting, a
+-- menu, window or map open, or deliberate input in the last few seconds (a key, a click,
+-- a step, a pad; after I am going AFK the pointer alone does not count): somebody at the
+-- controls may be queuing work right now. Read
+-- live: the unattended path forgets a menu or window that is open, and an open map,
+-- window or menu is never cleared away, however long the player has been gone.
+function Controller.takeOverBlocked(player,state,now)
+    if Presence.quietMs(player,now)<Tune.takeOverQuietMs then return true end
+    if player:pressedMovement(false) or player:isPlayerMoving() or state.walkTakenOver or state.aimStarted or player:isAiming()
+            or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse() or Danger.read(player)=="engaged"
+            or state.contextVisible or state.inspectingUI then return true end
+    return ActionYield.contextOpen(player) or ActionYield.inspecting(player,state,now)
+end
+
+-- After a takeover that freed the queue: a mod that queues its next action whenever the
+-- queue empties must not win the race against Autopilot's care. For a short, bounded time
+-- (a few seconds, a few clears) what the foreign work adds is cleared again, until Second
+-- Nature's own action is at the head; the update that clears carries straight on into
+-- care, so the care is queued before that work can return. It ends at once when the
+-- player touches anything, or when the care it cleared for is no longer possible.
+-- True when it cleared.
+function Controller.holdQueue(player,state,queue,now)
+    local hold=state.takeOverHold
+    if not hold then return false end
+    local head=queue[1]
+    -- Over once our action is at the head, or on any deliberate input since it began.
+    if (head and head.autoMindfulOwner==state) or Presence.quietMs(player,now)<now-hold.at
+            or now<hold.at or now-hold.at>=Tune.takeOverHoldMs
+            or hold.clears>=Tune.takeOverHoldClears or state.guard or not Interject.severe(player,state)
+            or not Presence.away(player,now) or Controller.takeOverBlocked(player,state,now)
+            or not takeOverPlan(player,state,now) then
+        state.takeOverHold=nil
+        return false
+    end
+    -- Intake, whoever queued it, is never cleared; nor a handoff still draining.
+    if not head or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
+            or ISTimedActionQueue.getTimedActionQueue(player).autoMindfulHandoff then return false end
+    hold.clears=hold.clears+1
+    local cleared=#queue
+    ISTimedActionQueue.clear(player)
+    state.pending=nil
+    Log.event(player,"takeover.hold","cleared",cleared,"head",Snap.action(head),"clears",hold.clears)
+    return true
+end
+
+-- Care while somebody else's actions keep the queue busy: a carried bite or sip
+-- after the running action (always, with Eat and drink between actions on; for
+-- severe needs only, with that off), and then, for a severe need, taking over.
+-- True when it took the queue over.
+function Controller.betweenActions(player,state,queue,now)
+    state.takeOver=Options.takeOver and Options.takeOver() or false
+    if Controller.holdQueue(player,state,queue,now) then return true end
+    local between=Options.careBetween()
+    local severe=Interject.severe(player,state)
+    if not between and not severe then return false end
+    local placed=Recovery.between(player,state,queue,now,not between and 3 or nil)
+    return Controller.takeOver(player,state,queue,now,placed)
+end
+
+function Controller.takeOver(player,state,queue,now,placed)
+    if not Interject.severe(player,state) or state.guard then return false end
+    local watch=state.takeOverWatch
+    if watch and now>=watch.at and now<watch.at+watch.waitMs then return false end
+    if Controller.takeOverBlocked(player,state,now) then return false end
+    local head=queue[1]
+    -- Only somebody else's work: never our own bite or sip.
+    if not head or head.autoMindfulOwner==state or not ActionYield.hasForeign(queue,state) then return false end
+    -- A bite or sip placed this very tick is on its way.
+    if placed then return false end
+    if not Presence.away(player,now) then state.takeOverStall=nil; return false end
+    local food,water=Needs.level(player,"food"),Needs.level(player,"water")
+    local intake,at=ActionYield.firstIntake(queue)
+    -- Being eaten or drunk right now: left to finish.
+    if player.isEating and player:isEating() then return false end
+    if intake and (at==1 or intake:isStarted()) then state.takeOverStall=nil; return false end
+    for _,action in ipairs(state.interject and state.interject.actions or {}) do
+        if action:isStarted() and not action.autoMindfulFinished then state.takeOverStall=nil; return false end
+    end
+    local carried=false
+    for _,kind in ipairs({"food","water"}) do
+        if Needs.level(player,kind)>=Tune.severeLevel and Interject.supply(player,kind,state.rejected) then carried=true end
+    end
+    if intake or carried or state.interject then
+        -- A bite, sip or meal is on its way, behind the running action: it gets a bounded
+        -- time to be reached. Past it the head counts as stalled, whatever it is (a
+        -- transfer, a book): a head that has not changed for that long has not progressed.
+        local key=intake or "carried"
+        local stall=state.takeOverStall
+        if not stall or stall.key~=key or stall.head~=head or now<stall.since then state.takeOverStall={key=key,head=head,since=now}; return false end
+        if now-stall.since<Tune.biteStallMs then return false end
+    else state.takeOverStall=nil end
+    -- Only with something to do instead.
+    local plan=takeOverPlan(player,state,now)
+    if not plan then return false end
+    local reason=(food>=4 or water>=4) and "away-critical" or "away-severe"
+    -- Our own bite right behind the stalled head: only the head goes, and the bite is next.
+    local cleared=intake and intake.autoMindfulInterject and at==2 and ActionYield.stopHeadForBite(player,state) or 0
+    if cleared==0 then
+        -- Everything queued goes. Somebody else's meal or dose waiting behind the stalled
+        -- head has not started, and what it leans on (a transfer, a drop that makes room, a
+        -- merged move) cannot be told apart reliably from the outside: Autopilot fetches the
+        -- food itself instead, so nothing is left half done. What is being eaten is never
+        -- reached here.
+        cleared=#queue
+        ISTimedActionQueue.clear(player)
+        state.pending=nil
+        state.takeOverHold={at=now,clears=0}
+        -- Our own bite cleared with the rest is no failed bite: no blocked wait before the next.
+        state.interject,state.interjectNext=nil,nil
+    end
+    state.takeOverStall=nil
+    -- A takeover that led to no care at all waits longer the next time.
+    local queued=state.tally and state.tally.queued or 0
+    local waitMs=Tune.takeOverRetryMs
+    if watch and watch.queued==queued then waitMs=math.min(Tune.takeOverLimitMs,watch.waitMs*2) end
+    state.takeOverWatch={at=now,waitMs=waitMs,queued=queued}
+    Controller.count(state,"takeovers")
+    Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
+        "intakeCleared",intake~=nil and not intake.autoMindfulInterject,"nextWaitS",waitMs/1000)
+    Decisions.note(state,"takeover","Autopilot took over: you are away and a need is severe. "..(plan=="inspect" and "Looking into a container for food or drink now."
+        or plan=="practice" and "Easing hunger with Yoga and Meditation now." or "Looking for food or drink now."))
+    return true
+end
+
 function Controller.update(player)
     local state = states[player]
     if not state or not player:isLocalPlayer() then return end
@@ -4700,17 +5061,24 @@ function Controller.update(player)
     end
     if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark then return end
     if state.aimStarted then state.idleSince = nil; return end
+    -- A takeover that left nothing queued and nothing running goes straight on into care in
+    -- this update: the queue stays empty only until the foreign work puts something back.
+    local freed
     if busy then
         state.mindfulnessWatch=nil
-        if state.recovery and state.mode~="treat" and state.active and occupied and not moving and Options.careBetween() then
-            Recovery.between(player,state,queue,now)
+        local took=state.recovery and state.mode~="treat" and state.active and occupied and not moving
+            and Controller.betweenActions(player,state,queue,now)
+        if took then queue=queueFor(player) end
+        freed=took and #queue==0 and not ActionYield.nativeBusy(player)
+        if not freed then
+            if took then return end
+            yieldToPlayer(player, state, lost and not occupied and not state.contextVisible and not moving, moving, unconfirmed)
+            if careHandoff then
+                noteCareWait(state, careUIWait or (unconfirmed and "Waiting for the game's animation flag to settle before care.")
+                    or "Waiting for your current action before care.")
+            end
+            return
         end
-        yieldToPlayer(player, state, lost and not occupied and not state.contextVisible and not moving, moving, unconfirmed)
-        if careHandoff then
-            noteCareWait(state, careUIWait or (unconfirmed and "Waiting for the game's animation flag to settle before care.")
-                or "Waiting for your current action before care.")
-        end
-        return
     end
     if player:isAsleep() then
         -- Asleep mid-read: the game cleared the queue, so the book goes back on waking.
@@ -4727,13 +5095,13 @@ function Controller.update(player)
             return
         end
         if not state.idleSince or now < state.idleSince then state.idleSince = now end
-        if now - state.idleSince < quietMs then return end
+        if now - state.idleSince < quietMs and not freed then return end
         Controller.traceResume(player,state,now,quietMs)
         state.yielding, state.idleSince, state.lostWithoutAction, state.pauseNotice = nil, nil, nil, nil
         if state.active then setPhase(state, "resuming", state.recovery and "Checking recovery needs now that the queue is free."
             or "Checking your current needs and training spot.") end
     end
-    if state.lastUpdate and now >= state.lastUpdate and now - state.lastUpdate < 250 then return end
+    if state.lastUpdate and now >= state.lastUpdate and now - state.lastUpdate < 250 and not freed then return end
     state.lastUpdate = now
     Controller.traceBeat(player,state)
     Controller.observeMindfulness(player,state,queue[1],now)
@@ -4785,6 +5153,7 @@ function Controller.update(player)
         end
     end
     if #queue > 0 then
+        if state.bagPark then state.bagPark.careAt = now end
         if state.lifestyleCourse then
             local course=state.lifestyleCourse
             if not course.received and LifestyleCare.receipt(player,course) then
@@ -5038,7 +5407,7 @@ function Controller.update(player)
         trip.stage = "care"
         Nearby.invalidate(player)
     end
-    local endedTraining = state.pending and (state.phase == "meditation" or state.phase == "yoga")
+    local endedTraining = state.pending and trainingPhase(state.phase)
     -- Standing is preparation, not a completed practice or care turn.
     -- At this point the normal foreign-action and native drain checks have
     -- passed; advance can recheck care and Lifestyle's gate immediately.
@@ -5076,10 +5445,10 @@ end
 -- menu or window can ask before offering it.
 local function admission(player, mode, tier, asking)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    if not modeTitles[mode] then return false, "Unknown training mode." end
+    if not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local ready, message = available(player, mode)
     if not ready then return false, message end
-    local tierKind=tierModes[mode]
+    local tierKind=Registry.tierKind(mode)
     if tierKind then
         if not Tiers.providerCompatible() then return false,"Numeric tier goals are not verified for this Lifestyle version." end
         local med,yoga=levels(player)
@@ -5114,7 +5483,7 @@ end
 
 local function begin(player, mode, collectNearby, tier, switching)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    if not modeTitles[mode] then return false, "Unknown training mode." end
+    if not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local old = stateFor(player)
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
     if old.active then return false, "Training is already active. Stop before changing the mode." end
@@ -5125,7 +5494,7 @@ local function begin(player, mode, collectNearby, tier, switching)
     -- or an action under way is the job's own to wait out, as when switching.
     local ready, message = admission(player, mode, tier, switching or Controller.resuming)
     if not ready then return false, message end
-    local tierKind=tierModes[mode]
+    local tierKind=Registry.tierKind(mode)
     local recovery=mode=="recovery" or mode=="treat"
     local medLevel, yogaLevel = levels(player)
     local state = {player = player, active = true, startedAt = getTimestampMs(), mode = mode, collectNearby = collectNearby == true, phase = "starting",
@@ -5200,7 +5569,7 @@ function Controller.launch(player, mode, collectNearby, tier)
     -- The job to carry on with is the one being switched to, even if the
     -- connection drops before it has started.
     Recovery.rememberJob(player,mode,tier)
-    Controller.stop(player,"Switching to "..modeTitles[mode]..".","switch")
+    Controller.stop(player,"Switching to "..modeTitle(mode)..".","switch")
     state.switchTo={mode=mode,collect=collectNearby,tier=tier,expires=getTimestampMs()+switchTimeout}
     local started,message=Controller.continueSwitch(player,state)
     return started~=false,message
@@ -5279,6 +5648,9 @@ function Controller.treat(player, part, choice)
     end
     return started,message
 end
+
+-- The controller's per-survivor state, for tests that need to read or seed it.
+function Controller.stateFor(player) return stateFor(player) end
 
 function Controller.status(player)
     if not player then return {active = false, phase = "idle", message = "No local survivor.", meditation = 0, yoga = 0} end
@@ -5405,9 +5777,9 @@ function Controller.resumeAfterLoad(player)
             -- Autopilot keeps the survivor going and hands back to the job as
             -- soon as it can start (Controller.handBack).
             handBacks[player]={mode=at.from,tier=at.fromTier,next=now+Controller.handBackMs}
-            Alerts.notice(player,"Autopilot took over","Could not carry on with "..(modeTitles[at.from] or at.from)
+            Alerts.notice(player,"Autopilot took over","Could not carry on with "..modeTitle(at.from)
                 ..(at.fromReason and (" yet: "..tostring(at.fromReason):gsub("%.%s*$","")) or " yet")
-                ..". Back to "..(modeTitles[at.from] or at.from).." as soon as it can start.")
+                ..". Back to "..modeTitle(at.from).." as soon as it can start.")
         end
         return
     end
@@ -5422,7 +5794,7 @@ function Controller.resumeAfterLoad(player)
     if fallback then
         at.from, at.fromTier, at.fromReason = at.mode, at.tier, message
         -- A job this version no longer knows is not carried on again.
-        if not modeTitles[at.from] then Recovery.rememberJob(player,nil); at.from=nil end
+        if not Registry.isMode(at.from) then Recovery.rememberJob(player,nil); at.from=nil end
         -- At once, not after another wait; Autopilot does not become the job to carry on with.
         at.mode, at.tier, at.why, at.at, at.tries, at.keep = "recovery", nil, "fallback", now-resumeAfterMs, 0, at.from~=nil
         return
@@ -5499,6 +5871,7 @@ if Events.OnTickEvenPaused then
         for player,state in pairs(states) do
             if state.active and player:isLocalPlayer() then
                 sampleInspection(player,state,queueFor(player),now)
+                Presence.paused(player)
                 if state.excursion and state.excursion.stallWatch then state.excursion.stallWatch.at=nil end
                 if state.lifestyleCourse and state.lifestyleCourse.stallWatch then state.lifestyleCourse.stallWatch.at=nil end
                 local strict=state.recoveryTier
@@ -5525,7 +5898,7 @@ Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFo
     restNaturally=restNaturally, sampleIdle=sampleRecoveryIdle, rememberOrigin=rememberOrigin, endurance=Endurance.read,
     resumeTier=Controller.resumeRecoveryTier, lookInside=Controller.lookInside, fetchWater=Controller.fetchWater,
     prepareTier=Controller.prepareTier, study=Controller.study,
-    idleHeld=Controller.idleHeld,
+    idleHeld=Controller.idleHeld, bagsHold=Controller.bagsHold,
     painReady=function(player,state,now) return wantsPainCare(player,state,now) end,
     prepareWalk=prepareScoutWalk,
     -- Borrow a tool for the kitchen: it goes back where it came from once lent=false.

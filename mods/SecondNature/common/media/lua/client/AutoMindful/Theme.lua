@@ -17,16 +17,21 @@ Theme.colors = {
     muted = rgb(0.62, 0.63, 0.63),
     -- Quiet, but still readable on a hovered row or over a bright scene.
     faint = rgb(0.50, 0.51, 0.51),
-    meditation = rgb(0.45, 0.76, 0.68),
-    yoga = rgb(0.93, 0.70, 0.36),
-    both = rgb(0.76, 0.76, 0.52),
     tier = rgb(0.72, 0.62, 0.90),
-    recovery = rgb(0.46, 0.68, 0.90),
-    care = rgb(0.92, 0.52, 0.56),
     good = rgb(0.49, 0.80, 0.49),
     warn = rgb(0.95, 0.72, 0.36),
     bad = rgb(0.93, 0.43, 0.38),
 }
+
+-- A job's accent is declared with the job: colors[<job id>] (and Autopilot's
+-- blue, colors.recovery, which other panels use as their plain accent) reads
+-- its registry entry. Required on use, because the registry reads this file.
+local registry
+setmetatable(Theme.colors, {__index = function(_, id)
+    if type(id) ~= "string" then return nil end
+    registry = registry or require("AutoMindful/Registry")
+    return registry.color(id)
+end})
 
 -- Log levels as colour (DecisionHistory.level): errors red, warnings amber,
 -- successes green, ordinary steps in text colour, waiting quieter.
@@ -53,9 +58,10 @@ end
 
 -- Shipped art first; a client-only loader that restores Lua without mounting
 -- loose images gets a symbol from the game's own texture packs instead.
-local stock = {
-    Yoga="Item_Dumbbell", Meditate="Item_Candle", Endurance="Moodle_Icon_Endurance", Mindful="FavoriteStar", Bandage="Item_Bandage",
-}
+-- Jobs declare their own fallback texture with the icon (Registry.define).
+-- The icon for anything that names none.
+Theme.defaultIcon = "Mindful"
+Theme.stock = {[Theme.defaultIcon]="FavoriteStar"}
 local cache = {}
 
 -- A texture still loading is fine: it appears a frame later. Treating it as
@@ -89,11 +95,12 @@ function Theme.file(path)
 end
 
 function Theme.icon(name)
-    return Theme.file("media/ui/AutoMindful/" .. name .. ".png") or lookup(stock[name])
+    return Theme.file("media/ui/AutoMindful/" .. name .. ".png") or lookup(Theme.stock[name]) or lookup("media/ui/Perks/" .. name .. ".png")
 end
 
 function Theme.preload()
-    for name in pairs(stock) do Theme.icon(name) end
+    require "AutoMindful/Registry"
+    for name in pairs(Theme.stock) do Theme.icon(name) end
 end
 
 local moodles = {

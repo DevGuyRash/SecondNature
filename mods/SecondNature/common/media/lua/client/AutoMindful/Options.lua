@@ -176,6 +176,8 @@ for _, row in ipairs({
         "Eat and drink between actions", "While you or another mod keep the queue busy, a carried bite or sip goes between two actions."},
     {"recoveryRefill", "Autopilot: keep carried bottles full", "Refills the bottles, canteens and water bags you carry, wear or hang on a belt (not ones inside a bag) at clean water. The game drinks from them by itself.",
         "Keep carried bottles full", "The game drinks from carried bottles by itself, so a full one keeps the survivor going when nothing else works."},
+    {"recoveryTakeover", "Autopilot: take over for severe needs", "From the third moodle of hunger or thirst, a bite or sip from what is carried goes right after your current action. Only once you are away (no input for the away period, or after I am going AFK), and only with something better to do (food or drink within reach, or Yoga and Meditation to ease hunger when there is nothing to eat), Autopilot stops what is queued, work and book you left behind included, and sees to the need; a mod that keeps refilling the queue does not win, and nothing is stopped while a bite or sip is being eaten or drunk or a menu, window or map is open (a meal stuck behind stalled work is cleared with it, and Autopilot eats instead). It never cuts into what you queue while you are here, and never interrupts while you move or aim.",
+        "Take over for severe needs", "From the third hunger or thirst moodle: eats or drinks what is carried after your action; only once you are away, it stops what is queued (even work you left running) for food, drink, or Yoga and Meditation, but never eating or drinking. Never while you are here, move or aim, or have a menu or map open."},
     {"recoveryBeds", "Autopilot: sleep in a bed when one is near", "Walks to a bed within the search radius and back afterwards. Off: sleeps on the spot.",
         "Sleep in a nearby bed", "Walks there and back. Off: sleeps on the spot."},
     {"recoveryLastResort", "Autopilot: drink unsafe water rather than die", "Only after a minute of Dying of Thirst with nothing clean left. It will make the survivor ill.",
@@ -196,12 +198,13 @@ for _, row in ipairs({
 end
 -- The window lists Autopilot's switches in this order.
 Options.autopilotToggles = {"recoveryFirstAid", "recoveryBetween", "recoveryRefill", "recoveryCook", "recoverySoup", "recoveryRotten", "recoveryBeds",
-    "recoveryLastResort", "recoverySound", "recoveryResume", "strictRecoveryTier"}
+    "recoveryLastResort", "recoverySound", "recoveryResume", "recoveryTakeover", "strictRecoveryTier"}
 local function ticked(id) return function() return recoveryTicks[id]:getValue() == true end end
 Options.firstAid = ticked("recoveryFirstAid")
 Options.careBetween, Options.refill, Options.useBeds = ticked("recoveryBetween"), ticked("recoveryRefill"), ticked("recoveryBeds")
 Options.lastResort, Options.alertSound, Options.resumeRecovery = ticked("recoveryLastResort"), ticked("recoverySound"), ticked("recoveryResume")
 Options.cookMeals, Options.makeSoup = ticked("recoveryCook"), ticked("recoverySoup")
+Options.takeOver = ticked("recoveryTakeover")
 Options.rottenRecipes = ticked("recoveryRotten")
 
 -- What Autopilot does once every need is met and nobody has touched the

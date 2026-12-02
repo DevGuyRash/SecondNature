@@ -8,6 +8,7 @@ require "ISMeditation/ZenWellnessContextMenu"
 require "TimedActions/WalkToTimedAction"
 local Controller = require "AutoMindful/Controller"
 local Jobs = require "AutoMindful/Jobs"
+local Registry = require "AutoMindful/Registry"
 local Grid = require "AutoMindful/Grid"
 local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
@@ -79,7 +80,7 @@ local function root(context, player, status)
     local option = context:addOption(label, nil, nil)
     if not option then return nil end
     option.autoMindful = true
-    option.iconTexture = Theme.icon(status.active and Jobs.icons[status.mode] or "Mindful")
+    option.iconTexture = Theme.icon(status.active and Registry.icon(status.mode) or Theme.defaultIcon)
     return submenu(context, option)
 end
 
@@ -113,7 +114,7 @@ function Menu.attach(context, player)
     local option = wellness:addOption(Theme.brand, nil, nil)
     if not option then return end
     option.autoMindful = true
-    option.iconTexture = Theme.icon("Mindful")
+    option.iconTexture = Theme.icon(Theme.defaultIcon)
     local menu = submenu(wellness, option)
     local offered = fillJobs(menu, player, status)
     menu:addOption("Show window", player, Window.open)
@@ -200,11 +201,12 @@ function Menu.fill(playerIndex, context, worldobjects, test)
         local menu = root(context, player, status)
         if menu then
             local ok, reason = Controller.check(player, "yoga")
-            local option = menu:addOption("Train Yoga here", player, practiseHere, "yoga", mat)
+            local label = "Train " .. Registry.title("yoga") .. " here"
+            local option = menu:addOption(label, player, practiseHere, "yoga", mat)
             if option then
-                option.iconTexture = Theme.icon("Yoga")
+                option.iconTexture = Theme.icon(Registry.icon("yoga"))
                 option.notAvailable = not ok
-                tip(menu, option, "Train Yoga here", not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
+                tip(menu, option, label, not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
             end
             menu:addOption("Show window", player, Window.open)
             Log.detail(player, "ui.menu", "place", "mat", "offered", "yoga", "blocked", not ok and reason or nil)

@@ -444,6 +444,12 @@ end
 
 local function adjacent(player, square) return Grid.reachable(player:getSquare(), square) end
 
+-- A walk away from bags set down for a practice waits until they are back on: the one
+-- rule lives in the controller (bagsHold). True when this walk must wait.
+local function held(player, state, square)
+    return square ~= nil and not adjacent(player, square) and P.bagsHold ~= nil and P.bagsHold(state)
+end
+
 -- A toggle that only ever moves the stove the way it was meant to: someone
 -- else may have switched it in the meantime.
 local function toggle(player, stove, on, dish, minutes, entry, lit)
@@ -611,6 +617,9 @@ function Kitchen.duty(player, state, now, walk)
             state.kitchenNotice = "The " .. Kitchen.heatName(stove) .. " is on. It will be turned off once it is safe to walk."
             return false
         end
+        -- A walk to the stove waits for bags set down for a practice: they go back on first
+        -- (the controller's rule), a moment, and the dish comes out once they are.
+        if held(player, state, stove:getSquare()) then return false end
         local take = all and present or ready
         local first = take[1]
         local name = first and (first:getDisplayName() .. (#take > 1 and (" and " .. (#take - 1) .. " more") or "")) or "the stove"
@@ -757,6 +766,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
         list[#list + 1] = {id = item:getID(), x = targetSquare:getX(), y = targetSquare:getY(), z = targetSquare:getZ(), type = item:getFullType()}
     end
     Log.event(player, "kitchen.setaside", "count", #chosen, "weight", freed, "to", Grid.key(targetSquare))
+    if held(player, state, targetSquare) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Setting a few things down to make room for cooking.", function()
         if not adjacent(player, targetSquare) and not luautils.walkAdj(player, targetSquare, true) then return end
         for _, item in ipairs(chosen) do transfer(player, item, inventory, target) end
@@ -808,6 +818,7 @@ function Kitchen.reclaim(player, state, now)
     end
     -- Records stay until each item is really back: the next look drops those in the pockets.
     Saved.set(player, "AutoMindfulSetAside", left)
+    if held(player, state, square) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Picking up what was set down for cooking.", function()
         if not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, found in ipairs(take) do transfer(player, found.item, found.container, inventory) end
@@ -1039,6 +1050,7 @@ function Kitchen.fetchStep(player, state, now, entry)
         return Kitchen.place(player, state, now, entry, stoveAt(entry))
     end
     local first = missing[1]
+    if held(player, state, Fetch.square(first)) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Getting what it takes to cook " .. entry.name .. ".", function()
         local square = Fetch.square(first)
         if square and not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
@@ -1077,6 +1089,7 @@ function Kitchen.place(player, state, now, entry, object)
         Log.event(player, "kitchen.unplaced", "carried", item ~= nil, "stove", entry.x .. ":" .. entry.y)
         return false
     end
+    if held(player, state, object:getSquare()) then return false end
     entry.stage = "starting"
     write(player, entry)
     local square = object:getSquare()
@@ -1187,6 +1200,7 @@ end
 function Kitchen.thaw(player, state, now)
     if not Options.cookMeals() or Kitchen.ledger(player) then return false end
     if state.thawNext and now < state.thawNext and state.thawNext - now <= Kitchen.policy.thawMs then return false end
+    local previous = state.thawNext
     state.thawNext = now + Kitchen.policy.thawMs
     local found = Kitchen.scan(player, skip(state), now)
     if #found.food > 0 or found.ready > 0 then return false end
@@ -1208,6 +1222,9 @@ function Kitchen.thaw(player, state, now)
         end
     end
     if #take == 0 then return false end
+    -- While the bags are being put back on the next look comes soon, not after ten
+    -- minutes; a walk that could not be queued keeps the full wait.
+    if held(player, state, Fetch.square(take[1])) then state.thawNext = previous; return false end
     Log.event(player, "kitchen.thaw", "count", #take, "first", Snap.item(take[1].item))
     local queued = P.ownBatch(player, state, "kitchen", "Taking " .. take[1].item:getDisplayName() .. " out of the freezer to thaw.", function()
         local square = Fetch.square(take[1])
@@ -1246,6 +1263,7 @@ function Kitchen.store(player, state, now)
     if not fridge then return false end
     local square = fridge.square
     Log.event(player, "kitchen.store", "count", #items, "fridge", square:getX() .. ":" .. square:getY())
+    if held(player, state, square) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Putting the leftovers in the fridge.", function()
         if not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, item in ipairs(items) do

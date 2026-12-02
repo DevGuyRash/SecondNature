@@ -323,4 +323,44 @@ test("passive deadlines follow the pinned mood flush, not a fixed 15 seconds or 
     assert(Care.receiptMinutes("health",9,1)==3)
 end)
 
+-- Yoga and Meditation as first-class relief: from the first moodle, behind the real remedy.
+-- Lifestyle's own numbers: Meditation starts at boredom 30 or less; hunger relief is Strong
+-- Mindfulness at Meditation rank 6.
+test("hunger moodle 1 with no food confirmed and Meditation rank 6: Meditation at the first tier", function()
+    local input = sample(strongInput({hunger=0.10, hungerLevel=1, boredom=5, yogaReady=false}))
+    local course = Care.choose(input)
+    assert(course and course.kind == "meditation" and course.need == "mindfulness" and course.stat == "HUNGER")
+    input.confirmedFood = true
+    assert(not Care.choose(input), "real food first: Meditation is not chosen while food is confirmed")
+    input.confirmedFood, input.meditationRank = false, 5
+    assert(not Care.choose(input), "below rank 6 Lifestyle gives no hunger relief")
+end)
+
+test("boredom with no book: Yoga at once; a confirmed book first", function()
+    local input = sample({recovery=true, boredom=40, yogaRank=4, meditationReady=false})
+    assertCourse(input, "yoga", "boredom", "BOREDOM")
+    input.reading = "confirmed"
+    assert(not Care.choose(input), "a book at hand comes before Yoga")
+end)
+
+test("hungry, no food, boredom above Meditation's gate: Yoga is the unlocking step, repeated by the caller", function()
+    local input = sample(strongInput({hunger=0.10, hungerLevel=1, boredom=100, meditationReady=false, yogaRank=10,
+        hungerBridge=true, nextAt=999999}))
+    local course = Care.choose(input)
+    assert(course and course.kind == "yoga" and course.need == "boredom" and course.hungerPrerequisite == true,
+        "even inside the cooldown, the bridge is Yoga")
+    input.hungerBridge = nil
+    assert(not Care.choose(input), "the caller closes the bridge once a session did not lower boredom")
+    input.hungerBridge, input.boredom = true, 30
+    assert(not Care.choose(input), "at the gate it is Meditation's turn, not Yoga's")
+    input.boredom, input.confirmedFood = 100, true
+    assert(not Care.choose(input), "food confirmed: no practice for hunger")
+    input.confirmedFood, input.meditationRank = false, 5
+    assert(not Care.choose(input), "no Mindfulness for hunger below rank 6, so no bridge")
+    input.meditationRank, input.mindTier = 6, 2
+    assert(not Care.choose(input), "Strong Mindfulness already active")
+    input.mindTier, input.reading = 0, "confirmed"
+    assert(not Care.choose(input), "a book comes first")
+end)
+
 print("PASS " .. count .. " practice-care policy cases")

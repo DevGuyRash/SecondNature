@@ -78,7 +78,10 @@ local function survivor(x,y)
     return p
 end
 local phase
+local bagsParked=false
 local parts={available=function() return false end, stat=function(p,k) return p.values[k] or 0 end,
+    -- Bags set down for a practice: the controller's rule that a walk away waits for them.
+    bagsHold=function() return bagsParked end,
     setPhase=function(state,name,message) state.phase,state.message=name,message end,
     ownBatch=function(player,state,name,message,fn)
         queued={}
@@ -1600,4 +1603,94 @@ do
     p.inventory.hasRoomFor=roomy
     Options.makeSoup=function() return false end
     passed("too much carried for a dish: things are set down near the kitchen and picked up again afterwards")
+end
+
+do
+    -- Bags lying on the floor go back on before the walk to a stove; a stove next to the
+    -- survivor needs no walk and is not held up.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    local far=stove(6,0)
+    local raw=T.add(p.inventory,food())
+    bagsParked=true
+    walks=0
+    assert(not Kitchen.meal(p,s,1000) and walks==0 and #queued==0 and s.pending==nil,"no walk away from the parked bags")
+    local entry=Kitchen.ledger(p)
+    assert(entry==nil or entry.stage~="starting","nothing recorded as started")
+    bagsParked=false
+    assert(Kitchen.meal(p,s,1100) and walks==1,"once the bags are back on, the walk to the stove")
+    run(); s.pending=nil
+    squares={}
+    local q=survivor(0,0); local t=state()
+    local near=stove(1,0)
+    T.add(q.inventory,food())
+    bagsParked=true
+    walks=0
+    assert(Kitchen.meal(q,t,2000) and walks==0,"next to the stove nothing is walked, so nothing is held")
+    bagsParked=false
+    run(); t.pending=nil
+    passed("a walk to a stove waits for bags set down for a practice")
+end
+
+do
+    -- The dish comes out of a stove six squares away only once the bags set down for a practice are back on.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    local oven=stove(1,0)
+    local raw=T.add(p.inventory,food())
+    assert(Kitchen.meal(p,s,1000)); run(); Kitchen.settle(p,s,1100); s.pending=nil
+    local far=square(7,0)
+    function p:getSquare() return far end
+    raw.time,raw.cooked=31,true
+    bagsParked=true; walks=0; queued={}
+    assert(not Kitchen.duty(p,s,3000,true) and walks==0 and #queued==0 and s.pending==nil,"no walk away from the parked bags")
+    assert(Kitchen.ledger(p).stage=="cooking","the plan is unchanged: still to be taken out")
+    bagsParked=false
+    assert(Kitchen.duty(p,s,3100,true) and walks==1,"once the bags are back on, the walk to the stove")
+    run(); s.pending=nil
+    assert(p.inventory:contains(raw) and not oven.on,"the dish came out and the stove went off")
+    passed("retrieving a cooked dish waits for bags set down for a practice")
+end
+
+do
+    -- The ten-minute thaw wait starts when the walk to the freezer does, not while the bags are being put back on.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    stove(1,0)
+    local freezer=T.container(6,0); freezer.square=square(6,0)
+    function freezer:getType() return "freezer" end
+    function freezer:isPowered() return true end
+    freezer.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return freezer end}}
+    local frozen=T.add(freezer,food({name="Chicken",frozen=true}))
+    bagsParked=true; walks=0; queued={}
+    assert(not Kitchen.thaw(p,s,1000) and walks==0 and #queued==0,"no walk to the freezer from the parked bags")
+    assert(s.thawNext==nil,"no cooldown for a walk that did not start")
+    bagsParked=false
+    assert(Kitchen.thaw(p,s,1100) and walks==1,"once the bags are back on, the walk starts")
+    assert(s.thawNext==1100+Kitchen.policy.thawMs,"and only now the ten minutes begin: "..tostring(s.thawNext))
+    passed("the freezer walk sets its thaw cooldown only when it really starts")
+end
+
+do
+    -- A freezer with no reachable tile beside it: the game's walkAdj refuses (luautils.lua returns false
+    -- when no adjacent square can be walked to), nothing is queued, and the full wait still applies, so
+    -- the route is not tried again on every care update.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    stove(1,0)
+    local freezer=T.container(6,0); freezer.square=square(6,0)
+    function freezer:getType() return "freezer" end
+    function freezer:isPowered() return true end
+    freezer.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return freezer end}}
+    T.add(freezer,food({name="Chicken",frozen=true}))
+    local oldWalk=luautils.walkAdj
+    luautils.walkAdj=function() walks=walks+1; return false end
+    bagsParked=false; walks=0; queued={}
+    Kitchen.thaw(p,s,1000); run(); s.pending=nil
+    local tries=walks
+    for t=1250,3500,250 do Kitchen.thaw(p,s,t); run(); s.pending=nil end
+    luautils.walkAdj=oldWalk
+    assert(tries==1 and walks==1,"one route attempt, not one per update: "..walks)
+    assert(s.thawNext==1000+Kitchen.policy.thawMs,"the full wait: "..tostring(s.thawNext))
+    passed("an unreachable freezer keeps the full thaw wait")
 end

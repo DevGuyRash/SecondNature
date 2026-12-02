@@ -305,4 +305,44 @@ function Memory.forget(memory,target)
     end
 end
 
+-- What a visit to a container decided, kept for this session only (never saved, and gone
+-- when the container is: a reload makes a new container object). The game never says a
+-- multiplayer container is empty, so "looked empty" is a decision with a time to look
+-- again, not proof (a server's own Lua can add items without sending them): the first
+-- empty look is checked once more later, the second stands. Anything in it, or a
+-- different sprite, type, slot or square (the key says all of those), ends the verdict.
+local RECHECK_MS, FINAL_LOOKS = 10 * 60 * 1000, 2
+
+function Memory.lookedEmpty(memory, key, container, now)
+    if type(memory) ~= "table" or type(key) ~= "string" or not container or not finite(now) then return false end
+    memory.verdicts = memory.verdicts or {}
+    local old = memory.verdicts[key]
+    if old and old.container ~= container then old = nil end
+    local looks = (old and old.looks or 0) + 1
+    memory.verdicts[key] = {container = container, at = now, looks = looks,
+        recheckAt = looks < FINAL_LOOKS and now + RECHECK_MS or nil}
+    return true
+end
+
+-- "empty": decided, never a target; "recheck": looked empty once, a second look is due;
+-- "looked": looked empty, not yet due; nil: no verdict (or one that no longer holds).
+function Memory.verdict(memory, key, container, now)
+    local record = type(memory) == "table" and memory.verdicts and memory.verdicts[key]
+    -- Another container under the same key (two on one tile with no way to tell them apart, or a
+    -- reloaded one) has no verdict of its own, and does not end this one's.
+    if not record or record.container ~= container then return nil end
+    local items = container.getItems and container:getItems()
+    if not finite(now) or now < record.at or not items or items:size() > 0 then
+        memory.verdicts[key] = nil
+        return nil
+    end
+    if not record.recheckAt then return "empty", record end
+    if now >= record.recheckAt then return "recheck", record end
+    return "looked", record
+end
+
+function Memory.forgetVerdict(memory, key)
+    if type(memory) == "table" and memory.verdicts then memory.verdicts[key] = nil end
+end
+
 return Memory

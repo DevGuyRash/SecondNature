@@ -1,5 +1,9 @@
--- Bounded, read-only discovery. Missing multiplayer contents are unknown, not
--- empty. Only native adjacent interaction may request or generate those contents.
+-- Bounded, read-only discovery. A container the game has not explored is unknown:
+-- only native adjacent interaction may request or generate its contents. An explored
+-- one with no items is empty, in multiplayer too (every world container streams in
+-- explored, with its contents, as its chunk loads). Indoors the search is the whole
+-- place (every room joined by doors, openings and stairs, on every stair-connected
+-- floor within the settings); outdoors it is the radius around the survivor's floor.
 local Consumables = require "AutoMindful/Consumables"
 local Supplies = require "AutoMindful/Supplies"
 local Fluids = require "AutoMindful/Fluids"
@@ -8,9 +12,10 @@ local Grid = require "AutoMindful/Grid"
 local PainCare = require "AutoMindful/PainCare"
 local ScoutMemory = require "AutoMindful/ScoutMemory"
 local SurvivalRoute = require "AutoMindful/SurvivalRoute"
+local Places = require "AutoMindful/Places"
 local Nearby = {}
 local Needs = require "AutoMindful/SurvivalNeeds"
-local snapshots = {}
+local snapshots, offFloor = {}, {}
 
 local key = Grid.key
 
@@ -51,21 +56,32 @@ local snapshotMs = 3000
 
 function Nearby.invalidate(player)
     snapshots[player] = nil
+    offFloor[player] = nil
 end
 
-local function scanNearby(player, originSquare, radius, force)
-    local result = {food = {}, water = {}, literature = {}, pain = {}, waterSources = {},
-        unknownTargets = {}, containerCount = 0, unloadedSquares = 0, cooldownLiterature = 0, potentialBulk = 0}
-    local here = player:getSquare()
-    if not here or not originSquare or here:getZ() ~= originSquare:getZ() then return result end
-    radius = normalizedRadius(radius)
-    local now, originKey = getTimestampMs(), key(originSquare)
-    result.radius, result.scannedAt = radius, now
-    local cached = snapshots[player]
-    if not force and cached and cached.originKey == originKey and cached.radius == radius
-            and cached.client == isClient() and now >= cached.time and now - cached.time < snapshotMs then
-        return cached.result
+-- A tall building is read in at most this many tiles per pass, and what is on floors other
+-- than the origin's is kept this long (the origin's own floor is read afresh whenever the
+-- snapshot expires).
+local MAX_TILES, MAX_OFF_FLOOR_TILES, offFloorMs = 8000, 16000, 10000
+local LISTS = {"food", "water", "literature", "pain", "waterSources", "unknownTargets", "emptyTargets"}
+local COUNTS = {"unloadedSquares", "containerCount", "cooldownLiterature", "potentialBulk"}
+
+local function emptyResult()
+    local result = {unloadedSquares = 0, containerCount = 0, cooldownLiterature = 0, potentialBulk = 0}
+    for _, name in ipairs(LISTS) do result[name] = {} end
+    return result
+end
+
+local function absorb(result, partial)
+    for _, name in ipairs(LISTS) do
+        local into = result[name]
+        for _, entry in ipairs(partial[name]) do into[#into + 1] = entry end
     end
+    for _, name in ipairs(COUNTS) do result[name] = result[name] + partial[name] end
+end
+
+-- Reads squares into a result: what each holds, deduplicated across the squares it is given.
+local function collector(player, result)
     local seenContainers, seenItems, seenWater, seenVehicles = {}, {}, {}, {}
     local function visitItem(item, square, container, part, scopedKey, storageScoped)
         if not item or seenItems[item] then return end
@@ -97,11 +113,15 @@ local function scanNearby(player, originSquare, radius, force)
         local suffix=not part and ScoutMemory.storageSuffix(container,square) or nil
         local scopedKey=key(square)..(suffix or (part and ":vehicle:"..tostring(part:getVehicle():getId())..":"..tostring(part:getIndex()) or ""))
         local items = container:getItems()
-        -- isExplored can become true before the MP server sends its contents.
-        -- An empty replicated list never establishes confirmed emptiness here.
-        if not container:isExplored() or (isClient() and items:size() == 0) then
+        if not container:isExplored() then
+            -- Not yet opened through the game's loot path: its contents are unknown.
             result.unknownTargets[#result.unknownTargets + 1] = {
                 square=square,key=scopedKey,container=container,unknown=true,part=part,storageScoped=suffix~=nil}
+        elseif items:size() == 0 then
+            -- Explored with nothing in it is empty, on a client too. A looked-empty verdict
+            -- (ScoutMemory) may still schedule one later look.
+            result.emptyTargets[#result.emptyTargets + 1] = {
+                square=square,key=scopedKey,container=container,part=part,storageScoped=suffix~=nil}
         end
         for index=0,items:size()-1 do visitItem(items:get(index),square,container,part,scopedKey,suffix~=nil) end
     end
@@ -139,47 +159,124 @@ local function scanNearby(player, originSquare, radius, force)
         end
         return edges
     end
-    local layout={originKey,"/",tostring(radius),"/"}
+    -- within(area): whether a vehicle storage area counts (the radius, outdoors).
+    return function(square, within)
+        if not permitted(player, square, false) then return "!" end
+        local edges=visitObjects(square:getObjects(), square, false)
+        visitObjects(square:getWorldObjects(), square, true)
+        if permitted(player, square, true) and square.getStaticMovingObjects then
+            local bodies = square:getStaticMovingObjects()
+            for index = 0, bodies:size() - 1 do
+                local body = bodies:get(index)
+                if Storage.safeCorpse(body) then visitContainer(body:getContainer(), square) end
+            end
+        end
+        local vehicle = square.getVehicleContainer and square:getVehicleContainer()
+        if vehicle and not seenVehicles[vehicle] then
+            seenVehicles[vehicle] = true
+            for index = 0, vehicle:getPartCount() - 1 do
+                local part = vehicle:getPartByIndex(index)
+                local eligible, area = Storage.vehiclePart(part)
+                if eligible and area:getZ() == square:getZ() and Storage.permitted(player, area)
+                        and Storage.permitted(player, vehicle:getSquare()) and (not within or within(area)) then
+                    visitContainer(part:getItemContainer(), area, part)
+                end
+            end
+        end
+        return SurvivalRoute.tileState(square,vehicle)..edges
+    end
+end
+
+local function roomOf(square)
+    local room = square.getRoom and square:getRoom()
+    return room and room.getRoomDef and room:getRoomDef() or nil
+end
+
+-- The place's rooms on floors other than the origin's, kept offFloorMs. Their tiles go through
+-- one collector, so a container seen twice counts once.
+local function offFloorPart(player, scope, z, force, from)
+    local floors, any = {}, false
+    for _, level in ipairs(scope.floors) do
+        if level ~= z then floors[level] = true; any = true end
+    end
+    if not any then return nil end
+    local now = getTimestampMs()
+    local id = scope.key .. "|" .. z
+    local cached = offFloor[player]
+    if not force and cached and cached.id == id and cached.client == isClient() and now >= cached.time
+            and now - cached.time < offFloorMs then
+        return cached.result
+    end
+    local part = emptyResult()
+    local visit = collector(player, part)
+    local cell = getCell()
+    local tiles, truncated = Places.eachTile(scope, floors, MAX_OFF_FLOOR_TILES, function(x, y, level)
+        local square = cell:getGridSquare(x, y, level)
+        if not square then part.unloadedSquares = part.unloadedSquares + 1 else visit(square) end
+    end, from)
+    part.truncated, part.tiles = truncated, tiles
+    offFloor[player] = {id = id, client = isClient(), time = now, result = part}
+    return part
+end
+
+local function scanNearby(player, originSquare, radius, force)
+    local result = emptyResult()
+    local here = player:getSquare()
+    if not here or not originSquare then return result end
+    local scope = Places.scope(originSquare)
+    -- Off the origin's floor only inside the place the origin is in (a trip down the stairs
+    -- and back); anywhere else the origin's floor is the pin it always was.
+    if here:getZ() ~= originSquare:getZ() and not (scope and Places.contains(scope, here)) then return result end
+    radius = normalizedRadius(radius)
+    local now, originKey = getTimestampMs(), key(originSquare)
+    local scopeKey = scope and scope.key or nil
+    result.radius, result.scannedAt, result.scope, result.scopeKey = radius, now, scope, scopeKey
+    local cached = snapshots[player]
+    if not force and cached and cached.originKey == originKey and cached.radius == radius and cached.scopeKey == scopeKey
+            and cached.client == isClient() and now >= cached.time and now - cached.time < snapshotMs then
+        return cached.result
+    end
+    local started = getTimestampMs()
+    local visit = collector(player, result)
+    local layout={originKey,"/",tostring(radius),"/",scopeKey or "","/"}
     local ox, oy, z = originSquare:getX(), originSquare:getY(), originSquare:getZ()
     local cell = getCell()
+    local reach = radius * radius
+    local function within(area)
+        local ax, ay = area:getX() - ox, area:getY() - oy
+        return ax * ax + ay * ay <= reach
+    end
+    -- The open ground within the radius on this floor (the whole disc when there is no place).
     for x = ox - radius, ox + radius do
         for y = oy - radius, oy + radius do
             local dx, dy = x - ox, y - oy
-            if dx * dx + dy * dy <= radius * radius then
+            if dx * dx + dy * dy <= reach then
                 local square = cell:getGridSquare(x, y, z)
                 if not square then result.unloadedSquares = result.unloadedSquares + 1; layout[#layout+1]="?"
-                elseif permitted(player, square, false) then
-                    local edges=visitObjects(square:getObjects(), square, false)
-                    visitObjects(square:getWorldObjects(), square, true)
-                    if permitted(player, square, true) and square.getStaticMovingObjects then
-                        local bodies = square:getStaticMovingObjects()
-                        for index = 0, bodies:size() - 1 do
-                            local body = bodies:get(index)
-                            if Storage.safeCorpse(body) then visitContainer(body:getContainer(), square) end
-                        end
-                    end
-                    local vehicle = square.getVehicleContainer and square:getVehicleContainer()
-                    layout[#layout+1]=SurvivalRoute.tileState(square,vehicle)..edges
-                    if vehicle and not seenVehicles[vehicle] then
-                        seenVehicles[vehicle] = true
-                        for index = 0, vehicle:getPartCount() - 1 do
-                            local part = vehicle:getPartByIndex(index)
-                            local eligible, area = Storage.vehiclePart(part)
-                            if eligible and area:getZ() == z and Storage.permitted(player, area)
-                                    and Storage.permitted(player, vehicle:getSquare()) then
-                                local ax, ay = area:getX() - ox, area:getY() - oy
-                                if ax * ax + ay * ay <= radius * radius then
-                                    visitContainer(part:getItemContainer(), area, part)
-                                end
-                            end
-                        end
-                    end
-                else layout[#layout+1]="!" end
+                elseif not scope or not roomOf(square) then layout[#layout+1]=visit(square, within) end
             end
         end
     end
+    -- The place's own rooms on this floor, however far across the building.
+    if scope and scope.floorSet[z] then
+        local tiles, truncated = Places.eachTile(scope, {[z]=true}, MAX_TILES, function(x, y, level)
+            local square = cell:getGridSquare(x, y, level)
+            if not square then result.unloadedSquares = result.unloadedSquares + 1; layout[#layout+1]="?"
+            else layout[#layout+1]=visit(square) end
+        end, {x = ox, y = oy, z = z})
+        result.truncated, result.tiles = truncated, tiles
+    end
     result.routeLayout=table.concat(layout)
-    snapshots[player] = {originKey = originKey, radius = radius, client = isClient(), time = now, result = result}
+    local part = scope and offFloorPart(player, scope, z, force, {x = ox, y = oy, z = z})
+    if part then
+        absorb(result, part)
+        result.truncated = result.truncated or part.truncated
+        result.tiles = (result.tiles or 0) + (part.tiles or 0)
+    end
+    -- What a scan of a tall building cost, for the Log (Nearby.onScan is set by the controller).
+    result.scanMs = getTimestampMs() - started
+    if scope and Nearby.onScan then pcall(Nearby.onScan, result, player) end
+    snapshots[player] = {originKey = originKey, radius = radius, scopeKey = scopeKey, client = isClient(), time = now, result = result}
     return result
 end
 
@@ -188,14 +285,19 @@ function Nearby.routeEvidence(player,origin,radius,area)
     area=area or Nearby.scan(player,origin,radius)
     -- The layout starts with its origin, so a new training spot is a new answer;
     -- a source refused part-way along a trip is still refused back at home.
-    if here and area and area.routeLayout then return area.routeLayout, key(origin).."/"..tostring(radius) end
+    if here and area and area.routeLayout then
+        return area.routeLayout, key(origin).."/"..tostring(radius)..(area.scopeKey and "/"..area.scopeKey or "")
+    end
 end
 
-function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems)
+-- memory: the survivor's ScoutMemory table, for looked-empty verdicts and the walk's progress.
+function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems, memory)
     if kind ~= "food" and kind ~= "water" and kind ~= "literature" and kind ~= "pain" then return nil end
     local here = player:getSquare()
-    if not here or not originSquare or here:getZ() ~= originSquare:getZ() then return nil end
+    if not here or not originSquare then return nil end
     local snapshot = Nearby.scan(player, originSquare, radius)
+    -- Another floor of the same place is fine; anywhere else the origin's floor is the pin.
+    if here:getZ() ~= originSquare:getZ() and not (snapshot.scope and Places.contains(snapshot.scope, here)) then return nil end
     rejectedTargets = rejectedTargets or {}
     rejectedItems=rejectedItems or {}
     local now=getTimestampMs()
@@ -216,23 +318,26 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         for _, entry in ipairs(entries) do
             local square = entry.square
             local dx, dy = square:getX() - here:getX(), square:getY() - here:getY()
+            local dz = math.abs(square:getZ() - here:getZ())
             local targetKey = (entry.unknown and "unknown:" or kind .. ":") .. entry.key
             local rejection=SurvivalRoute.blocked(rejectedTargets,targetKey,entry,routeLayout,now)
                 or SurvivalRoute.roomBlocked(rejectedTargets,square,here,routeLayout,now)
             -- The adjacent drink pass uses native wall-corrected reach to a
             -- fixture's part, not just distance to its uncorrected tile.
-            if not rejection and (allowAdjacent or math.abs(dx)>1 or math.abs(dy)>1
+            if not rejection and (allowAdjacent or dz>0 or math.abs(dx)>1 or math.abs(dy)>1
                     or (entry.object and not SurvivalRoute.waterInReach(player,here,square))
                     or (entry.part and not Storage.vehicleAccessible(player,entry.part))
                     or (not entry.object and not entry.part and square~=here and not here:canReachTo(square))) then
                 local distance = dx * dx + dy * dy
+                -- Another floor is farther by 12 tiles a floor, as the walk's sections are ranked.
+                if dz > 0 then distance = (math.sqrt(distance) + 12 * dz) ^ 2 end
                 if (not best or distance < best.distance or (distance == best.distance and (targetKey < best.key
                         or (targetKey == best.key and entry.object and entry.item and entry.item == best.item and not best.object))))
                         and usable(entry) then
                     -- Do not mutate the shared snapshot while choosing targets.
                     best = {square = square, key = targetKey, distance = distance, routeLayout=routeLayout, routeScope=routeScope,
                         unknown = entry.unknown, container = entry.container, storageScoped = entry.storageScoped,
-                        item = entry.item, object = entry.object, part = entry.part}
+                        item = entry.item, object = entry.object, part = entry.part, recheck = entry.recheck}
                 end
             end
         end
@@ -242,7 +347,31 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if kind == "water" then best = choose(snapshot.waterSources, false, best) end
     if best then return best end
     -- Pain care only scouts known medicine; never rummage blind for a dose.
-    if kind ~= "pain" and not onlyWorldWater then return choose(snapshot.unknownTargets, true) end
+    if kind == "pain" or onlyWorldWater then return nil end
+    local unknown = choose(snapshot.unknownTargets, true)
+    if unknown then return unknown end
+    -- A container that looked empty once is looked into once more, later (ScoutMemory).
+    local due = {}
+    for _, entry in ipairs(snapshot.emptyTargets) do
+        if ScoutMemory.verdict(memory, entry.key, entry.container, now) == "recheck" then
+            due[#due + 1] = {square=entry.square,key=entry.key,container=entry.container,part=entry.part,
+                storageScoped=entry.storageScoped,unknown=true,recheck=true}
+        end
+    end
+    local recheck = choose(due, true)
+    if recheck then return recheck end
+    -- Nothing in the loaded place has what is needed: walk its rooms (Places.nextExplore).
+    local scope = snapshot.scope
+    if not scope then return nil end
+    local target, left = Places.nextExplore(scope, here, Places.progress(memory, scope), {
+        permitted = function(square) return Storage.permitted(player, square) end,
+        skip = function(exploreKey)
+            local id = "unknown:" .. exploreKey
+            return SurvivalRoute.blocked(rejectedTargets, id, {key = id}, routeLayout, now)
+        end})
+    if not target then return nil end
+    return {square = target.square, key = "unknown:" .. target.key, distance = 0, routeLayout = routeLayout, routeScope = routeScope,
+        unknown = true, explore = target, left = left}
 end
 
 -- One scan is one batch for Consumables: what every item in it shares is looked up once.

@@ -355,7 +355,7 @@ test("from the third food or thirst moodle the wait is capped near a minute; bel
         end
     end
 end)
-test("a container that ends unconfirmed twice in a row is set aside for a while, with a flat wait that does not double",function()
+test("a container that ends unconfirmed twice in a row is set aside for a while, and is not counted twice",function()
     local p=survivor({level=2,hunger=.5})
     local state=C.stateFor(p)
     local t0=T.now
@@ -366,16 +366,25 @@ test("a container that ends unconfirmed twice in a row is set aside for a while,
     for _,source in pairs(record.sources) do
         assert(source.asideUntil and source.asideUntil>=t0+1000+299000)
     end
-    -- A source that never asks the set-aside still cannot be inspected over and over:
-    -- the need's own wait starts, flat at a minute however often it fails again.
+    -- The back-off counts distinct containers tried (the user's words: "a rejected target does
+    -- not count again"): A twice, or again later, is one container and starts no wait.
     local rec=state.scoutBackoff.food
-    assert(rec.count>=3 and rec.nextAt==t0+1000+60000,tostring(rec.nextAt))
-    assert(C.scoutCooling(p,state,"food",t0+30000) and not C.scoutCooling(p,state,"food",t0+62000))
+    assert(rec.count==1 and not rec.nextAt,"A is one container, tried twice: "..tostring(rec.count))
+    assert(not C.scoutCooling(p,state,"food",t0+30000),"one container never starts the wait")
     C.noteBlindTrip(p,state,trip("A"),t0+70000)
     C.noteBlindTrip(p,state,trip("A"),t0+140000)
-    assert(rec.nextAt==t0+140000+60000,"flat, not doubled: "..tostring(rec.nextAt-t0-140000))
-    -- A trip with no container key never reads a missing streak.
-    C.noteBlindTrip(p,state,{kind="food",target={unknown=true}},t0+150000)
+    assert(rec.count==1 and not C.scoutCooling(p,state,"food",t0+150000),"a repeat is not one more")
+    -- Three different containers are what start it.
+    C.noteBlindTrip(p,state,trip("B"),t0+150000)
+    assert(rec.count==2 and not C.scoutCooling(p,state,"food",t0+151000))
+    C.noteBlindTrip(p,state,trip("C"),t0+152000)
+    assert(rec.count==3 and rec.nextAt==t0+152000+60000 and C.scoutCooling(p,state,"food",t0+160000))
+    -- A trip with no container key never reads a missing streak, and counts as one more.
+    C.noteBlindTrip(p,state,{kind="food",target={unknown=true}},t0+170000)
+    assert(rec.count==4)
+    -- A step of the walk through the place's rooms is not a blind look.
+    C.noteBlindTrip(p,state,{kind="food",target={unknown=true,explore={},key="unknown:explore:x"}},t0+171000)
+    assert(rec.count==4,"exploring is not a blind container trip")
     C.stop(p)
 end)
 test("the set-aside holds against a later failure's shorter wait, and ends",function()

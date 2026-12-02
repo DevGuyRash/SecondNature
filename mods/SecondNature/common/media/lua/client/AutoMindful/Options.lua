@@ -144,6 +144,57 @@ local radius = settings:getOption("searchRadius") or settings:addSlider("searchR
     "Nearby search radius (tiles)", 2, 30, 1, 10,
     "Search distance from the original training spot for each care trip. Default: 10 tiles. The route itself may be longer.")
 
+-- Where indoors a trip may look (Places.lua). Outdoors the radius above applies. Sensible
+-- defaults: the whole building the survivor stands in, every stair-connected floor.
+Options.scopeEntries = {
+    {id = "building", label = "Whole building", short = "Building",
+        help = "Every room joined to this one by doors, openings and stairs, on every floor the stairs reach (a locked or barricaded inside door is a wall)."},
+    {id = "floor", label = "This floor", short = "Floor", help = "Only the rooms of this place on the floor you are on."},
+    {id = "room", label = "This room", short = "Room", help = "Only this room, and the rooms open to it with no wall between."},
+}
+local scope = settings:getOption("searchScope")
+if not scope then
+    scope = settings:addComboBox("searchScope", "Indoors, search",
+        "Where a supply trip looks when you are inside a building. Default: the whole building, floor by floor. Outdoors the search radius applies, and other buildings are not searched.")
+    for _, entry in ipairs(Options.scopeEntries) do scope:addItem(entry.label) end
+    scope:setValue(1)
+end
+function Options.scopeIndex()
+    local index = tonumber(scope:getValue())
+    return index and Options.scopeEntries[index] and index or 1
+end
+function Options.searchScope() return Options.scopeEntries[Options.scopeIndex()].id end
+choices("searchScope", Options.scopeEntries, Options.scopeIndex)
+
+-- Floors above and below the survivor's that a building search may reach; no limit by default.
+Options.floorLimits = {false, 0, 1, 2, 3, 5}
+local function floorLimit(id, label, help)
+    local option = settings:getOption(id)
+    local entries = {}
+    for index, limit in ipairs(Options.floorLimits) do
+        entries[index] = {label = limit == false and "No limit" or limit == 0 and "None" or limit == 1 and "1 floor" or limit .. " floors",
+            short = limit == false and "No limit" or tostring(limit)}
+    end
+    if not option then
+        option = settings:addComboBox(id, label, help)
+        for _, entry in ipairs(entries) do option:addItem(entry.label) end
+        option:setValue(1)
+    end
+    local function index()
+        local value = tonumber(option:getValue())
+        return value and Options.floorLimits[value] ~= nil and value or 1
+    end
+    choices(id, entries, index)
+    return function() local limit = Options.floorLimits[index()]; return limit ~= false and limit or nil end
+end
+Options.searchFloorsUp = floorLimit("searchFloorsUp", "Indoors, floors up to search",
+    "How many floors above yours a building search reaches. Default: no limit (a research base, all of it).")
+Options.searchFloorsDown = floorLimit("searchFloorsDown", "Indoors, floors down to search",
+    "How many floors below yours (basements) a building search reaches. Default: no limit.")
+Options.windowText.searchScope = {"Indoors, search", "Whole building, this floor or this room. Outdoors the radius applies."}
+Options.windowText.searchFloorsUp = {"Floors up", "How many floors above yours an indoor search reaches."}
+Options.windowText.searchFloorsDown = {"Floors down", "How many floors below yours an indoor search reaches."}
+
 -- Recovery's own switches. Every one is safe to leave on; each is here because
 -- someone will want the survivor to behave differently.
 Options.awayMinutes = {1, 3, 5, 10}

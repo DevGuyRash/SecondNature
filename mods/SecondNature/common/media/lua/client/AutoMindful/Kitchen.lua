@@ -617,6 +617,9 @@ function Kitchen.duty(player, state, now, walk)
             state.kitchenNotice = "The " .. Kitchen.heatName(stove) .. " is on. It will be turned off once it is safe to walk."
             return false
         end
+        -- A walk to the stove waits for bags set down for a practice: they go back on first
+        -- (the controller's rule), a moment, and the dish comes out once they are.
+        if held(player, state, stove:getSquare()) then return false end
         local take = all and present or ready
         local first = take[1]
         local name = first and (first:getDisplayName() .. (#take > 1 and (" and " .. (#take - 1) .. " more") or "")) or "the stove"
@@ -1197,6 +1200,7 @@ end
 function Kitchen.thaw(player, state, now)
     if not Options.cookMeals() or Kitchen.ledger(player) then return false end
     if state.thawNext and now < state.thawNext and state.thawNext - now <= Kitchen.policy.thawMs then return false end
+    local previous = state.thawNext
     state.thawNext = now + Kitchen.policy.thawMs
     local found = Kitchen.scan(player, skip(state), now)
     if #found.food > 0 or found.ready > 0 then return false end
@@ -1218,14 +1222,16 @@ function Kitchen.thaw(player, state, now)
         end
     end
     if #take == 0 then return false end
+    -- The wait is for a walk that really starts: while the bags are being put back on
+    -- (or nothing could be queued) the next look comes soon, not after ten minutes.
+    if held(player, state, Fetch.square(take[1])) then state.thawNext = previous; return false end
     Log.event(player, "kitchen.thaw", "count", #take, "first", Snap.item(take[1].item))
-    if held(player, state, Fetch.square(take[1])) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Taking " .. take[1].item:getDisplayName() .. " out of the freezer to thaw.", function()
         local square = Fetch.square(take[1])
         if square and not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, entry in ipairs(take) do Fetch.queue(player, entry) end
     end)
-    if not queued then state.pending = nil end
+    if not queued then state.pending = nil; state.thawNext = previous end
     return queued
 end
 

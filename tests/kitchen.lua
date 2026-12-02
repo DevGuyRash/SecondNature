@@ -1631,3 +1631,42 @@ do
     run(); t.pending=nil
     passed("a walk to a stove waits for bags set down for a practice")
 end
+
+do
+    -- The dish comes out of a stove six squares away only once the bags set down for a practice are back on.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    local oven=stove(1,0)
+    local raw=T.add(p.inventory,food())
+    assert(Kitchen.meal(p,s,1000)); run(); Kitchen.settle(p,s,1100); s.pending=nil
+    local far=square(7,0)
+    function p:getSquare() return far end
+    raw.time,raw.cooked=31,true
+    bagsParked=true; walks=0; queued={}
+    assert(not Kitchen.duty(p,s,3000,true) and walks==0 and #queued==0 and s.pending==nil,"no walk away from the parked bags")
+    assert(Kitchen.ledger(p).stage=="cooking","the plan is unchanged: still to be taken out")
+    bagsParked=false
+    assert(Kitchen.duty(p,s,3100,true) and walks==1,"once the bags are back on, the walk to the stove")
+    run(); s.pending=nil
+    assert(p.inventory:contains(raw) and not oven.on,"the dish came out and the stove went off")
+    passed("retrieving a cooked dish waits for bags set down for a practice")
+end
+
+do
+    -- The ten-minute thaw wait starts when the walk to the freezer does, not while the bags are being put back on.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    stove(1,0)
+    local freezer=T.container(6,0); freezer.square=square(6,0)
+    function freezer:getType() return "freezer" end
+    function freezer:isPowered() return true end
+    freezer.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return freezer end}}
+    local frozen=T.add(freezer,food({name="Chicken",frozen=true}))
+    bagsParked=true; walks=0; queued={}
+    assert(not Kitchen.thaw(p,s,1000) and walks==0 and #queued==0,"no walk to the freezer from the parked bags")
+    assert(s.thawNext==nil,"no cooldown for a walk that did not start")
+    bagsParked=false
+    assert(Kitchen.thaw(p,s,1100) and walks==1,"once the bags are back on, the walk starts")
+    assert(s.thawNext==1100+Kitchen.policy.thawMs,"and only now the ten minutes begin: "..tostring(s.thawNext))
+    passed("the freezer walk sets its thaw cooldown only when it really starts")
+end

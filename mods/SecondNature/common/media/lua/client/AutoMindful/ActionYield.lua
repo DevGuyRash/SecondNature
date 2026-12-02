@@ -144,22 +144,63 @@ end
 
 -- Somebody else's actions still waiting behind the running one (never the
 -- running action, never one of this owner's, never intake): cancelled so the queue
--- drains once the running action finishes. Returns how many.
+-- drains once the running action finishes. Returns how many. With an intake in the
+-- queue nothing ahead of it is dropped: what readies it (a transfer, a mask) and what it
+-- depends on (a drop that makes room for that transfer: stock checks the room again when
+-- it runs, and a refusal there stops the intake with it) stay in order. Only what waits
+-- behind the intake can go.
 function ActionYield.dropWaiting(player, owner)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     local queue, dropped = timed.queue, 0
-    -- What readies a meal or a dose (the item out of its bag, the mask back on) stays with it.
-    local keeping = ActionYield.firstIntake(queue) ~= nil
+    local _, keepAt = ActionYield.firstIntake(queue)
     for index = #queue, 2, -1 do
         local action = queue[index]
         if action.autoMindfulOwner ~= owner and not action:isStarted() and not ActionYield.intake(action)
-                and not (keeping and supports(action)) then
+                and not (keepAt and (index < keepAt or supports(action))) then
             timed:removeFromQueue(action)
             action:forceCancel()
             dropped = dropped + 1
         end
     end
     return dropped
+end
+
+-- A stopped inventory transfer that fed an intake is made again, once, so that the intake
+-- finds its item where it expects it: the same item, from the same container to the same.
+local function retransfer(player, head)
+    if head.Type ~= "ISInventoryTransferAction" or head.autoMindfulRetried or not head.item
+            or not head.srcContainer or not head.destContainer
+            or not ISInventoryTransferUtil or not ISInventoryTransferUtil.newInventoryTransferAction then return nil end
+    local ok, again = pcall(ISInventoryTransferUtil.newInventoryTransferAction, player, head.item, head.srcContainer, head.destContainer)
+    if not ok or type(again) ~= "table" then return nil end
+    again.autoMindfulRetried = true
+    return again
+end
+
+-- Work stalled in front of intake (a meal waiting behind a head that does not end): the
+-- running head is stopped, whatever it is, so the intake comes next. Everything between
+-- the head and the intake stays, and so does the intake; a transfer that was feeding it is
+-- put back in the head's place, once. Returns how many it took out.
+function ActionYield.clearAhead(player, owner)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    local queue = timed.queue
+    local intake, at = ActionYield.firstIntake(queue)
+    local head = queue[1]
+    -- Our own actions are never the stalled work, nor is a transfer already retried once.
+    if not intake or at <= 1 or not head or ActionYield.intake(head) or head.autoMindfulInterject
+            or head.autoMindfulOwner == owner or head.autoMindfulRetried
+            or timed.autoMindfulHandoff or timed:isCurrentActionAddingOtherActions() then return 0 end
+    local again = retransfer(player, head)
+    local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
+    if not ok then error(reason) end
+    if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return 1 end
+    if again then table.insert(timed.queue, 2, again) end
+    if not player:getCharacterActions():isEmpty() then
+        deferHandoff(player, timed, head)
+        return 1
+    end
+    advanceAfterStop(timed, head)
+    return 1
 end
 
 function ActionYield.nativeStop(player, owner, head, original, ...)
@@ -201,29 +242,6 @@ function ActionYield.release(player, owner)
     end
     advanceAfterStop(timed, head)
     return true
-end
-
--- Work stalled in front of intake (a meal waiting behind a head that does not end):
--- what waits is dropped and the running head is stopped so the intake comes next.
--- The intake, and what only readies it, stay. Returns how many it took out.
-function ActionYield.clearAhead(player, owner)
-    local timed = ISTimedActionQueue.getTimedActionQueue(player)
-    local queue = timed.queue
-    local intake, at = ActionYield.firstIntake(queue)
-    local head = queue[1]
-    if not intake or at <= 1 or not head or ActionYield.intake(head) or supports(head) or head.autoMindfulOwner == owner
-            or timed.autoMindfulHandoff or timed:isCurrentActionAddingOtherActions() then return 0 end
-    local cleared = ActionYield.dropWaiting(player, owner)
-    local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
-    if not ok then error(reason) end
-    cleared = cleared + 1
-    if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return cleared end
-    if not player:getCharacterActions():isEmpty() then
-        deferHandoff(player, timed, head)
-        return cleared
-    end
-    advanceAfterStop(timed, head)
-    return cleared
 end
 
 function ActionYield.nativeBusy(player)

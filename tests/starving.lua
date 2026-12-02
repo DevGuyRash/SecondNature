@@ -392,10 +392,10 @@ end)
 -- ------------------------------------------------------------- taking over
 -- Somebody else's long job keeps the queue busy; food waits in a crate next to the survivor.
 Options.searchNearby=function() return true end
+-- How many takeovers this job has made (the job's own count: the log window rolls).
 local function takeoverLines(p)
-    local n=0
-    for _,line in ipairs(Log.recent(p,400)) do if line:find(" takeover ",1,true) then n=n+1 end end
-    return n
+    local state=C.stateFor(p)
+    return state and state.tally and state.tally.takeovers or 0
 end
 local function busy(level,waiting,options)
     options=options or {}
@@ -592,7 +592,7 @@ test("food in a carried bag or pocket goes first; takeover only once none is lef
     ISTimedActionQueue.addAfter=nil
 end)
 
-test("a menu or window open, or a book the player is reading, is never cleared even when away",function()
+test("a menu or window open is never cleared even when away; a book being read is stopped like any other head, away and severe",function()
     local p,foreign=busy(3,1)
     p.contextOpen=true
     away(p)
@@ -600,9 +600,12 @@ test("a menu or window open, or a book the player is reading, is never cleared e
     assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase,"menu open")
     C.stop(p)
     p,foreign=busy(3,1,{head="ISReadABook"})
+    settleIn(p,3); present(p)
+    for _=1,8 do present(p); step(p,1000) end
+    assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase,"present: the book is the player's")
     away(p)
     settleIn(p,8)
-    assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase,"reading by choice is not away")
+    assert(foreign.stopped and takeoverLines(p)>p.takeoverBase and care(p)>0,"away and severe: the book is stopped and care runs: "..C.status(p).message)
     C.stop(p)
 end)
 
@@ -790,7 +793,11 @@ test("the stock Open and Eat queue and a pill are never dropped: present at Crit
         settleIn(p,30)
         assert(not foreign.stopped and not waits[1].cancelled,shape.." away: the meal gets its time first")
         settleIn(p,40)
-        assert(foreign.stopped and waits[1].cancelled,shape.." the stalled work ahead of the meal is cleared")
+        assert(foreign.stopped and not waits[1].cancelled,shape.." only the stalled head is stopped; what waits between it and the meal stays")
+        untouched(meal)
+        -- The next head stalls in its turn and goes the same way; then the meal is next.
+        for _=1,120 do if waits[1].stopped then break end; step(p,1000) end
+        assert(waits[1].stopped and not waits[1].cancelled,shape.." the next stalled head is stopped too")
         untouched(meal)
         local queue=ISTimedActionQueue.getTimedActionQueue(p).queue
         local intake=shape=="pill" and meal[1] or meal[2]
@@ -1156,6 +1163,172 @@ test("restoration stops waiting for a bridge that can no longer run: Practice Ca
     enabled=true
     assert(worn(p)==2 and bagsOnFloor(p)==0,"the pack is back on")
     assert(T.now-before<60000,"within the quiet spell, not after 180 s: "..(T.now-before)/1000)
+    C.stop(p)
+end)
+
+-- ------------------------------------------------ fourth review: a mod that takes the queue back
+-- AutoAll's reload training queues its next action in a loop of its own whenever the queue is empty.
+local function requeuing(p,seconds,onStep)
+    for second=1,seconds do
+        step(p,1000)
+        local a=head(p)
+        if a and a.autoMindfulOwner and a:isValid() and not tostring(a.Type):find("chop",1,true) then a:perform() end
+        if onStep then onStep(second) end
+        if not head(p) then ISTimedActionQueue.add(T.action(p,"chop")) end -- the loop: the queue emptied, so queue the next one
+    end
+end
+test("a mod that re-queues its work whenever the queue empties does not win: after the takeover the care reaches the head",function()
+    for _,level in ipairs({3,4}) do
+        local p,foreign=busy(level,0)
+        settleIn(p,3); present(p); away(p)
+        requeuing(p,300)
+        local state=C.stateFor(p)
+        assert(foreign.stopped,"level "..level..": the running chop was cleared")
+        assert(care(p)>0 and count(p,"eat")>=1 and p.values.HUNGER<(level==4 and .95 or .6),
+            "level "..level..": the food in the crate was reached and eaten: care "..care(p).." eat "..count(p,"eat").." hunger "..p.values.HUNGER)
+        assert((state.tally.takeovers or 0)<=2,"level "..level..": bounded, not one clear after another: "..tostring(state.tally.takeovers))
+        C.stop(p)
+    end
+end)
+test("the hold is bounded: it clears what is added a few times, and never with the player present",function()
+    local p=busy(3,0)
+    local state=C.stateFor(p)
+    settleIn(p,3); present(p); away(p)
+    local now=T.now
+    state.takeOver=true
+    state.takeOverHold={at=now,clears=0}
+    local clears=0
+    for _=1,10 do
+        ISTimedActionQueue.add(T.action(p,"chop"))
+        local q=ISTimedActionQueue.getTimedActionQueue(p).queue
+        if C.holdQueue(p,state,q,now) then clears=clears+1 end
+        now=now+100
+    end
+    assert(clears==4,"four clears, then the hold ends: "..clears)
+    assert(state.takeOverHold==nil)
+    state.takeOverHold={at=now,clears=0}
+    present(p)
+    ISTimedActionQueue.add(T.action(p,"chop"))
+    assert(not C.holdQueue(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,T.now) and state.takeOverHold==nil,"the player is back: nothing cleared")
+    C.stop(p)
+end)
+
+-- ------------------------------------------------ fourth review: a head that does not progress, whatever it is
+test("a stalled head of any type ahead of a carried bite or an Open and Eat is stopped after the stall time: a transfer, a book, a weapon swap",function()
+    for _,kind in ipairs({"ISInventoryTransferAction","ISReadABook","ISEquipWeaponAction"}) do
+        -- A bite carried: the chooser waits right behind the running head.
+        queueMocks()
+        local p,foreign=busy(4,0,{crate=false,head=kind})
+        local snack=T.add(p.inventory,T.item("Food"))
+        settleIn(p,3); present(p); away(p)
+        for _=1,200 do
+            step(p,1000)
+            local a=head(p)
+            if a and a~=foreign and a:isValid() then a:perform() end
+        end
+        assert(foreign.stopped,kind..": the stalled head was stopped")
+        assert(not snack.container and count(p,"eat")==1 and p.values.HUNGER<.5,kind..": the bite was eaten, hunger "..p.values.HUNGER)
+        C.stop(p)
+        ISTimedActionQueue.addAfter=nil
+        -- An Open and Eat behind it, and food in the crate besides.
+        p,foreign=busy(4,0,{head=kind})
+        local meal=openAndEat(p)
+        local ate
+        meal[2].effect=function() ate=true end
+        settleIn(p,3); present(p); away(p)
+        for _=1,200 do
+            step(p,1000)
+            local a=head(p)
+            if a and a~=foreign and a:isValid() then a:perform() end
+        end
+        assert(foreign.stopped and ate,kind..": the meal ran after the stalled head was stopped")
+        assert(not meal[2].cancelled and not meal[2].stopped,kind..": Open and Eat itself was never cancelled")
+        C.stop(p)
+    end
+end)
+test("a head that keeps changing is progressing: a chain of short actions is not a stall, and the bite is eaten between them",function()
+    queueMocks()
+    local p,foreign=busy(4,0,{crate=false,head="chop"})
+    local snack=T.add(p.inventory,T.item("Food"))
+    settleIn(p,3); present(p); away(p)
+    local chops,startedAt={foreign},T.now
+    for _=1,70 do
+        step(p,1000)
+        local a=head(p)
+        -- Each chop ends before the stall time, the way a chain of short chops does, and the next is queued.
+        if a and tostring(a.Type):find("chop",1,true) and T.now-startedAt>=20000 then
+            a:perform()
+            local nextChop=T.action(p,"chop"..#chops)
+            ISTimedActionQueue.add(nextChop); chops[#chops+1]=nextChop
+            startedAt=T.now
+        elseif a and not tostring(a.Type):find("chop",1,true) and a:isValid() then a:perform() end
+    end
+    for _,chop in ipairs(chops) do assert(not chop.stopped,"no head of the chain was stopped") end
+    assert(takeoverLines(p)==p.takeoverBase,"no takeover")
+    assert(not snack.container and count(p,"eat")==1,"the bite went between two chops")
+    C.stop(p)
+    ISTimedActionQueue.addAfter=nil
+end)
+
+-- ------------------------------------------------ fourth review: one admission for every practice plan
+test("direct Meditation for hunger during a posture retry: nothing is cleared for it; once the retry is over the takeover goes ahead and Meditation starts",function()
+    local p,foreign=busy(3,1,{crate=false,boredom=5,meditation=10})
+    settleIn(p,3); present(p)
+    local state=C.stateFor(p)
+    assert(C.hungerPlan(p,state),"Meditation is the plan itself, with no Yoga bridge")
+    away(p)
+    state.postureRetryAt=T.now+55000 -- the 55 s retry after Lifestyle's posture failure
+    assert(C.practiceBlocked(state,T.now),"the runner would not start a practice")
+    settleIn(p,30)
+    assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase and count(p,"Meditation")==0,"nothing cleared during the retry: "..C.status(p).message)
+    for _=1,60 do
+        step(p,1000)
+        local a=head(p)
+        if a and a.Type=="Meditation" then break end
+        if a and a~=foreign and not tostring(a.Type):find("chop",1,true) then a:perform() end
+    end
+    assert(foreign.stopped and takeoverLines(p)>p.takeoverBase and count(p,"Meditation")==1,"after the retry: cleared, then Meditation: "..C.status(p).message)
+    C.stop(p)
+end)
+
+-- ------------------------------------------------ fourth review: the bridge keeps its fallback
+test("food that appears before the first pose and vanishes once Yoga yielded: that session is not a failed one, and the bridge goes on at Critical",function()
+    walkStub()
+    local p=survivor({level=4,hunger=.95,boredom=100})
+    local state=C.stateFor(p)
+    local yoga
+    for _=1,60 do
+        step(p,1000)
+        local a=head(p)
+        if a and a.Type=="Yoga" then yoga=a; break end
+        if a then a:perform() end
+    end
+    assert(yoga and state.hungerBridge and state.hungerBridge.sessions==1,"the bridge's first session is running")
+    assert(p.values.BOREDOM==100,"not one pose yet")
+    -- Food becomes known before any pose...
+    local crate=T.container(6,0)
+    local meal=T.add(crate,T.item("Food"))
+    p.available={crate}
+    local find=Nearby.find
+    Nearby.find=function(_,kind) if kind=="food" then return {square=crate.square,key="6:0:0",container=crate} end end
+    for _=1,20 do
+        step(p,1000)
+        if head(p)~=yoga then break end
+    end
+    assert(head(p)~=yoga,"Yoga yielded to the food")
+    -- ...and is gone (eaten by someone, rotten, never there) before the walk got anywhere.
+    T.remove(crate,meal)
+    p.available={}
+    Nearby.find=find
+    local sessions
+    for _=1,300 do
+        step(p,1000)
+        perform(p,nil,true)
+        sessions=count(p,"Yoga")
+        if sessions>=2 then break end
+    end
+    assert(sessions>=2,"Yoga started again after the food was gone: "..tostring(sessions).." "..C.status(p).message)
+    assert(not state.hungerBridge.stalled,"the yielded session did not stall the bridge")
     C.stop(p)
 end)
 

@@ -408,6 +408,22 @@ do
     fix()
     assert(picked and picked.world == world, "picked back up, to be placed")
 end
+do
+    -- An item lying on the floor is in no container: asking whether it is a
+    -- set-down bag's must not throw inside the guard (the game logs every
+    -- error a pcall catches, and the supply scan asks for every floor item).
+    local loose = item("Normal", 1, 1, "Base.Plank")
+    loose.container = nil
+    local failures, realPcall = 0, pcall
+    pcall = function(fn, ...)
+        local result = {realPcall(fn, ...)}
+        if not result[1] then failures = failures + 1 end
+        return unpack(result)
+    end
+    local placed = BagPark.placed(loose)
+    pcall = realPcall
+    assert(not placed and failures == 0, "errors caught: " .. failures)
+end
 print("PASS kept bags go back on after the job too")
 
 do

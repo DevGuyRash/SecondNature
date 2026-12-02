@@ -472,7 +472,9 @@ function BagPark.placed(item)
     local id = read(function() return item:getID() end, nil)
     if id ~= nil and placedIds[id] then return true end
     -- Or inside one: the planks in a pack set down are not fuel.
-    local holder = read(function() return item:getContainer():getContainingItem() end, nil)
+    -- (An item on the floor is in no container: asked without a nil to index, which the game logs as an error.)
+    local container = read(function() return item:getContainer() end, nil)
+    local holder = container and read(function() return container:getContainingItem() end, nil)
     local outer = holder and read(function() return holder:getID() end, nil)
     return outer ~= nil and placedIds[outer] == true
 end

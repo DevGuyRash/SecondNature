@@ -84,7 +84,7 @@ end
 -- The food inside that still cooks: cookable, not burnt.
 function Autocook.foods(stove)
     local list = {}
-    local items = read(function() return stove:getContainer():getItems() end, nil)
+    local items = read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
         if instanceof(item, "Food") and read(function() return item:isCookable() end, false) and not read(function() return item:isBurnt() end, false) then
@@ -239,7 +239,7 @@ end
 
 -- Water (or any liquid) inside that is not food: a pot or kettle heating.
 function Autocook.liquidInside(stove)
-    local items = read(function() return stove:getContainer():getItems() end, nil)
+    local items = read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
         if not instanceof(item, "Food") then
@@ -603,7 +603,7 @@ local function watch(player, key, job, now)
     -- Only once what was taken out has really left (a take-out that failed leaves it in).
     -- Every item inside, burnt ones too (the watched list leaves those out).
     local stillIn = false
-    local inside = read(function() return stove:getContainer():getItems() end, nil)
+    local inside = read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
     for index = 0, inside and inside:size() - 1 or -1 do
         local item = inside:get(index)
         if job.resumeFor and job.resumeFor[item:getID()] then stillIn = true end

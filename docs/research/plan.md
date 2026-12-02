@@ -561,6 +561,8 @@ Pulled forward ahead of R2 at the user's request, together with the scouting fix
 
 ### R5 (0.17.0): plans of several entries; Train Both as a preset
 
+- Idle time levels skills too (the user: "remember that eventually with all the new stuff going on we can dramatically improve idle time after all is said and done to the point it can just start leveling skills for the player too"): once activities exist, Autopilot's idle layer (Idle.lua, from #131) may run any training activity the player has allowed for idle time, with its own goal levels, after needs, books and Mindfulness ahead, with the same presence, danger and bag rules; an "Idle training" list in Settings (which skills, how far, unattended-safe only by default). It grows with each release that adds activities (R2 Reloading first).
+
 - The plan editor, `TrainingCycle.choose` over N entries, the four policies, readiness interleaving, idle entries; then Train Both as the preset plan, removing its special branch only if the three scheduler suites pass unchanged.
 - Real game: Train Both behaves as before (same journeys as R1); a plan of Reloading and Meditation rotates under each policy, care interrupts each, the card lists both.
 - Integration: `tests/training_scheduler_integration.lua` with Reloading, Meditation and Yoga: care beats practice; an owed Yoga turn survives a Reloading fallback; the starvation contract test.

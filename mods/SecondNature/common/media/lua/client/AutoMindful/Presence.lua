@@ -42,15 +42,22 @@ local function joypadActive(player)
         local function moved(axis) return axis and math.abs(axis(id) or 0) > 0.15 end
         if moved(getJoypadMovementAxisX) or moved(getJoypadMovementAxisY)
                 or moved(getJoypadAimingAxisX) or moved(getJoypadAimingAxisY) then return true end
-        -- The buttons the game lets Lua poll (LuaManager.GlobalObject): the pad,
-        -- the shoulders and triggers, the stick clicks. The face buttons reach
-        -- only the focused UI, but a player pressing them is moving or aiming too.
+        -- The pad, the shoulders and triggers, the stick clicks (LuaManager.GlobalObject).
         -- (By index: a call the game lacks leaves a hole that ipairs would stop at.)
         local buttons = {isJoypadUp, isJoypadDown, isJoypadLeft, isJoypadRight, isJoypadLBPressed, isJoypadRBPressed,
             isJoypadLTPressed, isJoypadRTPressed, isJoypadLeftStickButtonPressed, isJoypadRightStickButtonPressed}
         for index = 1, 10 do
             local pressed = buttons[index]
             if pressed and pressed(id) then return true end
+        end
+        -- Every button, face buttons included, the way the game's own pad setup polls
+        -- them (JoyPadSetup: JoypadButton.isButtonDown(pad, index) up to getButtonCount).
+        if JoypadButton and JoypadButton.isButtonDown then
+            local count = type(getButtonCount) == "function" and getButtonCount(id) or 16
+            if type(count) ~= "number" or count < 1 or count > 64 then count = 16 end
+            for button = 0, count - 1 do
+                if JoypadButton.isButtonDown(id, button) then return true end
+            end
         end
         return false
     end)

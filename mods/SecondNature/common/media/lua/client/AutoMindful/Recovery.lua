@@ -364,6 +364,7 @@ local function returnTrip(player, state, now)
         if loan.aidReturn and not loan.defer and (loan.aidWalks or 0) < 2 then
             local square = loan.floor and loan.floor.square or loan.origin and Supplies.sourceSquare(loan.origin)
             if square and not Grid.reachable(player:getSquare(), square) then
+                if P.bagsHold(state) then return false end
                 loan.aidWalks = (loan.aidWalks or 0) + 1
                 return P.ownBatch(player, state, "firstaid", "Taking borrowed first aid supplies back.", function()
                     luautils.walkAdj(player, square, true)
@@ -384,6 +385,7 @@ local function goBack(player, state)
     local square = getCell():getGridSquare(origin.x, origin.y, origin.z)
     local here = player:getSquare()
     if not square or not here or here == square or state.excursion then return false end
+    if P.bagsHold(state) then state.aidOrigin = origin; return false end
     return P.ownBatch(player, state, "firstaid", "Back to where first aid began.", function()
         ISTimedActionQueue.add(ISWalkToTimedAction:new(player, square))
     end)
@@ -444,6 +446,8 @@ end
 -- Walks beside what a job takes; first aid's walk back starts from here.
 local function walkFor(player, state, now, step, message)
     local from = player:getSquare()
+    -- Bags set down for a practice go back on before any walk away from them.
+    if P.bagsHold(state) then return false end
     local queued = P.ownBatch(player, state, "firstaid", message, function() luautils.walkAdj(player, step.square, true) end)
     -- Nothing to walk: a wall between, or no free square beside it.
     if not queued then state.rejected[step.entry.item:getID()] = now + 60000; FirstAid.forget(player)

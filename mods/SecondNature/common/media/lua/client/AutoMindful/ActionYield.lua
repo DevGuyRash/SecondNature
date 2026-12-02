@@ -92,15 +92,68 @@ local function removeOwnWaiters(timed, owner)
     end
 end
 
+-- What eats, drinks or takes medicine, by what the action is and carries rather than
+-- by one name: an eat percentage (the stock "Open and Eat" is a handcraft action with
+-- one), the stock intake classes (a mod's subclass of them counts), the marker this
+-- mod puts on its own bite or sip, and the usual names as a last hint. Intake is never
+-- cancelled by anything that clears a queue for somebody else's need.
+local intakeClasses = {ISEatFoodAction=true, ISDrinkFluidAction=true, ISTakePillAction=true, ISTakeWaterAction=true,
+    ISDrinkFromBottle=true}
+local intakeNames = {"eatfood", "drink", "takewater", "fluidtransfer", "takepill", "pill", "medicine", "swallow", "consume"}
+function ActionYield.intake(action)
+    if type(action) ~= "table" then return false end
+    if action.autoMindfulIntake == true then return true end
+    local percentage = action.eatPercentage
+    if type(percentage) == "number" and percentage > 0 then return true end
+    -- The class chain of a stock action: the metatable of each is its parent class.
+    local class = action
+    for _ = 1, 12 do
+        local type_ = type(class) == "table" and rawget(class, "Type")
+        if type_ and intakeClasses[type_] then return true end
+        class = type(class) == "table" and getmetatable(class) or nil
+        if type(class) ~= "table" then break end
+    end
+    local kind = string.lower(tostring(action.Type or ""))
+    if kind == "eat" then return true end
+    for _, hint in ipairs(intakeNames) do
+        if kind:find(hint, 1, true) then return true end
+    end
+    return false
+end
+
+-- Whether any intake waits in the queue, and where.
+function ActionYield.firstIntake(queue)
+    for index, action in ipairs(queue) do
+        if ActionYield.intake(action) then return action, index end
+    end
+end
+
+-- What only gets intake ready (taking the item out of its bag, putting a mask back).
+local supportClasses = {ISInventoryTransferAction=true, ISWearClothing=true, ISUnequipAction=true, ISQueueActionsAction=true}
+local function supports(action)
+    if action.autoMindfulInterject then return true end
+    local class = action
+    for _ = 1, 12 do
+        local type_ = type(class) == "table" and rawget(class, "Type")
+        if type_ and supportClasses[type_] then return true end
+        class = type(class) == "table" and getmetatable(class) or nil
+        if type(class) ~= "table" then break end
+    end
+    return supportClasses[tostring(action.Type)] == true
+end
+
 -- Somebody else's actions still waiting behind the running one (never the
--- running action, never one of this owner's): cancelled so the queue drains once
--- the running action finishes. Returns how many.
+-- running action, never one of this owner's, never intake): cancelled so the queue
+-- drains once the running action finishes. Returns how many.
 function ActionYield.dropWaiting(player, owner)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     local queue, dropped = timed.queue, 0
+    -- What readies a meal or a dose (the item out of its bag, the mask back on) stays with it.
+    local keeping = ActionYield.firstIntake(queue) ~= nil
     for index = #queue, 2, -1 do
         local action = queue[index]
-        if action.autoMindfulOwner ~= owner and not action:isStarted() then
+        if action.autoMindfulOwner ~= owner and not action:isStarted() and not ActionYield.intake(action)
+                and not (keeping and supports(action)) then
             timed:removeFromQueue(action)
             action:forceCancel()
             dropped = dropped + 1
@@ -148,6 +201,29 @@ function ActionYield.release(player, owner)
     end
     advanceAfterStop(timed, head)
     return true
+end
+
+-- Work stalled in front of intake (a meal waiting behind a head that does not end):
+-- what waits is dropped and the running head is stopped so the intake comes next.
+-- The intake, and what only readies it, stay. Returns how many it took out.
+function ActionYield.clearAhead(player, owner)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    local queue = timed.queue
+    local intake, at = ActionYield.firstIntake(queue)
+    local head = queue[1]
+    if not intake or at <= 1 or not head or ActionYield.intake(head) or supports(head) or head.autoMindfulOwner == owner
+            or timed.autoMindfulHandoff or timed:isCurrentActionAddingOtherActions() then return 0 end
+    local cleared = ActionYield.dropWaiting(player, owner)
+    local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
+    if not ok then error(reason) end
+    cleared = cleared + 1
+    if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return cleared end
+    if not player:getCharacterActions():isEmpty() then
+        deferHandoff(player, timed, head)
+        return cleared
+    end
+    advanceAfterStop(timed, head)
+    return cleared
 end
 
 function ActionYield.nativeBusy(player)

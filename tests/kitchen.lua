@@ -78,7 +78,10 @@ local function survivor(x,y)
     return p
 end
 local phase
+local bagsParked=false
 local parts={available=function() return false end, stat=function(p,k) return p.values[k] or 0 end,
+    -- Bags set down for a practice: the controller's rule that a walk away waits for them.
+    bagsHold=function() return bagsParked end,
     setPhase=function(state,name,message) state.phase,state.message=name,message end,
     ownBatch=function(player,state,name,message,fn)
         queued={}
@@ -1600,4 +1603,31 @@ do
     p.inventory.hasRoomFor=roomy
     Options.makeSoup=function() return false end
     passed("too much carried for a dish: things are set down near the kitchen and picked up again afterwards")
+end
+
+do
+    -- Bags lying on the floor go back on before the walk to a stove; a stove next to the
+    -- survivor needs no walk and is not held up.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    local far=stove(6,0)
+    local raw=T.add(p.inventory,food())
+    bagsParked=true
+    walks=0
+    assert(not Kitchen.meal(p,s,1000) and walks==0 and #queued==0 and s.pending==nil,"no walk away from the parked bags")
+    local entry=Kitchen.ledger(p)
+    assert(entry==nil or entry.stage~="starting","nothing recorded as started")
+    bagsParked=false
+    assert(Kitchen.meal(p,s,1100) and walks==1,"once the bags are back on, the walk to the stove")
+    run(); s.pending=nil
+    squares={}
+    local q=survivor(0,0); local t=state()
+    local near=stove(1,0)
+    T.add(q.inventory,food())
+    bagsParked=true
+    walks=0
+    assert(Kitchen.meal(q,t,2000) and walks==0,"next to the stove nothing is walked, so nothing is held")
+    bagsParked=false
+    run(); t.pending=nil
+    passed("a walk to a stove waits for bags set down for a practice")
 end

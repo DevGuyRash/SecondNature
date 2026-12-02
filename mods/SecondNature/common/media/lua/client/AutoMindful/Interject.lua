@@ -65,6 +65,7 @@ end
 -- asked for it and wrong when a bite could not be finished.
 local function protect(action, player, receipt)
     action.autoMindfulOwner = receipt
+    action.autoMindfulIntake = true
     local begin, validStart, stop, perform = action.begin, action.isValidStart, action.stop, action.perform
     action.perform = function(self, ...)
         self.autoMindfulFinished = true
@@ -104,6 +105,7 @@ local function chooser(player, state, kind, receipt)
         if mask then state.maskRestore = MaskRestore.track(mask, receipt.actions) end
     end)
     action.autoMindfulInterject = true
+    action.autoMindfulIntake = true
     function action:start()
         self:beginAddingActions()
         local ok, message = pcall(self.addActionsFunction, self.character)

@@ -1,0 +1,6 @@
+# Second Nature 0.10.1
+
+- **Two columns stay two.** Dragging the Vitals grip up to split the stats into two columns, then sideways, could switch back to one column and save it on a narrow screen. A sideways drag now keeps two columns; only dragging well down puts them back in one.
+- **Skills a mod adds while HUD settings is open** now appear within a couple of seconds, without closing the window.
+- **HUD settings draws without building settings keys every frame**, and All on a hidden group shows it and ticks its stats in one save.
+- **What the notes for 0.10.0 got wrong:** with the sandbox set never to kill, the game turns a bite into a passing fever it does not count as the Knox infection, so the Knox row stays empty then (an infection something else gives still shows, as a warning that says it is not fatal). While paused, Treat all is greyed out with the reason on the Health tab's button and at the top of the HUD body's menu, and the Health tab's right-click menus do not open (the game treats nothing then). Bringing Second Nature back to the menu after a server shutdown through LuaBuddy (0.1.0-rc.9 or later) needs Second Nature on in the game's own Mods list (LuaBuddy's Start with the game).

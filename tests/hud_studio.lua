@@ -16,6 +16,8 @@ local Metrics = require "AutoMindful/Hud/Metrics"
 local Hud = require "AutoMindful/Hud/Hud"
 local Studio = require "AutoMindful/Hud/Studio"
 
+-- Before any setting changes (a game just loaded), the revision caches are stamped with is already a number.
+assert(HudSettings.revision == 0, tostring(HudSettings.revision))
 HudSettings.set(0, "body", "off")
 Hud.sync(player)
 local studio = Hud.openSettings(player, "layout")
@@ -213,6 +215,10 @@ do
     -- Near a moodle line (0.26, within 1.5% of the range of 0.25), it snaps to the line.
     studio:slide(hunger, track[1] + track[2] * (1 - 0.26))
     assert(HudSettings.warn(0, all.HUNGER) == 0.25)
+    -- Held still there, frame after frame, the setting does not change again (nothing is made again).
+    local held = HudSettings.revision
+    for _ = 1, 4 do studio:slide(hunger, track[1] + track[2] * (1 - 0.26)) end
+    assert(HudSettings.revision == held, "revision moved while held: " .. held .. " -> " .. HudSettings.revision)
     -- A changed line has a Reset; right-click does the same. (The rows are made
     -- again when a setting changes.)
     frame()
@@ -298,6 +304,36 @@ do
     local now = D.byId(Metrics.all())
     assert(saves == 1 and HudSettings.mode(0, now["perk:Sprinting"]) == "auto" and HudSettings.mode(0, now["perk:Sneak"]) == "auto", "saves: " .. saves)
     HudSettings.reset(0, "stats")
+    -- All on a hidden category shows it too, still in one save.
+    HudSettings.setGroupHidden(0, "Skills/Agility", true)
+    studio:build(); frame()
+    agility = groupItem("Skills/Agility")
+    saves = 0
+    HudSettings.save = function(...) saves = saves + 1; return realSave(...) end
+    click(agility.buttons.all[1] + 4, agility.buttons.all[2] + 4)
+    HudSettings.save = realSave
+    now = D.byId(Metrics.all())
+    assert(saves == 1 and not HudSettings.groupHidden(0, "Skills/Agility"), "one save, shown: " .. saves)
+    assert(HudSettings.mode(0, now["perk:Sprinting"]) == "auto" and HudSettings.mode(0, now["perk:Sneak"]) == "auto", "its skills ticked too")
+    HudSettings.reset(0, "stats")
+    -- Drawing looks nothing up: what each row shows is worked out on its first
+    -- frame after a change, then kept (on Stats and on Warnings).
+    studio:build(); frame()
+    studio:prerender(); studio:render()
+    local lookups, realHidden, realMode, realFlipped, realDirection = 0, HudSettings.groupHidden, HudSettings.mode, HudSettings.flipped, HudSettings.direction
+    HudSettings.groupHidden = function(...) lookups = lookups + 1; return realHidden(...) end
+    HudSettings.mode = function(...) lookups = lookups + 1; return realMode(...) end
+    HudSettings.flipped = function(...) lookups = lookups + 1; return realFlipped(...) end
+    HudSettings.direction = function(...) lookups = lookups + 1; return realDirection(...) end
+    studio:prerender(); studio:render(); studio:prerender(); studio:render()
+    local onStats = lookups
+    studio.tab = "warnings"; frame(); studio:prerender(); studio:render()
+    local warmed = lookups
+    studio:prerender(); studio:render(); studio:prerender(); studio:render()
+    lookups = onStats + (lookups - warmed)
+    HudSettings.groupHidden, HudSettings.mode, HudSettings.flipped, HudSettings.direction = realHidden, realMode, realFlipped, realDirection
+    studio.tab = "stats"; frame()
+    assert(lookups == 0, "lookups while drawing: " .. lookups)
     -- With Skills hidden, a category's button says its own choice (Shown), so a
     -- click hides the category itself; shown again, Skills keeps it hidden.
     HudSettings.setGroupHidden(0, "Skills", true)
@@ -316,10 +352,34 @@ do
     assert(HudSettings.groupHidden(0, "Skills/Agility"), "its own choice")
     HudSettings.setGroupHidden(0, "Skills/Agility", false)
     studio.scroll = 0
-    -- A perk the game adds while the window is open turns up at its next build.
-    D.addPerk("Ritual", "Ritual", "Arcana")
+    -- A perk the game adds while the window is open turns up within a couple of
+    -- seconds, from the window's own update (nothing else has to rebuild it).
     studio:build(); frame()
+    studio.nextSkills = D.now + Studio.skillsMs
+    D.addPerk("Ritual", "Ritual", "Arcana")
+    local builtAt = HudSettings.revision
+    frame()
+    assert(HudSettings.revision == builtAt and not statItem("perk:Ritual"), "not yet: no setting changed, the poll has not come round")
+    -- Not under a drag: the rows stay as they are while the window is held, and come after.
+    studio.press = {kind = "window", mx = getMouseX(), my = getMouseY(), x = studio:getX(), y = studio:getY()}
+    D.now = D.now + Studio.skillsMs + 1
+    frame()
+    assert(not statItem("perk:Ritual"), "not while dragging")
+    studio.press = nil
+    D.now = D.now + 300
+    frame()
     assert(statItem("perk:Ritual"), "the new perk is listed")
+    -- Off the lists (Layout), the poll rebuilds nothing, however often it comes round.
+    -- A perk added while it shows does not rebuild it, poll after poll; back on Stats, it is listed.
+    local builds, realBuild = 0, studio.build
+    studio.tab = "layout"; frame()
+    D.addPerk("Hexing", "Hexing", "Arcana")
+    studio.build = function(...) builds = builds + 1; return realBuild(...) end
+    for _ = 1, 3 do D.now = D.now + Studio.skillsMs + 1; frame() end
+    studio.build = realBuild
+    assert(builds == 0, "rebuilds on Layout: " .. builds)
+    studio.tab = "stats"; frame()
+    assert(statItem("perk:Hexing"), "listed back on Stats")
     -- Ticked on from its checkbox (hidden by default; Fitness is on).
     studio.scroll = statItem("perk:Sprinting").y - 100
     frame()

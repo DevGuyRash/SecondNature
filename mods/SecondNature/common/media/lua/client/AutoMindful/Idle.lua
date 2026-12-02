@@ -6,7 +6,6 @@
 -- the rest of Autopilot, and rests after it ends so it never flaps. Every
 -- choice and every skip is logged with its reason.
 local Clock = require "AutoMindful/Clock"
-local Endurance = require "AutoMindful/Endurance"
 local Fluids = require "AutoMindful/Fluids"
 local Log = require "AutoMindful/Log"
 local Needs = require "AutoMindful/SurvivalNeeds"
@@ -22,6 +21,7 @@ Idle.topUpAt = 0.05          -- the bedtime top-up's own threshold
 Idle.bottleRoom = 0.5        -- litres of room, or half a vessel, worth a walk
 Idle.studyRestMs = 600000    -- after a book was put down without progress
 Idle.fetchRestMs = 1200000   -- between walks to fill bottles
+Idle.eveningRetryMs = 600000 -- after nothing at hand for an evening top-up
 
 function Idle.bind(parts, recovery) P, R = parts, recovery end
 
@@ -45,11 +45,7 @@ function Idle.blocked(player, state, now)
     if state.lowHealth then return "low-health" end
     if state.excursion then return "trip" end
     if state.pending then return "busy" end
-    if not R.permit(player, state, "idle", now) then return "player-present" end
-    if Needs.due(player, "water") then return "thirst" end
-    if Needs.due(player, "food") then return "hunger" end
-    if P.sleepDue(player, state) then return "sleep" end
-    return nil
+    return P.idleHeld(player, state, now)
 end
 
 -- Each activity returns started, or false and why not.
@@ -61,18 +57,23 @@ activities[#activities + 1] = {id = "evening", run = function(player, state, now
     if not Idle.isEvening(minute) then return false, "daytime" end
     local key = Idle.eveningKey(Clock.worldHours(), minute)
     state.idleEvening = state.idleEvening or {}
+    state.idleEveningRetry = state.idleEveningRetry or {}
     local full = player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) >= 3
     local why = "topped-up"
     for _, kind in ipairs({"water", "food"}) do
+        local retry = state.idleEveningRetry[kind]
         if state.idleEvening[kind] ~= key then
             local value = P.stat(player, kind == "water" and "THIRST" or "HUNGER")
             if kind == "food" and full then why = "full"
             elseif value < Idle.topUpAt then why = "not-needed"
-            else
+            elseif retry and now >= retry - Idle.eveningRetryMs and now < retry then why = "nothing-at-hand"
+            elseif P.supply(player, state, kind, kind == "water" and full, nil, nil, true, true) then
                 -- Once an evening each: the next bite waits for the night to pass.
-                state.idleEvening[kind] = key
-                if P.supply(player, state, kind, kind == "water" and full, nil, nil, true, true) then return true end
-                why = "nothing-at-hand"
+                state.idleEvening[kind], state.idleEveningRetry[kind] = key, nil
+                return true
+            else
+                -- Nothing at hand: look again in a while, in case something turns up.
+                state.idleEveningRetry[kind], why = now + Idle.eveningRetryMs, "nothing-at-hand"
             end
         end
     end
@@ -84,12 +85,10 @@ activities[#activities + 1] = {id = "prepare", run = function(player, state, now
 end}
 
 activities[#activities + 1] = {id = "bottles", run = function(player, state, now)
-    if not Options.idleStock() then return false, "off" end
+    if not Options.idleBottles() then return false, "off" end
     if not Options.refill() then return false, "refill-off" end
     if not Options.searchNearby() then return false, "no-walking" end
     if state.idleFetchNext and now < state.idleFetchNext and state.idleFetchNext - now <= Idle.fetchRestMs then return false, "resting" end
-    local endurance = P.endurance(player)
-    if endurance ~= nil and not Endurance.full(endurance) and endurance < P.policy.sitBelow then return false, "tired" end
     local item, room = R.bottle(player, state)
     if not item then return false, "full" end
     local fluid = Fluids.container(item)

@@ -3285,13 +3285,12 @@ end
 -- What puts the book down, checked on every tick while reading: the same
 -- needs that keep idle work from starting, so it never starts again at once.
 function Controller.studyBreak(player,state,now,urgent,bedtime)
+    local held=Controller.idleHeld(player,state,now)
     return urgent and "critical-food-or-water"
-        or Needs.due(player,"water") and "water" or Needs.due(player,"food") and "food"
-        or state.lowHealth and "low-health"
+        or held~="tired" and held
         or not state.contextVisible and painAvailable(player,state,now) and "painkillers-available"
         or not state.contextVisible and lifestyleReady(player,state,now) and "lifestyle-care"
         or stat(player,"BOREDOM")>=interruptBoredom and Controller.polled(player,state,"literature",true) and "boredom-reading"
-        or sleepAdmitted(bedtime) and Recovery.permit(player,state,"sleep",now) and "sleep"
         or Coexist.owner(player) and "other-automation"
         or (not Options.idleStudy or not Options.idleStudy()) and "turned-off"
         -- Mindfulness lapsed while reading: renewing it comes first, by the
@@ -3396,12 +3395,14 @@ function Controller.resumeRecoveryTier(player,state,now,med,yoga)
     local gate=goal.kind=="meditation" and meditationGate(player) or yogaAdmission(player)
     local blocked=not gate.ready or player:isSittingOnFurniture() or player:getModData().IsSittingOnSeat
         or not careGearSafe(player,goal.kind,rank)
-    if goal.prepare and (blocked or not Recovery.permit(player,state,"idle",now)) then
+    local held=goal.prepare and Controller.idleHeld(player,state,now)
+    if goal.prepare and (blocked or held) then
         -- Optional work holds nothing: it gives way rather than waits, so a
         -- tier a real need calls for is never kept out by this one.
         Controller.endRecoveryTier(state,goal,now,"cancelled",blocked
             and "Lifestyle does not allow Meditation here now. Building Mindfulness ahead waits."
-            or "You are at the controls. Building Mindfulness ahead waits until you step away.")
+            or held=="player-present" and "You are at the controls. Building Mindfulness ahead waits until you step away."
+            or "Something needs doing ("..held.."). Building Mindfulness ahead waits.")
         return false
     end
     if blocked then
@@ -3419,6 +3420,20 @@ end
 function Controller.preparingEnabled(state)
     return state.mode=="recovery" and Options.idlePrepare~=nil and Options.idlePrepare()==true
         and (not Options.practiceCare or Options.practiceCare())
+end
+
+-- Why optional idle work must stop or may not start: someone at the controls,
+-- a need, sleep, low health or low endurance. One rule for starting, carrying
+-- on and resuming, so what stops it never lets it start straight away again.
+function Controller.idleHeld(player,state,now)
+    if not Recovery.permit(player,state,"idle",now) then return "player-present" end
+    if Needs.due(player,"water") then return "thirst" end
+    if Needs.due(player,"food") then return "hunger" end
+    if state.lowHealth then return "low-health" end
+    if sleepAdmitted(sleepReadiness(player,state)) then return "sleep" end
+    local endurance=Endurance.read(player)
+    if endurance~=nil and not Endurance.full(endurance) and endurance<recoveryPolicy.sitBelow then return "tired" end
+    return nil
 end
 
 -- Whether prepareTier would start now: the goal it would set, or why not.
@@ -3504,8 +3519,13 @@ function Controller.observeRecoveryTier(player,state,queue,now,paused)
     local ownCourse=course and course.strictTier==goal
     local running=ownCourse and head and head.autoMindfulOwner==state and isPractice(head,goal.kind)
         and not head.autoMindfulFinished and not head.autoMindfulStopped
-    if goal.prepare and not running and not Recovery.permit(player,state,"idle",now) then
-        Controller.endRecoveryTier(state,goal,now,"cancelled","You are at the controls. Building Mindfulness ahead waits until you step away.")
+    local held=goal.prepare and Controller.idleHeld(player,state,now)
+    if held then
+        -- Running or not: the practice gives way at once, with or without
+        -- anything at hand for the need (unlike a tier a need called for).
+        Controller.endRecoveryTier(state,goal,now,"cancelled",held=="player-present"
+            and "You are at the controls. Building Mindfulness ahead waits until you step away."
+            or "Something needs doing ("..held.."). Building Mindfulness ahead waits.")
         return
     end
     local yogaMayForfeit=running and goal.kind=="yoga" and head:isStarted()
@@ -5482,7 +5502,7 @@ Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFo
     restNaturally=restNaturally, sampleIdle=sampleRecoveryIdle, rememberOrigin=rememberOrigin, endurance=Endurance.read,
     resumeTier=Controller.resumeRecoveryTier, lookInside=Controller.lookInside, fetchWater=Controller.fetchWater,
     prepareTier=Controller.prepareTier, study=Controller.study,
-    sleepDue=function(player,state) return sleepAdmitted(sleepReadiness(player,state)) end,
+    idleHeld=Controller.idleHeld,
     painReady=function(player,state,now) return wantsPainCare(player,state,now) end,
     prepareWalk=prepareScoutWalk,
     -- Borrow a tool for the kitchen: it goes back where it came from once lent=false.

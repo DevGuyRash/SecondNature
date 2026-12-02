@@ -20,7 +20,7 @@ package.loaded["AutoMindful/Options"] = {awayMs=function() return 180000 end,car
     useBeds=function() return false end,cookMeals=function() return false end,makeSoup=function() return false end,rottenRecipes=function() return false end,cookTraining=function() return "off" end,dietGoal=function() return "balanced" end,lastResort=function() return false end,alertSound=on,resumeRecovery=on,cyclePolicy=function() return "alternate" end,searchNearby=function() return roaming.enabled end,
     searchRadius=function() return roaming.radius end,
     -- Idle work has its own test (tests/idle.lua); elsewhere it stays out of the journeys.
-    idlePrepare=function() return false end,idleStudy=function() return false end,idleStock=function() return false end}
+    idlePrepare=function() return false end,idleStudy=function() return false end,idleStock=function() return false end,idleBottles=function() return false end}
 local nearbyTarget, nearbyArea
 package.loaded["AutoMindful/Nearby"] = {find=function(_, _, _, _, rejected)
     local target=nearbyTarget

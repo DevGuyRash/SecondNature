@@ -15,6 +15,7 @@ local switches
 Options.idlePrepare=function() return switches.prepare end
 Options.idleStudy=function() return switches.study end
 Options.idleStock=function() return switches.stock end
+Options.idleBottles=function() return switches.bottles end
 Options.practiceCare=function() return true end
 Options.strictRecoveryTier=function() return false end
 -- "Relief tier: Perfect", the default: the highest tier unlocked at or below it.
@@ -35,7 +36,7 @@ local function count(p,id) local n=0; for _,kind in ipairs(p.history) do if kind
 local function live(p,n) for _=1,n do step(p); local a=head(p); if a then a:perform() end end end
 local function mindful(p,v) p.data.LSMoodles.MindfulState.Value=v end
 local function survivor(meditation)
-    switches={prepare=true,study=true,stock=true}
+    switches={prepare=true,study=true,stock=true,bottles=true}
     Presence.policy.idle=0
     clock.hour,clock.day=9,3
     SandboxVars.Text={DividerMeditationNew=true}
@@ -188,6 +189,59 @@ test("nothing starts while someone is at the controls, and input lets go at once
     C.stop(p)
 end)
 
+test("a need that comes during the meditation ends it, with nothing at hand for it",function()
+    local p=survivor(6)
+    start(p)
+    local a=await(p,"Meditation")
+    p.values.THIRST,p.thirstMoodle=.3,1 -- no drink anywhere
+    steps(p,4)
+    assert(a.stopped and not C.status(p).tierGoal,"optional meditation gives way to an unmet need")
+    p.values.THIRST,p.thirstMoodle=.6,4 -- critical, then back to the first moodle, still unmet
+    steps(p,8)
+    p.values.THIRST,p.thirstMoodle=.3,1
+    steps(p,40)
+    assert(count(p,"Meditation")==1,"not resumed while the need lasts")
+    p.values.THIRST,p.thirstMoodle=0,0
+    steps(p,10)
+    assert(count(p,"Meditation")==2,"met: built ahead again")
+    C.stop(p)
+end)
+
+test("a hand on the mouse ends the meditation and the read",function()
+    local p=survivor(6)
+    Presence.policy.idle=120000
+    start(p)
+    steps(p,500)
+    local a=head(p)
+    assert(a and a.Type=="Meditation","idle for two minutes")
+    Presence.touch(p,T.now)
+    steps(p,4)
+    assert(a.stopped and not C.status(p).tierGoal,"someone is back: the meditation ends")
+    C.stop(p)
+    p=survivor(0)
+    Presence.policy.idle=120000
+    T.add(p.inventory,book(1,2))
+    start(p)
+    steps(p,500)
+    a=head(p)
+    assert(a and a.Type=="read")
+    Presence.touch(p,T.now)
+    steps(p,4)
+    assert(a.stopped and C.status(p).phase~="studying","someone is back: the book is put down")
+    steps(p,400)
+    assert(count(p,"read")==1,"and stays down for two minutes")
+    C.stop(p)
+end)
+
+test("a tired survivor rests before any idle work",function()
+    local p=survivor(6)
+    T.add(p.inventory,book(1,2))
+    p.values.ENDURANCE=.5
+    start(p); steps(p,40)
+    assert(count(p,"Meditation")==0 and count(p,"read")==0,"low endurance: rest first")
+    C.stop(p)
+end)
+
 -- Study ------------------------------------------------------------------
 
 test("a carried skill book is read, a need puts it down, and it is not picked up while the need lasts",function()
@@ -247,6 +301,20 @@ test("a book is put down for a step too, and goes back",function()
 end)
 
 -- Stock up -----------------------------------------------------------------
+
+test("nothing at hand in the evening: looked for again in a while",function()
+    local p=survivor(0); switches.study=false
+    clock.hour=20
+    p.values.THIRST=.06
+    start(p); live(p,20)
+    assert(count(p,"drink")==0)
+    local bottle=T.add(p.inventory,T.water({capacity=2})); bottle.fluid.amount=2
+    live(p,20)
+    assert(count(p,"drink")==0,"not every tick")
+    for _=1,620 do step(p,1000); local a=head(p); if a then a:perform() end end
+    assert(count(p,"drink")==1,"ten minutes later the new bottle is found")
+    C.stop(p)
+end)
 
 test("in the evening a sip from what is at hand, once a night",function()
     local p=survivor(0); switches.study=false

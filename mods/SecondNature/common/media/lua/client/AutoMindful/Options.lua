@@ -213,15 +213,18 @@ for _, row in ipairs({
         "Build Mindfulness ahead of need", "Meditates up to the relief Mindfulness tier, so it is already active when stress, panic, pain or hunger come."},
     {"idleStudy", "Autopilot when idle: read skill books", "Reads unfinished skill books it carries or can reach without walking, for skills at the book's levels, and puts borrowed books back.",
         "Read skill books", "Unfinished skill books for skills at the book's levels, carried or within reach. Borrowed books go back."},
-    {"idleStock", "Autopilot when idle: stock up before night", "In the evening eats and drinks what is at hand so the night starts full, and fills carried bottles at known clean water within the search radius.",
-        "Stock up before night", "Evening bites and sips from what is at hand, and carried bottles filled at nearby clean water."},
+    {"idleStock", "Autopilot when idle: eat and drink before night", "Once each evening (19:00 to 05:00) eats and drinks what is at hand, so the night starts full.",
+        "Eat and drink before night", "Once each evening, from what is at hand, so the night starts full."},
+    {"idleBottles", "Autopilot when idle: fill carried bottles at nearby water", "Walks to known clean water within the search radius when a carried bottle has half a litre or half its room free. Needs Keep carried bottles full and walking to supplies.",
+        "Fill bottles at nearby water", "Walks to known clean water within the search radius when a carried bottle is half empty."},
 }) do
     idleTicks[row[1]] = settings:getOption(row[1]) or settings:addTickBox(row[1], row[2], true, row[3])
     Options.windowText[row[1]] = {row[4], row[5]}
 end
-Options.idleToggles = {"idlePrepare", "idleStudy", "idleStock"}
+Options.idleToggles = {"idleStock", "idlePrepare", "idleBottles", "idleStudy"}
 local function idleTicked(id) return function() return idleTicks[id]:getValue() == true end end
-Options.idlePrepare, Options.idleStudy, Options.idleStock = idleTicked("idlePrepare"), idleTicked("idleStudy"), idleTicked("idleStock")
+Options.idlePrepare, Options.idleStudy = idleTicked("idlePrepare"), idleTicked("idleStudy")
+Options.idleStock, Options.idleBottles = idleTicked("idleStock"), idleTicked("idleBottles")
 
 -- PZ stores the combo's index. Keep this order stable.
 local practiceChoices = {

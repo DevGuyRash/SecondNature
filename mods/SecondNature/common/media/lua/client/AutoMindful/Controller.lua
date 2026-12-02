@@ -10,6 +10,7 @@ local Consumables = require "AutoMindful/Consumables"
 local Needs = require "AutoMindful/SurvivalNeeds"
 local WaterSources = require "AutoMindful/WaterSources"
 local Progress = require "AutoMindful/Progress"
+local Registry = require "AutoMindful/Registry"
 local TrainingCycle = require "AutoMindful/TrainingCycle"
 local Decisions = require "AutoMindful/DecisionHistory"
 local PracticeCare = require "AutoMindful/PracticeCare"
@@ -45,12 +46,10 @@ AutoMindful = AutoMindful or {}
 local Controller = {}
 AutoMindful.Controller = Controller
 local states = {}
-local modeTitles = {both = "Training", meditation = "Meditation", yoga = "Yoga",
-    recovery = "Autopilot", meditateTo = "Meditation", yogaTo = "Yoga", treat = "First aid"}
-local tierModes = {meditateTo="meditation", yogaTo="yoga"}
+-- A mode's name for cards and notices; the registry holds the wording.
+local function modeTitle(mode) return Registry.sessionTitle(mode) or tostring(mode) end
 local tierAttempts, tierWorkMs, tierWaitingMs = 4, 480000, 480000
 local recoveryTierMs = {[1]=90000, [2]=240000, [3]=420000}
-local practiceClasses = {meditation="LSMeditateAction", yoga="LSYogaAction"}
 local aimStopMessage = "Cancelled because you started aiming."
 local homeCancel = "The return walk was cancelled. Start again when you are ready."
 local homeRetryDelay, homeSettleTimeout, homeAttemptLimit = 750, 5000, 3
@@ -92,11 +91,11 @@ local function sampleInspection(player, state, queue, now)
 end
 
 local function trainingPhase(phase)
-    return phase == "meditation" or phase == "yoga"
+    return Registry.isWorkPhase(phase)
 end
 
 local function isPractice(action, kind)
-    local className = practiceClasses[kind]
+    local className = Registry.practiceClass(kind)
     if not className or not action then return false end
     local class = _G[className]
     local expected = class and class.Type or className
@@ -140,7 +139,7 @@ end
 
 local function newCycle(player)
     local last = player:getModData().AutoMindfulLastCompleted
-    if not practiceClasses[last] then last=nil end
+    if not Registry.practiceClass(last) then last=nil end
     return {policy=currentCyclePolicy(player), lastCompleted=last, gates={},
         skills={meditation=skillCounters(), yoga=skillCounters()}}
 end
@@ -230,7 +229,7 @@ local function stalledMessage(kind)
     if kind=="yoga" then
         return "Yoga retained no XP over six game hours of practice. Early stops can undo pose XP. Let a session finish or check Lifestyle XP settings."
     end
-    return modeTitles[kind].." produced no XP for six game hours of practice. Check Lifestyle XP settings or server restrictions."
+    return modeTitle(kind).." produced no XP for six game hours of practice. Check Lifestyle XP settings or server restrictions."
 end
 
 local function closePractice(state)
@@ -340,22 +339,22 @@ local function showSessionEnd(player, state)
         detail[#detail+1]=Tiers.label(state.tierGoal.kind,state.tierGoal.target) or "Requested tier"
     end
     local progress = Progress.snapshot(player)
-    for _, kind in ipairs({"meditation", "yoga"}) do
-        if state.mode == "both" or state.mode == kind then
-            local before, after = session.progress[kind], progress[kind]
-            local change = Progress.change(before, after)
-            if change and change.amount then
-                local sign = change.amount > 0 and "+" or ""
-                table.insert(detail, sign .. Progress.number(change.amount) .. " " .. modeTitles[kind] .. " XP")
-            elseif change and change.levels then
-                table.insert(detail, string.format("%s level %d to %d", modeTitles[kind], before.level, after.level))
-            end
+    local mode = Registry.get(state.mode)
+    for _, skill in ipairs(mode and mode.cardXP ~= false and Registry.skillsOf(state.mode) or {}) do
+        local kind = skill.id
+        local before, after = session.progress[kind], progress[kind]
+        local change = Progress.change(before, after)
+        if change and change.amount then
+            local sign = change.amount > 0 and "+" or ""
+            table.insert(detail, sign .. Progress.number(change.amount) .. " " .. modeTitle(kind) .. " XP")
+        elseif change and change.levels then
+            table.insert(detail, string.format("%s level %d to %d", modeTitle(kind), before.level, after.level))
         end
     end
     local stopped = state.endPhase == "stopped"
     hud.show(player:getPlayerNum(), {
         brand=Theme.brandMark, theme="mindful",
-        title=modeTitles[state.mode] .. (stopped and " session stopped" or " session complete"),
+        title=modeTitle(state.mode) .. (stopped and " session stopped" or " session complete"),
         detail=table.concat(detail, " | "),
         status=state.endPhase, note=stopped and state.endMessage or nil,
     })
@@ -681,7 +680,7 @@ local function ownAction(player, state, action)
                     if pending and state.active and queue[1] == self and (trainingPhase(state.phase) or state.practiceCare) then
                         local stoppedAt = getTimestampMs()
                         self.autoMindfulNativeStoppedAt = stoppedAt
-                        if self.Type == practiceClasses.yoga and state.actionStarted and stoppedAt-state.actionStarted < 1000 then
+                        if self.Type == Registry.practiceClass("yoga") and state.actionStarted and stoppedAt-state.actionStarted < 1000 then
                             Log.event(player,"practice.startup-stop","practice","yoga","afterMs",stoppedAt-state.actionStarted,"started",self:isStarted())
                         end
                         sampleInspection(player, state, queue, stoppedAt)
@@ -2346,7 +2345,7 @@ function Controller.suspendTurnTier(state,goal,reason)
     state.tierSuppressed[goal.kind]={group=goal.group,chosen=goal.chosen}
     state.turnTier=nil
     if goal.addedDebt and state.cycle.owed==goal.kind then setCycleDebt(state.cycle,nil) end
-    state.tierNotice=reason.." Continuing normal "..modeTitles[goal.kind].." without this minimum for now."
+    state.tierNotice=reason.." Continuing normal "..modeTitle(goal.kind).." without this minimum for now."
     state.tierNoticeUntil=getTimestampMs()+15000
 end
 
@@ -5038,7 +5037,7 @@ function Controller.update(player)
         trip.stage = "care"
         Nearby.invalidate(player)
     end
-    local endedTraining = state.pending and (state.phase == "meditation" or state.phase == "yoga")
+    local endedTraining = state.pending and trainingPhase(state.phase)
     -- Standing is preparation, not a completed practice or care turn.
     -- At this point the normal foreign-action and native drain checks have
     -- passed; advance can recheck care and Lifestyle's gate immediately.
@@ -5076,10 +5075,10 @@ end
 -- menu or window can ask before offering it.
 local function admission(player, mode, tier, asking)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    if not modeTitles[mode] then return false, "Unknown training mode." end
+    if not Registry.isMode(mode) then return false, "Unknown training mode." end
     local ready, message = available(player, mode)
     if not ready then return false, message end
-    local tierKind=tierModes[mode]
+    local tierKind=Registry.tierKind(mode)
     if tierKind then
         if not Tiers.providerCompatible() then return false,"Numeric tier goals are not verified for this Lifestyle version." end
         local med,yoga=levels(player)
@@ -5114,7 +5113,7 @@ end
 
 local function begin(player, mode, collectNearby, tier, switching)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    if not modeTitles[mode] then return false, "Unknown training mode." end
+    if not Registry.isMode(mode) then return false, "Unknown training mode." end
     local old = stateFor(player)
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
     if old.active then return false, "Training is already active. Stop before changing the mode." end
@@ -5125,7 +5124,7 @@ local function begin(player, mode, collectNearby, tier, switching)
     -- or an action under way is the job's own to wait out, as when switching.
     local ready, message = admission(player, mode, tier, switching or Controller.resuming)
     if not ready then return false, message end
-    local tierKind=tierModes[mode]
+    local tierKind=Registry.tierKind(mode)
     local recovery=mode=="recovery" or mode=="treat"
     local medLevel, yogaLevel = levels(player)
     local state = {player = player, active = true, startedAt = getTimestampMs(), mode = mode, collectNearby = collectNearby == true, phase = "starting",
@@ -5200,7 +5199,7 @@ function Controller.launch(player, mode, collectNearby, tier)
     -- The job to carry on with is the one being switched to, even if the
     -- connection drops before it has started.
     Recovery.rememberJob(player,mode,tier)
-    Controller.stop(player,"Switching to "..modeTitles[mode]..".","switch")
+    Controller.stop(player,"Switching to "..modeTitle(mode)..".","switch")
     state.switchTo={mode=mode,collect=collectNearby,tier=tier,expires=getTimestampMs()+switchTimeout}
     local started,message=Controller.continueSwitch(player,state)
     return started~=false,message
@@ -5405,9 +5404,9 @@ function Controller.resumeAfterLoad(player)
             -- Autopilot keeps the survivor going and hands back to the job as
             -- soon as it can start (Controller.handBack).
             handBacks[player]={mode=at.from,tier=at.fromTier,next=now+Controller.handBackMs}
-            Alerts.notice(player,"Autopilot took over","Could not carry on with "..(modeTitles[at.from] or at.from)
+            Alerts.notice(player,"Autopilot took over","Could not carry on with "..modeTitle(at.from)
                 ..(at.fromReason and (" yet: "..tostring(at.fromReason):gsub("%.%s*$","")) or " yet")
-                ..". Back to "..(modeTitles[at.from] or at.from).." as soon as it can start.")
+                ..". Back to "..modeTitle(at.from).." as soon as it can start.")
         end
         return
     end
@@ -5422,7 +5421,7 @@ function Controller.resumeAfterLoad(player)
     if fallback then
         at.from, at.fromTier, at.fromReason = at.mode, at.tier, message
         -- A job this version no longer knows is not carried on again.
-        if not modeTitles[at.from] then Recovery.rememberJob(player,nil); at.from=nil end
+        if not Registry.isMode(at.from) then Recovery.rememberJob(player,nil); at.from=nil end
         -- At once, not after another wait; Autopilot does not become the job to carry on with.
         at.mode, at.tier, at.why, at.at, at.tries, at.keep = "recovery", nil, "fallback", now-resumeAfterMs, 0, at.from~=nil
         return

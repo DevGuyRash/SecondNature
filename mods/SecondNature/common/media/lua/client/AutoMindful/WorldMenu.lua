@@ -8,6 +8,7 @@ require "ISMeditation/ZenWellnessContextMenu"
 require "TimedActions/WalkToTimedAction"
 local Controller = require "AutoMindful/Controller"
 local Jobs = require "AutoMindful/Jobs"
+local Registry = require "AutoMindful/Registry"
 local Grid = require "AutoMindful/Grid"
 local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
@@ -79,7 +80,7 @@ local function root(context, player, status)
     local option = context:addOption(label, nil, nil)
     if not option then return nil end
     option.autoMindful = true
-    option.iconTexture = Theme.icon(status.active and Jobs.icons[status.mode] or "Mindful")
+    option.iconTexture = Theme.icon(status.active and Registry.icon(status.mode) or Registry.defaultIcon)
     return submenu(context, option)
 end
 
@@ -202,7 +203,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
             local ok, reason = Controller.check(player, "yoga")
             local option = menu:addOption("Train Yoga here", player, practiseHere, "yoga", mat)
             if option then
-                option.iconTexture = Theme.icon("Yoga")
+                option.iconTexture = Theme.icon(Registry.icon("yoga"))
                 option.notAvailable = not ok
                 tip(menu, option, "Train Yoga here", not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
             end

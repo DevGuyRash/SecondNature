@@ -1,9 +1,11 @@
 -- Runtime-only, per-survivor explanations for the Log tab. The file log holds
 -- the evidence; this holds what a player would want to read.
+local Registry = require "AutoMindful/Registry"
 local Decisions = {}
 local limit = 60
 local labels = {
-    starting="Checking needs and requirements", meditation="Meditating", yoga="Practicing Yoga",
+    -- What each job calls its own phases is declared with the job (Registry).
+    starting="Checking needs and requirements",
     sleeping="Sleeping", resting="Resting", recovering="Waiting for recovery", ["recovery-idle"]="Monitoring needs",
     ["practice-care"]="Practicing for relief", reading="Reading for boredom", drinking="Drinking", eating="Eating",
     paincare="Managing pain", hygiene="Taking care of hygiene", restroom="Using the restroom",
@@ -19,7 +21,6 @@ local labels = {
     ["inspection-open"]="Waiting for the map or dialog to close", interrupted="Checking an interrupted action",
     ["settling-action"]="Waiting for the previous action to settle",
     ["admission-retry"]="Lifestyle did not start the practice",
-    ["yoga-gate"]="Lifestyle is blocking Yoga", ["meditation-gate"]="Lifestyle is blocking Meditation",
     ["water-unavailable"]="No safe water confirmed", ["food-unavailable"]="No suitable food confirmed",
     ["water-restricted"]="The game is restricting drinking", ["food-restricted"]="The game is restricting eating",
     ["care-menu"]="Care paused for an open context menu", ["care-window"]="Care paused for an open game window",
@@ -82,8 +83,10 @@ local function clock()
     return ok and text or nil
 end
 
+local function labelOf(code) return labels[code] or Registry.phaseLabel(code) end
+
 local function record(state, code, reason)
-    local label=labels[code]
+    local label=labelOf(code)
     if not label then return end
     local log=state.decisionLog
     if not log then log={revision=0, entries={}}; state.decisionLog=log end
@@ -116,7 +119,7 @@ function Decisions.current(state)
         return "settling-action", labels["settling-action"], liveDetails["settling-action"]
     end
     local code=state.decisionCode
-    return code,labels[code],state.decisionDetail or liveDetails[code]
+    return code,labelOf(code),state.decisionDetail or liveDetails[code]
 end
 
 function Decisions.revision(state)

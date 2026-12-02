@@ -8,6 +8,7 @@ local Kitchen = require "AutoMindful/Kitchen"
 local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
 local Preferences = require "AutoMindful/Preferences"
+local Registry = require "AutoMindful/Registry"
 local Rows = require "AutoMindful/Rows"
 local Theme = require "AutoMindful/Theme"
 local Tiers = require "AutoMindful/TierTargets"
@@ -50,7 +51,7 @@ function Tabs:prerender()
         if tab == over and not active then self:drawRect(tab.x, 0, tab.w, self.height - 1, colors.raised.a, 1, 1, 1) end
         self:drawText(tab.title, tab.x + math.floor(line / 2), math.floor((self.height - line) / 2), c.r, c.g, c.b, 1, UIFont.Small)
         if active then
-            local a = colors[self.window.accent or "recovery"]
+            local a = self.window.accent or colors.recovery
             self:drawRect(tab.x, self.height - 2, tab.w, 2, 1, a.r, a.g, a.b)
         end
     end
@@ -66,9 +67,9 @@ local Strip = ISPanel:derive("AutoMindfulStrip")
 function Strip:prerender()
     local window, line = self.window, Theme.line()
     local status = window.status or {}
-    local c = colors[Jobs.colors[status.mode] or "recovery"]
+    local c = Registry.color(status.mode) or colors.recovery
     self:drawRect(0, 0, 3, self.height, 1, c.r, c.g, c.b)
-    local icon = Theme.icon(Jobs.icons[status.mode] or "Mindful")
+    local icon = Theme.icon(Registry.icon(status.mode) or Registry.defaultIcon)
     if icon then self:drawTextureScaledAspect(icon, 8, math.floor((self.height - line) / 2), line, line, 1, 1, 1, 1) end
     local text = status.active and (Theme.plain(status.decisionLabel) or Jobs.title(status)) or "Nothing running"
     local stop = Theme.width("Stop")
@@ -78,9 +79,8 @@ function Strip:prerender()
     self:drawText("Stop", self.stopX, math.floor((self.height - line) / 2), tone.r, tone.g, tone.b, 1, UIFont.Small)
     self:drawText(Theme.fit(text, self.stopX - line - 24), line + 16, math.floor((self.height - line) / 2),
         colors.text.r, colors.text.g, colors.text.b, 1, UIFont.Small)
-    local kind = status.mode == "both" and status.cycle and (status.cycle.nextKind or status.cycle.due)
-        or (status.mode == "yogaTo" or status.mode == "yoga") and "yoga" or "meditation"
-    local progress = status.active and status.mode ~= "recovery" and status.progress and status.progress[kind]
+    local kind = Registry.progressKind(status)
+    local progress = status.active and kind and status.progress and status.progress[kind]
     if progress and not progress.capped then
         self:drawRect(3, self.height - 3, (self.width - 3) * progress.fraction, 3, 0.9, c.r, c.g, c.b)
     end
@@ -486,7 +486,7 @@ function Window:refresh()
     end
     if self.wasRunning ~= running then self.wasRunning, self.resetFit = running, true end
     if running then self.startError = nil end
-    self.accent = running and Jobs.colors[self.status.mode] or "recovery"
+    self.accent = running and Registry.color(self.status.mode) or colors.recovery
     self.title = self.geometry.mini and running and Jobs.title(self.status) or Theme.brand
     self.collected = nil
     self.body:setRows(Views[self.view](self))

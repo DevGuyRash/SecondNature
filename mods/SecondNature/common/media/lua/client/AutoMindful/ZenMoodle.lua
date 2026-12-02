@@ -2,6 +2,7 @@
 local Info = require "AutoMindful/WellnessInfo"
 local Clock = require "AutoMindful/Clock"
 local Theme = require "AutoMindful/Theme"
+local Registry = require "AutoMindful/Registry"
 local Zen = {}
 local numerals = {"I", "II", "III", "IV"}
 
@@ -79,8 +80,8 @@ function Zen.countdown(player, name)
     local rows
     if timer.held then
         -- Meditating keeps the tier where it is; the clock starts when it stops.
-        rows = {{text = "Held while you meditate", color = Theme.colors.meditation},
-            {bar = 1, color = Theme.colors.meditation},
+        rows = {{text = "Held while you meditate", color = Registry.color("meditation")},
+            {bar = 1, color = Registry.color("meditation")},
             {text = "Lasts " .. Clock.both(timer.left) .. " after you stop", muted = true}}
     else
         rows = {{text = (nextName and ("Drops to " .. nextName) or "Ends") .. " in " .. Clock.both(timer.left)},

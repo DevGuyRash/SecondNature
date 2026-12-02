@@ -5,26 +5,19 @@ local Controller = require "AutoMindful/Controller"
 local Options = require "AutoMindful/Options"
 local Preferences = require "AutoMindful/Preferences"
 local Progress = require "AutoMindful/Progress"
+local Registry = require "AutoMindful/Registry"
 local Tiers = require "AutoMindful/TierTargets"
 local Theme = require "AutoMindful/Theme"
 local Log = require "AutoMindful/Log"
 
 local Jobs = {}
-local names = {meditation="Meditation", yoga="Yoga", both="Yoga and Meditation", recovery="Autopilot", treat="First aid"}
-local policyText = {alternate="Switches after each session", lowest="Trains whichever is behind", closest="Finishes whichever is ahead"}
-local tierModes = {meditation="meditateTo", yoga="yogaTo"}
-local tierFamily = {meditation="Mindfulness", yoga="Zen"}
-Jobs.colors = {meditation="meditation", yoga="yoga", both="both", tier="tier", recovery="recovery", treat="care",
-    meditateTo="meditation", yogaTo="yoga"}
-Jobs.icons = {meditation="Meditate", yoga="Yoga", both="Mindful", tier="Mindful", recovery="Endurance", treat="Bandage",
-    meditateTo="Meditate", yogaTo="Yoga"}
 
 function Jobs.title(status)
     local goal = status.tierGoal
-    if status.mode == "meditateTo" or status.mode == "yogaTo" then
+    if Registry.tierKind(status.mode) then
         return "Reach " .. (goal and Tiers.label(goal.kind, goal.target) or "a moodle tier")
     end
-    local name = names[status.mode] or Theme.brand
+    local name = Registry.title(status.mode) or Theme.brand
     return status.backgroundPractice and (name .. " practice") or name
 end
 
@@ -70,7 +63,7 @@ function Jobs.tiers(player, status, kind)
     if current == nil or skill == nil then return result end
     for _, entry in ipairs(Tiers.choices(kind)) do
         if entry.tier > current and Tiers.clamp(kind, entry.tier, skill) == entry.tier then
-            result[#result + 1] = {mode=tierModes[kind], kind=kind, tier=entry.tier, label=entry.label}
+            result[#result + 1] = {mode=Registry.tierMode(kind).id, kind=kind, tier=entry.tier, label=entry.label}
         end
     end
     return result
@@ -90,15 +83,18 @@ local function skillText(status, kind)
     return level .. xp, nil, {{level, colors.text}, {xp, colors.muted}}
 end
 
-local function add(list, player, status, job)
-    local ok, reason = Controller.check(player, job.mode or job.id, job.tier)
+-- ok and reason are the Controller's answer for this job, when already asked.
+local function add(list, player, status, job, ok, reason)
+    if ok == nil then ok, reason = Controller.check(player, job.mode or job.id, job.tier) end
     if not ok and job.id ~= "tier" then job.disabled, job.reason = true, Theme.plain(reason) end
-    job.color, job.icon = Jobs.colors[job.id], Jobs.icons[job.id]
+    job.color = job.color or Registry.color(job.id)
+    job.icon = job.icon or Registry.icon(job.id)
     job.running = status.active and status.mode == job.id or nil
     list[#list + 1] = job
 end
 
-function Jobs.addRecovery(list, player, status)
+-- Autopilot's row: the needs showing now, as words and as coloured spans.
+function Jobs.recoveryRow(player, status)
     local present, words = Jobs.needs(player), {}
     local colors = Theme.colors
     local spans = {{"Looks after: ", colors.muted}}
@@ -111,54 +107,71 @@ function Jobs.addRecovery(list, player, status)
         spans[#spans + 1] = {need.label:lower() .. (index < shown and "," or ""), need.level >= 3 and colors.bad or need.level == 2 and colors.warn or colors.text}
         if index < shown then spans[#spans + 1] = {" ", colors.muted} end
     end
-    add(list, player, status, {id="recovery", mode="recovery", title=names.recovery,
-        sub=#words > 0 and ("Looks after: " .. table.concat(words, ", "):lower()) or "Looks after the survivor while you play or are away",
-        subSpans=#words > 0 and spans or nil})
+    return {sub=#words > 0 and ("Looks after: " .. table.concat(words, ", "):lower()) or "Looks after the survivor while you play or are away",
+        subSpans=#words > 0 and spans or nil}
+end
+
+-- A Start row's text, colour and bar from its entry: its own describe, else
+-- its level and XP, held back by Lifestyle's verdict where there is one.
+local function describe(player, status, entry, gate)
+    if entry.describe then return entry.describe(player, status) end
+    if not entry.skills then return {sub=entry.summary} end
+    local sub, tone, subSpans = skillText(status, entry.id)
+    local progress = status.progress and status.progress[entry.id]
+    if gate and not gate.ready then
+        local word = gate.temporary and "Rests first: " or entry.readsFirst and gate.kind == "boredom" and "Reads first: " or "Blocked: "
+        local reason = Theme.plain(gate.reason) or "Lifestyle's requirements are not met"
+        sub = sub .. ". " .. word .. reason
+        subSpans[#subSpans + 1] = {". ", Theme.colors.muted}
+        subSpans[#subSpans + 1] = {word, word == "Blocked: " and Theme.colors.bad or Theme.colors.warn}
+        subSpans[#subSpans + 1] = {reason, Theme.colors.muted}
+        tone = "warn"
+    end
+    return {sub=sub, subSpans=subSpans, tone=tone, fraction=progress and not progress.capped and progress.fraction or nil}
+end
+
+local function addEntry(list, player, status, row, gate)
+    local entry = row.entry
+    local job = describe(player, status, entry, gate)
+    job.id, job.mode, job.title = entry.id, entry.id, entry.title
+    add(list, player, status, job, row.ok, row.reason)
 end
 
 function Jobs.list(player, status)
     local list = {}
     local gates = Controller.gates(player)
+    local rows = Registry.startable(player)
     if not gates then
         -- Lifestyle is missing, still loading, or its Wellness is off: say that once.
-        local recovery, missing = Controller.check(player, "recovery")
-        local _, wellness = Controller.check(player, "both")
-        if recovery then Jobs.addRecovery(list, player, status) end
+        local missing, wellness
+        for _, row in ipairs(rows) do
+            if row.entry.needs == "lifestyle" then
+                if wellness == nil then wellness = row.reason end
+            elseif row.ok then addEntry(list, player, status, row)
+            elseif not missing then missing = row.reason end
+        end
         local notice = wellness and missing and missing ~= wellness and (wellness .. " " .. missing) or wellness or missing
         return list, Theme.plain(notice)
     end
-    for _, kind in ipairs({"yoga", "meditation"}) do
-        local gate = gates[kind]
-        local sub, tone, subSpans = skillText(status, kind)
-        local progress = status.progress and status.progress[kind]
-        if not gate.ready then
-            local word = gate.temporary and "Rests first: " or kind == "meditation" and gate.kind == "boredom" and "Reads first: " or "Blocked: "
-            local reason = Theme.plain(gate.reason) or "Lifestyle's requirements are not met"
-            sub = sub .. ". " .. word .. reason
-            subSpans[#subSpans + 1] = {". ", Theme.colors.muted}
-            subSpans[#subSpans + 1] = {word, word == "Blocked: " and Theme.colors.bad or Theme.colors.warn}
-            subSpans[#subSpans + 1] = {reason, Theme.colors.muted}
-            tone = "warn"
-        end
-        add(list, player, status, {id=kind, mode=kind, title=names[kind], sub=sub, subSpans=subSpans, tone=tone,
-            fraction=progress and not progress.capped and progress.fraction or nil})
-    end
-    local meditation, yoga = status.meditation or 0, status.yoga or 0
-    if (meditation >= 10) == (yoga >= 10) then
-        add(list, player, status, {id="both", mode="both", title=names.both,
-            sub=meditation >= 10 and "Both at level 10. Takes turns while you are idle" or policyText[Options.cyclePolicy()]})
+    for _, row in ipairs(rows) do
+        local entry = row.entry
+        if entry.kind ~= "job" and (not entry.offer or entry.offer(status)) then addEntry(list, player, status, row, gates[entry.id]) end
     end
     local tiers, reachable = {}, {}
-    for _, kind in ipairs({"meditation", "yoga"}) do
+    for _, entry in ipairs(Registry.tierModes()) do
+        local kind = entry.tierKind
         tiers[kind] = Jobs.tiers(player, status, kind)
         local best = tiers[kind][#tiers[kind]]
         if best then reachable[#reachable + 1] = best.label end
     end
     if #reachable > 0 then
         add(list, player, status, {id="tier", mode="recovery", title="Reach a moodle tier", tiers=tiers, menu=true,
+            color=Theme.colors.tier, icon=Registry.defaultIcon,
             sub="Practise, then stop. Up to " .. table.concat(reachable, " or ")})
     end
-    Jobs.addRecovery(list, player, status)
+    for _, row in ipairs(rows) do
+        if row.entry.kind == "job" then addEntry(list, player, status, row) end
+    end
     return list
 end
 
@@ -191,18 +204,21 @@ function Jobs.fillTiers(menu, player, tiers)
         end
     end
     local groups = {}
-    for _, kind in ipairs({"meditation", "yoga"}) do if #tiers[kind] > 0 then groups[#groups + 1] = kind end end
-    for _, kind in ipairs(groups) do
+    for _, entry in ipairs(Registry.tierModes()) do
+        if #tiers[entry.tierKind] > 0 then groups[#groups + 1] = entry end
+    end
+    for _, entry in ipairs(groups) do
+        local kind = entry.tierKind
         local parent = menu
         if #groups > 1 then
-            local group = menu:addOption(tierFamily[kind], nil, nil)
+            local group = menu:addOption(entry.family, nil, nil)
             if group then
-                group.iconTexture = Theme.icon(Jobs.icons[kind])
+                group.iconTexture = Theme.icon(entry.icon)
                 parent = ISContextMenu:getNew(menu)
                 menu:addSubMenu(group, parent)
             end
         end
-        for _, entry in ipairs(tiers[kind]) do leaf(parent, entry) end
+        for _, choice in ipairs(tiers[kind]) do leaf(parent, choice) end
     end
 end
 

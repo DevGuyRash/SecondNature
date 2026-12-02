@@ -119,6 +119,9 @@ test("streets: where the engine reads the file, every step makes one call that c
     -- street is a step to take it and ceil(points / 16) to copy it: Main St 2 points, Long Rd 4,000, A St 3, Mod Rd 3, Mod Ln 2 are
     -- 5 + 1 + 250 + 1 + 1 + 1 = 259; and one step that finds no folder left.
     eq(steps, 1 + 6 + 4 + 6 + 259 + 1, "steps")
+    while not Work.queue[2].step() do end
+    eq(Roads.maps[Roads.streets[1].map], "Muldraugh, KY")
+    eq(Roads.maps[Roads.streets[4].map], "Mod Map")
     -- A step is a few dozen table appends and getters: nowhere near what a file's worth of work in one step was.
     -- (Where the first file has no stream, one step says so in the log: a few thousand instructions of the log, once.)
     eq(most < 5000, true, "the busiest step ran " .. most .. " instructions")

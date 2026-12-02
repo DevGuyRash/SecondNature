@@ -49,6 +49,7 @@ Query.FIELDS = {
     state = { text = true, order = { "free", "learned", "locked", "shown", "hidden", "default", "changed", "world", "session", "ok", "off", "stale", "older", "quarantined", "absent", "error", "incompatible", "unapproved" } },
     -- The map's own named region (the game's "Region" zones), where the game gives one.
     region = { text = true },
+    map = { text = true },
     -- The ways into a building as this client has seen them (Access): open, a door or window
     -- seen open, broken or gone; closed, every one seen closed or barricaded (whether locked is
     -- not seen by looking, and ways not seen may be open). Nothing seen is not known (access:?).

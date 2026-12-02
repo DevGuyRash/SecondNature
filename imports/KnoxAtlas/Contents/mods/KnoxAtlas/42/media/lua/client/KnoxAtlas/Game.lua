@@ -347,7 +347,7 @@ local function streetReader(raw)
                 p = p + 1
             end
             if p >= n then
-                raw[#raw + 1] = { name = street:getTranslatedText(), width = street:getWidth(), pts = pts }
+                raw[#raw + 1] = { name = street:getTranslatedText(), width = street:getWidth(), pts = pts, map = d }
                 street, pts = nil, nil
             end
             return false
@@ -356,7 +356,7 @@ local function streetReader(raw)
         elseif stage == "lines1" then lines(1)
         elseif stage == "probe" then probe(Game.STREET_PROBE)
         elseif stage == "probe1" then probe(1)
-        elseif stage == "dirs" then dirs, stage = getLotDirectories(), "next"
+        elseif stage == "dirs" then dirs, stage = getLotDirectories(), "next" raw.maps = {}
         elseif stage == "open" then
             local ok, opened = pcall(getGameFilesInput, file)
             if ok and opened then
@@ -376,7 +376,7 @@ local function streetReader(raw)
                 fallbacks[#fallbacks + 1] = tostring(file)
                 closeStream()
             else
-                parser = StreetsXml.new(function(name, width, points) raw[#raw + 1] = { name = getText(name), width = width, pts = points } end)
+                parser = StreetsXml.new(function(name, width, points) raw[#raw + 1] = { name = getText(name), width = width, pts = points, map = d } end)
                 stage = "probe1"
             end
         elseif stage == "engine" then stage, engine = editor and "add" or "map", engine + 1
@@ -393,8 +393,10 @@ local function streetReader(raw)
             n, p, pts = street:getNumPoints(), 0, {}
         elseif stage == "next" or stage == "copy" then
             if d >= dirs:size() then return true end
-            file = "media/maps/" .. dirs:get(d) .. "/streets.xml"
+            local directory = dirs:get(d)
             d = d + 1
+            raw.maps[d] = directory
+            file = "media/maps/" .. directory .. "/streets.xml"
             stage = fileExists(file) and "open" or "next"
         end
         return false

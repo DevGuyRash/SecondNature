@@ -74,8 +74,9 @@ local BUDGET = {
 -- The same structures in the game's table costs (MiB, priced below): each guard is what the structure is measured at, to 0.1 MiB, so that none grows
 -- unnoticed. They add up to no more than the PRD's 96 MiB, and the total is held to 96 itself (below), so the guards are the target shared out, not
 -- a limit to be raised with the measure.
+local ROAD_MAP_BYTES = 80 -- additional plain Lua bytes per street for its numeric map index
 local GAME_BUDGET = {
-    items = 7.1, buildings = 16.1, loot = 9.0, roads = 12.8, containers = 5.3, containersMost = 14.9,
+    items = 7.1, buildings = 16.1, loot = 9.0, roads = 12.9, containers = 5.3, containersMost = 14.9,
     journal = 1.3, sightings = 0.4, access = 1.0, revisit = 1.0, recipes = 5.0, definitions = 2.8, roadfuel = 0.6,
 }
 local PRD_TARGET_MIB = 96
@@ -325,6 +326,27 @@ test("the crafting and building recipes at the game's size", function()
     within("recipes", size, keep)
 end)
 
+test("the per-street map index has a bounded cost, with names shared", function()
+    -- Build actual streets without provenance before measuring the new numeric field.
+    local raw = {}
+    for i = 1, 2000 do raw[i] = { name = "Road", width = 6, pts = { i * 100, 0, i * 100, 10 } } end
+    Roads.build(raw)
+    local streets = Roads.streets
+    local before = priced(streets).bytes
+    local size = measure(function()
+        for _, street in ipairs(streets) do street.map = 1 end
+        return streets
+    end)
+    local per = size * 1024 / #streets
+    local estimate = (priced(streets).bytes - before) / #streets
+    -- The estimate's independent answer is GAME.fieldNumber, 73 bytes per numeric field;
+    -- the one new key string is shared across the 2,000 streets, not one per street.
+    eq(math.abs(estimate - 73) < 0.1, true)
+    eq(per <= ROAD_MAP_BYTES, true, "per-street map index budget: " .. per .. " bytes")
+    measured[#measured + 1] = string.format("road map     %.2f bytes/street added in Lua 5.1 (budget %d); %.2f estimated at lab table costs, not a JVM measurement; shared names apart", per, ROAD_MAP_BYTES, estimate)
+    Roads.build({})
+end)
+
 local streetsMeasured = false
 test("the streets of the real map, when the game's media folder is given", function()
     local f = media and io.open(media .. "/maps/Muldraugh, KY/streets.xml")
@@ -332,12 +354,12 @@ test("the streets of the real map, when the game's media folder is given", funct
         measured[#measured + 1] = string.format("%-12s %8s      not measured: needs the game's media folder (a made-up grid is not the map)", "roads", "-")
         error({ skip = "no game media folder given (not measured; the total is without the streets)" }, 0)
     end
-    local text, raw = f:read("*a"), {}
+    local text, raw = f:read("*a"), { maps = { "Muldraugh, KY" } }
     f:close()
     for n, w, body in text:gmatch('<street name="(.-)" width="(%d+)">(.-)</street>') do
         local p = {}
         for x, y in body:gmatch('x="([%d%.]+)" y="([%d%.]+)"') do p[#p + 1] = tonumber(x) p[#p + 1] = tonumber(y) end
-        raw[#raw + 1] = { name = n, width = tonumber(w), pts = p }
+        raw[#raw + 1] = { name = n, width = tonumber(w), pts = p, map = 1 }
     end
     local size, keep = measure(function()
         Roads.build(raw)

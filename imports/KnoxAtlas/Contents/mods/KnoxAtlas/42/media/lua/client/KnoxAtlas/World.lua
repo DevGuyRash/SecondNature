@@ -212,6 +212,16 @@ function World.title(b)
     return b.title
 end
 
+-- No verified Lua getter for the source directory on BuildingDef, IsoMetaCell or
+-- LotHeader in 42.22.2 (javap). A point or a region cannot establish map ownership.
+-- An adapter may supply mapSource only when an engine API gives that identity.
+function World.mapAt(x, y)
+    local name = World.mapSource and World.mapSource(x, y)
+    return type(name) == "string" and name ~= "" and string.lower(name) or nil
+end
+
+function World.mapOf(b) return World.mapAt(b.cx, b.cy) end
+
 -- The map's own region at a point: the game's metagrid zones of type "Region" (Muldraugh,
 -- West Point, ...), which the map files register. `World.zonesAt(x, y)` is set by Game
 -- (getWorld():getMetaGrid():getZonesAt) so this stays plain Lua. Returns the name the map

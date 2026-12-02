@@ -5,7 +5,7 @@
 -- Lines that cross are junctions too. Everything here is plain geometry and can
 -- be run outside the game.
 local Util = require "KnoxAtlas/Util"
-local Roads = { ready = false, nodes = {}, edges = {}, streets = {}, grid = {} }
+local Roads = { ready = false, nodes = {}, edges = {}, streets = {}, grid = {}, maps = {} }
 
 local CELL = 64
 local SLACK = 2.5
@@ -44,10 +44,13 @@ local function cross(ax, ay, bx, by, cx, cy, dx, dy)
     return ax + t * rx, ay + t * ry, t, u
 end
 
+-- raw.maps holds shared directory names; each street has a numeric map index (nil when unknown).
 -- raw = { { name=, width=, pts = { x1, y1, x2, y2, ... } }, ... }
 -- Returns a step function: call until it returns true.
 function Roads.builder(raw)
     local streets, segs, segGrid = {}, {}, {}
+    local maps = raw.maps or {}
+    local usedMaps, mapCount, maxWidth = {}, 0, 0
     local nodes, nodeGrid = {}, {}
     local edges, edgeGrid = {}, {}
     -- The first and last column and row of cells that hold any stretch (Roads.gridBounds): what lies outside them is empty.
@@ -55,9 +58,11 @@ function Roads.builder(raw)
 
     local function addStreet(r)
         if #r.pts < 4 or Roads.isRail(r.name) then return end
-        local s = { id = #streets + 1, name = r.name, lower = string.lower(r.name), width = math.max(r.width or 6, 2), pts = r.pts, cum = { 0 }, cuts = {} }
+        local s = { id = #streets + 1, name = r.name, lower = string.lower(r.name), width = math.max(r.width or 6, 2), pts = r.pts, cum = { 0 }, cuts = {}, map = maps[r.map] and r.map or nil }
         s.highway = Roads.isHighway(s)
         streets[s.id] = s
+        maxWidth = math.max(maxWidth, s.width)
+        if s.map and not usedMaps[s.map] then usedMaps[s.map], mapCount = true, mapCount + 1 end
         for i = 1, #r.pts / 2 - 1 do
             local o = (i - 1) * 2
             local ax, ay, bx, by = r.pts[o + 1], r.pts[o + 2], r.pts[o + 3], r.pts[o + 4]
@@ -96,7 +101,54 @@ function Roads.builder(raw)
         return n
     end
 
-    local function cut(s, at, n) s.cuts[#s.cuts + 1] = { at = at, node = n } end
+    local function provenance(s, n)
+        if s.map then
+            if n.map and n.map ~= s.map then n.crossMap = true end
+            n.map = n.map or s.map
+        end
+    end
+    local function cut(s, at, n)
+        provenance(s, n)
+        s.cuts[#s.cuts + 1] = { at = at, node = n }
+    end
+
+    -- Width coverage, not map precedence or a claim about levels. Both streets remain.
+    -- Each candidate costs one unit, including repeats in adjacent grid cells; dense cells
+    -- resume next step instead of comparing every pair in one frame.
+    local oi, ox, oy, ox0, ox1, oy1, ol, oj, seen = 1, nil, nil, nil, nil, nil, nil, 1, {}
+    local function overlaps()
+        if mapCount < 2 then return true end
+        for _ = 1, 64 do
+            local a = segs[oi]
+            if not a then return true end
+            if not ox then
+                local pad = (a.street.width + maxWidth) / 2
+                ox0, ox1 = math.floor((math.min(a.ax, a.bx) - pad) / CELL), math.floor((math.max(a.ax, a.bx) + pad) / CELL)
+                ox, oy = ox0, math.floor((math.min(a.ay, a.by) - pad) / CELL)
+                oy1 = math.floor((math.max(a.ay, a.by) + pad) / CELL)
+            end
+            if not ol then ol, oj = segGrid[key(ox, oy)] or {}, 1 end
+            local b = ol[oj]
+            if b then
+                oj = oj + 1
+                if b.street.id > a.street.id and a.street.map and b.street.map and a.street.map ~= b.street.map and not seen[b] then
+                    seen[b] = true
+                    local x = cross(a.ax, a.ay, a.bx, a.by, b.ax, b.ay, b.bx, b.by)
+                    local d = x and 0 or math.min(
+                        Util.project(a.ax, a.ay, b.ax, b.ay, b.bx, b.by),
+                        Util.project(a.bx, a.by, b.ax, b.ay, b.bx, b.by),
+                        Util.project(b.ax, b.ay, a.ax, a.ay, a.bx, a.by),
+                        (Util.project(b.bx, b.by, a.ax, a.ay, a.bx, a.by)))
+                    if d <= (a.street.width + b.street.width) / 2 then a.street.overlap, b.street.overlap = true, true end
+                end
+            else
+                ol, ox = nil, ox + 1
+                if ox > ox1 then ox, oy = ox0, oy + 1 end
+                if oy > oy1 then oi, ox, seen = oi + 1, nil, {} end
+            end
+        end
+        return false
+    end
 
     local function crossings(sa)
         local seen = {}
@@ -140,6 +192,8 @@ function Roads.builder(raw)
     end
 
     local function addEdge(s, from, to, a, b)
+        provenance(s, a)
+        provenance(s, b)
         local pts = { a.x, a.y }
         for i = 2, #s.cum - 1 do
             if s.cum[i] > from + 0.5 and s.cum[i] < to - 0.5 then
@@ -232,6 +286,7 @@ function Roads.builder(raw)
                 if not n then
                     Roads.nodes, Roads.edges, Roads.streets, Roads.grid, Roads.main, Roads.parts = nodes, edges, streets, edgeGrid, biggest, size
                     Roads.gridBounds = gx0 and { gx0, gy0, gx1, gy1 } or nil
+                    Roads.maps = maps
                     Roads.ready = true
                     return true
                 end
@@ -248,7 +303,10 @@ function Roads.builder(raw)
     local phase, i = 1, 1
     return function()
         local p = phases[phase]
-        if not p then return finish() end
+        if not p then
+            if not overlaps() then return false end
+            return finish()
+        end
         if i > #p[1] then
             phase, i = phase + 1, 1
             return false
@@ -263,6 +321,11 @@ function Roads.build(raw)
     local step = Roads.builder(raw)
     while not step() do end
     return Roads
+end
+
+function Roads.mapOf(street)
+    local name = street.map and Roads.maps[street.map]
+    return name and string.lower(name) or nil
 end
 
 function Roads.pointAlong(pts, cum, at)

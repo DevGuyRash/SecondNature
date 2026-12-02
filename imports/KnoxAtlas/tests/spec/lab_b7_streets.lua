@@ -52,6 +52,8 @@ local function note(kind)
     if last and last.kind == kind then last.n = last.n + 1 else current[#current + 1] = { kind = kind, n = 1 } end
 end
 local function install()
+    -- The expanded lot directories, not the world map string (which may be DEFAULT).
+    getWorld = function() return { getMap = function() return "DEFAULT" end } end
     getLotDirectories = function() return { size = function() return #ORDER end, get = function(_, i) return ORDER[i + 1] end } end
     fileExists = function() return true end
     getGameFilesInput = function(file)
@@ -113,6 +115,7 @@ test("streets: the first call of each kind into the engine is a step of its own,
     local want = { "open:1", "size:1", "read:1", "read:38", "line:1", "line:20", "line:2",
         "open:1", "size:1", "read:1", "read:21", "line:1", "line:7" }
     eq(table.concat(out, " "), table.concat(want, " "))
+    eq(Roads.maps[streets[1].map], "Muldraugh, KY") eq(Roads.maps[streets[4].map], "Mod Map")
     eq(#streets, 4) eq(streets[1].name, "Oak St") eq(streets[4].name, "Mod Rd")
 end)
 

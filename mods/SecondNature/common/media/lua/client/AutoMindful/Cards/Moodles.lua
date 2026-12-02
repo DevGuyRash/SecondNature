@@ -5,6 +5,7 @@
 -- or not.
 local Clock = require "AutoMindful/Clock"
 local Theme = require "AutoMindful/Theme"
+local Registry = require "AutoMindful/Registry"
 local ZenMoodle = require "AutoMindful/ZenMoodle"
 local MoodleClock = require "AutoMindful/MoodleClock"
 local colors = Theme.colors
@@ -86,8 +87,8 @@ local function lifestyleRows(rows, entry)
     local t = entry.timer
     local game, realTime = Clock.parts(t.left)
     if t.held then
-        rows[#rows + 1] = {kind = "bar", label = entry.label, color = colors.meditation, fraction = 1,
-            rightSpans = {{"held while you meditate", colors.meditation}}}
+        rows[#rows + 1] = {kind = "bar", label = entry.label, color = Registry.color("meditation"), fraction = 1,
+            rightSpans = {{"held while you meditate", Registry.color("meditation")}}}
         rows[#rows + 1] = {kind = "text", color = colors.muted, spans = {{"Lasts "}, {game, colors.text}, {" (" .. realTime .. " real)", colors.faint},
             {" after you stop" .. (t.next > 0 and ", then a tier at a time." or ".")}}}
         return

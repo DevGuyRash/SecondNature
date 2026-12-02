@@ -1,7 +1,5 @@
--- Practise Yoga until a Zen tier, then stop.
-local Yoga = require "AutoMindful/Activities/Yoga"
-
+-- Practise Yoga until a Zen tier, then stop. Name, skill, colour and icon are Yoga's own.
 return {
-    id = "yogaTo", kind = "training", title = "Yoga", skills = {"Yoga"}, listed = false, needs = "lifestyle",
-    color = Yoga.color, icon = Yoga.icon, tierKind = "yoga", family = "Zen", cardXP = false,
+    id = "yogaTo", kind = "training", parent = "yoga", listed = false, tierKind = "yoga", family = "Zen",
+    cardXP = false, run = function(ctx) return ctx.advanceTierGoal(ctx.player, ctx.state) end,
 }

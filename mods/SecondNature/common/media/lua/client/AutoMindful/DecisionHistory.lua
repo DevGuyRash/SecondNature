@@ -83,6 +83,7 @@ local function clock()
     return ok and text or nil
 end
 
+Registry.reserve(labels)
 local function labelOf(code) return labels[code] or Registry.phaseLabel(code) end
 
 local function record(state, code, reason)
@@ -106,7 +107,7 @@ end
 -- frame samples of the same phase/cause never allocate or copy history.
 function Decisions.transition(state, phase, cause, nativeReason)
     local code=cause or phase
-    if cause~="yoga-gate" and cause~="meditation-gate" then nativeReason=nil end
+    if not Registry.keepsNativeReason(cause) then nativeReason=nil end
     if state.decisionCode==code and state.decisionNative==nativeReason then return end
     local reason=nativeText(nativeReason)
     state.decisionCode,state.decisionNative,state.decisionDetail=code,nativeReason,reason

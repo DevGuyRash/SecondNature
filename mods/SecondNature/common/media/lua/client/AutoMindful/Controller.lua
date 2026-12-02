@@ -5075,7 +5075,7 @@ end
 -- menu or window can ask before offering it.
 local function admission(player, mode, tier, asking)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    if not Registry.isMode(mode) then return false, "Unknown training mode." end
+    if not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local ready, message = available(player, mode)
     if not ready then return false, message end
     local tierKind=Registry.tierKind(mode)
@@ -5113,7 +5113,7 @@ end
 
 local function begin(player, mode, collectNearby, tier, switching)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    if not Registry.isMode(mode) then return false, "Unknown training mode." end
+    if not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local old = stateFor(player)
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
     if old.active then return false, "Training is already active. Stop before changing the mode." end

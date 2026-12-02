@@ -170,9 +170,21 @@ local Jobs = require "AutoMindful/Jobs"
 local Window = require "AutoMindful/Window"
 local WorldMenu = require "AutoMindful/WorldMenu"
 local Options = require "AutoMindful/Options"
+local Theme = require "AutoMindful/Theme"
+local Views = require "AutoMindful/Views"
 
-local function logged(fragment)
-    for _, line in ipairs(Log.recent(nil, 200)) do if line:find(fragment, 1, true) then return true end end
+-- What the screen drew: rectangles with the colour they used (set by each check).
+local function same(c, r, g, b, a) return c and c.r == r and c.g == g and c.b == b and (a == nil or c.a == a) end
+-- The values Theme and Jobs held before the registry (commit 1dffe72), as fixed expectations.
+local oldColors = {meditation={0.45, 0.76, 0.68}, yoga={0.93, 0.70, 0.36}, both={0.76, 0.76, 0.52}, recovery={0.46, 0.68, 0.90},
+    treat={0.92, 0.52, 0.56}, meditateTo={0.45, 0.76, 0.68}, yogaTo={0.93, 0.70, 0.36}}
+local oldIcons = {meditation="Meditate", yoga="Yoga", both="Mindful", recovery="Endurance", treat="Bandage", meditateTo="Meditate", yogaTo="Yoga"}
+local oldStock = {Yoga="Item_Dumbbell", Meditate="Item_Candle", Endurance="Moodle_Icon_Endurance", Mindful="FavoriteStar", Bandage="Item_Bandage"}
+local oldTitles = {meditation="Meditation", yoga="Yoga", both="Yoga and Meditation", recovery="Autopilot", treat="First aid"}
+local oldCardTitles = {both="Training", meditation="Meditation", yoga="Yoga", recovery="Autopilot", meditateTo="Meditation", yogaTo="Yoga", treat="First aid"}
+
+local function logged(sink, fragment)
+    for _, line in ipairs(sink) do if line:find(fragment, 1, true) then return true end end
     return false
 end
 
@@ -181,57 +193,117 @@ do
     local ids = {}
     for _, entry in ipairs(Registry.all()) do ids[#ids + 1] = entry.id end
     assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking", table.concat(ids, ","))
-    local titles = {yoga="Yoga", meditation="Meditation", both="Training", meditateTo="Meditation", yogaTo="Yoga", recovery="Autopilot",
-        treat="First aid", cooking="Cooking practice"}
-    for id, title in pairs(titles) do assert(Registry.sessionTitle(id) == title, id) end
-    assert(Registry.title("both") == "Yoga and Meditation", "The list names Train Both in full; the card says Training")
-    assert(Registry.isMode("recovery") and Registry.isMode("meditateTo") and not Registry.isMode("cooking") and not Registry.isMode("nothing"),
-        "Cooking practice is an idle step, never a mode to start")
+    for id, rgb in pairs(oldColors) do
+        assert(same(Registry.color(id), rgb[1], rgb[2], rgb[3], 1), "colour of " .. id)
+        assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
+    end
+    for name, texture in pairs(oldStock) do assert(Theme.stock[name] == texture, "fallback texture of " .. name) end
+    assert(Theme.defaultIcon == "Mindful" and Theme.stock.Mindful == "FavoriteStar")
+    for id, title in pairs(oldTitles) do assert(Registry.title(id) == title, id) end
+    for id, title in pairs(oldCardTitles) do assert(Registry.sessionTitle(id) == title, id) end
+    assert(Registry.title("meditateTo") == "Meditation" and Registry.title("yogaTo") == "Yoga", "a tier goal is named by its practice")
+    assert(Registry.skillsOf("yogaTo")[1].id == "yoga" and Registry.get("yogaTo").needs == "lifestyle")
+    assert(Registry.isMode("recovery") and Registry.isMode("treat") and Registry.isMode("both") and Registry.isMode("meditateTo")
+        and not Registry.isMode("cooking") and not Registry.isMode("nothing"), "Cooking practice is an idle step, never a mode to start")
     assert(Registry.practiceClass("yoga") == "LSYogaAction" and Registry.practiceClass("meditation") == "LSMeditateAction"
         and Registry.practiceClass("both") == nil)
     assert(Registry.isWorkPhase("yoga") and Registry.isWorkPhase("meditation") and not Registry.isWorkPhase("both")
         and not Registry.isWorkPhase("sleeping") and not Registry.isWorkPhase(nil))
-    assert(Registry.tierKind("meditateTo") == "meditation" and Registry.tierMode("yoga").id == "yogaTo" and Registry.tierKind("yoga") == nil)
+    assert(Registry.tierKind("meditateTo") == "meditation" and Registry.tierMode("yoga").id == "yogaTo" and Registry.tierKind("yoga") == nil
+        and Registry.tierMode("nothing") == nil)
     local trained = {}
     for _, skill in ipairs(Registry.skillsOf("both")) do trained[#trained + 1] = skill.id end
     assert(table.concat(trained, ",") == "meditation,yoga" and #Registry.skillsOf("recovery") == 0 and #Registry.skillsOf("nothing") == 0)
     assert(Registry.forPerk("Yoga").id == "yoga" and Registry.forPerk("Meditation").id == "meditation" and Registry.forPerk("Cooking").id == "cooking")
     assert(Registry.phaseLabel("yoga") == "Practicing Yoga" and Registry.phaseLabel("meditation-gate") == "Lifestyle is blocking Meditation"
         and Registry.phaseLabel("sleeping") == nil)
+    assert(Registry.keepsNativeReason("yoga-gate") and Registry.keepsNativeReason("meditation-gate") and not Registry.keepsNativeReason("yoga"))
     passed("the shipped declarations hold what the old tables did")
+end
+
+-- Adapters call the Controller's existing paths, unchanged ----------------------
+do
+    local expected = {yoga={"train", "yoga"}, meditation={"train", "meditation"}, both={"advanceTraining"}, meditateTo={"advanceTierGoal"},
+        yogaTo={"advanceTierGoal"}, recovery={"advanceRecovery", 5}, treat={"advanceTreat", 5}}
+    for id, call in pairs(expected) do
+        local seen = {}
+        local ctx = {player="p", state="s", now=5}
+        for _, name in ipairs({"train", "advanceTraining", "advanceTierGoal", "advanceRecovery", "advanceTreat"}) do
+            ctx[name] = function(...) seen[#seen + 1] = {name, ...} end
+        end
+        Registry.get(id).run(ctx)
+        assert(#seen == 1 and seen[1][1] == call[1] and seen[1][2] == "p" and seen[1][3] == "s", id)
+        assert(seen[1][4] == call[2], id)
+    end
+    assert(Registry.get("cooking").run == nil)
+    passed("every shipped adapter calls its own existing path with the survivor and state")
 end
 
 -- Declaring ---------------------------------------------------------------------
 do
     local before = #Registry.all()
+    local realPrint, realOs, printed = print, os, {}
+    print = function(...) printed[#printed + 1] = table.concat({...}, " ") end
+    os = nil -- diagnostics need no clock
+    local hostile = setmetatable({id="hostile", kind="job", title="x"}, {__index=function() error("never read") end})
     local bad = {
-        {nil, "not a table"}, {{kind="job", title="x"}, "missing id"}, {{id="", kind="job", title="x"}, "missing id"},
+        {nil, "not a table"}, {"text", "not a table"}, {hostile, "has a metatable"},
+        {{kind="job", title="x"}, "missing id"}, {{id="", kind="job", title="x"}, "missing id"},
+        {{id="tier", kind="job", title="x"}, "id tier is reserved"}, {{id="yoga", kind="job", title="Again"}, "already defined"},
         {{id="a", title="x"}, "missing kind"}, {{id="a", kind="hobby", title="x"}, "bad value for kind"},
-        {{id="a", kind="job"}, "needs a title or skills"}, {{id="a", kind="job", title="x", exposure="still"}, "unknown field exposure"},
-        {{id="a", kind="job", title=7}, "bad value for title"}, {{id="a", kind="job", title="x", skills={}}, "bad value for skills"},
+        {{id="a", kind="job"}, "needs a title or skills"}, {{id="a", kind="job", title="x", bogus=1}, "unknown field bogus"},
+        {{id="a", kind="job", title="x", [1]="loose"}, "unknown field (not a name)"},
+        {{id="a", kind="job", title=7}, "bad value for title"},
+        {{id="a", kind="job", title="x", exposure="sideways"}, "bad value for exposure"},
+        {{id="a", kind="job", title="x", unattended="yes"}, "bad value for unattended"},
+        {{id="a", kind="job", title="x", minTurnMs=0}, "bad value for minTurnMs"},
+        {{id="a", kind="job", title="x", methods={}}, "bad value for methods"},
+        {{id="a", kind="job", title="x", methods={"fill"}}, "bad value for methods"},
+        {{id="a", kind="job", title="x", run="go"}, "bad value for run"},
+        {{id="a", kind="job", title="x", skills={}}, "bad value for skills"},
         {{id="a", kind="job", title="x", skills={"Cooking", 3}}, "bad value for skills"},
-        {{id="a", kind="job", title="x", color={r=1}}, "bad value for color"}, {{id="a", kind="job", title="x", phases={a=1}}, "bad value for phases"},
-        {{id="a", kind="job", title="x", describe="no"}, "bad value for describe"}, {{id="a", kind="job", title="x", idle="yes"}, "bad value for idle"},
-        {{id="a", kind="job", title="x", [1]="loose"}, "unknown field 1"}, {{id="yoga", kind="job", title="Again"}, "already defined"},
+        {{id="a", kind="job", title="x", skills={[1]="Cooking", [3]="Yoga"}}, "bad value for skills"},
+        {{id="a", kind="job", title="x", skills={[1]="Cooking", [3]=false}}, "bad value for skills"},
+        {{id="a", kind="job", title="x", color={r=1, g=1, b=1}}, "bad value for color"},
+        {{id="a", kind="job", title="x", phases={a=1}}, "bad value for phases"},
+        {{id="a", kind="job", title="x", describe="no"}, "bad value for describe"},
+        {{id="a", kind="job", title="x", idle="yes"}, "bad value for idle"},
+        {{id="a", kind="job", title="x", listed=true, idle=true}, "listed and idle together"},
+        {{id="a", kind="job", title="x", tierKind="yoga"}, "tierKind needs family"},
+        {{id="a", kind="job", title="x", family="Zen"}, "family needs tierKind"},
+        {{id="a", kind="job", title="x", work=true}, "work needs practiceClass"},
+        {{id="a", kind="job", title="x", parent="nowhere"}, "unknown parent nowhere"},
+        {{id="a", kind="job", title="x", phases={sleeping="Napping"}}, "phase code sleeping is already worded"},
+        {{id="a", kind="job", title="x", phases={["yoga-gate"]="Again"}}, "phase code yoga-gate is already worded"},
+        {{id="sleeping", kind="job", title="x", work=true, practiceClass="X"}, "work phase sleeping is already worded"},
+        {{id="a", kind="job", title="x", gatePhase="a-gate"}, "gatePhase is not one of its phases"},
+        {{id="a", kind="job", title="x", icon="Yoga", iconStock="Other"}, "iconStock would replace the texture of icon Yoga"},
+        {{id="a", kind="job", title="x", iconStock="Other"}, "iconStock would replace the texture of icon Mindful"},
     }
     for index, case in ipairs(bad) do
         local ok, accepted = pcall(Registry.define, case[1])
-        assert(ok, "define must never throw: case " .. index)
+        assert(ok, "define must never throw: case " .. index .. " " .. tostring(accepted))
         assert(accepted == false, "a bad entry is refused: case " .. index)
-        assert(logged("problem=\"" .. case[2] .. "\"") or logged("problem=" .. case[2]), "the refusal is logged with its reason: " .. case[2])
+        local last = Registry.rejected[#Registry.rejected]
+        assert(last.problem == case[2], "case " .. index .. " said " .. last.problem .. ", not " .. case[2])
+        assert(logged(printed, "[SecondNature] registry: refused") and printed[#printed]:find(case[2], 1, true), "the refusal is printed: " .. case[2])
     end
-    assert(#Registry.all() == before and Registry.get("a") == nil, "nothing half-declared stays")
+    print, os = realPrint, realOs
+    assert(#Registry.all() == before and Registry.get("a") == nil and Registry.get("hostile") == nil, "nothing half-declared stays")
+    assert(Theme.stock.Yoga == "Item_Dumbbell" and Theme.stock.Mindful == "FavoriteStar", "a refused icon changed no shared texture")
     assert(Registry.get(nil) == nil and Registry.get(7) == nil and Registry.title("nothing") == nil and Registry.color("nothing") == nil)
     assert(Registry.sessionTitle("nothing") == nil and Registry.icon("nothing") == nil and Registry.phaseLabel(nil) == nil)
-    passed("a bad declaration is logged and skipped, and nothing throws")
+    passed("every bad declaration is refused, recorded and printed without logging, os or a throw")
 end
 
--- One stub, every surface -------------------------------------------------------
-local gained = 20
-local stubColor = {r=0.2, g=0.4, b=0.6, a=1}
-assert(Registry.define({id="stub", kind="training", title="Stub practice", skills={"Stubbing"}, color=stubColor, icon="Stub",
-    iconStock="Item_Stub", phases={["stub-step"]="Practicing the stub", ["stub-wait"]="Waiting on the stub"},
-    progress=function() return {level=2, current=gained, required=100, fraction=gained / 100, total=200 + gained, capped=false} end}))
+-- A refused tier goal leaves the Start list and the menus standing ------------------
+do
+    assert(Jobs.tiers(p0 or T.playerNew(), {}, "nothing")[1] == nil, "no goal job for a skill: no tiers, no error")
+    local menu = ISContextMenu:new()
+    Jobs.fillTiers(menu, nil, {})
+    assert(#menu.options == 0)
+    passed("a missing tier goal job is skipped, not thrown over")
+end
 
 local p = T.playerNew()
 function p:getPlayerNum() return 0 end
@@ -245,34 +317,61 @@ local function rows(window, kind)
     return out
 end
 
+-- One stub that declares how it runs, and one that does not ----------------------
+local gained = 20
+local stubColor = {r=0.2, g=0.4, b=0.6, a=1}
+assert(Registry.define({id="norun", kind="training", title="Declared only", skills={"Idling"}}))
+assert(Registry.define({id="stub", kind="training", title="Stub practice", skills={"Stubbing"}, color=stubColor, icon="Stub",
+    iconStock="Item_Stub", phases={["stub-step"]="Practicing the stub", ["stub-wait"]="Waiting on the stub"},
+    run=function() end,
+    progress=function() return {level=2, current=gained, required=100, fraction=gained / 100, total=200 + gained, capped=false} end}))
+
+-- Admission: only an entry that declares how it runs can start ----------------------
+do
+    local ok, reason = C.check(p, "norun")
+    assert(ok == false and reason == "This activity cannot be started yet.", tostring(reason))
+    assert(C.start(p, "norun", false) == false and not C.status(p).active, "refused, nothing runs as Train Both")
+    local _, unknown = C.check(p, "nothing")
+    local _, idle = C.check(p, "cooking")
+    assert(unknown == "Unknown training mode." and idle == "This activity cannot be started yet.", "an idle step is not a mode")
+    assert(C.check(p, "stub"), "an entry with run is admitted")
+    passed("an entry without run is refused by admission, start and the Start list")
+end
+
 -- The Start list and the world menu ---------------------------------------------
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,stub", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,norun,stub", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end
     local position = {}
     for index, id in ipairs(order) do position[id] = index end
-    assert(position.both < position.stub and position.stub < position.recovery and position.recovery == #order, table.concat(order, ","))
+    assert(position.both < position.norun and position.norun < position.stub and position.stub < position.recovery
+        and position.recovery == #order, table.concat(order, ","))
     local row = job(list, "stub")
-    assert(row.title == "Stub practice" and row.mode == "stub" and row.color == stubColor and row.icon == "Stub" and row.sub == "Level 2, 20 of 100 XP" and row.fraction == 0.2,
+    assert(row.title == "Stub practice" and row.mode == "stub" and row.color == stubColor and row.icon == "Stub"
+        and row.sub == "Level 2, 20 of 100 XP" and row.fraction == 0.2 and not row.disabled,
         "the Start row takes its words, colour and icon from the entry")
-    passed("the Start list offers it, between the practices and Autopilot, in its own colour and icon")
+    local blocked = job(list, "norun")
+    assert(blocked.disabled and blocked.reason == "This activity cannot be started yet.", "listed, but unavailable, and says why")
+    passed("the Start list offers them, between the practices and Autopilot, one of them unavailable")
 
     Options.set("generalContextMenu", true)
     local context = ISContextMenu.get()
     WorldMenu.fill(0, context, {}, false)
     local menu = context:getSubMenu(context.options[1].subOption)
-    local names, option = {}, nil
+    local names, option, other = {}, nil, nil
     for _, entry in ipairs(menu.options) do
         names[#names + 1] = entry.name
         if entry.name == "Stub practice" then option = entry end
+        if entry.name == "Declared only" then other = entry end
     end
-    assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true), table.concat(names, "|"))
-    assert(table.concat(names, "|"):find("Yoga and Meditation|Stub practice|Autopilot", 1, true), table.concat(names, "|"))
-    passed("the right-click menu offers it with its icon")
+    assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true) and not option.notAvailable, table.concat(names, "|"))
+    assert(other and other.notAvailable, "the menu shows the unavailable one as unavailable")
+    assert(table.concat(names, "|"):find("Yoga and Meditation|Declared only|Stub practice|Autopilot", 1, true), table.concat(names, "|"))
+    passed("the right-click menu offers them with their icons")
 end
 
 -- The Log tab's wording ---------------------------------------------------------
@@ -289,16 +388,24 @@ do
     assert(Decisions.snapshot(yoga)[1].label == "Practicing Yoga", "a shipped job's wording comes from its entry too")
     Decisions.transition(yoga, "unheard-of")
     assert(#Decisions.snapshot(yoga) == 1, "a code nobody declared stays out of the log tab")
-    passed("the Log tab words a declared phase and still ignores an undeclared one")
+    local gate = {}
+    Decisions.transition(gate, "resting", "yoga-gate", "Lifestyle says <b>rest</b>")
+    assert(Decisions.snapshot(gate)[1].reason == "Lifestyle says rest" and Decisions.snapshot(gate)[1].label == "Lifestyle is blocking Yoga",
+        "a Lifestyle gate keeps the native words")
+    local plain = {}
+    Decisions.transition(plain, "resting", "sleeping", "ignored text")
+    assert(Decisions.snapshot(plain)[1].reason == nil, "any other code drops native text")
+    passed("the Log tab words a declared phase and keeps native text only for a declared gate")
 end
 
 -- The Now tab, the strip and the card, while a job that trains it runs --------------
+local window
 do
-    assert(C.start(p, "stub", false), "the Controller starts any declared mode")
+    assert(C.start(p, "stub", false), "the Controller starts a declared mode")
     local status = C.status(p)
     assert(status.mode == "stub" and status.progress.stub.level == 2 and status.progress.stub.current == 20,
         "the snapshot reads the entry's progress")
-    local window = Window.open(p)
+    window = Window.open(p)
     window:invalidate()
     local title = rows(window, "title")[1]
     assert(title.text == "Stub practice" and title.color == stubColor and title.icon.path:find("Stub.png", 1, true), "the Now title")
@@ -309,29 +416,119 @@ do
     window:invalidate()
     bars = rows(window, "bar")
     assert(bars[1].gain == "+25 XP", tostring(bars[1].gain))
-
     window:toggleMini()
-    rects = {}
-    window.strip:prerender()
-    local fill
-    for _, rect in ipairs(rects) do if rect.h == 3 and rect.y == window.strip.height - 3 and rect.r == stubColor.r then fill = rect end end
-    rects = nil
-    assert(fill and fill.w == (window.strip.width - 3) * 0.45 and fill.g == stubColor.g and fill.b == stubColor.b,
-        "the strip draws the entry's progress in the entry's colour")
-
     C.stop(p, "That is enough.", "player")
     local card = p.cards[1]
     assert(#p.cards == 1 and card.title == "Stub practice session stopped" and card.detail:find("+25 Stub practice XP", 1, true), card and card.detail)
-    passed("the Now bar and title, the strip and the completion card follow the entry")
+    passed("the Now bar and title and the completion card follow the entry")
 end
 
--- Defaults ----------------------------------------------------------------------
+-- The strip, for every mode ------------------------------------------------------
 do
-    local read = Registry.define({id="plain", kind="chore", title="Plain chore"})
+    local progress = {meditation={level=1, current=3, required=10, fraction=0.3, capped=false},
+        yoga={level=1, current=6, required=10, fraction=0.6, capped=false}}
+    -- mode, cycle, the bar it fills (old code: yoga and yogaTo yoga; both its cycle's, else meditation; the rest meditation),
+    -- and the colour. First aid and Autopilot have no skill to show; First aid once showed Meditation's bar by accident.
+    local cases = {
+        {"meditation", nil, "meditation", oldColors.meditation}, {"meditateTo", nil, "meditation", oldColors.meditateTo},
+        {"yoga", nil, "yoga", oldColors.yoga}, {"yogaTo", nil, "yoga", oldColors.yogaTo},
+        {"both", {nextKind="yoga"}, "yoga", oldColors.both}, {"both", {due="meditation"}, "meditation", oldColors.both},
+        {"both", {nextKind="meditation", due="yoga"}, "meditation", oldColors.both}, {"both", nil, "meditation", oldColors.both},
+        {"recovery", nil, nil, oldColors.recovery}, {"treat", nil, nil, oldColors.treat},
+    }
+    for _, case in ipairs(cases) do
+        window.status = {active=true, mode=case[1], cycle=case[2], progress=progress}
+        local drawn = {}
+        function window.strip:drawRect(x, y, w, h, a, r, g, b) drawn[#drawn + 1] = {x=x, y=y, w=w, h=h, r=r, g=g, b=b} end
+        window.strip:prerender()
+        local colour, expected = case[4], case[3]
+        assert(drawn[1].w == 3 and drawn[1].h == window.strip.height and same(drawn[1], colour[1], colour[2], colour[3]), case[1] .. " stripe")
+        local fill
+        for _, rect in ipairs(drawn) do if rect.y == window.strip.height - 3 and rect.h == 3 then fill = rect end end
+        if expected then
+            assert(fill and fill.w == (window.strip.width - 3) * progress[expected].fraction and same(fill, colour[1], colour[2], colour[3]),
+                case[1] .. " fills " .. expected)
+        else
+            assert(fill == nil, case[1] .. " has no skill bar")
+        end
+    end
+    window.status = nil
+    passed("the strip colours and fills every mode as before; First aid shows no skill bar")
+end
+
+-- The Moodles card and the Guide tab ------------------------------------------------
+do
+    local Card = require "AutoMindful/Cards/Moodles"
+    local list = {}
+    Card.rows(window, {{label="Mindfulness", timer={held=true, left=60, next=1}}}, list)
+    assert(same(list[1].color, 0.45, 0.76, 0.68) and same(list[1].rightSpans[1][2], 0.45, 0.76, 0.68), "the held bar is Meditation's colour")
+    local drawn = {}
+    window:toggleMini() -- the body again, not the strip
+    window.body:setRows(list)
+    function window.body:drawRect(x, y, w, h, a, r, g, b) drawn[#drawn + 1] = {r=r, g=g, b=b} end
+    window.body:prerender()
+    local painted = false
+    for _, rect in ipairs(drawn) do if same(rect, 0.45, 0.76, 0.68) then painted = true end end
+    assert(painted, "the card draws with a held tier")
+
+    local Wellness = require "AutoMindful/WellnessInfo"
+    local guide = Wellness.guide
+    local titles = {"Meditation", "Mindfulness", "Yoga", "Zen", "Lessons"}
+    local sections = {}
+    for _, title in ipairs(titles) do sections[#sections + 1] = {title=title, subtitle="About " .. title, lines={"Note: " .. title}} end
+    Wellness.guide = function() return sections end
+    local accents = {Meditation=oldColors.meditation, Mindfulness=oldColors.meditation, Yoga=oldColors.yoga, Zen=oldColors.yoga, Lessons=oldColors.recovery}
+    local faint = {0.50, 0.51, 0.51}
+    for _, chosen in ipairs(titles) do
+        local view = {player=p, status={}, topic=chosen, invalidate=function() end}
+        local out = Views.guide(view)
+        local expected, buttons, subtitle = accents[chosen], {}, nil
+        for _, row in ipairs(out) do
+            if row.kind == "buttons" then for _, button in ipairs(row.buttons) do buttons[button.text] = button end end
+            if row.kind == "text" and row.text == "About " .. chosen then subtitle = row end
+        end
+        assert(same(subtitle.color, expected[1], expected[2], expected[3]), chosen .. " heading")
+        for _, title in ipairs(titles) do
+            local want = title == chosen and expected or faint
+            assert(same(buttons[title].color, want[1], want[2], want[3]), chosen .. " selected, button " .. title)
+        end
+    end
+    Wellness.guide = guide
+    passed("the Moodles card draws a held tier and the Guide takes its accents from the entries")
+end
+
+-- The Kitchen tab's cooking bar reads the entry's reader -----------------------------
+do
+    local entry = Registry.get("cooking")
+    local reads = 0
+    local kept = entry.progress
+    entry.progress = function() reads = reads + 1; return {level=4, current=5, required=50, fraction=0.1, capped=false} end
+    local view = {player=p, status={}, kitchen=nil}
+    local out = Views.kitchen(view)
+    entry.progress = kept
+    local bar = out[1]
+    assert(reads >= 1 and bar.kind == "bar" and bar.label:find("4", 1, true) and same(bar.color, 0.95, 0.72, 0.36), "same reader as the Now bar")
+    passed("the Kitchen tab's cooking bar uses the cooking entry's reader")
+end
+
+-- Defaults, parents and the plan's fields -----------------------------------------------
+do
+    assert(Registry.define({id="plain", kind="chore", title="Plain chore"}))
     local entry = Registry.get("plain")
-    assert(read and entry.icon == Registry.defaultIcon and entry.listed == true and Registry.isMode("plain") and #Registry.skillsOf("plain") == 0)
-    local named = Registry.define({id="named", kind="training", skills={"Stubbing"}})
-    assert(named and Registry.title("named") == "Stubbing", "A title comes from the skill when none is given")
-    passed("an entry gets its defaults: the generic icon, listed, and a title from its skill")
+    assert(entry.icon == Theme.defaultIcon and entry.listed == true and entry.run == nil and #Registry.skillsOf("plain") == 0)
+    assert(Registry.define({id="named", kind="training", skills={"Stubbing"}, run=function() end}))
+    assert(Registry.title("named") == "Stubbing" and Registry.icon("named") == "Stubbing", "title and icon come from the first skill")
+    assert(Registry.define({id="planned", kind="training", title="Planned", skills={"Planning"}, exposure="still", unattended=true,
+        restful=true, idleAtMax=false, minTurnMs=300000, wants=function() end, ready=function() end, capture=function() end,
+        restore=function() end, menu=function() end, run=function() end, methods={{id="fill", label="Fill"}}, settings={}}),
+        "the plan's own fields are accepted")
+    assert(Registry.define({id="parent", kind="training", title="Parent", skills={"Parenting"}, needs="lifestyle",
+        color={r=1, g=0, b=0, a=1}, icon="Par", run=function() end}))
+    assert(Registry.define({id="child", kind="training", parent="parent", listed=false, run=function() end}))
+    local child = Registry.get("child")
+    assert(child.title == "Parent" and child.skills[1] == "Parenting" and child.needs == "lifestyle" and child.color.r == 1 and child.icon == "Par",
+        "a variant takes its parent's name, skill, colour and icon")
+    assert(Registry.define({id="titled", kind="training", parent="parent", title="Own", listed=false}) and Registry.title("titled") == "Own")
+    passed("defaults, parents and the plan's fields behave")
 end
 print("REGISTRY PASS")

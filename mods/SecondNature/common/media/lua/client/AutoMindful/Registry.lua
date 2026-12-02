@@ -8,17 +8,32 @@ local Theme = require "AutoMindful/Theme"
 
 local Registry = {}
 local entries, order = {}, {}
-Registry.defaultIcon = "Mindful"
+-- Every refusal, newest last: {id, problem}. Kept even when logging is off.
+Registry.rejected = {}
+-- Phase codes the Log tab already words (DecisionHistory reserves them).
+local reserved = {}
 
 local kinds = {job=true, training=true, chore=true}
+local exposures = {still=true, moving=true, outdoor=true}
 
+-- Declarations are untrusted input: everything below reads them raw (pairs and
+-- rawget never run a metamethod), so a hostile table is refused, not thrown.
 local function text(value) return type(value) == "string" and value ~= "" end
 local function flag(value) return type(value) == "boolean" end
 local function func(value) return type(value) == "function" end
-local function names(value)
-    if type(value) ~= "table" or #value == 0 then return false end
-    for _, name in ipairs(value) do if not text(name) then return false end end
-    return true
+local function number(value) return type(value) == "number" and value > 0 and value == value and value < math.huge end
+-- A proper list: keys 1..n with nothing missing, every element passing check.
+local function list(check)
+    return function(value)
+        if type(value) ~= "table" then return false end
+        local count, top = 0, 0
+        for key, item in pairs(value) do
+            if type(key) ~= "number" or key < 1 or key ~= math.floor(key) or not check(item) then return false end
+            count = count + 1
+            if key > top then top = key end
+        end
+        return count > 0 and count == top
+    end
 end
 local function labels(value)
     if type(value) ~= "table" then return false end
@@ -26,65 +41,133 @@ local function labels(value)
     return true
 end
 local function colour(value)
-    return type(value) == "table" and type(value.r) == "number" and type(value.g) == "number" and type(value.b) == "number"
+    if type(value) ~= "table" then return false end
+    for _, part in ipairs({"r", "g", "b", "a"}) do
+        if type(rawget(value, part)) ~= "number" then return false end
+    end
+    return true
 end
+local function method(value) return type(value) == "table" and text(rawget(value, "id")) end
 
 -- Every field a declaration may carry, and what a good value looks like.
---   id, kind          required; kind is job, training or chore
---   title             what the player reads (or skills, for the game's name)
+--   id, kind          required; kind is job, training or chore ("tier" is reserved)
+--   title             what the player reads (else from parent, else the skill's name)
+--   parent            an earlier entry this one is a variant of: title, skills,
+--                     needs, colour and icon come from it unless given here
 --   sessionTitle      the completion card and switch notices, when not the title
 --   skills            perk ids it trains, in the order a card lists them
---   color, icon       accent colour (r, g, b) and icon name; iconStock is the
---                     game texture used when the shipped icon is not mounted
+--   color, icon       accent colour (r, g, b, a) and icon name (else the first
+--                     skill's perk icon, else Theme.defaultIcon); iconStock is
+--                     the game texture used when the shipped icon is not mounted
 --   summary           the Start row's second line, when describe is absent
 --   describe          function(player, status) -> {sub, subSpans, tone, fraction}
 --   offer             function(status) -> whether the Start list shows it now
 --   listed            false keeps it out of the Start list
 --   idle              true: an Autopilot idle step, not a job the Controller starts
+--   run               how it runs; only an entry with one can be started. R1's
+--                     adapters name the Controller's existing path; the Controller
+--                     still dispatches by mode until R2's runner calls run
 --   needs             "lifestyle": cannot be listed without Lifestyle
 --   readsFirst        its Lifestyle gate waits for reading when bored
 --   work              its id is a phase of practice, driven by a native action
---   practiceClass     the native action class a work phase queues
+--   practiceClass     the native action class a work phase queues (work needs it)
 --   phases            Log tab wording for the codes it produces
---   tierKind          a goal job that practises until a moodle tier (its skill id)
---   family            the moodle family a tier job reaches ("Mindfulness")
+--   gatePhase         the phases code of its Lifestyle gate, which carries native text
+--   tierKind, family  a goal job that practises until a moodle tier of that
+--                     skill entry, and the moodle family it reaches ("Zen")
 --   cardXP            false: its completion card lists no per-skill XP
 --   progress          function(player) -> XP sample, when the perk is not enough
 --   progressKind      function(status) -> the entry whose bar the strip shows
 --   practising        function(status) -> whether it is training right now
-local fields = {id=text, kind=function(v) return kinds[v] == true end, title=text, sessionTitle=text, skills=names,
-    color=colour, icon=text, iconStock=text, summary=text, describe=func, offer=func, listed=flag, idle=flag, needs=text,
-    readsFirst=flag, work=flag, practiceClass=text, phases=labels, tierKind=text, family=text, cardXP=flag,
-    progress=func, progressKind=func, practising=func}
+--   exposure          still | moving | outdoor (where it leaves the survivor)
+--   unattended, restful, idleAtMax   flags the runner will schedule by
+--   minTurnMs         shortest turn under take turns
+--   wants, ready, capture, restore, menu   the runner's hooks (R2)
+--   methods, settings                      the runner's method list and options (R2)
+local fields = {id=text, kind=function(v) return kinds[v] == true end, title=text, parent=text, sessionTitle=text,
+    skills=list(text), color=colour, icon=text, iconStock=text, summary=text, describe=func, offer=func, listed=flag, idle=flag,
+    run=func, needs=text, readsFirst=flag, work=flag, practiceClass=text, phases=labels, gatePhase=text, tierKind=text, family=text,
+    cardXP=flag, progress=func, progressKind=func, practising=func,
+    exposure=function(v) return exposures[v] == true end, unattended=flag, restful=flag, idleAtMax=flag, minTurnMs=number,
+    wants=func, ready=func, capture=func, restore=func, menu=func, methods=list(method),
+    settings=function(v) return type(v) == "table" end}
 
--- A rejected entry is logged and skipped; nothing here throws.
+-- A refused entry is recorded and printed plainly: nothing here can throw,
+-- logging need not be on, and nothing depends on the clock or os.
 local function reject(id, problem)
-    pcall(function()
-        require("AutoMindful/Log").event(nil, "registry.rejected", "id", id, "problem", problem)
-    end)
+    local name = text(id) and id or "?"
+    Registry.rejected[#Registry.rejected + 1] = {id=name, problem=problem}
+    print("[SecondNature] registry: refused " .. name .. ": " .. problem)
     return false
+end
+
+-- The Log tab's words for a code, from any entry.
+function Registry.phaseLabel(code)
+    if type(code) ~= "string" then return nil end
+    for _, entry in ipairs(order) do
+        local label = entry.phases and entry.phases[code]
+        if label then return label end
+    end
+end
+
+-- Codes the Log tab words itself; no entry may reuse one.
+function Registry.reserve(codes)
+    for code in pairs(codes) do reserved[code] = true end
+end
+
+local function taken(code) return reserved[code] == true or Registry.phaseLabel(code) ~= nil end
+
+local function check(e)
+    local id = e.id
+    if not text(id) then return "missing id" end
+    if id == "tier" then return "id tier is reserved" end
+    if entries[id] then return "already defined" end
+    for key, value in pairs(e) do
+        if type(key) ~= "string" then return "unknown field (not a name)" end
+        if not fields[key] then return "unknown field " .. key end
+        if not fields[key](value) then return "bad value for " .. key end
+    end
+    if not e.kind then return "missing kind" end
+    local parent = e.parent and entries[e.parent]
+    if e.parent and not parent then return "unknown parent " .. e.parent end
+    if not e.title and not e.skills and not (parent and parent.title) then return "needs a title or skills" end
+    if e.tierKind and not e.family then return "tierKind needs family" end
+    if e.family and not e.tierKind then return "family needs tierKind" end
+    if e.work and not e.practiceClass then return "work needs practiceClass" end
+    if e.listed == true and e.idle == true then return "listed and idle together" end
+    if e.gatePhase and not (e.phases and e.phases[e.gatePhase]) then return "gatePhase is not one of its phases" end
+    for code in pairs(e.phases or {}) do
+        if taken(code) then return "phase code " .. code .. " is already worded" end
+    end
+    if e.work and taken(id) then return "work phase " .. id .. " is already worded" end
+    return nil
 end
 
 -- Adds an entry. Returns whether it was accepted.
 function Registry.define(entry)
     if type(entry) ~= "table" then return reject(nil, "not a table") end
-    local id = entry.id
-    if not text(id) then return reject(nil, "missing id") end
-    if entries[id] then return reject(id, "already defined") end
-    for key, value in pairs(entry) do
-        if type(key) ~= "string" or not fields[key] then return reject(id, "unknown field " .. tostring(key)) end
-        if not fields[key](value) then return reject(id, "bad value for " .. key) end
+    -- A metatable could run code when a field is missing; no declaration needs one.
+    if getmetatable(entry) ~= nil then return reject(rawget(entry, "id"), "has a metatable") end
+    local e = {}
+    for key, value in pairs(entry) do e[key] = value end
+    local problem = check(e)
+    if problem then return reject(e.id, problem) end
+    local parent = e.parent and entries[e.parent]
+    if parent then
+        for _, key in ipairs({"title", "skills", "needs", "color", "icon"}) do
+            if e[key] == nil then e[key] = parent[key] end
+        end
     end
-    if not entry.kind then return reject(id, "missing kind") end
-    if not entry.title and not entry.skills then return reject(id, "needs a title or skills") end
-    local stored = {}
-    for key, value in pairs(entry) do stored[key] = value end
-    stored.title = stored.title or Theme.skillName(stored.skills[1])
-    stored.icon = stored.icon or Registry.defaultIcon
-    if stored.listed == nil then stored.listed = not stored.idle end
-    if stored.iconStock then Theme.stock[stored.icon] = stored.iconStock end
-    entries[id] = stored
-    order[#order + 1] = stored
+    e.title = e.title or Theme.skillName(e.skills[1])
+    e.icon = e.icon or e.skills and e.skills[1] or Theme.defaultIcon
+    if e.iconStock then
+        local existing = Theme.stock[e.icon]
+        if existing and existing ~= e.iconStock then return reject(e.id, "iconStock would replace the texture of icon " .. e.icon) end
+        Theme.stock[e.icon] = e.iconStock
+    end
+    if e.listed == nil then e.listed = not e.idle end
+    entries[e.id] = e
+    order[#order + 1] = e
     return true
 end
 
@@ -102,10 +185,10 @@ function Registry.all(kind)
     return result
 end
 
--- A mode the Controller can start (an idle step is not one).
+-- A mode the Controller can start: it declares how it runs (an idle step does not).
 function Registry.isMode(id)
     local entry = Registry.get(id)
-    return entry ~= nil and not entry.idle
+    return entry ~= nil and not entry.idle and entry.run ~= nil
 end
 
 function Registry.title(id)
@@ -177,13 +260,12 @@ function Registry.tierMode(kind)
     end
 end
 
--- Log tab wording for a phase or decision code any entry produces.
-function Registry.phaseLabel(code)
-    if type(code) ~= "string" then return nil end
+-- Whether a code is the Lifestyle gate of an entry, whose reason is native text.
+function Registry.keepsNativeReason(code)
     for _, entry in ipairs(order) do
-        local label = entry.phases and entry.phases[code]
-        if label then return label end
+        if entry.gatePhase == code then return true end
     end
+    return false
 end
 
 -- Whether a phase is a native practice running (yoga, meditation).

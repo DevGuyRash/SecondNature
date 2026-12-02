@@ -11,5 +11,6 @@ return {
             or policyText[require("AutoMindful/Options").cyclePolicy()]}
     end,
     -- The strip follows whichever practice the cycle is on.
+    run = function(ctx) return ctx.advanceTraining(ctx.player, ctx.state) end,
     progressKind = function(status) return status.cycle and (status.cycle.nextKind or status.cycle.due) end,
 }

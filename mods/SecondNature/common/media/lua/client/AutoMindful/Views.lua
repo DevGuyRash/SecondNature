@@ -197,7 +197,7 @@ function Views.now(window)
     if status.active or status.switching then
         local label, detail, tone = activity(status)
         rows[#rows + 1] = {kind="title", text=Jobs.title(status), right=status.elapsed and elapsed(status.elapsed),
-            color=Registry.color(status.mode) or colors.recovery, icon=Theme.icon(Registry.icon(status.mode) or Registry.defaultIcon)}
+            color=Registry.color(status.mode) or colors.recovery, icon=Theme.icon(Registry.icon(status.mode) or Theme.defaultIcon)}
         gap(rows, 4)
         rows[#rows + 1] = {kind="text", text=label, color=tone, tight=detail ~= nil}
         -- A practice that is simply running needs no second sentence.
@@ -369,13 +369,13 @@ function Views.guide(window)
     window.topic = chosen.title
     local buttons = {}
     for _, section in ipairs(sections) do
-        local c = colors[topics[section.title] or "meditation"]
+        local c = Registry.color(topics[section.title] or "meditation")
         buttons[#buttons + 1] = {text=section.title, color=section == chosen and c or colors.faint,
             onClick=function() window.topic = section.title; window:invalidate(true) end}
         if #buttons == 3 then rows[#rows + 1] = {kind="buttons", buttons=buttons}; buttons = {} end
     end
     if #buttons > 0 then rows[#rows + 1] = {kind="buttons", buttons=buttons} end
-    local accent = colors[topics[chosen.title] or "meditation"]
+    local accent = Registry.color(topics[chosen.title] or "meditation")
     if chosen.subtitle then rows[#rows + 1] = {kind="text", text=chosen.subtitle, color=accent} end
     for _, line in ipairs(chosen.lines) do
         local label, detail = line:match("^([^:]+):%s+(.+)$")
@@ -413,9 +413,11 @@ local function capital(text) return (text:gsub("^%l", string.upper)) end
 -- The kitchen at a glance: what can cook, what there is to cook, where it keeps.
 function Views.kitchen(window)
     local player, status, summary, rows = window.player, window.status or {}, window.kitchen, {}
-    local cooking = Perks and Perks.Cooking and Progress.perk(player, Perks.Cooking)
+    -- The same reader as the Now tab's bar: the cooking entry's.
+    local skill = Registry.get("cooking")
+    local cooking = skill and Registry.progress(player, skill)
     if cooking then
-        rows[#rows + 1] = {kind="bar", label=Theme.skillName("Cooking") .. " " .. cooking.level, color=colors.cooking or colors.warn,
+        rows[#rows + 1] = {kind="bar", label=Registry.skillName("cooking") .. " " .. cooking.level, color=skill.color or colors.warn,
             right=cooking.capped and "Max" or nil,
             rightSpans=not cooking.capped and {{Progress.number(cooking.current), colors.text}, {" / " .. Progress.number(cooking.required) .. " XP", colors.muted}} or nil,
             fraction=cooking.capped and 1 or cooking.fraction}

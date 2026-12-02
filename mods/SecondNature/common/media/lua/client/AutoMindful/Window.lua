@@ -69,7 +69,7 @@ function Strip:prerender()
     local status = window.status or {}
     local c = Registry.color(status.mode) or colors.recovery
     self:drawRect(0, 0, 3, self.height, 1, c.r, c.g, c.b)
-    local icon = Theme.icon(Registry.icon(status.mode) or Registry.defaultIcon)
+    local icon = Theme.icon(Registry.icon(status.mode) or Theme.defaultIcon)
     if icon then self:drawTextureScaledAspect(icon, 8, math.floor((self.height - line) / 2), line, line, 1, 1, 1, 1) end
     local text = status.active and (Theme.plain(status.decisionLabel) or Jobs.title(status)) or "Nothing running"
     local stop = Theme.width("Stop")

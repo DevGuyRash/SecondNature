@@ -1,4 +1,5 @@
--- Cooking practice: an Autopilot idle step (Kitchen.practice), not a job to start.
+-- Cooking practice: an Autopilot idle step. Until R2's runner wraps it, Autopilot
+-- still calls Kitchen.practice directly, so there is no run to declare here.
 return {
     id = "cooking", kind = "training", title = "Cooking practice", skills = {"Cooking"}, idle = true,
     practising = function(status)

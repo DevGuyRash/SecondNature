@@ -2,7 +2,6 @@
 -- right-click menu both read this list, so a job that makes no sense in the
 -- current situation is missing from both, and a blocked one says why in both.
 local Controller = require "AutoMindful/Controller"
-local Options = require "AutoMindful/Options"
 local Preferences = require "AutoMindful/Preferences"
 local Progress = require "AutoMindful/Progress"
 local Registry = require "AutoMindful/Registry"
@@ -57,13 +56,14 @@ end
 
 -- A tier is offered only when it is unlocked and not already active.
 function Jobs.tiers(player, status, kind)
-    local result = {}
+    local result, mode = {}, Registry.tierMode(kind)
+    if not mode then return result end
     if not Tiers.providerCompatible() or not Tiers.wellnessEnabled() then return result end
     local current, skill = Tiers.current(player, kind), tonumber(status[kind])
     if current == nil or skill == nil then return result end
     for _, entry in ipairs(Tiers.choices(kind)) do
         if entry.tier > current and Tiers.clamp(kind, entry.tier, skill) == entry.tier then
-            result[#result + 1] = {mode=Registry.tierMode(kind).id, kind=kind, tier=entry.tier, label=entry.label}
+            result[#result + 1] = {mode=mode.id, kind=kind, tier=entry.tier, label=entry.label}
         end
     end
     return result
@@ -166,7 +166,7 @@ function Jobs.list(player, status)
     end
     if #reachable > 0 then
         add(list, player, status, {id="tier", mode="recovery", title="Reach a moodle tier", tiers=tiers, menu=true,
-            color=Theme.colors.tier, icon=Registry.defaultIcon,
+            color=Theme.colors.tier, icon=Theme.defaultIcon,
             sub="Practise, then stop. Up to " .. table.concat(reachable, " or ")})
     end
     for _, row in ipairs(rows) do
@@ -205,7 +205,7 @@ function Jobs.fillTiers(menu, player, tiers)
     end
     local groups = {}
     for _, entry in ipairs(Registry.tierModes()) do
-        if #tiers[entry.tierKind] > 0 then groups[#groups + 1] = entry end
+        if #(tiers[entry.tierKind] or {}) > 0 then groups[#groups + 1] = entry end
     end
     for _, entry in ipairs(groups) do
         local kind = entry.tierKind

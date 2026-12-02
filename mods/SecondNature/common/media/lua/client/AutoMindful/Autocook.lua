@@ -691,7 +691,7 @@ function Autocook.fill(playerIndex, context, worldobjects)
     local plan, why = Autocook.plan(player, stove)
     local option = context:addOption(Theme.brand .. ": Autocook", player, function() Autocook.start(player, stove) end)
     if not option then return end
-    option.iconTexture = Theme.icon("Mindful")
+    option.iconTexture = Theme.icon(Theme.defaultIcon)
     local tooltip = ISToolTip:new()
     tooltip:initialise()
     tooltip:setName("Autocook")

@@ -18,13 +18,17 @@ Theme.colors = {
     -- Quiet, but still readable on a hovered row or over a bright scene.
     faint = rgb(0.50, 0.51, 0.51),
     tier = rgb(0.72, 0.62, 0.90),
-    -- Autopilot's accent, and the plain blue for anything else that is "ours".
-    -- Each other job's colour is declared with the job (Registry).
-    recovery = rgb(0.46, 0.68, 0.90),
     good = rgb(0.49, 0.80, 0.49),
     warn = rgb(0.95, 0.72, 0.36),
     bad = rgb(0.93, 0.43, 0.38),
 }
+
+-- A job's accent is declared with the job: colors[<job id>] (and Autopilot's
+-- blue, colors.recovery, which other panels use as their plain accent) reads
+-- its registry entry. Required on use, because the registry reads this file.
+setmetatable(Theme.colors, {__index = function(_, id)
+    return type(id) == "string" and require("AutoMindful/Registry").color(id) or nil
+end})
 
 -- Log levels as colour (DecisionHistory.level): errors red, warnings amber,
 -- successes green, ordinary steps in text colour, waiting quieter.
@@ -52,7 +56,9 @@ end
 -- Shipped art first; a client-only loader that restores Lua without mounting
 -- loose images gets a symbol from the game's own texture packs instead.
 -- Jobs declare their own fallback texture with the icon (Registry.define).
-Theme.stock = {Mindful="FavoriteStar"}
+-- The icon for anything that names none.
+Theme.defaultIcon = "Mindful"
+Theme.stock = {[Theme.defaultIcon]="FavoriteStar"}
 local cache = {}
 
 -- A texture still loading is fine: it appears a frame later. Treating it as
@@ -86,7 +92,7 @@ function Theme.file(path)
 end
 
 function Theme.icon(name)
-    return Theme.file("media/ui/AutoMindful/" .. name .. ".png") or lookup(Theme.stock[name])
+    return Theme.file("media/ui/AutoMindful/" .. name .. ".png") or lookup(Theme.stock[name]) or lookup("media/ui/Perks/" .. name .. ".png")
 end
 
 function Theme.preload()

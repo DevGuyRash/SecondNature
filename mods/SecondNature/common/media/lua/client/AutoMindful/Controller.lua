@@ -4795,12 +4795,13 @@ local function takeOverPlan(player,state,now)
 end
 
 -- Whether the player's own doing rules a takeover out: moving, aiming, fighting, a
--- menu, window or map open, or any input (the mouse too, even after I am going AFK) in
--- the last few seconds: somebody at the controls may be queuing work right now. Read
+-- menu, window or map open, or deliberate input in the last few seconds (a key, a click,
+-- a step, a pad; after I am going AFK the pointer alone does not count): somebody at the
+-- controls may be queuing work right now. Read
 -- live: the unattended path forgets a menu or window that is open, and an open map,
 -- window or menu is never cleared away, however long the player has been gone.
 function Controller.takeOverBlocked(player,state,now)
-    if Presence.aloneMs(player,now)<Tune.takeOverQuietMs then return true end
+    if Presence.quietMs(player,now)<Tune.takeOverQuietMs then return true end
     if player:pressedMovement(false) or player:isPlayerMoving() or state.walkTakenOver or state.aimStarted or player:isAiming()
             or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse() or Danger.read(player)=="engaged"
             or state.contextVisible or state.inspectingUI then return true end
@@ -4818,7 +4819,9 @@ function Controller.holdQueue(player,state,queue,now)
     local hold=state.takeOverHold
     if not hold then return false end
     local head=queue[1]
-    if (head and head.autoMindfulOwner==state) or now<hold.at or now-hold.at>=Tune.takeOverHoldMs
+    -- Over once our action is at the head, or on any deliberate input since it began.
+    if (head and head.autoMindfulOwner==state) or Presence.quietMs(player,now)<now-hold.at
+            or now<hold.at or now-hold.at>=Tune.takeOverHoldMs
             or hold.clears>=Tune.takeOverHoldClears or state.guard or not Interject.severe(player,state)
             or not Presence.away(player,now) or Controller.takeOverBlocked(player,state,now)
             or not takeOverPlan(player,state,now) then
@@ -4886,14 +4889,21 @@ function Controller.takeOver(player,state,queue,now,placed)
     local plan=takeOverPlan(player,state,now)
     if not plan then return false end
     local reason=(food>=4 or water>=4) and "away-critical" or "away-severe"
-    -- Everything queued goes. A meal or dose waiting behind the stalled head has not
-    -- started, and what it leans on (a transfer, a drop that makes room, a merged move)
-    -- cannot be told apart reliably from the outside: Autopilot fetches the food itself
-    -- instead, so nothing is left half done. What is being eaten is never reached here.
-    local cleared=#queue
-    ISTimedActionQueue.clear(player)
-    state.pending=nil
-    state.takeOverHold={at=now,clears=0}
+    -- Our own bite right behind the stalled head: only the head goes, and the bite is next.
+    local cleared=intake and intake.autoMindfulInterject and at==2 and ActionYield.stopHeadForBite(player,state) or 0
+    if cleared==0 then
+        -- Everything queued goes. Somebody else's meal or dose waiting behind the stalled
+        -- head has not started, and what it leans on (a transfer, a drop that makes room, a
+        -- merged move) cannot be told apart reliably from the outside: Autopilot fetches the
+        -- food itself instead, so nothing is left half done. What is being eaten is never
+        -- reached here.
+        cleared=#queue
+        ISTimedActionQueue.clear(player)
+        state.pending=nil
+        state.takeOverHold={at=now,clears=0}
+        -- Our own bite cleared with the rest is no failed bite: no blocked wait before the next.
+        state.interject,state.interjectNext=nil,nil
+    end
     state.takeOverStall=nil
     -- A takeover that led to no care at all waits longer the next time.
     local queued=state.tally and state.tally.queued or 0
@@ -4902,7 +4912,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     state.takeOverWatch={at=now,waitMs=waitMs,queued=queued}
     Controller.count(state,"takeovers")
     Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
-        "intakeCleared",intake~=nil,"nextWaitS",waitMs/1000)
+        "intakeCleared",intake~=nil and not intake.autoMindfulInterject,"nextWaitS",waitMs/1000)
     Decisions.note(state,"takeover","Autopilot took over: you are away and a need is severe. "..(plan=="inspect" and "Looking into a container for food or drink now."
         or plan=="practice" and "Easing hunger with Yoga and Meditation now." or "Looking for food or drink now."))
     return true

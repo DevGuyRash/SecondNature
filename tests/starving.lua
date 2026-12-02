@@ -829,6 +829,7 @@ test("a bite blocked behind a stalled running action: after a bounded time the q
         if a and a~=foreign and a.Type~="chop1" and a:isValid() then a:perform() end
     end
     assert(foreign.stopped,"the stalled head was cleared")
+    assert(not bite.cancelled,"our own bite was kept: only the stalled head in front of it went")
     assert(not snack.container and count(p,"eat")>=1,"the snack was eaten")
     assert(p.values.HUNGER<.5,"hunger fell: "..p.values.HUNGER)
     assert(logged(p,"takeover"))
@@ -924,7 +925,7 @@ end
 
 test("an open world map, paper map, modal window, context menu, character or mechanics window blocks takeover however long the player has been away",function()
     withPanels(function(panels)
-        for _,what in ipairs({"world map","paper map","modal","context menu","ISCharacterInfoWindow","ISVehicleMechanics"}) do
+        for _,what in ipairs({"world map","paper map","modal","context menu","ISCharacterInfoWindow","ISVehicleMechanics","entity subclass"}) do
             panels.items={}; panels.modal=nil; ISWorldMap_instance=nil
             local p,foreign,waits=busy(3,1)
             local panel
@@ -933,6 +934,14 @@ test("an open world map, paper map, modal window, context menu, character or mec
             elseif what=="paper map" then panel=panels:paper(p:getPlayerNum())
             elseif what=="modal" then panel=panels:dialog(p:getPlayerNum())
             elseif what:sub(1,2)=="IS" then panel=panels:window(p:getPlayerNum(),what)
+            elseif what=="entity subclass" then
+                -- The game's derive: each class is the metatable of the next (ISBaseObject.lua), and a
+                -- coffee machine opens ISEntityWindow's own subclass, named for itself.
+                local base={Type="ISEntityWindow"}; base.__index=base
+                local sub=setmetatable({Type="SomeMachineWindow"},base); sub.__index=sub
+                panel=setmetatable({playerNum=p:getPlayerNum(),visible=true,isCollapsed=false},sub)
+                function panel:isReallyVisible() return self.visible end
+                panels.items[#panels.items+1]=panels:java(panel)
             else p.contextOpen=true end
             settleIn(p,60)
             assert(not foreign.stopped and not waits[1].cancelled and takeoverLines(p)==p.takeoverBase,what.." open")
@@ -1188,6 +1197,7 @@ local function requeuing(p,seconds,onStep)
     end
 end
 test("a mod that re-queues its work whenever the queue empties does not win: after the takeover the care reaches the head",function()
+    queueMocks()
     for _,level in ipairs({3,4}) do
         local p,foreign=busy(level,0)
         settleIn(p,3); present(p); away(p)
@@ -1199,6 +1209,7 @@ test("a mod that re-queues its work whenever the queue empties does not win: aft
         assert((state.tally.takeovers or 0)<=2,"level "..level..": bounded, not one clear after another: "..tostring(state.tally.takeovers))
         C.stop(p)
     end
+    ISTimedActionQueue.addAfter=nil
 end)
 test("the hold is bounded: it clears what is added a few times, and never with the player present",function()
     local p=busy(3,0)
@@ -1224,31 +1235,40 @@ test("the hold is bounded: it clears what is added a few times, and never with t
 end)
 
 -- ------------------------------------------------ fifth review: the player back by mouse, a plan gone
-test("after I am going AFK, input in the last few seconds rules out a takeover and ends the hold: the mouse too",function()
+test("after I am going AFK, a click or key in the last few seconds rules out a takeover and ends the hold; the pointer alone does not",function()
     local p=busy(3,0)
     local state=C.stateFor(p)
     settleIn(p,3)
     Presence.pin(p,true)
     local oldX,oldY,oldDown=getMouseX,getMouseY,isMouseButtonDown
-    local mx=0
+    local mx,button=0,nil
     getMouseX=function() return mx end
     getMouseY=function() return 0 end
-    isMouseButtonDown=function() return false end
+    isMouseButtonDown=function(index) return index==button end
     Presence.observe(p,T.now)
     T.now=T.now+6000
     assert(Presence.away(p,T.now) and not C.takeOverBlocked(p,state,T.now),"pinned and quiet: a takeover may go ahead")
-    -- The player moves the mouse and queues their own work: still pinned, but somebody is there.
-    mx=40
-    Presence.observe(p,T.now)
-    assert(Presence.away(p,T.now),"(the pin counts whatever the mouse does)")
-    assert(C.takeOverBlocked(p,state,T.now),"the mouse moved just now")
+    -- A jiggler or a nudge: the pointer moves every few seconds, the pin stands, nothing is blocked.
+    for _=1,10 do mx=mx+1; Presence.observe(p,T.now); T.now=T.now+3000 end
+    assert(Presence.away(p,T.now) and not C.takeOverBlocked(p,state,T.now),"the pointer alone is no veto after I am going AFK")
+    -- The player clicks (to queue their own work): somebody is there, any button, the middle one too.
+    for _,index in ipairs({0,1,2}) do
+        button=index
+        Presence.observe(p,T.now)
+        button=nil
+        assert(C.takeOverBlocked(p,state,T.now),"button "..index.." clicked just now")
+        T.now=T.now+6000
+        assert(not C.takeOverBlocked(p,state,T.now),"quiet again after a few seconds")
+    end
+    -- A hold that began before the click ends instead of clearing the work queued with it.
     state.takeOverHold={at=T.now-2000,clears=0}
+    button=0; Presence.observe(p,T.now-1000); button=nil
     local mine=T.action(p,"chop")
     ISTimedActionQueue.add(mine)
+    T.now=T.now+5500
     assert(not C.holdQueue(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,T.now) and state.takeOverHold==nil,
         "the hold ends instead of clearing the new work")
     assert(not mine.stopped and not mine.cancelled)
-    assert(C.takeOverBlocked(p,state,T.now+4000) and not C.takeOverBlocked(p,state,T.now+6000),"blocked for a few seconds after input")
     getMouseX,getMouseY,isMouseButtonDown=oldX,oldY,oldDown
     C.stop(p)
 end)

@@ -28,7 +28,7 @@ end
 
 function Presence.touch(player, now)
     local e = entry(player)
-    e.input = now
+    e.input, e.act = now, now
     e.pinned = nil
 end
 
@@ -69,16 +69,18 @@ end
 function Presence.observe(player, now)
     local e = entry(player)
     if not e.input then e.input = now end
+    if not e.act then e.act = e.input end
     if player:pressedMovement(true) or player:isAiming() or player:isAttacking() or joypadActive(player) then
-        e.input, e.pinned = now, nil
+        e.input, e.act, e.pinned = now, now, nil
         return
     end
     if player:getPlayerNum() ~= 0 or not getMouseX then return end
     local x, y = getMouseX(), getMouseY()
-    local clicked = isMouseButtonDown and (isMouseButtonDown(0) or isMouseButtonDown(1))
+    local clicked = isMouseButtonDown and (isMouseButtonDown(0) or isMouseButtonDown(1) or isMouseButtonDown(2))
     if x ~= e.x or y ~= e.y or clicked then
         e.x, e.y, e.input = x, y, now
     end
+    if clicked then e.act = now end
 end
 
 function Presence.key(now)
@@ -100,6 +102,16 @@ function Presence.pin(player, away)
 end
 
 function Presence.pinned(player) return entry(player).pinned == true end
+
+-- Time since the player last did something deliberate: a key, a click, a step, an aim,
+-- a pad. After I am going AFK the pointer alone does not count (a jiggler, a nudge);
+-- otherwise it does, as for away.
+function Presence.quietMs(player, now)
+    local e = entry(player)
+    local last = e.pinned and (e.act or e.input) or e.input
+    if not last or now < last then return 0 end
+    return now - last
+end
 
 function Presence.away(player, now)
     return Presence.pinned(player) or Presence.aloneMs(player, now) >= Options.awayMs()

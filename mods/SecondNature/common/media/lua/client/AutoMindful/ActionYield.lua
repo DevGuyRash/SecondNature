@@ -165,6 +165,27 @@ function ActionYield.dropWaiting(player, owner)
     return dropped
 end
 
+-- Our own bite stalled behind a foreign running head: only that head is stopped, so the
+-- bite comes next. It is ours and whole (it queues the eating when it starts, with nothing
+-- foreign it leans on), unlike somebody else's meal. Returns how many it took out.
+function ActionYield.stopHeadForBite(player, owner)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    local queue = timed.queue
+    local head, bite = queue[1], queue[2]
+    if not head or not bite or not bite.autoMindfulInterject or ActionYield.intake(head) or head.autoMindfulInterject
+            or head.autoMindfulOwner == owner or timed.autoMindfulHandoff
+            or timed:isCurrentActionAddingOtherActions() then return 0 end
+    local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
+    if not ok then error(reason) end
+    if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return 1 end
+    if not player:getCharacterActions():isEmpty() then
+        deferHandoff(player, timed, head)
+        return 1
+    end
+    advanceAfterStop(timed, head)
+    return 1
+end
+
 function ActionYield.nativeStop(player, owner, head, original, ...)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     if timed.current ~= head or timed.queue[1] ~= head or timed:isCurrentActionAddingOtherActions() then
@@ -250,7 +271,19 @@ end
 -- Windows the player reads or works in (the stock ones that are not modal): open, they
 -- mean somebody is looking, like a map. Inventory panes are always up and do not count.
 local inspectWindows = {ISCharacterInfoWindow=true, ISVehicleMechanics=true, ISHandcraftWindow=true,
-    ISBuildWindow=true, ISBaseEntityWindow=true}
+    ISBuildWindow=true, ISBaseEntityWindow=true, ISEntityWindow=true, ISEntityTabWindow=true}
+
+-- The panel's own class or one it derives from (the game's derive sets each class as the
+-- metatable of the next), so a mod's or the game's subclass of one counts too.
+local function inspectWindow(panel)
+    local class = panel and getmetatable(panel)
+    for _ = 1, 12 do
+        if type(class) ~= "table" then return false end
+        if inspectWindows[rawget(class, "Type") or false] then return true end
+        class = getmetatable(class)
+    end
+    return false
+end
 
 function ActionYield.inspecting(player, state, now)
     local index = player:getPlayerNum()
@@ -271,7 +304,7 @@ function ActionYield.inspecting(player, state, now)
         local element = elements:get(i)
         local panel = element and element.getTable and element:getTable()
         local owner = panel and (panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum
-            or inspectWindows[panel.Type] and (panel.playerNum or index))
+            or (inspectWindows[panel.Type or false] or inspectWindow(panel)) and (panel.playerNum or index))
         if owner == index and not panel.isCollapsed and panel:isReallyVisible() then
             state.paperMapOpen = true
             break

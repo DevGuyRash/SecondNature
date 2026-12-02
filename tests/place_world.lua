@@ -1,5 +1,5 @@
 -- A several-floor building double for the place tests: rooms are RoomDef rectangles on a floor, an edge
--- between two rooms is a wall unless set to a door, a locked or barricaded door, a window or an opening,
+-- between two rooms is a wall unless set to a door, a locked, barricaded or forceLocked door, a window or an opening,
 -- and a flight of stairs is three HasStairs squares that land beyond their top on the floor above.
 local M = {}
 local function list(values)
@@ -49,14 +49,17 @@ local function square(x, y, z)
         if from.def ~= to.def then return "wall" end
         return "open"
     end
-    function s:isDoorTo(to) return kind(self, to) == "door" or kind(self, to) == "locked" or kind(self, to) == "barricaded" end
+    local doors = {door=true, locked=true, barricaded=true, forced=true}
+    function s:isDoorTo(to) return doors[kind(self, to)] == true end
     function s:isWallTo(to) return kind(self, to) == "wall" end
     function s:isWindowTo(to) return kind(self, to) == "window" end
     function s:getDoorTo(to)
         local k = kind(self, to)
-        if k ~= "door" and k ~= "locked" and k ~= "barricaded" then return nil end
-        return {isLocked=function() return k == "locked" end, isLockedByKey=function() return false end,
-            isBarricaded=function() return k == "barricaded" end}
+        if not doors[k] then return nil end
+        -- forced: a door whose sprite carries forceLocked (the game never opens it from inside).
+        return {isLocked=function() return k == "locked" or k == "forced" end, isLockedByKey=function() return k == "locked" end,
+            isBarricaded=function() return k == "barricaded" end,
+            getProperties=function() return {has=function(_, name) return k == "forced" and name == "forceLocked" end} end}
     end
     function s:HasStairs() return self.stair == true end
     function s:HasStairsNorth() return self.stair == true and self.north == true end

@@ -1,7 +1,7 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 -- Places: the home place, floors, exploration and what a search costs, over a several-floor
 -- building double with rooms, doors and stairs. Expected values come from the game's own rules
--- (rooms are RoomDef rectangles; a door is a way through unless locked or barricaded; stairs
+-- (rooms are RoomDef rectangles; a door is a way through unless barricaded or sealed; stairs
 -- are HasStairs* squares whose flight lands beyond its top; ladders are never routes), from the
 -- facts measured in a multiplayer client (a world container arrives explored, with its contents)
 -- and from arithmetic done here by hand, never from Second Nature's own code.
@@ -69,8 +69,15 @@ assert(Places.scope(up.sq, {mode="building", down=1}).key ~= scope.key, "the cac
 assert(Places.together(up.sq, square(8, 8, 0)) and not Places.together(up.sq, square(11, 1, 0)))
 print("PASS the home place: rooms joined by doors, openings and stairs, caps and narrower scopes, ladder-only attic excluded")
 
--- A locked or barricaded inside door is a wall; a pantry with another way in is still in the place.
-for _, sealedKind in ipairs({"locked", "barricaded"}) do
+-- A barricaded or forceLocked inside door is a wall; a pantry with another way in is still in the place.
+-- An ordinary locked inside door is not: the game opens it from the room on either side for a survivor
+-- who is inside (IsoDoor.couldBeOpen / canBeOpenFromInside, Build 42.22.2 bytecode).
+house()
+edge("locked", 4, 2, 5, 2, 0)
+edge("locked", 7, 4, 7, 5, 0)
+assert(Places.scope(player(1, 1, 1).sq, {mode="building"}).byId["pantry@0"], "locked inside doors open from inside: the pantry is in the place")
+print("PASS an ordinary locked inside door is a way through for a survivor inside")
+for _, sealedKind in ipairs({"barricaded", "forced"}) do
     house()
     edge(sealedKind, 4, 2, 5, 2, 0)
     local p = player(1, 1, 1)
@@ -81,10 +88,10 @@ for _, sealedKind in ipairs({"locked", "barricaded"}) do
     local sealed = Places.scope(player(1, 1, 1).sq, {mode="building"})
     assert(not sealed.byId["pantry@0"] and sealed.byId["kitchen@0"], "every door sealed is a wall: "..sealedKind)
     local walled = sealed.place.walled
-    assert(#walled == 1 and walled[1].id == "pantry@0" and walled[1].reason:find("locked or barricaded"),
+    assert(#walled == 1 and walled[1].id == "pantry@0" and walled[1].reason:find("barricaded or sealed"),
         "the room kept out is reported with why")
 end
-print("PASS a locked or barricaded inside door is a wall, and the room behind it is reported")
+print("PASS a barricaded or forceLocked inside door is a wall, and the room behind it is reported")
 
 -- Two shops in one building record with no inside door are two places; with one, a single place.
 do

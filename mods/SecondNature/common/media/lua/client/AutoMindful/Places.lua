@@ -3,8 +3,10 @@
 -- building records: every room reachable from where the survivor stands through
 -- doors, openings and stairs without stepping outside. Joined stores (an inside
 -- door between them) are one place; two shops that share a record and only open
--- to the street are two. A locked or barricaded inside door is a wall (breaking
+-- to the street are two. A barricaded or sealed inside door is a wall (breaking
 -- in is never Second Nature's call), and so are windows, ladders and sheet ropes.
+-- An ordinary locked inside door is not: the game lets a survivor who is inside
+-- open it from the room on either side (IsoDoor.canBeOpenFromInside).
 --
 -- The place model, the 8x8 room sections, the floor penalty and the frontier walk
 -- are ported from the author's own LootBox mod (LootBox/Places.lua, Survey.lua,
@@ -123,13 +125,19 @@ local function contains(room, x, y)
     return false
 end
 
--- A door that is locked, locked by key or padlock, or barricaded is not a way through.
+-- A door that is no way through for a survivor already inside. The game opens a locked
+-- door from the room on either side of it for anyone who is not outside (IsoDoor
+-- couldBeOpen and canBeOpenFromInside, Build 42.22.2), unless the door is barricaded,
+-- its sprite says forceLocked, or it carries a mod lock (mod data CustomLock) or a
+-- padlock; those stay shut and are walls here.
 local function sealed(from, to)
     local door = call(from, "getDoorTo", to)
     if not door then return false end
-    for _, check in ipairs({"isLocked", "isLockedByKey", "isLockedByPadlock", "isBarricaded"}) do
-        if call(door, check) == true then return true end
-    end
+    if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true then return true end
+    local props = call(door, "getProperties")
+    if props and (call(props, "has", "forceLocked") == true or call(props, "Is", "forceLocked") == true) then return true end
+    local data = call(door, "getModData")
+    if type(data) == "table" and data.CustomLock then return true end
     return false
 end
 
@@ -360,7 +368,7 @@ local function placeOf(graph, mine)
             if graph.find(inside.index) == root and graph.find(outside.index) ~= root and not listed[outside.id] then
                 listed[outside.id] = true
                 place.walled[#place.walled + 1] = {id = outside.id, name = outside.name, z = outside.z,
-                    reason = "behind a locked or barricaded door"}
+                    reason = "behind a barricaded or sealed door"}
             end
         end
     end

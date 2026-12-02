@@ -1,18 +1,25 @@
 -- Lifestyle takes worn bags off before Yoga, and before Meditation below rank
 -- 3, unless its sandbox keeps them on (ZenWellnessContextMenu.Options.*.onAction);
 -- Meditation also empties both hands for the session and refills them after.
--- Off the body a bag weighs its full weight in the main inventory, so taking
--- it off can overload the survivor, and a heavy one the game drops on the spot
--- (IsoGameCharacter.setWornItem, when the inventory has no room for it). A
--- dropped item counts for the world-item cleanup and can vanish while the
--- player is away; a *placed* one does not (ISDropWorldItemAction). So when
--- taking the bags off would overload the survivor (ISHotbar's own test,
--- willBeOverMaxWeight), each is first taken off and placed on the floor, as the
--- game's place cursor does it. A bag the game drops as it comes off is picked
--- straight back up and placed. Once the job ends the bags go back on.
+-- Off the body a bag weighs its full weight in the main inventory. What that
+-- costs, in the game's own rules: past what the inventory holds
+-- (ItemContainer.hasRoomFor against getEffectiveCapacity) the game drops a bag
+-- on the spot as it comes off, and a dropped item counts for the world-item
+-- cleanup and can vanish while the player is away; a *placed* one does not
+-- (ISDropWorldItemAction). Standing (Yoga), from the Heavy Load moodle's second
+-- tier endurance stops coming back (IsoPlayer.updateEndurance), and from its
+-- third the body is strained and loses health (BodyDamage.Update); sitting
+-- (Meditation: Lifestyle's needs the survivor sat on the ground) costs nothing
+-- at any load. So only as many bags as it takes are first taken off and placed
+-- on the floor, as the game's place cursor does it: the fewest that keep the
+-- rest from being dropped and, standing, keep the load under the moodle's
+-- second tier; the others stay with the survivor. A bag the game drops as it
+-- comes off anyway is picked straight back up and placed. Once the job ends
+-- the bags go back on.
 local Facts = require "AutoMindful/WellnessFacts"
 local Fetch = require "AutoMindful/Fetch"
 local Grid = require "AutoMindful/Grid"
+local MoodleClock = require "AutoMindful/MoodleClock"
 
 local BagPark = {}
 -- Steps each bag may take (pick up, place or walk, wear, each with a retry)
@@ -53,32 +60,75 @@ local function wornBags(player)
     return list
 end
 
--- The carried weight once this session starts: each item leaving the body
--- weighs its unequipped weight instead of its equipped one (IsoGameCharacter
--- getInventoryWeight), as ISHotbar works it out.
-function BagPark.weightAfter(player, kind, bags)
+-- The carried weight once this session starts, keeping the given bags
+-- (default: every one) in the main inventory and placing the rest: each item
+-- leaving the body weighs its unequipped weight instead of its equipped one
+-- (IsoGameCharacter getInventoryWeight), as ISHotbar works it out; a placed
+-- bag leaves altogether. Returns that weight and what the survivor can carry.
+function BagPark.weightAfter(player, kind, bags, kept)
     local inventory = player:getInventory()
     local weight = inventory:getCapacityWeight()
     local leaving = {}
-    for _, bag in ipairs(bags) do leaving[#leaving + 1] = bag.item end
+    for index, bag in ipairs(bags) do
+        if kept == nil or kept[index] then leaving[#leaving + 1] = bag.item
+        else weight = weight - bag.item:getEquippedWeight() end
+    end
     if kind == "meditation" then
         local primary, secondary = player:getPrimaryHandItem(), player:getSecondaryHandItem()
         if primary then leaving[#leaving + 1] = primary end
         if secondary and secondary ~= primary then leaving[#leaving + 1] = secondary end
     end
     for _, item in ipairs(leaving) do weight = weight - item:getEquippedWeight() + item:getUnequippedWeight() end
-    return weight, inventory:getMaxWeight()
+    return weight, read(function() return player:getMaxWeight() end, nil) or inventory:getMaxWeight()
 end
 
--- The bags to set down before this session, {bags = {{item, slot}}, after,
--- limit}, or nil when the session takes none off or carrying them is fine.
+-- Sessions the survivor sits through: Lifestyle starts Meditation only sat on
+-- the ground (MeditateContextMenu) and stops Yoga if they sit (LSYogaAction).
+BagPark.seated = {meditation = true}
+
+-- The Heavy Load moodle's tier lines, as the game has them (MoodleClock).
+local function loadLines()
+    for _, kind in ipairs(MoodleClock.kinds) do if kind.name == "HEAVY_LOAD" then return kind.lines end end
+end
+
+-- The bags to set down before this session, {bags = {{item, slot}}, kept =
+-- the others, after, limit, why}, or nil when the session takes none off or
+-- carrying them all is fine. The fewest bags that do it; of those, the ones
+-- leaving the survivor carrying the most.
 function BagPark.plan(player, kind)
     if not BagPark.strips(player, kind) then return nil end
     local bags = wornBags(player)
     if #bags == 0 or read(function() return player:isUnlimitedCarry() end, false) then return nil end
-    local after, limit = BagPark.weightAfter(player, kind, bags)
-    if after <= limit then return nil end
-    return {bags = bags, after = after, limit = limit}
+    local inventory = player:getInventory()
+    local room = read(function() return inventory:getEffectiveCapacity(player) end, nil)
+    local lines = loadLines()
+    local standing = not BagPark.seated[kind]
+    local function fits(after, max)
+        if room and after > room then return false, "room" end
+        if standing and lines and after > max * lines[2] then return false, "load" end
+        return true
+    end
+    local all, max = BagPark.weightAfter(player, kind, bags)
+    local fine, why = fits(all, max)
+    if fine then return nil end
+    -- Every way to keep some and place the rest (a survivor wears a handful of bags at most).
+    local best
+    for mask = 0, 2 ^ #bags - 1 do
+        local kept, placed, rest = {}, {}, mask
+        for index = 1, #bags do
+            kept[index] = rest % 2 == 1
+            rest = math.floor(rest / 2)
+            if not kept[index] then placed[#placed + 1] = bags[index] end
+        end
+        local after = BagPark.weightAfter(player, kind, bags, kept)
+        if #placed > 0 and fits(after, max) and (not best or #placed < #best.bags or (#placed == #best.bags and after > best.after)) then
+            best = {bags = placed, kept = kept, after = after}
+        end
+    end
+    -- None does it (the survivor carries too much without them): every bag, as before.
+    best = best or {bags = bags, after = BagPark.weightAfter(player, kind, bags, {}), kept = {}}
+    best.limit, best.why = max, why
+    return best
 end
 
 -- The open squares around the survivor, then their own: the first where the

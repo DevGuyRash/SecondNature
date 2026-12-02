@@ -60,6 +60,8 @@ local function survivor(capacity, max, worn, level)
     function inventory:getCapacityWeight() return capacity end
     function inventory:getMaxWeight() return max end
     function inventory:hasRoomFor() return self.room end
+    -- What the inventory holds before the game drops what comes off (unset: no limit given).
+    function inventory:getEffectiveCapacity() return self.cap end
     function inventory:getItemById(wanted) for _, it in ipairs(self.items) do if it:getID() == wanted then return it end end end
     function self:getInventory() return inventory end
     function self:getModData() return self.data end
@@ -102,26 +104,39 @@ end
 print("PASS the bags come off exactly when Lifestyle takes them off")
 
 do
-    -- A pack of planks: 3.75 on the back, 23 off it. Carrying 5.15 against 10:
-    -- 5.15 - 3.75 + 23 = 24.4, past 10, so it is set down first.
+    -- The game's costs, worked by hand with what it can carry at 10: standing
+    -- (Yoga), the Heavy Load moodle's second tier from 1.25 x 10 = 12.5 stops
+    -- endurance coming back; sitting (Meditation) costs nothing at any load;
+    -- either way, past what the inventory holds, the game drops what comes off.
+    -- A pack of planks: 3.75 on the back, 23 off it. Carrying 5.15:
+    -- 5.15 - 3.75 + 23 = 24.4, past 12.5, so for Yoga it is set down first
+    -- (leaving 5.15 - 3.75 = 1.4).
     local pack = item("InventoryContainer", 3.75, 23)
     local player = survivor(5.15, 10, {{item = pack, slot = "Back"}})
     assert(near(BagPark.weightAfter(player, "yoga", {{item = pack}}), 24.4))
-    local plan = BagPark.plan(player, "meditation")
-    assert(#plan.bags == 1 and plan.bags[1].slot == "Back" and near(plan.after, 24.4) and plan.limit == 10)
+    local plan = BagPark.plan(player, "yoga")
+    assert(#plan.bags == 1 and plan.bags[1].slot == "Back" and near(plan.after, 1.4) and plan.limit == 10 and plan.why == "load")
+    -- Sat for Meditation the load costs nothing: kept, unless the inventory
+    -- cannot hold it (20 here: 24.4 is past it, so it is set down after all).
+    assert(BagPark.plan(player, "meditation") == nil, "sitting, the weight costs nothing")
+    player.inventory.cap = 20
+    plan = BagPark.plan(player, "meditation")
+    assert(plan and #plan.bags == 1 and plan.why == "room")
     -- Meditation also empties the hands: an axe at 0.6 in hand weighs 2 off it,
     -- 24.4 + 1.4 = 25.8. Yoga leaves the hands alone. A two-handed item counts once.
     local axe = item("HandWeapon", 0.6, 2, "Base.Axe")
     player.primary, player.secondary = axe, axe
     assert(near(BagPark.weightAfter(player, "meditation", {{item = pack}}), 25.8))
     assert(near(BagPark.weightAfter(player, "yoga", {{item = pack}}), 24.4))
-    -- Hands alone can tip it: a light bag (1 on, 2 off) at 8.5 of 10 is 9.5,
-    -- but with the axe out of hand 9.5 + 1.4 = 10.9.
+    -- Hands alone can tip it past what the inventory holds: a light bag (1 on,
+    -- 2 off) at 8.5 is 9.5 kept, 10.9 with the axe out of hand; against 10 it
+    -- goes down, leaving 8.5 - 1 + 1.4 = 8.9.
     local light = item("InventoryContainer", 1, 2)
     player = survivor(8.5, 10, {{item = light, slot = "Back"}})
-    assert(BagPark.plan(player, "yoga") == nil, "9.5 of 10 is still carried: Lifestyle takes it off as usual")
-    player.primary = axe
-    assert(BagPark.plan(player, "meditation"), "10.9 of 10 is not")
+    assert(BagPark.plan(player, "yoga") == nil, "9.5 standing is under 12.5: Lifestyle takes it off as usual")
+    player.primary, player.inventory.cap = axe, 10
+    plan = BagPark.plan(player, "meditation")
+    assert(plan and near(plan.after, 8.9), "10.9 does not fit in 10")
     -- Unlimited carry never sets anything down; no bag or no stripping, no plan.
     player.unlimited = true
     assert(BagPark.plan(player, "meditation") == nil)
@@ -129,7 +144,30 @@ do
     -- A worn item that is not a bag is never counted as one.
     assert(BagPark.plan(survivor(5, 10, {{item = item("Clothing", 0.1, 20, "Base.Shirt"), slot = "Torso"}}), "yoga") == nil)
 end
-print("PASS a bag is set down only when carrying it would overload the survivor, hands included")
+print("PASS a bag is set down only when the game would drop it or, standing, the load would cost endurance")
+
+do
+    -- The fewest bags: a big one (3 on, 15 off) and a small one (1 on, 4 off),
+    -- carrying 10. Both kept: 10 - 3 + 15 - 1 + 4 = 25; only the big one kept:
+    -- 10 - 1 - 3 + 15 = 21; only the small one kept: 10 - 3 - 1 + 4 = 10, under
+    -- 12.5. So the big one alone is set down and the small one stays.
+    local big, small = item("InventoryContainer", 3, 15), item("InventoryContainer", 1, 4)
+    local player = survivor(10, 10, {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}})
+    local plan = BagPark.plan(player, "yoga")
+    assert(#plan.bags == 1 and plan.bags[1].item == big and near(plan.after, 10) and plan.kept[2] and not plan.kept[1])
+    -- Two that would each do: the one leaving the most carried is kept. A (1
+    -- on, 3 off) and B (1 on, 2 off) at 10: both kept 13; A kept 10 - 1 - 1 + 3
+    -- = 11; B kept 10. Set B down, keep A.
+    local a, b = item("InventoryContainer", 1, 3), item("InventoryContainer", 1, 2)
+    player = survivor(10, 10, {{item = a, slot = "Back"}, {item = b, slot = "FannyPackFront"}})
+    plan = BagPark.plan(player, "yoga")
+    assert(#plan.bags == 1 and plan.bags[1].item == b and near(plan.after, 11))
+    -- Carrying too much without any bag (20 of 10): no choice does it, so every bag goes down, as before.
+    local one = item("InventoryContainer", 1, 2)
+    plan = BagPark.plan(survivor(20, 10, {{item = one, slot = "Back"}}), "yoga")
+    assert(#plan.bags == 1 and near(plan.after, 19))
+end
+print("PASS only the fewest bags go down, the rest stay carried")
 
 do
     -- Each bag is taken off and placed where the game's place action accepts it:

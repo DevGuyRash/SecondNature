@@ -24,7 +24,7 @@ end
 -- name: the MoodleType field. value(player): what the game compares with the
 -- lines (Moodle.Update). lines: where tiers 1 to 4 start, in the order the
 -- moodle gets worse; falling for Endurance, which worsens as it drops.
--- A moodle not listed here (a heavy load, an injury, another mod's) is still
+-- A moodle listed without lines (an injury, another mod's) is still
 -- shown, only without a clock. The list stands in for the registry only on a
 -- game without one.
 MoodleClock.kinds = {
@@ -46,7 +46,11 @@ MoodleClock.kinds = {
     {name = "ANGRY", stat = "ANGER", value = stat("ANGER"), lines = {0.1, 0.25, 0.5, 0.75}},
     {name = "DRUNK", stat = "INTOXICATION", value = stat("INTOXICATION"), lines = {10, 30, 50, 70}},
     {name = "HAS_A_COLD", value = function(player) return player:getBodyDamage():getColdStrength() end, lines = {20, 40, 60, 75}},
-    {name = "HEAVY_LOAD"}, {name = "INJURED"}, {name = "BLEEDING"}, {name = "HYPOTHERMIA"}, {name = "HYPERTHERMIA"},
+    -- Carried weight against what the survivor can carry (Moodle.Update).
+    {name = "HEAVY_LOAD", value = function(player)
+        return player:getInventory():getCapacityWeight() / math.max(1, player:getMaxWeight())
+    end, lines = {1, 1.25, 1.5, 1.75}},
+    {name = "INJURED"}, {name = "BLEEDING"}, {name = "HYPOTHERMIA"}, {name = "HYPERTHERMIA"},
     {name = "WINDCHILL"}, {name = "UNCOMFORTABLE"}, {name = "NOXIOUS_SMELL"}, {name = "CANT_SPRINT"},
     {name = "FOOD_EATEN"}, {name = "ZOMBIE"},
 }

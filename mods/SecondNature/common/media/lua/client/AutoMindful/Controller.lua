@@ -2416,15 +2416,20 @@ local function train(player, state, kind, bridge, course)
     local bags = not course and BagPark.plan(player, kind)
     if bags then
         local receipt
-        local queued = ownBatch(player, state, "parking-bags", "Setting your bags down first: taking them off would overload you.",
+        local names = {}
+        for _, bag in ipairs(bags.bags) do names[#names + 1] = "your " .. tostring(bag.item:getDisplayName()) end
+        local which = table.concat(names, " and ")
+        local why = bags.why == "room" and "taken off, it would not all fit in your inventory and the game would drop what does not"
+            or "carried off your back, the weight would stop your endurance coming back while you stand to train"
+        local queued = ownBatch(player, state, "parking-bags", "Setting " .. which .. " down first: " .. why .. ".",
             function() receipt = BagPark.queuePlace(player, bags, state.bagPark) end)
         if receipt then
             state.bagPark = receipt
-            Log.event(player,"bags.placed","count",#bags.bags,"weight",bags.after,"limit",bags.limit)
+            Log.event(player,"bags.placed","count",#bags.bags,"why",bags.why,"weight",bags.after,"limit",bags.limit)
             return queued
         end
         -- Lifestyle would take them off and the game might drop them: not this session.
-        Controller.giveUp(player, "There is no floor space nearby to set your bags down, and taking them off would overload you. "
+        Controller.giveUp(player, "There is no floor space nearby to set " .. which .. " down, and " .. why .. ". "
             .. "Move somewhere with room, or take a bag off yourself.", "bags")
         return false
     end

@@ -1,3 +1,4 @@
+local Util = require "KnoxAtlas/Util"
 -- Zombies the player has actually seen, kept as aged evidence for the quiet route (PRD 8,
 -- "Risk without omniscience"). Plain Lua, tested outside the game; what the player sees
 -- is read in Game (the engine's own list of what is in sight), never a scan of the zombies
@@ -135,7 +136,7 @@ end
 function Sightings.rows()
     local rows = {}
     for _, c in pairs(Sightings.cells) do rows[#rows + 1] = rowOf(nil, c) end
-    table.sort(rows, rowBefore)
+    Util.sort(rows, rowBefore)
     return rows
 end
 -- The same rows, in the same order, as a job for the periodic save (Util.rowsJob): step, and a table that then holds `rows`.

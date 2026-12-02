@@ -4,6 +4,7 @@
 -- Each statistic is a running mean and spread (Welford). Past CAP samples it forgets: n
 -- stays at CAP, so every new sample weighs 1/CAP and old ones fade geometrically. This
 -- is a documented approximation, not a count of independent samples.
+local Util = require "KnoxAtlas/Util"
 local Travel = { fuel = {}, eta = nil, dirty = false,
     -- The trip whose legs are being added up, as { trip, e, a, legs }: expected and actual seconds.
     pending = nil,
@@ -239,7 +240,9 @@ end
 function Travel.proposals()
     local out = {}
     for key, o in pairs(Travel.offs) do if o.n >= Travel.OFF_TIMES and not o.dismissed then out[#out + 1] = { key = key, x = o.x, y = o.y, n = o.n } end end
-    table.sort(out, function(a, b) return a.n > b.n end)
+    -- The stable merge sort (the game's table.sort is quadratic on ordered input), and ties by key: the walk of a table
+    -- gives no order of its own, so places left as often are listed the same way every time.
+    Util.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.key < b.key end)
     return out
 end
 
@@ -448,7 +451,7 @@ local function lastBefore(x, y) if x.last ~= y.last then return x.last < y.last 
 function RoadFuel.rows()
     local rows = {}
     for key, s in pairs(RoadFuel.stats) do rows[#rows + 1] = fuelRowOf(key, s) end
-    table.sort(rows, lastBefore)
+    Util.sort(rows, lastBefore)
     for _, row in ipairs(rows) do row.last = nil end
     return rows
 end

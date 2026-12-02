@@ -1,3 +1,4 @@
+local Util = require "KnoxAtlas/Util"
 -- Ways into buildings as this client has seen them (QRY-02, the access facet): the doors and
 -- windows on a building's outer wall, each with the state it was last seen in and when. Plain
 -- Lua, tested outside the game; Watch reads the doors and windows of squares that are loaded
@@ -397,7 +398,7 @@ end
 function Access.rows()
     local rows = {}
     for id, s in pairs(Access.byId) do rows[#rows + 1] = rowOf(id, s) end
-    table.sort(rows, rowBefore)
+    Util.sort(rows, rowBefore)
     return rows
 end
 -- The same rows, in the same order, as a job for the periodic save (Util.rowsJob): step, and a table that then holds `rows`.

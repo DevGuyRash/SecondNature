@@ -112,10 +112,10 @@ end)
 
 test("Json.encoder gives the text Json.encode gives, a few entries a step", function()
     local step, text = Json.encoder({ a = 1, b = { 1, 2, 3 }, c = "x" })
-    -- Entries: the object (1), its keys a, b, c (3) and b's three elements (3). Two a step: {"a" | b and [1 | 2, 3 | ] c } is 4 steps.
+    -- Entries: the object (1), its keys (3), and b's elements (3), plus two merge passes of three moves (6): 13 units, seven steps of two.
     local steps = 1
     while not step(2) do steps = steps + 1 end
-    eq(steps, 4) eq(text(), '{"a":1,"b":[1,2,3],"c":"x"}')
+    eq(steps, 7) eq(text(), '{"a":1,"b":[1,2,3],"c":"x"}')
     -- The same as Json.encode, whatever is in it: keys that are not strings (an array with a hole), nested empty tables,
     -- booleans, text that needs escaping, a function (left out).
     local samples = {

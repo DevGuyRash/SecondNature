@@ -1,3 +1,4 @@
+local Util = require "KnoxAtlas/Util"
 -- Minimal JSON for private save files and structured log lines.
 -- Arrays are tables whose keys are exactly 1..n; everything else is an object.
 local Json = {}
@@ -20,16 +21,17 @@ local function number(n)
 end
 
 -- The keys of an object in the order they are written: by their text. Keys that are all strings (a map of items, the
--- usual) are sorted by the language's own comparison, which gives the same order and no call back into Lua for each compare
--- (in Kahlua a comparison function costs a call each time); others by the text of each.
-local function sortKeys(keys)
+-- usual) use the default comparison; others compare the text of each.
+local function keyLess(a, b) return tostring(a) < tostring(b) end
+local function sortKeys(keys, stepped)
     for i = 1, #keys do
         if type(keys[i]) ~= "string" then
-            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
-            return
+            if stepped then return Util.sortJob(keys, keyLess) end
+            return Util.sort(keys, keyLess)
         end
     end
-    table.sort(keys)
+    if stepped then return Util.sortJob(keys, Util.less) end
+    return Util.sort(keys, Util.less)
 end
 
 local encode
@@ -59,7 +61,7 @@ encode = function(v, out)
         out[#out + 1] = "{"
         local keys = {}
         for k in pairs(v) do keys[#keys + 1] = k end
-        sortKeys(keys)
+        sortKeys(keys, false)
         local first = true
         for i = 1, #keys do
             local k = keys[i]
@@ -86,7 +88,7 @@ end
 
 -- Json.encode in steps, for a value too big to encode inside one: `step(n)` does up to `n` more entries (an element of an array,
 -- a key of an object, a value that is not a table; at least one) and returns true when it is all done, `text()` then gives
--- what Json.encode(v) gives, byte for byte. A table's own keys are counted and sorted in the step that comes to it. `over()`, when
+-- what Json.encode(v) gives, byte for byte. A table's keys are collected when opened; sorting then moves at most n keys per step. `over()`, when
 -- given, is asked after each entry and ends the step when it says true (a step's own clock). The step's second result is how many
 -- entries it did. The value is read as the steps come to it: encode a copy of anything that may change between steps.
 function Json.encoder(v)
@@ -108,8 +110,7 @@ function Json.encoder(v)
             out[#out + 1] = "{"
             local keys = {}
             for k in pairs(value) do keys[#keys + 1] = k end
-            sortKeys(keys)
-            stack[#stack + 1] = { t = value, keys = keys, n = #keys, i = 0, first = true }
+            stack[#stack + 1] = { t = value, keys = keys, n = #keys, i = 0, first = true, sort = sortKeys(keys, true) }
         end
     end
     local function step(units, over)
@@ -122,7 +123,11 @@ function Json.encoder(v)
         end
         while stack[1] and done < units do
             local f = stack[#stack]
-            if f.i >= f.n then
+            if f.sort then
+                local sorted, moved = f.sort(units - done, over)
+                done = done + moved
+                if sorted then f.sort = nil end
+            elseif f.i >= f.n then
                 out[#out + 1] = f.keys and "}" or "]"
                 stack[#stack] = nil
             elseif f.keys then

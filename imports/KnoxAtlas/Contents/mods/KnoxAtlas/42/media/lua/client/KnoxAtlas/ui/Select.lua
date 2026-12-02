@@ -233,10 +233,12 @@ end
 
 -- What a building could hold, a room type at a time.
 local function contentsJob(b)
-    local best, rooms, r, step, rows = {}, {}, 1, nil, nil
+    local best, rooms, r, step, rows, sort = {}, {}, 1, nil, nil, nil
     for room in pairs(World.roomsOf(b)) do rooms[#rooms + 1] = room end
     local out = {}
     return function()
+        -- The rows in order, the most likely first, Util.SORT_STEP moves a step (a building can list a thousand kinds).
+        if sort then return (sort(Util.SORT_STEP, Util.slice(8))) end
         if not rooms[r] then
             -- At the game's multiplier in this building where it differs from the tables'
             -- (Search.lootAt); the rows are the tables' own, so scaled ones are copies.
@@ -246,11 +248,11 @@ local function contentsJob(b)
                 if factor ~= 1 then row = { item = row.item, chance = Loot.rescale(row.chance, factor), special = row.special } end
                 if row.chance > 0 then out[#out + 1] = row end
             end
-            table.sort(out, function(a, c)
+            sort = Util.sortJob(out, function(a, c)
                 if a.chance ~= c.chance then return a.chance > c.chance end
                 return a.item < c.item
             end)
-            return true
+            return false
         end
         if not step then
             step, rows = Loot.inRoomJob(rooms[r], 40)

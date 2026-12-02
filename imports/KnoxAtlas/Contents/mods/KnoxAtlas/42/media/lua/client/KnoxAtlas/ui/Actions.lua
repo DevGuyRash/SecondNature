@@ -1334,7 +1334,7 @@ Actions.ago = ago
 function Actions.contentLines(items, limit)
     local rows = {}
     for item, n in pairs(items) do rows[#rows + 1] = { name = Items.name(item), n = n, item = item } end
-    table.sort(rows, function(a, b)
+    Util.sort(rows, function(a, b)
         if a.n ~= b.n then return a.n > b.n end
         if a.name ~= b.name then return a.name < b.name end
         return a.item < b.item
@@ -1800,7 +1800,7 @@ function Actions.sameMade(made)
     local a, b = {}, {}
     for i, m in ipairs(made.mods or {}) do a[i] = m end
     for i, m in ipairs(now.mods) do b[i] = m end
-    table.sort(a) table.sort(b)
+    Util.sort(a, Util.less) Util.sort(b, Util.less)
     return table.concat(a, ",") == table.concat(b, ",") and made.game == now.game and made.language == now.language
 end
 

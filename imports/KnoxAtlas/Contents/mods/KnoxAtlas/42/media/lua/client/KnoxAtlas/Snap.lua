@@ -1,3 +1,4 @@
+local Util = require "KnoxAtlas/Util"
 -- Turns live game objects into plain tables for the log. Read-only, and every
 -- accessor is nil-checked because Java errors inside pcall are expensive.
 local Log = require "KnoxAtlas/Log"
@@ -47,7 +48,7 @@ function Snap.contents(container, limit, counts)
             counts[t] = counts[t] + 1
         end
     end
-    table.sort(order, function(a, b)
+    Util.sort(order, function(a, b)
         if counts[a] ~= counts[b] then return counts[a] > counts[b] end
         return a < b
     end)

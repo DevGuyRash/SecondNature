@@ -162,7 +162,7 @@ end
 local function containerNames(containers)
     local rows = {}
     for id, chance in pairs(containers) do rows[#rows + 1] = { name = id == "other" and t("otherContainers") or Names.container(id), chance = chance } end
-    table.sort(rows, function(a, b)
+    Util.sort(rows, function(a, b)
         if a.chance ~= b.chance then return a.chance > b.chance end
         return a.name < b.name
     end)
@@ -212,7 +212,7 @@ local function itemView(sel)
     if not Util.isEmpty(w.sources.zombies) then
         local names = {}
         for outfit in pairs(w.sources.zombies) do names[#names + 1] = outfit == "any" and t("anyZombie") or string.gsub(outfit, "_", " ") end
-        table.sort(names)
+        Util.sort(names, Util.less)
         for i = #names, 5, -1 do names[i] = nil end
         other[#other + 1] = t("onZombies", table.concat(names, ", "))
     end
@@ -223,7 +223,7 @@ local function itemView(sel)
     if not Util.isEmpty(w.sources.bags) then
         local names = {}
         for bag in pairs(w.sources.bags) do names[#names + 1] = Items.name("Base." .. bag) end
-        table.sort(names)
+        Util.sort(names, Util.less)
         for i = #names, 4, -1 do names[i] = nil end
         other[#other + 1] = t("inBags", table.concat(names, ", "))
     end
@@ -456,7 +456,8 @@ local function memoryView(sel)
         rows[#rows + 1] = { header = true, title = t("reminders", tostring(#Journal.reminders)) }
         local list = {}
         for _, r in ipairs(Journal.reminders) do list[#list + 1] = r end
-        table.sort(list, function(a, b) return a.due < b.due end)
+        -- Stable: reminders due at the same hour keep the order they were set in (table.sort left them in any order).
+        Util.sort(list, function(a, b) return a.due < b.due end)
         for _, r in ipairs(list) do
             local left = r.due - now
             local due = left <= 0 and t("reminderNow") or (left < 48 and t("reminderInHours", tostring(math.ceil(left))) or t("reminderInDays", tostring(math.ceil(left / 24))))

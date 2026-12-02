@@ -1,3 +1,4 @@
+local Util = require "KnoxAtlas/Util"
 -- Where and when other players were, as far as this client could tell (RSP-05). Plain Lua, tested
 -- outside the game; Game reads the players the engine has loaded for this client (getOnlinePlayers
 -- on a client: the local players and the remote ones the server is still sending, see
@@ -304,7 +305,7 @@ function Others.rows()
         local places = Others[kind[2]].places
         local keys = {}
         for k in pairs(places) do keys[#keys + 1] = k end
-        table.sort(keys)
+        Util.sort(keys, Util.less)
         for _, k in ipairs(keys) do rows[#rows + 1] = rowOf(kind[1], k, places[k]) end
     end
     if #Others.gaps > 0 then rows[#rows + 1] = { t = "gaps", s = copy(Others.gaps) } end
@@ -386,7 +387,7 @@ function Others.load(rows)
     -- Each level in the order last seen, so the one let go first is the one seen longest ago; the
     -- widest first, so what a narrower one lets go of while being read has somewhere to go.
     local function sorted(list)
-        table.sort(list, function(a, b) return latestOf(a.s) < latestOf(b.s) end)
+        Util.sort(list, function(a, b) return latestOf(a.s) < latestOf(b.s) end)
         return list
     end
     for _, row in ipairs(sorted(byKind.wide)) do

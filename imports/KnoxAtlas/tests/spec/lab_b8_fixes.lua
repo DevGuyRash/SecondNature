@@ -546,7 +546,9 @@ test("the instruction counts of the units, as the documents give them", function
     io.write("lab_b8_fixes: access look, a building's stages (the Access calls of the step, its instructions): " .. table.concat(lines, "; ") .. "\n")
     io.write(string.format("lab_b8_fixes: access look, the busiest scan or probe step %d instructions, %d calls into the game\n", mostGame, mostCalls))
     -- value is the same parse as summary (value calls summary): the dearest stage is the one that asks for the summary and logs it.
-    for key, n in pairs(stage) do eq(n <= 4500, true, key .. ": " .. n) end
+    -- Logging now sorts JSON keys with the mod's merge sort, which the hook counts. In the game table.sort is Lua too (the
+    -- game's stdlib.lua, a first-element quicksort); only plain Lua's is native and so not counted: the limit follows the test.
+    for key, n in pairs(stage) do eq(n <= 9000, true, key .. ": " .. n) end
     eq(mostCalls <= 25, true, "calls into the game a step: " .. mostCalls)
 end)
 

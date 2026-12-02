@@ -83,10 +83,58 @@ function Util.slice(every, ms)
     end
 end
 
+-- Stable bottom-up merge sort, with one scratch array. A unit moves one element;
+-- the final copy back is stepped too. Equal keys always take the left input first.
+-- The comparison of plain values, passed by name: callers never leave `less` out, since the game's Lua can hand a parameter
+-- not passed a stale value (docs/developing.md).
+function Util.less(a, b) return a < b end
+function Util.sortJob(list, less)
+    if type(less) ~= "function" then less = Util.less end
+    local n, src, dst = #list, list, {}
+    local width, lo, a, b, mid, hi, to = 1, 1
+    local copyAt, finished = nil, #list < 2
+    return function(units, over)
+        local done = 0
+        while not finished and done < (units or Util.SORT_STEP) do
+            if copyAt then
+                list[copyAt] = src[copyAt]
+                copyAt = copyAt + 1
+                done = done + 1
+                if copyAt > n then finished = true end
+            elseif lo > n then
+                src, dst = dst, src
+                width, lo = width * 2, 1
+                if width >= n then
+                    if src == list then finished = true else copyAt = 1 end
+                end
+            elseif not a then
+                mid, hi = math.min(lo + width, n + 1), math.min(lo + 2 * width, n + 1)
+                a, b, to = lo, mid, lo
+            else
+                if a < mid and (b >= hi or not less(src[b], src[a])) then
+                    dst[to], a = src[a], a + 1
+                else
+                    dst[to], b = src[b], b + 1
+                end
+                to, done = to + 1, done + 1
+                if to >= hi then lo, a = hi, nil end
+            end
+            if done > 0 and type(over) == "function" and over() then break end
+        end
+        return finished, done
+    end
+end
+
+function Util.sort(list, less)
+    local step = Util.sortJob(list, less)
+    while not step(math.huge, false) do end
+    return list
+end
+
 -- The rows of what a module keeps in tables, made in steps (the file is written by a job, and a table of thousands made into rows and put in order in one
 -- call is what a step must not be). Kahlua has no next(), so a table cannot be walked across steps: its keys are taken in one step (a table at a step),
 -- the rows a few hundred at a step, and `less`, if there is one, puts them in order by a merge sort that does Util.SORT_STEP moves a step (bottom up, stable,
--- so the order is the one table.sort(rows, less) gives when `less` is a total order, which a pair of keys makes of it). A key whose value is let go
+-- so the order is the one Util.sort(rows, less) gives when `less` is a total order, which a pair of keys makes of it). A key whose value is let go
 -- before its turn, or that `make` answers nil for, is left out; what is added meanwhile is not taken (the module marks itself to be written again).
 --   parts: { { tbl = table, make = function(key, value) -> row or nil }, ... }, in the order of their rows before the sort
 --   returns step, out; the step returns true when it is over and `out.rows` is then the rows
@@ -96,11 +144,9 @@ function Util.rowsJob(parts, less)
     local out, rows = {}, {}
     local part, keys, i = 1, nil, 1
     local phase = "rows"
-    local src, dst, width, lo, from, mid, hi, to, a, b
-    local n
+    local sort
     local function sorting()
-        n = #rows
-        src, dst, width, lo = rows, {}, 1, 1
+        sort = Util.sortJob(rows, less)
         phase = "sort"
     end
     return function()
@@ -130,31 +176,9 @@ function Util.rowsJob(parts, less)
             if i > #keys then part, keys = part + 1, nil end
             return false
         end
-        local work = Util.SORT_STEP
-        while work > 0 do
-            if lo > n then
-                -- A pass is over: what was written is the source of the next.
-                src, dst = dst, src
-                width, lo = width * 2, 1
-                if width >= n then
-                    out.rows = src
-                    return true
-                end
-            elseif not from then
-                from, mid, hi = lo, math.min(lo + width, n + 1), math.min(lo + 2 * width, n + 1)
-                a, b, to = from, mid, from
-            else
-                if a < mid and (b >= hi or not less(src[b], src[a])) then
-                    dst[to] = src[a]
-                    a = a + 1
-                else
-                    dst[to] = src[b]
-                    b = b + 1
-                end
-                to = to + 1
-                work = work - 1
-                if to >= hi then lo, from = hi, nil end
-            end
+        if sort(Util.SORT_STEP, Util.slice(8)) then
+            out.rows = rows
+            return true
         end
         return false
     end, out
@@ -223,7 +247,7 @@ end
 function Util.sortedKeys(t)
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
-    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    Util.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
     return keys
 end
 
@@ -266,16 +290,14 @@ function Util.move(list, from, to)
     return true
 end
 
--- Sort order is total: ties fall back to the original position, because
--- Kahlua's sort is not stable and throws on inconsistent comparators.
+-- Cache each key once; the stable merge keeps ties in input order.
 function Util.sortBy(list, key)
     local tagged = {}
-    for i = 1, #list do tagged[i] = { key(list[i]), i, list[i] } end
-    table.sort(tagged, function(a, b)
-        if a[1] ~= b[1] then return a[1] < b[1] end
-        return a[2] < b[2]
+    for i = 1, #list do tagged[i] = { key(list[i]), list[i] } end
+    Util.sort(tagged, function(a, b)
+        return a[1] < b[1]
     end)
-    for i = 1, #list do list[i] = tagged[i][3] end
+    for i = 1, #list do list[i] = tagged[i][2] end
     return list
 end
 
@@ -318,7 +340,7 @@ function Util.packCounts(map)
         out[#out + 1] = name .. "=" .. tostring(n)
     end
     if #out == 0 then return "" end
-    table.sort(out)
+    Util.sort(out, Util.less)
     return "|" .. table.concat(out, "|") .. "|"
 end
 

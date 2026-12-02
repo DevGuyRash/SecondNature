@@ -169,7 +169,7 @@ local function packBecomes(becomes)
         if type(from) ~= "string" or type(to) ~= "string" or string.find(from, "[=|]") or string.find(to, "[=|]") then return nil end
         out[#out + 1] = from .. "=" .. to
     end
-    table.sort(out)
+    Util.sort(out, Util.less)
     return "|" .. table.concat(out, "|") .. "|"
 end
 function Memory.becomesOf(record)
@@ -748,7 +748,7 @@ local function pack(items)
         out[#out + 1] = item .. "=" .. tostring(math.floor(n))
     end
     if #out == 0 then return nil end
-    table.sort(out)
+    Util.sort(out, Util.less)
     return table.concat(out, "|")
 end
 
@@ -1047,7 +1047,7 @@ function Memory.cutBegin()
     local state = { pending = {}, kept = {} }
     local names = frozen.names
     for key in pairs(Memory.dirtyCells) do names[#names + 1] = cellPart(key) end
-    table.sort(names)
+    Util.sort(names, Util.less)
     if Memory.dirty then
         names[#names + 1] = "cells"
         names[#names + 1] = "buildings"

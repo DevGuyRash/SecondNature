@@ -137,7 +137,7 @@ function FilterMenu.add(tree, job, apply)
     local function sortedKeys(t2)
         local out = {}
         for k in pairs(t2 or {}) do out[#out + 1] = k end
-        table.sort(out)
+        Util.sort(out, Util.less)
         return out
     end
     local rows = {}
@@ -200,7 +200,7 @@ function FilterMenu.add(tree, job, apply)
     rows[#rows + 1] = { id = "floor", label = t("flt_floor"), children = function()
         local counts, list, r = facets.floor or {}, {}, {}
         for f in pairs(openValues("floor", counts)) do list[#list + 1] = f end
-        table.sort(list)
+        Util.sort(list, Util.less)
         for _, f in ipairs(list) do
             r[#r + 1] = { id = "floor" .. tostring(f), label = Theme.floor(f, true) .. (counts[f] and ("  " .. tostring(counts[f])) or ""), checked = function() return Query.hasNumber(tree, "floor", f) end,
                 run = function() apply(Query.toggleNumber(tree, "floor", f)) return "floor=" .. tostring(f) end }
@@ -246,7 +246,7 @@ function FilterMenu.add(tree, job, apply)
     rows[#rows + 1] = { id = "tag", label = t("flt_tag"), when = function() return #Places.list > 0, "no saved places" end, children = function()
         local tags, seen = {}, {}
         for _, p in ipairs(Places.list) do for _, tag in ipairs(p.tags or {}) do if not seen[tag] then seen[tag] = true tags[#tags + 1] = tag end end end
-        table.sort(tags)
+        Util.sort(tags, Util.less)
         return listed("tag", tags, function(x) return x end)
     end }
     rows[#rows + 1] = { id = "folder", label = t("flt_folder"), when = function() return #Places.folders() > 0, "no folders" end, children = function()

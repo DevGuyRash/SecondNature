@@ -47,6 +47,11 @@ local gameText = {
     IGUI_StatsAndBody_Wetness = "Wetness",
     IGUI_StatsAndBody_ZombieFever = "Zombie Fever",
     IGUI_StatsAndBody_ZombieInfection = "Zombie Infection"}
+-- And the words for the rest, from the same files (IG_UI.json, Tooltip.json).
+gameText.IGUI_StatsAndBody_OverallBodyHealth = "Overall Body Health"
+gameText.IGUI_StatsAndBody_Weight = "Weight"
+gameText.IGUI_StatsAndBody_Calories = "Calories"
+gameText.Tooltip_food_Prots, gameText.Tooltip_food_Carbs, gameText.Tooltip_food_Fat = "Proteins", "Carbohydrates", "Fat"
 function getTextOrNull(key) return gameText[key] end
 function getMouseX() return D.mouseX end
 function getMouseY() return D.mouseY end

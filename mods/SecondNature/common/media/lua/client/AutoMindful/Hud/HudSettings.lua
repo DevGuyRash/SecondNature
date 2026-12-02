@@ -35,7 +35,7 @@ HudSettings.schema = {
             {250, "Short", "Hold the button a quarter of a second, then drag."},
             {400, "Normal", "Hold the button for 0.4 seconds, then drag. A click, or a quick press while fighting, never moves it."},
             {700, "Long", "Hold the button for 0.7 seconds, then drag."}},
-        tip = "How long to hold the mouse button on a panel (or a stat in the settings) before it follows the mouse. A quick click never moves it, so a panel stays put while you fight or move."},
+        tip = "How long to hold the mouse button on a panel before it follows the mouse. A quick click never moves it, so a panel stays put while you fight or move."},
     {key = "clickThrough", section = "panel", kind = "toggle", default = true, label = "Clicks pass through while aiming",
         tip = "While you aim (holding right-click), a swing or shot over a panel reaches the world instead of the panel."},
     {key = "title", section = "panel", kind = "toggle", default = true, label = "Title bar",
@@ -337,9 +337,10 @@ end
 function HudSettings.direction(playerNum, metric)
     local own = HudSettings.store(playerNum)["dir." .. metric.id]
     if own == "left" or own == "need" then return own end
-    -- A need (good low) follows the Needs count setting.
+    -- A need (hunger, stress and the like) follows the Needs count setting;
+    -- Pain, Anger and the rest run up as the game keeps them unless set their own way.
     if metric.good == "low" then
-        return (metric.percent and HudSettings.get(playerNum, "needs") == "left") and "left" or "need"
+        return (metric.need and metric.percent and HudSettings.get(playerNum, "needs") == "left") and "left" or "need"
     end
     return metric.good == "high" and "left" or "need"
 end

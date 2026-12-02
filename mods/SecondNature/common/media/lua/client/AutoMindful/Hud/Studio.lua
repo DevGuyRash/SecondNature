@@ -74,7 +74,7 @@ function Studio:measure()
     self.pad = 14
     -- Fixed labels, measured once per font.
     self.statValueW = Theme.width("10.0 / 50", self.font)
-    self.statDirectionW = Theme.width("Counts down", self.font) + 24
+    self.statDirectionW = Theme.width("Bar runs down", self.font) + 24
     self.statModeW = Theme.width("If a problem", self.font) + 14
 end
 
@@ -496,8 +496,8 @@ function Studio:drawStat(item, y, hovered, look)
     right = right - vw - 8
     item.dir = nil
     if metric.percent and metric.good and metric.good ~= "middle" then
-        -- Which way it runs as things get worse: down from 100% (fine when full) or up from 0%.
-        local text = down and "Counts down" or "Counts up"
+        -- Which way its bar runs as things get worse: down (full when fine) or up (empty when fine).
+        local text = down and "Bar runs down" or "Bar runs up"
         local w = self.statDirectionW
         local over = hovered and self:over(right - w, y + 3, w, item.h - 6)
         Style.box(self, right - w, y + 3, w, item.h - 6, 4, over and 0.16 or 0.07, theme.text)
@@ -618,7 +618,6 @@ function Studio:drawWarning(item, y, look)
         words = "more than " .. string.format("%g", math.floor(degrees * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and (celsius and " C" or " F") or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
     else
-        -- As the panel reads it: a bar full when fine is a problem below the line.
         -- In the game's numbers: a need is a problem above its line, the rest below.
         words = (metric.good == "high" and "below " or "above ") .. Metrics.text(metric, warn, flipped, self.player)
     end

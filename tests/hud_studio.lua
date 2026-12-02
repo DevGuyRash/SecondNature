@@ -156,7 +156,7 @@ do
     local health, endurance = statItem("health"), statItem("ENDURANCE")
     studio.mouseY = screenY(endurance, 6)
     D.button, D.mouseY = true, 500
-    studio:onMouseDown(200, screenY(endurance, 6))
+    studio:onMouseDown(150, screenY(endurance, 6))
     studio:update()
     assert(not studio.press.dragging, "not before the hold")
     D.now = D.now + 450; studio:update()
@@ -173,13 +173,13 @@ do
     frame()
     hunger = statItem("HUNGER")
     D.button, D.mouseY = true, 500
-    studio:onMouseDown(200, screenY(hunger, 6))
+    studio:onMouseDown(150, screenY(hunger, 6))
     D.mouseY = 505; studio:update()
     assert(not studio.press.dragging, "a little jitter: still a click")
     D.mouseY = 512; studio:update()
     assert(studio.press.dragging, "moved: it drags")
     D.button = false
-    studio:onMouseUp(200, screenY(hunger, 6))
+    studio:onMouseUp(150, screenY(hunger, 6))
     -- From its handle (the dots at the left), it drags at once.
     frame()
     hunger = statItem("HUNGER")
@@ -187,8 +187,14 @@ do
     studio:onMouseDown(studio.pad, screenY(hunger, 6))
     studio:update()
     assert(studio.press.dragging, "the handle: at once")
+    -- No hold at all: dropped on Health's top half (Endurance first from before), Hunger goes before Health.
+    studio.mouseY = screenY(statItem("health"), 2)
+    studio:update(); studio:render()
     D.button = false
-    studio:onMouseUp(studio.pad, screenY(hunger, 6))
+    studio:onMouseUp(studio.pad, screenY(statItem("health"), 2))
+    ids = {}
+    for _, m in ipairs(Metrics.all(HudSettings.rank(0))) do if m.group == "Survival" then ids[#ids + 1] = m.id end end
+    assert(table.concat(ids, ",") == "ENDURANCE,HUNGER,health", table.concat(ids, ","))
     HudSettings.set(0, "order", nil)
     -- A group: Hidden takes it off the panel; All ticks every stat in it, None none.
     frame()

@@ -12,7 +12,7 @@ One request, one generated sheet (1448x1086 RGBA PNG with real transparency), cu
 I'm making HUD icons for a Project Zomboid Build 42 mod. The attached sheet is eight of the game's own moodle icons; the new ones need to sit next to these in the same panel and look like part of the same set: chunky cartoon shapes with a dark outline, soft shading, muted game colours, centred, no text or letters. They get drawn at about 32x32 pixels, so each needs a bold, simple silhouette that still reads that small.
 
 I'd like twelve icons on one sheet, in a 4 by 3 grid with plenty of empty space between them so I can cut them apart, on a fully transparent background (no cells, frames, shadows on the ground, or labels). Row by row:
-1. Fitness: a dumbbell.
+1. Strength: a dumbbell (shipped as `skills/Strength.png`; other skills take their pictures from the game).
 2. Morale: a thumbs-up hand.
 3. Sanity: a pink brain.
 4. Idleness: an hourglass.

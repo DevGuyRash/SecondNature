@@ -17,8 +17,10 @@ if SERVERBATCH_CLOCK then
     local mode = SERVERBATCH_CLOCK_EXPECT
     local ok = mode == "paused" and delta == 0 or mode == "advancing" and delta > 1
     out[#out + 1] = string.format("clock delta: expected %s; measured %.6f %s", mode == "paused" and "0" or ">1 world hour", delta, ok and "OK" or "FAIL")
-else out[#out + 1] = "clock baseline captured; expected first call" end
-SERVERBATCH_CLOCK = now
+else
+    SERVERBATCH_CLOCK = now
+    out[#out + 1] = "clock baseline captured; expected first call after reset"
+end
 local total = 0
 if not AtlasLabServer then return table.concat(out, "\n") .. "\nBLOCKED: server REPL command witness absent" end
 for key, n in pairs(AtlasLabServer.commands) do

@@ -208,18 +208,22 @@ test("pathological regex: the per-text guard bounds work even as the text grows"
 end)
 
 -- Multi-stop best order ---------------------------------------------------------------
-local function orderCost(n)
-    local stops = {}
-    for i = 1, n do stops[i] = { id = n + 1 - i, x = n + 1 - i, y = 0 } end
+local function measureOrder(stops, here)
     -- Count construction as well: it walks the input and computes the old length.
-    local setup, step, out = instructions(Route.orderJob, stops, { x = 0, y = 0 })
+    local setup, step, out = instructions(Route.orderJob, stops, here)
     local total, most, steps = setup, setup, 0
     while true do
         local cost, done = instructions(step)
         total, most, steps = total + cost, math.max(most, cost), steps + 1
         if done then break end
-        assert(steps < n * n, "best order did not finish")
+        assert(steps < #stops * #stops, "best order did not finish")
     end
+    return out, total, most, steps, setup
+end
+local function orderCost(n)
+    local stops = {}
+    for i = 1, n do stops[i] = { id = n + 1 - i, x = n + 1 - i, y = 0 } end
+    local out, total, most, steps, setup = measureOrder(stops, { x = 0, y = 0 })
     -- On the positive x axis nearest first is 1..n, distance n; the reverse starts
     -- with distance n then travels n-1 back. No 2-opt reversal can shorten 1..n.
     eq(out.why, nil) eq(#out.order, n)
@@ -245,6 +249,54 @@ test("best order: total work grows at most quadratically and the busiest step st
     end
     note(string.format("best order: 25 stops %d steps %d instructions (busiest %d, setup %d); 100: %d steps %d (%d, setup %d); 400: %d steps %d (%d, setup %d); x%.2f then x%.2f (upper 19.2)",
         steps[25], total[25], most[25], setup[25], steps[100], total[100], most[100], setup[100], steps[400], total[400], most[400], setup[400], ratios[1], ratios[2]))
+end)
+
+test("best order: a growing reversal shortens the route and keeps the after rule", function()
+    local total, most, steps = {}, {}, {}
+    for _, n in ipairs({ 24, 96, 384 }) do
+        local stops = {}
+        local function add(x, y, after, locked)
+            stops[#stops + 1] = { id = #stops + 1, x = x, y = y, after = after, locked = locked }
+        end
+        local width = (n - 4) / 2
+        for x = 0, width do add(x, 0) end
+        add(width, 1)
+        for x = width, 1, -1 do add(x, 2) end
+        add(0, 2, 1)
+        add(0, -1, nil, true)
+
+        -- From (0, 3/4) the nearest choice is (0, 0). Unit joins then take the
+        -- route around the U to (0, 2), three tiles from the locked finish.
+        -- Reversing the entire U would improve those end joins by 1.5 tiles,
+        -- but (0, 2) must follow (0, 0). Keep the first stop and reverse the
+        -- remaining U: the modified joins cost 2 + sqrt(2) instead of 1 + 3.
+        -- Joins inside the reversed stretch are unit length. After that turn the finish
+        -- is as close as any stop other than the first can get it. The only
+        -- movable stop less than two tiles from the first is now last, so reversing
+        -- back to that join would also restore the three-tile leg to finish.
+        -- Changing the first stop costs at least 1/2 tile at the start, more
+        -- than it could save on either the two-tile join (to reverse it would
+        -- break the rule) or the last leg (at most sqrt(2) - 1 tiles).
+        local out
+        out, total[n], most[n], steps[n] = measureOrder(stops, { x = 0, y = 0.75 })
+        eq(out.why, nil) eq(#out.order, n)
+        eq(out.before, 0.75 + (n - 2) + 3)
+        assert(math.abs(out.after - (0.75 + 2 + (n - 3) + math.sqrt(2))) < 1e-9, "best order must save 2 - sqrt(2) tiles")
+        eq(out.order[1].id, 1, "after prerequisite stays first")
+        for i = 2, n - 1 do eq(out.order[i].id, n + 1 - i, "reversed stop") end
+        eq(out.order[n].id, n, "locked finish stays last")
+        for i, s in ipairs(stops) do eq(s.id, i, "input left intact") end
+    end
+    -- Nearest-first and two pair scans are quadratic. Two long trial turns
+    -- and their rule checks add linear work. At 4x stops allow 4^2 * 1.2
+    -- for the job and 4 * 1.2 for the busiest call, including a full-list check.
+    for _, pair in ipairs({ { 24, 96 }, { 96, 384 } }) do
+        local a, b = pair[1], pair[2]
+        assert(total[b] <= total[a] * 16 * 1.2, string.format("constrained best order %d to %d stops: x%.2f exceeds 19.2", a, b, total[b] / total[a]))
+        assert(most[b] <= most[a] * 4 * 1.2, string.format("constrained best order busiest call %d to %d stops: x%.2f exceeds 4.8", a, b, most[b] / most[a]))
+    end
+    note(string.format("constrained best order: 24 stops %d steps %d instructions (busiest %d); 96: %d steps %d (%d); 384: %d steps %d (%d)",
+        steps[24], total[24], most[24], steps[96], total[96], most[96], steps[384], total[384], most[384]))
 end)
 
 -- Route search -------------------------------------------------------------------------

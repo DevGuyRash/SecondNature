@@ -84,11 +84,31 @@ function Route.reject(rejections,target,kind,now)
     return (source.layout and "when-navigation-changes-after-" or "after-")..math.floor(wait/1000).."s"
 end
 
+-- A source set aside for a fixed while, whatever later failures do to its own
+-- wait: a container that twice ended unconfirmed in a row.
+function Route.aside(rejections,target,now,ms)
+    local r=rejections[target.key]
+    if type(r)~="table" or not r.sources then
+        r={sources={}}
+        rejections[target.key]=r
+    end
+    local id=Route.identity(target)
+    local source=r.sources[id] or {count=0}
+    r.sources[id]=source
+    source.asideUntil=math.max(source.asideUntil or 0,now+ms)
+    return source.asideUntil
+end
+
 function Route.blocked(rejections,key,entry,layout,now)
     local r=rejections[key]
     if type(r)=="table" and r.sources then
         local source=r.sources[Route.identity(entry)]
         if not source then return false end
+        if source.asideUntil then
+            if now<source.asideUntil then return true end
+            source.asideUntil=nil
+        end
+        if not source.nextAt then return false end
         return source.layout~=nil and layout==source.layout or now<source.nextAt
     end
     if type(r)=="number" and now>=r then rejections[key]=nil; return false end

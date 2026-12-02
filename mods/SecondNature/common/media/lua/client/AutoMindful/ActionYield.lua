@@ -92,6 +92,23 @@ local function removeOwnWaiters(timed, owner)
     end
 end
 
+-- Somebody else's actions still waiting behind the running one (never the
+-- running action, never one of this owner's): cancelled so the queue drains once
+-- the running action finishes. Returns how many.
+function ActionYield.dropWaiting(player, owner)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    local queue, dropped = timed.queue, 0
+    for index = #queue, 2, -1 do
+        local action = queue[index]
+        if action.autoMindfulOwner ~= owner and not action:isStarted() then
+            timed:removeFromQueue(action)
+            action:forceCancel()
+            dropped = dropped + 1
+        end
+    end
+    return dropped
+end
+
 function ActionYield.nativeStop(player, owner, head, original, ...)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     if timed.current ~= head or timed.queue[1] ~= head or timed:isCurrentActionAddingOtherActions() then

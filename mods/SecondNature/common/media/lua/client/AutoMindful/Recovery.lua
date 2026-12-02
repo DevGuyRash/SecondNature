@@ -1054,8 +1054,8 @@ function Recovery.observe(player, state, now)
     Recovery.watch(player, state, now)
 end
 
-function Recovery.between(player, state, queue, now)
-    return Interject.consider(player, state, queue, now)
+function Recovery.between(player, state, queue, now, minLevel)
+    return Interject.consider(player, state, queue, now, minLevel)
 end
 
 function Recovery.outlook(player, state, now, force)

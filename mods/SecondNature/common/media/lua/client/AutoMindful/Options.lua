@@ -176,6 +176,8 @@ for _, row in ipairs({
         "Eat and drink between actions", "While you or another mod keep the queue busy, a carried bite or sip goes between two actions."},
     {"recoveryRefill", "Autopilot: keep carried bottles full", "Refills the bottles, canteens and water bags you carry, wear or hang on a belt (not ones inside a bag) at clean water. The game drinks from them by itself.",
         "Keep carried bottles full", "The game drinks from carried bottles by itself, so a full one keeps the survivor going when nothing else works."},
+    {"recoveryTakeover", "Autopilot: take over for severe needs", "From the third moodle of hunger or thirst, a bite or sip from what is carried goes right after your current action. If you are away, Autopilot clears the queue and looks for food or drink. At Critical it takes over after your current action even if you are here. It never interrupts while you move or aim.",
+        "Take over for severe needs", "From the third hunger or thirst moodle: eats or drinks what is carried after your action; away, it clears the queue and goes looking; Critical, it takes over after your action. Never while you move or aim."},
     {"recoveryBeds", "Autopilot: sleep in a bed when one is near", "Walks to a bed within the search radius and back afterwards. Off: sleeps on the spot.",
         "Sleep in a nearby bed", "Walks there and back. Off: sleeps on the spot."},
     {"recoveryLastResort", "Autopilot: drink unsafe water rather than die", "Only after a minute of Dying of Thirst with nothing clean left. It will make the survivor ill.",
@@ -196,12 +198,13 @@ for _, row in ipairs({
 end
 -- The window lists Autopilot's switches in this order.
 Options.autopilotToggles = {"recoveryFirstAid", "recoveryBetween", "recoveryRefill", "recoveryCook", "recoverySoup", "recoveryRotten", "recoveryBeds",
-    "recoveryLastResort", "recoverySound", "recoveryResume", "strictRecoveryTier"}
+    "recoveryLastResort", "recoverySound", "recoveryResume", "recoveryTakeover", "strictRecoveryTier"}
 local function ticked(id) return function() return recoveryTicks[id]:getValue() == true end end
 Options.firstAid = ticked("recoveryFirstAid")
 Options.careBetween, Options.refill, Options.useBeds = ticked("recoveryBetween"), ticked("recoveryRefill"), ticked("recoveryBeds")
 Options.lastResort, Options.alertSound, Options.resumeRecovery = ticked("recoveryLastResort"), ticked("recoverySound"), ticked("recoveryResume")
 Options.cookMeals, Options.makeSoup = ticked("recoveryCook"), ticked("recoverySoup")
+Options.takeOver = ticked("recoveryTakeover")
 Options.rottenRecipes = ticked("recoveryRotten")
 
 -- What Autopilot does once every need is met and nobody has touched the

@@ -1222,8 +1222,8 @@ function Kitchen.thaw(player, state, now)
         end
     end
     if #take == 0 then return false end
-    -- The wait is for a walk that really starts: while the bags are being put back on
-    -- (or nothing could be queued) the next look comes soon, not after ten minutes.
+    -- While the bags are being put back on the next look comes soon, not after ten
+    -- minutes; a walk that could not be queued keeps the full wait.
     if held(player, state, Fetch.square(take[1])) then state.thawNext = previous; return false end
     Log.event(player, "kitchen.thaw", "count", #take, "first", Snap.item(take[1].item))
     local queued = P.ownBatch(player, state, "kitchen", "Taking " .. take[1].item:getDisplayName() .. " out of the freezer to thaw.", function()
@@ -1231,7 +1231,7 @@ function Kitchen.thaw(player, state, now)
         if square and not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, entry in ipairs(take) do Fetch.queue(player, entry) end
     end)
-    if not queued then state.pending = nil; state.thawNext = previous end
+    if not queued then state.pending = nil end
     return queued
 end
 

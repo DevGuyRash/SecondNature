@@ -232,7 +232,7 @@ test("plain Eat, a pill and a drink are intake through the stock classes", funct
 end)
 
 -- ------------------------------------------------------------------ what takeover leaves of them
-test("work waiting ahead of an Open and Eat stays in order; only its stalled head is stopped, and the meal comes after what waits", function()
+test("work waiting ahead of an Open and Eat stays in order: nothing between the running action and the meal is dropped", function()
     local owner = {}
     local head, waiter = foreign("ISChopTreeAction"), foreign("ISChopTreeAction")
     ISTimedActionQueue.add(head)
@@ -241,14 +241,8 @@ test("work waiting ahead of an Open and Eat stays in order; only its stalled hea
     ISInventoryPaneContextMenu.eatItem(opened, 1, 0, recipe, 0.5)
     local before = types()
     assert(before == "ISChopTreeAction ISChopTreeAction ISInventoryTransferAction ISHandcraftAction", before)
-    -- Nothing between the running action and the meal is dropped: the game runs what is ahead of it in order.
     local dropped = ActionYield.dropWaiting(player, owner)
     assert(dropped == 0 and not waiter.cancelled and types() == before, types())
-    -- The head that stalls in front of it is stopped; the work behind it keeps its place before the meal.
-    local cleared = ActionYield.clearAhead(player, owner)
-    assert(cleared >= 1, "the stalled head was stopped")
-    assert(types() == "ISChopTreeAction ISInventoryTransferAction ISHandcraftAction", "waiter and meal intact, head gone: " .. types())
-    for _, action in ipairs(queue()) do assert(not action.cancelled, tostring(action.Type) .. " was never cancelled") end
 end)
 
 test("work waiting behind the meal can still be dropped, what readies the meal never", function()
@@ -265,7 +259,7 @@ end)
 -- Open and Eat behind a drop that makes room for its transfer. The game's own transfer checks the room again
 -- when it starts, and the stock queue clears itself when the next action cannot start (onCompleted:
 -- "bugged action, cleared queue"): so a drop cancelled ahead of the meal takes the meal with it.
-test("chop, drop item, Open and Eat: the drop stays, and the meal survives and runs when the head is stopped", function()
+test("chop, drop item, Open and Eat: the drop stays, and the meal survives and runs after the chop", function()
     ISInventoryTransferUtil.newInventoryTransferAction = function(who, thing, from, to) return RealTransfer:new(who, thing, from, to) end
     local owner = {}
     local function build()
@@ -282,7 +276,7 @@ test("chop, drop item, Open and Eat: the drop stays, and the meal survives and r
     local transfer = queue()[3]
     assert(transfer.Type == "ISInventoryTransferAction" and not transfer:isValid(), "the game's transfer is refused while there is no room")
     assert(ActionYield.dropWaiting(player, owner) == 0 and not drop.cancelled, "the drop is not dropped")
-    assert(ActionYield.clearAhead(player, owner) >= 1)
+    ISTimedActionQueue.getTimedActionQueue(player):onCompleted(queue()[1])
     assert(types() == "ISDropWorldItemAction ISInventoryTransferAction ISHandcraftAction", types())
     assert(queue()[1] == drop and ISTimedActionQueue.getTimedActionQueue(player).current == drop, "the drop runs next")
     -- The drop makes room; the queue starts the transfer, which the game now accepts, and Open and Eat is still there.
@@ -310,45 +304,34 @@ test("chop, drop item, Open and Eat: the drop stays, and the meal survives and r
     end
 end)
 
--- A transfer that feeds the meal and does not end: stalled like any other head, and made again, once.
-test("a stalled inventory transfer ahead of Open and Eat is stopped and put back once; the meal is not cleared", function()
+-- A stalled head with a meal or a dose waiting behind it: the takeover clears the whole stock queue
+-- (nothing of it has started but the stalled head) and Autopilot fetches the food itself. Through the
+-- game's own clear: every queued action is gone, the stalled head was stopped, and the item that the
+-- waiting transfer would have moved is still where it was, so nothing is left half done.
+test("a stalled head ahead of Open and Eat or a pill: the stock clear leaves an empty queue and the items in place", function()
     ISInventoryTransferUtil.newInventoryTransferAction = function(who, thing, from, to) return RealTransfer:new(who, thing, from, to) end
-    local owner = {}
     roomInInventory = true
-    opened = item()
-    ISInventoryPaneContextMenu.eatItem(opened, 1, 0, recipe, 0.5)
-    local stalled, handcraft = queue()[1], queue()[2]
-    assert(stalled.Type == "ISInventoryTransferAction" and stalled:isStarted() and handcraft.eatPercentage == 0.5, types())
-    local got = ActionYield.clearAhead(player, owner)
-    assert(got == 1, "the stalled transfer is stopped: " .. tostring(got) .. " " .. types())
-    local again = queue()[1]
-    assert(types() == "ISInventoryTransferAction ISHandcraftAction" and again ~= stalled and again.item == stalled.item
-        and again.srcContainer == stalled.srcContainer and again.destContainer == stalled.destContainer, "and made again: " .. types())
-    assert(queue()[2] == handcraft and not handcraft.cancelled, "Open and Eat itself was not touched")
-    -- Once: the retry that stalls too is left to the game.
-    assert(ActionYield.clearAhead(player, owner) == 0 and queue()[1] == again)
+    for _, build in ipairs({
+        function() opened = item(); ISInventoryPaneContextMenu.eatItem(opened, 1, 0, recipe, 0.5); return opened end,
+        function() local pill = item(); ISInventoryPaneContextMenu.takePill(pill, 0); return pill end}) do
+        clear()
+        local head = foreign("ISReadABook")
+        ISTimedActionQueue.add(head)
+        local thing = build()
+        local transfer = queue()[2]
+        assert(transfer.Type == "ISInventoryTransferAction" and not transfer:isStarted(), types())
+        local from = transfer.srcContainer
+        ISTimedActionQueue.clear(player)
+        assert(types() == "", "nothing queued is left: " .. types())
+        assert(ISTimedActionQueue.getTimedActionQueue(player).current == nil, "nothing is running")
+        assert(transfer.srcContainer == from and not transfer:isStarted(), "the item was never moved")
+        assert(thing ~= nil)
+    end
     ISInventoryTransferUtil.newInventoryTransferAction = function(who, thing, from, to)
         local action = ISBaseTimedAction.new(ISInventoryTransferAction, who)
         action.item, action.srcContainer, action.destContainer = thing, from, to
         return action
     end
-end)
-
-test("a pill behind a stalled head: the head is cleared, the pill stays and is next", function()
-    local owner = {}
-    local head = foreign("ISReadABook")
-    ISTimedActionQueue.add(head)
-    ISInventoryPaneContextMenu.takePill(item(), 0)
-    assert(types() == "ISReadABook ISInventoryTransferAction ISTakePillAction", types())
-    assert(ActionYield.clearAhead(player, owner) >= 1)
-    assert(types() == "ISInventoryTransferAction ISTakePillAction", types())
-end)
-
-test("with no intake behind it, clearAhead leaves the queue as it is", function()
-    local owner = {}
-    ISTimedActionQueue.add(foreign("ISChopTreeAction"))
-    ISTimedActionQueue.add(foreign("ISChopTreeAction"))
-    assert(ActionYield.clearAhead(player, owner) == 0 and types() == "ISChopTreeAction ISChopTreeAction")
 end)
 
 print("STOCK TAKEOVER PASS " .. passed .. " cases (the game's own intake queues)")

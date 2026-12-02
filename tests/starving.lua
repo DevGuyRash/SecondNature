@@ -776,7 +776,7 @@ test("intake is told by what an action is and carries: an eat percentage, a stoc
     assert(not ActionYield.intake(chain("ISChopTreeAction")))
 end)
 
-test("the stock Open and Eat queue and a pill are never dropped: present at Critical, away at severe, or once the work ahead of them stalls",function()
+test("the stock Open and Eat queue and a pill: never touched while present; away, a meal stuck behind stalled work is cleared with it and Autopilot eats instead",function()
     for _,shape in ipairs({"open-and-eat","pill"}) do
         -- Present at Critical: nothing in the queue is ours to drop.
         local p,foreign,waits=busy(4,1)
@@ -786,30 +786,33 @@ test("the stock Open and Eat queue and a pill are never dropped: present at Crit
         untouched(meal)
         assert(takeoverLines(p)==p.takeoverBase)
         C.stop(p)
-        -- Away at severe: not at first (the meal may be reached), then only the work ahead of it goes.
+        -- Away at severe: not at first (the meal may be reached in time).
         p,foreign,waits=busy(3,1)
         meal=shape=="pill" and takePill(p) or openAndEat(p)
         settleIn(p,3); present(p); away(p)
         settleIn(p,30)
         assert(not foreign.stopped and not waits[1].cancelled,shape.." away: the meal gets its time first")
+        untouched(meal)
+        -- Past the bounded time the head has stalled: everything queued goes, the meal that never
+        -- started with it (what it leans on cannot be told apart reliably), and Autopilot eats.
         settleIn(p,40)
-        assert(foreign.stopped and not waits[1].cancelled,shape.." only the stalled head is stopped; what waits between it and the meal stays")
-        untouched(meal)
-        -- The next head stalls in its turn and goes the same way; then the meal is next.
-        for _=1,120 do if waits[1].stopped then break end; step(p,1000) end
-        assert(waits[1].stopped and not waits[1].cancelled,shape.." the next stalled head is stopped too")
-        untouched(meal)
+        assert(foreign.stopped,shape.." the stalled head is stopped")
         local queue=ISTimedActionQueue.getTimedActionQueue(p).queue
-        local intake=shape=="pill" and meal[1] or meal[2]
-        local at
-        for index,a in ipairs(queue) do if a==intake then at=index end end
-        assert(at and at<=2 and queue[1].Type~="chop","the meal is next: "..tostring(queue[1] and queue[1].Type))
-        assert(logged(p,"intakeKept=true") and logged(p,"reason=away%-severe"))
+        for _,a in ipairs(queue) do
+            assert(a~=waits[1] and a~=meal[1] and a~=meal[2],shape.." nothing of the old queue is left: "..tostring(a.Type))
+        end
+        assert(logged(p,"intakeCleared=true") and logged(p,"reason=away%-severe"))
+        for _=1,60 do
+            step(p,1000)
+            local a=head(p)
+            if a and a:isValid() and not tostring(a.Type):find("chop",1,true) then a:perform() end
+        end
+        assert(care(p)>0,shape.." Autopilot fetched the food itself: "..C.status(p).message)
         C.stop(p)
     end
 end)
 
-test("a bite blocked behind a stalled running action: after a bounded time the head is cleared ahead of it and the bite is eaten",function()
+test("a bite blocked behind a stalled running action: after a bounded time the queue is cleared and the food is eaten",function()
     queueMocks()
     local p,foreign,waits=busy(4,1,{crate=false})
     local snack=T.add(p.inventory,T.item("Food"))
@@ -826,9 +829,9 @@ test("a bite blocked behind a stalled running action: after a bounded time the h
         if a and a~=foreign and a.Type~="chop1" and a:isValid() then a:perform() end
     end
     assert(foreign.stopped,"the stalled head was cleared")
-    assert(not bite.cancelled and not snack.container and count(p,"eat")==1,"the bite itself was never cleared, and it was eaten")
+    assert(not snack.container and count(p,"eat")>=1,"the snack was eaten")
     assert(p.values.HUNGER<.5,"hunger fell: "..p.values.HUNGER)
-    assert(logged(p,"takeover") and logged(p,"intakeKept=true"))
+    assert(logged(p,"takeover"))
     C.stop(p)
     -- With the player present nothing is cleared, whatever the time: the queue may be theirs.
     p,foreign=busy(4,1,{crate=false})
@@ -902,6 +905,12 @@ local function withPanels(fn)
         self.items[#self.items+1]=self:java(panel)
         return panel
     end
+    function panels:window(slot,kind)
+        local panel={Type=kind,playerNum=slot,visible=true,isCollapsed=false}
+        function panel:isReallyVisible() return self.visible end
+        self.items[#self.items+1]=self:java(panel)
+        return panel
+    end
     function panels:dialog(slot)
         local panel={playerNum=slot}
         self.modal={isVisible=function() return true end,getTable=function() return panel end}
@@ -913,9 +922,9 @@ local function withPanels(fn)
     assert(ok,reason)
 end
 
-test("an open world map, paper map, modal window or context menu blocks takeover however long the player has been away",function()
+test("an open world map, paper map, modal window, context menu, character or mechanics window blocks takeover however long the player has been away",function()
     withPanels(function(panels)
-        for _,what in ipairs({"world map","paper map","modal","context menu"}) do
+        for _,what in ipairs({"world map","paper map","modal","context menu","ISCharacterInfoWindow","ISVehicleMechanics"}) do
             panels.items={}; panels.modal=nil; ISWorldMap_instance=nil
             local p,foreign,waits=busy(3,1)
             local panel
@@ -923,6 +932,7 @@ test("an open world map, paper map, modal window or context menu blocks takeover
             if what=="world map" then panel=panels:world(p:getPlayerNum())
             elseif what=="paper map" then panel=panels:paper(p:getPlayerNum())
             elseif what=="modal" then panel=panels:dialog(p:getPlayerNum())
+            elseif what:sub(1,2)=="IS" then panel=panels:window(p:getPlayerNum(),what)
             else p.contextOpen=true end
             settleIn(p,60)
             assert(not foreign.stopped and not waits[1].cancelled and takeoverLines(p)==p.takeoverBase,what.." open")
@@ -1213,8 +1223,52 @@ test("the hold is bounded: it clears what is added a few times, and never with t
     C.stop(p)
 end)
 
+-- ------------------------------------------------ fifth review: the player back by mouse, a plan gone
+test("after I am going AFK, input in the last few seconds rules out a takeover and ends the hold: the mouse too",function()
+    local p=busy(3,0)
+    local state=C.stateFor(p)
+    settleIn(p,3)
+    Presence.pin(p,true)
+    local oldX,oldY,oldDown=getMouseX,getMouseY,isMouseButtonDown
+    local mx=0
+    getMouseX=function() return mx end
+    getMouseY=function() return 0 end
+    isMouseButtonDown=function() return false end
+    Presence.observe(p,T.now)
+    T.now=T.now+6000
+    assert(Presence.away(p,T.now) and not C.takeOverBlocked(p,state,T.now),"pinned and quiet: a takeover may go ahead")
+    -- The player moves the mouse and queues their own work: still pinned, but somebody is there.
+    mx=40
+    Presence.observe(p,T.now)
+    assert(Presence.away(p,T.now),"(the pin counts whatever the mouse does)")
+    assert(C.takeOverBlocked(p,state,T.now),"the mouse moved just now")
+    state.takeOverHold={at=T.now-2000,clears=0}
+    local mine=T.action(p,"chop")
+    ISTimedActionQueue.add(mine)
+    assert(not C.holdQueue(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,T.now) and state.takeOverHold==nil,
+        "the hold ends instead of clearing the new work")
+    assert(not mine.stopped and not mine.cancelled)
+    assert(C.takeOverBlocked(p,state,T.now+4000) and not C.takeOverBlocked(p,state,T.now+6000),"blocked for a few seconds after input")
+    getMouseX,getMouseY,isMouseButtonDown=oldX,oldY,oldDown
+    C.stop(p)
+end)
+test("the hold ends when the care it cleared for is no longer possible",function()
+    enabled=false
+    local p=busy(3,0,{crate=false,boredom=100,meditation=10})
+    local state=C.stateFor(p)
+    settleIn(p,3); present(p); away(p)
+    state.takeOverHold={at=T.now,clears=0}
+    local again=T.action(p,"chop")
+    ISTimedActionQueue.add(again)
+    assert(not C.holdQueue(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,T.now) and state.takeOverHold==nil,
+        "nothing to eat and no practice: the hold clears nothing")
+    assert(not again.stopped and not again.cancelled)
+    enabled=true
+    C.stop(p)
+end)
+
 -- ------------------------------------------------ fourth review: a head that does not progress, whatever it is
-test("a stalled head of any type ahead of a carried bite or an Open and Eat is stopped after the stall time: a transfer, a book, a weapon swap",function()
+test("a stalled head of any type ahead of a carried bite or an Open and Eat is cleared after the stall time and the survivor eats: a transfer, a book, a weapon swap",function()
     for _,kind in ipairs({"ISInventoryTransferAction","ISReadABook","ISEquipWeaponAction"}) do
         -- A bite carried: the chooser waits right behind the running head.
         queueMocks()
@@ -1230,7 +1284,8 @@ test("a stalled head of any type ahead of a carried bite or an Open and Eat is s
         assert(not snack.container and count(p,"eat")==1 and p.values.HUNGER<.5,kind..": the bite was eaten, hunger "..p.values.HUNGER)
         C.stop(p)
         ISTimedActionQueue.addAfter=nil
-        -- An Open and Eat behind it, and food in the crate besides.
+        -- An Open and Eat behind it, and food in the crate besides: the queue is cleared, meal
+        -- included (it never started), and Autopilot fetches the food itself.
         p,foreign=busy(4,0,{head=kind})
         local meal=openAndEat(p)
         local ate
@@ -1241,8 +1296,8 @@ test("a stalled head of any type ahead of a carried bite or an Open and Eat is s
             local a=head(p)
             if a and a~=foreign and a:isValid() then a:perform() end
         end
-        assert(foreign.stopped and ate,kind..": the meal ran after the stalled head was stopped")
-        assert(not meal[2].cancelled and not meal[2].stopped,kind..": Open and Eat itself was never cancelled")
+        assert(foreign.stopped and not ate,kind..": the stalled head was stopped, and the meal that never started went with it")
+        assert(care(p)>0 and p.values.HUNGER<.95,kind..": Autopilot ate from the crate instead, hunger "..p.values.HUNGER)
         C.stop(p)
     end
 end)

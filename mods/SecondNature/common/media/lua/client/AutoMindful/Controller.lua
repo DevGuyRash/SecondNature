@@ -50,7 +50,7 @@ local Controller = {}
 AutoMindful.Controller = Controller
 -- Bounds of the care added for starvation, in one table (the file is near Lua's limit of locals).
 local Tune = {careBagsQuietMs=15000, bridgeSessions=6, bridgeProgress=1, severeLevel=3, severeWaitMs=60000, asideMs=300000,
-    takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=45000, takeOverHoldMs=10000, takeOverHoldClears=4}
+    takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=45000, takeOverHoldMs=10000, takeOverHoldClears=4, takeOverQuietMs=5000}
 local states = {}
 -- A mode's name for cards and notices; the registry holds the wording.
 -- The code a skill's Lifestyle gate is recorded under; the entry declares it.
@@ -4765,10 +4765,10 @@ end
 --   included, runs.
 -- Never with the player present: what is queued then may be the player's own work, and
 -- nothing in a queued action says who queued it. Never while the player is moving or
--- aiming, or with a menu, window or map open. Intake (eating, drinking, pills, an
--- opened can being eaten) is never cancelled, whoever queued it: when it waits behind
--- work that has not ended after a bounded time, the work ahead of it goes and the
--- intake stays. True when it took over. A read is stopped like any other head: with
+-- aiming, or with a menu, window or map open. Intake being eaten or drunk (or a pill
+-- being taken) is never cancelled, whoever queued it: a meal still waiting behind work
+-- that has not ended after a bounded time is cleared with that work, and Autopilot
+-- fetches the food itself. True when it took over. A read is stopped like any other head: with
 -- the player away and a need severe, nothing says the book matters more than the meal.
 -- What Autopilot would do instead, concretely: a confirmed reachable supply, a route
 -- to known food or water, the Yoga/Meditation bridge for hunger (asked the same way
@@ -4795,10 +4795,12 @@ local function takeOverPlan(player,state,now)
 end
 
 -- Whether the player's own doing rules a takeover out: moving, aiming, fighting, a
--- menu, window or map open. Read live: the unattended path forgets a menu or window that
--- is open, and an open map, window or menu is never cleared away, however long the
--- player has been gone.
+-- menu, window or map open, or any input (the mouse too, even after I am going AFK) in
+-- the last few seconds: somebody at the controls may be queuing work right now. Read
+-- live: the unattended path forgets a menu or window that is open, and an open map,
+-- window or menu is never cleared away, however long the player has been gone.
 function Controller.takeOverBlocked(player,state,now)
+    if Presence.aloneMs(player,now)<Tune.takeOverQuietMs then return true end
     if player:pressedMovement(false) or player:isPlayerMoving() or state.walkTakenOver or state.aimStarted or player:isAiming()
             or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse() or Danger.read(player)=="engaged"
             or state.contextVisible or state.inspectingUI then return true end
@@ -4809,14 +4811,17 @@ end
 -- queue empties must not win the race against Autopilot's care. For a short, bounded time
 -- (a few seconds, a few clears) what the foreign work adds is cleared again, until Second
 -- Nature's own action is at the head; the update that clears carries straight on into
--- care, so the care is queued before that work can return. True when it cleared.
+-- care, so the care is queued before that work can return. It ends at once when the
+-- player touches anything, or when the care it cleared for is no longer possible.
+-- True when it cleared.
 function Controller.holdQueue(player,state,queue,now)
     local hold=state.takeOverHold
     if not hold then return false end
     local head=queue[1]
     if (head and head.autoMindfulOwner==state) or now<hold.at or now-hold.at>=Tune.takeOverHoldMs
             or hold.clears>=Tune.takeOverHoldClears or state.guard or not Interject.severe(player,state)
-            or not Presence.away(player,now) or Controller.takeOverBlocked(player,state,now) then
+            or not Presence.away(player,now) or Controller.takeOverBlocked(player,state,now)
+            or not takeOverPlan(player,state,now) then
         state.takeOverHold=nil
         return false
     end
@@ -4881,18 +4886,14 @@ function Controller.takeOver(player,state,queue,now,placed)
     local plan=takeOverPlan(player,state,now)
     if not plan then return false end
     local reason=(food>=4 or water>=4) and "away-critical" or "away-severe"
-    local cleared
-    if intake then
-        -- The stalled head goes (a transfer that feeds the intake is put back to be done
-        -- again); the intake and everything between it and the head stay.
-        cleared=ActionYield.clearAhead(player,state)
-    else
-        cleared=#queue
-        ISTimedActionQueue.clear(player)
-        state.pending=nil
-        state.takeOverHold={at=now,clears=0}
-    end
-    if cleared==0 then return false end
+    -- Everything queued goes. A meal or dose waiting behind the stalled head has not
+    -- started, and what it leans on (a transfer, a drop that makes room, a merged move)
+    -- cannot be told apart reliably from the outside: Autopilot fetches the food itself
+    -- instead, so nothing is left half done. What is being eaten is never reached here.
+    local cleared=#queue
+    ISTimedActionQueue.clear(player)
+    state.pending=nil
+    state.takeOverHold={at=now,clears=0}
     state.takeOverStall=nil
     -- A takeover that led to no care at all waits longer the next time.
     local queued=state.tally and state.tally.queued or 0
@@ -4901,7 +4902,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     state.takeOverWatch={at=now,waitMs=waitMs,queued=queued}
     Controller.count(state,"takeovers")
     Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
-        "intakeKept",intake~=nil,"nextWaitS",waitMs/1000)
+        "intakeCleared",intake~=nil,"nextWaitS",waitMs/1000)
     Decisions.note(state,"takeover","Autopilot took over: you are away and a need is severe. "..(plan=="inspect" and "Looking into a container for food or drink now."
         or plan=="practice" and "Easing hunger with Yoga and Meditation now." or "Looking for food or drink now."))
     return true

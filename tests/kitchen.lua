@@ -1670,3 +1670,27 @@ do
     assert(s.thawNext==1100+Kitchen.policy.thawMs,"and only now the ten minutes begin: "..tostring(s.thawNext))
     passed("the freezer walk sets its thaw cooldown only when it really starts")
 end
+
+do
+    -- A freezer with no reachable tile beside it: the game's walkAdj refuses (luautils.lua returns false
+    -- when no adjacent square can be walked to), nothing is queued, and the full wait still applies, so
+    -- the route is not tried again on every care update.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    stove(1,0)
+    local freezer=T.container(6,0); freezer.square=square(6,0)
+    function freezer:getType() return "freezer" end
+    function freezer:isPowered() return true end
+    freezer.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return freezer end}}
+    T.add(freezer,food({name="Chicken",frozen=true}))
+    local oldWalk=luautils.walkAdj
+    luautils.walkAdj=function() walks=walks+1; return false end
+    bagsParked=false; walks=0; queued={}
+    Kitchen.thaw(p,s,1000); run(); s.pending=nil
+    local tries=walks
+    for t=1250,3500,250 do Kitchen.thaw(p,s,t); run(); s.pending=nil end
+    luautils.walkAdj=oldWalk
+    assert(tries==1 and walks==1,"one route attempt, not one per update: "..walks)
+    assert(s.thawNext==1000+Kitchen.policy.thawMs,"the full wait: "..tostring(s.thawNext))
+    passed("an unreachable freezer keeps the full thaw wait")
+end

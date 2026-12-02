@@ -165,44 +165,6 @@ function ActionYield.dropWaiting(player, owner)
     return dropped
 end
 
--- A stopped inventory transfer that fed an intake is made again, once, so that the intake
--- finds its item where it expects it: the same item, from the same container to the same.
-local function retransfer(player, head)
-    if head.Type ~= "ISInventoryTransferAction" or head.autoMindfulRetried or not head.item
-            or not head.srcContainer or not head.destContainer
-            or not ISInventoryTransferUtil or not ISInventoryTransferUtil.newInventoryTransferAction then return nil end
-    local ok, again = pcall(ISInventoryTransferUtil.newInventoryTransferAction, player, head.item, head.srcContainer, head.destContainer)
-    if not ok or type(again) ~= "table" then return nil end
-    again.autoMindfulRetried = true
-    return again
-end
-
--- Work stalled in front of intake (a meal waiting behind a head that does not end): the
--- running head is stopped, whatever it is, so the intake comes next. Everything between
--- the head and the intake stays, and so does the intake; a transfer that was feeding it is
--- put back in the head's place, once. Returns how many it took out.
-function ActionYield.clearAhead(player, owner)
-    local timed = ISTimedActionQueue.getTimedActionQueue(player)
-    local queue = timed.queue
-    local intake, at = ActionYield.firstIntake(queue)
-    local head = queue[1]
-    -- Our own actions are never the stalled work, nor is a transfer already retried once.
-    if not intake or at <= 1 or not head or ActionYield.intake(head) or head.autoMindfulInterject
-            or head.autoMindfulOwner == owner or head.autoMindfulRetried
-            or timed.autoMindfulHandoff or timed:isCurrentActionAddingOtherActions() then return 0 end
-    local again = retransfer(player, head)
-    local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
-    if not ok then error(reason) end
-    if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return 1 end
-    if again then table.insert(timed.queue, 2, again) end
-    if not player:getCharacterActions():isEmpty() then
-        deferHandoff(player, timed, head)
-        return 1
-    end
-    advanceAfterStop(timed, head)
-    return 1
-end
-
 function ActionYield.nativeStop(player, owner, head, original, ...)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     if timed.current ~= head or timed.queue[1] ~= head or timed:isCurrentActionAddingOtherActions() then
@@ -285,6 +247,11 @@ end
 -- Stock map reading ends its timed action before the map closes. Paper maps
 -- are nonmodal windows, unlike a true blocking dialog. Neither the minimap
 -- nor an always-open inventory panel is evidence of a player taking over.
+-- Windows the player reads or works in (the stock ones that are not modal): open, they
+-- mean somebody is looking, like a map. Inventory panes are always up and do not count.
+local inspectWindows = {ISCharacterInfoWindow=true, ISVehicleMechanics=true, ISHandcraftWindow=true,
+    ISBuildWindow=true, ISBaseEntityWindow=true}
+
 function ActionYield.inspecting(player, state, now)
     local index = player:getPlayerNum()
     local world = ISWorldMap_instance
@@ -303,8 +270,9 @@ function ActionYield.inspecting(player, state, now)
     for i = 0, elements:size()-1 do
         local element = elements:get(i)
         local panel = element and element.getTable and element:getTable()
-        if panel and panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum == index
-                and not panel.isCollapsed and panel:isReallyVisible() then
+        local owner = panel and (panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum
+            or inspectWindows[panel.Type] and (panel.playerNum or index))
+        if owner == index and not panel.isCollapsed and panel:isReallyVisible() then
             state.paperMapOpen = true
             break
         end

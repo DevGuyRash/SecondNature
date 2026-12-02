@@ -1,0 +1,11 @@
+# Second Nature 0.10.0
+
+- **Treat all, where you are.** Right-click the HUD's body figure, or the game's Health tab (its list or the empty space by the figure), for Treat all; the Health tab also has a Treat all button beside the Second Nature one. Each appears only with something to treat, greyed out with the reason when treating cannot start now (paused, asleep, zombies close by), and counts the same wounds everywhere.
+- **The Knox infection** has a row of its own, read from the game's own record rather than what the survivor feels. It shows only once infected, red at once since it kills unless cured; on a server it says Infected, alone how far it has gone. Where the sandbox makes the infection never kill, it says so and is a warning instead. A mod that cures it clears it.
+- **Skills** are a group of their own, with a heading for each skill category from the game's perk list (Combat, Firearm, Crafting, Survival, Physical, Farming) and any a mod adds. Every skill gets a row with its level and a bar toward the next. Fitness moved here from the stats; Fitness and Strength show by default.
+- **Groups move.** Right-click a group's heading for Move up and Move down, or hold a heading in HUD settings and drag it; the categories inside Skills move the same way.
+- **Pictures** for the stats the game draws none for: sanity, idleness, morale, nicotine craving, body heat, infection, body weight, calories and the macros.
+- **Resizing** follows the pointer both ways without lag: the body figure grows and shrinks along its shape, and Vitals takes its width from a drag sideways and splits into two columns (or back into one) when dragged well up or down, where they fit.
+- **The right-click hint** fits its panel: a short "Right-click" on a small figure, nothing where even that does not fit.
+- **Rejoining from LuaBuddy servers.** With LuaBuddy 0.1.0-rc.9 or later loading Second Nature into a server that does not run it, the main menu after that server shuts down comes back with your own mods, so the automatic rejoin runs.
+- Smaller fixes: the settings window saves once for All or None, says a category's own Shown or Hidden, and lists skills a mod adds while it is open; a few allocations removed from drawing and dragging; rejoin and recovery code tidied.

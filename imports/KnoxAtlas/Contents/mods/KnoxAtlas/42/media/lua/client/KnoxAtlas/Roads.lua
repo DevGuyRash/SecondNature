@@ -752,10 +752,203 @@ local function seedsFor(place, opts, role)
     return seeds
 end
 
+-- Explicit policy, in the objective's cost units; these are not measured delays.
+local turnNames = { "straight", "slight", "turn", "sharp", "uturn" }
+function Roads.turnOptions(value)
+    local t, active, key = {}, false, {}
+    if value == nil then value = {} end
+    assert(type(value) == "table", "invalid turn options")
+    for _, name in ipairs(turnNames) do
+        local n = value[name]
+        if n == nil then n = 0 end
+        assert(type(n) == "number" and n >= 0 and n < math.huge, "invalid turn cost: " .. name)
+        t[name], key[#key + 1] = n, string.format("%.17g", n)
+        active = active or n > 0
+    end
+    assert(value.noUturn == nil or type(value.noUturn) == "boolean", "invalid noUturn")
+    t.noUturn = value.noUturn == true
+    return t, active or t.noUturn, table.concat(key, ",") .. tostring(t.noUturn)
+end
+
+-- Endpoint tangents, not the chord of a curved stretch. Direction is 1 a->b, 2 b->a.
+local function tangent(e, dir, arriving)
+    local p, n = e.pts, #e.pts
+    if (dir == 1) == arriving then
+        local sign = dir == 1 and 1 or -1
+        return (p[n - 1] - p[n - 3]) * sign, (p[n] - p[n - 2]) * sign
+    end
+    local sign = dir == 1 and 1 or -1
+    return (p[3] - p[1]) * sign, (p[4] - p[2]) * sign
+end
+
+local function turnCost(incoming, edge, dir, turns)
+    if not incoming then return 0 end
+    local reverse = incoming.edge == edge and incoming.dir ~= dir
+    if reverse and turns.noUturn then return nil end
+    local ax, ay = tangent(incoming.edge, incoming.dir, true)
+    local bx, by = tangent(edge, dir, false)
+    local norm = math.sqrt((ax * ax + ay * ay) * (bx * bx + by * by))
+    local cosine = norm > 0 and (ax * bx + ay * by) / norm or 1
+    local angle = math.acos(math.max(-1, math.min(1, cosine))) * 180 / math.pi
+    local class = reverse and "uturn" or angle <= 15 and "straight" or angle <= 45 and "slight"
+        or angle <= 120 and "turn" or angle <= 165 and "sharp" or "uturn"
+    return turns[class]
+end
+
+-- States identify the junction and arriving stretch/direction, or an unknown heading. Relaxation and traceback
+-- each consume one work unit, including at a junction with many incident stretches.
+local function turnSearcher(from, to, opts, turns)
+    local function endpoint(place, start)
+        local h = place.hits and place.hits[1]
+        if h and h.d <= 0.01 and (h.at <= 0.01 or h.at >= h.edge.length - 0.01) then
+            local n = h.at <= 0.01 and h.edge.a or h.edge.b
+            return { node = n, incoming = place.incoming, outgoing = place.outgoing or
+                (not start and h.dir and { edge = h.edge, dir = h.dir } or nil) }
+        end
+        return place
+    end
+    from, to = endpoint(from, true), endpoint(to, false)
+    local starts, ends = seedsFor(from, opts, "start"), seedsFor(to, opts, "end")
+    local out, heap, best, came, closed, states = {}, {}, {}, {}, {}, {}
+    if #starts == 0 or #ends == 0 then return function() return true end, out end
+    local gx, gy, slack = to.x or to.node.x, to.y or to.node.y, 0
+    for _, seed in ipairs(ends) do
+        slack = math.max(slack, Util.dist(seed.node.x, seed.node.y, gx, gy) - seed.cost)
+    end
+    local floor = 1
+    if opts.prefer then for _ in pairs(opts.prefer) do floor = 0.5 break end end
+    local function bound(n) return math.max(0, Util.dist(n.x, n.y, gx, gy) - slack) * floor end
+    local function stopCost(hit, dir)
+        local h = from.incoming
+        if not h or not hit or hit.dir or h.edge ~= hit.edge then return 0 end
+        return h.dir ~= dir and turns.uturn or 0
+    end
+    local function state(node, incoming)
+        local key = "n" .. node.id .. (incoming and ("/" .. incoming.edge.id .. "/" .. incoming.dir) or "")
+        if not states[key] then states[key] = { id = key, node = node, incoming = incoming } end
+        return states[key]
+    end
+    local function arrival(seed)
+        if seed.hit then
+            local h = seed.hit
+            local distance = seed.node == h.edge.a and h.at or h.edge.length - h.at
+            if distance > 0.01 then return { edge = h.edge, dir = seed.node == h.edge.b and 1 or 2 } end
+        end
+        local h = from.incoming
+        if h and (h.dir == 1 and h.edge.b or h.edge.a) == seed.node then return h end
+        return nil
+    end
+    local function departure(seed)
+        if seed.hit then
+            local h = seed.hit
+            local distance = seed.node == h.edge.a and h.at or h.edge.length - h.at
+            if distance > 0.01 then return { edge = h.edge, dir = seed.node == h.edge.a and 1 or 2 } end
+        end
+        return to.outgoing
+    end
+    for _, seed in ipairs(starts) do
+        seed.cost = seed.cost + stopCost(seed.hit, seed.hit and (seed.node == seed.hit.edge.b and 1 or 2))
+        local n = state(seed.node, arrival(seed))
+        if not best[n.id] or seed.cost < best[n.id] then
+            best[n.id], came[n.id] = seed.cost, { seed = seed }
+            heapPush(heap, seed.cost + bound(seed.node), n)
+        end
+    end
+    local finish, finishState, finishCost, direct
+    if from.hits and to.hits then
+        for _, a in ipairs(from.hits) do for _, b in ipairs(to.hits) do
+            local dir = b.at >= a.at and 1 or 2
+            if a.edge == b.edge and (not a.dir or a.dir == dir) and (not b.dir or b.dir == dir) then
+                local c = edgeCost(a.edge, opts)
+                -- A zero-length connector at a via boundary must still price the join.
+                local extra = stopCost(a, dir)
+                if from.incoming and from.incoming.edge ~= a.edge then extra = turnCost(from.incoming, a.edge, dir, turns) end
+                if c and extra then
+                    local cost = (a.d + b.d) * OFFROAD + math.abs(a.at - b.at) * c / math.max(a.edge.length, 0.01) + extra
+                    if not direct or cost < direct.cost then direct = { cost = cost, h1 = a, h2 = b } end
+                end
+            end
+        end end
+    end
+    local current, index, goalIndex, tracing, back, chain, reverseIndex
+    local function conclude()
+        if direct and (not finishCost or direct.cost <= finishCost) then
+            out.found = { cost = direct.cost, direct = direct }
+            return true
+        end
+        if not finish then return true end
+        tracing, back, chain = finishState, {}, {}
+        return false
+    end
+    return function()
+        for _ = 1, 12 do
+            if tracing then
+                local c = came[tracing.id]
+                if c.edge then back[#back + 1], tracing = c, c.prev
+                else
+                    reverseIndex = reverseIndex or #back
+                    if reverseIndex > 0 then
+                        local b = back[reverseIndex]
+                        chain[#chain + 1] = { edge = b.edge, from = b.from }
+                        reverseIndex = reverseIndex - 1
+                    else
+                        out.found = { cost = finishCost, chain = chain, startSeed = c.seed, endSeed = finish }
+                        return true
+                    end
+                end
+            elseif current then
+                local n = current.node
+                if goalIndex <= #ends then
+                    local g = ends[goalIndex]
+                    goalIndex = goalIndex + 1
+                    if g.node == n then
+                        local dep = departure(g)
+                        local extra = 0
+                        if dep then extra = turnCost(current.incoming, dep.edge, dep.dir, turns) end
+                        if extra and (not finishCost or best[current.id] + g.cost + extra < finishCost) then
+                            finish, finishState, finishCost = g, current, best[current.id] + g.cost + extra
+                        end
+                    end
+                elseif index <= #n.edges then
+                    local e = n.edges[index]
+                    index = index + 1
+                    local dir = e.a == n and 1 or 2
+                    local extra = turnCost(current.incoming, e, dir, turns)
+                    if extra then
+                        local c = edgeCost(e, opts)
+                        if c then
+                            local node = dir == 1 and e.b or e.a
+                            local key = "n" .. node.id .. "/" .. e.id .. "/" .. dir
+                            local o = states[key]
+                            local cost = best[current.id] + c + extra
+                            if not closed[key] and (not best[key] or cost < best[key]) then
+                                o = o or state(node, { edge = e, dir = dir })
+                                best[o.id], came[o.id] = cost, { edge = e, from = n, prev = current }
+                                heapPush(heap, cost + bound(o.node), o)
+                            end
+                        end
+                    end
+                else current = nil end
+            else
+                if #heap == 0 then return conclude() end
+                local top = heapPop(heap)
+                if (finishCost and top[1] >= finishCost) or (direct and top[1] >= direct.cost) then return conclude() end
+                if not closed[top[2].id] then
+                    current, index, goalIndex = top[2], 1, 1
+                    closed[current.id] = true
+                end
+            end
+        end
+        return false
+    end, out
+end
+
 -- Dijkstra with a straight-line bound, a few junctions per step. The bound is scaled
 -- by the cheapest possible cost per tile, so it never overestimates.
 -- Returns step, which returns true when finished, and a table that then holds `found`.
 local function searcher(from, to, opts)
+    local turns, active = Roads.turnOptions(opts.turns)
+    if active then return turnSearcher(from, to, opts, turns) end
     local out = {}
     local starts, ends = seedsFor(from, opts, "start"), seedsFor(to, opts, "end")
     if #starts == 0 or #ends == 0 then return function() return true end, out end
@@ -873,6 +1066,7 @@ local function emitEdge(out, edge, from, to)
         if last and last.street == edge.street then last.to = #out.pts / 2
         else out.roads[#out.roads + 1] = { street = edge.street, from = math.max(index - 1, 1), to = #out.pts / 2 } end
         out.edges[edge.id] = true
+        if out.turnAware then out.arrival = { edge = edge, dir = to > from and 1 or 2 } end
         -- Where along the route each stretch was first driven, kept for a route with chosen
         -- roads so the part before one of them can be told from the rest (Route.recalculateApproach).
         if out.firstDriven and not out.firstDriven[edge.id] then out.firstDriven[edge.id] = out.length end
@@ -896,6 +1090,85 @@ local function trace(out, found, from, to)
     if e.hit then emitEdge(out, e.hit.edge, e.node == e.hit.edge.a and 0 or e.hit.edge.length, e.hit.at) end
 end
 
+-- The active-rule assembler emits at most twelve geometry samples per step. It
+-- scans even a long curved stretch incrementally, and keeps the legacy assembler intact.
+local function edgeEmitter(out, edge, from, to)
+    local index, i = #out.pts / 2 + 1, from <= to and 1 or #edge.cum
+    local x, y = Roads.pointAlong(edge.pts, edge.cum, from)
+    emit(out, x, y)
+    return function()
+        for _ = 1, 12 do
+            if i < 1 or i > #edge.cum then
+                x, y = Roads.pointAlong(edge.pts, edge.cum, to)
+                emit(out, x, y)
+                if math.abs(from - to) > 0.01 then
+                    local last = out.roads[#out.roads]
+                    if last and last.street == edge.street then last.to = #out.pts / 2
+                    else out.roads[#out.roads + 1] = { street = edge.street, from = math.max(index - 1, 1), to = #out.pts / 2 } end
+                    out.edges[edge.id] = true
+                    out.arrival = { edge = edge, dir = to > from and 1 or 2 }
+                    if out.firstDriven and not out.firstDriven[edge.id] then out.firstDriven[edge.id] = out.length end
+                    out.driven[#out.driven + 1], out.driven[#out.driven + 2] = edge.id, out.length
+                end
+                return true
+            end
+            local at = edge.cum[i]
+            if at > math.min(from, to) and at < math.max(from, to) then emit(out, edge.pts[i * 2 - 1], edge.pts[i * 2]) end
+            i = i + (from <= to and 1 or -1)
+        end
+        return false
+    end
+end
+
+local function assemblyJob(route, last)
+    local part, phase, chain, found, emitter, viaStart = 1, 1, 1, nil, nil, nil
+    return function()
+        if emitter then
+            if emitter() then
+                emitter = nil
+                if viaStart then route.viaSpans[#route.viaSpans + 1] = { viaStart, route.length } viaStart = nil end
+            end
+            return false
+        end
+        local p = last.parts[part]
+        if p and p.edge then
+            viaStart = route.length
+            route.viaArrivals[#route.viaArrivals + 1] = { edge = p.edge, dir = p.dir }
+            emitter = edgeEmitter(route, p.edge, p.from or (p.dir == 1 and 0 or p.edge.length), p.to or (p.dir == 1 and p.edge.length or 0))
+            part = part + 1
+            return false
+        end
+        found = p and p.found or last.last
+        if not found then return true end
+        local edge, from, to
+        if found.direct then
+            edge, from, to = found.direct.h1.edge, found.direct.h1.at, found.direct.h2.at
+            phase = 4
+        elseif phase == 1 then
+            local seed = found.startSeed
+            if seed.hit then edge, from, to = seed.hit.edge, seed.hit.at, seed.node == seed.hit.edge.a and 0 or seed.hit.edge.length end
+            phase = 2
+        elseif phase == 2 then
+            local c = found.chain[chain]
+            if c then
+                edge = c.edge
+                from, to = c.from == edge.a and 0 or edge.length, c.from == edge.a and edge.length or 0
+                chain = chain + 1
+            else phase = 3 end
+        elseif phase == 3 then
+            local seed = found.endSeed
+            if seed.hit then edge, from, to = seed.hit.edge, seed.node == seed.hit.edge.a and 0 or seed.hit.edge.length, seed.hit.at end
+            phase = 4
+        end
+        if edge then emitter = edgeEmitter(route, edge, from, to) end
+        if phase == 4 then
+            if not p then last = { parts = {} } end
+            part, phase, chain = part + 1, 1, 1
+        end
+        return false
+    end
+end
+
 -- Drives from one point to another, through `vias` (edges, in order, either way).
 -- opts = { objective = "short"|"fast"|"quiet", avoidHighways, avoid = {[edgeId]=true}, risk = fn(x,y) }
 -- Returns step and a table; once step returns true it holds `route`, or `why` there is none.
@@ -911,12 +1184,18 @@ end
 function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
     local out = {}
     opts, vias, dirs, intervals = opts or {}, vias or {}, dirs or {}, intervals or {}
+    local _, turnsActive = Roads.turnOptions(opts.turns)
     local from, to, states, stage, dir, s = nil, nil, nil, 1, 1, 0
     local nextStates, best, running, result, cost = nil, nil, nil, nil, 0
+    local assembling, assembled
 
     local function build(last)
         -- viaSpans[i] is where along the result the i-th chosen road starts and ends.
-        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, viaSpans = {}, firstDriven = #vias > 0 and {} or nil, driven = {} }
+        local route = { pts = {}, roads = {}, edges = {}, length = 0, cost = last.cost, turnAware = turnsActive or nil, viaArrivals = turnsActive and {} or nil, viaSpans = {}, firstDriven = #vias > 0 and {} or nil, driven = {} }
+        if turnsActive then
+            assembled, assembling = route, assemblyJob(route, last)
+            return
+        end
         for _, p in ipairs(last.parts) do
             if p.found then trace(route, p.found)
             else
@@ -940,7 +1219,7 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
         if not from then
             nearFrom = nearFrom or Roads.nearJob(x1, y1)
             if not nearFrom.step() then return false end
-            from = { x = x1, y = y1, hits = nearFrom.hits }
+            from = { x = x1, y = y1, hits = nearFrom.hits, incoming = turnsActive and opts.incoming or nil }
             -- Only inside a stretch: at a junction (a chosen road's end) the way on may take any
             -- stretch meeting there, as the planner does (Claude's review: forcing one made a detour).
             local inside = heading and from.hits[1] and from.hits[1].at > 1 and from.hits[1].at < from.hits[1].edge.length - 1
@@ -986,8 +1265,8 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
                 end
                 return false
             end
-            if best then build(best) else out.why = "no connected road" end
-            return true
+            if best then build(best) else out.why = turnsActive and opts.turns.noUturn and "no route under turn rules" or "no connected road" end
+            return not assembling
         end
         local target = to
         -- A via that has to be driven one way is not entered from its other end.
@@ -1007,7 +1286,7 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
                 cost = cost * (part[2] - part[1]) / math.max(via.length, 0.01)
             else
                 local enter = dir == 1 and via.a or via.b
-                target = { node = enter, x = enter.x, y = enter.y }
+                target = { node = enter, x = enter.x, y = enter.y, outgoing = turnsActive and { edge = via, dir = dir } or nil }
             end
         end
         running, result = searcher(st.place, target, opts)
@@ -1024,14 +1303,14 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
                 local parts, leave = {}, dir == 1 and via.b or via.a
                 for _, p in ipairs(st.parts) do parts[#parts + 1] = p end
                 parts[#parts + 1] = { found = found }
-                local place = { node = leave, x = leave.x, y = leave.y }
+                local place = { node = leave, x = leave.x, y = leave.y, incoming = turnsActive and { edge = via, dir = dir } or nil }
                 local part = intervals[stage]
                 if part then
                     -- The part ends on the stretch: the way on starts there, the same way.
                     local from, to = dir == 1 and part[1] or part[2], dir == 1 and part[2] or part[1]
                     local lx, ly = Roads.pointAlong(via.pts, via.cum, to)
                     parts[#parts + 1] = { edge = via, dir = dir, from = from, to = to }
-                    place = { x = lx, y = ly, hits = { { edge = via, d = 0, at = to, x = lx, y = ly, dir = dir } } }
+                    place = { incoming = turnsActive and { edge = via, dir = dir } or nil, x = lx, y = ly, hits = { { edge = via, d = 0, at = to, x = lx, y = ly, dir = dir } } }
                 else
                     parts[#parts + 1] = { edge = via, dir = dir }
                 end
@@ -1043,6 +1322,15 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
     end
 
     return function()
+        if assembling then
+            if not assembling() then return false end
+            if #assembled.pts < 4 then out.why = "no road to follow" return true end
+            local n = #assembled.pts
+            assembled.startGap = Util.dist(x1, y1, assembled.pts[1], assembled.pts[2])
+            assembled.endGap = Util.dist(x2, y2, assembled.pts[n - 1], assembled.pts[n])
+            out.route = assembled
+            return true
+        end
         if not states then return begin() end
         if not running then return advance() end
         if running() then take() end

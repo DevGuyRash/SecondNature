@@ -295,6 +295,23 @@ function Rejoin.connected()
     -- A new character is the player's to make: no Autopilot on it.
     if data.newCharacter then data.joinedAuto = nil end
     Rejoin.save(data)
+    -- Our try, back to the same character: with LuaBuddy, the world starts
+    -- once loaded, without waiting for a click on Click to Start (its request
+    -- ends with that loading screen, or after ten minutes).
+    if auto and exists and Rejoin.wantsStart() then Rejoin.skipClickToStart() end
+end
+
+function Rejoin.wantsStart()
+    local Options = read(function() return require "AutoMindful/Options" end, nil)
+    return not (Options and Options.rejoinStart) or Options.rejoinStart()
+end
+
+-- True when LuaBuddy took the request.
+function Rejoin.skipClickToStart()
+    local skip = LuaBuddy and LuaBuddy.skipClickToStart
+    if not skip then return false end
+    local ok, accepted = pcall(skip, 600)
+    return ok and accepted == true
 end
 
 -- In a game on a server: the join worked (and is remembered, should the

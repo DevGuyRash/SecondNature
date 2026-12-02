@@ -33,9 +33,10 @@ local workshopListener
 Events = {OnFETick = {Add = function() end}, OnGameStart = {Add = function() end},
     OnServerWorkshopItems = {Add = function(fn) workshopListener = fn end}}
 
-local delayIndex, rejoinOn, intervalS, forMinutes = 3, true, 30, 60
+local delayIndex, rejoinOn, intervalS, forMinutes, startOn = 3, true, 30, 60, true
 local seconds = {0, 5, 10, 15, 30, 60}
 package.loaded["AutoMindful/Options"] = {autoRejoin = function() return rejoinOn end, rejoinInstallMods = function() return true end,
+    rejoinStart = function() return startOn end,
     rejoinDelayMs = function() return seconds[delayIndex] * 1000 end,
     rejoinIntervalMs = function() return intervalS * 1000 end,
     rejoinForMs = function() return forMinutes * 60000 end,
@@ -698,5 +699,52 @@ do
     Rejoin.auto = nil
 end
 print("PASS a mod update the server has not loaded ends the try, names the mod, and the tries go on")
+
+do
+    -- With LuaBuddy: our try back to the same character asks it to go past
+    -- Click to Start (for up to ten minutes); a join by hand, a new character,
+    -- the setting off, or no LuaBuddy at all: nothing asked, nothing broken.
+    local asked = {}
+    LuaBuddy = {skipClickToStart = function(seconds) asked[#asked + 1] = seconds; return true end}
+    reload()
+    joins, now = {}, 9000000
+    savedPlayer = true
+    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    assert(#joins == 1)
+    Rejoin.connected()
+    assert(#asked == 1 and asked[1] == 600, "asked once, for ten minutes: " .. #asked)
+    -- By hand.
+    asked = {}
+    ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    Rejoin.connected()
+    assert(#asked == 0, "a join by hand is the player's")
+    -- A new character (ours, but it died there).
+    reload()
+    joins, now = {}, now + 600000
+    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    savedPlayer = false
+    Rejoin.connected()
+    assert(#asked == 0, "a new character is the player's to make")
+    savedPlayer = true
+    ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    Rejoin.connected()
+    -- The setting off.
+    startOn = false
+    reload()
+    joins, now = {}, now + 600000
+    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    Rejoin.connected()
+    assert(#asked == 0, "the setting is off")
+    startOn = true
+    -- No LuaBuddy, or one without the call: the join goes on as before.
+    LuaBuddy = nil
+    assert(Rejoin.skipClickToStart() == false)
+    LuaBuddy = {}
+    assert(Rejoin.skipClickToStart() == false)
+    LuaBuddy = {skipClickToStart = function() error("boom") end}
+    assert(Rejoin.skipClickToStart() == false, "a failing call is no request")
+    LuaBuddy = nil
+end
+print("PASS an automatic rejoin asks LuaBuddy to go past Click to Start, and nothing else does")
 
 print("Rejoin PASS")

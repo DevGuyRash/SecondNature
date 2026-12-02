@@ -28,6 +28,7 @@ Options.windowText = {
     rejoinDelay = {"Rejoin after"},
     rejoinInterval = {"Retry every", "When a try does not connect (a server restarting), how long until the next."},
     rejoinFor = {"Keep trying for", "How long it keeps trying a server that does not answer. A kick, a ban, a wrong password or another game version stops it at once."},
+    rejoinStart = {"Go past Click to Start", "Once an automatic rejoin has loaded the world, the game starts without your click. Needs LuaBuddy (a version with this)."},
     rejoinInstallMods = {"Install mod updates to rejoin", "When the server's mods changed and the game asks to download them before joining, an automatic rejoin presses Install for you."},
     rejoinAutopilot = {"Autopilot after a rejoin", "After the server went away and an automatic rejoin brought you back, Autopilot takes over if no Second Nature job was running. A job that was running carries on if Carry on after loading is on; if it cannot start yet, Autopilot stands in and hands it back as soon as it can."},
 }
@@ -70,6 +71,9 @@ function Options.rejoinAutopilot() return rejoinAutopilotOption:getValue() == tr
 local rejoinInstallOption = settings:getOption("rejoinInstallMods") or settings:addTickBox("rejoinInstallMods",
     "Rejoin: install the server's mod updates", true, "When the server's mods changed and the game asks to download them before joining, an automatic rejoin presses Install for you. A join you start yourself is left to you.")
 function Options.rejoinInstallMods() return rejoinInstallOption:getValue() == true end
+local rejoinStartOption = settings:getOption("rejoinStart") or settings:addTickBox("rejoinStart",
+    "Rejoin: go past Click to Start", true, "Once an automatic rejoin has loaded the world, the game starts without waiting for your click on Click to Start. Needs LuaBuddy (a version with this); without it, the game still waits for the click. A join you start yourself is left to you.")
+function Options.rejoinStart() return rejoinStartOption:getValue() == true end
 
 -- PZ stores the combo's index. Keep this order stable.
 Options.rejoinSeconds = {0, 5, 10, 15, 30, 60}

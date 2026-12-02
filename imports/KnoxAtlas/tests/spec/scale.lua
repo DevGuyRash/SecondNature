@@ -5,6 +5,8 @@
 --
 --   search, one step          O(1)        a step ends at Search.STEP_UNITS of work whatever the index holds
 --   search, a whole query     O(n)        n items; every record is looked at once (typos included)
+--   regex search              O(n)        fixed pattern and bounded names; a step is O(1)
+--   best order                O(n^2)      stops; distance comparisons spread over steps
 --   route search (Dijkstra    O(E log V)  junctions V, stretches E, a few junctions a step;
 --     with a straight-line                  one step is O(1)
 --     bound), one leg
@@ -41,6 +43,8 @@ local Roads = require "KnoxAtlas/Roads"
 local Access = require "KnoxAtlas/Access"
 local Journal = require "KnoxAtlas/Journal"
 local Places = require "KnoxAtlas/Places"
+local Regex = require "KnoxAtlas/Regex"
+local Route = require "KnoxAtlas/Route"
 
 -- Lua VM instructions run by fn() (including what it calls).
 local function instructions(fn, ...)
@@ -137,6 +141,110 @@ test("search: a step costs the same however many items there are, and a whole qu
         growth("constant", most[4000], most[16000], 4, "search '" .. text .. "' busiest step again")
         note(string.format("search '%s': 1000 items %d steps %d instructions (busiest step %d); 4000: %d steps %d (%d); 16000: %d steps %d (%d); an item costs x%.2f as much between 4000 and 16000 as between 1000 and 4000", text, steps[1000], total[1000], most[1000], steps[4000], total[4000], most[4000], steps[16000], total[16000], most[16000], r))
     end
+end)
+
+test("regex search: total work is linear in items, including nested quantifiers, and steps stay bounded", function()
+    for _, text in ipairs({ "kind:item /^thing [a-z]+[0-9]+$/", "kind:item /^(thing.*)*q$/" }) do
+        local total, most, steps = {}, {}, {}
+        for _, n in ipairs({ 1000, 4000, 16000 }) do
+            searchIndex(n)
+            local job
+            total[n], most[n], steps[n], job = runSearch(text)
+            eq(job.problem, nil, "the query completed, not an early budget refusal")
+            eq(job.total, string.find(text, "[0-9]", 1, true) and n or 0, "every generated name matches the first pattern and none ends in q")
+        end
+        -- Fixed patterns and names bounded by 'Thing ' + four letters + five digits:
+        -- quadrupling records should quadruple total work. The existing linear band is
+        -- 4 * [0.7, 1.2] = [2.8, 4.8]; it excludes quadratic growth (4^2 = 16).
+        local a = growth("linear", total[1000], total[4000], 4, text)
+        local b = growth("linear", total[4000], total[16000], 4, text)
+        growth("constant", most[1000], most[4000], 4, text .. " busiest step")
+        growth("constant", most[4000], most[16000], 4, text .. " busiest step again")
+        note(string.format("regex '%s': 1000 items %d steps %d instructions (busiest %d); 4000: %d steps %d (%d); 16000: %d steps %d (%d); x%.2f then x%.2f",
+            text, steps[1000], total[1000], most[1000], steps[4000], total[4000], most[4000], steps[16000], total[16000], most[16000], a, b))
+    end
+end)
+
+test("pathological regex: the per-text guard bounds work even as the text grows", function()
+    -- Both execution paths: remembered sets, and word edges (which cannot use them).
+    -- Nested stars on a failing suffix are exponential in a backtracking engine.
+    for _, pattern in ipairs({ "(a*)*b", "\\b(a*)*b" }) do
+        local cost, work, worst, steps = {}, {}, {}, {}
+        for _, factor in ipairs({ 2, 8, 32 }) do
+            local name = string.rep("a", factor * Regex.BUDGET)
+            local r = assert(Regex.compile(pattern)) -- cold for each length
+            local hit
+            cost[factor], hit, work[factor] = instructions(r.matches, r, name)
+            eq(hit, nil, "budget refusal, not a false no-match")
+            -- BUDGET is checked between characters/sets, not at each instruction.
+            -- With P program instructions and no character classes, the initial closure
+            -- pops at most 2P+1 entries. The at most P follow calls for a character
+            -- charge 2P units, pop P starts and at most 2P edges (shared marks).
+            -- With the initial follow's 2 units and the character's 1, that is 7P+4.
+            -- Remembered sets instead charge a closure and 30 for a new state.
+            -- B + 8P + 64 conservatively covers either path's overshoot.
+            local bound = Regex.BUDGET + 8 * #r.program + 64
+            eq(work[factor] > Regex.BUDGET, true, "the guard was reached")
+            assert(work[factor] <= bound, "regex work " .. work[factor] .. " exceeds guard plus closure " .. bound)
+            -- Exercise the same refusal through the search's actual step and error path.
+            searchIndex(0)
+            local build = Items.builder(list({ item(name, "Base.Long") }))
+            while not build() do end
+            local job
+            local total
+            total, worst[factor], steps[factor], job = runSearch("kind:item /" .. pattern .. "/")
+            eq(total, worst[factor], "guard refusal finishes in one step")
+            eq(job.problem, "slow") eq(job.total, 0) eq(#job.results, 0)
+        end
+        for _, pair in ipairs({ { 2, 8 }, { 8, 32 } }) do
+            local a, b = pair[1], pair[2]
+            growth("constant", cost[a], cost[b], 4, pattern .. " guarded match")
+            growth("constant", worst[a], worst[b], 4, pattern .. " guarded search step")
+        end
+        note(string.format("regex guard '%s', text lengths %d/%d/%d: match instructions %d/%d/%d, work %d/%d/%d (budget %d, bound %d); search busiest %d/%d/%d, steps %d/%d/%d",
+            pattern, 2 * Regex.BUDGET, 8 * Regex.BUDGET, 32 * Regex.BUDGET, cost[2], cost[8], cost[32], work[2], work[8], work[32], Regex.BUDGET,
+            Regex.BUDGET + 8 * #assert(Regex.compile(pattern)).program + 64, worst[2], worst[8], worst[32], steps[2], steps[8], steps[32]))
+    end
+end)
+
+-- Multi-stop best order ---------------------------------------------------------------
+local function orderCost(n)
+    local stops = {}
+    for i = 1, n do stops[i] = { id = n + 1 - i, x = n + 1 - i, y = 0 } end
+    -- Count construction as well: it walks the input and computes the old length.
+    local setup, step, out = instructions(Route.orderJob, stops, { x = 0, y = 0 })
+    local total, most, steps = setup, setup, 0
+    while true do
+        local cost, done = instructions(step)
+        total, most, steps = total + cost, math.max(most, cost), steps + 1
+        if done then break end
+        assert(steps < n * n, "best order did not finish")
+    end
+    -- On the positive x axis nearest first is 1..n, distance n; the reverse starts
+    -- with distance n then travels n-1 back. No 2-opt reversal can shorten 1..n.
+    eq(out.why, nil) eq(#out.order, n)
+    eq(out.before, 2 * n - 1) eq(out.after, n)
+    for i, s in ipairs(out.order) do eq(s.id, i, "nearest-first stop") end
+    for i, s in ipairs(stops) do eq(s.id, n + 1 - i, "input left intact") end
+    return total, most, steps, setup
+end
+test("best order: total work grows at most quadratically and the busiest step stays bounded", function()
+    local total, most, steps, setup = {}, {}, {}, {}
+    for _, n in ipairs({ 25, 100, 400 }) do total[n], most[n], steps[n], setup[n] = orderCost(n) end
+    -- Nearest-first examines n(n+1)/2 candidates; the one non-improving 2-opt pass
+    -- examines n(n-1)/2 pairs: together n^2. Four times the stops means 16 times
+    -- the comparisons. Use the existing 20% upper slack: 16 * 1.2 = 19.2, below
+    -- cubic's 4^3 = 64. This is an upper bound, allowing subquadratic improvements.
+    -- At least 25 stops makes both scans exceed ORDER_PAIRS=200, filling a step.
+    local ratios = {}
+    for _, pair in ipairs({ { 25, 100 }, { 100, 400 } }) do
+        local a, b = pair[1], pair[2]
+        ratios[#ratios + 1] = total[b] / total[a]
+        assert(total[b] <= total[a] * 16 * 1.2, string.format("best order %d to %d stops: %d to %d instructions, x%.2f exceeds 19.2", a, b, total[a], total[b], total[b] / total[a]))
+        growth("constant", most[a], most[b], 4, "best order busiest call (including setup and final step)")
+    end
+    note(string.format("best order: 25 stops %d steps %d instructions (busiest %d, setup %d); 100: %d steps %d (%d, setup %d); 400: %d steps %d (%d, setup %d); x%.2f then x%.2f (upper 19.2)",
+        steps[25], total[25], most[25], setup[25], steps[100], total[100], most[100], setup[100], steps[400], total[400], most[400], setup[400], ratios[1], ratios[2]))
 end)
 
 -- Route search -------------------------------------------------------------------------

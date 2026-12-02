@@ -99,7 +99,19 @@ def _own_waiting(row, new):
                and r.get("trip") != row.get("trip") and covers(_without(row, ("trip",)), r) for r in new)
 
 
+def _newer_mechanics(row, new):
+    """A hypothesis this version wrote, rewritten by the release's own session after it weighed again: the same id with a
+    count at least as large (the count only grows; Revisit's Mechanics rows)."""
+    h = row.get("h") if isinstance(row, dict) else None
+    if not isinstance(h, dict) or not isinstance(h.get("n"), (int, float)) or row.get("id") is None:
+        return False
+    return any(isinstance(r, dict) and r.get("id") == row["id"] and isinstance(r.get("h"), dict)
+               and isinstance(r["h"].get("n"), (int, float)) and r["h"]["n"] >= h["n"] for r in new)
+
+
 SUPERSEDED_SAME = [
+    (re.compile(r"/mechanics(\.new)?\.txt$"), b"Mechanics.rowsJob", _newer_mechanics,
+     "the release's own session weighed the same hypothesis again: its row of that id, with a count at least as large, is the row"),
     (re.compile(r"/access(\.new)?\.txt$"), b"Access.passed", _newer_passage,
      "the release's own session passed the same building's door later: its newer passage, whole, is the row of that building"),
     (re.compile(r"/roadtravel(\.new)?\.txt$"), b"roadtravel", _own_waiting,

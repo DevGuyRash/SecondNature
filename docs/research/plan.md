@@ -538,6 +538,8 @@ Every release is independently shippable, keeps every existing suite green (`too
 
 ### R4 (0.16.0): books
 
+- Build on what #131 (0.13 idle layer) already added rather than beside it: `Supplies.skillBookInfo` and `Supplies.skillBook` (the useful volume by the game's rules, carried or nearby) and the idle "studying" phase in `Controller.lua`; R4 extends them to every perk in the plan and recent hand training, adds the benefit test and the XP-side receipt, and keeps one book chooser.
+
 - `Books.lua`, `book:` wants, the benefit test, rest-window reading, the recent-XP poll and its setting, the XP-side receipt, the book chip, infeasible skills greyed with their book alternative.
 - Real game: Reloading 5 with Vol 3 on a shelf upstairs (read first, multiplier visible in `getMultiplier`, then train); Reloading 0 with Vol 1 (not read while training is fast; read during an idle wait); two perks with books; interrupted read resumed from saved pages; too dark; illiterate.
 - Integration: the installed `ISReadABook.lua` over doubles for the multiplier and pages receipt.

@@ -210,11 +210,15 @@ local function offFloorPart(player, scope, z, force, from)
     local part = emptyResult()
     local visit = collector(player, part)
     local cell = getCell()
-    local tiles, truncated = Places.eachTile(scope, floors, MAX_OFF_FLOOR_TILES, function(x, y, level)
+    -- The layout of these floors (doors, walls, what can be stood on) is route evidence too: a door
+    -- cleared on another floor must lift a rejection of what lies behind it.
+    local layout = {}
+    local tiles, truncated, done = Places.eachTile(scope, floors, MAX_OFF_FLOOR_TILES, function(x, y, level)
         local square = cell:getGridSquare(x, y, level)
-        if not square then part.unloadedSquares = part.unloadedSquares + 1 else visit(square) end
+        if not square then part.unloadedSquares = part.unloadedSquares + 1; layout[#layout+1] = "?"
+        else layout[#layout+1] = visit(square) end
     end, from)
-    part.truncated, part.tiles = truncated, tiles
+    part.truncated, part.tiles, part.scannedRooms, part.layout = truncated, tiles, done, table.concat(layout)
     offFloor[player] = {id = id, client = isClient(), time = now, result = part}
     return part
 end
@@ -264,12 +268,17 @@ local function scanNearby(player, originSquare, radius, force)
             if not square then result.unloadedSquares = result.unloadedSquares + 1; layout[#layout+1]="?"
             else layout[#layout+1]=visit(square) end
         end, {x = ox, y = oy, z = z})
-        result.truncated, result.tiles = truncated, tiles
+        result.truncated, result.tiles, result.scannedRooms = truncated, tiles, done
     end
-    result.routeLayout=table.concat(layout)
     local part = scope and offFloorPart(player, scope, z, force, {x = ox, y = oy, z = z})
+    result.routeLayout=table.concat(layout)..(part and part.layout and "|"..part.layout or "")
     if part then
         absorb(result, part)
+        -- Which rooms the scan read in full: what the caps left out is read by the walk.
+        if part.scannedRooms then
+            result.scannedRooms = result.scannedRooms or {}
+            for id in pairs(part.scannedRooms) do result.scannedRooms[id] = true end
+        end
         result.truncated = result.truncated or part.truncated
         result.tiles = (result.tiles or 0) + (part.tiles or 0)
     end
@@ -363,13 +372,41 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     -- Nothing in the loaded place has what is needed: walk its rooms (Places.nextExplore).
     local scope = snapshot.scope
     if not scope then return nil end
-    local target, left = Places.nextExplore(scope, here, Places.progress(memory, scope), {
+    local progress, scanned = Places.progress(memory, scope), snapshot.scannedRooms or {}
+    local options = {
         permitted = function(square) return Storage.permitted(player, square) end,
         skip = function(exploreKey)
             local id = "unknown:" .. exploreKey
             return SurvivalRoute.blocked(rejectedTargets, id, {key = id}, routeLayout, now)
-        end})
-    if not target then return nil end
+        end,
+        -- A section of a room the scan's tile caps left out is not looked at until it is read.
+        unscanned = function(section) return not scanned[section.room.id] end,
+        scan = function(section)
+            snapshot.sectionVisit = snapshot.sectionVisit or collector(player, snapshot)
+            local cell = getCell()
+            for y = section.y1, section.y2 - 1 do
+                for x = section.x1, section.x2 - 1 do
+                    local square = cell:getGridSquare(x, y, section.z)
+                    if square and roomOf(square) == section.room.def then snapshot.sectionVisit(square) end
+                end
+            end
+        end,
+        maxScans = 6}
+    local target, left, more
+    for _ = 1, 4 do
+        local before = snapshot.containerCount
+        target, left, more = Places.nextExplore(scope, here, progress, options)
+        if target or not more then break end
+        -- Sections read just now may hold what is needed.
+        if snapshot.containerCount ~= before then
+            local found = choose(snapshot[kind], false) or choose(snapshot.unknownTargets, true)
+            if found then return found end
+        end
+    end
+    if not target then
+        local found = choose(snapshot[kind], false) or choose(snapshot.unknownTargets, true)
+        return found
+    end
     return {square = target.square, key = "unknown:" .. target.key, distance = 0, routeLayout = routeLayout, routeScope = routeScope,
         unknown = true, explore = target, left = left}
 end

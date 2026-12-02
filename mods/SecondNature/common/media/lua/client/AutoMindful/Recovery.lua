@@ -5,6 +5,7 @@
 local Alerts = require "AutoMindful/Alerts"
 local Coexist = require "AutoMindful/Coexist"
 local Kitchen = require "AutoMindful/Kitchen"
+local Places = require "AutoMindful/Places"
 local Grid = require "AutoMindful/Grid"
 local Saved = require "AutoMindful/Saved"
 local Beds = require "AutoMindful/Beds"
@@ -116,7 +117,10 @@ function Recovery.optionalWork(player, state)
     if state.practiceCare and not (state.practiceCare.lowHealthHeal or state.practiceCare.target == "hunger") then return true end
     local trip = state.excursion
     if trip and state.pending and (trip.stage == "outbound" or trip.stage == "homebound" or trip.stage == "bed") then
-        return not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
+        -- The way to known water or food for someone dying is essential. A search for a supply
+        -- (an unopened container, or a walk through the rooms) is not: it waits for safety.
+        local speculative = trip.target and (trip.target.unknown or trip.target.explore) or trip.exploring
+        return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
     end
     if not state.pending or #state.pending == 0 then return false end
     -- Fetching food for practice can wait; taking a dish out cannot.
@@ -277,7 +281,8 @@ end
 function Recovery.unparkTrip(player, state)
     local parked, square = state.parkedTrip, player:getSquare()
     state.parkedTrip = nil
-    if parked and square and square:getZ() == parked.origin.z then state.excursion = parked end
+    -- Another floor of the same place is still near: the way back goes by its stairs.
+    if parked and square and (square:getZ() == parked.origin.z or Places.holds(square, parked.origin)) then state.excursion = parked end
 end
 
 -- Sets state.guard: what is wrong, and therefore what is still allowed.

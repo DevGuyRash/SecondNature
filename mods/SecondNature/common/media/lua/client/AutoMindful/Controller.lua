@@ -1973,7 +1973,9 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
             critical=critical, time=now, target=target}
     end
     if target and target.unknown and (not Recovery.mayExplore(player,state,kind,now) or Controller.scoutCooling(player,state,kind,now)
-            or critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind)) then return nil end
+            or critical and not state.desperate
+            -- A walk already admitted keeps its admission for every waypoint after the first.
+            or not (trip and trip.exploring) and Controller.yieldUnknownScout(player,state,target,kind)) then return nil end
     return target
 end
 
@@ -2259,13 +2261,20 @@ local function returnToOrigin(player, state, now)
     -- Do not retain an IsoGridSquare across an outing. The native route uses
     -- XYZ, but current loading, permissions, and floor still need validation.
     local origin = resolveOrigin(trip.origin)
+    -- Ground that has streamed out is not ground that is gone: while it lies in a room of the
+    -- building the survivor is in, walk toward its coordinates (the path loads it).
+    local unloaded = false
+    if not origin and here and Places.holds(here, trip.origin) then
+        local o = trip.origin
+        unloaded, origin = true, {getX=function() return o.x end, getY=function() return o.y end, getZ=function() return o.z end}
+    end
     -- Another floor of the same place is a walk by its stairs, not a refusal.
-    if not origin or not here or not (origin:getZ() == here:getZ() or Places.together(origin, here))
-            or not Storage.permitted(player, origin) then
+    if not origin or not here or (not unloaded and not (origin:getZ() == here:getZ() or Places.together(origin, here)))
+            or (not unloaded and not Storage.permitted(player, origin)) then
         Controller.giveUp(player, "The original training spot is no longer accessible. Stopped without forcing movement.")
         return true
     end
-    if ScoutEgress.obstructed(origin) then
+    if not unloaded and ScoutEgress.obstructed(origin) then
         Controller.scoutTrace(player,state,trip,"return-blocked","original-tile-obstructed")
         if here.canStand and here:canStand() and Storage.permitted(player,here) then
             state.excursion,state.travelScan=nil,nil
@@ -3372,6 +3381,7 @@ function Controller.noteLookedEmpty(player,state,trip,now)
         local _,record=ScoutMemory.verdict(state.scoutMemory,key,container,now)
         Log.event(player,"trip.looked-empty","need",trip.kind,"key",key,"looks",record and record.looks,
             "recheckInS",record and record.recheckAt and math.floor((record.recheckAt-now)/1000) or nil)
+        return true
     end
 end
 
@@ -3383,7 +3393,7 @@ end
 local exploreLegLimit=60
 function Controller.exploreSettle(player,state,trip,now)
     local origin=resolveOrigin(trip.origin)
-    local scope=origin and Places.scope(origin)
+    local scope=Places.scope(origin or player:getSquare())
     local progress=scope and Places.progress(state.scoutMemory,scope)
     if progress then Places.arrived(progress,trip.target.explore) end
     Nearby.invalidate(player)
@@ -3496,10 +3506,10 @@ function Controller.continueErrands(player,state,now)
         and not player:tooDarkToRead() and stock("literature") or false
 end
 
--- Recovery has no owed XP turn. Only consider blind MP inspection after
+-- Recovery has no owed XP turn. Only consider blind inspection (and the walk through the rooms) after
 -- known care and optional native relief have both had their opportunity.
 function Controller.lookInside(player,state,boredom)
-    if not isClient() or not Options.searchNearby()
+    if not Options.searchNearby()
             or state.noConfirmedFood and Controller.hungerOpportunity(player,state) then return false end
     state.recoveryUnknown=true
     local started=false
@@ -5475,6 +5485,12 @@ function Controller.update(player)
         end
         if not inspectReason then
             Supplies.refreshNearby(player)
+            -- The stock loot refresh asks the server only for a container not yet explored. A due
+            -- recheck is of an explored one, so it asks the same way the game does, once.
+            if trip.target.recheck and not trip.recheckAsked and isClient() then
+                trip.recheckAsked=true
+                pcall(function() trip.target.container:requestServerItemsForContainer() end)
+            end
             if trip.refill and Recovery.refill(player,state,now,trip.waterObject) then
                 trip.stage = "care"
                 Nearby.invalidate(player)
@@ -5492,10 +5508,12 @@ function Controller.update(player)
                 return
             end
         end
-        if trip.target.unknown and not inspectReason then Controller.noteLookedEmpty(player,state,trip,now) end
+        -- A container that looked empty is decided by its verdict (a recheck is scheduled in
+        -- ScoutMemory), so it is not also rejected until the navigation changes.
+        local decided=trip.target.unknown and not inspectReason and Controller.noteLookedEmpty(player,state,trip,now)
         Controller.forgetScoutStop(state,trip.target)
-        local reject=not exact or not trip.target.remembered or trip.target.storageScoped
-        local retry=reject and Controller.rejectScoutInspection(state,trip,now) or "forget-remembered-source"
+        local reject=not decided and (not exact or not trip.target.remembered or trip.target.storageScoped)
+        local retry=decided and "looked-empty-verdict" or reject and Controller.rejectScoutInspection(state,trip,now) or "forget-remembered-source"
         Controller.scoutTrace(player,state,trip,"inspect-ended",(inspectReason or (trip.target.unknown
             and "no-usable-stock-confirmed-before-timeout" or "selected-supply-unusable"))
             .." retry="..retry)

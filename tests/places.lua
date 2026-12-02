@@ -375,3 +375,54 @@ do
     print(string.format("14-floor tower: graph %d reads, scan %d reads, truncated=%s", graphReads, W.reads - before, tostring(huge.truncated)))
 end
 print("PASS a scan of a large building is bounded, and its other floors are kept for ten seconds")
+
+-- ------------------------------------------------------ review findings 5, 7, 8
+-- 8. "This room" follows every wall-free opening, whatever the rooms are called: in the house the
+-- kitchen is open to the hall along x = 4|5, y = 5..9 (no wall at all), so standing in the hall the room is both.
+do
+    house()
+    local roomScope = Places.scope(player(8, 8, 0).sq, {mode="room"})
+    assert(ids(roomScope) == "hall@0,kitchen@0", "rooms open to this one, by whatever name: "..ids(roomScope))
+    assert(ids(Places.scope(player(1, 1, 1).sq, {mode="room"})) == "bedroom@1", "a door is not an opening")
+end
+print("PASS this room follows wall-free openings between rooms of different names")
+
+-- 5. A door cleared on another floor changes the route evidence, so what lay behind it is tried again.
+do
+    house()
+    local door = {kind="IsoDoor", open=false}
+    function door:IsOpen() return self.open end
+    function door:isBarricaded() return false end
+    function door:isLocked() return false end
+    function door:getContainerCount() return 0 end
+    function door:getMasterObject() return self end
+    function door:hasWater() return false end
+    local s = square(3, 3, 0)
+    door.square = s
+    function door:getSquare() return self.square end
+    s.objects[#s.objects+1] = door
+    local p = player(1, 1, 1)
+    now = 5000
+    local before = Nearby.scan(p, p:getSquare(), 10, true).routeLayout
+    door.open = true
+    now = now + 11000
+    local after = Nearby.scan(p, p:getSquare(), 10).routeLayout
+    assert(before ~= after, "a door opened one floor down is part of the navigation evidence once the ten seconds are up")
+end
+print("PASS navigation evidence includes the other floors of the place")
+
+-- 7. A tile cap hides stock; exploration must read what the cap left out, not call it visited.
+do
+    tower(14)
+    local book = furniture(44, 28, 0, {item({book=true})})   -- the farthest corner of the farthest floor
+    local p = player(3, 3, 7)
+    local memory = {}
+    local found
+    for _ = 1, 8 do
+        found = find(p, "literature", nil, memory)
+        if found then break end
+    end
+    assert(Nearby.scan(p, p:getSquare(), 10, true).truncated, "the cap did skip it")
+    assert(found and found.container == book, "the book beyond the scan cap is found by the walk")
+end
+print("PASS stock beyond the scan cap is found by exploration, which reads the sections it skipped")

@@ -178,3 +178,143 @@ do
     C.stop(p)
 end
 print("PASS nothing known in the loaded rooms: the survivor walks to the place's unloaded ground, looks, comes home and says so")
+
+-- ================================================================ review findings
+local Recovery=require "AutoMindful/Recovery"
+
+-- 1. A search for a supply (an unopened container, a walk through the rooms) is never essential, even
+-- at Critical hunger; the way to known food for someone dying is.
+do
+    newHouse()
+    local p=survivor(1,1,1); p.hungerMoodle=4
+    local state={recovery=true,pending={{}},excursion={stage="outbound",kind="food",target={key="food:1:1:0"}}}
+    assert(Recovery.optionalWork(p,state)==false,"the way to known food for someone dying cannot wait")
+    state.excursion.target={key="unknown:6:1:1",unknown=true}
+    assert(Recovery.optionalWork(p,state)==true,"an unopened container can wait for safety")
+    state.excursion.target={key="unknown:explore:x",unknown=true,explore={}}
+    assert(Recovery.optionalWork(p,state)==true,"so can a walk through the rooms")
+    state.excursion.target={key="food:1:1:0"}; state.excursion.exploring=true
+    assert(Recovery.optionalWork(p,state)==true,"and a leg of one that found a known stop")
+end
+print("PASS exploration and unknown-target legs are optional work that stops on danger")
+
+-- 2. A trip parked upstairs is still resumed when the survivor is now on another floor of the same place.
+do
+    newHouse()
+    local p=survivor(1,1,1)
+    local state={excursion={origin={x=1,y=1,z=1},stage="outbound",target={key="k"}}}
+    Recovery.parkTrip(state)
+    assert(state.parkedTrip and not state.excursion)
+    p.square=World.square(1,1,0)   -- downstairs, the same building
+    Recovery.unparkTrip(p,state)
+    assert(state.excursion and state.excursion.origin.z==1 and state.excursion.stage=="resume-home",
+        "the way back to the upstairs origin is kept")
+    local other={excursion={origin={x=1,y=1,z=1},stage="outbound",target={key="k"}}}
+    Recovery.parkTrip(other)
+    p.square=World.square(11,1,0)  -- the yard: not the building
+    Recovery.unparkTrip(p,other)
+    assert(not other.excursion,"home is wherever they are now when they left the building")
+end
+print("PASS a parked trip resumes across floors of one place")
+
+-- 3. Home streamed out is not home gone: walk toward its coordinates, do not stop the job.
+do
+    newHouse()
+    local p=survivor(1,1,0)
+    assert(C.start(p,"meditation",false))
+    local state=C.stateFor(p)
+    state.excursion={origin={x=1,y=1,z=1},kind="literature",stage="resume-home",target={key="k",square=World.square(1,1,0)},
+        outing={served={},learned={},turns=0,radius=10}}
+    World.world().cells["1:1:1"]=nil          -- the home tile has streamed out
+    T.tick(p,false)
+    assert(C.status(p).active,"the job goes on: "..tostring(C.status(p).message))
+    local walk
+    for _,action in ipairs(Q.getTimedActionQueue(p).queue) do if action.Type=="ISWalkToTimedAction" then walk=action end end
+    assert(walk and walk.location:getX()==1 and walk.location:getY()==1 and walk.location:getZ()==1,
+        "a walk toward the unloaded origin's coordinates, a floor up")
+    C.stop(p)
+end
+print("PASS an unloaded origin is walked back toward, not given up on")
+
+-- 4. Idle looking inside works in single player, and a second waypoint of one walk keeps its admission on a client.
+do
+    newHouse()
+    T.client=false
+    local p=survivor(1,1,1); p.values.BOREDOM=40
+    local cup=shelf(6,1,1,false); p.available={cup}
+    assert(C.start(p,"recovery",true))
+    local state=C.stateFor(p)
+    Recovery.setAway(p,state,true)
+    assert(C.lookInside(p,state,40)==true,"single player looks into an unopened container too")
+    C.stop(p)
+end
+print("PASS looking inside is not limited to multiplayer clients")
+do
+    local h=newHouse()
+    T.client=true
+    -- Two storerooms south of the hall whose ground has not loaded: two waypoints, one walk.
+    local a=World.room(h.rec,"storeroomA",5,10,8,8,0,true)
+    local b=World.room(h.rec,"storeroomB",13,10,8,8,0,true)
+    World.edge("door",7,9,7,10,0); World.edge("door",12,13,13,13,0)
+    local function load(room,x0,y0) for y=y0,y0+7 do for x=x0,x0+7 do World.square(x,y,0).def=room end end end
+    local p=survivor(1,1,0); p.values.BOREDOM=40
+    assert(C.start(p,"recovery",true))
+    local state=C.stateFor(p)
+    Recovery.setAway(p,state,true)
+    local loadedA,loadedB,wentHome=false,false,false
+    for _=1,120 do
+        T.tick(p)
+        local here=p:getSquare()
+        -- Home between the two waypoints would mean the walk ended after the first.
+        if loadedA and not loadedB and here:getX()==1 and here:getY()==1 then wentHome=true end
+        if here:getZ()==0 and here:getY()>=8 then load(a,5,10); loadedA=true end
+        if here:getZ()==0 and here:getY()>=11 and here:getX()>=6 then load(b,13,10); loadedB=true end
+        if not C.status(p).active then break end
+    end
+    assert(loadedA and loadedB and not wentHome,"one walk, two waypoints, no trip home between them")
+    local scope=Places.scope(World.square(1,1,0),{mode="building"})
+    local progress=Places.progress(state.scoutMemory,scope)
+    assert(progress.legs>=2,"the walk went on to a second waypoint on a client: legs="..progress.legs)
+    local summary=Places.summary(scope,progress)
+    assert(summary.visited==summary.sections,"both storerooms were looked at: "..summary.visited.."/"..summary.sections)
+    C.stop(p)
+    T.client=false
+end
+print("PASS on a client the walk through the rooms keeps its admission past the first waypoint")
+
+-- 6. A container that looked empty is looked at once more when due: not rejected by its first visit, and the
+-- recheck asks the server for its contents, as the game does, because the loot refresh asks only for an unexplored one.
+do
+    newHouse()
+    T.client=true
+    local p=survivor(1,1,1); p.values.BOREDOM=40
+    local cup=shelf(6,1,1,false)
+    local asked=0
+    function cup:requestServerItemsForContainer() asked=asked+1 end
+    p.available={cup}
+    local refresh=p.lootPage.refreshBackpacks
+    p.lootPage.refreshBackpacks=function()
+        refresh()
+        for _,c in ipairs(p.nearby or {}) do if not c.explored then c.explored=true end end   -- the game's own request, which explores it
+    end
+    assert(C.start(p,"meditation",false))
+    local state=C.stateFor(p)
+    for _=1,60 do T.tick(p) end
+    local key,record
+    for k,v in pairs(state.scoutMemory.verdicts or {}) do key,record=k,v end
+    assert(record and record.looks==1,"looked empty once")
+    assert(asked==0,"the first look asks nothing of the server by itself")
+    assert(not (state.travelRejected and state.travelRejected["unknown:"..key]),"a decided container is not also rejected until navigation changes")
+    -- Ten minutes later it is due.
+    T.now=T.now+11*60*1000
+    C.stop(p)
+    p.available={cup}
+    assert(C.start(p,"meditation",false))
+    for _=1,80 do T.tick(p) end
+    local again=C.stateFor(p).scoutMemory.verdicts[key]
+    assert(again and again.looks==2,"the due recheck was visited: looks="..tostring(again and again.looks))
+    assert(asked==1,"and asked the server for the contents once: "..asked)
+    C.stop(p)
+    T.client=false
+end
+print("PASS a due recheck of a container that looked empty is admitted and requests its contents")

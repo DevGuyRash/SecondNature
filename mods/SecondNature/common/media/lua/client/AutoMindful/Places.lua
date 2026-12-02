@@ -289,7 +289,7 @@ local function connect(rooms, cell)
                 -- Out of sight, one record's rooms count as joined, as the game groups them.
                 if walked or (unknown and a.building == b.building) then join(a.index, b.index) end
                 if blocked and not walked then walled[#walled + 1] = {a, b} end
-                if wide and a.name == b.name then open[a][b], open[b][a] = true, true end
+                if wide then open[a][b], open[b][a] = true, true end
             end)
         end
     end
@@ -499,19 +499,21 @@ function Places.eachTile(scope, floors, budget, visit, from)
             return p.id < q.id
         end)
     end
-    local count = 0
+    -- Also returns the rooms read in full: a room the budget stopped in is not one of them.
+    local count, done = 0, {}
     for _, room in ipairs(rooms) do
         for _, rect in ipairs(room.rects) do
             for y = rect.y, rect.y2 - 1 do
                 for x = rect.x, rect.x2 - 1 do
                     count = count + 1
-                    if count > budget then return count - 1, true end
+                    if count > budget then return count - 1, true, done end
                     visit(x, y, room.z, room)
                 end
             end
         end
+        done[room.id] = true
     end
-    return count, false
+    return count, false, done
 end
 
 -- ---------------------------------------------------------------- exploration
@@ -538,11 +540,11 @@ end
 -- Kept with the survivor's scout memory (never saved): a place walked end to end is not walked
 -- again for half an hour, and stairs, doors and sections found closed stay recorded.
 function Places.progress(memory, scope)
-    if type(memory) ~= "table" then return {visited = {}, failed = {}, hops = {}, tiles = {}, legs = 0, at = now()} end
+    if type(memory) ~= "table" then return {visited = {}, failed = {}, hops = {}, tiles = {}, arrivals = {}, legs = 0, at = now()} end
     memory.explored = memory.explored or {}
     local record, stamp = memory.explored[scope.key], now()
     if not record or stamp < record.at or stamp - record.at >= EXPLORE_TTL_MS then
-        record = {visited = {}, failed = {}, hops = {}, tiles = {}, legs = 0, at = stamp}
+        record = {visited = {}, failed = {}, hops = {}, tiles = {}, arrivals = {}, legs = 0, at = stamp}
         memory.explored[scope.key] = record
     end
     return record
@@ -624,6 +626,17 @@ local function frontier(cell, scope, point, here, seen, permitted)
 end
 
 -- Records why a section (and so a room) was not reached. A section is given up on, not retried.
+-- Whether the walk's coordinates lie in a room of the place this square is in (any floor), so an
+-- origin whose own ground has streamed out is still known to be somewhere in the building.
+function Places.holds(square, point)
+    local place = Places.at(square)
+    if not place or not point then return false end
+    for _, room in ipairs(place.rooms) do
+        if room.z == point.z and contains(room, point.x, point.y) then return true end
+    end
+    return false
+end
+
 function Places.fail(progress, section, reason)
     progress.visited[section.id] = true
     local room = section.room
@@ -654,11 +667,20 @@ function Places.nextExplore(scope, here, progress, options)
         if p.section.x1 ~= q.section.x1 then return p.section.x1 < q.section.x1 end
         return p.section.id < q.section.id
     end)
-    local left = #order
+    local left, scans = #order, 0
     for _, entry in ipairs(order) do
         local section = entry.section
         local unloaded, waypoint = look(cell, section, options.permitted)
-        if unloaded == 0 then
+        local unscanned = options.unscanned and options.unscanned(section)
+        if unloaded == 0 and unscanned and options.scan then
+            -- Loaded, but past what the scan could read: read it now, a few at a time, and only then
+            -- is it looked at.
+            if scans >= (options.maxScans or 6) then return nil, left, true end
+            scans = scans + 1
+            options.scan(section)
+            progress.visited[section.id] = true
+            left = left - 1
+        elseif unloaded == 0 then
             -- Fully loaded: everything in it is already in the scan.
             progress.visited[section.id] = true
             left = left - 1
@@ -667,7 +689,7 @@ function Places.nextExplore(scope, here, progress, options)
             local key = "explore:" .. section.id
             if waypoint then
                 if not (options.skip and options.skip(key)) then
-                    return {section = section, square = waypoint, hop = false, key = key}, left
+                    return {section = section, square = waypoint, hop = false, key = key, unscanned = unscanned}, left
                 end
                 Places.fail(progress, section, "no route found to it")
                 left = left - 1
@@ -706,7 +728,11 @@ function Places.arrived(progress, target)
         local square = target.square
         if square then progress.tiles[square:getX() .. ":" .. square:getY() .. ":" .. square:getZ()] = true end
     else
-        progress.visited[target.section.id] = true
+        -- A room the scan did not reach is looked at when its ground has loaded and been read; a
+        -- second arrival ends the wait for ground that never loads.
+        local n = (progress.arrivals[target.section.id] or 0) + 1
+        progress.arrivals[target.section.id] = n
+        if not target.unscanned or n >= 2 then progress.visited[target.section.id] = true end
     end
 end
 

@@ -55,6 +55,9 @@ end
 
 function Recovery.away(player, now) return Presence.away(player, now) end
 
+-- How long optional work waits after the last danger: as long as after the player.
+Recovery.dangerQuietMs = Presence.policy.idle
+
 function Recovery.setAway(player, state, away)
     Presence.pin(player, away)
     if not away then Presence.touch(player, getTimestampMs()) end
@@ -1066,6 +1069,7 @@ end
 -- sleep. Eating, drinking, bandaging and a painkiller from where you are.
 function Recovery.guarded(player, state, now)
     local guard = state.guard
+    state.dangerSeenAt = now -- optional work waits a while after the last of it
     P.sampleIdle(state, now)
     Recovery.parkTrip(state)
     if Recovery.firstAid(player, state, now) then return end

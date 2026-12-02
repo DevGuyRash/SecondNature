@@ -3413,8 +3413,7 @@ function Controller.resumeRecoveryTier(player,state,now,med,yoga)
         -- tier a real need calls for is never kept out by this one.
         Controller.endRecoveryTier(state,goal,now,"cancelled",blocked
             and "Lifestyle does not allow Meditation here now. Building Mindfulness ahead waits."
-            or held=="player-present" and "You are at the controls. Building Mindfulness ahead waits until you step away."
-            or "Something needs doing ("..held.."). Building Mindfulness ahead waits.")
+            or Controller.heldText(held))
         return false
     end
     if blocked then
@@ -3438,6 +3437,11 @@ end
 -- a need, sleep, low health or low endurance. One rule for starting, carrying
 -- on and resuming, so what stops it never lets it start straight away again.
 function Controller.idleHeld(player,state,now)
+    if state.guard then return "danger" end
+    -- A zombie that slips out of view has not gone: the same quiet wait as
+    -- after the player, even while away.
+    local seen=state.dangerSeenAt
+    if seen and now>=seen and now-seen<Recovery.dangerQuietMs then return "after-danger" end
     if not Recovery.permit(player,state,"idle",now) then return "player-present" end
     if Needs.due(player,"water") then return "thirst" end
     if Needs.due(player,"food") then return "hunger" end
@@ -3446,6 +3450,12 @@ function Controller.idleHeld(player,state,now)
     local endurance=Endurance.read(player)
     if endurance~=nil and not Endurance.full(endurance) and endurance<recoveryPolicy.sitBelow then return "tired" end
     return nil
+end
+
+function Controller.heldText(held)
+    if held=="player-present" then return "You are at the controls. Building Mindfulness ahead waits until you step away." end
+    if held=="danger" or held=="after-danger" then return "Danger nearby. Building Mindfulness ahead waits until it has been quiet a while." end
+    return "Something needs doing ("..held.."). Building Mindfulness ahead waits."
 end
 
 -- Whether prepareTier would start now: the goal it would set, or why not.
@@ -3536,9 +3546,7 @@ function Controller.observeRecoveryTier(player,state,queue,now,paused)
     if held then
         -- Running or not: the practice gives way at once, with or without
         -- anything at hand for the need (unlike a tier a need called for).
-        Controller.endRecoveryTier(state,goal,now,"cancelled",held=="player-present"
-            and "You are at the controls. Building Mindfulness ahead waits until you step away."
-            or "Something needs doing ("..held.."). Building Mindfulness ahead waits.")
+        Controller.endRecoveryTier(state,goal,now,"cancelled",Controller.heldText(held))
         return
     end
     local yogaMayForfeit=running and goal.kind=="yoga" and head:isStarted()

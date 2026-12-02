@@ -10,6 +10,7 @@ local Presence=require "AutoMindful/Presence"
 local Facts=require "AutoMindful/WellnessFacts"
 local Supplies=require "AutoMindful/Supplies"
 local Idle=require "AutoMindful/Idle"
+local Recovery=require "AutoMindful/Recovery"
 CharacterStat.STRESS,CharacterStat.UNHAPPINESS="STRESS","UNHAPPINESS"
 local switches
 Options.idlePrepare=function() return switches.prepare end
@@ -40,7 +41,7 @@ local function live(p,n) for _=1,n do step(p); local a=head(p); if a then a:perf
 local function mindful(p,v) p.data.LSMoodles.MindfulState.Value=v end
 local function survivor(meditation)
     switches={prepare=true,study=true,stock=true,bottles=true}
-    Presence.policy.idle=0
+    Presence.policy.idle,Recovery.dangerQuietMs=0,0
     clock.hour,clock.day=9,3
     SandboxVars.Text={DividerMeditationNew=true}
     local p=T.playerNew()
@@ -236,6 +237,35 @@ test("a hand on the mouse ends the meditation and the read",function()
     assert(a.stopped and C.status(p).phase~="studying","someone is back: the book is put down")
     steps(p,400)
     assert(count(p,"read")==1,"and stays down for two minutes")
+    C.stop(p)
+end)
+
+test("zombies in view end the meditation and the read, and nothing idle starts meanwhile",function()
+    local p=survivor(6)
+    start(p)
+    local a=await(p,"Meditation")
+    p.zombies=1
+    steps(p,8)
+    assert(a.stopped,"danger: the meditation ends")
+    steps(p,200)
+    assert(count(p,"Meditation")==1,"nothing idle while zombies are in view")
+    p.zombies=0
+    Recovery.dangerQuietMs=120000
+    steps(p,400)
+    assert(count(p,"Meditation")==1,"out of view is not gone: it waits")
+    steps(p,100)
+    assert(count(p,"Meditation")==2,"two quiet minutes later: built ahead again")
+    Recovery.dangerQuietMs=0
+    C.stop(p)
+    p=survivor(0)
+    T.add(p.inventory,book(1,2))
+    start(p)
+    a=await(p,"read")
+    p.zombies=1
+    steps(p,8)
+    assert(a.stopped,"danger: the book is put down")
+    steps(p,200)
+    assert(count(p,"read")==1,"and not picked up while zombies are in view")
     C.stop(p)
 end)
 

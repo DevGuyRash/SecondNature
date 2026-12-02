@@ -424,5 +424,20 @@ do
     end
     assert(Nearby.scan(p, p:getSquare(), 10, true).truncated, "the cap did skip it")
     assert(found and found.container == book, "the book beyond the scan cap is found by the walk")
+    -- The snapshot expires; its section stays visited for half an hour, and the book is still found.
+    now = now + 11000
+    local again = find(p, "literature", nil, memory)
+    assert(again and again.container == book, "a fresh snapshot still sees the book the walk read past the cap")
+end
+-- The rooms read in full on the survivor's own floor are reported, so exploration does not read them again.
+do
+    house()
+    local p = player(1, 1, 1)
+    local snap = Nearby.scan(p, p:getSquare(), 10, true)
+    local own = 0
+    for _, room in ipairs(Places.scope(p:getSquare(), {mode="building"}).rooms) do
+        if room.z == 1 and snap.scannedRooms and snap.scannedRooms[room.id] then own = own + 1 end
+    end
+    assert(own > 0, "rooms read on the survivor's own floor are in scannedRooms")
 end
 print("PASS stock beyond the scan cap is found by exploration, which reads the sections it skipped")

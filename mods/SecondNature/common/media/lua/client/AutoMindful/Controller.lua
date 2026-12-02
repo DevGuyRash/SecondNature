@@ -1973,9 +1973,8 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
             critical=critical, time=now, target=target}
     end
     if target and target.unknown and (not Recovery.mayExplore(player,state,kind,now) or Controller.scoutCooling(player,state,kind,now)
-            or critical and not state.desperate
             -- A walk already admitted keeps its admission for every waypoint after the first.
-            or not (trip and trip.exploring) and Controller.yieldUnknownScout(player,state,target,kind)) then return nil end
+            or not (trip and trip.exploring) and (critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind))) then return nil end
     return target
 end
 
@@ -3376,6 +3375,15 @@ function Controller.noteLookedEmpty(player,state,trip,now)
     if not container or not target.key then return end
     local ok,explored,size=pcall(function() return container:isExplored(),container:getItems():size() end)
     if not ok or not explored or size>0 then return end
+    -- A container taken out of the world on the way (its tile still there) gets no look.
+    if not target.part then
+        local ok2,index=pcall(function()
+            local parent=container.getParent and container:getParent()
+            if parent==nil and container.getParent then return -1 end
+            return parent and parent.getObjectIndex and parent:getObjectIndex() or 0
+        end)
+        if ok2 and (tonumber(tostring(index)) or 0)<0 then return end
+    end
     local key=target.key:gsub("^unknown:","")
     if ScoutMemory.lookedEmpty(state.scoutMemory,key,container,now) then
         local _,record=ScoutMemory.verdict(state.scoutMemory,key,container,now)
@@ -5485,12 +5493,6 @@ function Controller.update(player)
         end
         if not inspectReason then
             Supplies.refreshNearby(player)
-            -- The stock loot refresh asks the server only for a container not yet explored. A due
-            -- recheck is of an explored one, so it asks the same way the game does, once.
-            if trip.target.recheck and not trip.recheckAsked and isClient() then
-                trip.recheckAsked=true
-                pcall(function() trip.target.container:requestServerItemsForContainer() end)
-            end
             if trip.refill and Recovery.refill(player,state,now,trip.waterObject) then
                 trip.stage = "care"
                 Nearby.invalidate(player)

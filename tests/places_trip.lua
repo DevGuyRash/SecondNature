@@ -194,9 +194,9 @@ do
     state.excursion.target={key="unknown:explore:x",unknown=true,explore={}}
     assert(Recovery.optionalWork(p,state)==true,"so can a walk through the rooms")
     state.excursion.target={key="food:1:1:0"}; state.excursion.exploring=true
-    assert(Recovery.optionalWork(p,state)==true,"and a leg of one that found a known stop")
+    assert(Recovery.optionalWork(p,state)==false,"but a leg of that walk to food it has confirmed is the way to known food: essential at Critical")
 end
-print("PASS exploration and unknown-target legs are optional work that stops on danger")
+print("PASS exploration and unknown-target legs are optional work that stops on danger; a leg to confirmed food is not")
 
 -- 2. A trip parked upstairs is still resumed when the survivor is now on another floor of the same place.
 do
@@ -281,9 +281,41 @@ do
     T.client=false
 end
 print("PASS on a client the walk through the rooms keeps its admission past the first waypoint")
+-- At Critical hunger with nothing known, the walk is admitted while the survivor is desperate; that
+-- admission holds for its later waypoints too (the second storeroom holds the food).
+do
+    local h=newHouse()
+    T.client=true
+    local a=World.room(h.rec,"storeroomA",5,10,8,8,0,true)
+    local b=World.room(h.rec,"storeroomB",13,10,8,8,0,true)
+    World.edge("door",7,9,7,10,0); World.edge("door",12,13,13,13,0)
+    local function load(room,x0,y0) for y=y0,y0+7 do for x=x0,x0+7 do World.square(x,y,0).def=room end end end
+    local p=survivor(1,1,0); p.values.HUNGER,p.hungerMoodle=.95,4
+    assert(C.start(p,"recovery",true))
+    local state=C.stateFor(p)
+    Recovery.setAway(p,state,true)
+    local loadedA,loadedB,wentHome,stocked=false,false,false,false
+    for _=1,160 do
+        T.tick(p)
+        local here=p:getSquare()
+        if loadedA and not loadedB and here:getX()==1 and here:getY()==1 then wentHome=true end
+        if here:getZ()==0 and here:getY()>=8 then load(a,5,10); loadedA=true end
+        if here:getZ()==0 and here:getY()>=11 and here:getX()>=6 then
+            load(b,13,10); loadedB=true
+            if not stocked then stocked=true; T.add(shelf(17,14,0),T.item("Food")) end
+        end
+        if not C.status(p).active then break end
+    end
+    assert(loadedA,"the walk at Critical started")
+    assert(loadedB and not wentHome,"and went on to the second storeroom without a trip home between")
+    C.stop(p)
+    T.client=false
+end
+print("PASS at Critical the walk keeps the admission it started with past the first waypoint")
 
--- 6. A container that looked empty is looked at once more when due: not rejected by its first visit, and the
--- recheck asks the server for its contents, as the game does, because the loot refresh asks only for an unexplored one.
+-- 6. A container that looked empty is looked at once more when due: not rejected by its first visit. The
+-- recheck sends no request of its own: the game's server answers RequestItemsForContainer only for a container
+-- it has not explored (RequestItemsForContainerPacket.processServer, B42.22.2), so asking again would be noise.
 do
     newHouse()
     T.client=true
@@ -313,8 +345,8 @@ do
     for _=1,80 do T.tick(p) end
     local again=C.stateFor(p).scoutMemory.verdicts[key]
     assert(again and again.looks==2,"the due recheck was visited: looks="..tostring(again and again.looks))
-    assert(asked==1,"and asked the server for the contents once: "..asked)
+    assert(asked==0,"and sent no request the server would ignore: "..asked)
     C.stop(p)
     T.client=false
 end
-print("PASS a due recheck of a container that looked empty is admitted and requests its contents")
+print("PASS a due recheck of a container that looked empty is admitted, with no request the server would ignore")

@@ -263,7 +263,7 @@ local function scanNearby(player, originSquare, radius, force)
     end
     -- The place's own rooms on this floor, however far across the building.
     if scope and scope.floorSet[z] then
-        local tiles, truncated = Places.eachTile(scope, {[z]=true}, MAX_TILES, function(x, y, level)
+        local tiles, truncated, done = Places.eachTile(scope, {[z]=true}, MAX_TILES, function(x, y, level)
             local square = cell:getGridSquare(x, y, level)
             if not square then result.unloadedSquares = result.unloadedSquares + 1; layout[#layout+1]="?"
             else layout[#layout+1]=visit(square) end
@@ -383,15 +383,30 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         unscanned = function(section) return not scanned[section.room.id] end,
         scan = function(section)
             snapshot.sectionVisit = snapshot.sectionVisit or collector(player, snapshot)
-            local cell = getCell()
+            local cell, before = getCell(), snapshot.containerCount
             for y = section.y1, section.y2 - 1 do
                 for x = section.x1, section.x2 - 1 do
                     local square = cell:getGridSquare(x, y, section.z)
                     if square and roomOf(square) == section.room.def then snapshot.sectionVisit(square) end
                 end
             end
+            -- A section past the scan caps that holds containers is read again with every fresh
+            -- snapshot, so what it holds is not lost when this one expires (its visited mark lasts).
+            if snapshot.containerCount ~= before then progress.stocked[section.id] = true end
         end,
         maxScans = 6}
+    progress.stocked = progress.stocked or {}
+    if not snapshot.stockedRead then
+        snapshot.stockedRead = true
+        local before = snapshot.containerCount
+        for _, section in ipairs(Places.sections(scope)) do
+            if progress.stocked[section.id] and not scanned[section.room.id] then options.scan(section) end
+        end
+        if snapshot.containerCount ~= before then
+            local found = choose(snapshot[kind], false) or choose(snapshot.unknownTargets, true)
+            if found then return found end
+        end
+    end
     local target, left, more
     for _ = 1, 4 do
         local before = snapshot.containerCount

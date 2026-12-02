@@ -119,7 +119,7 @@ function Recovery.optionalWork(player, state)
     if trip and state.pending and (trip.stage == "outbound" or trip.stage == "homebound" or trip.stage == "bed") then
         -- The way to known water or food for someone dying is essential. A search for a supply
         -- (an unopened container, or a walk through the rooms) is not: it waits for safety.
-        local speculative = trip.target and (trip.target.unknown or trip.target.explore) or trip.exploring
+        local speculative = trip.target and (trip.target.unknown or trip.target.explore)
         return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
     end
     if not state.pending or #state.pending == 0 then return false end

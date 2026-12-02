@@ -409,7 +409,10 @@ do
         local pile
         for _, r in ipairs(Recipes.list) do if r.key == "Pile" then pile = r end end
         local big = Actions.recipeMenu(pile, function() end)
-        for _, row in ipairs(big) do if row.id == "needsall" then eq(row.when(), false, "100 items are too many for one search") end end
+        local needsall
+        for _, row in ipairs(big) do if row.id == "needsall" then needsall = row end end
+        assert(needsall, "the large recipe offers needsall")
+        eq(needsall.when(), false, "100 items are too many for one search")
     end)
     test("the + Filter menu and the ALL_OF chip offer every facet and scope, written as the parser reads them", function()
         UIFont = UIFont or { Small = 1, Medium = 2, Large = 3 }

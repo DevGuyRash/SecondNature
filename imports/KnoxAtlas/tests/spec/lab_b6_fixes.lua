@@ -84,14 +84,22 @@ end
 local screenWidth = 1600
 getCore = function() return { getScreenWidth = function() return screenWidth end, getScreenHeight = function() return 900 end, getOptionContextMenuFont = function() return "Medium" end } end
 local made
-local nothing = { __index = function() return function() end end }
+-- ISModalDialog.initialise/onClick and inherited ISUIElement methods, verified in vanilla Lua.
+-- Missing names stay nil, so an invented method cannot silently pass.
+local modal = {}
+function modal:initialise() self.initialised = true end
+function modal:addToUIManager() assert(self.initialised, "initialise before addToUIManager") self.visible = true end
+function modal:setAlwaysOnTop(value) self.alwaysOnTop = value end
+function modal:setWantKeyEvents(value) self.wantKeyEvents = value end
+function modal:isVisible() return self.visible == true end
+function modal:onClick(button) self.visible = false if self.onclick then self.onclick(nil, button) end end
 ISModalDialog = {
     CalcSize = calcSize,
     -- As the game's ISModalDialog:new: the size is CalcSize's of the text, and the position is the one given.
-    new = function(_, x, y, w, h, text, yesno)
+    new = function(_, x, y, w, h, text, yesno, target, onclick)
         local width, height = calcSize(w, h, (string.gsub(text, "\\n", "\n")))
         made = { text = text, x = x, y = y, width = width, height = height, yesno = yesno }
-        return setmetatable({}, nothing)
+        return setmetatable({ onclick = onclick, yes = { internal = "YES" }, no = { internal = "NO" }, ok = { internal = "OK" } }, { __index = modal })
     end,
 }
 JoypadState = { players = {} }
@@ -216,9 +224,10 @@ end)
 local function choose(label1, label2)
     local panel
     local realPanel, realButton = ISPanel, ISButton
-    ISPanel = { new = function(_, x, y, w, h) panel = setmetatable({ x = x, y = y, width = w, height = h, buttons = {} }, nothing) return panel end }
+    ISPanel = { new = function(_, x, y, w, h) panel = setmetatable({ x = x, y = y, width = w, height = h, buttons = {} }, { __index = { initialise = function() end, addChild = function() end,
+        addToUIManager = function() end, setAlwaysOnTop = function() end, setWantKeyEvents = function() end } }) return panel end }
     ISButton = { new = function(_, x, y, w, h, label)
-        local b = setmetatable({ x = x, y = y, bw = w, bh = h, label = label }, nothing)
+        local b = setmetatable({ x = x, y = y, bw = w, bh = h, label = label }, { __index = { initialise = function() end } })
         panel.buttons[#panel.buttons + 1] = b
         return b
     end }

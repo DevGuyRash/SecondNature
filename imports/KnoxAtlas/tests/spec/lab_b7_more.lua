@@ -413,6 +413,26 @@ test("the modules' own row jobs give the rows their rows() gives, in the same or
     local step, out = Access.rowsJob()
     while not step() do end
     for i, id in ipairs(want) do eq(out.rows[i].id, id, "access row " .. i) eq(Access.rows()[i].id, id, "access rows() " .. i) end
+    -- Sightings: 32-tile cells, oldest first, then cx and cy for ties. Two sightings
+    -- in one encounter keep its first hour and move its latest hour, retaining the larger count.
+    Sightings.reset()
+    Sightings.see({ 65, 1 }, 2)
+    Sightings.see({ 1, 65, 2, 66 }, 1)
+    Sightings.see({ 1, 65 }, 1.125)
+    Sightings.see({ 33, 65 }, 2)
+    Sightings.see({ 33, 33 }, 2)
+    local sightingRows = {
+        { t = "cell", cx = 0, cy = 2, n = 2, at = 1.125, from = 1 },
+        { t = "cell", cx = 1, cy = 1, n = 1, at = 2, from = 2 },
+        { t = "cell", cx = 1, cy = 2, n = 1, at = 2, from = 2 },
+        { t = "cell", cx = 2, cy = 0, n = 1, at = 2, from = 2 },
+    }
+    step, out = Sightings.rowsJob()
+    while not step() do end
+    for _, rows in ipairs({ Sightings.rows(), out.rows }) do
+        eq(#rows, 4, "four sighting cells")
+        for i, row in ipairs(sightingRows) do eq(Json.encode(rows[i]), Json.encode(row), "hand-written sighting " .. i) end
+    end
     -- Fuel by road class: the order of the file is how lately each was learned: c, then a, then b, then c again moves c last.
     RoadFuel.reset()
     RoadFuel.add("c", "main", 1, 10, 1) RoadFuel.add("a", "main", 1, 10, 2) RoadFuel.add("b", "main", 1, 10, 3) RoadFuel.add("c", "main", 1, 10, 4)

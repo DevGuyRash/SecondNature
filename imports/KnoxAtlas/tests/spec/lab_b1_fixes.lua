@@ -100,7 +100,13 @@ test("the real runSearch notes the setting it ran under", function()
     local box = newBox()
     Options.world.unexplored = true
     -- Search.job answers "axe" with nothing indexed; Work.now needs the clock.
-    local ok = pcall(box.runSearch, box, "axe")
+    local oldPlayer, oldTime = getSpecificPlayer, getGameTime
+    getSpecificPlayer = function() return nil end
+    getGameTime = function() return { getWorldAgeHours = function() return 100 end } end
+    local ok, why = pcall(box.runSearch, box, "axe")
+    getSpecificPlayer, getGameTime = oldPlayer, oldTime
+    require("KnoxAtlas/Work").cancel("search")
+    assert(ok, why)
     eq(box.revealSeen, true, "the box remembers the full atlas was on (ran=" .. tostring(ok) .. ")")
     Options.world.unexplored = nil
     tearDown()

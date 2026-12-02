@@ -135,7 +135,8 @@ test("failures with successes in between never switch a hook off, nor flood the 
     local calls = 0
     for i = 1, 200 do Log.guard("sometimes", function() calls = calls + 1 if i % 2 == 0 then error("odd") end end) end
     print = realPrint Log.sink = function() end
-    eq(calls, 200) assert(lines <= 12, lines)
+    -- Each success resets the consecutive count, so all 100 faults qualify; the report cap is 12.
+    eq(calls, 200) eq(lines, 12, "the first twelve intermittent faults are reported")
 end)
 
 T.finish()

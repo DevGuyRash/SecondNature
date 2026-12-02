@@ -34,9 +34,8 @@ end
 local function eq(got, want, what)
     if got ~= want then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
 end
-local function near(got, want, tolerance, what)
-    if not got or math.abs(got - want) > (tolerance or 1e-6) then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
-end
+package.path = "tests/?.lua;" .. package.path
+local near = require("lib").near
 
 local Util = require "KnoxAtlas/Util"
 local Log = require "KnoxAtlas/Log"

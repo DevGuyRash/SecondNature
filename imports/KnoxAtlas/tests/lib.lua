@@ -31,7 +31,10 @@ function T.eq(got, want, what)
 end
 
 function T.near(got, want, tolerance, what)
-    if not got or math.abs(got - want) > (tolerance or 1e-6) then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
+    if tolerance == nil then tolerance = 1e-6 end
+    if type(got) ~= "number" or type(want) ~= "number" or got ~= got or want ~= want
+        or type(tolerance) ~= "number" or tolerance ~= tolerance
+        or not (math.abs(got - want) <= tolerance) then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
 end
 
 -- A test that cannot run here (it needs the game's media folder, say) calls this: it is reported as skipped, not as passed.

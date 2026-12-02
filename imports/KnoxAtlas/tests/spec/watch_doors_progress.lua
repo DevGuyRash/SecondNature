@@ -13,9 +13,8 @@ end
 local function eq(got, want, what)
     if got ~= want then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
 end
-local function near(got, want, tolerance, what)
-    if not got or math.abs(got - want) > (tolerance or 1e-9) then error((what or "value") .. ": got " .. tostring(got) .. ", want " .. tostring(want), 2) end
-end
+package.path = "tests/?.lua;" .. package.path
+local near = require("lib").near
 local function has(text, part, what)
     if not string.find(text, part, 1, true) then error((what or "text") .. ": " .. tostring(part) .. " not in " .. tostring(text), 2) end
 end
@@ -170,11 +169,11 @@ test("the latest passage of a building is kept; an earlier one does not replace 
     Access.passed(SHOP, way(105, 200, "N", "O"), "d", "i", 60)
     Access.passed(SHOP, way(100, 205, "W", "g"), "w", "o", 55)
     local s = Access.summary(SHOP)
-    near(s.used.t, 60) eq(s.used.kind, "d") eq(s.used.dir, "i")
+    near(s.used.t, 60, 1e-9) eq(s.used.kind, "d") eq(s.used.dir, "i")
     eq(s.n, 2, "both ways were seen as they were gone through")
     Access.passed(SHOP, way(100, 205, "W", "g"), "w", "o", 70)
     s = Access.summary(SHOP)
-    near(s.used.t, 70) eq(s.used.kind, "w") eq(s.used.dir, "o")
+    near(s.used.t, 70, 1e-9) eq(s.used.kind, "w") eq(s.used.dir, "o")
 end)
 test("a closed building seen with every way shut is open once the player went through one", function()
     Access.reset()
@@ -197,7 +196,7 @@ test("the passage is saved with the building's row, read back whole, and refused
     Access.reset()
     Access.load({ back })
     local s = Access.summary(SHOP)
-    eq(s.value, "open") eq(s.used.kind, "d") eq(s.used.dir, "i") near(s.used.t, 50.2)
+    eq(s.value, "open") eq(s.used.kind, "d") eq(s.used.dir, "i") near(s.used.t, 50.2, 1e-9)
     eq(Access.rows()[1].u, "5,0,0Ndi502", "and written the same again")
     for _, bad in ipairs({ "5,0,0Ndi", "5,0,0Nxi502", "5,0,0Ndx502", "5,0,0Edi502", "junk", "" }) do
         local row = Json.decode(Json.encode(rows[1]))
@@ -477,7 +476,7 @@ test("through the front door, in and out: kept as the strongest evidence with in
     hours = 100.54
     stand(5, 0)
     local u = used()
-    assert(u, "went in") eq(u.kind, "d") eq(u.dir, "i") near(u.t, 100.5)
+    assert(u, "went in") eq(u.kind, "d") eq(u.dir, "i") near(u.t, 100.5, 1e-9)
     eq(Access.value(ID), "open")
     local s = Access.summary(ID)
     eq(s.codes.O, 1, "the door was open as the player went through") eq(s.n, 1)
@@ -493,7 +492,7 @@ test("through the front door, in and out: kept as the strongest evidence with in
     near(used().t, 100.5, 1e-9)
     stand(5, -1)
     u = used()
-    eq(u.dir, "o") near(u.t, 103.0) eq(u.kind, "d")
+    eq(u.dir, "o") near(u.t, 103.0, 1e-9) eq(u.kind, "d")
     has(said('"dir":"out"') or "", '"what":"went through a way in"')
 end)
 test("a climb through an open or broken window, and an empty frame, counts as a window", function()
@@ -507,7 +506,7 @@ test("a climb through an open or broken window, and an empty frame, counts as a 
     hours = 111.0
     stand(-1, 3) stand(0, 3)
     u = used()
-    eq(u.kind, "w") near(u.t, 111.0)
+    eq(u.kind, "w") near(u.t, 111.0, 1e-9)
     local codes = {}
     for _, way2 in ipairs(Access.ways(ID)) do codes[way2.x .. "," .. way2.y] = way2.code end
     eq(codes["0,3"], "s", "a broken window, the glass in the frame")

@@ -89,11 +89,15 @@ test("a fresh look at a crate of 200 items reads its list once, and the line it 
     assert(calls < 500, "calls: " .. calls)
     local row = lineOf(out, "seen")
     assert(row, "the line")
-    -- The line's container is what Snap.container makes by reading the list itself.
-    calls = 0
-    local oracle = Snap.container(container)
-    eq(Json.encode(row.container), Json.encode(Json.decode(Json.encode(oracle))))
-    eq(row.container.items, 200) eq(row.container.kinds, 20) eq(row.container.contents["Base.Thing7"], 10)
+    -- All fields from the fixture: 20 types of ten items, one crate on (10,10,0), no room or building.
+    local want = { type = "crate", items = 200, kinds = 20, kg = 12.5, capacity = 50, explored = true, looted = false,
+        parent = { class = "Crate", index = 0 }, square = { x = 10, y = 10, z = 0, outside = true },
+        contents = { ["Base.Thing1"] = 10, ["Base.Thing2"] = 10, ["Base.Thing3"] = 10, ["Base.Thing4"] = 10,
+            ["Base.Thing5"] = 10, ["Base.Thing6"] = 10, ["Base.Thing7"] = 10, ["Base.Thing8"] = 10,
+            ["Base.Thing9"] = 10, ["Base.Thing10"] = 10, ["Base.Thing11"] = 10, ["Base.Thing12"] = 10,
+            ["Base.Thing13"] = 10, ["Base.Thing14"] = 10, ["Base.Thing15"] = 10, ["Base.Thing16"] = 10,
+            ["Base.Thing17"] = 10, ["Base.Thing18"] = 10, ["Base.Thing19"] = 10, ["Base.Thing20"] = 10 } }
+    eq(Json.encode(row.container), Json.encode(want), "the complete snapshot")
     -- And field by field, from the crate as made above (not from the code that writes the line).
     eq(row.container.type, "crate") eq(row.container.capacity, 50) eq(row.container.kg, 12.5) eq(row.container.explored, true)
     eq(row.container.looted, false) eq(row.container.square.x, 10) eq(row.container.square.y, 10) eq(row.container.square.outside, true)

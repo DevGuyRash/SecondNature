@@ -1,7 +1,6 @@
 -- What an export holds and what an import keeps: a route or collection is rebuilt from the fields the mod uses, so a field from
 -- someone else's file is neither kept nor written again, and every field a saved route has survives a round trip. The route is built
--- through the Route API (every rule, every kind of road choice, an area, the way back) and compared with Places.template of the plan, which
--- is what the mod itself saves; the unknown fields are planted by hand.
+-- through the Route API (every rule, every kind of road choice, an area, the way back) and compared with hand-written rows; the unknown fields are planted by hand.
 --   lua5.1 tests/run.lua [path to the game's media folder] export_whitelist
 package.path = "tests/?.lua;" .. package.path
 local T = require "lib"
@@ -61,6 +60,27 @@ local function made()
     return Route.plan
 end
 
+-- From made(): stop ids 1..4; the return is at the fixture's position (100,10).
+-- Road keys are the midpoints between junctions: Main 100..300; A/B 0..100 (the end at 96 joins Main at 100); Back 100..300.
+-- The railroad is excluded from the road graph.
+local function expectedRoute()
+    return { name = "Run", objective = "quiet", avoidHighways = true, nextId = 5, floorsKnown = true,
+        stops = {
+            { id = 1, name = "Depot", x = 100, y = 40, z = 1, box = { 98, 38, 104, 44 }, building = "98:38:b0", locked = true, dwell = 15 },
+            { id = 2, name = "Farm", x = 300, y = 40, approach = { x = 300, y = 10 }, optional = true, after = 1 },
+            { id = 3, name = "Shop", x = 10, y = 100 },
+            { id = 4, name = "Back", x = 100, y = 10, back = true, locked = true },
+        },
+        vias = {
+            { key = { street = "Main St", x = 200, y = 100 }, stop = 2, heading = "E", part = { x1 = 190, y1 = 100, x2 = 196, y2 = 100 } },
+            { key = { street = "A St", x = 100, y = 50 }, stop = 1 },
+        },
+        avoid = { { street = "B St", x = 300, y = 50 }, { street = "Back St", x = 200, y = 0, soft = true } },
+        prefer = { { street = "Island Rd", x = 950, y = 900 } },
+        areas = { { x = 500, y = 500, r = 60, hard = true }, { x = 600, y = 600, r = 30 } },
+    }
+end
+
 local function route(rows) for _, r in ipairs(rows) do if r.t == "route" then return r end end end
 local function collectionOf(rows) for _, r in ipairs(rows) do if r.t == "collection" then return r end end end
 local function collection()
@@ -87,21 +107,23 @@ test("a route made through the Route API goes through a file and back as the mod
     T.town2()
     px, py = 100, 10
     local plan = made()
+    plan.trip = "fixture-trip"
     files = {} worldName = "One" Store.open(1) Places.load()
     Places.saveRoute("Run", plan)
     eq(Places.tagRoute("Run", { "food", "north" }), true)
     -- What the plan has that a saved route has not is left out by the mod's own template; check it is there to be left out.
     assert(plan.stops[#plan.stops - 1].done, "a reached stop") assert(plan.vias[1].passed, "a road driven")
     local saved = Places.routes[1]
-    local want = Places.template(plan)
-    want.name, want.rid, want.tags = "Run", saved.rid, { "food", "north" }
-    assert(#want.vias == 2 and #want.avoid == 2 and #want.prefer == 1 and #want.areas == 2 and #want.stops == 4, "every kind of choice and rule is in the fixture")
-    want.draftWhy = nil
+    local want = expectedRoute()
+    -- The saving id is opaque; check its preservation separately from the literal row.
+    assert(type(saved.rid) == "string" and saved.rid ~= "", "a saving id")
+    want.trip, want.tags = "fixture-trip", { "food", "north" }
     local rows = Places.exportRows(true)
     local exported = route(rows)
-    exported.t = nil
+    eq(exported.rid, saved.rid, "the saving id is preserved")
+    exported.rid, exported.t = nil, nil
     same(exported, want, "the route as exported")
-    exported.t = "route"
+    exported.rid, exported.t = saved.rid, "route"
     local imported, written = throughAFile(rows)
     eq(imported.bad, 0) eq(#imported.routes, 1)
     Places.importApply(imported)
@@ -118,12 +140,12 @@ test("a plain export of the same route keeps every field but its tags and the id
     T.town2()
     px, py = 100, 10
     local plan = made()
+    plan.trip = "fixture-trip"
     files = {} worldName = "One" Store.open(1) Places.load()
     Places.saveRoute("Run", plan)
     Places.tagRoute("Run", { "food" })
     local plain = route(Places.exportRows(false))
-    local want = Places.template(plan)
-    want.name, want.draftWhy, want.rid, want.trip, want.from = "Run", nil, nil, nil, nil
+    local want = expectedRoute()
     plain.t = nil
     same(plain, want, "the plain route")
     worldName = "Test"

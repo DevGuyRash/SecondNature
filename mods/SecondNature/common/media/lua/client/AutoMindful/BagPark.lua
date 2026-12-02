@@ -15,7 +15,7 @@
 -- rest from being dropped and, standing, keep the load under the moodle's
 -- second tier; the others stay with the survivor. A bag the game drops as it
 -- comes off anyway is picked straight back up and placed. Once the job ends
--- the bags go back on.
+-- the bags go back on, the kept ones too (Lifestyle leaves them off).
 local Facts = require "AutoMindful/WellnessFacts"
 local Fetch = require "AutoMindful/Fetch"
 local Grid = require "AutoMindful/Grid"
@@ -103,13 +103,33 @@ function BagPark.plan(player, kind)
     local room = read(function() return inventory:getEffectiveCapacity(player) end, nil)
     local lines = loadLines()
     local standing = not BagPark.seated[kind]
-    local function fits(after, max)
-        if room and after > room then return false, "room" end
-        if standing and lines and after > max * lines[2] then return false, "load" end
+    local carried = inventory:getCapacityWeight()
+    -- Whether keeping these bags (the rest placed first, so gone) costs
+    -- nothing, and if not why. Lifestyle takes the kept ones off in the order
+    -- they are worn; as each leaves its slot it already weighs its full weight
+    -- and the game's room check adds that weight again (setWornItem, then
+    -- hasRoomFor), so each is checked at that moment. (Meditation empties the
+    -- hands only after, so they do not count here.) Standing, the weight once
+    -- all are off must stay under the moodle's second tier: at it, endurance
+    -- already stops coming back.
+    local function fits(kept, max)
+        local weight = carried
+        for index, bag in ipairs(bags) do
+            if not kept[index] then weight = weight - bag.item:getEquippedWeight() end
+        end
+        for index, bag in ipairs(bags) do
+            if kept[index] then
+                weight = weight - bag.item:getEquippedWeight() + bag.item:getUnequippedWeight()
+                if room and weight + bag.item:getUnequippedWeight() > room then return false, "room" end
+            end
+        end
+        if standing and lines and weight >= max * lines[2] then return false, "load" end
         return true
     end
-    local all, max = BagPark.weightAfter(player, kind, bags)
-    local fine, why = fits(all, max)
+    local everyone = {}
+    for index = 1, #bags do everyone[index] = true end
+    local _, max = BagPark.weightAfter(player, kind, bags)
+    local fine, why = fits(everyone, max)
     if fine then return nil end
     -- Every way to keep some and place the rest (a survivor wears a handful of bags at most).
     local best
@@ -120,14 +140,19 @@ function BagPark.plan(player, kind)
             rest = math.floor(rest / 2)
             if not kept[index] then placed[#placed + 1] = bags[index] end
         end
-        local after = BagPark.weightAfter(player, kind, bags, kept)
-        if #placed > 0 and fits(after, max) and (not best or #placed < #best.bags or (#placed == #best.bags and after > best.after)) then
-            best = {bags = placed, kept = kept, after = after}
+        if #placed > 0 and fits(kept, max) then
+            local after = BagPark.weightAfter(player, kind, bags, kept)
+            if not best or #placed < #best.bags or (#placed == #best.bags and after > best.after) then
+                best = {bags = placed, kept = kept, after = after}
+            end
         end
     end
     -- None does it (the survivor carries too much without them): every bag, as before.
     best = best or {bags = bags, after = BagPark.weightAfter(player, kind, bags, {}), kept = {}}
     best.limit, best.why = max, why
+    -- The ones staying with the survivor, to put back on after (Lifestyle does not).
+    best.keep = {}
+    for index, bag in ipairs(bags) do if best.kept[index] then best.keep[#best.keep + 1] = bag end end
     return best
 end
 
@@ -264,6 +289,12 @@ function BagPark.queuePlace(player, plan, receipt)
     for _, entry in ipairs(entries) do
         placedIds[entry.id] = true
         receipt.bags[#receipt.bags + 1] = entry
+    end
+    -- The bags kept on the survivor go back on too, first (from the inventory,
+    -- which lightens the load before the floor's are picked up). No spot: one
+    -- the game drops after all is looked for beside the survivor.
+    for index, bag in ipairs(plan.keep or {}) do
+        table.insert(receipt.bags, index, {id = bag.item:getID(), fullType = bag.item:getFullType(), slot = slotName(bag.slot)})
     end
     BagPark.save(player, receipt)
     return receipt

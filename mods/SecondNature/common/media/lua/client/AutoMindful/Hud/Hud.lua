@@ -99,6 +99,31 @@ function Hud.toggle(player)
     Hud.set(player, "hidden", not hidden or nil)
 end
 
+-- On a group's heading (the pointer is over it): Move up and Move down, past
+-- the heading shown above or below it at the same level (the groups, or the
+-- skill categories inside Skills); and, once the order is the player's own, a
+-- way back to the default order.
+function Hud.orderOptions(player, menu, panel)
+    local num = player:getPlayerNum()
+    local row = panel and panel.rowAt and read(function() return panel:rowAt(panel:getMouseX(), panel:getMouseY()) end, nil)
+    if row and row.heading and row.group then
+        local scope = (row.depth or 0) > 0 and "skills" or "groups"
+        local before, after, passed
+        for _, other in ipairs(panel.rows) do
+            if other == row then
+                passed = true
+            elseif other.heading and (other.depth or 0) == (row.depth or 0) then
+                if not passed then before = other elseif not after then after = other end
+            end
+        end
+        if before then menu:addOption("Move up", player, function() HudSettings.reorder(num, scope, row.group, before.group) end) end
+        if after then menu:addOption("Move down", player, function() HudSettings.reorder(num, scope, row.group, after.group, true) end) end
+    end
+    if not HudSettings.groupOrderIsDefault(num) then
+        menu:addOption("Reset group order", player, function() HudSettings.resetGroupOrder(num) end)
+    end
+end
+
 -- Right-click on a panel: hide this one, the quick settings, fold or open the
 -- groups, separate the panels when docked, reset its place or size, and the
 -- HUD settings window for the rest. With `into` (a menu already open, as the
@@ -114,6 +139,8 @@ function Hud.quickMenu(player, panel, into)
         menu = ISContextMenu.get(num, getMouseX(), getMouseY())
     end
     local key = panel and panel.key or "vitals"
+    -- The figure's own menu leads with Treat all (a part's menu has it already).
+    if key == "body" and not into then require("AutoMindful/CareMenu").treatAll(menu, player) end
     menu:addOption("HUD settings...", player, function() Hud.openSettings(player, key == "body" and "body" or "stats") end)
     menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end)
     if key == "body" then
@@ -139,10 +166,12 @@ function Hud.quickMenu(player, panel, into)
         local function foldAll(folded)
             local list = {}
             for _, group in ipairs(Metrics.groups) do list[#list + 1] = {"fold." .. group, folded or nil} end
+            for _, category in ipairs(Metrics.skillGroups()) do list[#list + 1] = {"fold." .. category.key, folded or nil} end
             HudSettings.setMany(num, list)
         end
         menu:addOption("Fold all groups", player, function() foldAll(true) end)
         menu:addOption("Open all groups", player, function() foldAll(false) end)
+        Hud.orderOptions(player, menu, panel)
     end
     if panel and panel:docked() and panel:partner() then
         menu:addOption("Separate the panels", player, function() Hud.set(player, "dock", false) end)

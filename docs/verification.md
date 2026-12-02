@@ -70,6 +70,22 @@ Cover these user journeys before a release:
 - Join an owned loopback multiplayer server as an ordinary player. Install Lifestyle on the server and advertise Second Nature through the server's normal mod list. All Second Nature runtime Lua remains under `client`. Check training, care, and reconnect.
 - Stop all owned clients, servers, and displays. Remove disposable caches and retain only the logs, reports, packages, and screenshots needed to review the result.
 
+## Manual loopback server
+
+`tools/server.py` is a manual tool for an owned loopback multiplayer server. The verification command does not run it. Supply the installed game, the Lifestyle mod root containing `42/mod.info`, and a new evidence directory on the same filesystem as Lifestyle:
+
+```sh
+python3 tools/server.py --game /path/to/ProjectZomboid/projectzomboid --lifestyle /path/to/workshop/mods/Lifestyle --evidence /path/to/new/server-evidence-directory --client-mod mods/SecondNature
+```
+
+`--client-mod` is optional and repeatable; it advertises client-only mods through the server's normal mod list. The server binds to `127.0.0.1`, uses a disposable cache, and disables Steam and Lua checksum checks. Read `server-session.json` for the selected ports and `ready` status, and `server.log` for output. Keep the command running while testing. To stop it cleanly from another terminal, send `quit` through its console:
+
+```sh
+printf 'quit\n' > /path/to/new/server-evidence-directory/server-console.in
+```
+
+Wait for the command to exit before removing its disposable server cache. Keep the evidence needed to review the run. This tool does not use your personal game cache.
+
 ## Evidence limits
 
 The tested game is Linux x86-64 Project Zomboid `42.22.2 3d39148846`, bundled Azul Java `25.0.5+8-LTS`, with official Lifestyle: Hobbies `0.4.0.3`, Workshop item `3403870858`. See the [0.1.0 release report](release-0.1.0.md) for completed checks and their limits. A model reaching level 10, an accelerated native run, and a normal-speed multiplayer run establish different facts. No finite run establishes every mod combination or server configuration.

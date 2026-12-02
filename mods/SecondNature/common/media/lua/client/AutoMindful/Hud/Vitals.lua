@@ -63,33 +63,53 @@ Vitals.colourInto = colourInto
 -- What to show now: the rows (headings and stats), and the summary.
 function Vitals:collect(now)
     local num, player = self.playerNum, self.player
-    -- The list itself changes only with the order (or a new stat in the game):
-    -- not remade for every setting, nor every step of a slider.
-    local order = HudSettings.store(num).order or ""
-    if now >= self.nextMetrics or not self.metrics or self.metricsOrder ~= order then
-        self.metrics, self.nextMetrics = Metrics.all(HudSettings.rank(num)), now + Vitals.metricsMs
-        self.metricsOrder = order
+    -- The list itself changes only with the orders (of the stats, the groups
+    -- and the skill categories) or a new stat or skill in the game: not remade
+    -- for every setting, nor every step of a slider.
+    local store = HudSettings.store(num)
+    local order, groups, skills = store.order or "", store.groupOrder or "", store.skillOrder or ""
+    if now >= self.nextMetrics or not self.metrics or self.metricsOrder ~= order or self.metricsGroups ~= groups or self.metricsSkills ~= skills then
+        self.metrics, self.nextMetrics = HudSettings.metrics(num), now + Vitals.metricsMs
+        self.metricsOrder, self.metricsGroups, self.metricsSkills = order, groups, skills
     end
     local grouped = HudSettings.get(num, "grouped") == true
     -- The strip draws no headings, so nothing in it can be folded away.
     local strip = HudSettings.get(num, "columns") == "strip"
     local trend = HudSettings.get(num, "trend") == true
     local look = self.look
-    local rows, heading = {}, nil
+    -- A group heading is {heading = its label, group = its key (the group's
+    -- name, or "Skills/<category>" for a skill category: one level in, depth 1)}.
+    -- A skill's row sits under its group's heading and its category's; folding
+    -- the group folds the categories with it.
+    local rows, heading, top = {}, nil, nil
     local problems, worst = 0, 0
     for _, metric in ipairs(self.metrics) do
-        if not HudSettings.groupHidden(num, metric.group) and HudSettings.shown(num, metric) then
+        if not HudSettings.groupHidden(num, metric.group) and not (metric.subKey and HudSettings.groupHidden(num, metric.subKey))
+            and HudSettings.shown(num, metric) then
             local value = Metrics.value(metric, player)
             if value then
                 local warn = HudSettings.warn(num, metric)
                 local problem = Metrics.problem(metric, value, warn, player)
                 local s = Metrics.severity(metric, value, warn, player)
                 if problem then problems, worst = problems + 1, math.max(worst, s) end
-                if grouped and (not heading or heading.heading ~= metric.group) then
-                    heading = {heading = metric.group, folded = not strip and HudSettings.folded(num, metric.group), problems = 0, worst = 0, hidden = 0}
-                    rows[#rows + 1] = heading
+                if grouped then
+                    if not top or top.group ~= metric.group then
+                        top = {heading = metric.group, group = metric.group, depth = 0, folded = not strip and HudSettings.folded(num, metric.group),
+                            problems = 0, worst = 0, hidden = 0}
+                        rows[#rows + 1], heading = top, top
+                    end
+                    if not metric.subKey then
+                        heading = top
+                    elseif top.folded then
+                        heading = top
+                    elseif not heading or heading.group ~= metric.subKey then
+                        heading = {heading = metric.subLabel, group = metric.subKey, depth = 1, folded = not strip and HudSettings.folded(num, metric.subKey),
+                            problems = 0, worst = 0, hidden = 0}
+                        rows[#rows + 1] = heading
+                    end
                 end
-                if heading and problem then heading.problems, heading.worst = heading.problems + 1, math.max(heading.worst, s) end
+                if top and problem then top.problems, top.worst = top.problems + 1, math.max(top.worst, s) end
+                if heading and heading ~= top and problem then heading.problems, heading.worst = heading.problems + 1, math.max(heading.worst, s) end
                 if heading and heading.folded then
                     heading.hidden = heading.hidden + 1
                 elseif HudSettings.visible(num, metric, problem) then
@@ -109,7 +129,9 @@ function Vitals:collect(now)
     local only = HudSettings.get(num, "onlyProblems") == true
     for index = #rows, 1, -1 do
         local row = rows[index]
-        local empty = not rows[index + 1] or rows[index + 1].heading
+        -- (Nothing under it: the next row is no deeper heading's, nor a stat's.)
+        local after = rows[index + 1]
+        local empty = not after or (after.heading and after.depth <= (row.depth or 0))
         if row.heading and ((not row.folded and empty) or (row.folded and only and row.problems == 0)) then table.remove(rows, index) end
     end
     for _, row in ipairs(rows) do
@@ -158,7 +180,7 @@ function Vitals:layout()
     if columns == 2 then
         local acc, best = 0, nil
         for index, row in ipairs(rows) do
-            if row.heading and index > 1 and (not best or math.abs(acc - total / 2) < best) then split, best = index, math.abs(acc - total / 2) end
+            if row.heading and row.depth == 0 and index > 1 and (not best or math.abs(acc - total / 2) < best) then split, best = index, math.abs(acc - total / 2) end
             if not best and not rows[1].heading and acc >= total / 2 then split = index; break end
             acc = acc + h(row)
         end
@@ -280,6 +302,8 @@ end
 function Vitals:placeMarks(style, row)
     row.ticks, row.segments = nil, nil
     if row.barW <= 0 then return end
+    -- Neither notches nor segments to place.
+    if style.bar ~= "segments" and (not style.ticks or style.bar == "slim") then return end
     local metric = row.metric
     local cuts = {}
     if metric.lines then
@@ -356,6 +380,8 @@ function Vitals:layoutStrip(style, left, top, width, height)
     self:setWidth(math.min(math.max(widest + 6, textWidth + 12, cellW, titleWidth), avail))
     self:setX(math.max(left, math.min(wantX, left + width - self.width)))
     self:setHeight(math.max(top0 + line + 8, used + 6 + (more > 0 and line + 2 or 0)))
+    -- A strip cell's bar is a pill or segments, never slim; one table for all of them.
+    local marks = {ticks = style.ticks, bar = style.bar == "segments" and "segments" or "pill"}
     for _, row in ipairs(rows) do
         if row.shown then
             local x0, y0, w = row.x0, row.y, row.cellW
@@ -368,7 +394,7 @@ function Vitals:layoutStrip(style, left, top, width, height)
             row.iconX, row.iconY = x0 + pad, y0 + 2
             row.barX, row.barW, row.barY, row.barH = x0 + pad, w - 2 * pad, y0 + line + 5, 4
             row.valueBeside = row.valueWidth > 0
-            self:placeMarks({ticks = style.ticks, bar = style.bar == "segments" and "segments" or "pill"}, row)
+            self:placeMarks(marks, row)
         end
     end
 end
@@ -377,7 +403,17 @@ function Vitals:update()
     if not Panel.update(self) then return end
     local now = getTimestampMs()
     local rate = tonumber(HudSettings.get(self.playerNum, "rate")) or 250
-    if now < self.nextRefresh and self.revision == HudSettings.revision then return end
+    if now < self.nextRefresh and self.revision == HudSettings.revision then
+        -- Being resized: lay out again from the new size, the stats not read again.
+        if self.sizeDirty then
+            self.sizeDirty = nil
+            self.tipKey = nil
+            self:layout()
+            self:arrangeDock()
+        end
+        return
+    end
+    self.sizeDirty = nil
     self.nextRefresh, self.revision = now + rate, HudSettings.revision
     self.rows = self:collect(now)
     self.tipKey = nil
@@ -455,7 +491,8 @@ end
 function Vitals:drawHeading(row, style, hovered)
     local look, font = self.look, self.font
     local theme = look.theme
-    local x, y = row.x0 + style.pad, row.y + math.floor((style.headH - self.line) / 2)
+    -- A skill category sits a step in from its group's heading.
+    local x, y = row.x0 + style.pad + row.depth * 8, row.y + math.floor((style.headH - self.line) / 2)
     local foldable = HudSettings.get(self.playerNum, "foldClick") == true
     if hovered and foldable then Style.box(self, row.x0 + 3, row.y, style.colW - 6, style.headH, 4, theme.hover.a, theme.hover) end
     local cs = math.max(5, math.floor(self.line * 0.36))
@@ -541,6 +578,35 @@ function Vitals:sizeScale()
     return math.max(1, self.line / 16) * columns
 end
 
+-- A grip drag: sideways sets the width; up or down, the panel's height can
+-- only change with its arrangement, so dragging it well up splits the stats
+-- into two columns (where they fit) and well down puts them back in one.
+function Vitals:beginResize(press)
+    press.columns = tonumber(HudSettings.get(self.playerNum, "columns")) or 1
+end
+
+function Vitals:resizeTo(press, dx, dy)
+    Panel.resizeTo(self, press, dx, dy)
+    local from = press.columns
+    if from ~= 1 and from ~= 2 then return end
+    local want = from
+    if from == 1 and dy < -press.height / 3 then want = 2 elseif from == 2 and dy > press.height / 2 then want = 1 end
+    -- Two columns only where the layout would show them side by side.
+    if want == 2 then
+        local _, _, screenWidth = Panel.screen(self.playerNum)
+        local colW = math.min(Vitals.widthFor(self.playerNum, self.line), screenWidth)
+        if colW * 2 + self:figureRoom() > screenWidth then want = 1 end
+    end
+    local now = tonumber(HudSettings.get(self.playerNum, "columns")) or 1
+    if want ~= now then
+        local entry = HudSettings.byKey.columns
+        -- The default is kept as nothing, as every setting is.
+        if entry and want == entry.default then want = nil end
+        HudSettings.store(self.playerNum).columns = want
+        self:resized()
+    end
+end
+
 -- The strip sizes itself to its cells: no grip to resize it.
 function Vitals:inGrip(x, y)
     if self.style and self.style.strip then return false end
@@ -551,7 +617,7 @@ end
 function Vitals:clicked(x, y)
     local row = self:rowAt(x, y)
     if row and row.heading and HudSettings.get(self.playerNum, "foldClick") == true then
-        HudSettings.setFolded(self.playerNum, row.heading, not row.folded)
+        HudSettings.setFolded(self.playerNum, row.group, not row.folded)
     end
 end
 
@@ -584,7 +650,7 @@ function Vitals:tipFor(row)
             elseif timing.gone then at(timing.gone, "Gone in ") end
         end
     end
-    if row.warn and not metric.band and not metric.calories and not metric.level then
+    if row.warn and not metric.band and not metric.calories and not metric.level and not metric.fatal then
         local shown = metric.ideal and (metric.format(metric.ideal + row.warn, player) .. " or " .. metric.format(metric.ideal - row.warn, player))
             or (row.flipped and metric.percent and Metrics.text(metric, row.warn, true, player)) or metric.format(row.warn, player)
         local down = HudSettings.direction(self.playerNum, metric) == "left"

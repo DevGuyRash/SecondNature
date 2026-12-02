@@ -50,6 +50,14 @@ end
 -- (The figure's size grows with the font: a grip drag is scaled back.)
 function Body:sizeScale() return math.max(1, Theme.line() / 16) end
 
+-- The figure keeps its shape, so a grip drag takes the size that puts its
+-- corner nearest the pointer: the drag measured along the figure's diagonal,
+-- in height. It changes smoothly whichever way the pointer goes.
+function Body:sizeDelta(press, dx, dy)
+    local w, h = Regions.canvas[1], Regions.canvas[2]
+    return (dx * w + dy * h) * h / (w * w + h * h)
+end
+
 local function figureOf(player) return read(function() return player:isFemale() end, false) and "female" or "male" end
 
 -- Textures per figure and part, found once (a texture still loading is asked for again).
@@ -132,7 +140,15 @@ end
 function Body:update()
     if not Panel.update(self) then return end
     local now = getTimestampMs()
-    if now < self.nextRefresh and self.revision == HudSettings.revision then return end
+    if now < self.nextRefresh and self.revision == HudSettings.revision then
+        -- Being resized: lay out again from the new size, nothing read again.
+        if self.sizeDirty then
+            self.sizeDirty = nil
+            if self:getIsVisible() then self:layout() end
+        end
+        return
+    end
+    self.sizeDirty = nil
     self.nextRefresh = now + Body.refreshMs
     local figure = figureOf(self.player)
     if figure ~= self.figure or now >= self.nextWounds or self.revision ~= HudSettings.revision then
@@ -221,13 +237,29 @@ end
 
 -- The part under a point of the panel: the smallest box holding it, so a hand
 -- wins over the forearm box it overlaps.
+-- Each figure's parts as a list, made once: the hit test runs every frame the
+-- pointer is over the figure, and walking a table by its keys allocates in
+-- the game's Lua.
+local partLists = {}
+local function partList(figure)
+    local list = partLists[figure]
+    if not list then
+        list = {}
+        for name, box in pairs(Regions[figure] or {}) do list[#list + 1] = {name, box} end
+        table.sort(list, function(a, b) return a[1] < b[1] end)
+        partLists[figure] = list
+    end
+    return list
+end
+
 function Body:partAt(x, y)
-    local regions = Regions[self.figure or "male"]
     local scale = self.scale or 0
     if scale <= 0 or not self.figureX then return nil end
     local cx, cy = (x - self.figureX) / scale, (y - self.figureY) / scale
     local best, area
-    for name, box in pairs(regions) do
+    local list = partList(self.figure or "male")
+    for i = 1, #list do
+        local name, box = list[i][1], list[i][2]
         if cx >= box[1] and cx < box[1] + box[3] and cy >= box[2] and cy < box[2] + box[4] then
             if not area or box[3] * box[4] < area then best, area = name, box[3] * box[4] end
         end
@@ -389,6 +421,7 @@ function Body:onRightMouseUp(x, y)
     local menu = ISContextMenu.get(self.playerNum, getMouseX(), getMouseY())
     menu.origin = self
     CareMenu.fill(menu, self.player, part)
+    CareMenu.treatAll(menu, self.player)
     Hud.quickMenu(self.player, self, menu)
     return true
 end

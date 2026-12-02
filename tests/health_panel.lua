@@ -34,6 +34,7 @@ do
         function b:initialise() end
         function b:instantiate() end
         function b:setVisible(v) self.visible = v end
+        function b:setEnable(v) self.enable = v end
         function b:getIsVisible() return self.visible end
         function b:setX(v) self.x = v end
         function b:setY(v) self.y = v end
@@ -43,7 +44,9 @@ do
         function b:getRight() return self.x + self.width end
         return b
     end
-    ISButton = {new = function(_, x, y, w, h, title) local b = widget(x, y, w, h); b.title = title; return b end}
+    ISButton = {new = function(_, x, y, w, h, title, target, onclick)
+        local b = widget(x, y, w, h); b.title, b.target, b.onclick = title, target, onclick; return b
+    end}
     ISToolTip = {new = function() return {initialise = function() end, setVisible = function() end} end}
     -- The game's English text for the keys this reads (Translate/EN/UI.json).
     function getText(key)
@@ -61,8 +64,20 @@ do
     function ISHealthPanel.render(self) self.rendered = (self.rendered or 0) + 1 end
     function ISHealthPanel.update(self) self.width = 380 end
     function ISHealthPanel.doBodyPartContextMenu() end
+    -- The figure inside the tab: a child that takes right-clicks itself and does nothing with them.
+    ISNewHealthPanel = {}
+    function ISNewHealthPanel.onRightMouseUp() end
     -- The treatment side is Treat's (and the Controller's); the panel only asks it.
-    package.loaded["AutoMindful/Treat"] = package.loaded["AutoMindful/Treat"] or {}
+    -- Here it is a double: a plan of two steps for each wound, and every request kept.
+    local requests, allowedNow, why = {}, true, "Waits: zombies are close."
+    package.loaded["AutoMindful/Treat"] = {
+        allowed = function() return allowedNow, why end,
+        plan = function() return {count = 2, steps = {}, missing = {}, items = {}} end,
+        cost = function() return "2 steps, uses Bandage" end,
+        request = function(player, part, choice) requests[#requests + 1] = {player = player, part = part, choice = choice} end,
+    }
+    local wounds = {}
+    require("AutoMindful/Wounds").read = function() return wounds end
     local Panel = require "AutoMindful/HealthPanel"
     Panel.install()
     -- Another mod wraps render after us; ours is wrapped again at game start.
@@ -99,9 +114,34 @@ do
     assert(panel.line == "72.0 kg, low weight, -0.12 kg/day", panel.line)
     ISHealthPanel.update(panel)
     assert(panel.width >= panel.secondNature:getRight() + 8, "the tab widens to show it")
-    panel.otherPlayer = {}
+    -- Treat all: no button while nothing is treatable.
+    assert(panel.treatAll and panel.treatAll.title == "Treat all" and not panel.treatAll.visible, "no wound, no button")
+    -- Two wounds with something to do (a third without danger, which the Wounds card skips too):
+    -- the button after ours, enabled, its tooltip the Wounds card's Treat all words.
+    wounds = {{name = "Left Hand", part = "hand", danger = 5}, {name = "Head", part = "head", danger = 2}, {name = "Foot", part = "foot", danger = 0}}
+    now = now + 1100; draw()
+    assert(panel.treatAll.visible and panel.treatAll.enable == true and panel.treatAll.x == panel.secondNature:getRight() + 6)
+    assert(panel.treatAll.y == panel.secondNature:getY(), "on the same row")
+    assert(panel.treatAll.tooltip == "Every wound in turn, most dangerous first: <LINE> Left Hand: 2 steps, uses Bandage <LINE> Head: 2 steps, uses Bandage", panel.treatAll.tooltip)
+    -- A click asks Treat for every wound (a nil part), as the Wounds card's Treat all does.
+    panel.treatAll.onclick(panel.treatAll.target)
+    assert(#requests == 1 and requests[1].player == panel.character and requests[1].part == nil and requests[1].choice == nil)
+    -- The tab widens for it.
+    panel.width = 300; ISHealthPanel.update(panel)
+    assert(panel.width >= panel.treatAll:getRight() + 8, "the tab widens to show it")
+    -- Not allowed: shown, disabled, and the reason leads the tooltip.
+    allowedNow = false; now = now + 1100; draw()
+    assert(panel.treatAll.visible and panel.treatAll.enable == false and panel.treatAll.tooltip:find("^Waits: zombies are close%. <LINE> Every wound"), panel.treatAll.tooltip)
+    allowedNow = true; now = now + 1100; draw()
+    -- Healed: gone again.
+    wounds = {}; now = now + 1100; draw()
+    assert(not panel.treatAll.visible, "nothing to treat, no button")
+    wounds = {{name = "Head", part = "head", danger = 2}}; now = now + 1100; draw()
+    assert(panel.treatAll.visible)
+    panel.otherPlayer = {}; lines = 0
     draw()
-    assert(not panel.secondNature.visible and lines == 1, "nothing of ours on someone else's panel")
+    assert(not panel.secondNature.visible and not panel.treatAll.visible and lines == 0, "nothing of ours on someone else's panel")
+    wounds = {}
     -- The right-click: the game's menu first, then Second Nature's shared care
     -- entries; a menu the game left empty is shown once ours is in it; nothing
     -- of ours on someone else's panel.
@@ -120,7 +160,55 @@ do
     ISHealthPanel.doBodyPartContextMenu(panel, "arm", 10, 10)
     assert(filled == 1, "not on someone else's panel")
     CareMenu.fill = fill
+    -- A right-click on the tab's empty space: Treat all, when there is something to treat.
+    local menus = {}
+    local function newMenu()
+        local m = {options = {}, shown = false}
+        function m:addOption(name, target, fn) local o = {name = name, fn = fn}; self.options[#self.options + 1] = o; return o end
+        function m:getIsVisible() return self.shown end
+        menus[#menus + 1] = m
+        return m
+    end
+    ISContextMenu = {get = newMenu}
+    getMouseX, getMouseY = function() return 50 end, function() return 60 end
+    local function blank() ISHealthPanel.onRightMouseUp(panel, 5, 5) end
+    wounds = {{name = "Left Hand", part = "hand", danger = 5}, {name = "Head", part = "head", danger = 2}}
+    visible = false
+    panel.otherPlayer = nil
+    blank()
+    assert(#menus == 1 and #menus[1].options == 1 and menus[1].options[1].name == Theme.brand .. ": treat all 2 wounds", "Treat all offered")
+    assert(not menus[1].options[1].notAvailable)
+    menus[1].options[1].fn()
+    assert(#requests == 2 and requests[2].player == panel.character and requests[2].part == nil and requests[2].choice == nil, "the same request as the button")
+    -- On the figure's empty space too: the figure hands the click to the tab (wrapped twice, still once).
+    Panel.install()
+    ISNewHealthPanel.onRightMouseUp({parent = panel}, 5, 5)
+    assert(#menus == 2 and #menus[2].options == 1 and menus[2].options[1].name == Theme.brand .. ": treat all 2 wounds", "from the figure")
+    ISNewHealthPanel.onRightMouseUp({parent = {}}, 5, 5)
+    assert(#menus == 2, "a figure in some other window: nothing")
+    -- Not allowed: greyed out, with the reason in its tooltip.
+    allowedNow = false
+    blank()
+    assert(menus[3].options[1].notAvailable and menus[3].options[1].toolTip.description:find("^Waits: zombies are close%."))
+    allowedNow = true
+    -- Nothing to treat, someone else's panel, a menu already up, or paused: no menu.
+    local before = #menus
+    wounds = {}; blank()
+    wounds = {{name = "Head", part = "head", danger = 2}}
+    panel.otherPlayer = {}; blank(); panel.otherPlayer = nil
+    context.getIsVisible = function() return true end; blank(); context.getIsVisible = function() return visible end
+    UIManager = {getSpeedControls = function() return {getCurrentGameSpeed = function() return 0 end} end}
+    blank(); UIManager = nil
+    assert(#menus == before, "no menu in those cases")
+    -- The part's own menu gains it too, for a lone wound (CareMenu.fill adds it only from two).
+    wounds = {{name = "Head", part = "head", danger = 2}}
+    context.options = {}
+    context.addOption = function(self, name, target, fn) local o = {name = name, fn = fn}; self.options[#self.options + 1] = o; return o end
+    filled = 0; CareMenu.fill = function() end
+    ISHealthPanel.doBodyPartContextMenu(panel, "arm", 10, 10)
+    assert(#context.options == 1 and context.options[1].name == Theme.brand .. ": treat all 1 wound", "on a part's menu")
+    CareMenu.fill = fill
 end
-print("PASS the Health tab: one button after Fitness, one weight line, however often it is wrapped")
+print("PASS the Health tab: one button after Fitness, a Treat all button, one weight line, however often it is wrapped")
 print("PASS the Health tab's right-click adds the shared care entries and shows the menu")
 print("Health panel PASS")

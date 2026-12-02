@@ -659,6 +659,13 @@ passed("text stays inside the window at every font size, in every tab, idle and 
 -- The Body tab: real card rows over survivor models, at every font size --------
 do
     local Treat = require "AutoMindful/Treat"
+    -- Paused, nothing is treated: every Treat all (the card's, the Health tab's,
+    -- the HUD's) asks Treat.allowed and is greyed out with this reason.
+    local speedWas = UIManager
+    UIManager = {getSpeedControls = function() return {getCurrentGameSpeed = function() return 0 end} end}
+    local ok, why = Treat.allowed({isDead = function() return false end, isAsleep = function() return false end})
+    assert(not ok and why == "The game is paused.", tostring(why))
+    UIManager = speedWas
     local asked = {}
     Treat.request = function(_, part, choice) asked[#asked + 1] = {part=part, choice=choice}; return true end
     Treat.bleedingElsewhere = function() return nil end

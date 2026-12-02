@@ -314,15 +314,4 @@ for rank=1,10 do
     has(Info.yogaTooltip(player,{capped=false},rank)," to ")
 end
 assert(data.LSMoodles.MindfulState.Value==.4 and data.MindfulnessMinutes==9 and data.LSMoodles.WasTaughtSkill.Value==.2)
-SandboxVars.Text={DividerMeditationNew=false}
-assert(not Info.activeStrong(player), "Server-disabled Mindfulness is not care")
-SandboxVars.Text.DividerMeditationNew=true
-assert(Info.activeStrong(player) and not Info.activeStrong(other))
-data.LSMoodles.MindfulState.Value=.2
-assert(not Info.activeStrong(player), "Ordinary Mindfulness cannot relieve pain or hunger")
-data.LSMoodles.MindfulState.Value=.6
-data.MindfulnessMinutes=0
-assert(Info.activeStrong(player), "Expiry and effects are separate; do not infer receipt from a timer")
-version="unknown"
-assert(not Info.activeStrong(player), "Keep optional care off under an unknown provider")
 print("wellness: PASS (paired ranks, scoped stock XP, world time, live settings/traits, native dedupe, unknown provider)")

@@ -109,9 +109,12 @@ function Style.box(ui, x, y, w, h, r, a, c)
     ui:drawSubTexture(disc, 32, 0, 32, 32, x + w - r, y, r, r, a, c.r, c.g, c.b)
     ui:drawSubTexture(disc, 0, 32, 32, 32, x, y + h - r, r, r, a, c.r, c.g, c.b)
     ui:drawSubTexture(disc, 32, 32, 32, 32, x + w - r, y + h - r, r, r, a, c.r, c.g, c.b)
-    ui:drawRect(x + r, y, w - 2 * r, r, a, c.r, c.g, c.b)
-    ui:drawRect(x, y + r, w, h - 2 * r, a, c.r, c.g, c.b)
-    ui:drawRect(x + r, y + h - r, w - 2 * r, r, a, c.r, c.g, c.b)
+    -- (A side no longer than its two corners has nothing between them.)
+    if w > 2 * r then
+        ui:drawRect(x + r, y, w - 2 * r, r, a, c.r, c.g, c.b)
+        ui:drawRect(x + r, y + h - r, w - 2 * r, r, a, c.r, c.g, c.b)
+    end
+    if h > 2 * r then ui:drawRect(x, y + r, w, h - 2 * r, a, c.r, c.g, c.b) end
 end
 
 -- Its 1-pixel edge.

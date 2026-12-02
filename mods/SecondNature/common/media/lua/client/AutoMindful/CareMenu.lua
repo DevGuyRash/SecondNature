@@ -6,6 +6,7 @@ require "ISUI/ISToolTip"
 local FirstAid = require "AutoMindful/FirstAid"
 local Theme = require "AutoMindful/Theme"
 local Treat = require "AutoMindful/Treat"
+local Wounds = require "AutoMindful/Wounds"
 
 AutoMindful = AutoMindful or {}
 local CareMenu = AutoMindful.CareMenu or {}
@@ -61,12 +62,45 @@ function CareMenu.fill(context, player, part)
         context:addSubMenu(parent, sub)
         CareMenu.dressings(sub, player, part, choices)
     end
-    local parts, count = player:getBodyDamage():getBodyParts(), 0
-    for index = 0, parts:size() - 1 do if FirstAid.danger(player, parts:get(index)) > 0 then count = count + 1 end end
-    if count > 1 then
-        local all = context:addOption(Theme.brand .. ": treat all " .. count .. " wounds", player, function() Treat.request(player, nil) end)
-        if all and not allowed then all.notAvailable = true; all.toolTip = CareMenu.tooltip(why) end
+    -- Every wound at once when several have something to do: the same count,
+    -- words and rules as Treat all everywhere else.
+    if CareMenu.treatable(player) > 1 then CareMenu.treatAll(context, player) end
+end
+
+-- What Treat all would see to: how many wounds have something to do, and each
+-- with its cost, most dangerous first (the Wounds card's own count and words).
+function CareMenu.treatable(player)
+    local count, tips = 0, {}
+    for _, wound in ipairs(Wounds.read(player)) do
+        if wound.danger > 0 then
+            local plan = Treat.plan(player, wound.part)
+            if plan.count > 0 then
+                count = count + 1
+                tips[count] = wound.name .. ": " .. Treat.cost(plan)
+            end
+        end
     end
+    return count, tips
+end
+
+-- Treat all for menus that are not about one part: asks Treat for every wound,
+-- as the Wounds card's button does. Absent when nothing can be treated, greyed
+-- out with the reason when treating is not allowed, and not added twice to a
+-- menu CareMenu.fill already gave one. Returns the option.
+function CareMenu.treatAll(context, player)
+    local prefix = Theme.brand .. ": treat all"
+    for _, option in ipairs(context.options or {}) do
+        if option.name and option.name:sub(1, #prefix) == prefix then return nil end
+    end
+    local count, tips = CareMenu.treatable(player)
+    if count == 0 then return nil end
+    local allowed, why = Treat.allowed(player)
+    local option = context:addOption(prefix .. " " .. count .. (count == 1 and " wound" or " wounds"), player, function() Treat.request(player, nil) end)
+    if option then
+        if not allowed then option.notAvailable = true end
+        option.toolTip = CareMenu.tooltip((allowed and "" or (why .. " <LINE> ")) .. "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> "))
+    end
+    return option
 end
 
 -- The game's own Health-tab menu for a part, at the mouse: every treatment the

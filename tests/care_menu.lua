@@ -49,6 +49,15 @@ local player = {getBodyDamage = function() return {getBodyParts = function()
 end} end, getPlayerNum = function() return 0 end}
 
 local function names(m) local out = {} for _, o in ipairs(m.options) do out[#out + 1] = o.name end return table.concat(out, " | ") end
+-- The wounds the survivor has: each part with some danger (Wounds has its own tests).
+local Wounds = require "AutoMindful/Wounds"
+Wounds.read = function()
+    local out = {}
+    for index, p in ipairs(parts) do
+        if (p.danger or 0) > 0 then out[#out + 1] = {name = index == 1 and "Left Forearm" or ("Part " .. index), part = p, danger = p.danger} end
+    end
+    return out
+end
 
 do
     -- One wound, nothing to dress it with: treat it, no dressing submenu, no "all".
@@ -123,4 +132,33 @@ do
     function getPlayerInfoPanel() return nil end
     assert(CareMenu.openGameMenu(player, arm) == false)
     print("care-menu: the game's own Health menu opens at the mouse for the HUD")
+end
+
+do
+    -- Treat all for menus not about one part: one entry, never a second beside the one fill gave.
+    Wounds.read = function() return {{name = "Left Forearm", part = arm, danger = 30}, {name = "Head", part = {}, danger = 5}} end
+    requests = {}
+    local m = menu()
+    local option = CareMenu.treatAll(m, player)
+    assert(names(m) == "Second Nature: treat all 2 wounds" and option == m.options[1], names(m))
+    m.options[1].fn()
+    assert(#requests == 1 and requests[1].part == nil and requests[1].choice == nil, "every wound, as the Wounds card asks")
+    assert(m.options[1].toolTip.description == "Every wound in turn, most dangerous first: <LINE> Left Forearm: 2 steps, uses a Bandage <LINE> Head: 2 steps, uses a Bandage")
+    assert(CareMenu.treatAll(m, player) == nil and #m.options == 1, "not added twice")
+    -- fill's own "treat all" counts: no second one.
+    parts = {arm, part({danger = 10})}
+    m = menu()
+    CareMenu.fill(m, player, arm)
+    local before = #m.options
+    assert(CareMenu.treatAll(m, player) == nil and #m.options == before)
+    -- Refused: greyed out with the reason first. Nothing treatable: nothing added.
+    allowed = false
+    m = menu()
+    CareMenu.treatAll(m, player)
+    assert(m.options[1].notAvailable and m.options[1].toolTip.description:find("^Not while zombies are near%. <LINE> Every wound"))
+    allowed = true
+    Wounds.read = function() return {{name = "Head", part = {}, danger = 0}} end
+    m = menu()
+    assert(CareMenu.treatAll(m, player) == nil and #m.options == 0)
+    print("care-menu: Treat all, once, greyed out with why, absent with nothing to treat")
 end

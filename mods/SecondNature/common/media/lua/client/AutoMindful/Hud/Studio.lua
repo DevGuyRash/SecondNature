@@ -3,7 +3,8 @@
 --   Stats: each stat's checkbox, how it shows, which way it counts and its
 --     value now; hold a stat a moment, then drag it to reorder it in its
 --     group (Hold to move sets how long); each group can be hidden, shown all
---     or none.
+--     or none, and held at its heading and dragged to put the groups in order
+--     (the skill categories inside Skills the same way).
 --   Warnings: where each stat starts to count as a problem, on a slider
 --     notched at the moodle's tiers.
 --   Layout, Style, Body: switches, choices and sliders.
@@ -71,6 +72,10 @@ function Studio:measure()
     self.bodyTop = self.headerH + self.tabsH
     self.bodyH = self.height - self.bodyTop - self.footerH
     self.pad = 14
+    -- Fixed labels, measured once per font.
+    self.statValueW = Theme.width("10.0 / 50", self.font)
+    self.statDirectionW = Theme.width("Counts down", self.font) + 24
+    self.statModeW = Theme.width("If a problem", self.font) + 14
 end
 
 function Studio:look() return HudSettings.look(self.playerNum) end
@@ -87,21 +92,36 @@ function Studio:build()
     local line = self.line
     if self.tab == "stats" or self.tab == "warnings" then
         local text = self.tab == "stats"
-            and "Tick the stats to show. Hold a stat a moment, then drag it to reorder it. Hover anything for what it is."
+            and "Tick the stats to show. Hold a stat or a group heading a moment, then drag it to reorder it. Hover anything for what it is."
             or "Drag where each stat starts to count as a problem: its colour turns there, and Only show problems shows it from there. The notches are the moodle's tiers."
         add({kind = "note", text = text, h = #Theme.wrap(text, self.width - 2 * self.pad - 8, self.font) * line + 10})
-        local group
-        local order = HudSettings.store(num).order or ""
-        if self.metricsOrder ~= order or not self.metricList then self.metricList, self.metricsOrder = Metrics.all(HudSettings.rank(num)), order end
+        local group, sub
+        local store = HudSettings.store(num)
+        local order, groups, skills = store.order or "", store.groupOrder or "", store.skillOrder or ""
+        -- (Asking for the skill categories also notices perks the game added since.)
+        Metrics.skillGroups()
+        if self.metricsOrder ~= order or self.metricsGroups ~= groups or self.metricsSkills ~= skills or not self.metricList
+                or self.metricsRevision ~= Metrics.skillsRevision then
+            self.metricList = HudSettings.metrics(num)
+            self.metricsOrder, self.metricsGroups, self.metricsSkills = order, groups, skills
+            self.metricsRevision = Metrics.skillsRevision
+        end
         for _, metric in ipairs(self.metricList) do
-            if metric.group ~= group then
-                group = metric.group
-                add({kind = "group", h = line + 16, group = group})
-            end
-            if self.tab == "stats" then
-                add({kind = "stat", h = line + 10, metric = metric, group = group})
-            elseif not HudSettings.groupHidden(num, group) then
-                add({kind = "warning", h = line * 2 + 14, metric = metric, group = group})
+            -- A skill has no warning line (only Decay, which is no setting): none on the Warnings tab.
+            if not (self.tab == "warnings" and metric.skill) then
+                if metric.group ~= group then
+                    group, sub = metric.group, nil
+                    add({kind = "group", h = line + 16, group = group, label = group, scope = "groups"})
+                end
+                if metric.subKey ~= sub then
+                    sub = metric.subKey
+                    if sub then add({kind = "group", h = line + 16, group = sub, label = metric.subLabel, scope = "skills", depth = 1, top = group}) end
+                end
+                if self.tab == "stats" then
+                    add({kind = "stat", h = line + 10, metric = metric, group = sub or group, top = group})
+                elseif not HudSettings.groupHidden(num, group) then
+                    add({kind = "warning", h = line * 2 + 14, metric = metric, group = group})
+                end
             end
         end
     else
@@ -180,7 +200,7 @@ function Studio:track()
             self.scroll = press.scroll + (my - press.my) / track * (self.contentH - self.bodyH)
             self:clampScroll()
         end
-    elseif press.kind == "stat" then
+    elseif press.kind == "stat" or press.kind == "group" then
         -- Held still a moment (Hold to move, at least a short hold): then it drags.
         if math.abs(my - press.my) > 8 and not press.dragging then press.wandered = true end
         local hold = math.max(Studio.holdMs, tonumber(HudSettings.get(self.playerNum, "hold")) or 400)
@@ -293,11 +313,11 @@ end
 
 -- A section's or group's heading: the title in the accent, a rule after it,
 -- and on the right what the heading can do.
-function Studio:drawHeading(title, y, look, rightWidth)
-    local font, line, pad = self.font, self.line, self.pad
+function Studio:drawHeading(title, y, look, rightWidth, indent)
+    local font, line, pad = self.font, self.line, self.pad + (indent or 0)
     local ty = y + 8
     local text = string.upper(title)
-    Style.text(self, text, pad, ty, look.accent, 0.9, font)
+    Style.text(self, text, pad, ty, look.accent, indent and 0.7 or 0.9, font)
     local x = pad + Theme.width(text, font) + 10
     local right = self.width - pad - (rightWidth or 0) - 6
     if right > x then self:drawRect(x, ty + math.floor(line / 2), right - x, 1, 0.08, 1, 1, 1) end
@@ -318,7 +338,11 @@ end
 
 function Studio:drawGroup(item, y, look)
     local num = self.playerNum
-    local hidden = HudSettings.groupHidden(num, item.group)
+    if self.press and self.press.dragging and self.press.item == item then return end
+    -- The button says the group's own choice (what a click changes); a category
+    -- whose Skills group is hidden is dimmed, not marked hidden itself.
+    local own = HudSettings.groupHidden(num, item.group)
+    local hidden = own or (item.top ~= nil and HudSettings.groupHidden(num, item.top))
     local right = self.width - self.pad
     local by = y + 6
     local b = item.buttons or {}
@@ -327,8 +351,10 @@ function Studio:drawGroup(item, y, look)
         b.none = self:smallButton("None", right, by, look, false, b.none); right = b.none[1] - 4
         b.all = self:smallButton("All", right, by, look, false, b.all); right = b.all[1] - 4
     end
-    b.hide = self:smallButton(hidden and "Hidden" or "Shown", right, by, look, not hidden, b.hide); right = b.hide[1] - 4
-    self:drawHeading(item.group, y, look, self.width - self.pad - right)
+    b.hide = self:smallButton(own and "Hidden" or "Shown", right, by, look, not hidden, b.hide); right = b.hide[1] - 4
+    -- The handle: a group is held a moment, then dragged into order (Stats tab).
+    if self.tab == "stats" then Style.handle(self, item.depth and (self.pad + 2) or 3, y + 9, 0.3, look.theme.muted) end
+    self:drawHeading(item.label or item.group, y, look, self.width - self.pad - right, item.depth and 14 or nil)
 end
 
 function Studio:drawLabel(item, y, look)
@@ -415,7 +441,7 @@ function Studio:drawStat(item, y, hovered, look)
     if self.press and self.press.dragging and self.press.item == item then return end
     local mode = HudSettings.mode(num, metric)
     local on = mode ~= "off"
-    local groupHidden = HudSettings.groupHidden(num, item.group)
+    local groupHidden = HudSettings.groupHidden(num, item.group) or (item.top ~= nil and HudSettings.groupHidden(num, item.top))
     local alpha = (on and not groupHidden) and 1 or 0.5
     local cy = y + math.floor((item.h - line) / 2)
     -- Handle, checkbox, picture, name.
@@ -435,7 +461,7 @@ function Studio:drawStat(item, y, hovered, look)
     -- Right side: the value now, which way it counts, how it shows.
     local right = self.width - pad - 6
     local valueText = self:valueText(metric, flipped)
-    local vw = Theme.width("10.0 / 50", font)
+    local vw = self.statValueW
     Style.text(self, valueText, right, cy, theme.faint, alpha, font, "right")
     right = right - vw - 8
     item.dir = nil
@@ -443,7 +469,7 @@ function Studio:drawStat(item, y, hovered, look)
         -- Which way it runs as things get worse: down from 100% (fine when full) or up from 0%.
         local down = HudSettings.direction(num, metric) == "left"
         local text = down and "Counts down" or "Counts up"
-        local w = Theme.width("Counts down", font) + 24
+        local w = self.statDirectionW
         local over = hovered and self:over(right - w, y + 3, w, item.h - 6)
         Style.box(self, right - w, y + 3, w, item.h - 6, 4, over and 0.16 or 0.07, theme.text)
         Style.arrow(self, right - w + 6, y + math.floor(item.h / 2) - 2, 6, not down, alpha * 0.8, theme.muted)
@@ -453,7 +479,7 @@ function Studio:drawStat(item, y, hovered, look)
         item.dir = item.dirBox
         right = right - w - 6
     end
-    local mw = Theme.width("If a problem", font) + 14
+    local mw = self.statModeW
     local overMode = hovered and self:over(right - mw, y + 3, mw, item.h - 6)
     local strong = mode == "always" or mode == "problem"
     Style.box(self, right - mw, y + 3, mw, item.h - 6, 4, strong and 0.22 or (overMode and 0.16 or 0.07), strong and look.accent or theme.text)
@@ -471,7 +497,7 @@ function Studio:drawDrag(look)
     if not press or not press.dragging then return end
     local item, theme = press.item, look.theme
     local y = (press.targetY or press.startY) - math.floor(item.h / 2)
-    local target = self:dropTarget()
+    local target = (press.kind == "group" and self:groupDropTarget()) or (press.kind ~= "group" and self:dropTarget()) or nil
     if target then
         local ty = self.bodyTop + target.y - self.scroll
         Style.pill(self, self.pad, ty - 1, self.width - 2 * self.pad, 3, 0.95, look.accent)
@@ -484,8 +510,32 @@ end
 function Studio:drawStatFloating(item, y, look)
     local saved = self.press
     self.press = nil
-    self:drawStat(item, y, false, look)
+    if item.kind == "group" then self:drawGroup(item, y, look) else self:drawStat(item, y, false, look) end
     self.press = saved
+end
+
+-- Where a dragged group lands: before the next group heading of its kind (the
+-- groups, or the skill categories inside Skills) below the pointer, or after
+-- the last of them (target.after; the line at the end of its stats).
+function Studio:groupDropTarget()
+    local press = self.press
+    if not press or not press.dragging or press.kind ~= "group" then return nil end
+    local cy = (press.targetY or press.startY) - self.bodyTop + self.scroll
+    local scope, top = press.item.scope, press.item.top
+    local lastEnd = 0
+    for _, item in ipairs(self.items) do
+        if item.kind == "group" and item.scope == scope then
+            if cy < item.y + item.h / 2 then return item, false end
+        end
+        -- The end of the kind's last block: the list's end, or the end of Skills' stats.
+        if scope == "groups" or item.top == top or item.group == top or (item.kind == "group" and item.scope == scope) then
+            lastEnd = item.y + item.h
+        end
+    end
+    -- (One table reused: a drag asks every frame.)
+    local after = self.groupEnd or {after = true}
+    self.groupEnd, after.y = after, lastEnd
+    return after, true
 end
 
 -- Where a dragged stat lands: before the stat item under the mouse (in its
@@ -502,7 +552,11 @@ function Studio:dropTarget()
         end
     end
     if best then return best, false end
-    return last and {y = last.y + last.h, after = true} or nil, true
+    if not last then return nil, true end
+    -- (One table reused: a drag asks every frame.)
+    local after = self.endTarget or {after = true}
+    self.endTarget, after.y = after, last.y + last.h
+    return after, true
 end
 
 function Studio:drawWarning(item, y, look)
@@ -517,8 +571,9 @@ function Studio:drawWarning(item, y, look)
     Style.text(self, label, x, y + 4, theme.text, 1, font)
     item.track, item.reset = nil, nil
     local warn = HudSettings.warn(num, metric)
-    if metric.band or metric.calories or metric.positive or not warn then
+    if metric.band or metric.calories or metric.positive or metric.fatal or not warn then
         local why = (metric.band and "The game's healthy weight band") or (metric.calories and "Between the game's lines for losing and gaining weight")
+            or (metric.fatal and "Any of it")
             or "Never counts as a problem"
         Style.text(self, why, self.width - pad, y + 4, theme.faint, 1, font, "right")
         return
@@ -556,13 +611,23 @@ function Studio:drawWarning(item, y, look)
     f = math.max(0, math.min(1, f))
     local ramp, steps = look.ramp, look.steps
     -- The track coloured as the stat would be along it.
+    -- (Worked out once per warning line and direction: the item is rebuilt with
+    -- every settings change, the palette with it.)
     local seg, c = 24, self.swatch
+    local rgb = item.warningRGB
+    if not rgb or item.warningAt ~= warn or item.warningFlipped ~= flipped then
+        rgb = rgb or {}
+        for i = 0, seg - 1 do
+            local t = (i + 0.5) / seg
+            local v = lo + (flipped and not metric.ideal and (1 - t) or t) * (hi - lo)
+            local s = metric.ideal and Metrics.severity(metric, metric.ideal + v, warn, self.player) or Metrics.severity(metric, v, warn, self.player)
+            Style.rampInto(c, ramp, s, steps)
+            rgb[i * 3 + 1], rgb[i * 3 + 2], rgb[i * 3 + 3] = c.r, c.g, c.b
+        end
+        item.warningRGB, item.warningAt, item.warningFlipped = rgb, warn, flipped
+    end
     for i = 0, seg - 1 do
-        local t = (i + 0.5) / seg
-        local v = lo + (flipped and not metric.ideal and (1 - t) or t) * (hi - lo)
-        local s = metric.ideal and Metrics.severity(metric, metric.ideal + v, warn, self.player) or Metrics.severity(metric, v, warn, self.player)
-        Style.rampInto(c, ramp, s, steps)
-        self:drawRect(sx + sw * i / seg, sy, sw / seg + 0.5, 4, 0.55, c.r, c.g, c.b)
+        self:drawRect(sx + sw * i / seg, sy, sw / seg + 0.5, 4, 0.55, rgb[i * 3 + 1], rgb[i * 3 + 2], rgb[i * 3 + 3])
     end
     if metric.lines and not metric.ideal then
         for _, at in ipairs(metric.lines) do
@@ -674,6 +739,11 @@ function Studio:onMouseDown(x, y)
     elseif item.kind == "stat" then
         if inside(item.check, x, y) or inside(item.mode, x, y) or inside(item.dir, x, y) then return true end
         self.press = {kind = "stat", item = item, at = now(), my = getMouseY(), startY = y}
+    elseif item.kind == "group" and self.tab == "stats" and item.buttons then
+        -- A group's heading is held, then dragged into order; its buttons are clicked.
+        local b = item.buttons
+        if inside(b.hide, x, y) or inside(b.all, x, y) or inside(b.none, x, y) then return true end
+        self.press = {kind = "group", item = item, at = now(), my = getMouseY(), startY = y}
     end
     return true
 end
@@ -714,13 +784,16 @@ function Studio:click(item, x, y)
             HudSettings.setGroupHidden(num, item.group, not HudSettings.groupHidden(num, item.group))
         elseif inside(item.buttons.all, x, y) or inside(item.buttons.none, x, y) then
             local on = inside(item.buttons.all, x, y)
-            for _, metric in ipairs(Metrics.all()) do
-                if metric.group == item.group then
+            -- Every stat of the group at once, saved once.
+            local changes = {}
+            for _, metric in ipairs(self.metricList or HudSettings.metrics(num)) do
+                if metric.group == item.group or metric.subKey == item.group then
                     local mode = HudSettings.mode(num, metric)
-                    if on and mode == "off" then HudSettings.setMode(num, metric, Metrics.defaults[metric.id] or "auto")
-                    elseif not on and mode ~= "off" then HudSettings.setMode(num, metric, "off") end
+                    if on and mode == "off" then changes[#changes + 1] = {metric, Metrics.defaults[metric.id] or "auto"}
+                    elseif not on and mode ~= "off" then changes[#changes + 1] = {metric, "off"} end
                 end
             end
+            if #changes > 0 then HudSettings.setModes(num, changes) end
             if on and HudSettings.groupHidden(num, item.group) then HudSettings.setGroupHidden(num, item.group, false) end
         end
         self:sync()
@@ -770,6 +843,18 @@ function Studio:release(x, y)
             self.press = nil
             if target and target ~= press.item then
                 HudSettings.place(self.playerNum, press.item.metric, (not after) and target.metric or nil)
+            end
+        elseif x and y then
+            self:click(press.item, x, y)
+        end
+    elseif press.kind == "group" then
+        if press.dragging then
+            self.press = press
+            local target, after = self:groupDropTarget()
+            self.press = nil
+            local item = press.item
+            if target and target ~= item then
+                HudSettings.reorder(self.playerNum, item.scope, item.group, (not after) and target.group or nil)
             end
         elseif x and y then
             self:click(press.item, x, y)
@@ -880,8 +965,10 @@ function Studio:tipText(item)
             lines[#lines + 1] = {{"Past this line its colour turns and Only show problems shows it. Right-click for the moodle's own line.", c.faint}}
         end
     elseif item.kind == "group" then
-        lines = {{{item.group, c.text}}, {{Metrics.groupAbout[item.group] or "", c.muted}},
+        lines = {{{item.label or item.group, c.text}},
+            {{Metrics.groupAbout[item.group] or ("The skills in " .. (item.label or item.group) .. ", from the game's own list."), c.muted}},
             {{"Shown or Hidden: the whole group on the panel. All or None: tick every stat in it, or none.", c.faint}}}
+        if self.tab == "stats" then lines[#lines + 1] = {{"Hold it a moment, then drag to put it in order; right-click to show it again.", c.faint}} end
     else
         return nil
     end

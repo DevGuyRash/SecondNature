@@ -104,6 +104,7 @@ end
 -- What the server said that a retry will not change: "kick" (kicked or
 -- banned: its say), "login" (wrong password, unknown account, another game
 -- version), else nil. The game's own words (translated), else the English ones.
+local refusalKinds = {"kick", "login"}
 local refusals = {
     kick = {keys = {"UI_Policy_Ban", "UI_Policy_BanReason", "UI_Policy_Kick", "UI_Policy_KickReason", "UI_GameLoad_KickChecksum",
         "UI_OnConnectFailed_Banned", "UI_OnConnectFailed_BannedReason", "UI_servers_SteamIDBanned"}, words = {"kicked", "banned"}},
@@ -120,7 +121,7 @@ function Rejoin.refusal(reason)
     if reason == "" then return nil end
     local lower = reason:lower()
     for _, word in ipairs(restartWords) do if lower:find(word, 1, true) then return nil end end
-    for _, kind in ipairs({"kick", "login"}) do
+    for _, kind in ipairs(refusalKinds) do
         local set = refusals[kind]
         for _, word in ipairs(set.words) do if lower:find(word, 1, true) then return kind end end
         for _, key in ipairs(set.keys) do
@@ -427,12 +428,11 @@ end
 function Rejoin.workshop()
     local screen = ServerWorkshopItemScreen and ServerWorkshopItemScreen.instance
     if not visible(screen) then
-        Rejoin.installPressed, Rejoin.installGaveUp, Rejoin.workshopSeen, Rejoin.workshopMoved = nil, nil, nil, nil
+        Rejoin.installPressed, Rejoin.installGaveUp, Rejoin.workshopMoved = nil, nil, nil
         Rejoin.workshopError, Rejoin.downloadSeen = nil, nil
         return false
     end
     if Rejoin.auto ~= true or not Options.rejoinInstallMods() then return true end
-    Rejoin.workshopSeen = true
     local prompt = read(function() return getText("UI_ServerWorkshopItemScreen_Prompt") end, nil)
     local label = screen.label and screen.label.name
     -- A download that has not moved for five minutes (Steam offline, or the
@@ -478,6 +478,7 @@ function Rejoin.workshop()
         pcall(function() screen:onButtonInstall() end)
     end
     local data = Rejoin.data or Rejoin.load()
+    Rejoin.data = data
     local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
     -- A note the player may close: closing it hides it, the join goes on.
     if data.told ~= "installing" then

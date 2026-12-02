@@ -268,10 +268,157 @@ do
     print("hud studio: moved by its header and remembered, closed, opened on the tab asked for")
 end
 do
+    -- Skills in the Stats tab: a group, a heading for each category (indented,
+    -- the game's order, a modded one too), a row for every perk, all hidden but
+    -- Fitness and Strength until ticked; none on the Warnings tab. Groups and
+    -- categories are held and dragged into order, like stat rows.
+    local realTexture = getTexture
+    D.installPerks()
+    studio = Hud.openSettings(player, "stats")
+    studio.scroll = 0
+    studio.tab = "stats"
+    studio:build()
+    frame()
+    local function groupItem(key) return item(function(it) return it.kind == "group" and it.group == key end) end
+    local function statItem(id) return item(function(it) return it.kind == "stat" and it.metric.id == id end) end
+    local keys = {}
+    for _, it in ipairs(studio.items) do if it.kind == "group" and it.scope == "skills" then keys[#keys + 1] = it.group .. "=" .. it.label end end
+    assert(table.concat(keys, ",") == "Skills/Agility=Agility,Skills/Combat=Combat,Skills/Passiv=Passive,Skills/Crafting=Crafting,Skills/Arcana=Arcana", table.concat(keys, ","))
+    assert(groupItem("Skills").scope == "groups" and groupItem("Skills/Agility").depth == 1 and groupItem("Skills/Agility").top == "Skills")
+    assert(statItem("perk:Cobbling") and statItem("perk:Spellcraft") and statItem("perk:Fitness") and not statItem("FITNESS"), "every perk, modded too")
+    assert(groupItem("Skills").y < groupItem("Skills/Agility").y and groupItem("Skills/Agility").y < statItem("perk:Sprinting").y)
+    -- All on a category ticks each of its skills, saved once, not once a skill.
+    local saves, realSave = 0, HudSettings.save
+    HudSettings.save = function(...) saves = saves + 1; return realSave(...) end
+    local agility = groupItem("Skills/Agility")
+    studio.scroll = agility.y - 20
+    frame()
+    click(agility.buttons.all[1] + 4, agility.buttons.all[2] + 4)
+    HudSettings.save = realSave
+    local now = D.byId(Metrics.all())
+    assert(saves == 1 and HudSettings.mode(0, now["perk:Sprinting"]) == "auto" and HudSettings.mode(0, now["perk:Sneak"]) == "auto", "saves: " .. saves)
+    HudSettings.reset(0, "stats")
+    -- With Skills hidden, a category's button says its own choice (Shown), so a
+    -- click hides the category itself; shown again, Skills keeps it hidden.
+    HudSettings.setGroupHidden(0, "Skills", true)
+    studio:build(); frame()
+    agility = groupItem("Skills/Agility")
+    local function labelIn(box)
+        for _, at in ipairs(D.drawnAt) do
+            if at[2] >= box[1] and at[2] <= box[1] + box[3] and at[3] >= box[2] and at[3] <= box[2] + box[4] then return at[1] end
+        end
+    end
+    D.drawn, D.drawnAt = {}, {}
+    frame()
+    assert(labelIn(agility.buttons.hide) == "Shown", tostring(labelIn(agility.buttons.hide)))
+    click(agility.buttons.hide[1] + 4, agility.buttons.hide[2] + 4)
+    HudSettings.setGroupHidden(0, "Skills", false)
+    assert(HudSettings.groupHidden(0, "Skills/Agility"), "its own choice")
+    HudSettings.setGroupHidden(0, "Skills/Agility", false)
+    studio.scroll = 0
+    -- A perk the game adds while the window is open turns up at its next build.
+    D.addPerk("Ritual", "Ritual", "Arcana")
+    studio:build(); frame()
+    assert(statItem("perk:Ritual"), "the new perk is listed")
+    -- Ticked on from its checkbox (hidden by default; Fitness is on).
+    studio.scroll = statItem("perk:Sprinting").y - 100
+    frame()
+    local sprinting = statItem("perk:Sprinting")
+    assert(HudSettings.mode(0, D.byId(Metrics.all())["perk:Sprinting"]) == "off" and HudSettings.mode(0, D.byId(Metrics.all())["perk:Fitness"]) == "auto")
+    click(sprinting.check[1] + 4, sprinting.check[2] + 4)
+    assert(HudSettings.mode(0, D.byId(Metrics.all())["perk:Sprinting"]) == "auto")
+    -- A skill's value as the panel reads it (Level 3).
+    D.perkLevels.Sprinting, D.perkXp.Sprinting = 3, 650
+    studio.values, studio.texts = {}, {}
+    frame()
+    D.drawn = {}
+    studio:render()
+    assert(table.concat(D.drawn, "|"):find("Lv 3", 1, true), table.concat(D.drawn, "|"))
+    -- Hidden: a category on its own, and the group over it (its rows grey out; the buttons say so).
+    -- (A group's button, found on a fresh frame: the rows are made again after every change.)
+    local function groupButton(key, name)
+        studio.scroll = math.max(0, groupItem(key).y - 20)
+        frame()
+        local box = groupItem(key).buttons[name]
+        click(box[1] + 4, box[2] + 4)
+    end
+    groupButton("Skills/Agility", "hide")
+    assert(HudSettings.groupHidden(0, "Skills/Agility") and not HudSettings.groupHidden(0, "Skills"))
+    groupButton("Skills/Agility", "hide")
+    assert(not HudSettings.groupHidden(0, "Skills/Agility"))
+    -- All and None on a category: its skills, no others.
+    groupButton("Skills/Agility", "all")
+    local all = D.byId(Metrics.all())
+    assert(HudSettings.mode(0, all["perk:Sneak"]) == "auto" and HudSettings.mode(0, all["perk:Axe"]) == "off")
+    groupButton("Skills/Agility", "none")
+    assert(HudSettings.mode(0, all["perk:Sneak"]) == "off" and HudSettings.mode(0, all["perk:Sprinting"]) == "off" and HudSettings.mode(0, all["perk:Fitness"]) == "auto")
+    HudSettings.reset(0, "stats")
+    -- Held a moment, the Mental heading is dragged before Survival: the groups' order changes and is saved.
+    studio.scroll = 0
+    frame()
+    local mental, survival = groupItem("Mental"), groupItem("Survival")
+    studio.mouseY = screenY(mental, 6)
+    D.button, D.mouseY = true, 500
+    studio:onMouseDown(10, screenY(mental, 6))
+    assert(studio.press and studio.press.kind == "group")
+    studio:update()
+    assert(not studio.press.dragging, "not before the hold")
+    D.now = D.now + 450; studio:update()
+    assert(studio.press.dragging, "held: it drags")
+    studio.mouseY = screenY(survival, 2)
+    studio:update(); studio:render()
+    assert(studio:groupDropTarget() == survival)
+    D.button = false
+    studio:onMouseUp(10, screenY(survival, 2))
+    assert(HudSettings.store(0).groupOrder == "Mental,Survival,Body,Nutrition,Moodles,Other,Skills", tostring(HudSettings.store(0).groupOrder))
+    frame()
+    assert(studio.items[2].kind == "group" and studio.items[2].group == "Mental")
+    -- A quick press on a heading is no drag: its Shown / Hidden button still clicks.
+    local mentalNow = groupItem("Mental")
+    click(mentalNow.buttons.hide[1] + 4, mentalNow.buttons.hide[2] + 4)
+    assert(HudSettings.groupHidden(0, "Mental") and HudSettings.store(0).groupOrder)
+    HudSettings.setGroupHidden(0, "Mental", false)
+    -- A category inside Skills is dragged before another (Combat before Agility); dropped past the last, it goes last.
+    studio.scroll = groupItem("Skills/Agility").y - 20
+    frame()
+    local combat, agility2 = groupItem("Skills/Combat"), groupItem("Skills/Agility")
+    D.button, D.mouseY = true, 500
+    studio.mouseY = screenY(combat, 6)
+    studio:onMouseDown(10, screenY(combat, 6))
+    D.now = D.now + 450; studio:update()
+    studio.mouseY = screenY(agility2, 2)
+    studio:update(); studio:render()
+    assert(studio:groupDropTarget() == agility2)
+    D.button = false
+    studio:onMouseUp(10, screenY(agility2, 2))
+    assert(HudSettings.store(0).skillOrder == "Skills/Combat,Skills/Agility,Skills/Passiv,Skills/Crafting,Skills/Arcana", tostring(HudSettings.store(0).skillOrder))
+    frame()
+    local keys2 = {}
+    for _, it in ipairs(studio.items) do if it.kind == "group" and it.scope == "skills" then keys2[#keys2 + 1] = it.label end end
+    assert(table.concat(keys2, ",") == "Combat,Agility,Passive,Crafting,Arcana", table.concat(keys2, ","))
+    -- Reset Stats puts both orders back; so does a right-click on... the footer's Reset Stats.
+    frame()
+    click(studio.resetTab[1] + 4, studio.resetTab[2] + 4)
+    assert(HudSettings.store(0).groupOrder == nil and HudSettings.store(0).skillOrder == nil)
+    -- The Warnings tab has no skills (nothing to warn about): no Skills heading, no skill rows.
+    studio.tab, studio.scroll = "warnings", 0
+    frame()
+    for _, it in ipairs(studio.items) do
+        assert(not (it.metric and it.metric.skill) and not (it.kind == "group" and (it.group == "Skills" or it.scope == "skills")), "no skills on Warnings")
+    end
+    studio.tab = "stats"
+    HudSettings.reset(0, "all")
+    D.removePerks()
+    getTexture = realTexture
+    studio:close()
+    print("hud studio: skills and their categories in the Stats tab (ticked, hidden, all or none), groups and categories dragged into order and reset, none on Warnings")
+end
+do
     -- Open and still, the window makes no garbage frame after frame (each tab,
     -- the pointer on a row and its tooltip). Measured in standard Lua only.
     if pcall(collectgarbage, "stop") then
         collectgarbage("restart")
+        D.installPerks(); D.perkLevels.Sprinting, D.perkXp.Sprinting = 3, 650
         studio = Hud.openSettings(player, "stats")
         D.recording = false
         for _, tab in ipairs({"stats", "warnings", "layout"}) do
@@ -283,11 +430,11 @@ do
             for _ = 1, 300 do studio:prerender(); studio:render() end
             local grown = collectgarbage("count") - before
             collectgarbage("restart")
-            -- (Under 30 bytes a frame.)
+            -- (Under 30 bytes a frame, with every skill listed in the Stats tab.)
             assert(grown < 9, string.format("%s: %.1f KB of garbage in 300 frames", tab, grown))
         end
         D.recording = true
-        studio:close()
+        studio:close(); D.removePerks()
         print("hud studio: 300 frames of each tab leave next to no garbage")
     end
 end

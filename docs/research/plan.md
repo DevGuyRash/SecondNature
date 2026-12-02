@@ -154,10 +154,11 @@ Only `id`, `kind` and `title` (or `skills`, from which the title comes) are requ
 Reloading, the first declaration:
 
 ```lua
--- Activities/Reloading.lua
-local Registry = require "AutoMindful/Registry"
+-- Activities/Reloading.lua: returns its declaration; Registry.lua requires each
+-- declaration from its explicit list and defines it (an activity file never
+-- requires the Registry, which would be a require cycle in the game's load order).
 local Firearms = require "AutoMindful/Firearms"
-Registry.define{
+return {
   id = "reloading", kind = "training", skills = {"Reloading"},
   exposure = "still", unattended = true, restful = true,
   wants = Firearms.wants,                  -- gun, magazine:<type>, rounds:<ammo key>

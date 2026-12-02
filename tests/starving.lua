@@ -1272,6 +1272,25 @@ test("after I am going AFK, a click or key in the last few seconds rules out a t
     getMouseX,getMouseY,isMouseButtonDown=oldX,oldY,oldDown
     C.stop(p)
 end)
+test("unpausing is presence, and a clock set back does not hold the veto for the length of the correction",function()
+    local p=busy(3,0)
+    local state=C.stateFor(p)
+    settleIn(p,3)
+    Presence.pin(p,true)
+    Presence.observe(p,T.now)
+    T.now=T.now+6000
+    assert(not C.takeOverBlocked(p,state,T.now),"pinned and quiet")
+    -- The game paused; the click on Play is released before the next player update samples it.
+    Presence.paused(p)
+    Presence.observe(p,T.now)
+    assert(C.takeOverBlocked(p,state,T.now) and not C.takeOverBlocked(p,state,T.now+6000),"unpausing counts as input for a few seconds")
+    -- The wall clock goes back an hour (getTimestampMs follows the system clock).
+    T.now=T.now+6000
+    local back=T.now-3600000
+    assert(C.takeOverBlocked(p,state,back),"the moment of the jump")
+    assert(not C.takeOverBlocked(p,state,back+6000),"a few seconds later, not an hour: quiet counts from the jump")
+    C.stop(p)
+end)
 test("the hold ends when the care it cleared for is no longer possible",function()
     enabled=false
     local p=busy(3,0,{crate=false,boredom=100,meditation=10})

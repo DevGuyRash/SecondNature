@@ -70,6 +70,8 @@ function Presence.observe(player, now)
     local e = entry(player)
     if not e.input then e.input = now end
     if not e.act then e.act = e.input end
+    -- Coming out of a pause is somebody at the controls (the click on Play is gone by now).
+    if e.paused then e.paused, e.input, e.act = nil, now, now end
     if player:pressedMovement(true) or player:isAiming() or player:isAttacking() or joypadActive(player) then
         e.input, e.act, e.pinned = now, now, nil
         return
@@ -82,6 +84,9 @@ function Presence.observe(player, now)
     end
     if clicked then e.act = now end
 end
+
+-- Called while the game is paused: whoever unpauses it is present.
+function Presence.paused(player) entry(player).paused = true end
 
 function Presence.key(now)
     local player = getSpecificPlayer and getSpecificPlayer(0)
@@ -109,7 +114,9 @@ function Presence.pinned(player) return entry(player).pinned == true end
 function Presence.quietMs(player, now)
     local e = entry(player)
     local last = e.pinned and (e.act or e.input) or e.input
-    if not last or now < last then return 0 end
+    if not last then return 0 end
+    -- A clock set back: counted from now, as for away.
+    if now < last then e.act, e.input = math.min(e.act or now, now), math.min(e.input or now, now); return 0 end
     return now - last
 end
 

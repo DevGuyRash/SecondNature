@@ -5871,6 +5871,7 @@ if Events.OnTickEvenPaused then
         for player,state in pairs(states) do
             if state.active and player:isLocalPlayer() then
                 sampleInspection(player,state,queueFor(player),now)
+                Presence.paused(player)
                 if state.excursion and state.excursion.stallWatch then state.excursion.stallWatch.at=nil end
                 if state.lifestyleCourse and state.lifestyleCourse.stallWatch then state.lifestyleCourse.stallWatch.at=nil end
                 local strict=state.recoveryTier

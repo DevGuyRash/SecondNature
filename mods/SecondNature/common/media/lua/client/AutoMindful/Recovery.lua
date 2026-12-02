@@ -40,7 +40,8 @@ local foodFirst = {"food", "water"}
 function Recovery.bind(parts)
     P = parts
     Kitchen.bind(parts)
-    Idle.bind(parts, {permit=Recovery.permit, bottle=function(player, state) return Recovery.idleBottle(player, state) end})
+    Idle.bind(parts, {permit=Recovery.permit, away=Recovery.away, backingOff=Recovery.backingOff,
+        bottle=function(player, state) return Recovery.idleBottle(player, state) end})
 end
 
 -- ---------------------------------------------------------------- presence

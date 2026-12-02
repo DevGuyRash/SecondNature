@@ -22,6 +22,10 @@ Idle.bottleRoom = 0.5        -- litres of room, or half a vessel, worth a walk
 Idle.studyRestMs = 600000    -- after a book was put down without progress
 Idle.fetchRestMs = 1200000   -- between walks to fill bottles
 Idle.eveningRetryMs = 600000 -- after nothing at hand for an evening top-up
+Idle.careRestMs = 60000      -- after a book was put down for other care
+-- Care that puts a book down but that the idle rule does not itself wait on.
+Idle.otherCare = {["care:painkillers-available"]=true, ["care:lifestyle-care"]=true,
+    ["care:boredom-reading"]=true, ["care:other-automation"]=true}
 
 function Idle.bind(parts, recovery) P, R = parts, recovery end
 
@@ -30,11 +34,12 @@ function Idle.isEvening(minute)
     return minute >= Idle.evening.from or minute < Idle.evening.to
 end
 
--- The evening a minute belongs to: after midnight it is still the night before.
-function Idle.eveningKey(worldHours, minute)
-    if type(worldHours) ~= "number" or type(minute) ~= "number" then return nil end
-    local day = math.floor(worldHours / 24)
-    return minute < Idle.evening.to and day - 1 or day
+-- The night an evening minute belongs to. The game's world age counts from
+-- 07:00 (GameTime.getWorldAgeHours), so its whole days turn over at 07:00,
+-- outside the evening: one evening, midnight included, is one whole day.
+function Idle.eveningKey(worldHours)
+    if type(worldHours) ~= "number" then return nil end
+    return math.floor(worldHours / 24)
 end
 
 -- Why idle work may not start now, or nil. The same reasons put a skill book
@@ -55,7 +60,7 @@ activities[#activities + 1] = {id = "evening", run = function(player, state, now
     if not Options.idleStock() then return false, "off" end
     local minute = Clock.minuteOfDay()
     if not Idle.isEvening(minute) then return false, "daytime" end
-    local key = Idle.eveningKey(Clock.worldHours(), minute)
+    local key = Idle.eveningKey(Clock.worldHours())
     state.idleEvening = state.idleEvening or {}
     state.idleEveningRetry = state.idleEveningRetry or {}
     local full = player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) >= 3
@@ -88,6 +93,10 @@ activities[#activities + 1] = {id = "bottles", run = function(player, state, now
     if not Options.idleBottles() then return false, "off" end
     if not Options.refill() then return false, "refill-off" end
     if not Options.searchNearby() then return false, "no-walking" end
+    -- A walk is for someone away, as every other walk Autopilot takes for
+    -- something not yet needed; and never while it backs off after a setback.
+    if not R.away(player, now) then return false, "not-away" end
+    if R.backingOff(state, now) then return false, "backing-off" end
     if state.idleFetchNext and now < state.idleFetchNext and state.idleFetchNext - now <= Idle.fetchRestMs then return false, "resting" end
     local item, room = R.bottle(player, state)
     if not item then return false, "full" end
@@ -107,6 +116,10 @@ activities[#activities + 1] = {id = "study", run = function(player, state, now)
     local last = state.idleStudyEnd
     local own = last and (last.cause == "cut" or last.cause == "finished" or last.cause == "context-menu")
     if own and not last.progressed and now >= last.at and now - last.at < Idle.studyRestMs then return false, "resting" end
+    -- Put down for other care (painkillers, the toilet, a leisure read): give
+    -- that care a minute to start, so the book is not picked up and put down again.
+    local care = last and Idle.otherCare[last.cause]
+    if care and now >= last.at and now - last.at < Idle.careRestMs then return false, "after-care" end
     return P.study(player, state, now)
 end}
 

@@ -106,7 +106,7 @@ end
 
 -- A skill book worth reading now, by the game's own rules in ISReadABook:
 -- the skill's next level lies within the book's levels, and its pages are not
--- all read yet (the game keeps that count per book type, on the survivor).
+-- all read yet by this survivor (the game keeps that count per book type).
 -- nil and why not, or the book with what it teaches.
 function Supplies.skillBookInfo(player, item)
     if not instanceof(item, "Literature") then return nil end
@@ -117,7 +117,8 @@ function Supplies.skillBookInfo(player, item)
     local level = player:getPerkLevel(trained.perk)
     if item:getLvlSkillTrained() > level + 1 then return nil, "too-advanced" end
     if item:getMaxLevelTrained() < level + 1 then return nil, "already-past" end
-    local read = math.max(item:getAlreadyReadPages() or 0, player:getAlreadyReadPages(item:getFullType()) or 0)
+    -- The survivor's own count: the game sets the book's from it before reading.
+    local read = player:getAlreadyReadPages(item:getFullType()) or 0
     if read >= pages then return nil, "finished" end
     local name = item:getSkillTrained()
     pcall(function() name = trained.perk:getName() or name end)

@@ -139,7 +139,7 @@ local practice = settings:getOption("practiceCare") or settings:addTickBox("prac
     "When a suitable practice is likely to help, take a bounded care break without using up a training turn. Food, water, medicine and ready reading still take priority.")
 local strictRecovery = settings:getOption("strictRecoveryTier") or settings:addTickBox("strictRecoveryTier",
     "Autopilot: strict tier targets", false,
-    "Once Autopilot starts a useful practice, keep its minimum tier pending even if that need clears. Your actions, urgent needs, and native requirements still take priority. This does not start a practice just to renew a buff.")
+    "Once Autopilot starts a useful practice, keep its minimum tier pending even if that need clears. Your actions, urgent needs, and native requirements still take priority. Building Mindfulness ahead of need, when idle, has its own switch.")
 local radius = settings:getOption("searchRadius") or settings:addSlider("searchRadius",
     "Nearby search radius (tiles)", 2, 30, 1, 10,
     "Search distance from the original training spot for each care trip. Default: 10 tiles. The route itself may be longer.")
@@ -209,14 +209,14 @@ Options.rottenRecipes = ticked("recoveryRotten")
 -- danger or input.
 local idleTicks = {}
 for _, row in ipairs({
-    {"idlePrepare", "Autopilot when idle: build Mindfulness ahead of need", "With Lifestyle: Hobbies, meditates until the Autopilot / relief Mindfulness tier is active, so stress, panic, pain and hunger are eased before they build up.",
-        "Build Mindfulness ahead of need", "Meditates up to the relief Mindfulness tier, so it is already active when stress, panic, pain or hunger come."},
+    {"idlePrepare", "Autopilot when idle: build Mindfulness ahead of need", "With Lifestyle: Hobbies, meditates until the Relief tier's Mindfulness is active, so stress, panic, pain and hunger are eased before they build up, and renews it after it lapses. Needs Use Yoga or Meditation for relief.",
+        "Build Mindfulness ahead of need", "Meditates up to the Relief tier's Mindfulness, so it is already active when stress, panic, pain or hunger come. Needs Use Yoga or Meditation for relief."},
     {"idleStudy", "Autopilot when idle: read skill books", "Reads unfinished skill books it carries or can reach without walking, for skills at the book's levels, and puts borrowed books back.",
         "Read skill books", "Unfinished skill books for skills at the book's levels, carried or within reach. Borrowed books go back."},
     {"idleStock", "Autopilot when idle: eat and drink before night", "Once each evening (19:00 to 05:00) eats and drinks what is at hand, so the night starts full.",
         "Eat and drink before night", "Once each evening, from what is at hand, so the night starts full."},
-    {"idleBottles", "Autopilot when idle: fill carried bottles at nearby water", "Walks to known clean water within the search radius when a carried bottle has half a litre or half its room free. Needs Keep carried bottles full and walking to supplies.",
-        "Fill bottles at nearby water", "Walks to known clean water within the search radius when a carried bottle is half empty."},
+    {"idleBottles", "Autopilot when idle: fill carried bottles at nearby water", "While you are away, walks to known clean water within the search radius when a carried bottle has room for half a litre, or is half empty. Needs Keep carried bottles full and walking to supplies.",
+        "Fill bottles at nearby water", "While you are away, when a carried bottle has room for half a litre. Needs Keep carried bottles full and walking to supplies."},
 }) do
     idleTicks[row[1]] = settings:getOption(row[1]) or settings:addTickBox(row[1], row[2], true, row[3])
     Options.windowText[row[1]] = {row[4], row[5]}
@@ -427,7 +427,7 @@ function Options.minimumItems(group)
 end
 
 local groupText = {
-    recovery={label="Relief tier", help="How far a practice started for a need should go."},
+    recovery={label="Relief tier", help="How far a practice started for a need should go, and the Mindfulness Autopilot builds ahead of need when idle."},
     capped={label="Tier at level 10", help="How far each practice goes once its skill is maxed."},
     rotation={label="Tier in Training both", help="How far each turn goes before switching."},
 }

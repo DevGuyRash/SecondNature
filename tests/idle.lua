@@ -22,9 +22,12 @@ Options.strictRecoveryTier=function() return false end
 Options.minimumTier=function(group,kind) return group=="recovery" and kind=="meditation" and 3 or 0 end
 function getModInfoByID(id) if id=="LifestyleHobbies" then return {getModVersion=function() return Facts.version end} end end
 function getGameSpeed() return 1 end
+-- day is the game's nights survived, which goes up at 07:00; world age counts
+-- from 07:00 too (GameTime.getWorldAgeHours in projectzomboid.jar).
 local clock={hour=9,day=3}
+local function worldAge() return clock.day*24+(clock.hour-7)%24 end
 function getGameTime() return {getNightsSurvived=function() return clock.day end,getTimeOfDay=function() return clock.hour end,
-    getWorldAgeHours=function() return clock.day*24+clock.hour end,getMinutesPerDay=function() return 60 end} end
+    getWorldAgeHours=worldAge,getMinutesPerDay=function() return 60 end} end
 Perks.Carpentry={name="Carpentry",getName=function() return "Carpentry" end}
 SkillBook.Carpentry={perk=Perks.Carpentry}
 
@@ -92,7 +95,8 @@ local function test(name,fn) fn(); n=n+1; print("PASS "..name) end
 
 test("a skill book is useful only for the level it teaches, until its pages are read",function()
     -- ISReadABook: too hard while LvlSkillTrained > level + 1; nothing left once
-    -- MaxLevelTrained < level + 1; pages are counted per book type on the survivor.
+    -- MaxLevelTrained < level + 1; pages are the survivor's own count per book type
+    -- (getDuration sets the book's count from it before reading).
     local p=survivor()
     local first=book(1,2)
     assert(Supplies.skillBookInfo(p,first).skill=="Carpentry")
@@ -100,7 +104,7 @@ test("a skill book is useful only for the level it teaches, until its pages are 
     p.carpentry=2; assert(select(2,Supplies.skillBookInfo(p,first))=="already-past")
     p.carpentry=0; assert(select(2,Supplies.skillBookInfo(p,book(3,4)))=="too-advanced")
     p.carpentry=2; assert(Supplies.skillBookInfo(p,book(3,4)))
-    p.carpentry=0; first.read=220; assert(select(2,Supplies.skillBookInfo(p,first))=="finished")
+    p.carpentry=0; first.read=220; assert(Supplies.skillBookInfo(p,first),"another survivor's reading is not this one's")
     first.read=0; p.pagesRead["Base.BookCarpentry1"]=220; assert(select(2,Supplies.skillBookInfo(p,first))=="finished")
     p.pagesRead["Base.BookCarpentry1"]=37; assert(Supplies.skillBookInfo(p,first).read==37)
     assert(Supplies.skillBookInfo(p,T.item("Literature",{skill="Fitness"}))==nil,"no SkillBook entry: leisure literature")
@@ -116,14 +120,16 @@ test("a started book first, then the lowest levels, then one already in hand",fu
     assert(Supplies.skillBook(p).item==low,"levels 1-2 before 3-4 for Carpentry 1")
     p.carpentry=2
     assert(Supplies.skillBook(p).item==high,"levels 1-2 are past at Carpentry 2")
-    local other=T.add(shelf,book(3,4,220,40)); other.fullType="Base.BookCarpentry3b"
+    local other=T.add(shelf,book(3,4)); other.fullType="Base.BookCarpentry3b"
+    p.pagesRead["Base.BookCarpentry3b"]=40
     assert(Supplies.skillBook(p).item==other,"a book already started comes first")
 end)
 
 test("evening runs from 19:00 until 05:00 and belongs to the day it began",function()
     assert(Idle.isEvening(19*60) and Idle.isEvening(23*60+59) and Idle.isEvening(0) and Idle.isEvening(4*60+59))
     assert(not Idle.isEvening(18*60+59) and not Idle.isEvening(5*60) and not Idle.isEvening(12*60) and not Idle.isEvening(nil))
-    assert(Idle.eveningKey(3*24+20,20*60)==3 and Idle.eveningKey(4*24+2,2*60)==3 and Idle.eveningKey(4*24+20,20*60)==4)
+    -- Day 3 at 20:00 and 02:00 the same night (nights still 3 until 07:00); day 4 at 20:00.
+    assert(Idle.eveningKey(3*24+13)==3 and Idle.eveningKey(3*24+19)==3 and Idle.eveningKey(4*24+13)==4)
 end)
 
 -- Prepare ahead --------------------------------------------------------------
@@ -242,6 +248,35 @@ test("a tired survivor rests before any idle work",function()
     C.stop(p)
 end)
 
+test("a spot where the survivor cannot sit is not tried again and again",function()
+    local p=survivor(6)
+    p.sitting=false
+    function p:reportEvent(event) self.postureEvents=(self.postureEvents or 0)+1 end
+    start(p)
+    steps(p,960) -- four minutes
+    assert(count(p,"Meditation")==0 and (p.postureEvents or 0)==1,"one try, then a long rest: "..tostring(p.postureEvents))
+    C.stop(p)
+end)
+
+test("bottles are filled on a walk only while away, never while backing off",function()
+    local p=survivor(0)
+    local refill,search=Options.refill,Options.searchNearby
+    Options.refill,Options.searchNearby=function() return true end,function() return true end
+    local bottle=T.add(p.inventory,T.water({capacity=1}))
+    bottle.fullType="Base.WaterBottle"; bottle.fluid.amount=.2
+    local bottles
+    for _,activity in ipairs(Idle.activities) do if activity.id=="bottles" then bottles=activity end end
+    local state={recovery=true}
+    local _,why=bottles.run(p,state,T.now)
+    assert(why=="not-away",why)
+    Presence.pin(p,true)
+    state.tripsAt,state.setbacks=T.now+60000,{at=T.now}
+    _,why=bottles.run(p,state,T.now)
+    assert(why=="backing-off",why)
+    Presence.pin(p,false)
+    Options.refill,Options.searchNearby=refill,search
+end)
+
 -- Study ------------------------------------------------------------------
 
 test("a carried skill book is read, a need puts it down, and it is not picked up while the need lasts",function()
@@ -327,9 +362,11 @@ test("in the evening a sip from what is at hand, once a night",function()
     p.values.THIRST=.06
     live(p,40)
     assert(count(p,"drink")==1,"once an evening")
-    clock.day,clock.hour=4,1
+    clock.hour=1 -- after midnight, before 07:00: still the same night
+    p.values.THIRST=.06
     live(p,40)
     assert(count(p,"drink")==1,"after midnight is still the same night")
+    clock.day=4
     clock.hour=20
     live(p,20)
     assert(count(p,"drink")==2,"and again the next evening")

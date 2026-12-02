@@ -1176,6 +1176,9 @@ function Controller.postureFailed(player,state,message)
     Log.event(player,"posture.failed","reason",message)
     local now=getTimestampMs()
     state.practiceCare,state.practiceCareNext,state.postureRetryAt=nil,now+120000,now+60000
+    local goal=state.recoveryTier
+    -- Built ahead of need: it rests like any refusal, or it would sit and fail again at once.
+    if goal and goal.prepare then Controller.endRecoveryTier(state,goal,now,"failed",message) end
     state.recoveryTier=nil
     setPhase(state,"recovery-idle","Could not change posture here. Autopilot keeps watching.")
 end
@@ -3237,21 +3240,30 @@ end
 
 -- ------------------------------------------------------------- idle study
 
+-- The survivor's own count, as the game reads it (ISReadABook:getDuration).
 local function pagesRead(player,item)
-    return math.max(item:getAlreadyReadPages() or 0,player:getAlreadyReadPages(item:getFullType()) or 0)
+    return player:getAlreadyReadPages(item:getFullType()) or 0
 end
 
 -- Idle time: read a skill book for a skill at its levels. One out of reach of
 -- the hands is borrowed and goes back once the reading ends, however it ends.
 function Controller.study(player,state,now)
     if player:tooDarkToRead() then return false,"too-dark" end
+    -- Looking through every bag and shelf in reach is not free: when it found
+    -- nothing, look again in a while, unless the survivor has moved.
+    local here=player:getSquare()
+    local last=state.studyScan
+    if last and last.square==here and now>=last.at and now-last.at<30000 then return false,last.why end
     local book,counts,why=Supplies.skillBook(player)
     if not book then
         local passed={}
         for key,value in pairs(counts or {}) do if key~="seen" then passed[#passed+1]=key.."="..value end end
         table.sort(passed)
-        return false,why or (counts and counts.seen>0 and "none-useful("..table.concat(passed,",")..")" or "no-skill-books")
+        why=why or (counts and counts.seen>0 and "none-useful("..table.concat(passed,",")..")" or "no-skill-books")
+        state.studyScan={at=now,square=here,why=why}
+        return false,why
     end
+    state.studyScan=nil
     local item=book.item
     local loan=not book.inHand and loanFor(player,state,item) or nil
     if loan then loan.defer=true end
@@ -3443,6 +3455,7 @@ function Controller.prepareReady(player,state,now)
             or not WellnessInfo.supported() then return nil,"no-mindfulness" end
     if state.recoveryTier then return nil,"tier-pending" end
     if state.idlePrepareNext and now<state.idlePrepareNext and state.idlePrepareNext-now<=1800000 then return nil,"resting" end
+    if state.postureRetryAt and now<state.postureRetryAt and now>=state.postureRetryAt-60000 then return nil,"posture-failed" end
     local med=levels(player)
     local selected=Options.minimumTier("recovery","meditation")
     if selected==0 then return nil,"no-relief-tier" end

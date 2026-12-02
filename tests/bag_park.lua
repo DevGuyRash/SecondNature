@@ -83,6 +83,9 @@ local function survivor(capacity, max, worn, level)
     return self
 end
 
+-- A plan with nothing to set down: every bag stays with the survivor, to go back on after.
+local function keepsAll(plan) return plan ~= nil and #plan.bags == 0 and #plan.keep > 0 end
+
 local function carry(player, bag) bag.container = player.inventory; player.inventory.items = {bag} end
 local function lay(bag, sq)
     local world = {getItem = function() return bag end}
@@ -118,7 +121,7 @@ do
     assert(#plan.bags == 1 and plan.bags[1].slot == "Back" and near(plan.after, 1.4) and plan.limit == 10 and plan.why == "load")
     -- Sat for Meditation the load costs nothing: kept, unless the inventory
     -- cannot hold it (20 here: 24.4 is past it, so it is set down after all).
-    assert(BagPark.plan(player, "meditation") == nil, "sitting, the weight costs nothing")
+    assert(keepsAll(BagPark.plan(player, "meditation")), "sitting, the weight costs nothing")
     player.inventory.cap = 20
     plan = BagPark.plan(player, "meditation")
     assert(plan and #plan.bags == 1 and plan.why == "room")
@@ -134,7 +137,7 @@ do
     -- 8.5 - 1 + 1.4 (the axe out of hand) = 8.9.
     local light = item("InventoryContainer", 1, 2)
     player = survivor(8.5, 10, {{item = light, slot = "Back"}})
-    assert(BagPark.plan(player, "yoga") == nil, "9.5 standing is under 12.5: Lifestyle takes it off as usual")
+    assert(keepsAll(BagPark.plan(player, "yoga")), "9.5 standing is under 12.5: Lifestyle takes it off as usual")
     player.primary, player.inventory.cap = axe, 10
     plan = BagPark.plan(player, "meditation")
     assert(plan and near(plan.after, 8.9), "11.5 does not fit in 10")
@@ -143,7 +146,7 @@ do
     -- as 50 against 50: it fits (with the axe it would be 51.4).
     player = survivor(47, 10, {{item = light, slot = "Back"}})
     player.primary, player.inventory.cap = axe, 50
-    assert(BagPark.plan(player, "meditation") == nil, "the hands come later")
+    assert(keepsAll(BagPark.plan(player, "meditation")), "the hands come later")
     -- Exactly 1.25 x 10 standing already stops endurance coming back: at 11.5
     -- the bag off makes 12.5, so it goes down.
     plan = BagPark.plan(survivor(11.5, 10, {{item = light, slot = "Back"}}), "yoga")
@@ -341,6 +344,42 @@ do
     queued = {}
     local kind, queue = BagPark.next(player, receipt)
     assert(kind == "wear"); queue(); assert(queued[1].wear == small, "the kept bag goes on first")
+end
+do
+    -- Nothing to set down at all: the bags Lifestyle takes off are still
+    -- recorded, so they go back on after the job.
+    local light = item("InventoryContainer", 1, 2)
+    local player = survivor(5, 10, {{item = light, slot = "Back"}})
+    local receipt = BagPark.keep(player, BagPark.plan(player, "yoga"), nil)
+    assert(receipt and #receipt.bags == 1 and receipt.bags[1].kept and receipt.bags[1].at == nil)
+    player.worn = {}
+    carry(player, light)
+    queued = {}
+    local kind, queue = BagPark.next(player, receipt)
+    assert(kind == "wear"); queue(); assert(queued[1].wear == light)
+    -- Planned again before the session starts (a cycle, or more carried):
+    -- the bag is recorded once, the newest way. Kept, then placed: one placed entry.
+    local big, small = item("InventoryContainer", 3, 15), item("InventoryContainer", 1, 4)
+    player = survivor(10, 10, {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}})
+    receipt = BagPark.keep(player, {bags = {}, keep = {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}}}, nil)
+    receipt = BagPark.keep(player, {bags = {}, keep = {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}}}, receipt)
+    assert(#receipt.bags == 2, "the same bags kept twice are recorded once: " .. #receipt.bags)
+    receipt = BagPark.queuePlace(player, BagPark.plan(player, "yoga"), receipt)
+    local seen = {}
+    for _, entry in ipairs(receipt.bags) do seen[entry.id] = (seen[entry.id] or 0) + 1 end
+    assert(#receipt.bags == 2 and seen[big:getID()] == 1 and seen[small:getID()] == 1)
+    for _, entry in ipairs(receipt.bags) do
+        if entry.id == big:getID() then assert(entry.at and not entry.kept, "the big one is now a placed one") end
+    end
+    -- A kept bag the game dropped after all, too heavy to pick back up: its
+    -- spot is remembered, and the player told it was dropped (not placed).
+    local pack = item("InventoryContainer", 1, 2)
+    player = survivor(0, 10, {})
+    lay(pack, player.here)
+    player.inventory.room = false
+    receipt = {bags = {{id = pack:getID(), fullType = pack:getFullType(), slot = "Back", kept = true}}}
+    assert(BagPark.next(player, receipt) == "done")
+    assert(receipt.bags[1].at and receipt.bags[1].at.x == 10 and receipt.notice:find("dropped", 1, true) and not receipt.notice:find("not cleaned up", 1, true), tostring(receipt.notice))
 end
 print("PASS kept bags go back on after the job too")
 

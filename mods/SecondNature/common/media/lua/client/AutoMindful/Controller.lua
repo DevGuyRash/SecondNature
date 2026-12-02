@@ -822,7 +822,9 @@ function Controller.restoreBags(player, state, now)
     end
     -- How putting them back on went: any notice it raised, or that they are back on.
     if not Controller.logBagNotices(state, "bags-not-restored") then
-        Decisions.note(state, "bags-restored", "The bags Second Nature set down are back on.")
+        local placed = false
+        for _, entry in ipairs(receipt.bags) do if not entry.kept then placed = true end end
+        Decisions.note(state, "bags-restored", placed and "The bags Second Nature set down are back on." or "Your bags are back on.")
     end
     state.bagPark, state.bagNotice = nil, receipt.notice
     BagPark.close(player, receipt)
@@ -2414,6 +2416,11 @@ local function train(player, state, kind, bridge, course)
     if state.bagPark then state.bagPark.placed = nil end
     if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
     local bags = not course and BagPark.plan(player, kind)
+    -- Nothing to set down: Lifestyle takes the bags off, and they go back on after the job.
+    if bags and #bags.bags == 0 then
+        state.bagPark = BagPark.keep(player, bags, state.bagPark) or state.bagPark
+        bags = nil
+    end
     if bags then
         local receipt
         local names = {}

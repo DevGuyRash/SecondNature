@@ -243,6 +243,7 @@ end)
 test("zombies in view end the meditation and the read, and nothing idle starts meanwhile",function()
     local p=survivor(6)
     start(p)
+    C.setAway(p,true) -- away: only the danger itself can hold idle work back
     local a=await(p,"Meditation")
     p.zombies=1
     steps(p,8)

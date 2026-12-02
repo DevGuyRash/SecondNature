@@ -284,6 +284,8 @@ end
 function Recovery.readGuard(player, state)
     local level, reason = Danger.read(player)
     state.guard = nil
+    -- Zombies or fire, whichever path handles them: optional work waits a while after the last of it.
+    if level ~= "clear" then state.dangerSeenAt = getTimestampMs() end
     if level == "engaged" then return level, reason end
     if state.recovery and player:getVehicle() then
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
@@ -1069,7 +1071,6 @@ end
 -- sleep. Eating, drinking, bandaging and a painkiller from where you are.
 function Recovery.guarded(player, state, now)
     local guard = state.guard
-    state.dangerSeenAt = now -- optional work waits a while after the last of it
     P.sampleIdle(state, now)
     Recovery.parkTrip(state)
     if Recovery.firstAid(player, state, now) then return end

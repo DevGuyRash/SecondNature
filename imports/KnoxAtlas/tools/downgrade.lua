@@ -188,6 +188,8 @@ if hasSightings and Sightings.see then Sightings.see((mode == "write" or mode ==
 local Journal, Revisit = require "KnoxAtlas/Journal", require "KnoxAtlas/Revisit"
 Journal.add(crate, { at = age, since = age - 24.5, added = { ["Base.NailsBox"] = 2 }, removed = {}, others = mp and "unseen" or nil }, age, nil)
 Revisit.observe(Revisit.groupKey("1/1/1", mp, "kitchen", 24.5), "b-" .. tag, age, true, crate.key, age - 24.5)
+-- Exercise the fallback file too; older trees do not have this API.
+if Revisit.Mechanics then Revisit.weigh(age - 24.5, age, true) end
 -- Other players seen came with format 4, in multiplayer only.
 local hasOthers, Others = pcall(require, "KnoxAtlas/Others")
 if mp and hasOthers and Others.saw then Others.saw((mode == "write" or mode == "fail") and 100 or 7000, 100, nil, age) end

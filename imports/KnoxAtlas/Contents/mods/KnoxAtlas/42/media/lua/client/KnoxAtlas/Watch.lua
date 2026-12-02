@@ -334,7 +334,7 @@ local function see(container, why, fresh)
             local outcome = Revisit.observe(key, record.building, record.at, found, record.key, old.at)
             -- Only where the rules cannot be read is the interval guessed at.
             local rules = Restock.rules()
-            if outcome == "counted" and (not rules or rules.interval == nil) then Revisit.weigh(record.at - old.at, found) end
+            if outcome == "counted" and (not rules or rules.interval == nil) then Revisit.weigh(old.at, record.at, found) end
             Log.debug("revisit", { key = key, found = found, outcome = outcome, hours = Util.round(record.at - old.at), container = record.key, others = others })
         end
     end

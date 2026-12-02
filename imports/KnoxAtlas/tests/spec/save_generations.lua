@@ -1295,4 +1295,59 @@ test("the rest of the memory is clean only when every part of it was written and
     end
 end)
 
+test("a periodic round keeps fallback support paired with its revisit snapshot", function()
+    for _, nextRound in ipairs({ false, true }) do
+        disk, failing, crashAt, crashed, during = copy(S0), {}, nil, false, nil
+        reload(100)
+        local function observe(n)
+            eq(Revisit.observe(KIND .. "|mp|kitchen|1", "fallback" .. n, 100 + n / 10, true), "counted")
+            Revisit.weigh(76, 100, true)
+        end
+        observe(1) observe(2)
+        hour = 100.7
+        -- The revisit cut has been taken, but keptFiles has not run yet.
+        watch = { pattern = "/revisit.new", fn = function() observe(3) end }
+        periodic()
+        eq(watch.done, true)
+        watch = nil
+        eq(Revisit.hypothesis().n, 3)
+        eq(Revisit.Mechanics.dirty, true, "the third observation waits for the next round")
+        if nextRound then periodic() end
+        reload(101)
+        -- Two observations precede the first cut; exactly one more precedes the second.
+        eq(Revisit.hypothesis().n, nextRound and 3 or 2)
+        eq(Revisit.scores[KIND .. "|mp"].n, nextRound and 3 or 2)
+        eq(#Revisit.Mechanics.entries, 1)
+        eq(string.sub(Revisit.Mechanics.entries[1].id, 1, 9) == "unpaired/", false)
+    end
+end)
+
+test("a genuinely interrupted pair keeps fallback support apart on reload", function()
+    disk, failing, crashAt, crashed, during = copy(S0), {}, nil, false, nil
+    reload(100)
+    eq(Revisit.observe(KIND .. "|mp|kitchen|1", "fallback", 100.5, true), "counted")
+    Revisit.weigh(76, 100, true)
+    failing = { ["/revisit."] = true }
+    periodic()
+    failing = {}
+    reload(101)
+    eq(#Revisit.Mechanics.entries, 1)
+    eq(string.sub(Revisit.Mechanics.entries[1].id, 1, 9), "unpaired/")
+    eq(Revisit.Mechanics.entries[1].h.n, 1, "support is retained rather than discarded")
+    eq(Revisit.hypothesis().n, 0, "unmatched counts cannot certify the old support")
+end)
+
+test("a full save cancelling a round still writes its early mechanics snapshot", function()
+    disk, failing, crashAt, crashed, during = copy(S0), {}, nil, false, nil
+    reload(100)
+    eq(Revisit.observe(KIND .. "|mp|kitchen|1", "fallback", 100.5, true), "counted")
+    Revisit.weigh(76, 100, true)
+    Game.saveSoon()
+    eq(Work.busy("derivedSave"), true)
+    eq(Revisit.Mechanics.dirty, false, "captured by the pending round")
+    full()
+    reload(101)
+    eq(Revisit.hypothesis().n, 1, "the cancelled snapshot was made dirty and saved synchronously")
+end)
+
 T.finish()

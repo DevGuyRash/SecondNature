@@ -29,6 +29,131 @@ local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 
     -- How many groups each scope (generation and mode) has: a scope with none keeps no scores.
     scopeGroups = {} }
 
+-- Kept in a file older versions never open: adding row kinds or fields to revisit.txt
+-- would be lost on downgrade. Four generations, in creation order; oldest goes first.
+Revisit.MOST_HYPOTHESES = 4
+local Mechanics = { entries = {}, dirty = false }
+Revisit.Mechanics = Mechanics
+local legacyHypo = { w = { 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125 }, n = 0 }
+
+local function hypothesisId()
+    return Revisit.generation(Revisit.rulesSeen) .. "/s" .. Revisit.rulesSerial .. "/w" .. Revisit.worldEpoch
+end
+
+local function keepHypothesis(id, h)
+    if #Mechanics.entries >= Revisit.MOST_HYPOTHESES then
+        local old = table.remove(Mechanics.entries, 1)
+        require("KnoxAtlas/Log").info("revisit", { what = "hypothesis generation let go", generation = old.id, why = "oldest at generation limit" })
+    end
+    Mechanics.entries[#Mechanics.entries + 1] = { id = id, h = h }
+    Mechanics.dirty = true
+end
+
+local function activateHypothesis()
+    local id = hypothesisId()
+    for _, entry in ipairs(Mechanics.entries) do
+        if entry.id == id then Revisit.hypo = entry.h return end
+    end
+    Revisit.hypo = Hypotheses.new()
+end
+
+function Revisit.hypothesis()
+    local id = hypothesisId()
+    for _, entry in ipairs(Mechanics.entries) do
+        if entry.id == id then Revisit.hypo = entry.h return entry.h end
+    end
+    local h = Hypotheses.new()
+    keepHypothesis(id, h)
+    Revisit.hypo = h
+    return h
+end
+
+function Mechanics.accept(row)
+    if (row.proof ~= nil and type(row.proof) ~= "string") or type(row.id) ~= "string" or type(row.h) ~= "table" or not Util.whole(row.h.n, 0, 1e12) then return nil end
+    local h = row.h
+    if not h.c then
+        if row.id ~= "unknown legacy" and string.sub(row.id, 1, 7) ~= "legacy/" then return nil end
+        if type(h.w) ~= "table" or #h.w ~= Hypotheses.SIZE then return nil end
+        local sum = 0
+        for _, w in ipairs(h.w) do if not Util.num(w, 0, 1) then return nil end sum = sum + w end
+        return sum > 0 and row or nil
+    end
+    if type(h.c) ~= "table" or #h.c < 2 or #h.c > Hypotheses.MAX_PERIODS or type(h.phase) ~= "table" or #h.phase ~= #h.c * Hypotheses.PHASES
+        or not Util.num(h.never, 0, 1) or not Util.num(h.other, 0, 1) then return nil end
+    local sum = h.never + h.other
+    for i, c in ipairs(h.c) do if not Util.num(c, 1e-12, 1e12) or (i > 1 and c <= h.c[i - 1]) then return nil end end
+    for _, w in ipairs(h.phase) do if not Util.num(w, 0, 1) then return nil end sum = sum + w end
+    if math.abs(sum - 1) > 0.0001 then return nil end
+    return row
+end
+
+-- The sidecar and revisit.txt are separate atomic writes. A different cut of the
+-- revisit counts cannot certify which baselines the sidecar already learned from.
+-- Retain that support apart on load rather than applying an observation twice.
+local function revisitProof()
+    local ids, proof = {}, {}
+    for id in pairs(Revisit.scores) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do proof[#proof + 1] = { id, Revisit.scores[id].n } end
+    return Json.encode(proof)
+end
+
+function Mechanics.rowsJob()
+    local out, rows, i = {}, {}, 1
+    -- At most four small states; snapshot now so later updates cannot change the cut.
+    local entries, proof = {}, revisitProof()
+    for _, entry in ipairs(Mechanics.entries) do
+        local h, copy = entry.h, { n = entry.h.n, w = {} }
+        for k, v in ipairs(h.w) do copy.w[k] = v end
+        if h.c then
+            copy.c, copy.phase, copy.never, copy.other = {}, {}, h.never, h.other
+            for k, v in ipairs(h.c) do copy.c[k] = v end
+            for k, v in ipairs(h.phase) do copy.phase[k] = v end
+        end
+        entries[#entries + 1] = { id = entry.id, h = copy, proof = proof }
+    end
+    return function()
+        if entries[i] then rows[#rows + 1] = entries[i] i = i + 1 return false end
+        out.rows = rows
+        return true
+    end, out
+end
+function Mechanics.rows()
+    local step, out = Mechanics.rowsJob()
+    while not step() do end
+    return out.rows
+end
+function Mechanics.reset()
+    Mechanics.entries, Mechanics.dirty = {}, false
+end
+function Mechanics.load(rows)
+    Mechanics.entries = {}
+    local proof = revisitProof()
+    for _, row in ipairs(rows or {}) do
+        if Mechanics.accept(row) then
+            if row.h.c then
+                -- Legacy shares are derived from validated phase support, not trusted input.
+                row.h.w = {}
+                Hypotheses.project(row.h)
+            end
+            local id = row.id
+            if row.h.c and row.proof ~= proof and string.sub(id, 1, 9) ~= "unpaired/" then
+                id = "unpaired/" .. id
+                require("KnoxAtlas/Log").warn("revisit", { what = "hypothesis support kept apart", generation = row.id, why = "saved revisit counts do not match" })
+            end
+            keepHypothesis(id, row.h)
+        end
+    end
+    -- A single accumulator may already contain earlier generations. Its current rules
+    -- are knowable only with no recorded changes; even then it has no phase history.
+    if #Mechanics.entries == 0 and legacyHypo.n > 0 then
+        local known = Revisit.rulesSeen and Revisit.world and Revisit.rulesSerial == 0 and Revisit.rulesEpoch == 0 and Revisit.worldEpoch == 0
+        keepHypothesis(known and ("legacy/" .. hypothesisId()) or "unknown legacy", legacyHypo)
+    end
+    Mechanics.dirty = #Mechanics.entries > 0
+    activateHypothesis()
+end
+
 Revisit.BUCKETS = { 24, 72, 168, 720 } -- hours: under a day, three days, a week, a month, more
 Revisit.WINDOW = 24 -- hours: revisits in one building within one window are one outcome
 Revisit.GATE = { outcomes = 100, buildings = 20, windows = 5 }
@@ -230,8 +355,9 @@ end
 
 -- When the loot rules cannot be read, each counted revisit also weighs what the respawn
 -- interval could be (Hypotheses). `hours` is the time since the visit before.
-function Revisit.weigh(hours, found)
-    Hypotheses.observe(Revisit.hypo, hours, found)
+function Revisit.weigh(l, u, found)
+    Hypotheses.observe(Revisit.hypothesis(), l, u, found)
+    Mechanics.dirty = true
     Revisit.dirty = true
 end
 
@@ -385,11 +511,12 @@ function Revisit.noteWorld(profile)
     local same = old ~= nil
     for _, name in ipairs(Revisit.WORLD) do if (old and old[name]) ~= merged[name] then same = false end end
     Revisit.world = merged
-    if #changed > 0 then Revisit.worldEpoch = Revisit.worldEpoch + 1 end
+    if #changed > 0 then Revisit.worldEpoch = Revisit.worldEpoch + 1 Revisit.hypo = Hypotheses.new() end
     if #changed > 0 or not same then
         Revisit.dirty = true
         Revisit.version = Revisit.version + 1
     end
+    activateHypothesis()
     if not old then return "first", changed end
     return #changed > 0 and "changed" or "same", changed
 end
@@ -415,7 +542,7 @@ function Revisit.noteRules(rules)
     local fresh = old == nil
     for _, name in ipairs(Revisit.RULES) do if old and old[name] ~= merged[name] then fresh = true end end
     Revisit.rulesSeen = merged
-    if #changed > 0 then Revisit.rulesSerial = Revisit.rulesSerial + 1 end
+    if #changed > 0 then Revisit.rulesSerial = Revisit.rulesSerial + 1 Revisit.hypo = Hypotheses.new() end
     -- Only a change the key does not carry needs a generation of its own.
     local others = false
     for _, name in ipairs(changed) do if name == "construction" or name == "safehouse" then others = true end end
@@ -424,6 +551,7 @@ function Revisit.noteRules(rules)
         Revisit.dirty = true
         Revisit.version = Revisit.version + 1
     end
+    activateHypothesis()
     if not old then return "first", changed end
     return #changed > 0 and "changed" or "same", changed
 end
@@ -446,8 +574,8 @@ local function counted()
     end
     -- A copy: the weights change in place, and the rows may be written over several frames.
     local hw = {}
-    for k, v in ipairs(Revisit.hypo.w) do hw[k] = v end
-    rows[#rows + 1] = { t = "hypo", w = hw, n = Revisit.hypo.n }
+    for k, v in ipairs(legacyHypo.w) do hw[k] = v end
+    rows[#rows + 1] = { t = "hypo", w = hw, n = legacyHypo.n }
     if Revisit.world or Revisit.worldEpoch > 0 then
         local w = Revisit.world or {}
         rows[#rows + 1] = { t = "world", epoch = Revisit.worldEpoch, maps = w.maps, seed = w.seed, cells = w.cells }
@@ -543,7 +671,7 @@ function Revisit.load(rows)
             link(row.key, true)
             groups = groups + 1
         elseif row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
-            Revisit.hypo = { w = row.w, n = row.n }
+            legacyHypo = { w = row.w, n = row.n }
         elseif row.t == "world" and Revisit.accept(row) then
             Revisit.worldEpoch, Revisit.world = row.epoch, { maps = row.maps, seed = row.seed, cells = row.cells }
         elseif row.t == "rules" and Revisit.accept(row) then
@@ -564,6 +692,8 @@ function Revisit.load(rows)
 end
 
 function Revisit.reset()
+    Mechanics.entries, Mechanics.dirty = {}, false
+    legacyHypo = { w = { 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125 }, n = 0 }
     Revisit.groups, Revisit.scores, Revisit.hypo, Revisit.members = {}, {}, Hypotheses.new(), {}
     Revisit.worldEpoch, Revisit.rulesEpoch, Revisit.world, Revisit.rulesSeen, Revisit.rulesSerial, Revisit.scopeGroups = 0, 0, nil, nil, 0, {}
     Revisit.seen, Revisit.seenCount, Revisit.dirty, Revisit.order, Revisit.head, Revisit.tail = {}, 0, false, {}, 1, 0

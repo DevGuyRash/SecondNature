@@ -931,6 +931,7 @@ Game.KEPT = {
             if gap then Log.info("journal", { what = "gap since last session", why = gap.why, since = gap.since, now = now }) end
         end },
     { name = "revisit", module = require "KnoxAtlas/Revisit" },
+    { name = "mechanics", module = Revisit.Mechanics },
     { name = "travel", module = require "KnoxAtlas/Travel" },
     -- The statistics of the estimate that counts road speed: a file an older version does not know (Travel.Road).
     { name = "roadtravel", module = require("KnoxAtlas/Travel").Road },
@@ -1244,10 +1245,10 @@ for _, name in ipairs(Rounds.FILES) do OWN[name] = true end
 -- point leaves one newer or older than the memory in a way that has to be said), and are written the way every file is (Store.saveJob: a copy beside the old one, read back, then the other; none of it where
 -- the store is read-only or the file is blocked, which is left dirty and not asked again every round). The drafts have a routine of their own, and the watch list
 -- is written by Game.saveWatched as soon as it changes, and by the round calling that same function when it is still dirty (one writer, synchronous: no snapshot that can be older than the list).
-local function keptFiles()
+local function keptFiles(early)
     local list = {}
     for _, k in ipairs(Game.KEPT) do
-        if not OWN[k.name] and k.name ~= "drafts" and k.name ~= "watched" and k.module.dirty and not Store.readOnly and not Store.blocked[k.name] then
+        if (k.name == "mechanics") == early and not OWN[k.name] and k.name ~= "drafts" and k.name ~= "watched" and k.module.dirty and not Store.readOnly and not Store.blocked[k.name] then
             local file = { name = k.name, module = k.module }
             if k.module.rowsJob then
                 file.rowsStep, file.rowsOut = k.module.rowsJob()
@@ -1358,6 +1359,8 @@ local function saveDerived()
             stamped[name] = { r = round, at = takenAt }
         end
     end
+    -- Mechanics learned from these revisit counts must carry the same cut and proof.
+    local earlyKept = keptFiles(true)
     local frozen = Memory.cutBegin()
     local memory = frozenDirty(frozen)
     -- Nothing of the memory waits to be written: what the cells hold is the memory (a round that was cut short and
@@ -1380,6 +1383,7 @@ local function saveDerived()
         if kout then kout.stop() end
         frozen.stop()
         for j = i, #files do files[j].module.dirty = true end
+        if not kept then for _, file in ipairs(earlyKept) do file.module.dirty = true end end
         if kept then for j = ki, #kept do kept[j].module.dirty = true end end
     end
     derivedSaving = { stop = release }
@@ -1448,7 +1452,8 @@ local function saveDerived()
                 -- The watch list has one writer, Game.saveWatched, called here too so that a write that failed is tried again (it is called
                 -- only when the list changes): synchronous, at most 50 rows, and always the list as it is now.
                 if Watched.dirty then Game.saveWatched() end
-                kept = keptFiles()
+                kept = earlyKept
+                for _, file in ipairs(keptFiles(false)) do kept[#kept + 1] = file end
                 return false
             end
             local file = kept[ki]

@@ -321,7 +321,7 @@ test("a change in the loot rules, during play or between sessions, is noticed an
     eq(Revisit.accept({ t = "rules", epoch = 1, construction = "yes" }), nil)
     Revisit.reset()
 end)
-test("every change of the loot rules, A to B and back to A, is a new serial; a changed world does not throw away what was weighed about the interval", function()
+test("every change of the loot rules, A to B and back to A, is a new serial; a changed world keeps hypothesis evidence apart", function()
     Revisit.reset()
     local a = { interval = 168, maxItems = 5, seenHours = 0, construction = true, safehouse = false }
     local b = { interval = 72, maxItems = 5, seenHours = 0, construction = true, safehouse = false }
@@ -335,7 +335,8 @@ test("every change of the loot rules, A to B and back to A, is a new serial; a c
     Revisit.weigh(100, true) Revisit.weigh(100, true)
     local n = Revisit.hypo.n
     Revisit.noteWorld({ maps = "A" }) Revisit.noteWorld({ maps = "B" })
-    eq(Revisit.hypo.n, n, "what was weighed is kept: the interval is a rule of the server, not of how the world was generated")
+    eq(Revisit.hypothesis().n, 0, "a changed world starts without evidence")
+    eq(Revisit.Mechanics.entries[1].h.n, n, "old evidence is retained apart")
     Revisit.reset()
 end)
 test("a generation that is no longer used does not leave its scores behind, nor an empty parent", function()

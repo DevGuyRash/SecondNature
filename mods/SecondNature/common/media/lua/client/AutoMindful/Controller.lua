@@ -47,6 +47,8 @@ local Controller = {}
 AutoMindful.Controller = Controller
 local states = {}
 -- A mode's name for cards and notices; the registry holds the wording.
+-- The code a skill's Lifestyle gate is recorded under; the entry declares it.
+local function gateCode(kind) return Registry.gatePhase(kind) end
 local function modeTitle(mode) return Registry.sessionTitle(mode) or tostring(mode) end
 local tierAttempts, tierWorkMs, tierWaitingMs = 4, 480000, 480000
 local recoveryTierMs = {[1]=90000, [2]=240000, [3]=420000}
@@ -1246,7 +1248,7 @@ end
 
 local function restForYoga(player, state, reason)
     if sit(player, state) then
-        setPhase(state, "resting", "Resting until Lifestyle's endurance requirement for yoga is met.", "yoga-gate", reason)
+        setPhase(state, "resting", "Resting until Lifestyle's endurance requirement for yoga is met.", gateCode("yoga"), reason)
     end
 end
 
@@ -2381,10 +2383,10 @@ local function train(player, state, kind, bridge, course)
             if state.cycle then
                 state.cycle.gates.meditation=gate
                 noteCycle(state,"recheck","meditation",nil)
-                Decisions.transition(state,state.phase,"meditation-gate",gate.reason)
+                Decisions.transition(state,state.phase,gateCode("meditation"),gate.reason)
                 return
             end
-            Controller.giveUp(player,gate.reason,"meditation-gate",gate.reason)
+            Controller.giveUp(player,gate.reason,gateCode("meditation"),gate.reason)
             return
         end
     else
@@ -2396,7 +2398,7 @@ local function train(player, state, kind, bridge, course)
         if not gate.ready then
             if not course then
                 noteCycle(state,"recheck","yoga",nil)
-                Decisions.transition(state,state.phase,"yoga-gate",gate.reason)
+                Decisions.transition(state,state.phase,gateCode("yoga"),gate.reason)
             end
             return false
         end
@@ -3082,7 +3084,7 @@ local function waitForYoga(player,state,gate,bored)
         restForYoga(player,state,gate.reason)
     elseif gate.kind=="embarrassment" and sit(player,state) then
         setPhase(state,"recovering",bored and "Waiting for embarrassment to fade so yoga can relieve boredom."
-            or "Waiting for Lifestyle embarrassment to fade before the next yoga session.", "yoga-gate",gate.reason)
+            or "Waiting for Lifestyle embarrassment to fade before the next yoga session.", gateCode("yoga"),gate.reason)
     end
 end
 
@@ -3577,13 +3579,13 @@ function Controller.waitTierGate(player,state,goal,gate)
             or budget(goal,getTimestampMs(),"waitAt","waitMs")>=tierWaitingMs then
         local reason="Lifestyle kept blocking the selected tier practice."
         if state.tierGoal then Controller.giveUp(player,reason.." Check its requirements, then start again.",
-            goal.kind.."-gate",gate.reason)
+            gateCode(goal.kind),gate.reason)
         else Controller.suspendTurnTier(state,goal,reason) end
         return
     end
     if goal.kind=="yoga" and gate.temporary then waitForYoga(player,state,gate,false)
     else setPhase(state,"recovering","Waiting for Lifestyle to allow the tier practice. Other actions can take over.",
-        goal.kind.."-gate",gate.reason) end
+        gateCode(goal.kind),gate.reason) end
 end
 
 local function advanceTierGoal(player,state)
@@ -3616,7 +3618,7 @@ local function advanceTierGoal(player,state)
     local gate=goal.kind=="meditation" and meditationGate(player) or yogaAdmission(player)
     if gate.ready then train(player,state,goal.kind); return end
     if gate.temporary then Controller.waitTierGate(player,state,goal,gate); return end
-    Controller.giveUp(player,gate.reason or "Lifestyle blocked the selected practice.",goal.kind.."-gate",gate.reason)
+    Controller.giveUp(player,gate.reason or "Lifestyle blocked the selected practice.",gateCode(goal.kind),gate.reason)
 end
 
 local function configuredTierGroup(state)
@@ -3830,24 +3832,24 @@ local function advance(player, state)
     if state.backgroundPractice then
         local gate=preferred=="yoga" and y or m
         setPhase(state,"recovering","Waiting until the selected practice is available. Other actions can take over.",
-            preferred=="yoga" and "yoga-gate" or "meditation-gate",gate.reason)
+            gateCode(preferred=="yoga" and "yoga" or "meditation"),gate.reason)
         return
     end
     if boredBlock then
         if state.practiceCareRelieved and y.ready and state.practiceCareNext and now<state.practiceCareNext
                 and (not Options.practiceCare or Options.practiceCare()) then
             setPhase(state,"recovering","Yoga eased boredom but Meditation is still blocked. Waiting briefly before trying care again.",
-                "meditation-gate",m.reason)
+                gateCode("meditation"),m.reason)
             return
         end
         Controller.giveUp(player,"Lifestyle blocked meditation because boredom is too high. "
             ..(player:tooDarkToRead() and "Move to a lit spot to read. " or "Bring eligible leisure literature. ")
             ..(state.mode=="both" and "Yoga is currently unavailable." or "Select Train both if you also want yoga."),
-            "meditation-gate",m.reason)
+            gateCode("meditation"),m.reason)
     else
         local reason=needsYoga and y.reason or m.reason
         Controller.giveUp(player,reason or "The selected practice is unavailable. Check Lifestyle's requirements.",
-            needsYoga and "yoga-gate" or "meditation-gate",reason)
+            gateCode(needsYoga and "yoga" or "meditation"),reason)
     end
 end
 

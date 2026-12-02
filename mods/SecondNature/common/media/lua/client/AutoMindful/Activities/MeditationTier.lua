@@ -2,5 +2,5 @@
 -- colour and icon are Meditation's own.
 return {
     id = "meditateTo", kind = "training", parent = "meditation", listed = false, tierKind = "meditation", family = "Mindfulness",
-    cardXP = false, run = function(ctx) return ctx.advanceTierGoal(ctx.player, ctx.state) end,
+    cardXP = false, dispatch = "controller", run = function(ctx) return ctx.advanceTierGoal(ctx.player, ctx.state) end,
 }

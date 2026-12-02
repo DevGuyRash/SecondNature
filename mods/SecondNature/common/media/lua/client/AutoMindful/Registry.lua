@@ -12,6 +12,8 @@ local entries, order = {}, {}
 Registry.rejected = {}
 -- Phase codes the Log tab already words (DecisionHistory reserves them).
 local reserved = {}
+-- True while the built-in declarations load; only they may declare dispatch.
+local loading = true
 
 local kinds = {job=true, training=true, chore=true}
 local exposures = {still=true, moving=true, outdoor=true}
@@ -40,10 +42,12 @@ local function labels(value)
     for code, label in pairs(value) do if not text(code) or not text(label) then return false end end
     return true
 end
+-- r, g, b and a, each a real number from 0 to 1 (NaN fails v == v).
 local function colour(value)
     if type(value) ~= "table" then return false end
     for _, part in ipairs({"r", "g", "b", "a"}) do
-        if type(rawget(value, part)) ~= "number" then return false end
+        local v = rawget(value, part)
+        if type(v) ~= "number" or v ~= v or v < 0 or v > 1 then return false end
     end
     return true
 end
@@ -64,9 +68,10 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   offer             function(status) -> whether the Start list shows it now
 --   listed            false keeps it out of the Start list
 --   idle              true: an Autopilot idle step, not a job the Controller starts
---   run               how it runs; only an entry with one can be started. R1's
---                     adapters name the Controller's existing path; the Controller
---                     still dispatches by mode until R2's runner calls run
+--   run               how it runs: R1's adapters name the Controller's existing path
+--   dispatch          "controller": the Controller itself dispatches this mode.
+--                     Only the built-in entries may say so; until R2's runner calls
+--                     run, an entry without it cannot be started
 --   needs             "lifestyle": cannot be listed without Lifestyle
 --   readsFirst        its Lifestyle gate waits for reading when bored
 --   work              its id is a phase of practice, driven by a native action
@@ -86,7 +91,7 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   methods, settings                      the runner's method list and options (R2)
 local fields = {id=text, kind=function(v) return kinds[v] == true end, title=text, parent=text, sessionTitle=text,
     skills=list(text), color=colour, icon=text, iconStock=text, summary=text, describe=func, offer=func, listed=flag, idle=flag,
-    run=func, needs=text, readsFirst=flag, work=flag, practiceClass=text, phases=labels, gatePhase=text, tierKind=text, family=text,
+    run=func, dispatch=function(v) return v == "controller" end, needs=text, readsFirst=flag, work=flag, practiceClass=text, phases=labels, gatePhase=text, tierKind=text, family=text,
     cardXP=flag, progress=func, progressKind=func, practising=func,
     exposure=function(v) return exposures[v] == true end, unattended=flag, restful=flag, idleAtMax=flag, minTurnMs=number,
     wants=func, ready=func, capture=func, restore=func, menu=func, methods=list(method),
@@ -105,7 +110,7 @@ end
 function Registry.phaseLabel(code)
     if type(code) ~= "string" then return nil end
     for _, entry in ipairs(order) do
-        local label = entry.phases and entry.phases[code]
+        local label = entry.phases and rawget(entry.phases, code)
         if label then return label end
     end
 end
@@ -135,7 +140,11 @@ local function check(e)
     if e.family and not e.tierKind then return "family needs tierKind" end
     if e.work and not e.practiceClass then return "work needs practiceClass" end
     if e.listed == true and e.idle == true then return "listed and idle together" end
-    if e.gatePhase and not (e.phases and e.phases[e.gatePhase]) then return "gatePhase is not one of its phases" end
+    if e.dispatch and not loading then return "dispatch is reserved to the built-in entries" end
+    if e.gatePhase and not (e.phases and rawget(e.phases, e.gatePhase)) then return "gatePhase is not one of its phases" end
+    -- The Log tab's own codes are reserved when its module loads; load it now if
+    -- it has not (not while the built-ins load: it needs this file to finish).
+    if not loading then require "AutoMindful/DecisionHistory" end
     for code in pairs(e.phases or {}) do
         if taken(code) then return "phase code " .. code .. " is already worded" end
     end
@@ -143,13 +152,21 @@ local function check(e)
     return nil
 end
 
+local function copy(value)
+    if type(value) ~= "table" then return value end
+    local result = {}
+    for key, item in pairs(value) do result[key] = type(item) == "table" and copy(item) or item end
+    return result
+end
+
 -- Adds an entry. Returns whether it was accepted.
 function Registry.define(entry)
     if type(entry) ~= "table" then return reject(nil, "not a table") end
     -- A metatable could run code when a field is missing; no declaration needs one.
     if getmetatable(entry) ~= nil then return reject(rawget(entry, "id"), "has a metatable") end
+    -- Copied raw, nested tables too: nothing stored can run a metamethod later.
     local e = {}
-    for key, value in pairs(entry) do e[key] = value end
+    for key, value in pairs(entry) do e[key] = copy(value) end
     local problem = check(e)
     if problem then return reject(e.id, problem) end
     local parent = e.parent and entries[e.parent]
@@ -188,7 +205,7 @@ end
 -- A mode the Controller can start: it declares how it runs (an idle step does not).
 function Registry.isMode(id)
     local entry = Registry.get(id)
-    return entry ~= nil and not entry.idle and entry.run ~= nil
+    return entry ~= nil and not entry.idle and entry.run ~= nil and entry.dispatch == "controller"
 end
 
 function Registry.title(id)
@@ -262,10 +279,17 @@ end
 
 -- Whether a code is the Lifestyle gate of an entry, whose reason is native text.
 function Registry.keepsNativeReason(code)
+    if type(code) ~= "string" then return false end
     for _, entry in ipairs(order) do
         if entry.gatePhase == code then return true end
     end
     return false
+end
+
+-- The code a skill's Lifestyle gate is recorded under (nil when it has none).
+function Registry.gatePhase(id)
+    local entry = Registry.get(id)
+    return entry and entry.gatePhase
 end
 
 -- Whether a phase is a native practice running (yoga, meditation).
@@ -324,5 +348,6 @@ end
 for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking"}) do
     Registry.define(require("AutoMindful/Activities/" .. name))
 end
+loading = false
 
 return Registry

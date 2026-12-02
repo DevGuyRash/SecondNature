@@ -279,6 +279,12 @@ do
         {{id="a", kind="job", title="x", gatePhase="a-gate"}, "gatePhase is not one of its phases"},
         {{id="a", kind="job", title="x", icon="Yoga", iconStock="Other"}, "iconStock would replace the texture of icon Yoga"},
         {{id="a", kind="job", title="x", iconStock="Other"}, "iconStock would replace the texture of icon Mindful"},
+        {{id="a", kind="job", title="x", color={r=math.huge, g=0, b=0, a=1}}, "bad value for color"},
+        {{id="a", kind="job", title="x", color={r=0/0, g=0, b=0, a=1}}, "bad value for color"},
+        {{id="a", kind="job", title="x", color={r=-0.1, g=0, b=0, a=1}}, "bad value for color"},
+        {{id="a", kind="job", title="x", color={r=0, g=1.5, b=0, a=1}}, "bad value for color"},
+        {{id="a", kind="job", title="x", gatePhase="gone", phases=setmetatable({}, {__index=function() error("never read") end})},
+            "gatePhase is not one of its phases"},
     }
     for index, case in ipairs(bad) do
         local ok, accepted = pcall(Registry.define, case[1])
@@ -289,7 +295,11 @@ do
         assert(logged(printed, "[SecondNature] registry: refused") and printed[#printed]:find(case[2], 1, true), "the refusal is printed: " .. case[2])
     end
     print, os = realPrint, realOs
-    assert(#Registry.all() == before and Registry.get("a") == nil and Registry.get("hostile") == nil, "nothing half-declared stays")
+    -- Nested tables are read raw and stored as plain copies, so a trap in one fires never.
+    local trap = setmetatable({["trap-code"]="Trapped"}, {__index=function() error("never read") end})
+    assert(Registry.define({id="trapped", kind="job", title="Trapped", listed=false, phases=trap, gatePhase="trap-code"}))
+    assert(Registry.phaseLabel("trap-code") == "Trapped" and Registry.phaseLabel("not-there") == nil and Registry.keepsNativeReason("trap-code"))
+    assert(#Registry.all() == before + 1 and Registry.get("a") == nil and Registry.get("hostile") == nil, "nothing half-declared stays")
     assert(Theme.stock.Yoga == "Item_Dumbbell" and Theme.stock.Mindful == "FavoriteStar", "a refused icon changed no shared texture")
     assert(Registry.get(nil) == nil and Registry.get(7) == nil and Registry.title("nothing") == nil and Registry.color("nothing") == nil)
     assert(Registry.sessionTitle("nothing") == nil and Registry.icon("nothing") == nil and Registry.phaseLabel(nil) == nil)
@@ -334,15 +344,27 @@ do
     local _, unknown = C.check(p, "nothing")
     local _, idle = C.check(p, "cooking")
     assert(unknown == "Unknown training mode." and idle == "This activity cannot be started yet.", "an idle step is not a mode")
-    assert(C.check(p, "stub"), "an entry with run is admitted")
-    passed("an entry without run is refused by admission, start and the Start list")
+    -- A run of its own is not enough: the Controller must dispatch it, and it does not yet.
+    local ran = 0
+    assert(Registry.define({id="counted", kind="training", title="Counted", skills={"Counting"}, run=function() ran = ran + 1 end}))
+    local counted, why = C.check(p, "counted")
+    assert(counted == false and why == "This activity cannot be started yet.", tostring(why))
+    assert(C.start(p, "counted", false) == false and not C.status(p).active)
+    assert(C.check(p, "stub") == false and C.check(p, "yoga") ~= nil)
+    for _ = 1, 6 do T.tick(p, false) end
+    assert(ran == 0 and not ISTimedActionQueue.getTimedActionQueue(p).queue[1], "nothing runs, nothing is queued for a refused entry")
+    assert(job(Jobs.list(p, C.status(p)), "counted").disabled, "the Start list shows it unavailable")
+    assert(Registry.define({id="sneaky", kind="training", title="Sneaky", dispatch="controller", run=function() end}) == false
+        and Registry.rejected[#Registry.rejected].problem == "dispatch is reserved to the built-in entries",
+        "a later declaration cannot claim the Controller dispatches it")
+    passed("an entry without run, or with a run nothing dispatches, is refused by admission, start and the Start list")
 end
 
 -- The Start list and the world menu ---------------------------------------------
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,norun,stub", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end
@@ -351,8 +373,8 @@ do
     assert(position.both < position.norun and position.norun < position.stub and position.stub < position.recovery
         and position.recovery == #order, table.concat(order, ","))
     local row = job(list, "stub")
-    assert(row.title == "Stub practice" and row.mode == "stub" and row.color == stubColor and row.icon == "Stub"
-        and row.sub == "Level 2, 20 of 100 XP" and row.fraction == 0.2 and not row.disabled,
+    assert(row.title == "Stub practice" and row.mode == "stub" and same(row.color, 0.2, 0.4, 0.6, 1) and row.icon == "Stub"
+        and row.sub == "Level 2, 20 of 100 XP" and row.fraction == 0.2,
         "the Start row takes its words, colour and icon from the entry")
     local blocked = job(list, "norun")
     assert(blocked.disabled and blocked.reason == "This activity cannot be started yet.", "listed, but unavailable, and says why")
@@ -368,9 +390,9 @@ do
         if entry.name == "Stub practice" then option = entry end
         if entry.name == "Declared only" then other = entry end
     end
-    assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true) and not option.notAvailable, table.concat(names, "|"))
+    assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true), table.concat(names, "|"))
     assert(other and other.notAvailable, "the menu shows the unavailable one as unavailable")
-    assert(table.concat(names, "|"):find("Yoga and Meditation|Declared only|Stub practice|Autopilot", 1, true), table.concat(names, "|"))
+    assert(table.concat(names, "|"):find("Yoga and Meditation|Declared only|Stub practice|Counted|Autopilot", 1, true), table.concat(names, "|"))
     passed("the right-click menu offers them with their icons")
 end
 
@@ -401,16 +423,18 @@ end
 -- The Now tab, the strip and the card, while a job that trains it runs --------------
 local window
 do
-    assert(C.start(p, "stub", false), "the Controller starts a declared mode")
+    -- Stand in for R2's runner: let the Controller admit the stub, but only start and stop it.
+    Registry.get("stub").dispatch = "controller"
+    assert(C.start(p, "stub", false), "the Controller starts a dispatched mode")
     local status = C.status(p)
     assert(status.mode == "stub" and status.progress.stub.level == 2 and status.progress.stub.current == 20,
         "the snapshot reads the entry's progress")
     window = Window.open(p)
     window:invalidate()
     local title = rows(window, "title")[1]
-    assert(title.text == "Stub practice" and title.color == stubColor and title.icon.path:find("Stub.png", 1, true), "the Now title")
+    assert(title.text == "Stub practice" and same(title.color, 0.2, 0.4, 0.6, 1) and title.icon.path:find("Stub.png", 1, true), "the Now title")
     local bars = rows(window, "bar")
-    assert(#bars == 1 and bars[1].label == "Stubbing 2" and bars[1].color == stubColor, "one skill bar, in the entry's colour")
+    assert(#bars == 1 and bars[1].label == "Stubbing 2" and same(bars[1].color, 0.2, 0.4, 0.6, 1), "one skill bar, in the entry's colour")
     assert(not bars[1].gain, "nothing gained yet")
     gained = 45
     window:invalidate()
@@ -418,6 +442,7 @@ do
     assert(bars[1].gain == "+25 XP", tostring(bars[1].gain))
     window:toggleMini()
     C.stop(p, "That is enough.", "player")
+    Registry.get("stub").dispatch = nil
     local card = p.cards[1]
     assert(#p.cards == 1 and card.title == "Stub practice session stopped" and card.detail:find("+25 Stub practice XP", 1, true), card and card.detail)
     passed("the Now bar and title and the completion card follow the entry")
@@ -509,6 +534,42 @@ do
     local bar = out[1]
     assert(reads >= 1 and bar.kind == "bar" and bar.label:find("4", 1, true) and same(bar.color, 0.95, 0.72, 0.36), "same reader as the Now bar")
     passed("the Kitchen tab's cooking bar uses the cooking entry's reader")
+end
+
+-- The Log tab's own codes are reserved even when its module has not loaded yet -----------
+do
+    local registry, history = package.loaded["AutoMindful/Registry"], package.loaded["AutoMindful/DecisionHistory"]
+    package.loaded["AutoMindful/Registry"], package.loaded["AutoMindful/DecisionHistory"] = nil, nil
+    Log.setLevelSource(function() return 1 end) -- logging Off
+    local fresh = require "AutoMindful/Registry"
+    assert(package.loaded["AutoMindful/DecisionHistory"] == nil, "the Log tab's module is not loaded yet")
+    local refused = fresh.define({id="late", kind="job", title="Late", phases={sleeping="Napping"}})
+    local problem = fresh.rejected[#fresh.rejected].problem
+    local worked = fresh.define({id="later", kind="job", title="Later", phases={["later-step"]="Later"}})
+    Log.setLevelSource(function() return 3 end)
+    package.loaded["AutoMindful/Registry"], package.loaded["AutoMindful/DecisionHistory"] = registry, history
+    assert(refused == false and problem == "phase code sleeping is already worded" and worked, tostring(problem))
+    passed("define knows the Log tab's codes without the Log tab loaded first, with logging Off")
+end
+
+-- A gate's code has one source: the entry ---------------------------------------------
+do
+    assert(Registry.keepsNativeReason(nil) == false and Registry.keepsNativeReason("unheard-of") == false and Registry.keepsNativeReason(7) == false)
+    local state = {}
+    Decisions.transition(state, "resting", nil, "private reason")
+    assert(Decisions.snapshot(state)[1].reason == nil, "no cause: native text is dropped")
+    local yoga = Registry.get("yoga")
+    local was = yoga.gatePhase
+    yoga.gatePhase, yoga.phases["yoga-held"] = "yoga-held", "Held for Yoga"
+    local q = T.playerNew()
+    q.yogaBlocked = getText("ContextMenu_Embarrassed")
+    assert(C.start(q, "yoga", false))
+    T.tick(q, false); T.tick(q, false)
+    local code = C.status(q).decisionCode
+    C.stop(q)
+    yoga.gatePhase, yoga.phases["yoga-held"] = was, nil
+    assert(code == "yoga-held", "the Controller records the code the entry declares: " .. tostring(code))
+    passed("a nil cause keeps no native text, and the Controller emits the entry's gate code")
 end
 
 -- Defaults, parents and the plan's fields -----------------------------------------------

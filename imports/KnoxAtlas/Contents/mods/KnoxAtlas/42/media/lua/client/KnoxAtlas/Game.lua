@@ -5,6 +5,7 @@ local Snap = require "KnoxAtlas/Snap"
 local Work = require "KnoxAtlas/Work"
 local Util = require "KnoxAtlas/Util"
 local Items = require "KnoxAtlas/Items"
+local Search = require "KnoxAtlas/Search"
 local Recipes = require "KnoxAtlas/Recipes"
 local Models = require "KnoxAtlas/Models"
 local Defs = require "KnoxAtlas/Defs"
@@ -30,6 +31,87 @@ local Dusk = require "KnoxAtlas/Dusk"
 local Gas = require "KnoxAtlas/Gas"
 local Rounds = require "KnoxAtlas/Rounds"
 local Game = { ready = false }
+
+-- Plain modules receive live reads through these functions; none requires an adapter.
+function Game.revealAllowed()
+    -- Revealing the whole map is the server's to allow. In multiplayer only where the
+    -- server already makes the whole map known.
+    if not isClient() then return true end
+    local o = getSandboxOptions():getOptionByName("Map.MapAllKnown")
+    if o and o:getValue() == true then return true end
+    return false, "server"
+end
+
+function Game.buildingAt(x, y)
+    if not getWorld then return nil end
+    return getWorld():getMetaGrid():getBuildingAt(x, y)
+end
+
+function Game.itemWeight(script) return script:getActualWeight() end
+
+function Game.resourceKind(resource)
+    if resource == ResourceType.Item then return "item" end
+    if resource == ResourceType.Fluid then return "fluid" end
+end
+
+-- Keep one sandbox-options lookup per rules read, and preserve absent values (nil or false).
+function Game.restockOptions()
+    local options = getSandboxOptions()
+    return function(name)
+        local o = options:getOptionByName(name)
+        return o and o:getValue()
+    end
+end
+
+-- A server option, so it only exists on one.
+-- Single player has no server rule (false); a client that cannot read the option does not know (nil).
+function Game.restockSafehouseRule()
+    if not isClient() then return false end
+    local o = getServerOptions():getOptionByName("SafehousePreventsLootRespawn")
+    if o == nil then return nil end
+    return o:getValue() == true
+end
+
+local function inSafehouse(x, y)
+    if not isClient() then return false end
+    local list = SafeHouse.getSafehouseList()
+    for i = 0, list:size() - 1 do
+        local s = list:get(i)
+        if x >= s:getX() and x < s:getX2() and y >= s:getY() and y < s:getY2() then return true end
+    end
+    return false
+end
+
+function Game.restockVerification()
+    local function option(name)
+        local o = getSandboxOptions():getOptionByName(name)
+        return o and o:getValue()
+    end
+    local function serverOption(name)
+        local o = getServerOptions():getOptionByName(name)
+        return o and o:getValue()
+    end
+    return { build = getCore():getVersion(), client = isClient(), option = option, serverOption = serverOption }
+end
+
+function Game.restockPlace(x, y)
+    local ok, zone = pcall(function()
+        local world = getWorld()
+        local grid = world and world:getMetaGrid()
+        if not grid then error("no meta grid") end
+        return grid:getZoneAt(math.floor(x), math.floor(y), 0)
+    end)
+    if not ok then return nil end
+    if not zone then return { zone = nil } end
+    return { zone = zone:getType(), built = zone:haveCons(), safehouse = inSafehouse(math.floor(x), math.floor(y)) }
+end
+
+World.env = { buildingAt = Game.buildingAt }
+Options.env = { revealAllowed = Game.revealAllowed }
+Recipes.env = { resourceKind = Game.resourceKind }
+Search.env = { itemWeight = Game.itemWeight }
+Restock.env = { options = Game.restockOptions, safehouseRule = Game.restockSafehouseRule,
+    verification = Game.restockVerification, place = Game.restockPlace }
 
 function Game.player() return getSpecificPlayer(0) end
 

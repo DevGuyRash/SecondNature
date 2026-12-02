@@ -3,7 +3,7 @@
 -- disk: about 10,000 buildings and 86,000 rooms index in under half a second.
 local Names = require "KnoxAtlas/Names"
 local Util = require "KnoxAtlas/Util"
-local World = { ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
+local World = { env = {}, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
 
 -- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Util.packCounts) where it can be:
 -- a table of them was a table and a field each in the game, about a quarter of what a building cost (docs/developing.md, Memory
@@ -494,8 +494,7 @@ function World.containing(x, y)
 end
 
 function World.at(x, y)
-    if not getWorld then return nil end
-    local def = getWorld():getMetaGrid():getBuildingAt(math.floor(x), math.floor(y))
+    local def = World.env.buildingAt and World.env.buildingAt(math.floor(x), math.floor(y))
     -- The meta grid hands back the basement for a point over a building whose box a basement shares (4 on the
     -- 42.22.2 map; seen in lab batch 5), but a point on the map is on the ground floor: the building above, which
     -- keeps the plain box as its id (World.idOf). A basement with no building of its box above it is its own.

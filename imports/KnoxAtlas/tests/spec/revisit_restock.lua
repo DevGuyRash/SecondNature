@@ -119,13 +119,11 @@ test("on an unverified build nothing is claimed about restocking, not even that 
 end)
 test("the table names exactly the options the code reads, and every fact says where it was read from", function()
     local asked = {}
-    local realOptions = getSandboxOptions
-    getSandboxOptions = function() return { getOptionByName = function(_, name) asked[#asked + 1] = name return { getValue = function() return 1 end } end } end
-    local realClient = isClient
-    isClient = function() return false end
+    local realEnv = Restock.env
+    Restock.env = { options = function() return function(name) asked[#asked + 1] = name return 1 end end, safehouseRule = function() return false end }
     Restock.verdict = nil
     Restock.rules()
-    getSandboxOptions, isClient = realOptions, realClient
+    Restock.env = realEnv
     table.sort(asked)
     local declared = {}
     for _, o in ipairs(Restock.MECHANICS.options) do declared[#declared + 1] = o.name end

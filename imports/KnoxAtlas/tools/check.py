@@ -304,13 +304,6 @@ LIVE_ALLOWED = {
     ("Snap", "ISWorldMap_instance"): "the log's snapshot of whether the map is open and where; reads it, never changes it",
     ("ActionLog", "ISBaseTimedAction"): "the log wraps the game's timed-action methods to record them (tools/worldcalls.py HOOKS); each wrapper calls the original",
     ("ActionLog", "ISTimedActionQueue"): "the log wraps the queue's add and reset to record them (tools/worldcalls.py HOOKS); each wrapper calls the original",
-    ("Restock", "SafeHouse"): "Restock.place asks whether a square is in a safehouse, as the restock rule asks; read only; moving these reads to Game is the follow-up that would end this entry",
-    ("Restock", "getSandboxOptions"): "the restock rule's sandbox options, read when the rules are asked for; read only",
-    ("Restock", "getServerOptions"): "the restock rule's server options on a client; read only",
-    ("Restock", "getWorld"): "Restock.place reads the zone a square is in from the meta grid; read only",
-    ("Restock", "getCore"): "the game's version, for the table check at start-up",
-    ("World", "getWorld"): "World.at asks the meta grid for the building at a point; read only (the rest of World reads the definitions Game hands over)",
-    ("Recipes", "ResourceType"): "the game's enum, compared with a recipe input's type; no object is kept",
     ("KnoxAtlas", "getActivatedMods"): "the entry point reads the list of active mods once to log it",
 }
 READERS = {
@@ -318,16 +311,13 @@ READERS = {
     "Recipes": "turns the game's recipe scripts into rows",
     "Models": "turns the game's vehicle scripts into rows",
     "Defs": "turns the game's fluid and other definition objects into rows",
-    "World": "turns the game's building and room definitions into rows, and reads the meta grid for a point",
+    "World": "turns the game's building and room definitions, handed over by Game, into rows",
     "Gas": "reads the squares and objects of a station through Gas.env, which Game sets",
-    "Restock": "reads the sandbox and server options and the zone of a square (see LIVE_ALLOWED)",
     "Snap": "describes a live object in a log line and keeps nothing of it",
     "ActionLog": "describes the objects of a timed action in a log line and keeps nothing of them",
     "Log": "reads the fields of the game's clock for a line's stamp",
 }
-METHOD_ALLOWED = {
-    ("Search", "getActualWeight"): "the weight of an item the index holds, asked of its script only when a query filters or sorts by weight (inside a pcall; the index keeps the script, not the weight, to spare the memory)",
-}
+METHOD_ALLOWED = {}
 STRING_METHODS = {"find", "sub", "gsub", "gmatch", "match", "lower", "upper", "format", "rep", "len", "byte", "char", "reverse"}
 DEFINED = [r"function\s+[\w.:]*?(\w+)\s*\(", r"(\w+)\s*=\s*function\b", r"\.(\w+)\s*=[^=]", r"[{,]\s*(\w+)\s*=[^=]", r"local\s+(\w+)\s*="]
 

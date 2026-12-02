@@ -321,6 +321,10 @@ do
 
     -- Recipes ---------------------------------------------------------------------------------
     ResourceType = ResourceType or { Item = "item", Fluid = "fluid", Energy = "energy" }
+    require("KnoxAtlas/Recipes").env = { resourceKind = function(rt)
+        if rt == ResourceType.Item then return "item" end
+        if rt == ResourceType.Fluid then return "fluid" end
+    end }
     local calls = {}
     local function thing(full, name) return { getFullName = function() calls[#calls + 1] = full return full end, getDisplayName = function() return name end } end
     local function inputOf(rt, things, any)

@@ -30,13 +30,13 @@ test("World.at over a building whose box a basement shares gives the building ab
         if x >= 500 and x < 510 and y >= 0 and y < 10 then return alone end
         return nil
     end }
-    local s1 = getWorld
-    getWorld = function() return { getMetaGrid = function() return grid end } end
+    local env = World.env
+    World.env = { buildingAt = function(x, y) return grid:getBuildingAt(x, y) end }
     eq(World.at(5, 5).id, "0,0,10,10", "the house, not its basement (0,0,10,10:b-1)")
     eq(World.at(5.7, 5.2).id, "0,0,10,10", "a point with a fraction is the same square")
     eq(World.at(505, 5).id, "500,0,510,10", "a basement with nothing above it is what the point is in")
     eq(World.at(50, 50), nil, "no building")
-    getWorld = s1
+    World.env = env
     -- The basement is still a building of its own by its def.
     eq(World.fromDef(basement).id, "0,0,10,10:b-1")
 end)

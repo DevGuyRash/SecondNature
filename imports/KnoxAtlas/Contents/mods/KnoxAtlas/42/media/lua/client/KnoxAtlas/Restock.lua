@@ -10,7 +10,7 @@
 --     MaxItemsForLootRespawn, and not player-built, corpses or composters.
 -- A multiplayer client is not told whether a container counts as looted, so that is
 -- nil there. A refill is also rolled like any other loot and can come up empty.
-local Restock = {}
+local Restock = { env = {} }
 
 -- The mechanics this file relies on, as read from zombie.LootRespawn of the build named here (javap
 -- -c on its projectzomboid.jar), each with the method it was read from. This is what "validated on
@@ -102,31 +102,12 @@ function Restock.status(rules, c, place, now)
     return { state = "possible" }
 end
 
--- A server option, so it only exists on one.
--- Single player has no server rule (false); a client that cannot read the option does not know (nil).
 function Restock.safehouseRule()
-    if not isClient() then return false end
-    local o = getServerOptions():getOptionByName("SafehousePreventsLootRespawn")
-    if o == nil then return nil end
-    return o:getValue() == true
-end
-
-local function inSafehouse(x, y)
-    if not isClient() then return false end
-    local list = SafeHouse.getSafehouseList()
-    for i = 0, list:size() - 1 do
-        local s = list:get(i)
-        if x >= s:getX() and x < s:getX2() and y >= s:getY() and y < s:getY2() then return true end
-    end
-    return false
+    return Restock.env.safehouseRule()
 end
 
 function Restock.rules()
-    local options = getSandboxOptions()
-    local function value(name)
-        local o = options:getOptionByName(name)
-        return o and o:getValue()
-    end
+    local value = Restock.env.options()
     -- A rule this game does not have stays nil: unknown, not zero.
     return { interval = value("HoursForLootRespawn"), maxItems = value("MaxItemsForLootRespawn"),
         seenHours = value("SeenHoursPreventLootRespawn") or 0, construction = value("ConstructionPreventsLootRespawn"), safehouse = Restock.safehouseRule(),
@@ -135,15 +116,7 @@ end
 
 -- Checks this game against the table, once, when the mod starts.
 function Restock.check()
-    local function option(name)
-        local o = getSandboxOptions():getOptionByName(name)
-        return o and o:getValue()
-    end
-    local function serverOption(name)
-        local o = getServerOptions():getOptionByName(name)
-        return o and o:getValue()
-    end
-    Restock.verdict = Restock.verify({ build = getCore():getVersion(), client = isClient(), option = option, serverOption = serverOption })
+    Restock.verdict = Restock.verify(Restock.env.verification())
     return Restock.verdict
 end
 
@@ -151,15 +124,7 @@ end
 -- the game says no zone is there (LootRespawn skips such squares: javap -c, getZone() null
 -- jumps past the respawn); nil when it could not be asked (no world yet, or an error).
 function Restock.place(x, y)
-    local ok, zone = pcall(function()
-        local world = getWorld()
-        local grid = world and world:getMetaGrid()
-        if not grid then error("no meta grid") end
-        return grid:getZoneAt(math.floor(x), math.floor(y), 0)
-    end)
-    if not ok then return nil end
-    if not zone then return { zone = nil } end
-    return { zone = zone:getType(), built = zone:haveCons(), safehouse = inSafehouse(math.floor(x), math.floor(y)) }
+    return Restock.env.place(x, y)
 end
 
 return Restock

@@ -11,7 +11,7 @@
 -- lists are one string, so a few thousand recipes cost a few hundred kilobytes.
 -- An input that accepts any item or any fluid is said so, and never listed.
 local Util = require "KnoxAtlas/Util"
-local Recipes = { ready = false, list = {}, byKey = {} }
+local Recipes = { env = {}, ready = false, list = {}, byKey = {} }
 
 -- How many list entries a step reads (two Java calls each).
 Recipes.PER_STEP = 40
@@ -41,12 +41,12 @@ function Recipes.builder(craft, build)
     -- One input or output line: the list of things it can be, as { kind, list } or
     -- a plain name when it accepts anything.
     local function line(io, input)
-        local rt = io:getResourceType()
+        local kindOfResource = Recipes.env.resourceKind(io:getResourceType())
         local kind, got = nil, nil
-        if rt == ResourceType.Item then
+        if kindOfResource == "item" then
             if input and io:isAcceptsAnyItem() then return nil, "any item" end
             kind, got = "item", input and io:getPossibleInputItems() or io:getPossibleResultItems()
-        elseif rt == ResourceType.Fluid then
+        elseif kindOfResource == "fluid" then
             if input and io:isAcceptsAnyFluid() then return nil, "any fluid" end
             kind, got = "fluid", input and io:getPossibleInputFluids() or io:getPossibleResultFluids()
         end

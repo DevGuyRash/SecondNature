@@ -13,13 +13,16 @@ local Options = { world = {}, worldLoaded = false, session = {}, profiles = {}, 
     -- Moves on with every change to the profiles or to what was last applied, so what shows them is made again.
     profilesVersion = 0 }
 
+-- Whether the server allows revealing the whole map, asked of the adapter (Game sets Options.env as it loads). Looked up
+-- once, not on every call: Options.get("unexplored") runs on per-frame paths, and the engine's require scans its list of
+-- loaded files each time (javap: LuaManager.RunLua).
 local function revealAllowed()
-    -- Revealing the whole map is the server's to allow. In multiplayer only where the
-    -- server already makes the whole map known.
-    if not isClient() then return true end
-    local o = getSandboxOptions():getOptionByName("Map.MapAllKnown")
-    if o and o:getValue() == true then return true end
-    return false, "server"
+    local env = Options.env
+    if not env then
+        env = { revealAllowed = require("KnoxAtlas/Game").revealAllowed }
+        Options.env = env
+    end
+    return env.revealAllowed()
 end
 
 -- kind = tick | slider | combo | key. Advanced ones come after the basic ones on the page.

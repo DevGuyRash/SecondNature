@@ -283,6 +283,10 @@ end)
 test("the crafting and building recipes at the game's size", function()
     math.randomseed(6)
     ResourceType = ResourceType or { Item = "item", Fluid = "fluid", Energy = "energy" }
+    require("KnoxAtlas/Recipes").env = { resourceKind = function(rt)
+        if rt == ResourceType.Item then return "item" end
+        if rt == ResourceType.Fluid then return "fluid" end
+    end }
     local things = {}
     for i = 1, 1500 do
         local full, display = "Base." .. name(1) .. i, name(2)

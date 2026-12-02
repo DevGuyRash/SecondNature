@@ -15,7 +15,7 @@ local Recipes = require "KnoxAtlas/Recipes"
 local Models = require "KnoxAtlas/Models"
 local Defs = require "KnoxAtlas/Defs"
 local Access = require "KnoxAtlas/Access"
-local Search = {}
+local Search = { env = {} }
 
 -- How many of a group have been seen, and how long ago the latest look was (nil if never).
 -- Read from what Memory keeps for each item type (its total and its newest look, kept as records come and go), not from the containers: a
@@ -116,7 +116,7 @@ local function itemRecord(group, ctx)
         if name == "age" then return newest and math.max(ctx.now - newest, 0) or nil end
         if name == "weight" then
             if group.weight == nil then
-                local ok, w = pcall(function() return group.script:getActualWeight() end)
+                local ok, w = pcall(function() return Search.env.itemWeight(group.script) end)
                 group.weight = ok and type(w) == "number" and w or false
             end
             return group.weight or nil

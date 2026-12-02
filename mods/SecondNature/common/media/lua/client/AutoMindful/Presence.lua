@@ -32,12 +32,30 @@ function Presence.touch(player, now)
     e.pinned = nil
 end
 
+-- A controller held by this player (the first or a split-screen player): a stick
+-- off centre or any button down. Reads only, and nothing here throws if the game
+-- lacks a call.
+local function joypadActive(player)
+    local id = player.getJoypadBind and player:getJoypadBind()
+    if type(id) ~= "number" or id < 0 then return false end
+    local ok, active = pcall(function()
+        local function moved(axis) return axis and math.abs(axis(id) or 0) > 0.15 end
+        if moved(getJoypadMovementAxisX) or moved(getJoypadMovementAxisY)
+                or moved(getJoypadAimingAxisX) or moved(getJoypadAimingAxisY) then return true end
+        if isJoypadPressed then
+            for button = 0, 15 do if isJoypadPressed(id, button) then return true end end
+        end
+        return false
+    end)
+    return ok and active == true
+end
+
 -- Reads only. The mouse and keyboard belong to the first player; everyone's
--- movement and aim come from the survivor.
+-- movement and aim come from the survivor, and a controller from its player.
 function Presence.observe(player, now)
     local e = entry(player)
     if not e.input then e.input = now end
-    if player:pressedMovement(true) or player:isAiming() or player:isAttacking() then
+    if player:pressedMovement(true) or player:isAiming() or player:isAttacking() or joypadActive(player) then
         e.input, e.pinned = now, nil
         return
     end

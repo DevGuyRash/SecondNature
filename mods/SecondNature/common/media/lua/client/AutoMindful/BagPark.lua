@@ -237,6 +237,15 @@ local function placeAction(player, item, used)
     end
 end
 
+-- Whether every bag of this plan has a square to be set down on (nothing is queued).
+function BagPark.canPlace(player, plan)
+    local used = {}
+    for _, bag in ipairs(plan.bags) do
+        if not placeAction(player, bag.item, used) then return false end
+    end
+    return true
+end
+
 -- A body slot is a game object, which mod data cannot keep: by name instead.
 local function slotName(slot) return slot ~= nil and tostring(slot) or nil end
 

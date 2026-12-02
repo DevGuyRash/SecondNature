@@ -339,55 +339,72 @@ test("a book at hand comes before the hunger bridge's Yoga",function()
 end)
 
 -- ----------------------------------------------------- food back-off and set-aside
-local function trip(key) return {kind="food",target={unknown=true,key=key,container={}}} end
-test("from the third food moodle the wait is capped near a minute; below it keeps doubling",function()
-    for _,case in ipairs({{level=3,cooling61=false},{level=2,cooling61=true}}) do
-        local p=survivor({level=case.level,hunger=.6,bags=nil})
-        local state=C.stateFor(p)
-        local t0=T.now
-        for _,key in ipairs({"A","B","C","D"}) do C.noteBlindTrip(p,state,trip(key),t0) end
-        assert(C.scoutCooling(p,state,"food",t0+30000),"cooling within the half minute")
-        assert(C.scoutCooling(p,state,"food",t0+61000)==case.cooling61,"level "..case.level)
-        assert(not C.scoutCooling(p,state,"food",t0+130000),"never past two minutes here")
-        C.stop(p)
+local function trip(key,kind) return {kind=kind or "food",target={unknown=true,key=key,container={}}} end
+test("from the third food or thirst moodle the wait is capped near a minute; below it keeps doubling",function()
+    for _,kind in ipairs({"food","water"}) do
+        for _,case in ipairs({{level=3,cooling61=false},{level=2,cooling61=true}}) do
+            local p=survivor({level=kind=="food" and case.level or 0,hunger=.6,bags=nil})
+            if kind=="water" then p.thirstMoodle=case.level; p.values.THIRST=.6 end
+            local state=C.stateFor(p)
+            local t0=T.now
+            for _,key in ipairs({"A","B","C","D"}) do C.noteBlindTrip(p,state,trip(key,kind),t0) end
+            assert(C.scoutCooling(p,state,kind,t0+30000),kind.." cooling within the half minute")
+            assert(C.scoutCooling(p,state,kind,t0+61000)==case.cooling61,kind.." level "..case.level)
+            assert(not C.scoutCooling(p,state,kind,t0+130000),"never past two minutes here")
+            C.stop(p)
+        end
     end
 end)
-test("a container that ends unconfirmed twice in a row is set aside for a while, not counted as a blind trip",function()
+test("a container that ends unconfirmed twice in a row is set aside for a while, with a flat wait that does not double",function()
     local p=survivor({level=2,hunger=.5})
     local state=C.stateFor(p)
     local t0=T.now
     C.noteBlindTrip(p,state,trip("A"),t0)
     C.noteBlindTrip(p,state,trip("A"),t0+1000)
-    assert(state.scoutBackoff.food.count==1,"the second is not another blind trip")
     local record=state.travelRejected and state.travelRejected["A"]
     assert(record and record.sources,"A is set aside")
     for _,source in pairs(record.sources) do
         assert(source.asideUntil and source.asideUntil>=t0+1000+299000)
     end
-    -- Other containers are still tried: two more, different ones, bring the wait only at three.
-    C.noteBlindTrip(p,state,trip("B"),t0+2000)
-    assert(state.scoutBackoff.food.count==2 and not C.scoutCooling(p,state,"food",t0+3000))
+    -- A source that never asks the set-aside still cannot be inspected over and over:
+    -- the need's own wait starts, flat at a minute however often it fails again.
+    local rec=state.scoutBackoff.food
+    assert(rec.count>=3 and rec.nextAt==t0+1000+60000,tostring(rec.nextAt))
+    assert(C.scoutCooling(p,state,"food",t0+30000) and not C.scoutCooling(p,state,"food",t0+62000))
+    C.noteBlindTrip(p,state,trip("A"),t0+70000)
+    C.noteBlindTrip(p,state,trip("A"),t0+140000)
+    assert(rec.nextAt==t0+140000+60000,"flat, not doubled: "..tostring(rec.nextAt-t0-140000))
+    -- A trip with no container key never reads a missing streak.
+    C.noteBlindTrip(p,state,{kind="food",target={unknown=true}},t0+150000)
     C.stop(p)
 end)
 test("the set-aside holds against a later failure's shorter wait, and ends",function()
     local rejections,target={},{key="X",container={}}
     local now=1000000
+    target.routeLayout="layout-1"
+    SurvivalRoute.reject(rejections,target,"food",now)
     SurvivalRoute.aside(rejections,target,now,300000)
     SurvivalRoute.reject(rejections,target,"food",now+1000)
-    assert(SurvivalRoute.blocked(rejections,"X",target,nil,now+200000),"still aside after 200 s")
-    assert(not SurvivalRoute.blocked(rejections,"X",target,nil,now+1000+301000+900000),"and it ends")
+    assert(SurvivalRoute.blocked(rejections,"X",target,"layout-1",now+200000),"still aside after 200 s")
+    assert(not SurvivalRoute.blocked(rejections,"X",target,"layout-1",now+301000),"it ends, whatever the unchanged layout once said")
 end)
 
 -- ------------------------------------------------------------- taking over
 -- Somebody else's long job keeps the queue busy; food waits in a crate next to the survivor.
 Options.searchNearby=function() return true end
-local function busy(level,waiting)
+local function takeoverLines(p)
+    local n=0
+    for _,line in ipairs(Log.recent(p,400)) do if line:find(" takeover ",1,true) then n=n+1 end end
+    return n
+end
+local function busy(level,waiting,options)
+    options=options or {}
     local p=survivor({level=level,hunger=level>=4 and .95 or .6,boredom=0,meditation=0})
     p.sitting=true
     local crate=T.container(1,0)
-    T.add(crate,T.item("Food"))
-    p.available={crate}
-    local foreign=T.action(p,"chop")
+    if options.crate~=false then T.add(crate,T.item("Food")); p.available={crate} end
+    p.takeoverBase=takeoverLines(p)
+    local foreign=T.action(p,options.head or "chop")
     ISTimedActionQueue.add(foreign)
     local waits={}
     for index=1,waiting or 0 do
@@ -465,6 +482,253 @@ test("a second moodle is not severe, away or not",function()
     away(p)
     settleIn(p,8)
     assert(not foreign.stopped and care(p)==0)
+    C.stop(p)
+end)
+
+-- ------------------------------------------------- review findings: takeover needs a plan
+test("away at the third moodle with no food anywhere: a re-queuing foreign loop is left alone",function()
+    local p,foreign=busy(3,0,{crate=false})
+    settleIn(p,3)
+    away(p)
+    local stopped=0
+    for _=1,60 do
+        step(p,1000)
+        local head=head(p)
+        if not head then ISTimedActionQueue.add(T.action(p,"chop")) end -- AutoAll queues the next one
+        if foreign.stopped then stopped=stopped+1 end
+    end
+    assert(stopped==0 and takeoverLines(p)==p.takeoverBase,"nothing to do instead, so nothing is cleared")
+    assert((C.stateFor(p).tally.takeovers or 0)==0)
+    C.stop(p)
+end)
+
+test("the player's own Eat behind a transfer is never dropped or cleared, away or at Critical",function()
+    for _,case in ipairs({"critical","away"}) do
+        local p,foreign=busy(case=="critical" and 4 or 3,0)
+        local transfer,eat=T.action(p,"ISInventoryTransferAction"),T.action(p,"eat")
+        ISTimedActionQueue.add(transfer); ISTimedActionQueue.add(eat)
+        if case=="away" then away(p) end
+        for _=1,8 do if case=="critical" then present(p) end; step(p,1000) end
+        assert(not foreign.stopped and not transfer.cancelled and not eat.cancelled,case)
+        assert(takeoverLines(p)==p.takeoverBase)
+        C.stop(p)
+    end
+end)
+
+test("a takeover that cancels nothing is not a takeover",function()
+    local p,foreign=busy(4,0)
+    for _=1,6 do present(p); step(p,1000) end
+    assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase and (C.stateFor(p).tally.takeovers or 0)==0)
+    C.stop(p)
+end)
+
+test("a takeover that led to no care waits longer each time",function()
+    local p,foreign=busy(3,0)
+    local state=C.stateFor(p)
+    state.takeOver=true
+    present(p)
+    away(p)
+    local function attempt()
+        local q=ISTimedActionQueue.getTimedActionQueue(p).queue
+        if #q==0 then ISTimedActionQueue.add(T.action(p,"chop")) end
+        return C.takeOver(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,T.now,false)
+    end
+    assert(attempt(),"first takeover")
+    local first=state.takeOverWatch.waitMs
+    T.now=T.now+first+1
+    assert(attempt(),"after the wait, with no care done in between")
+    assert(state.takeOverWatch.waitMs==first*2,"the wait doubles")
+    T.now=T.now+first+1
+    assert(not attempt(),"still waiting out the longer wait")
+    C.stop(p)
+end)
+
+test("food in a carried bag or pocket goes first; takeover only once none is left to eat",function()
+    ISTimedActionQueue.addAfter=function(headAction,action)
+        local queue=ISTimedActionQueue.getTimedActionQueue(headAction.character).queue
+        for index,entry in ipairs(queue) do
+            if entry==headAction then table.insert(queue,index+1,action); action.character=headAction.character; return true end
+        end
+    end
+    ISQueueActionsAction={new=function(_,pl,fn)
+        local a=T.action(pl,"chooser")
+        a.addActionsFunction=fn
+        -- What the game's queue-actions action does: what is added meanwhile goes right after it.
+        function a:beginAddingActions() self.mark=#ISTimedActionQueue.getTimedActionQueue(pl).queue end
+        function a:endAddingActions()
+            local queue=ISTimedActionQueue.getTimedActionQueue(pl).queue
+            local added={}
+            while #queue>self.mark do table.insert(added,1,table.remove(queue)) end
+            local at
+            for index,entry in ipairs(queue) do if entry==self then at=index end end
+            for offset,entry in ipairs(added) do table.insert(queue,(at or 0)+offset,entry) end
+            return #added>0
+        end
+        function a:forceComplete() self:perform() end
+        return a
+    end}
+    local p,foreign,waits=busy(3,1)
+    local snack=T.add(p.inventory,T.item("Food"))
+    present(p)
+    away(p)
+    settleIn(p,6)
+    assert(not foreign.stopped,"a carried snack is eaten after the running action, not by clearing the queue")
+    assert(takeoverLines(p)==p.takeoverBase)
+    local chooser
+    for _,a in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue) do if a.Type=="chooser" then chooser=a end end
+    assert(chooser,"the bite is placed right after the running action")
+    -- The running action ends, the bite is taken, and nothing carried is left: now Autopilot goes for the crate.
+    foreign:perform()
+    for _=1,6 do
+        local a=head(p)
+        if not a or a==waits[1] then break end
+        a:perform()
+    end
+    assert(head(p)==waits[1],"the bite was taken, then the loop goes on")
+    if snack.container then T.remove(p.inventory,snack) end
+    settleIn(p,25)
+    assert(waits[1].stopped and care(p)>0 and takeoverLines(p)>p.takeoverBase,tostring(waits[1].stopped).." "..care(p).." "..takeoverLines(p).."/"..p.takeoverBase.." "..C.status(p).message)
+    C.stop(p)
+    ISTimedActionQueue.addAfter=nil
+end)
+
+test("a menu or window open, or a book the player is reading, is never cleared even when away",function()
+    local p,foreign=busy(3,1)
+    p.contextOpen=true
+    away(p)
+    settleIn(p,8)
+    assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase,"menu open")
+    C.stop(p)
+    p,foreign=busy(3,1,{head="ISReadABook"})
+    away(p)
+    settleIn(p,8)
+    assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase,"reading by choice is not away")
+    C.stop(p)
+end)
+
+test("a controller or a split-screen player counts as present; only real silence is away",function()
+    local pad=T.playerNew()
+    pad.slot=1
+    function pad:getJoypadBind() return 3 end
+    local pressed=false
+    getJoypadMovementAxisX=function() return 0 end
+    getJoypadMovementAxisY=function() return 0 end
+    getJoypadAimingAxisX=function() return 0 end
+    getJoypadAimingAxisY=function() return 0 end
+    isJoypadPressed=function(id,button) return pressed and id==3 and button==4 end
+    local now=1000000
+    Presence.touch(pad,now)
+    Presence.observe(pad,now)
+    now=now+Options.awayMs()-1000
+    pressed=true
+    Presence.observe(pad,now)
+    now=now+Options.awayMs()-1000
+    pressed=false
+    assert(not Presence.away(pad,now),"a button press three minutes ago, then silence, is not away yet")
+    getJoypadMovementAxisX=function(id) return id==3 and 0.9 or 0 end
+    Presence.observe(pad,now)
+    assert(Presence.aloneMs(pad,now)==0,"a stick off centre is input")
+    getJoypadMovementAxisX=function() return 0 end
+    now=now+Options.awayMs()+1
+    assert(Presence.away(pad,now),"real silence is away")
+    getJoypadMovementAxisX,getJoypadMovementAxisY,getJoypadAimingAxisX,getJoypadAimingAxisY,isJoypadPressed=nil,nil,nil,nil,nil
+end)
+
+-- ---------------------------------------- review findings: bags and the places they lie
+local function parkAndBridge()
+    local p=survivor({bags=true})
+    assert(drive(p,60,function() return count(p,"Yoga")>=1 and bagsOnFloor(p)==1 end))
+    return p
+end
+
+test("bags set down are put back on after a reload with Autopilot active",function()
+    local p=parkAndBridge()
+    -- A bridge still waiting would keep them off; here the practice is over.
+    C.stateFor(p).hungerBridge=nil
+    p.values.BOREDOM=4
+    local state=C.stateFor(p)
+    state.bagPark=nil -- the game was reloaded: Lua state is gone, the save is not
+    Events.OnPlayerUpdate.callback(p)
+    assert(state.bagPark and not state.bagPark.restoring,"the receipt is read back")
+    drive(p,120,function() return worn(p)==2 and bagsOnFloor(p)==0 end)
+    assert(worn(p)==2 and bagsOnFloor(p)==0 and C.status(p).active,"worn "..worn(p).." floor "..bagsOnFloor(p))
+    C.stop(p)
+end)
+
+test("a training job's bags are put back on when Autopilot takes the job over",function()
+    local p=T.playerNew()
+    p.sitting,p.meditation,p.yoga=false,0,{0,0,100}
+    p.values.BOREDOM=0
+    function p:getPrimaryHandItem() return nil end
+    function p:getSecondaryHandItem() return nil end
+    rig(p)
+    for x=-1,1 do for y=-1,1 do square(p,x,y) end end
+    local pack,light=bag("pack",3.75,23),bag("light",1,2)
+    p.bagSlots={{item=pack,slot="Back"},{item=light,slot="FannyPackFront"}}
+    T.add(p.inventory,pack); T.add(p.inventory,light)
+    p.worn={{item=pack,slot="Back"},{item=light,slot="FannyPackFront"}}
+    p.carried=6.15
+    assert(C.start(p,"yoga",false))
+    for _=1,40 do
+        step(p)
+        local a=head(p)
+        if a and a.Type=="Yoga" then break end
+        if a then a:perform() end
+    end
+    assert(bagsOnFloor(p)==1 and C.stateFor(p).bagPark)
+    assert(C.launch(p,"recovery",false))
+    drive(p,200,function() return worn(p)==2 and bagsOnFloor(p)==0 end)
+    assert(worn(p)==2 and bagsOnFloor(p)==0 and C.status(p).active and C.status(p).mode=="recovery","after the switch")
+    C.stop(p)
+end)
+
+test("a trip never starts while care bags lie on the floor: they go back on first",function()
+    local p=parkAndBridge()
+    local shelf=T.container(6,0)
+    T.add(shelf,T.item("Food")); p.available={shelf}
+    local N=require "AutoMindful/Nearby"
+    local find=N.find
+    getGameSpeed=getGameSpeed or function() return 1 end
+    luautils=luautils or {}
+    luautils.walkAdj=function(pl,sq) ISTimedActionQueue.add(T.action(pl,"ISWalkToTimedAction",function() pl.square=T.square(sq:getX()-1,sq:getY(),sq:getZ()) end)); return true end
+    N.find=function(_,kind) if kind=="food" then return {square=shelf.square,key="6:0:0",container=shelf} end end
+    local walked,onBack
+    for _=1,80 do
+        local before=#p.history
+        step(p)
+        for index=before+1,#p.history do
+            local kind=tostring(p.history[index])
+            if not walked and (kind:find("Walk") or kind:find("PathFind")) then walked=true; onBack=worn(p)==2 and bagsOnFloor(p)==0 end
+        end
+        local a=head(p)
+        if a and a:isValid() then a:perform() end
+        if walked then break end
+    end
+    N.find=find
+    assert(walked,"the trip began")
+    assert(onBack,"every bag was back on before the walk")
+    C.stop(p)
+end)
+
+test("the bridge does not hold back real food: an unopened container in reach is looked into before Yoga",function()
+    local p=survivor({level=1,hunger=.2,boredom=100})
+    local N=require "AutoMindful/Nearby"
+    local find=N.find
+    local crate=T.container(6,0)
+    N.find=function(_,kind) if kind=="food" then return {unknown=true,square=crate:getSourceGrid(),key="unknown:6:0:0",container=crate} end end
+    p.available={crate}
+    for _=1,6 do step(p,1000); local a=head(p); if a then a:perform() end end
+    N.find=find
+    assert(count(p,"Yoga")==0,"Yoga waits for the look into the crate")
+    C.stop(p)
+end)
+
+test("no floor space for the bags: the bridge is not chosen, nothing is recorded",function()
+    local p=survivor({bags=true})
+    for x=-1,1 do for y=-1,1 do square(p,x,y).full=true end end
+    p.inventory:getSourceGrid().full=true
+    for _=1,20 do step(p); local a=head(p); if a then a:perform() end end
+    assert(count(p,"Yoga")==0 and C.stateFor(p).hungerBridge==nil and C.status(p).active)
     C.stop(p)
 end)
 

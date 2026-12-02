@@ -106,7 +106,8 @@ function Route.blocked(rejections,key,entry,layout,now)
         if not source then return false end
         if source.asideUntil then
             if now<source.asideUntil then return true end
-            source.asideUntil=nil
+            -- Over: tried again from scratch, not held by the layout it was rejected under.
+            source.asideUntil,source.layout,source.nextAt=nil,nil,nil
         end
         if not source.nextAt then return false end
         return source.layout~=nil and layout==source.layout or now<source.nextAt

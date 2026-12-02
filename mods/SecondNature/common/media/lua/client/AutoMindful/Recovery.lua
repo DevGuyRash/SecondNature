@@ -779,7 +779,7 @@ function Recovery.beforeSleep(player, state, now)
     end
     if topUpBeforeBed(player, state) then return true end
     state.bedTry = nil
-    if state.lowHealth or state.excursion or not Options.useBeds() or not Options.searchNearby() then return false end
+    if state.lowHealth or state.excursion or not Options.useBeds() or not Options.searchNearby() or P.bagsHold(state) then return false end
     if state.bedsAt and now < state.bedsAt and state.bedsAt - now <= bedRetryMs then return false end
     local bed = Beds.find(player, Options.searchRadius(), state.bedsRejected, now)
     if not bed then return false end

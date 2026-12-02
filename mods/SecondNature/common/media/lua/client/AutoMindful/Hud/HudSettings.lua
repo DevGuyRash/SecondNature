@@ -6,7 +6,8 @@
 --
 -- Per stat: how it shows (mode), which way it counts (direction) and where it
 -- starts to count as a problem (warn). Per group: hidden, or folded on the
--- panel. The panels' places, sizes and docking are saved the same way.
+-- panel, and the order of the groups (and of the skill categories inside
+-- Skills). The panels' places, sizes and docking are saved the same way.
 local Metrics = require "AutoMindful/Hud/Metrics"
 local Style = require "AutoMindful/Hud/Style"
 
@@ -56,7 +57,7 @@ HudSettings.schema = {
     {key = "width", section = "layout", kind = "slider", default = 230, min = 150, max = 600, step = 10, unit = "px", label = "Width",
         tip = "How wide the Vitals panel (each column) is. Drag the grip at its bottom right corner too; double-click the grip for the default."},
     {key = "grouped", section = "layout", kind = "toggle", default = true, label = "Group headings",
-        tip = "Survival, Mental, Body, Nutrition, Moodles and Other as headings; off lists the stats one after another."},
+        tip = "Survival, Mental, Body, Nutrition, Moodles, Other and Skills (a heading for each skill category inside) as headings; off lists the stats one after another."},
     {key = "foldClick", section = "layout", kind = "toggle", default = true, label = "Click a heading to fold it",
         tip = "Click a group's heading on the panel to fold it to one line (it still counts its problems), and again to open it."},
     {key = "onlyProblems", section = "layout", kind = "toggle", default = false, label = "Only show problems", quick = true,
@@ -270,7 +271,7 @@ function HudSettings.reset(playerNum, tab)
         if sections[entry.section] then store[entry.key] = nil end
     end
     for key in pairs(store) do
-        local stats = key == "order" or key:find("^show%.") or key:find("^pin%.") or key:find("^mode%.")
+        local stats = key == "order" or key == "groupOrder" or key == "skillOrder" or key:find("^show%.") or key:find("^pin%.") or key:find("^mode%.")
             or key:find("^dir%.") or key:find("^group%.") or key:find("^fold%.")
         if ((tab == "all" or tab == "stats") and stats) or ((tab == "all" or tab == "warnings") and key:find("^warn%.")) then
             store[key] = nil
@@ -301,13 +302,19 @@ function HudSettings.mode(playerNum, metric)
     return Metrics.defaults[metric.id] or "off"
 end
 
-function HudSettings.setMode(playerNum, metric, mode)
+-- How several stats show, saved once: changes is {{metric, mode}, ...}.
+function HudSettings.setModes(playerNum, changes)
     local store = HudSettings.store(playerNum)
-    store["show." .. metric.id], store["pin." .. metric.id] = nil, nil
-    store["mode." .. metric.id] = mode ~= (Metrics.defaults[metric.id] or "off") and mode or nil
+    for _, change in ipairs(changes) do
+        local id, mode = change[1].id, change[2]
+        store["show." .. id], store["pin." .. id] = nil, nil
+        if mode == (Metrics.defaults[id] or "off") then store["mode." .. id] = nil else store["mode." .. id] = mode end
+    end
     HudSettings.save(playerNum)
     changed()
 end
+
+function HudSettings.setMode(playerNum, metric, mode) HudSettings.setModes(playerNum, {{metric, mode}}) end
 
 function HudSettings.shown(playerNum, metric) return HudSettings.mode(playerNum, metric) ~= "off" end
 
@@ -378,10 +385,65 @@ function HudSettings.rank(playerNum)
     return rank
 end
 
--- Put a stat at a new place among the stats of its group: before `before`
--- (another stat of the group), or last with before nil.
+-- The player's order of the groups ("groups": Survival, Mental, ..., Skills) or
+-- of the skill categories inside Skills ("skills"), as a list of keys: from
+-- "groupOrder=a,b,..." and "skillOrder=a,b,...", then whatever they have not
+-- placed in its default place (a category a mod adds later turns up last).
+local orderKeys = {groups = "groupOrder", skills = "skillOrder"}
+local function listOf(text)
+    local out = {}
+    if type(text) == "string" then for key in text:gmatch("[^,]+") do out[#out + 1] = key end end
+    return out
+end
+function HudSettings.groupOrder(playerNum, scope)
+    scope = scope or "groups"
+    return Metrics.order(scope, listOf(HudSettings.store(playerNum)[orderKeys[scope]]))
+end
+
+-- Every metric, in the player's order (stats, groups and skill categories).
+function HudSettings.metrics(playerNum)
+    return Metrics.all(HudSettings.rank(playerNum), HudSettings.groupOrder(playerNum, "groups"), HudSettings.groupOrder(playerNum, "skills"))
+end
+
+-- Move a group (scope "groups") or a skill category (scope "skills") before
+-- `target` (another of its kind), after it with `after`, or last with no
+-- target. Saved as nothing when it comes to the default order. True if it moved.
+function HudSettings.reorder(playerNum, scope, key, target, after)
+    local order = HudSettings.groupOrder(playerNum, scope)
+    local present = false
+    local rest = {}
+    for _, k in ipairs(order) do
+        if k == key then present = true else rest[#rest + 1] = k end
+    end
+    if not present then return false end
+    local at = #rest + 1
+    for index, k in ipairs(rest) do
+        if k == target then at = after and index + 1 or index end
+    end
+    table.insert(rest, at, key)
+    local same = true
+    for index, k in ipairs(order) do if rest[index] ~= k then same = false end end
+    if same then return false end
+    local text = table.concat(rest, ",")
+    HudSettings.set(playerNum, orderKeys[scope], text ~= table.concat(Metrics.order(scope, nil), ",") and text or nil)
+    return true
+end
+
+-- Both orders back to the defaults.
+function HudSettings.resetGroupOrder(playerNum)
+    HudSettings.setMany(playerNum, {{"groupOrder", nil}, {"skillOrder", nil}})
+end
+function HudSettings.groupOrderIsDefault(playerNum)
+    local store = HudSettings.store(playerNum)
+    return store.groupOrder == nil and store.skillOrder == nil
+end
+
+-- Put a stat at a new place among the stats of its group (of its skill
+-- category, for a skill): before `before` (another stat of the group), or last
+-- with before nil.
 function HudSettings.place(playerNum, metric, before)
-    local list = Metrics.all(HudSettings.rank(playerNum))
+    local list = HudSettings.metrics(playerNum)
+    local function together(m) return m.group == metric.group and m.subKey == metric.subKey end
     local ids = {}
     for _, m in ipairs(list) do
         if m.id ~= metric.id then
@@ -393,7 +455,7 @@ function HudSettings.place(playerNum, metric, before)
         -- Last of its group: after the group's last stat.
         local at
         for index, id in ipairs(ids) do
-            for _, m in ipairs(list) do if m.id == id and m.group == metric.group then at = index end end
+            for _, m in ipairs(list) do if m.id == id and together(m) then at = index end end
         end
         table.insert(ids, (at or #ids) + 1, metric.id)
     end

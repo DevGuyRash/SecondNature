@@ -6,8 +6,8 @@
 -- other moodle the game has is one too, read as its tier (0 to 4), and every
 -- moodle another mod registers. A few
 -- metrics are neither (health, body heat, felt infection, a cold, carried
--- weight, body weight and the nutrition values). A stat the survivor could not
--- know about (zombie infection) is left out.
+-- weight, body weight and the nutrition values). The Knox infection is one of
+-- them, read from the game's own infection level and flag, not the raw stat.
 --
 -- A metric: {id, group, label, about = what it is, read(player) -> value or
 -- nil, min, max, good = "low" | "high" | "middle" | nil, lines = moodle tier
@@ -16,6 +16,12 @@
 -- format(value, player), percent = shown as a percentage (so it can count
 -- either way), reserve = its name counting down (Hunger: Food), level = read
 -- as a moodle's tier}.
+--
+-- Skills are metrics too, one per perk the game (or a mod) lists in
+-- PerkFactory.PerkList, found at run time: group "Skills", sub = the perk's
+-- category (its getParent()), skill = the perk's id. Its value is the level
+-- plus the progress toward the next level, so the label says the level and
+-- the bar the progress, both on the game's own XP lines (getTotalXpForLevel).
 local MoodleClock = require "AutoMindful/MoodleClock"
 
 local Metrics = {}
@@ -40,8 +46,8 @@ Metrics.known = {
         about = "How tired the survivor is. Sleep brings it down; from 60% they are drowsy, slower and clumsier."},
     ENDURANCE = {group = "Survival", label = "Endurance", good = "high", reserve = "Exertion", icon = "Mood_Exhausted",
         about = "Breath for running, fighting and hard work. Low endurance slows every action; resting brings it back."},
-    FITNESS = {group = "Survival", label = "Fitness", good = "high",
-        about = "The game's fitness value, which exercise and regular activity build up."},
+    -- Fitness is a skill: its row is the Fitness perk's, in Skills.
+    FITNESS = {hidden = true},
     STRESS = {group = "Mental", label = "Stress", reserve = "Calm", icon = "Mood_Stressed",
         about = "Stress, with a smoker's craving for a cigarette. It feeds unhappiness and, at its worst, hurts aim."},
     PANIC = {group = "Mental", label = "Panic", reserve = "Composure", icon = "Mood_Panicked",
@@ -76,10 +82,13 @@ Metrics.known = {
         about = "How drunk the survivor is: steadier nerves, worse aim and balance."},
     TEMPERATURE = {group = "Body", label = "Temperature", good = "middle", icon = "Status_TemperatureHot",
         about = "Core body temperature; 37 C (98.6 F) is normal. Too cold or too hot slows the survivor and harms them."},
-    -- What the survivor cannot feel or know.
+    -- The Knox infection has its own metric (knox, below); the fever is part of
+    -- what the survivor feels as Infection.
     ZOMBIE_INFECTION = {hidden = true}, ZOMBIE_FEVER = {hidden = true},
 }
-Metrics.groups = {"Survival", "Mental", "Body", "Nutrition", "Moodles", "Other"}
+Metrics.groups = {"Survival", "Mental", "Body", "Nutrition", "Moodles", "Other", "Skills"}
+Metrics.skillGroup = "Skills"
+Metrics.maxLevel = 10
 Metrics.groupAbout = {
     Survival = "Health, food, water, rest and endurance: what keeps the survivor alive and moving.",
     Mental = "Stress, panic, mood and boredom.",
@@ -87,6 +96,7 @@ Metrics.groupAbout = {
     Nutrition = "What they carry, their weight and what they have eaten.",
     Moodles = "Every other moodle the game has, by its tier (0 to 4).",
     Other = "Stats other mods add.",
+    Skills = "Every skill the game and its mods have, in a group for each category: the level, and a bar filling toward the next.",
 }
 -- How each shows until the player chooses: "auto" shows (or only as a problem
 -- with Only show problems on); "problem" shows once it passes its warning line.
@@ -95,8 +105,8 @@ Metrics.defaults = {health = "auto", HUNGER = "auto", THIRST = "auto", FATIGUE =
     STRESS = "auto", PANIC = "auto", UNHAPPINESS = "auto", BOREDOM = "auto",
     PAIN = "auto", SICKNESS = "auto", TEMPERATURE = "auto", WETNESS = "auto", DISCOMFORT = "problem",
     FOOD_SICKNESS = "problem", POISON = "problem", INTOXICATION = "problem", ANGER = "problem",
-    NICOTINE_WITHDRAWAL = "problem", infection = "problem", cold = "problem",
-    carry = "auto", weight = "auto",
+    NICOTINE_WITHDRAWAL = "problem", infection = "problem", knox = "problem", cold = "problem",
+    carry = "auto", weight = "auto", ["perk:Fitness"] = "auto", ["perk:Strength"] = "auto",
     BLEEDING = "problem", HYPOTHERMIA = "problem", HYPERTHERMIA = "problem", WINDCHILL = "problem"}
 
 -- "NicotineWithdrawal" or "NICOTINE_WITHDRAWAL" as "Nicotine withdrawal".
@@ -231,6 +241,41 @@ local function derived()
         read = function(player) return player:getBodyDamage():getApparentInfectionLevel() end}
     infection.format = function(value) return percentOf(value, infection) .. "%" end
     list[#list + 1] = infection
+    -- The Knox infection itself, as the game keeps it. Each body part carries
+    -- the game's own mark of it, which a server sends to its players and a
+    -- cure clears; alone, the level (0 to 100) says how far it has gone. On a
+    -- server the player's copy of the level grows by itself between the
+    -- server's updates and can jump at each, so there it shows only as
+    -- Infected. Fatal unless the sandbox makes it never kill (Mortality: Never).
+    local function anyPartInfected(bodyDamage)
+        local parts = bodyDamage:getBodyParts()
+        for index = 0, parts:size() - 1 do
+            if parts:get(index):IsInfected() then return true end
+        end
+        return false
+    end
+    local function onServer() return isClient and isClient() == true end
+    local function neverKills()
+        local lore = SandboxVars and SandboxVars.ZombieLore
+        return lore ~= nil and tonumber(lore.Mortality) == 7
+    end
+    local knox = {id = "knox", group = "Body", label = "Knox infection", good = "low", min = 0, max = 100, warn = 0, fatal = true,
+        about = "The Knox infection, as the game itself tracks it: an infected survivor dies and rises unless something cures them, or the sandbox makes it never kill. Shows only when infected.",
+        read = function(player)
+            local bodyDamage = player:getBodyDamage()
+            local marked = anyPartInfected(bodyDamage) or (not onServer() and bodyDamage:IsInfected())
+            if not marked then return 0 end
+            -- (On a server, a full bar: the player's copy of the level jumps.)
+            if onServer() then return 100 end
+            local level = CharacterStat and CharacterStat.ZOMBIE_INFECTION and player:getStats():get(CharacterStat.ZOMBIE_INFECTION) or 0
+            return math.max(level, 0.01)
+        end}
+    knox.format = function(value)
+        if value <= 0 then return "None" end
+        local text = (value < 1 or onServer()) and "Infected" or (percentOf(value, knox) .. "%")
+        return neverKills() and (text .. ", not fatal") or text
+    end
+    list[#list + 1] = knox
     -- A common cold, on the moodle's own lines.
     for _, kind in ipairs(MoodleClock.kinds) do
         if kind.name == "HAS_A_COLD" and kind.lines then
@@ -314,20 +359,180 @@ local function derived()
     return list
 end
 
+-- Pictures of Second Nature's own for metrics the game has none for (drawn to
+-- sit beside the game's moodles; art/hud/icons says how): metric id -> file.
+Metrics.ownIcons = {MORALE = "MORALE", SANITY = "SANITY", IDLENESS = "IDLENESS",
+    NICOTINE_WITHDRAWAL = "NICOTINE_WITHDRAWAL", heat = "heat", infection = "infection", knox = "infection",
+    weight = "weight", calories = "calories", proteins = "proteins", carbohydrates = "carbohydrates", lipids = "lipids"}
+local ownIconDir = "media/ui/AutoMindful/hud/icons/"
+
+-- ------------------------------------------------------------------ skills
+-- Where a texture for a skill (or any metric) can come from, in turn: this
+-- table, id -> texture path (a mod, or art added later, sets
+-- Metrics.icons["perk:Cooking"] = "media/ui/..."); a texture file named for the
+-- perk in one of these folders (%s is the perk's id), looked for when the
+-- skills are listed; then a moodle of the same name (a perk called Endurance
+-- gets the Endurance moodle's picture). Otherwise it has none. The game gives
+-- a perk no picture of its own to ask for.
+Metrics.icons = {}
+Metrics.skillIconPaths = {"media/ui/AutoMindful/hud/skills/%s.png", "media/ui/Perks/%s.png"}
+
+local function plain(text) return (tostring(text):lower():gsub("[^%w]", "")) end
+
+-- The picture of a moodle this HUD knows by the perk's name.
+-- Only a good moodle's: a skill is something gained, and a bad moodle's
+-- picture (Exhausted for Endurance) would read as a warning.
+local function moodleIconFor(id)
+    local want = plain(id)
+    for _, m in ipairs(Metrics.moodles) do
+        if m.positive and plain(m.name) == want then return moodleIcon .. m.icon .. ".png" end
+    end
+end
+
+local function textureFor(id)
+    if not getTexture then return nil end
+    for _, pattern in ipairs(Metrics.skillIconPaths) do
+        local path = string.format(pattern, id)
+        if read(function() return getTexture(path) end, nil) then return path end
+    end
+end
+
+-- A perk's value: its level plus the way to the next level (0 up to just under
+-- 1), from the game's own XP lines: getTotalXpForLevel(n) is the XP the perk
+-- has when it reaches level n.
+local function levelValue(perk, kind)
+    return function(player)
+        local level = player:getPerkLevel(kind)
+        if level >= Metrics.maxLevel then return Metrics.maxLevel end
+        local xp = player:getXp():getXP(kind)
+        local from = level >= 1 and perk:getTotalXpForLevel(level) or 0
+        local to = perk:getTotalXpForLevel(level + 1)
+        local progress = to > from and math.max(0, math.min(1, (xp - from) / (to - from))) or 0
+        return level + math.min(progress, 0.999)
+    end
+end
+
+local skillCache
+-- The skills the game lists now: {categories = {{id, key, label}, in the
+-- game's order}, metrics = {...}}. Worked out again only when the game's perk
+-- list changes size (a mod's perks arrive with the game), not on every call.
+local function skillCatalog()
+    local list = PerkFactory and PerkFactory.PerkList
+    if not list then skillCache = nil; return nil end
+    local size = read(function() return list:size() end, 0)
+    if skillCache and skillCache.list == list and skillCache.size == size then return skillCache end
+    local none = Perks and Perks.None
+    local skills, parents = {}, {}
+    for index = 0, size - 1 do
+        local perk = read(function() return list:get(index) end, nil)
+        local parent = perk and read(function() return perk:getParent() end, nil)
+        -- A skill has a category above it; a category, and the "none" perk, have not.
+        if perk and parent ~= nil and parent ~= none and perk ~= none then
+            skills[#skills + 1] = {perk = perk, parent = parent, index = index}
+            parents[read(function() return parent:getId() end, tostring(parent))] = true
+        end
+    end
+    local catalog = {list = list, size = size, categories = {}, metrics = {}}
+    local byId = {}
+    local function category(perk)
+        local id = read(function() return perk:getId() end, nil) or tostring(perk)
+        if not byId[id] then
+            byId[id] = {id = id, key = Metrics.skillGroup .. "/" .. id,
+                label = read(function() return perk:getName() end, nil) or words(id)}
+            catalog.categories[#catalog.categories + 1] = byId[id]
+        end
+        return byId[id]
+    end
+    -- Categories in the order the game lists them: the category itself, or its first skill.
+    for index = 0, size - 1 do
+        local perk = read(function() return list:get(index) end, nil)
+        if perk and parents[read(function() return perk:getId() end, "")] then category(perk) end
+        for _, entry in ipairs(skills) do
+            if entry.index == index then category(entry.parent) end
+        end
+    end
+    -- Strength and Fitness lose XP when left untrained: that is the problem a skill row can show.
+    local decay = read(function() return require("AutoMindful/SkillDecay").skills end, {})
+    for _, entry in ipairs(skills) do
+        local perk = entry.perk
+        local cat = category(entry.parent)
+        local pid = read(function() return perk:getId() end, nil) or tostring(perk)
+        local kind = read(function() return perk:getType() end, nil) or perk
+        local name = read(function() return perk:getName() end, nil) or words(pid)
+        local metric = {id = "perk:" .. pid, group = Metrics.skillGroup, sub = cat.id, subKey = cat.key, subLabel = cat.label,
+            label = name, skill = pid, min = 0, max = Metrics.maxLevel,
+            about = name .. ", a skill in " .. cat.label .. ": its level (0 to " .. Metrics.maxLevel .. ") and a bar filling toward the next, on the game's own XP lines.",
+            read = levelValue(perk, kind),
+            format = function(value) return "Lv " .. math.floor(value) end}
+        metric.iconAuto = textureFor(pid) or moodleIconFor(pid)
+        if decay[pid] then metric.decay = pid end
+        catalog.metrics[#catalog.metrics + 1] = metric
+    end
+    skillCache = catalog
+    Metrics.skillsRevision = (Metrics.skillsRevision or 0) + 1
+    return catalog
+end
+
+-- The skill categories the game lists now: {{id, key, label}} in its order.
+function Metrics.skillGroups()
+    local catalog = skillCatalog()
+    return catalog and catalog.categories or {}
+end
+
+-- Groups in the player's order, then any not in it as listed. `scope` is
+-- "groups" (the top-level groups) or "skills" (the categories in Skills);
+-- `saved` is the player's list of keys, or nil. Returns a list of keys.
+function Metrics.order(scope, saved)
+    local defaults = {}
+    if scope == "skills" then
+        for _, cat in ipairs(Metrics.skillGroups()) do defaults[#defaults + 1] = cat.key end
+    else
+        for _, group in ipairs(Metrics.groups) do defaults[#defaults + 1] = group end
+    end
+    local known, out, seen = {}, {}, {}
+    for _, key in ipairs(defaults) do known[key] = true end
+    for _, key in ipairs(saved or {}) do
+        if known[key] and not seen[key] then seen[key] = true; out[#out + 1] = key end
+    end
+    for _, key in ipairs(defaults) do
+        if not seen[key] then seen[key] = true; out[#out + 1] = key end
+    end
+    return out
+end
+
+local function rankOf(keys)
+    local rank = {}
+    for index, key in ipairs(keys) do rank[key] = index end
+    return rank
+end
+
 -- Every metric the running game offers, ordered by group then as listed (or
--- as the player ordered them: rank is id -> position).
-function Metrics.all(rank)
+-- as the player ordered them: rank is id -> position; groupOrder and
+-- skillOrder are lists of group and skill-category keys, see Metrics.order).
+function Metrics.all(rank, groupOrder, skillOrder)
     local list = derived()
     for _, stat in ipairs(stats()) do
         local metric = Metrics.fromStat(stat)
         if metric then list[#list + 1] = metric end
     end
-    local groupRank = {}
-    for index, group in ipairs(Metrics.groups) do groupRank[group] = index end
+    for _, metric in ipairs(list) do
+        if Metrics.icons[metric.id] then
+            metric.icon = Metrics.icons[metric.id]
+        elseif not metric.icon and Metrics.ownIcons[metric.id] then
+            metric.icon = ownIconDir .. Metrics.ownIcons[metric.id] .. ".png"
+        end
+    end
+    local catalog = skillCatalog()
+    for _, metric in ipairs(catalog and catalog.metrics or {}) do
+        metric.icon = Metrics.icons[metric.id] or metric.iconAuto
+        list[#list + 1] = metric
+    end
+    local groupRank, subRank = rankOf(Metrics.order("groups", groupOrder)), rankOf(Metrics.order("skills", skillOrder))
     local order = {}
     for index, metric in ipairs(list) do order[metric] = (rank and rank[metric.id]) or (1000 + index) end
     table.sort(list, function(a, b)
         if a.group ~= b.group then return (groupRank[a.group] or 99) < (groupRank[b.group] or 99) end
+        if a.subKey ~= b.subKey then return (subRank[a.subKey] or 99) < (subRank[b.subKey] or 99) end
         return order[a] < order[b]
     end)
     return list
@@ -335,7 +540,9 @@ end
 
 -- The value now, or nil when the game cannot say.
 function Metrics.value(metric, player)
-    local value = read(function() return metric.read(player) end, nil)
+    -- (pcall with the reader itself: no closure made for every reading.)
+    local ok, value = pcall(metric.read, player)
+    if not ok then return nil end
     if type(value) ~= "number" or value ~= value then return nil end
     return value
 end
@@ -357,9 +564,17 @@ function Metrics.tier(metric, value)
     return tier
 end
 
+-- Whether Strength or Fitness is losing XP to going untrained, as SkillDecay forecasts it.
+function Metrics.decaying(metric, player)
+    if not (metric.decay and player) then return false end
+    local f = read(function() return require("AutoMindful/SkillDecay").forecast(player, metric.decay) end, nil)
+    return f ~= nil and f.losing == true
+end
+
 -- Whether a value is a problem against a warning line (the player's, or the default).
 function Metrics.problem(metric, value, warn, player)
     if not value or metric.positive then return false end
+    if metric.skill then return Metrics.decaying(metric, player) end
     warn = warn or metric.warn
     if metric.band then
         local Nutrition = require "AutoMindful/Nutrition"
@@ -388,6 +603,13 @@ local function same(a, b) return a ~= nil and b ~= nil and math.abs(a - b) <= 1e
 -- smoothly; without a moodle, the warning line is where 0.25 starts.
 function Metrics.severity(metric, value, warn, player)
     if not value or metric.positive then return 0 end
+    -- Deadly at any level: no gentle start (as a warning, where the sandbox
+    -- makes the Knox infection never kill).
+    if metric.fatal then
+        local lore = SandboxVars and SandboxVars.ZombieLore
+        return value > 0 and ((lore and tonumber(lore.Mortality) == 7) and 0.5 or 1) or 0
+    end
+    if metric.skill then return Metrics.decaying(metric, player) and 0.45 or 0 end
     warn = warn or metric.warn
     if metric.band then
         local Nutrition = require "AutoMindful/Nutrition"
@@ -439,6 +661,8 @@ end
 -- other way (Hunger at 4% fills a Food bar to 96%).
 function Metrics.fraction(metric, value, flipped)
     if not value or metric.max <= metric.min then return 0 end
+    -- A skill's bar is the way to its next level (the fraction of its value), full at the top level.
+    if metric.skill then return value >= metric.max and 1 or value - math.floor(value) end
     local f = clamp01((value - metric.min) / (metric.max - metric.min))
     return flipped and 1 - f or f
 end

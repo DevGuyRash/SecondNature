@@ -33,6 +33,8 @@ local setbackMs, setbackLimitMs, setbackForgetMs = 15000, 600000, 900000
 local aidRetryMs, aidConfirmMs, bedRetryMs, refillRetryMs = 5000, 4000, 900000, 60000
 local lastResortMs, stalledMs, boxedAfter = 60000, 120000, 4
 local bedtimeTopUp = 0.05
+local waterFirst = {"water", "food"}
+local foodFirst = {"food", "water"}
 
 function Recovery.bind(parts) P = parts; Kitchen.bind(parts) end
 
@@ -207,8 +209,8 @@ function Recovery.remember(player, on) Recovery.rememberJob(player, on and "reco
 function Recovery.rememberedJob(player)
     local data = player:getModData()
     local value = data[resumeKey]
-    -- This computer's copy, when it is this survivor's on this server, is the
-    -- newest word (it is written with every change, the server's only when it saves).
+    -- This computer's copy wins only for the same owner and life when its
+    -- timestamp is at least as recent as the server's copy.
     local owner = Recovery.jobOwner(player)
     if owner then
         local kept = readJobFile()
@@ -292,8 +294,9 @@ end
 -- uses: the items the next care still takes; everything else is released.
 local function releaseAid(state, uses, list)
     list = list or "aidLoans"
+    if state[list] == nil then return end
     local kept = {}
-    for _, loan in ipairs(state[list] or {}) do
+    for _, loan in ipairs(state[list]) do
         if uses and uses[loan.original] then kept[#kept + 1] = loan
         else loan.defer, loan.aidReturn = nil, true end
     end
@@ -474,8 +477,10 @@ function Recovery.firstAid(player, state, now)
     local focus = state.aidFocus
     local treat = state.mode == "treat"
     -- A wound left bare is first aid's until it is covered (by anyone) or no longer needs it.
-    for part in pairs(state.aidUncovered or {}) do
-        if part:bandaged() or not FirstAid.dressable(part) then state.aidUncovered[part] = nil end
+    if state.aidUncovered then
+        for part in pairs(state.aidUncovered) do
+            if part:bandaged() or not FirstAid.dressable(part) then state.aidUncovered[part] = nil end
+        end
     end
     local asked = focus ~= nil or treat
     if not Options.firstAid() and not asked then releaseAid(state); releaseAid(state, nil, "dressLoans"); return false end
@@ -742,7 +747,7 @@ end
 -- A bite and a sip before eight hours without either.
 local function topUpBeforeBed(player, state)
     local full = player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) >= 3
-    for _, kind in ipairs({"water", "food"}) do
+    for _, kind in ipairs(waterFirst) do
         local value = P.stat(player, kind == "water" and "THIRST" or "HUNGER")
         if value >= bedtimeTopUp and (kind == "water" or not full)
                 and P.supply(player, state, kind, kind == "water" and full, nil, nil, true, true) then return true end
@@ -879,8 +884,8 @@ function Recovery.bottle(player, state, fits)
 end
 
 -- Whether filling adds no more weight than the survivor can take. What is worn
--- or held counts at the game's worn factor (0.3, as ISTakeWaterAction counts
--- it); what hangs on a belt at most 0.7, the game's attached factor.
+-- or equipped uses the configured EquippedOrWornEncumbranceMultiplier, or 1
+-- if it is missing or not positive; what hangs on a belt uses a factor of 0.7.
 local function light(player, kilograms, item)
     local inventory = player:getInventory()
     if not inventory.getCapacityWeight or not player.getMaxWeight then return true end
@@ -987,7 +992,7 @@ function Recovery.watch(player, state, now)
     report("danger", away and level == "engaged", "Zombies have found the survivor.")
     report("bleeding", Danger.bleeding(player) and state.aidNotice ~= nil, "Bleeding, and there is no bandage within reach.")
     state.needSince = state.needSince or {}
-    for _, kind in ipairs({"water", "food"}) do
+    for _, kind in ipairs(waterFirst) do
         local need = Needs.level(player, kind)
         local since = need >= 3 and (state.needSince[kind] or now) or nil
         state.needSince[kind] = since
@@ -1062,7 +1067,7 @@ function Recovery.guarded(player, state, now)
     local full = player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) >= 3
     state.carriedOnly = guard.level == "vehicle" or nil
     local acted = false
-    for _, kind in ipairs(Needs.critical(player, "food") and not Needs.critical(player, "water") and {"food", "water"} or {"water", "food"}) do
+    for _, kind in ipairs(Needs.critical(player, "food") and not Needs.critical(player, "water") and foodFirst or waterFirst) do
         if not acted and (Needs.due(player, kind) or Needs.critical(player, kind)) and (kind == "water" or not full) then
             local here = not Needs.critical(player, kind) or guard.level == "vehicle"
             acted = P.supply(player, state, kind, kind == "water" and full, nil, nil, true, here) and true or false

@@ -1,13 +1,14 @@
 -- Second Nature inside the game's own Health tab: a button to the Body tab,
--- a line on weight under the body, and the one-click care on each part's
--- right-click menu. Every hook calls the game's (and other mods') version
--- first; nothing is shown while the panel is looking after someone else.
+-- a line on weight under the body, a Treat all button, and the one-click care
+-- on each part's right-click menu (Treat all on the tab's empty space too).
+-- Every hook calls the game's (and other mods') version first; nothing is shown while the panel is looking after someone else.
 require "ISUI/ISButton"
 require "ISUI/ISToolTip"
 local Clock = require "AutoMindful/Clock"
 local Nutrition = require "AutoMindful/Nutrition"
 local Theme = require "AutoMindful/Theme"
 local CareMenu = require "AutoMindful/CareMenu"
+local Treat = require "AutoMindful/Treat"
 local colors = Theme.colors
 
 AutoMindful = AutoMindful or {}
@@ -62,6 +63,23 @@ function Panel.measureSummary(player)
     return texts, s.band.tone, candidates
 end
 
+-- What a panel's Treat all button needs, worked out once a second (it looks
+-- around for supplies): how many wounds can be treated, the tooltip, and why
+-- not. Kept on the panel, for the survivor it shows.
+local treatMs = 1000
+function Panel.treatState(panel)
+    local player = panel.character
+    local now = getTimestampMs and getTimestampMs() or 0
+    local kept = panel.treatKept
+    if kept and kept.player == player and now >= kept.at and now - kept.at < treatMs then return kept end
+    local count, tips = CareMenu.treatable(player)
+    local allowed, why = Treat.allowed(player)
+    local tip = count > 0 and ((allowed and "" or (why .. " <LINE> ")) .. "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> ")) or nil
+    kept = {at = now, player = player, count = count, allowed = allowed, tip = tip}
+    panel.treatKept = kept
+    return kept
+end
+
 local function addButton(panel)
     if panel.secondNature or not panel.fitness then return end
     local font = UIFont.Small
@@ -73,6 +91,14 @@ local function addButton(panel)
     button.tooltip = "Nutrition, wounds and what is coming up, in the Second Nature window."
     panel:addChild(button)
     panel.secondNature = button
+    -- Treat all, after it: every wound Second Nature can treat, in one click.
+    local all = ISButton:new(button:getRight() + 6, button:getY(), Theme.width("Treat all", font) + 16, button:getHeight(),
+        "Treat all", panel, function() Treat.request(panel.character, nil) end)
+    all:initialise()
+    all:instantiate()
+    all:setVisible(false)
+    panel:addChild(all)
+    panel.treatAll = all
 end
 
 -- Tones (good, warn, bad, muted) are colours of the same name.
@@ -86,11 +112,24 @@ local function decorate(panel)
     if not button then return end
     local mine = not panel.otherPlayer and panel.character and panel.character:isLocalPlayer()
     button:setVisible(mine and panel.fitness:getIsVisible())
-    if not mine then return end
+    if not mine then
+        if panel.treatAll then panel.treatAll:setVisible(false) end
+        return
+    end
     button:setX(panel.fitness:getRight() + 6)
     button:setY(panel.fitness:getY())
     local texts, _, candidates = Panel.summary(panel.character)
     button.tooltip = (texts and (texts[1] .. ". ") or "") .. "Nutrition, wounds and what is coming up, in the Second Nature window."
+    local all = panel.treatAll
+    if all then
+        -- Only with something to treat; greyed out, and why, when treating is not allowed.
+        local state = Panel.treatState(panel)
+        all:setVisible(button:getIsVisible() and state.count > 0)
+        all:setX(button:getRight() + 6)
+        all:setY(button:getY())
+        all:setEnable(state.allowed == true)
+        if all.tooltip ~= state.tip then all.tooltip = state.tip end
+    end
     if candidates then
         -- Right of the game's own hint on the bottom line, never over it.
         local line = Theme.line()
@@ -117,6 +156,7 @@ local function menuFor(panel, part)
     local context = getPlayerContextMenu and getPlayerContextMenu(player:getPlayerNum())
     if not context or panel.blockingMessage then return end
     CareMenu.fill(context, player, part)
+    CareMenu.treatAll(context, player)
     -- The game hides a menu it left empty; ours may have filled it, and a
     -- joypad needs the focus the game would have given it.
     if not context:isEmpty() and not context:getIsVisible() then
@@ -130,19 +170,37 @@ local function menuFor(panel, part)
     end
 end
 
+-- Right-click on the tab's empty space (not a part's row, which has its own
+-- menu): Treat all, when there is something to treat. Nothing while another
+-- menu is up, the game is paused (it treats nothing then) or for someone else.
+local function blankMenu(panel)
+    local player = panel.character
+    if panel.otherPlayer or not player or not player:isLocalPlayer() or panel.blockingMessage then return end
+    local num = player:getPlayerNum()
+    local current = getPlayerContextMenu and getPlayerContextMenu(num)
+    if current and current:getIsVisible() then return end
+    local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
+    if speed and speed:getCurrentGameSpeed() == 0 and not (getDebug and getDebug()) then return end
+    if CareMenu.treatable(player) == 0 then return end
+    local menu = ISContextMenu.get(num, getMouseX(), getMouseY())
+    menu.origin = panel
+    CareMenu.treatAll(menu, player)
+end
+
 -- Wraps a method so the game's (and other mods') version always runs
 -- first, and ours runs once however many times it was wrapped since.
-local function chain(class, name, after)
-    if class[name] == shared[name] then return end
-    local original = class[name]
+local function chain(class, name, after, key)
+    key = key or name
+    if class[name] ~= nil and class[name] == shared[key] then return end
+    local original = class[name] or function() end
     shared.depth = shared.depth or {}
     local wrapper = function(self, ...)
         local depth = shared.depth
-        depth[name] = (depth[name] or 0) + 1
+        depth[key] = (depth[key] or 0) + 1
         local ok, err = pcall(original, self, ...)
-        depth[name] = depth[name] - 1
+        depth[key] = depth[key] - 1
         if not ok then error(err, 0) end
-        if depth[name] == 0 then
+        if depth[key] == 0 then
             local done, failure = pcall(after, self, ...)
             if not done and not shared.logged then
                 shared.logged = true
@@ -150,7 +208,7 @@ local function chain(class, name, after)
             end
         end
     end
-    shared[name] = wrapper
+    shared[key] = wrapper
     class[name] = wrapper
 end
 
@@ -165,11 +223,20 @@ function Panel.install()
     -- The game sizes the tab to its Fitness button; ours sits past it.
     chain(class, "update", function(self)
         local button = self.secondNature
-        if button and button:getIsVisible() and self.setWidthAndParentWidth and button:getRight() + 8 > self.width then
-            self:setWidthAndParentWidth(button:getRight() + 8)
+        local last = self.treatAll and self.treatAll:getIsVisible() and self.treatAll or button
+        if button and button:getIsVisible() and self.setWidthAndParentWidth and last:getRight() + 8 > self.width then
+            self:setWidthAndParentWidth(last:getRight() + 8)
         end
     end)
     chain(class, "doBodyPartContextMenu", menuFor)
+    chain(class, "onRightMouseUp", blankMenu)
+    -- The figure is a child of the tab that takes the click itself (doing
+    -- nothing with it), so its empty space never reaches the tab: hand it on.
+    if ISNewHealthPanel then
+        chain(ISNewHealthPanel, "onRightMouseUp", function(self)
+            if self.parent and self.parent.secondNature then blankMenu(self.parent) end
+        end, "figureRightMouseUp")
+    end
 end
 
 return Panel

@@ -18,15 +18,54 @@ local Theme = require "AutoMindful/Theme"
 
 do
     -- Every stat the game registers is a metric, another mod's too (in Other,
-    -- named from its id); zombie infection is not, the survivor cannot know it.
+    -- named from its id); the raw zombie infection stat is not: the Knox
+    -- infection has its own metric.
     -- Every moodle the game has with no stat behind it is one too, read as its
     -- tier; a moodle this game lacks (Injured, here) is not offered.
     local all = D.byId(Metrics.all())
-    for _, id in ipairs({"HUNGER", "ENDURANCE", "STRESS", "MORALE", "TEMPERATURE", "health", "heat", "infection", "cold", "carry", "weight",
+    for _, id in ipairs({"HUNGER", "ENDURANCE", "STRESS", "MORALE", "TEMPERATURE", "health", "heat", "infection", "knox", "cold", "carry", "weight",
             "BLEEDING", "HYPOTHERMIA", "FOOD_EATEN"}) do
         assert(all[id], "offers " .. id)
     end
-    assert(not all.ZOMBIE_INFECTION and not all.ZombieInfection and not all.INJURED, "nothing the survivor could not know, nothing the game lacks")
+    assert(not all.ZOMBIE_INFECTION and not all.ZombieInfection and not all.INJURED, "no raw infection stat twice, nothing the game lacks")
+    -- The Knox infection: a body part's own mark of it (sent to a server's
+    -- players, cleared by a cure), and how far it has gone from the level.
+    -- Deadly at any level, so red at once, and only shown when infected.
+    local knox = all.knox
+    assert(Metrics.value(knox, player) == 0 and knox.format(0) == "None" and not Metrics.problem(knox, 0))
+    D.partInfected = true
+    local marked = Metrics.value(knox, player)
+    assert(marked > 0 and marked < 1 and knox.format(marked) == "Infected" and Metrics.problem(knox, marked))
+    D.values.ZombieInfection = 12
+    assert(Metrics.value(knox, player) == 12 and knox.format(12) == "12%" and Metrics.severity(knox, 12) == 1 and Metrics.tone(knox, 12) == "bad")
+    -- On a server the player's copy of the level jumps between updates: just Infected.
+    isClient = function() return true end
+    assert(knox.format(12) == "Infected" and Metrics.value(knox, player) == 100, "a full bar, not the jumping level")
+    -- Cured on the server: the marks go, and a level the player's copy grew on its own counts for nothing.
+    D.partInfected = false
+    assert(Metrics.value(knox, player) == 0, "cured: gone")
+    -- Alone, the game's own flag counts only off a server (a server's player never sees it cleared).
+    D.infected = true
+    assert(Metrics.value(knox, player) == 0)
+    isClient = nil
+    assert(Metrics.value(knox, player) == 12)
+    -- Where the sandbox makes it never kill, it says so and is a warning, not deadly.
+    SandboxVars = {ZombieLore = {Mortality = 7}}
+    assert(knox.format(12) == "12%, not fatal" and Metrics.severity(knox, 12) == 0.5 and Metrics.tone(knox, 12) == "warn")
+    SandboxVars = nil
+    D.infected, D.values.ZombieInfection = false, nil
+    assert(Metrics.value(knox, player) == 0 and not knox.percent, "nothing to count down")
+    -- A metric the game draws no picture for gets one of Second Nature's own
+    -- (the Knox infection shares Infection's); one the game has keeps the game's.
+    local dir = "media/ui/AutoMindful/hud/icons/"
+    assert(all.heat.icon == dir .. "heat.png" and all.knox.icon == dir .. "infection.png" and all.weight.icon == dir .. "weight.png")
+    assert(all.HUNGER.icon == "media/ui/Moodles/48/Status_Hunger.png")
+    -- (The game's Lua has no files to open: checked in standard Lua.)
+    for id, file in pairs(io and Metrics.ownIcons or {}) do
+        local handle = io.open("mods/SecondNature/common/" .. dir .. file .. ".png", "rb")
+        assert(handle, id .. ": its picture ships")
+        handle:close()
+    end
     assert(all.OthermodHomesick.group == "Other" and all.OthermodHomesick.label == "Othermod homesick" and all.OthermodHomesick.good == nil)
     assert(all.BLEEDING.group == "Moodles" and all.BLEEDING.level and all.BLEEDING.format(2) == "Tier 2" and all.BLEEDING.format(0) == "None")
     -- What each is, for its hover: every metric says something.
@@ -52,7 +91,7 @@ do
     assert(withMods["moodle:othermod:homesick"] and withMods["moodle:othermod:homesick"].label == "Homesick")
     assert(not withMods["moodle:HUNGRY"] and not withMods["moodle:BLEEDING"])
     Registries = nil
-    print("hud: every game stat and moodle (another mod's too), each saying what it is, nothing the survivor cannot know")
+    print("hud: every game stat and moodle (another mod's too), each saying what it is, the Knox infection from the game's own level and mark")
 end
 
 do
@@ -503,8 +542,11 @@ do
     D.button, D.mouseX, D.mouseY = true, 700, 700
     vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
     assert(vitals.resizing)
+    local revision = HudSettings.revision
     D.mouseX = 753; vitals:update()
     assert(HudSettings.get(0, "width") == 280)
+    -- Laid out at once from the new width, without every setting reader hearing of it.
+    assert(vitals.width == 280 and HudSettings.revision == revision, "a drag is not a settings change")
     D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     tick(vitals)
     assert(vitals.width == 280 and not vitals.resizing and D.files["AutoMindful/hud-0.txt"]:find("width=280", 1, true))
@@ -514,6 +556,61 @@ do
     vitals:onMouseDown(vitals.width - 4, vitals.height - 4); vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     tick(vitals)
     assert(vitals.width == 230 and HudSettings.store(0).width == nil, "double-click: the default size")
+    -- Up or down: the height follows the arrangement. Dragged up by more than a
+    -- third of its height, one column becomes two; dragged back down, one again.
+    local tall = vitals.height
+    D.button, D.mouseX, D.mouseY = true, 700, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseY = 700 - math.floor(tall / 3) - 2; vitals:update()
+    assert(HudSettings.get(0, "columns") == 2 and vitals.width == 460 and vitals.height < tall, "two columns, shorter")
+    D.mouseY = 700; vitals:update()
+    assert(HudSettings.get(0, "columns") == 1 and vitals.height == tall, "back where it started mid-drag: one column again")
+    D.mouseY = 700 - math.floor(tall / 3) - 2; vitals:update()
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    assert(D.files["AutoMindful/hud-0.txt"]:find("columns=2", 1, true), "saved on release")
+    local short = vitals.height
+    D.now = D.now + 1000
+    D.button, D.mouseX, D.mouseY = true, 700, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseY = 700 + math.floor(short / 2) + 2; vitals:update()
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    assert(HudSettings.get(0, "columns") == 1 and HudSettings.store(0).columns == nil and vitals.height == tall, "one column again")
+    -- Wider and up at once: the width the drag set holds still while the pointer
+    -- does, though the arrangement it switched to splits the drag differently.
+    D.now = D.now + 1000
+    D.button, D.mouseX, D.mouseY = true, 700, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseX, D.mouseY = 800, 700 - math.floor(tall / 3) - 2
+    vitals:update()
+    local held = vitals.width
+    vitals:update(); vitals:update()
+    assert(HudSettings.get(0, "columns") == 2 and vitals.width == held, "steady: " .. held)
+    -- From the switch on, the right edge keeps to the pointer: 20 px further is 20 px wider.
+    D.mouseX = 820; vitals:update()
+    assert(vitals.width == held + 20, vitals.width .. " vs " .. held)
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    HudSettings.set(0, "width", nil); HudSettings.set(0, "columns", nil)
+    tick(vitals)
+    -- Where two columns would not fit side by side, dragging up keeps one.
+    local wide = getPlayerScreenWidth
+    function getPlayerScreenWidth() return 400 end
+    D.now = D.now + 1000
+    D.button, D.mouseX, D.mouseY = true, 300, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseY = 700 - math.floor(tall / 3) - 2; vitals:update()
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    assert(HudSettings.get(0, "columns") == 1 and HudSettings.store(0).columns == nil, "no room: one column")
+    -- Already two columns (one shows for want of room): a drag sideways keeps the choice.
+    HudSettings.set(0, "columns", 2); tick(vitals)
+    D.now = D.now + 1000
+    D.button, D.mouseX, D.mouseY = true, 300, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseX = 320; vitals:update()
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    assert(HudSettings.get(0, "columns") == 2, "kept")
+    HudSettings.set(0, "columns", nil); HudSettings.set(0, "width", nil)
+    getPlayerScreenWidth = wide
+    tick(vitals)
     -- In two columns the grip's drag is split across them: 100 px wider is 50 a column.
     HudSettings.set(0, "columns", 2)
     tick(vitals)
@@ -545,7 +642,7 @@ do
     assert(Hud.panels[0] == nil and not vitals.added)
     getSpecificPlayer = real
     Hud.sync(player)
-    print("hud: hold to move (a click or a wandering press never moves it), the title bar drags at once, lock, resize from the grip, clicks through while aiming")
+    print("hud: hold to move (a click or a wandering press never moves it), the title bar drags at once, lock, resize from the grip (both ways, laid out live), clicks through while aiming")
 end
 
 do
@@ -677,6 +774,50 @@ do
     local names = {}
     for _, o in ipairs(D.menus[1].options) do names[#names + 1] = o.name end
     assert(table.concat(names, ",") == "HUD settings...,Hide this panel,Show when hurt,Show always,Lock in place,Separate the panels,Reset position", table.concat(names, ","))
+    -- Treat all on the figure's menus: absent with nothing to treat, one request for every wound
+    -- (a nil part, as the Wounds card's Treat all asks), greyed out with the reason when not allowed.
+    do
+        local Treat = require "AutoMindful/Treat"
+        local plan, allow, request = Treat.plan, Treat.allowed, Treat.request
+        local requests, allowed = {}, true
+        Treat.plan = function() return {count = 2, steps = {}, missing = {}, items = {}} end
+        Treat.cost = function() return "2 steps, uses Bandage" end
+        Treat.allowed = function() return allowed, "Waits: zombies are close." end
+        Treat.request = function(p, bodyPart, choice) requests[#requests + 1] = {p, bodyPart, choice} end
+        local function menuNames(menu) local out = {} for _, o in ipairs(menu.options) do out[#out + 1] = o.name end return table.concat(out, ",") end
+        -- Off the figure: first in the quick menu, ahead of the HUD's own entries.
+        local saved = wounds
+        wounds = {wound("Hand_L", "bad", {{text = "Bleeding", tone = "bad"}}, {part = hand, danger = 1}), wound("Head", "warn", {{text = "Scratch", tone = "warn"}}, {danger = 1})}
+        D.menus = {}
+        rightClick(body, 2, 30)
+        local first = D.menus[1].options[1]
+        assert(first.name == Theme.brand .. ": treat all 2 wounds" and not first.notAvailable, first.name)
+        first.fn()
+        assert(#requests == 1 and requests[1][1] == player and requests[1][2] == nil and requests[1][3] == nil)
+        assert(D.menus[1].options[2].name == "HUD settings...", "the HUD's entries follow")
+        -- Not allowed: greyed out, the reason in the tooltip.
+        allowed = false
+        D.menus = {}
+        rightClick(body, 2, 30)
+        assert(D.menus[1].options[1].notAvailable and D.menus[1].options[1].toolTip.description:find("^Waits: zombies are close%."))
+        allowed = true
+        -- On a part with no game menu to give: the part's care entries and Treat all.
+        CareMenu.openGameMenu = function() return false end
+        local CareMenuReal = require "AutoMindful/CareMenu"
+        local fill = CareMenuReal.fill
+        CareMenuReal.fill = function() end
+        D.menus = {}
+        rightClick(body, hx, hy)
+        assert(D.menus[1].options[1].name == Theme.brand .. ": treat all 2 wounds", menuNames(D.menus[1]))
+        CareMenuReal.fill = fill
+        -- Nothing to treat: no entry.
+        Treat.plan = function() return {count = 0, steps = {}, missing = {}, items = {}} end
+        D.menus = {}
+        rightClick(body, 2, 30)
+        assert(D.menus[1].options[1].name == "HUD settings...", menuNames(D.menus[1]))
+        Treat.plan, Treat.allowed, Treat.request, Treat.cost = plan, allow, request, function() return nil end
+        wounds = saved
+    end
     -- Paused, a right-click on a part opens the quick menu (the game treats nothing then).
     asked = false
     CareMenu.openGameMenu = function() asked = true; return true end
@@ -701,16 +842,55 @@ do
     step()
     assert(#body.badges == 0 and body.opacity == 0.3)
     HudSettings.set(0, "badges", nil); HudSettings.set(0, "bodyOpacity", nil)
-    -- Resize from its grip: taller by 60 px of drag (190 + 60 = 250).
-    D.button, D.mouseX, D.mouseY = true, 0, 0
-    body:onMouseDown(body.width - 4, body.height - 4)
-    D.mouseY = 60; body:update()
-    D.button = false; body:onMouseUp(body.width - 4, body.height - 4)
+    -- Resize from its grip. The figure keeps its shape (400 by 900), so a drag
+    -- counts in height: across times 900 / 400, and down. 60 px down: 250.
+    local function drag(dx, dy)
+        D.now = D.now + 1000
+        D.button, D.mouseX, D.mouseY = true, 0, 0
+        body:onMouseDown(body.width - 4, body.height - 4)
+        D.mouseX, D.mouseY = dx, dy; body:update()
+        return HudSettings.get(0, "bodySize")
+    end
+    local function letGo()
+        D.button = false; body:onMouseUp(body.width - 4, body.height - 4)
+        step()
+    end
+    assert(drag(0, 60) == 250); letGo()
+    assert(body.figureHeight == 250)
+    HudSettings.set(0, "bodySize", nil); step()
+    -- Across counts too, the corner following the farther way: 40 px right is
+    -- 90 of height, more than the 10 down (190 + 90 = 280).
+    assert(drag(40, 10) == 280); letGo()
+    HudSettings.set(0, "bodySize", nil); step()
+    -- One way across, the other down, they add up, so nothing jumps where one
+    -- overtakes the other: 40 right (+90) and 89 up is +1 (190); 91 up, -1 (190).
+    assert(drag(40, -89) == 190)
+    D.mouseY = -91; body:update()
+    assert(HudSettings.get(0, "bodySize") == 190); letGo()
+    HudSettings.set(0, "bodySize", nil); step()
+    -- The right-click hint: the longest wording that fits beside the title, else
+    -- the short one, else none. At 7 px a letter "BODY" is 28 px, "Right-click
+    -- for options" 161 and "Right-click" 77, with 26 px of margins and gap.
+    HudSettings.set(0, "title", true); HudSettings.set(0, "hint", true)
+    body:refreshLook()
+    local function hintAt(width)
+        body.width, body.mouseOver, body.press = width, true, nil
+        D.drawn = {}
+        body:drawTitle("BODY")
+        local text = table.concat(D.drawn, "|")
+        return text:find("Right-click for options", 1, true) and "long" or text:find("Right-click", 1, true) and "short" or "none"
+    end
+    assert(hintAt(215) == "long" and hintAt(214) == "short" and hintAt(131) == "short" and hintAt(130) == "none")
+    -- Without a title bar it sits under the panel, the same rule over the panel's width.
+    HudSettings.set(0, "title", false); body:refreshLook()
+    body.width = 100; D.drawn = {}; body:drawHintBelow()
+    local below = table.concat(D.drawn, "|")
+    assert(below:find("Right-click", 1, true) and not below:find("for options", 1, true), below)
+    HudSettings.set(0, "title", nil); HudSettings.set(0, "hint", nil)
+    body.mouseOver = false
     step()
-    assert(HudSettings.get(0, "bodySize") == 250 and body.figureHeight == 250)
-    HudSettings.set(0, "bodySize", nil)
     CareMenu.openGameMenu = realOpen
-    print("hud: body figure when hurt and after, badges, hit test, both figures, title and health bar, hover, menus, Health tab, resize")
+    print("hud: body figure when hurt and after, badges, hit test, both figures, title and health bar, hover, menus, Health tab, resize either way, the hint that fits")
 
     -- Docking, on an 800 x 600 screen: the figure 4 px off the Vitals panel's right, level with it.
     function getPlayerScreenWidth() return 800 end
@@ -805,5 +985,223 @@ do
     HudSettings.set(0, "columns", nil); HudSettings.set(0, "values", nil)
     getPlayerScreenLeft, getPlayerScreenTop, getPlayerScreenWidth, getPlayerScreenHeight = nil, nil, nil, nil
     for _, key in ipairs({"vitals.x", "vitals.y", "body.x", "body.y", "body", "dock", "dockSide"}) do HudSettings.set(0, key, nil) end
+end
+do
+    -- Skills: one row per perk the game lists (PerkFactory.PerkList), a group
+    -- for each category (the perk's parent), in the game's order, a modded
+    -- perk and a modded category too. Expected values are worked out by hand
+    -- from the fake XP lines (hud_doubles: 100 * n * (n + 1) / 2 XP at level n
+    -- for the game's perks; 50 * n for the modded Cobbling).
+    HudSettings.set(0, "body", "off")
+    Hud.sync(player)
+    local realTexture = getTexture
+    getTexture = function(path) if path == "media/ui/AutoMindful/hud/skills/Fitness.png" then return {} end end
+    local P = D.installPerks()
+    local all = D.byId(Metrics.all())
+    -- Fitness is a skill: one row, in Skills, and the Fitness stat is no row of its own.
+    assert(all["perk:Fitness"] and all["perk:Fitness"].group == "Skills" and all["perk:Fitness"].sub == "Passiv", "Fitness under Skills")
+    assert(all["perk:Fitness"].label == "Fitness" and all["perk:Fitness"].subLabel == "Passive")
+    assert(not all.FITNESS and not all.Fitness, "no second Fitness")
+    local ids, subs, last = {}, {}, nil
+    for _, m in ipairs(Metrics.all()) do
+        if m.group == "Skills" then
+            ids[#ids + 1] = m.id
+            if m.subLabel ~= last then subs[#subs + 1] = m.subLabel; last = m.subLabel end
+        end
+    end
+    assert(table.concat(ids, ",") == "perk:Sprinting,perk:Sneak,perk:Axe,perk:Fitness,perk:Strength,perk:Carpentry,perk:Cobbling,perk:Spellcraft,perk:Endurance,perk:FoodEaten",
+        table.concat(ids, ","))
+    -- The categories in the game's order, the modded one (Arcana) with them; Skills after every other group.
+    assert(table.concat(subs, ",") == "Agility,Combat,Passive,Crafting,Arcana", table.concat(subs, ","))
+    local groups, seen = {}, {}
+    for _, m in ipairs(Metrics.all()) do if not seen[m.group] then seen[m.group] = true; groups[#groups + 1] = m.group end end
+    assert(groups[#groups] == "Skills" and groups[#groups - 1] == "Other", table.concat(groups, ","))
+    -- Level and progress from the fake lines. Sprinting level 3, 650 XP: lines 600 and 1000, so 50 / 400 along.
+    D.perkLevels.Sprinting, D.perkXp.Sprinting = 3, 650
+    local sprinting = all["perk:Sprinting"]
+    local value = Metrics.value(sprinting, player)
+    assert(close(value, 3.125) and sprinting.format(value) == "Lv 3" and close(Metrics.fraction(sprinting, value), 0.125))
+    -- Fitness level 5 at 1800 XP: lines 1500 and 2100, half way. Axe level 0, 30 XP: 30 of the first 100.
+    D.perkLevels.Fitness, D.perkXp.Fitness = 5, 1800
+    assert(close(Metrics.value(all["perk:Fitness"], player), 5.5) and all["perk:Fitness"].format(5.5) == "Lv 5")
+    D.perkXp.Axe = 30
+    assert(close(Metrics.fraction(all["perk:Axe"], Metrics.value(all["perk:Axe"], player)), 0.3))
+    -- A modded perk on its own lines (50 XP a level): level 2 at 120 XP is 20 of 50 along; short of its line, none.
+    D.perkLevels.Cobbling, D.perkXp.Cobbling = 2, 120
+    assert(close(Metrics.fraction(all["perk:Cobbling"], Metrics.value(all["perk:Cobbling"], player)), 0.4))
+    D.perkXp.Cobbling = 90
+    assert(close(Metrics.value(all["perk:Cobbling"], player), 2), "XP short of the line is no progress")
+    -- Level 10: full bar, whatever the XP.
+    D.perkLevels.Carpentry = 10
+    local top = Metrics.value(all["perk:Carpentry"], player)
+    assert(top == 10 and Metrics.fraction(all["perk:Carpentry"], top) == 1 and all["perk:Carpentry"].format(top) == "Lv 10")
+    -- Icons: the perk's own texture file where there is one (Fitness has one),
+    -- else a good moodle of its name (the modded Feasting perk, FoodEaten: Well
+    -- fed), never a bad one (Endurance: Exhausted), else none; a mod or later
+    -- art can name a texture for any metric.
+    assert(all["perk:Fitness"].icon == "media/ui/AutoMindful/hud/skills/Fitness.png")
+    assert(all["perk:FoodEaten"].icon == "media/ui/Moodles/48/Mood_Happy.png", tostring(all["perk:FoodEaten"].icon))
+    assert(all["perk:Endurance"].icon == nil, tostring(all["perk:Endurance"].icon))
+    assert(all["perk:Sprinting"].icon == nil)
+    Metrics.icons["perk:Sprinting"], Metrics.icons.health = "media/ui/Mod/Sprint.png", "media/ui/Mod/Health.png"
+    local custom = D.byId(Metrics.all())
+    assert(custom["perk:Sprinting"].icon == "media/ui/Mod/Sprint.png" and custom.health.icon == "media/ui/Mod/Health.png")
+    Metrics.icons = {}
+    assert(D.byId(Metrics.all())["perk:Sprinting"].icon == nil and D.byId(Metrics.all()).health.icon ~= "media/ui/Mod/Health.png")
+    -- Hidden unless Fitness or Strength; every one can be turned on.
+    assert(HudSettings.mode(0, all["perk:Fitness"]) == "auto" and HudSettings.mode(0, all["perk:Strength"]) == "auto")
+    for _, id in ipairs({"Sprinting", "Sneak", "Axe", "Carpentry", "Cobbling", "Spellcraft", "Endurance"}) do
+        assert(HudSettings.mode(0, all["perk:" .. id]) == "off", id .. " hidden by default")
+    end
+    -- The perk list is cached until it changes: the same metrics until the game lists another perk.
+    local a, b = all["perk:Sprinting"], D.byId(Metrics.all())["perk:Sprinting"]
+    assert(a == b, "cached")
+    D.perkList[#D.perkList + 1] = P.Cobbling
+    assert(D.byId(Metrics.all())["perk:Sprinting"] ~= a, "a changed list is read again")
+    table.remove(D.perkList)
+
+    -- The panel: Skills last, a heading for each category, Fitness and Strength only.
+    Hud.sync(player)
+    local vitals = Hud.panels[0].vitals
+    vitals.nextMetrics = 0; tick(vitals)
+    assert(labels(vitals) == "Survival,Health,Food,Endurance,Mental,Calm,Body,Temperature,Nutrition,Carried,Body weight,Skills,Passive,Fitness,Strength", labels(vitals))
+    local rows = vitals.rows
+    assert(rows[12].group == "Skills" and rows[12].depth == 0 and rows[13].group == "Skills/Passiv" and rows[13].depth == 1 and rows[13].heading == "Passive")
+    assert(rows[14].text == "Lv 5" and close(rows[14].fraction, 0.5) and rows[15].text == "Lv 0" and rows[15].fraction == 0)
+    -- Turned on in the settings, another skill shows under its category, in the game's order.
+    HudSettings.setMode(0, all["perk:Sprinting"], "auto"); HudSettings.setMode(0, all["perk:Spellcraft"], "auto")
+    tick(vitals)
+    assert(labels(vitals):find("Skills,Agility,Sprinting,Passive,Fitness,Strength,Arcana,Spellcraft", 1, true), labels(vitals))
+    -- A category folds on its heading's click, and counts what it hides; the group folds all its categories.
+    local passive = vitals.rows[15]
+    assert(passive.group == "Skills/Passiv", passive.group)
+    vitals:clicked(10, passive.top + 2)
+    tick(vitals)
+    assert(HudSettings.folded(0, "Skills/Passiv") and not labels(vitals):find("Fitness", 1, true) and labels(vitals):find("Sprinting", 1, true))
+    assert(vitals.rows[15].folded and vitals.rows[15].hidden == 2 and vitals.rows[15].countText == "2")
+    vitals:clicked(10, vitals.rows[12].top + 2)
+    tick(vitals)
+    assert(HudSettings.folded(0, "Skills") and labels(vitals):sub(-6) == "Skills", labels(vitals))
+    vitals:clicked(10, vitals.rows[12].top + 2)
+    HudSettings.setFolded(0, "Skills/Passiv", false)
+    -- Hidden in the settings: a category, or the whole group.
+    HudSettings.setGroupHidden(0, "Skills/Passiv", true)
+    tick(vitals)
+    assert(not labels(vitals):find("Passive", 1, true) and labels(vitals):find("Sprinting", 1, true))
+    HudSettings.setGroupHidden(0, "Skills/Passiv", false)
+    HudSettings.setGroupHidden(0, "Skills", true)
+    tick(vitals)
+    assert(not labels(vitals):find("Skills", 1, true) and not labels(vitals):find("Sprinting", 1, true))
+    HudSettings.setGroupHidden(0, "Skills", false)
+    -- Only problems: a skill is none, so Skills goes (nothing showing still means nothing is wrong).
+    Hud.set(player, "onlyProblems", true)
+    tick(vitals)
+    assert(not labels(vitals):find("Skills", 1, true), labels(vitals))
+    -- Fitness going untrained (SkillDecay's forecast: past the line, a loss within 1210 minutes) is a problem to watch.
+    local realTime = getGameTime
+    getGameTime = function() return {getTimeOfDay = function() return 12 end, getMinutesPerDay = function() return 60 end} end
+    D.modData.fitnessUpTimer, D.modData.fitnessMod = 20005, 16
+    tick(vitals)
+    assert(labels(vitals):find("Skills,Passive,Fitness", 1, true) and not labels(vitals):find("Strength", 1, true), labels(vitals))
+    assert(vitals.problems == 2 and vitals.rows[#vitals.rows].severity == 0.45, vitals.problems)
+    D.modData.fitnessUpTimer, D.modData.fitnessMod, getGameTime = nil, nil, realTime
+    Hud.set(player, "onlyProblems", false)
+    HudSettings.set(0, "mode.perk:Sprinting", nil); HudSettings.reset(0, "stats")
+    tick(vitals)
+
+    -- Categories move up and down; the order is kept, reset, and read back.
+    assert(table.concat(HudSettings.groupOrder(0, "groups"), ",") == "Survival,Mental,Body,Nutrition,Moodles,Other,Skills")
+    assert(HudSettings.reorder(0, "groups", "Skills", "Survival") and HudSettings.store(0).groupOrder == "Skills,Survival,Mental,Body,Nutrition,Moodles,Other")
+    assert(not HudSettings.reorder(0, "groups", "Skills", "Survival"), "already there")
+    tick(vitals)
+    assert(labels(vitals):find("^Skills,Passive,Fitness,Strength,Survival,Health"), labels(vitals))
+    -- Right-click on a heading: Move down puts it past the heading below (Mental, with Survival hidden away, is next of what shows).
+    local function menuAt(row)
+        D.menus = {}
+        vitals.mouseX, vitals.mouseY = row.left + 5, row.top + 2
+        Hud.quickMenu(player, vitals)
+        local names, byName = {}, {}
+        for _, o in ipairs(D.menus[1].options) do names[#names + 1] = o.name; byName[o.name] = o end
+        return byName, table.concat(names, ",")
+    end
+    local menu, names = menuAt(vitals.rows[1])
+    assert(menu["Move down"] and not menu["Move up"] and menu["Reset group order"], names)
+    menu["Move down"].fn()
+    tick(vitals)
+    assert(labels(vitals):find("^Survival,Health,Food,Endurance,Skills,Passive,Fitness,Strength,Mental"), labels(vitals))
+    assert(table.concat(HudSettings.groupOrder(0, "groups"), ","):find("^Survival,Skills,Mental"))
+    menu = menuAt(vitals.rows[5])
+    assert(menu["Move up"] and menu["Move down"])
+    menu["Move up"].fn()
+    tick(vitals)
+    assert(labels(vitals):find("^Skills,Passive,Fitness,Strength,Survival"), labels(vitals))
+    -- It is saved, and read back from the file.
+    HudSettings.forget()
+    assert(HudSettings.store(0).groupOrder == "Skills,Survival,Mental,Body,Nutrition,Moodles,Other")
+    -- A heading in the middle of the panel has both; the only category in its group (Passive) has neither.
+    tick(vitals)
+    menu = menuAt(vitals.rows[5])
+    assert(menu["Move up"] and menu["Move down"])
+    menu = menuAt(vitals.rows[2])
+    assert(not menu["Move up"] and not menu["Move down"])
+    -- Back to the default, from the menu.
+    menu = menuAt(vitals.rows[1])
+    menu["Reset group order"].fn()
+    assert(HudSettings.store(0).groupOrder == nil and HudSettings.groupOrderIsDefault(0))
+    tick(vitals)
+    assert(labels(vitals):find("^Survival,Health") and labels(vitals):find("Skills,Passive,Fitness,Strength$"), labels(vitals))
+    -- The categories inside Skills move the same way (with Sprinting and Spellcraft showing).
+    HudSettings.setMode(0, all["perk:Sprinting"], "auto"); HudSettings.setMode(0, all["perk:Spellcraft"], "auto")
+    assert(table.concat(HudSettings.groupOrder(0, "skills"), ",") == "Skills/Agility,Skills/Combat,Skills/Passiv,Skills/Crafting,Skills/Arcana")
+    assert(HudSettings.reorder(0, "skills", "Skills/Arcana", "Skills/Agility"))
+    tick(vitals)
+    assert(labels(vitals):find("Skills,Arcana,Spellcraft,Agility,Sprinting,Passive,Fitness,Strength", 1, true), labels(vitals))
+    menu = menuAt(vitals.rows[13])
+    assert(not menu["Move up"] and menu["Move down"], "first of its kind: no Move up")
+    menu["Move down"].fn()
+    tick(vitals)
+    assert(labels(vitals):find("Skills,Agility,Sprinting,Arcana,Spellcraft,Passive", 1, true), labels(vitals))
+    assert(HudSettings.reorder(0, "skills", "Skills/Arcana"), "to the end")
+    tick(vitals)
+    assert(labels(vitals):find("Skills,Agility,Sprinting,Passive,Fitness,Strength,Arcana,Spellcraft", 1, true), labels(vitals))
+    assert(HudSettings.store(0).skillOrder == nil, "the default order is stored as nothing")
+    assert(not HudSettings.reorder(0, "skills", "Skills/Nonsense", nil), "an unknown category is no move")
+    -- A key not in the game's lists is dropped from a saved order; one the game gained comes last.
+    assert(table.concat(Metrics.order("skills", {"Skills/Gone", "Skills/Arcana"}), ",") == "Skills/Arcana,Skills/Agility,Skills/Combat,Skills/Passiv,Skills/Crafting")
+    -- Reset the Stats tab or everything: both orders go.
+    HudSettings.reorder(0, "groups", "Skills", "Survival"); HudSettings.reorder(0, "skills", "Skills/Arcana", "Skills/Agility")
+    assert(HudSettings.store(0).groupOrder and HudSettings.store(0).skillOrder)
+    HudSettings.reset(0, "stats")
+    assert(HudSettings.store(0).groupOrder == nil and HudSettings.store(0).skillOrder == nil)
+    HudSettings.reorder(0, "groups", "Skills", "Survival")
+    HudSettings.reset(0, "all")
+    assert(HudSettings.store(0).groupOrder == nil)
+    -- The layout keeps working with the new headings: a strip, and two columns.
+    HudSettings.setMode(0, all["perk:Sprinting"], "auto")
+    HudSettings.set(0, "columns", "strip")
+    tick(vitals)
+    assert(vitals.style.strip and #vitals.rows > 0)
+    HudSettings.set(0, "columns", 2)
+    tick(vitals)
+    assert(vitals.width == 460, vitals.width)
+    HudSettings.set(0, "columns", nil)
+    -- With every skill on and the headings drawn, a frame makes no garbage (standard Lua only).
+    for _, m in ipairs(Metrics.all()) do if m.skill then HudSettings.setMode(0, m, "always") end end
+    tick(vitals)
+    if pcall(collectgarbage, "stop") then
+        collectgarbage("restart"); D.recording = false
+        vitals:render(); collectgarbage("collect"); collectgarbage("stop")
+        local before = collectgarbage("count")
+        for _ = 1, 1000 do vitals:prerender(); vitals:render() end
+        local grown = collectgarbage("count") - before
+        collectgarbage("restart"); D.recording = true
+        assert(grown < 1, string.format("%.1f KB of garbage in 1000 frames with skills", grown))
+    end
+    HudSettings.reset(0, "all")
+    D.removePerks()
+    getTexture = realTexture
+    vitals.nextMetrics = 0; tick(vitals)
+    assert(labels(vitals) == "Survival,Health,Food,Endurance,Mental,Calm,Body,Temperature,Nutrition,Carried,Body weight", "no perks, no Skills: " .. labels(vitals))
+    print("hud: skills from the game's perk list, a group per category in its order (a modded perk and category too), levels and progress from its XP lines, icons, Fitness only as a skill, groups and categories moved, kept and reset")
 end
 print("HUD PASS")

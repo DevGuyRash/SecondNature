@@ -134,15 +134,6 @@ local function moodle(data, name)
     return type(value) == "table" and value or nil
 end
 
--- Do not infer relief from a rank or countdown. This indicates only a tier
--- currently capable of a native effect, not whether a stat has changed.
-function Info.activeStrong(player)
-    if not supported() or not (SandboxVars and SandboxVars.Text and SandboxVars.Text.DividerMeditationNew) then return false end
-    local current=moodle(playerData(player),"MindfulState")
-    local value=current and current.Value
-    return type(value)=="number" and value>=Facts.mindfulnessActivation[3] and value<=1
-end
-
 local function real(number)
     return type(number) == "number" and number == number and math.abs(number) < math.huge
 end

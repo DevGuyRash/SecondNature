@@ -75,6 +75,10 @@ end
 function Treat.allowed(player)
     if not player or player:isDead() then return false, "No survivor." end
     if player:isAsleep() then return false, "The survivor is asleep." end
+    -- Paused, nothing would happen until the game runs again (the game's own
+    -- Health menu offers nothing then either).
+    local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
+    if speed and speed:getCurrentGameSpeed() == 0 and not (getDebug and getDebug()) then return false, "The game is paused." end
     if Coexist.owner(player) then return false, "Auto All is looking after the survivor now." end
     local level, reason = Danger.read(player)
     if level == "engaged" then return false, "Waits: " .. (reason or "danger is close") .. "." end

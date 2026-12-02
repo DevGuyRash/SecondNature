@@ -181,7 +181,6 @@ local function heatOf(object)
     return nil
 end
 
-function Kitchen.isStove(object) return heatOf(object) ~= nil end
 -- Whether this heat takes this item at all (a microwave takes nothing metal).
 function Kitchen.accepts(object, item)
     local heat = heatOf(object)

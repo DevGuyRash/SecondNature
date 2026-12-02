@@ -132,18 +132,4 @@ function Decisions.snapshot(state)
     return result
 end
 
--- A read-only supply preview may know of ineligible stock too. Describe
--- only what was checked, never assert that the area has no water.
-function Decisions.waterDetail(report)
-    if not report then return "No safe water confirmed in checked supplies." end
-    if (report.water or 0)>0 or (report.nearbyWater or 0)>0 then
-        return "Known supplies were listed, but the check did not confirm a usable drink. Check access, collection settings, or a clean vessel."
-    end
-    if (report.unknownContainers or 0)>0 or (report.unloadedSquares or 0)>0 then
-        return "No safe water confirmed. Some nearby contents are still unknown."
-    end
-    if report.radius then return "No safe water found in checked supplies." end
-    return "No safe water confirmed in checked supplies."
-end
-
 return Decisions

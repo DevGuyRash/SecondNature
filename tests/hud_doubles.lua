@@ -92,10 +92,10 @@ local function characterStat(id, min, max) return {id = id, getId = function(s) 
     getMinimumValue = function() return min end, getMaximumValue = function() return max end} end
 local registered = {characterStat("Hunger", 0, 1), characterStat("Endurance", 0, 1), characterStat("Stress", 0, 1),
     characterStat("Morale", 0, 1), characterStat("Temperature", 20, 40), characterStat("ZombieInfection", 0, 100),
-    characterStat("OthermodHomesick", 0, 100)}
+    characterStat("OthermodHomesick", 0, 100), characterStat("Fitness", 0, 1)}
 CharacterStat = {REGISTRY = {values = function() return {opaque = registered} end},
     HUNGER = registered[1], ENDURANCE = registered[2], STRESS = registered[3], MORALE = registered[4], TEMPERATURE = registered[5],
-    ZOMBIE_INFECTION = registered[6]}
+    ZOMBIE_INFECTION = registered[6], FITNESS = registered[8]}
 ArrayList = {new = function(view)
     local items = view.opaque
     return {size = function() return #items end, get = function(_, i) return items[i + 1] end}
@@ -112,13 +112,66 @@ local player = {
     isAiming = function() return D.aiming end,
     getStats = function() return {get = function(_, stat) return D.values[stat.id] end, getNicotineStress = function() return D.stress end} end,
     getBodyDamage = function() return {getHealth = function() return D.health end, getApparentInfectionLevel = function() return D.infection end,
+        IsInfected = function() return D.infected == true end,
+        getBodyParts = function()
+            local part = {IsInfected = function() return D.partInfected == true end}
+            return {size = function() return 1 end, get = function() return part end}
+        end,
         getColdStrength = function() return D.cold end,
         getThermoregulator = function() return {getHeatGenerationUI = function() return D.heat end} end} end,
     getInventory = function() return {getCapacityWeight = function() return D.carried end} end,
     getMaxWeight = function() return D.maxWeight end,
     getNutrition = function() return {getWeight = function() return D.weight end} end,
     getMoodles = function() return {getMoodleLevel = function(_, kind) return D.moodleLevels[kind] or 0 end} end,
+    getModData = function() return D.modData end,
+    getPerkLevel = function(_, perk) return D.perkLevels[perk.id] or 0 end,
+    getXp = function() return {getXP = function(_, perk) return D.perkXp[perk.id] or 0 end} end,
 }
+D.perkLevels, D.perkXp, D.modData = {}, {}, {}
+
+-- The game's perks, installed on demand (the default doubles have none): a
+-- Java ArrayList PerkFactory.PerkList in the game's order, each perk with its
+-- id, name, parent and XP lines (getTotalXpForLevel(n) is the XP at level n);
+-- categories have the "none" perk as parent. Spaced like the game's own:
+--   None; Agility (Sprinting, Sneak); Combat (Axe); Passiv "Passive" (Fitness,
+--   Strength); Crafting (Carpentry, and a modded perk, Cobbling, 50 XP a level);
+--   a modded category Arcana (Spellcraft, and Endurance, a modded perk named like the moodle).
+-- Vanilla lines: 100, 300, 600, 1000, ... (100 * n * (n + 1) / 2 at level n).
+function D.installPerks()
+    local none = {id = "None", name = "None"}
+    local list = {none}
+    local function perk(id, name, parent, lines)
+        local p = {id = id, name = name, parent = parent or none}
+        p.getId, p.getName, p.getType = function(s) return s.id end, function(s) return s.name end, function(s) return s end
+        p.getParent = function(s) return s.parent end
+        p.getTotalXpForLevel = function(_, level) return lines and lines(level) or 100 * level * (level + 1) / 2 end
+        list[#list + 1] = p
+        return p
+    end
+    local P = {None = none}
+    P.Agility = perk("Agility", "Agility")
+    P.Sprinting, P.Sneak = perk("Sprinting", "Sprinting", P.Agility), perk("Sneak", "Sneaking", P.Agility)
+    P.Combat = perk("Combat", "Combat")
+    P.Axe = perk("Axe", "Axe", P.Combat)
+    P.Passiv = perk("Passiv", "Passive")
+    P.Fitness, P.Strength = perk("Fitness", "Fitness", P.Passiv), perk("Strength", "Strength", P.Passiv)
+    P.Crafting = perk("Crafting", "Crafting")
+    P.Carpentry = perk("Carpentry", "Carpentry", P.Crafting)
+    P.Cobbling = perk("Cobbling", "Cobbling", P.Crafting, function(level) return 50 * level end)
+    P.Arcana = perk("Arcana", "Arcana")
+    P.Spellcraft = perk("Spellcraft", "Spellcraft", P.Arcana)
+    P.Endurance = perk("Endurance", "Endurance", P.Arcana)
+    -- A modded perk named like a good moodle (Well fed: FOOD_EATEN).
+    P.FoodEaten = perk("FoodEaten", "Feasting", P.Arcana)
+    Perks = P
+    PerkFactory = {PerkList = {size = function() return #list end, get = function(_, i) return list[i + 1] end},
+        getPerk = function(p) return p end, getPerkName = function(p) return p.name end}
+    D.perkList = list
+    -- A perk a mod adds later, under a category already listed.
+    function D.addPerk(id, name, parentId) P[id] = perk(id, name, P[parentId]) end
+    return P
+end
+function D.removePerks() Perks, PerkFactory, D.perkLevels, D.perkXp = nil, nil, {}, {} end
 D.player = player
 function getSpecificPlayer(n) return n == 0 and player or nil end
 

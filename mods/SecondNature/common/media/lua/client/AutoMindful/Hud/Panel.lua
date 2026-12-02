@@ -27,6 +27,8 @@ Panel.slop = 6
 Panel.doubleClickMs = 400
 Panel.radius = 6
 Panel.gripSize = 14
+-- The right-click hint, longest first: the longest that fits is shown.
+Panel.hints = {"Right-click for options", "Right-click"}
 
 local function read(fn, fallback)
     local ok, value = pcall(fn)
@@ -80,7 +82,18 @@ function Panel:refreshLook()
     self.holdMs = tonumber(HudSettings.get(self.playerNum, "hold")) or 400
     self.titleH = HudSettings.get(self.playerNum, "title") == true and (self.line + 7) or 0
     self.hint = HudSettings.get(self.playerNum, "hint") == true
+    self.hintWidths = self.hintWidths or {}
+    for i, text in ipairs(Panel.hints) do self.hintWidths[i] = Theme.width(text, self.font) end
+    self.titleText = nil
     self.lookRevision = HudSettings.revision
+end
+
+-- The longest hint that fits in `room` pixels, or nil.
+function Panel:hintFor(room)
+    if not self.hint then return nil end
+    for i, text in ipairs(Panel.hints) do
+        if self.hintWidths[i] <= room then return text end
+    end
 end
 
 -- Every frame: the settings, whether the survivor is still in the slot
@@ -123,7 +136,7 @@ function Panel:track()
     local mx, my = getMouseX(), getMouseY()
     local dx, dy = mx - press.mx, my - press.my
     if self.resizing then
-        self:resizeTo(press.size, dx, dy)
+        self:resizeTo(press, dx, dy)
         return
     end
     if not self.moving then
@@ -197,9 +210,10 @@ function Panel:drawTitle(title, right, rightColor)
     local theme = look.theme
     local y = 3
     Style.text(self, title, 8, y, look.accent, 0.95, font, nil, look.shadow)
-    local hovering = self:isMouseOver() and not self.press
-    if hovering and self.hint then
-        Style.text(self, "Right-click for options", self.width - 8, y, theme.faint, 0.75, font, "right", look.shadow)
+    if self.titleText ~= title then self.titleText, self.titleW = title, Theme.width(title, font) end
+    local hint = self:isMouseOver() and not self.press and self:hintFor(self.width - 26 - self.titleW)
+    if hint then
+        Style.text(self, hint, self.width - 8, y, theme.faint, 0.75, font, "right", look.shadow)
     elseif right then
         Style.text(self, right, self.width - 8, y, rightColor or theme.muted, 0.95, font, "right", look.shadow)
     end
@@ -208,9 +222,9 @@ end
 
 -- Without a title bar the hint sits just under the panel while pointed at.
 function Panel:drawHintBelow()
-    if self.titleH > 0 or not self.hint or not self:isMouseOver() or self.press then return end
-    local look = self.look
-    Style.text(self, "Right-click for options", self.width - 4, self.height + 2, look.theme.faint, 0.8, self.font, "right", true)
+    if self.titleH > 0 or not self:isMouseOver() or self.press then return end
+    local hint = self:hintFor(self.width - 4)
+    if hint then Style.text(self, hint, self.width - 4, self.height + 2, self.look.theme.faint, 0.8, self.font, "right", true) end
 end
 
 -- The grip, shown while pointed at (and not locked).
@@ -336,15 +350,31 @@ function Panel:sizeValue() return tonumber(HudSettings.get(self.playerNum, self.
 -- How many screen pixels one unit of the size setting is (a larger font, two columns).
 function Panel:sizeScale() return math.max(1, self.line / 16) end
 
-function Panel:resizeTo(start, dx, dy)
+-- What a grip drag starts from, beyond the size (subclasses).
+function Panel:beginResize(press) end
+
+-- How far a grip drag moved along the size setting's axis.
+function Panel:sizeDelta(press, dx, dy) return self.sizeAxis == "y" and dy or dx end
+
+function Panel:resizeTo(press, dx, dy)
     local entry = HudSettings.byKey[self.sizeKey]
-    if not entry or not start then return end
-    local value = HudSettings.clampSlider(entry, start + (self.sizeAxis == "y" and dy or dx) / self:sizeScale())
+    if not entry or not press.size then return end
+    local value = HudSettings.clampSlider(entry, press.size + self:sizeDelta(press, dx, dy) / (press.scale or self:sizeScale()))
     if value ~= self:sizeValue() then
         -- Live, saved on release.
         HudSettings.store(self.playerNum)[self.sizeKey] = value
-        HudSettings.revision = (HudSettings.revision or 0) + 1
+        self:resized()
     end
+end
+
+-- A grip drag changed the size: this panel and its docked partner lay out
+-- again at their next update. Nothing else hears of it until the release
+-- saves the setting, so the stats, the wounds and the settings window are
+-- not all read again with every pixel.
+function Panel:resized()
+    self.sizeDirty = true
+    local partner = self:partner()
+    if partner then partner.sizeDirty = true end
 end
 
 function Panel:resetSize()
@@ -363,7 +393,10 @@ function Panel:onMouseDown(x, y)
         end
         self.lastGrip = t
         self.resizing = true
-        self.press = {at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), size = self:sizeValue()}
+        -- (The scale as the drag starts: what the drag changes must not change it.)
+        self.press = {at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), size = self:sizeValue(),
+            height = self.height, scale = self:sizeScale()}
+        self:beginResize(self.press)
         return true
     end
     self.press = {at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), title = y < self.titleH}

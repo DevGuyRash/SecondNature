@@ -5185,7 +5185,7 @@ function Controller.resumeAfterLoad(player)
     if player:isAsleep() then at.at=now; return end
     if player:isDead() then resumed[player]=true; return end
     -- Chosen once: the rejoin's word is used up when read.
-    if at.mode==nil and not at.chosen then at.mode, at.tier, at.why = resumeChoice(player); at.chosen=true end
+    if not at.chosen then at.mode, at.tier, at.why = resumeChoice(player); at.chosen=true end
     if not at.mode then resumed[player]=true; return end
     Controller.resuming, Controller.keepJob = true, at.keep
     local ok,started,message=pcall(Controller.start,player,at.mode,Recovery.collectNearby(player),at.tier)

@@ -149,31 +149,35 @@ end
 
 do
     local all = D.byId(Metrics.all())
-    -- Which way a stat counts. By default (Needs count down) a need with a name
-    -- of its own counts down: Hunger as Food, 4% hungry is 96% Food.
-    assert(HudSettings.flipped(0, all.HUNGER) and Metrics.labelFor(all.HUNGER, true) == "Food")
-    assert(Metrics.text(all.HUNGER, 0.04, true, player) == "96%" and close(Metrics.fraction(all.HUNGER, 0.04, true), 0.96))
-    assert(HudSettings.flipped(0, all.STRESS) and Metrics.labelFor(all.STRESS, true) == "Calm")
+    -- Names are the game's own (its stats panel's): FATIGUE is Fatigue, not a
+    -- word of ours; a stat the game has no name for is its id in words.
+    assert(all.HUNGER.label == "Hunger" and all.ENDURANCE.label == "Endurance" and all.OthermodHomesick.label == "Othermod homesick")
+    assert(Metrics.gameName("FATIGUE") == "Fatigue" and Metrics.gameName("INTOXICATION") == "Intoxication")
+    assert(Metrics.gameName("NICOTINE_WITHDRAWAL") == "Stress From Nicotine Withdrawal" and Metrics.gameName("FOOD_SICKNESS") == "Food Sickness")
+    assert(Metrics.gameName("OthermodHomesick") == nil)
+    -- Which way a bar runs. By default (Needs count up) as the game counts:
+    -- Hunger fills as you get hungry, 4% hungry is 4% and a bar 4% full.
+    assert(not HudSettings.flipped(0, all.HUNGER) and Metrics.text(all.HUNGER, 0.04, false, player) == "4%")
+    assert(close(Metrics.fraction(all.HUNGER, 0.04, false), 0.04))
     -- Health and Morale are good high: full when fine already, not flipped.
     assert(not HudSettings.flipped(0, all.health) and HudSettings.direction(0, all.health) == "left" and not HudSettings.flipped(0, all.MORALE))
-    -- Infection has no name counting down: it counts up as the game keeps it,
-    -- unless the player turns it; then it is "Infection left".
-    assert(not HudSettings.flipped(0, all.infection))
+    -- Needs count down: every need's bar is full when fine and empties as it
+    -- worsens; the name and the number stay the game's (Hunger, 4%).
+    HudSettings.set(0, "needs", "left")
+    assert(HudSettings.flipped(0, all.HUNGER) and HudSettings.flipped(0, all.STRESS) and HudSettings.flipped(0, all.infection))
+    assert(Metrics.labelFor(all.HUNGER, true) == "Hunger" and Metrics.text(all.HUNGER, 0.04, true, player) == "4%")
+    assert(close(Metrics.fraction(all.HUNGER, 0.04, true), 0.96))
+    HudSettings.set(0, "needs", nil)
+    -- One stat turned its own way, and back (nothing stored).
     HudSettings.setDirection(0, all.infection, "left")
-    assert(HudSettings.flipped(0, all.infection) and Metrics.labelFor(all.infection, true) == "Infection left")
+    assert(HudSettings.flipped(0, all.infection) and Metrics.labelFor(all.infection, true) == "Infection")
     HudSettings.setDirection(0, all.infection, "need")
     assert(HudSettings.store(0)["dir.infection"] == nil, "back to its own way, nothing stored")
     -- Not a percentage (carried weight), not one-way (temperature), no direction (another mod's): never flipped.
     HudSettings.setDirection(0, all.carry, "left")
     assert(not HudSettings.flipped(0, all.carry) and not HudSettings.flipped(0, all.TEMPERATURE) and not HudSettings.flipped(0, all.OthermodHomesick))
     HudSettings.set(0, "dir.carry", nil)
-    -- Needs count up: Hunger as the game counts it, unless Hunger is set its own way.
-    HudSettings.set(0, "needs", "need")
-    assert(not HudSettings.flipped(0, all.HUNGER) and Metrics.text(all.HUNGER, 0.04, false, player) == "4%")
-    HudSettings.setDirection(0, all.HUNGER, "left")
-    assert(HudSettings.flipped(0, all.HUNGER))
-    HudSettings.set(0, "needs", nil); HudSettings.set(0, "dir.HUNGER", nil)
-    print("hud: needs count down by their own names (Food, Calm), any stat can count its own way")
+    print("hud: the game's names and numbers; bars run up by default, down when asked, any stat its own way")
 end
 
 do
@@ -287,15 +291,15 @@ do
     assert(vitals and vitals.added)
     vitals:update()
     -- Shown by default here: Survival (Health, Food for Hunger, Endurance),
-    -- Mental (Calm for Stress), Body (Temperature; Infection and Cold only once
+    -- Mental (Stress), Body (Temperature; Infection and Cold only once
     -- a problem), Nutrition (Carried, Body weight); Moodles only as problems.
-    assert(labels(vitals) == "Survival,Health,Food,Endurance,Mental,Calm,Body,Temperature,Nutrition,Carried,Body weight", labels(vitals))
+    assert(labels(vitals) == "Survival,Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Body weight", labels(vitals))
     -- One problem (Hunger 0.3, past 0.15): the title says so.
     assert(vitals.problems == 1 and vitals.summary == "1 to watch")
     D.drawn = {}
     vitals:render()
     local text = table.concat(D.drawn, "|")
-    assert(text:find("VITALS", 1, true) and text:find("Food", 1, true) and text:find("70%", 1, true) and text:find("6.0 / 12", 1, true), text)
+    assert(text:find("VITALS", 1, true) and text:find("Hunger", 1, true) and text:find("30%", 1, true) and text:find("6.0 / 12", 1, true), text)
     -- Bleeding (tier 2) is a problem now: the Moodles group appears with it.
     D.moodleLevels.BLEEDING = 2
     tick(vitals)
@@ -312,7 +316,7 @@ do
     assert(not HudSettings.folded(0, "Survival") and vitals.rows[2].label == "Health")
     HudSettings.setGroupHidden(0, "Mental", true)
     tick(vitals)
-    assert(not labels(vitals):find("Mental", 1, true) and not labels(vitals):find("Calm", 1, true))
+    assert(not labels(vitals):find("Mental", 1, true) and not labels(vitals):find("Stress", 1, true))
     HudSettings.setGroupHidden(0, "Mental", false)
     -- With only problems on, a folded group that holds none goes too: nothing
     -- showing still means nothing is wrong. (Survival holds Hunger's.)
@@ -331,11 +335,11 @@ do
     -- Only problems: Hunger shows; the rest is fine and hides, unless Always.
     Hud.set(player, "onlyProblems", true)
     tick(vitals)
-    assert(labels(vitals) == "Survival,Food", labels(vitals))
+    assert(labels(vitals) == "Survival,Hunger", labels(vitals))
     local all = D.byId(Metrics.all())
     HudSettings.setMode(0, all.MORALE, "always")
     tick(vitals)
-    assert(labels(vitals) == "Survival,Food,Mental,Morale", labels(vitals))
+    assert(labels(vitals) == "Survival,Hunger,Mental,Morale", labels(vitals))
     -- Nothing wrong at all: the panel says so instead of showing an empty box.
     values.Hunger = 0.05
     HudSettings.setMode(0, all.MORALE, "off")
@@ -419,13 +423,13 @@ do
     function getPlayerScreenWidth() return 800 end
     HudSettings.set(0, "columns", nil)
     -- Cut at the screen's edge: 150 px leaves 150 - 25 - 6 = 119, less a line
-    -- for "+N more" (18): 101: Survival, Health, Food, Endurance (92) fit,
+    -- for "+N more" (18): 101: Survival, Health, Hunger, Endurance (92) fit,
     -- Mental (115) does not, nor anything after it. Four stats counted.
     function getPlayerScreenHeight() return 150 end
     tick(vitals)
     local shown = {}
     for _, row in ipairs(vitals.rows) do if row.shown then shown[#shown + 1] = row.heading or row.label end end
-    assert(table.concat(shown, ",") == "Survival,Health,Food,Endurance" and vitals.more == 4 and vitals.moreText == "+4 more (screen edge)",
+    assert(table.concat(shown, ",") == "Survival,Health,Hunger,Endurance" and vitals.more == 4 and vitals.moreText == "+4 more (screen edge)",
         table.concat(shown, ",") .. " " .. vitals.more)
     assert(vitals.y == 0 and vitals.height <= 150)
     function getPlayerScreenHeight() return 600 end
@@ -435,17 +439,22 @@ do
     local health = vitals.rows[2]
     assert(health.barH == 18 and health.valueInBar and not health.valueBeside)
     HudSettings.set(0, "values", nil)
-    -- Segments: split at the moodle's lines as the bar reads (Food counts down:
-    -- Hunger's lines 0.15, 0.25, 0.45, 0.7 at 0.3, 0.55, 0.75, 0.85).
+    -- Segments: split at the moodle's lines as the bar reads (Hunger counts
+    -- up: its lines 0.15, 0.25, 0.45, 0.7 where they are; counting down, the
+    -- other way round, at 0.3, 0.55, 0.75, 0.85).
     HudSettings.set(0, "bar", "segments")
     tick(vitals)
     local food = vitals.rows[3]
+    assert(#food.segments == 5 and close(food.segments[1][2], 0.15) and close(food.segments[4][2], 0.7) and food.segments[5][2] == 1)
+    HudSettings.set(0, "needs", "left"); tick(vitals)
+    food = vitals.rows[3]
     assert(#food.segments == 5 and close(food.segments[1][2], 0.3) and close(food.segments[4][2], 0.85) and food.segments[5][2] == 1)
+    HudSettings.set(0, "needs", nil)
     HudSettings.set(0, "bar", nil)
-    -- Tier notches as the bar reads, at 30%, 55%, 75% and 85% of Food's bar.
+    -- Tier notches as the bar reads, at 15%, 25%, 45% and 70% of Hunger's bar.
     tick(vitals)
     food = vitals.rows[3]
-    assert(#food.ticks == 4 and food.ticks[1] == food.barX + math.floor(food.barW * 0.3 + 0.5))
+    assert(#food.ticks == 4 and food.ticks[1] == food.barX + math.floor(food.barW * 0.15 + 0.5))
     -- The horizontal strip: cells side by side in one line on a wide screen,
     -- wrapping on a narrow one; titled and counted as before.
     -- (No pictures in these doubles: each cell is twice 74 wide, 148; seven need a 1600 px screen.)
@@ -1025,7 +1034,34 @@ do
     HudSettings.set(0, "body", "off")
     Hud.sync(player)
     local realTexture = getTexture
-    getTexture = function(path) if path == "media/ui/AutoMindful/hud/skills/Fitness.png" then return {} end end
+    getTexture = function(path) if path == "media/ui/AutoMindful/hud/skills/Strength.png" then return {} end end
+    -- What the game ties to a skill, as Java lists: skill books (an item's
+    -- SkillTrained; the lowest volume's icon), traits and professions (their
+    -- XP boosts, as transformIntoKahluaTable makes them, and their icons).
+    local function jlist(t) return {size = function() return #t end, get = function(_, i) return t[i + 1] end} end
+    local function tex(name) return {getName = function() return name end} end
+    local function key(id) return {getId = function() return id end} end
+    local function book(skill, level, icon)
+        return {getSkillTrained = function() return skill end, getLevelSkillTrained = function() return level end, getNormalTexture = function() return tex(icon) end}
+    end
+    local function def(cost, boosts, icon)
+        local map = {}
+        for id, amount in pairs(boosts) do map[key(id)] = amount end
+        return {getCost = function() return cost end, getXpBoosts = function() return map end, getTexture = function() return tex(icon) end}
+    end
+    local realScripts, realTraits, realProfessions, realTransform = getScriptManager, CharacterTraitDefinition, CharacterProfessionDefinition, transformIntoKahluaTable
+    transformIntoKahluaTable = function(map) return map end
+    local apple = {getSkillTrained = function() return nil end}
+    getScriptManager = function() return {getAllItems = function()
+        return jlist({apple, book("Carpentry", 3, "Item_BookCarpentry3"), book("Carpentry", 1, "Item_BookCarpentry1")}) end} end
+    CharacterTraitDefinition = {getTraits = function() return jlist({
+        def(10, {Fitness = 4}, "trait_athletic"),
+        -- A weakness boosting Sprinting more is no picture for it; the jogger is.
+        def(-6, {Sprinting = 2}, "trait_out"), def(4, {Sprinting = 1}, "trait_jogger"),
+        -- Axe by one each: the trait boosting fewer skills is the more particular.
+        def(6, {Axe = 1, Blunt = 1}, "trait_brawler"), def(3, {Axe = 1}, "trait_lumberjack")}) end}
+    CharacterProfessionDefinition = {getProfessions = function() return jlist({def(-4, {Sneak = 2, Nimble = 2}, "prof_burglar")}) end}
+    Metrics.gameIcons()
     local P = D.installPerks()
     local all = D.byId(Metrics.all())
     -- Fitness is a skill: one row, in Skills, and the Fitness stat is no row of its own.
@@ -1065,22 +1101,32 @@ do
     D.perkLevels.Carpentry = 10
     local top = Metrics.value(all["perk:Carpentry"], player)
     assert(top == 10 and Metrics.fraction(all["perk:Carpentry"], top) == 1 and all["perk:Carpentry"].format(top) == "Lv 10")
-    -- Icons: the perk's own texture file where there is one (Fitness has one),
-    -- else a good moodle of its name (the modded Feasting perk, FoodEaten: Well
-    -- fed), never a bad one (Endurance: Exhausted), else none; a mod or later
-    -- art can name a texture for any metric.
-    assert(all["perk:Fitness"].icon == "media/ui/AutoMindful/hud/skills/Fitness.png")
+    -- Icons: the perk's own texture file where there is one (Strength: the
+    -- dumbbell); else its first skill book's (Carpentry: volume 1, though
+    -- volume 3 is listed first); else the good trait boosting it most
+    -- (Fitness: Athletic; Sprinting: Jogger, not the weakness Out of Shape;
+    -- Axe: Lumberjack, boosting fewer skills than Brawler at the same +1);
+    -- else the profession (Sneaking: Burglar); else a good moodle of its name
+    -- (the modded Feasting perk, FoodEaten: Well fed), never a bad one
+    -- (Endurance: Exhausted), else none; a mod or later art can name a texture
+    -- for any metric.
+    assert(all["perk:Strength"].icon == "media/ui/AutoMindful/hud/skills/Strength.png")
+    assert(all["perk:Carpentry"].icon == "Item_BookCarpentry1", tostring(all["perk:Carpentry"].icon))
+    assert(all["perk:Fitness"].icon == "trait_athletic", tostring(all["perk:Fitness"].icon))
+    assert(all["perk:Sprinting"].icon == "trait_jogger", tostring(all["perk:Sprinting"].icon))
+    assert(all["perk:Axe"].icon == "trait_lumberjack", tostring(all["perk:Axe"].icon))
+    assert(all["perk:Sneak"].icon == "prof_burglar", tostring(all["perk:Sneak"].icon))
     assert(all["perk:FoodEaten"].icon == "media/ui/Moodles/48/Mood_Happy.png", tostring(all["perk:FoodEaten"].icon))
     assert(all["perk:Endurance"].icon == nil, tostring(all["perk:Endurance"].icon))
-    assert(all["perk:Sprinting"].icon == nil)
+    assert(all["perk:Spellcraft"].icon == nil)
     Metrics.icons["perk:Sprinting"], Metrics.icons.health = "media/ui/Mod/Sprint.png", "media/ui/Mod/Health.png"
     local custom = D.byId(Metrics.all())
     assert(custom["perk:Sprinting"].icon == "media/ui/Mod/Sprint.png" and custom.health.icon == "media/ui/Mod/Health.png")
     Metrics.icons = {}
-    assert(D.byId(Metrics.all())["perk:Sprinting"].icon == nil and D.byId(Metrics.all()).health.icon ~= "media/ui/Mod/Health.png")
-    -- Hidden unless Fitness or Strength; every one can be turned on.
-    assert(HudSettings.mode(0, all["perk:Fitness"]) == "auto" and HudSettings.mode(0, all["perk:Strength"]) == "auto")
-    for _, id in ipairs({"Sprinting", "Sneak", "Axe", "Carpentry", "Cobbling", "Spellcraft", "Endurance"}) do
+    assert(D.byId(Metrics.all())["perk:Sprinting"].icon == "trait_jogger" and D.byId(Metrics.all()).health.icon ~= "media/ui/Mod/Health.png")
+    getScriptManager, CharacterTraitDefinition, CharacterProfessionDefinition, transformIntoKahluaTable = realScripts, realTraits, realProfessions, realTransform
+    -- Every skill hidden until turned on.
+    for _, id in ipairs({"Fitness", "Strength", "Sprinting", "Sneak", "Axe", "Carpentry", "Cobbling", "Spellcraft", "Endurance"}) do
         assert(HudSettings.mode(0, all["perk:" .. id]) == "off", id .. " hidden by default")
     end
     -- The perk list is cached until it changes: the same metrics until the game lists another perk.
@@ -1090,11 +1136,15 @@ do
     assert(D.byId(Metrics.all())["perk:Sprinting"] ~= a, "a changed list is read again")
     table.remove(D.perkList)
 
-    -- The panel: Skills last, a heading for each category, Fitness and Strength only.
+    -- The panel: no skills until one is turned on; then Skills last, a heading
+    -- for each category (Fitness and Strength turned on here).
     Hud.sync(player)
     local vitals = Hud.panels[0].vitals
     vitals.nextMetrics = 0; tick(vitals)
-    assert(labels(vitals) == "Survival,Health,Food,Endurance,Mental,Calm,Body,Temperature,Nutrition,Carried,Body weight,Skills,Passive,Fitness,Strength", labels(vitals))
+    assert(labels(vitals) == "Survival,Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Body weight", labels(vitals))
+    HudSettings.setMode(0, all["perk:Fitness"], "auto"); HudSettings.setMode(0, all["perk:Strength"], "auto")
+    tick(vitals)
+    assert(labels(vitals) == "Survival,Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Body weight,Skills,Passive,Fitness,Strength", labels(vitals))
     local rows = vitals.rows
     assert(rows[12].group == "Skills" and rows[12].depth == 0 and rows[13].group == "Skills/Passiv" and rows[13].depth == 1 and rows[13].heading == "Passive")
     assert(rows[14].text == "Lv 5" and close(rows[14].fraction, 0.5) and rows[15].text == "Lv 0" and rows[15].fraction == 0)
@@ -1137,6 +1187,8 @@ do
     D.modData.fitnessUpTimer, D.modData.fitnessMod, getGameTime = nil, nil, realTime
     Hud.set(player, "onlyProblems", false)
     HudSettings.set(0, "mode.perk:Sprinting", nil); HudSettings.reset(0, "stats")
+    -- (Fitness and Strength on again, for the moves below.)
+    HudSettings.setMode(0, all["perk:Fitness"], "auto"); HudSettings.setMode(0, all["perk:Strength"], "auto")
     tick(vitals)
 
     -- Categories move up and down; the order is kept, reset, and read back.
@@ -1158,7 +1210,7 @@ do
     assert(menu["Move down"] and not menu["Move up"] and menu["Reset group order"], names)
     menu["Move down"].fn()
     tick(vitals)
-    assert(labels(vitals):find("^Survival,Health,Food,Endurance,Skills,Passive,Fitness,Strength,Mental"), labels(vitals))
+    assert(labels(vitals):find("^Survival,Health,Hunger,Endurance,Skills,Passive,Fitness,Strength,Mental"), labels(vitals))
     assert(table.concat(HudSettings.groupOrder(0, "groups"), ","):find("^Survival,Skills,Mental"))
     menu = menuAt(vitals.rows[5])
     assert(menu["Move up"] and menu["Move down"])
@@ -1231,7 +1283,7 @@ do
     D.removePerks()
     getTexture = realTexture
     vitals.nextMetrics = 0; tick(vitals)
-    assert(labels(vitals) == "Survival,Health,Food,Endurance,Mental,Calm,Body,Temperature,Nutrition,Carried,Body weight", "no perks, no Skills: " .. labels(vitals))
+    assert(labels(vitals) == "Survival,Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Body weight", "no perks, no Skills: " .. labels(vitals))
     print("hud: skills from the game's perk list, a group per category in its order (a modded perk and category too), levels and progress from its XP lines, icons, Fitness only as a skill, groups and categories moved, kept and reset")
 end
 print("HUD PASS")

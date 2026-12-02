@@ -62,10 +62,10 @@ HudSettings.schema = {
         tip = "Click a group's heading on the panel to fold it to one line (it still counts its problems), and again to open it."},
     {key = "onlyProblems", section = "layout", kind = "toggle", default = false, label = "Only show problems", quick = true,
         tip = "Stats set to Auto show only once they pass their warning line. Nothing showing means nothing is wrong. Stats set to Always still show."},
-    {key = "needs", section = "layout", kind = "choice", default = "left", label = "Needs count",
-        choices = {{"left", "Down (100% is fine)", "Hunger shows as Food, full at 100% and running down as you get hungry, like Health."},
-            {"need", "Up (0% is fine)", "Hunger shows as Hunger, from 0% and rising as you get hungry, as the game counts it."}},
-        tip = "Which way hunger, thirst, tiredness, stress and the other needs count. Down: every bar is full when all is well. Each stat can count its own way (Stats tab)."},
+    {key = "needs", section = "layout", kind = "choice", default = "need", label = "Needs count",
+        choices = {{"need", "Up (empty is fine)", "Hunger's bar fills as you get hungry, as the game counts it."},
+            {"left", "Down (full is fine)", "Hunger's bar is full when you are fed and empties as you get hungry, like Health."}},
+        tip = "Which way the bars of hunger, thirst, fatigue, stress and the other needs run. Names and numbers stay the game's either way. Each stat can run its own way (Stats tab)."},
     -- Rows
     {key = "rowStyle", section = "rows", kind = "choice", default = "inline", label = "Row layout",
         choices = {{"inline", "One line", "Picture, name, bar and value in one line, lined up in columns."},
@@ -337,10 +337,9 @@ end
 function HudSettings.direction(playerNum, metric)
     local own = HudSettings.store(playerNum)["dir." .. metric.id]
     if own == "left" or own == "need" then return own end
-    -- Only a need with a name of its own counting down (Hunger: Food) follows
-    -- the setting; Pain, Anger and the like count up as the game keeps them.
+    -- A need (good low) follows the Needs count setting.
     if metric.good == "low" then
-        return (metric.reserve and metric.percent and HudSettings.get(playerNum, "needs") ~= "need") and "left" or "need"
+        return (metric.percent and HudSettings.get(playerNum, "needs") == "left") and "left" or "need"
     end
     return metric.good == "high" and "left" or "need"
 end

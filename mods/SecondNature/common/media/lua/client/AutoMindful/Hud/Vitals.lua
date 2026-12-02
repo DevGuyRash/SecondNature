@@ -636,7 +636,7 @@ function Vitals:tipFor(row)
     local c = Theme.colors
     local valueColor = row.severity >= 0.25 and row.color or c.text
     local lines = {{{row.label, c.text}, {"  " .. row.text, valueColor}}}
-    if row.flipped then lines[#lines + 1] = {{"Counting down: " .. metric.label .. " " .. metric.format(row.value, player) .. ".", c.faint}} end
+    if row.flipped then lines[#lines + 1] = {{"Its bar counts down: full when all is well.", c.faint}} end
     if metric.about then lines[#lines + 1] = {{metric.about, c.muted}} end
     if metric.moodle then
         local moodles = read(function() return player:getMoodles() end, nil)

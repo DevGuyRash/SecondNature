@@ -20,6 +20,34 @@ local core = {getOptionDisplayAsCelsius = function() return true end, isDoingTex
     getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end}
 function getCore() return core end
 function getTexture() return nil end
+-- The game's own stat names, from its EN translation (Translate/EN/IG_UI.json,
+-- the IGUI_StatsAndBody_* the HUD names stats by).
+local gameText = {
+    IGUI_StatsAndBody_Anger = "Anger",
+    IGUI_StatsAndBody_Boredom = "Boredom",
+    IGUI_StatsAndBody_Discomfort = "Discomfort",
+    IGUI_StatsAndBody_Endurance = "Endurance",
+    IGUI_StatsAndBody_Fatigue = "Fatigue",
+    IGUI_StatsAndBody_Fitness = "Fitness",
+    IGUI_StatsAndBody_FoodSickness = "Food Sickness",
+    IGUI_StatsAndBody_Hunger = "Hunger",
+    IGUI_StatsAndBody_Idleness = "Idleness",
+    IGUI_StatsAndBody_Intoxication = "Intoxication",
+    IGUI_StatsAndBody_Morale = "Morale",
+    IGUI_StatsAndBody_NicotineWithdrawal = "Stress From Nicotine Withdrawal",
+    IGUI_StatsAndBody_Pain = "Pain",
+    IGUI_StatsAndBody_Panic = "Panic",
+    IGUI_StatsAndBody_Poison = "Poison",
+    IGUI_StatsAndBody_Sanity = "Sanity",
+    IGUI_StatsAndBody_Sickness = "Sickness",
+    IGUI_StatsAndBody_Stress = "Stress",
+    IGUI_StatsAndBody_Temperature = "Temperature",
+    IGUI_StatsAndBody_Thirst = "Thirst",
+    IGUI_StatsAndBody_Unhappiness = "Unhappiness",
+    IGUI_StatsAndBody_Wetness = "Wetness",
+    IGUI_StatsAndBody_ZombieFever = "Zombie Fever",
+    IGUI_StatsAndBody_ZombieInfection = "Zombie Infection"}
+function getTextOrNull(key) return gameText[key] end
 function getMouseX() return D.mouseX end
 function getMouseY() return D.mouseY end
 function isMouseButtonDown() return D.button end

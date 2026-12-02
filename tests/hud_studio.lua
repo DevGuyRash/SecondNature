@@ -134,21 +134,21 @@ do
     frame()
     click(hunger.mode[1] + 4, hunger.mode[2] + 4)
     assert(HudSettings.mode(0, all.HUNGER) == "auto")
-    -- Which way it counts: Food (down) turned to Hunger (up), and back.
+    -- Which way its bar runs: up as the game counts (by default) turned down, and back.
     frame()
     click(hunger.dir[1] + 4, hunger.dir[2] + 4)
-    assert(not HudSettings.flipped(0, all.HUNGER))
+    assert(HudSettings.flipped(0, all.HUNGER))
+    -- Its tooltip: its name (the game's, whichever way it runs), what it is, how it shows.
     frame()
+    local tip = studio:tipText(statItem("HUNGER"))
+    assert(tip:find("Hunger", 1, true) and not tip:find("Food", 1, true) and tip:find("How hungry", 1, true) and tip:find("Auto", 1, true), tip)
     click(hunger.dir[1] + 4, hunger.dir[2] + 4)
-    assert(HudSettings.flipped(0, all.HUNGER) and HudSettings.store(0)["dir.HUNGER"] == nil)
-    -- Its tooltip: its name as shown, what it is, how it shows.
-    local tip = studio:tipText(hunger)
-    assert(tip:find("Food", 1, true) and tip:find("How hungry", 1, true) and tip:find("Auto", 1, true), tip)
+    assert(not HudSettings.flipped(0, all.HUNGER) and HudSettings.store(0)["dir.HUNGER"] == nil)
     -- Right-click: every choice for it back to the defaults.
-    HudSettings.setMode(0, all.HUNGER, "always"); HudSettings.setDirection(0, all.HUNGER, "need")
+    HudSettings.setMode(0, all.HUNGER, "always"); HudSettings.setDirection(0, all.HUNGER, "left")
     frame()
     studio:onRightMouseUp(100, screenY(hunger, 6))
-    assert(HudSettings.mode(0, all.HUNGER) == "auto" and HudSettings.flipped(0, all.HUNGER))
+    assert(HudSettings.mode(0, all.HUNGER) == "auto" and not HudSettings.flipped(0, all.HUNGER))
     -- Held a moment (Hold to move: 0.4 s), Endurance is dragged before Health,
     -- the first of Survival: a line shows where; Survival's order changes, and
     -- so does the panel's.
@@ -156,7 +156,7 @@ do
     local health, endurance = statItem("health"), statItem("ENDURANCE")
     studio.mouseY = screenY(endurance, 6)
     D.button, D.mouseY = true, 500
-    studio:onMouseDown(10, screenY(endurance, 6))
+    studio:onMouseDown(200, screenY(endurance, 6))
     studio:update()
     assert(not studio.press.dragging, "not before the hold")
     D.now = D.now + 450; studio:update()
@@ -169,16 +169,26 @@ do
     local ids = {}
     for _, m in ipairs(Metrics.all(HudSettings.rank(0))) do if m.group == "Survival" then ids[#ids + 1] = m.id end end
     assert(table.concat(ids, ",") == "ENDURANCE,health,HUNGER", table.concat(ids, ","))
-    -- Moved more than 8 px before the hold is up: no drag at all, whatever the wait.
+    -- Moved more than 8 px up or down, no hold needed: it drags.
     frame()
     hunger = statItem("HUNGER")
     D.button, D.mouseY = true, 500
     studio:onMouseDown(200, screenY(hunger, 6))
-    D.mouseY = 520; studio:update()
-    D.now = D.now + 900; studio:update()
-    assert(not studio.press.dragging, "wandered: no drag")
+    D.mouseY = 505; studio:update()
+    assert(not studio.press.dragging, "a little jitter: still a click")
+    D.mouseY = 512; studio:update()
+    assert(studio.press.dragging, "moved: it drags")
     D.button = false
     studio:onMouseUp(200, screenY(hunger, 6))
+    -- From its handle (the dots at the left), it drags at once.
+    frame()
+    hunger = statItem("HUNGER")
+    D.button, D.mouseY = true, 500
+    studio:onMouseDown(studio.pad, screenY(hunger, 6))
+    studio:update()
+    assert(studio.press.dragging, "the handle: at once")
+    D.button = false
+    studio:onMouseUp(studio.pad, screenY(hunger, 6))
     HudSettings.set(0, "order", nil)
     -- A group: Hidden takes it off the panel; All ticks every stat in it, None none.
     frame()
@@ -199,8 +209,9 @@ do
 end
 
 do
-    -- Warnings: Hunger counts down here (Food), so its line reads "below 85%"
-    -- (0.15 hungry), and its slider runs the other way: 70% along is 0.3.
+    -- Warnings: in the game's numbers, Hunger's line reads "above 15%"; with
+    -- its bar counting down, still "above 15%", and the slider runs the way
+    -- the bar does: 70% along is 0.3.
     frame()
     click(80, 45)
     frame()
@@ -208,7 +219,13 @@ do
     local hunger = item(function(it) return it.kind == "warning" and it.metric.id == "HUNGER" end)
     D.drawn = {}
     studio:render()
-    assert(table.concat(D.drawn, "|"):find("below 85%", 1, true))
+    assert(table.concat(D.drawn, "|"):find("above 15%", 1, true), table.concat(D.drawn, "|"))
+    HudSettings.set(0, "needs", "left")
+    frame()
+    hunger = item(function(it) return it.kind == "warning" and it.metric.id == "HUNGER" end)
+    D.drawn = {}
+    studio:render()
+    assert(table.concat(D.drawn, "|"):find("above 15%", 1, true))
     local track = hunger.track
     studio:slide(hunger, track[1] + track[2] * 0.7)
     assert(close(HudSettings.warn(0, all.HUNGER), 0.3), tostring(HudSettings.warn(0, all.HUNGER)))
@@ -219,6 +236,7 @@ do
     local held = HudSettings.revision
     for _ = 1, 4 do studio:slide(hunger, track[1] + track[2] * (1 - 0.26)) end
     assert(HudSettings.revision == held, "revision moved while held: " .. held .. " -> " .. HudSettings.revision)
+    HudSettings.set(0, "needs", nil)
     -- A changed line has a Reset; right-click does the same. (The rows are made
     -- again when a setting changes.)
     frame()
@@ -380,11 +398,11 @@ do
     assert(builds == 0, "rebuilds on Layout: " .. builds)
     studio.tab = "stats"; frame()
     assert(statItem("perk:Hexing"), "listed back on Stats")
-    -- Ticked on from its checkbox (hidden by default; Fitness is on).
+    -- Ticked on from its checkbox (every skill is hidden by default).
     studio.scroll = statItem("perk:Sprinting").y - 100
     frame()
     local sprinting = statItem("perk:Sprinting")
-    assert(HudSettings.mode(0, D.byId(Metrics.all())["perk:Sprinting"]) == "off" and HudSettings.mode(0, D.byId(Metrics.all())["perk:Fitness"]) == "auto")
+    assert(HudSettings.mode(0, D.byId(Metrics.all())["perk:Sprinting"]) == "off" and HudSettings.mode(0, D.byId(Metrics.all())["perk:Fitness"]) == "off")
     click(sprinting.check[1] + 4, sprinting.check[2] + 4)
     assert(HudSettings.mode(0, D.byId(Metrics.all())["perk:Sprinting"]) == "auto")
     -- A skill's value as the panel reads it (Level 3).
@@ -410,6 +428,7 @@ do
     groupButton("Skills/Agility", "all")
     local all = D.byId(Metrics.all())
     assert(HudSettings.mode(0, all["perk:Sneak"]) == "auto" and HudSettings.mode(0, all["perk:Axe"]) == "off")
+    HudSettings.setMode(0, all["perk:Fitness"], "auto")
     groupButton("Skills/Agility", "none")
     assert(HudSettings.mode(0, all["perk:Sneak"]) == "off" and HudSettings.mode(0, all["perk:Sprinting"]) == "off" and HudSettings.mode(0, all["perk:Fitness"]) == "auto")
     HudSettings.reset(0, "stats")
@@ -419,7 +438,7 @@ do
     local mental, survival = groupItem("Mental"), groupItem("Survival")
     studio.mouseY = screenY(mental, 6)
     D.button, D.mouseY = true, 500
-    studio:onMouseDown(10, screenY(mental, 6))
+    studio:onMouseDown(200, screenY(mental, 6))
     assert(studio.press and studio.press.kind == "group")
     studio:update()
     assert(not studio.press.dragging, "not before the hold")

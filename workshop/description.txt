@@ -21,7 +21,7 @@ Second Nature (formerly AutoMindful) looks after your survivor: food, water, rea
 [*][b]Diet goal.[/b] Auto keeps a healthy weight; or prefer high protein, more or fewer calories, low carb or low fat when choices are close.
 [*][b]Cooks.[/b] When only raw food is left, it cooks on a powered stove, oven, microwave (never anything metal) or propane grill, or, with no power, a fireplace, antique stove, charcoal grill or campfire that it fuels, lights and puts out. Each dish comes out cooked, never burnt, and the heat goes off with the last one. It makes every dish the game has from what is nearby, using the game's crafts too. Rotten food goes in only from Cooking 7, as the game allows. Tools go back to their cupboard, spoiling food cooks in the same batch, leftovers go into a powered fridge or freezer, and frozen food thaws ahead of the next meal.
 [*][b]Fires.[/b] Burns the least valuable fuel first (twigs and scrap before planks and logs), never books, money, clothes or keepsakes, and lights with any starter, petrol, or a notched plank and a stick.
-[*][b]Cooking practice.[/b] When nobody is hungry it cooks spare raw food that would spoil for Cooking XP, and shows the time to the next level.
+[*][b]When idle.[/b] Cooks spoiling food for XP (time to next level shown), eats before night, builds Mindfulness ahead, reads skill books.
 [*][b]Beside Auto All.[/b] While one of Auto All's jobs runs, Autopilot keeps to urgent needs and never holds up its exercise loop or other jobs.
 [*][b]Last resort:[/b] plain unsafe water after a minute of Dying of Thirst with nothing clean left. It never eats rotten or poisonous food.
 [/list]

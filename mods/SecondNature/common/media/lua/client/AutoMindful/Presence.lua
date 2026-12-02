@@ -17,6 +17,7 @@ Presence.policy = {
     early = 30000,      -- walk for a need the game does not show yet
     explore = 30000,    -- look into containers nobody has opened
     sleep = 60000,
+    idle = 120000,      -- optional work when nothing needs doing: meditate ahead, study, stock up
 }
 
 local function entry(player)

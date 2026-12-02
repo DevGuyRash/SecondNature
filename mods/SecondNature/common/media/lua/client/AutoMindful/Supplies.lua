@@ -104,6 +104,89 @@ local function canCollect(player, entry)
         or player:getInventory():hasRoomFor(player, entry.item)
 end
 
+-- A skill book worth reading now, by the game's own rules in ISReadABook:
+-- the skill's next level lies within the book's levels, and its pages are not
+-- all read yet by this survivor (the game keeps that count per book type).
+-- nil and why not, or the book with what it teaches.
+function Supplies.skillBookInfo(player, item)
+    if not instanceof(item, "Literature") then return nil end
+    local trained = SkillBook and SkillBook[item:getSkillTrained()]
+    if not trained or not trained.perk then return nil end
+    local pages = item:getNumberOfPages()
+    if not pages or pages <= 0 then return nil, "no-pages" end
+    local level = player:getPerkLevel(trained.perk)
+    if item:getLvlSkillTrained() > level + 1 then return nil, "too-advanced" end
+    if item:getMaxLevelTrained() < level + 1 then return nil, "already-past" end
+    -- The survivor's own count: the game sets the book's from it before reading.
+    local read = player:getAlreadyReadPages(item:getFullType()) or 0
+    if read >= pages then return nil, "finished" end
+    local name = item:getSkillTrained()
+    pcall(function() name = trained.perk:getName() or name end)
+    return {item = item, perk = trained.perk, skill = tostring(name), level = level, read = read, pages = pages,
+        from = item:getLvlSkillTrained(), to = item:getMaxLevelTrained()}
+end
+
+-- The skill book to read next: carried, in a carried bag, or in a container or
+-- on the floor within reach (no walking). One already started first, then the
+-- lowest levels, then one already in hand. counts says what was passed over.
+function Supplies.skillBook(player)
+    local counts = {seen = 0}
+    if player:hasTrait(CharacterTrait.ILLITERATE) then return nil, counts, "illiterate" end
+    local inventory, visited, best = player:getInventory(), {}, nil
+    local function consider(item, owned)
+        local entry, why = Supplies.skillBookInfo(player, item)
+        if entry == nil and why == nil then return end
+        counts.seen = counts.seen + 1
+        if not entry then counts[why] = (counts[why] or 0) + 1; return end
+        local inHand = item:getContainer() == inventory
+        if not inHand and (Grid.favorite(item) or not (owned or inventory:hasRoomFor(player, item))) then
+            counts.blocked = (counts.blocked or 0) + 1
+            return
+        end
+        entry.owned, entry.inHand = owned, inHand
+        local function key(e) return {e.read > 0 and 0 or 1, e.from, e.inHand and 0 or 1, e.owned and 0 or 1} end
+        if best then
+            local a, b = key(entry), key(best)
+            for index = 1, #a do
+                if a[index] ~= b[index] then
+                    if a[index] < b[index] then best = entry end
+                    return
+                end
+            end
+            return
+        end
+        best = entry
+    end
+    local function visit(container, owned, recurse, floor)
+        if not container or visited[container] then return end
+        visited[container] = true
+        local items = container:getItems()
+        for index = 0, items:size() - 1 do
+            local item = items:get(index)
+            local world = floor and item:getWorldItem()
+            if not floor or (world and reachable(player, world:getSquare())
+                    and Storage.permitted(player, world:getSquare())) then
+                consider(item, owned)
+            end
+            if recurse and instanceof(item, "InventoryContainer") then visit(item:getInventory(), owned, true) end
+        end
+    end
+    visit(inventory, true, true)
+    local nearby = containers(player)
+    if nearby then
+        for index = 0, nearby:size() - 1 do
+            local container = nearby:get(index)
+            local owned = container:getOutermostContainer() == inventory
+            local floor = container:getType() == "floor"
+            if owned or floor or (Storage.containerReachable(player, container, reachable(player, containerSquare(container)))
+                    and Storage.permitted(player, sourceSquare(container))) then
+                visit(container, owned, owned, floor)
+            end
+        end
+    end
+    return best, counts
+end
+
 local function transferCompatible(player, source, vessel)
     if not Fluids.emptyVessel(vessel.item) then return false, "A clean empty drinking vessel is needed for bulk liquids." end
     if not canCollect(player, source) or not canCollect(player, vessel) then

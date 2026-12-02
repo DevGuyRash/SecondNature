@@ -10,6 +10,7 @@ local Saved = require "AutoMindful/Saved"
 local Beds = require "AutoMindful/Beds"
 local Danger = require "AutoMindful/Danger"
 local FirstAid = require "AutoMindful/FirstAid"
+local Idle = require "AutoMindful/Idle"
 local Dressings = require "AutoMindful/Dressings"
 local Boil = require "AutoMindful/Boil"
 local Fetch = require "AutoMindful/Fetch"
@@ -36,7 +37,12 @@ local bedtimeTopUp = 0.05
 local waterFirst = {"water", "food"}
 local foodFirst = {"food", "water"}
 
-function Recovery.bind(parts) P = parts; Kitchen.bind(parts) end
+function Recovery.bind(parts)
+    P = parts
+    Kitchen.bind(parts)
+    Idle.bind(parts, {permit=Recovery.permit, away=Recovery.away, backingOff=Recovery.backingOff,
+        bottle=function(player, state) return Recovery.idleBottle(player, state) end})
+end
 
 -- ---------------------------------------------------------------- presence
 
@@ -48,6 +54,9 @@ function Recovery.aloneMs(player, state, now)
 end
 
 function Recovery.away(player, now) return Presence.away(player, now) end
+
+-- How long optional work waits after the last danger: as long as after the player.
+Recovery.dangerQuietMs = Presence.policy.idle
 
 function Recovery.setAway(player, state, away)
     Presence.pin(player, away)
@@ -275,6 +284,8 @@ end
 function Recovery.readGuard(player, state)
     local level, reason = Danger.read(player)
     state.guard = nil
+    -- Zombies or fire, whichever path handles them: optional work waits a while after the last of it.
+    if level ~= "clear" then state.dangerSeenAt = getTimestampMs() end
     if level == "engaged" then return level, reason end
     if state.recovery and player:getVehicle() then
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
@@ -900,6 +911,9 @@ end
 
 local function fitsFor(player) return function(item, room) return light(player, room, item) end end
 
+-- The carried vessel with the most room the survivor can carry filled.
+function Recovery.idleBottle(player, state) return Recovery.bottle(player, state, fitsFor(player)) end
+
 function Recovery.refill(player, state, now, object)
     if not state.recovery or not Options.refill() or Fluids.allowTainted then return false end
     if state.refillNext and now < state.refillNext and state.refillNext - now <= refillRetryMs then return false end
@@ -1149,6 +1163,8 @@ function Recovery.advance(player, state, now)
     if away and Recovery.fetchWater(player, state, now) then return end
     -- Practice walks to the cupboards: the same permission as any other look around.
     if Options.searchNearby() and Recovery.permit(player, state, "explore", now) and Kitchen.practice(player, state, now) then return end
+    -- Every need met and nobody at the controls for a while: something useful.
+    if Idle.advance(player, state, now) or not state.active then return end
     if not (calm and P.restNaturally(player, state, endurance)) then
         local strict = state.recoveryTier
         P.setPhase(state, "recovery-idle", strict and strict.waiting

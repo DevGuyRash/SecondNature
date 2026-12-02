@@ -990,7 +990,7 @@ function Studio:tipText(item)
             for _, m in ipairs(HudSettings.modes) do
                 if m[1] == mode then lines[#lines + 1] = {{m[2] .. ": ", c.text}, {m[3], c.muted}} end
             end
-            lines[#lines + 1] = {{"Hold it a moment, then drag to reorder; right-click to put it back.", c.faint}}
+            lines[#lines + 1] = {{"Drag it by its handle to reorder; right-click to put it back.", c.faint}}
         else
             lines[#lines + 1] = {{"Past this line its colour turns and Only show problems shows it. Right-click for the moodle's own line.", c.faint}}
         end
@@ -998,7 +998,7 @@ function Studio:tipText(item)
         lines = {{{item.label or item.group, c.text}},
             {{Metrics.groupAbout[item.group] or ("The skills in " .. (item.label or item.group) .. ", from the game's own list."), c.muted}},
             {{"Shown or Hidden: the whole group on the panel. All or None: tick every stat in it, or none.", c.faint}}}
-        if self.tab == "stats" then lines[#lines + 1] = {{"Hold it a moment, then drag to put it in order; right-click to show it again.", c.faint}} end
+        if self.tab == "stats" then lines[#lines + 1] = {{"Drag it by its handle to put it in order; right-click to show it again.", c.faint}} end
     else
         return nil
     end

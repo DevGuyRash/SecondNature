@@ -1044,23 +1044,48 @@ do
     local function book(skill, level, icon)
         return {getSkillTrained = function() return skill end, getLevelSkillTrained = function() return level end, getNormalTexture = function() return tex(icon) end}
     end
+    -- A boost is a Java Integer, userdata to Lua: tostring reads it, tonumber does not.
+    local Integer = {__tostring = function(i) return tostring(i.value) end}
     local function def(cost, boosts, icon)
         local map = {}
-        for id, amount in pairs(boosts) do map[key(id)] = amount end
+        for id, amount in pairs(boosts) do map[key(id)] = setmetatable({value = amount}, Integer) end
         return {getCost = function() return cost end, getXpBoosts = function() return map end, getTexture = function() return tex(icon) end}
     end
     local realScripts, realTraits, realProfessions, realTransform = getScriptManager, CharacterTraitDefinition, CharacterProfessionDefinition, transformIntoKahluaTable
     transformIntoKahluaTable = function(map) return map end
-    local apple = {getSkillTrained = function() return nil end}
+    local Set = {__tostring = function(t) return "[" .. table.concat(t, ", ") .. "]" end}
+    local apple = {getSkillTrained = function() return nil end, getWeaponCategories = function() return setmetatable({}, Set) end}
+    local function weapon(damage, shown, icon, ...)
+        local cats = setmetatable({...}, Set)
+        return {getSkillTrained = function() return nil end, getWeaponCategories = function() return cats end, getNormalTexture = function() return tex(icon) end,
+            getMaxDamage = function() return damage end, getDisplayCategory = function() return shown end}
+    end
     getScriptManager = function() return {getAllItems = function()
-        return jlist({apple, book("Carpentry", 3, "Item_BookCarpentry3"), book("Carpentry", 1, "Item_BookCarpentry1")}) end} end
+        return jlist({apple,
+            -- Axe: a made tool beats harder-hitting crafted, improvised and broken
+            -- ones; of two tools, the harder hitting.
+            weapon(3, "WeaponCrafted", "Item_Cudgel_Sawblade", "base:axe"),
+            weapon(4, "WeaponCrafted", "Item_Hatchet_Stone", "base:improvised", "base:axe"),
+            weapon(5, "BrokenWeapon", "Item_Axe_Broken", "base:axe"),
+            weapon(1, "ToolWeapon", "Item_HandAxe", "base:axe"),
+            weapon(2, "ToolWeapon", "Item_Axe", "base:axe"),
+            -- Spear: one the game files as a Weapon beats a harder-hitting tool.
+            weapon(3, "ToolWeapon", "Item_PitchFork", "base:spear"), weapon(1.7, "Weapon", "Item_SpearLong", "base:spear"),
+            book("Carpentry", 3, "Item_BookCarpentry3"), book("Carpentry", 1, "Item_BookCarpentry1"),
+            -- The generic book two skills share says nothing: no picture from it (Spellcraft has none).
+            book("Spellcraft", 1, "Item_Book_Generic"), book("Cobbling", 1, "Item_Book_Generic"),
+            -- A skill with a trait takes the trait's picture before its book's.
+            book("Fitness", 1, "Item_BookFitness")}) end} end
     CharacterTraitDefinition = {getTraits = function() return jlist({
         def(10, {Fitness = 4}, "trait_athletic"),
         -- A weakness boosting Sprinting more is no picture for it; the jogger is.
         def(-6, {Sprinting = 2}, "trait_out"), def(4, {Sprinting = 1}, "trait_jogger"),
-        -- Axe by one each: the trait boosting fewer skills is the more particular.
-        def(6, {Axe = 1, Blunt = 1}, "trait_brawler"), def(3, {Axe = 1}, "trait_lumberjack")}) end}
-    CharacterProfessionDefinition = {getProfessions = function() return jlist({def(-4, {Sneak = 2, Nimble = 2}, "prof_burglar")}) end}
+        -- Sneaking by one each: the trait boosting fewer skills is the more particular.
+        def(6, {Axe = 1, Sneak = 1}, "trait_brawler"), def(3, {Sneak = 1}, "trait_sneaky")}) end}
+    -- A trait comes before a profession, even one boosting more (Sneaking);
+    -- a skill no trait boosts takes the profession's (the modded Cobbling).
+    CharacterProfessionDefinition = {getProfessions = function() return jlist({def(-4, {Sneak = 2, Nimble = 2}, "prof_burglar"),
+        def(0, {Cobbling = 1}, "prof_cobbler")}) end}
     Metrics.gameIcons()
     local P = D.installPerks()
     local all = D.byId(Metrics.all())
@@ -1102,11 +1127,13 @@ do
     local top = Metrics.value(all["perk:Carpentry"], player)
     assert(top == 10 and Metrics.fraction(all["perk:Carpentry"], top) == 1 and all["perk:Carpentry"].format(top) == "Lv 10")
     -- Icons: the perk's own texture file where there is one (Strength: the
-    -- dumbbell); else its first skill book's (Carpentry: volume 1, though
-    -- volume 3 is listed first); else the good trait boosting it most
-    -- (Fitness: Athletic; Sprinting: Jogger, not the weakness Out of Shape;
-    -- Axe: Lumberjack, boosting fewer skills than Brawler at the same +1);
-    -- else the profession (Sneaking: Burglar); else a good moodle of its name
+    -- dumbbell); else the truest weapon that trains it (Axe: the harder-hitting
+    -- of two made tools, before its traits); else the good trait
+    -- boosting it most (Fitness: Athletic, though it has a book too;
+    -- Sprinting: Jogger, not the weakness Out of Shape; Sneaking: the trait
+    -- boosting fewer skills); else the profession (Cobbling); else a book that trains it
+    -- and no other skill (Carpentry: volume 1, though volume 3 is listed first;
+    -- not the generic book Spellcraft and Cobbling share); else a good moodle of its name
     -- (the modded Feasting perk, FoodEaten: Well fed), never a bad one
     -- (Endurance: Exhausted), else none; a mod or later art can name a texture
     -- for any metric.
@@ -1114,8 +1141,9 @@ do
     assert(all["perk:Carpentry"].icon == "Item_BookCarpentry1", tostring(all["perk:Carpentry"].icon))
     assert(all["perk:Fitness"].icon == "trait_athletic", tostring(all["perk:Fitness"].icon))
     assert(all["perk:Sprinting"].icon == "trait_jogger", tostring(all["perk:Sprinting"].icon))
-    assert(all["perk:Axe"].icon == "trait_lumberjack", tostring(all["perk:Axe"].icon))
-    assert(all["perk:Sneak"].icon == "prof_burglar", tostring(all["perk:Sneak"].icon))
+    assert(all["perk:Axe"].icon == "Item_Axe", tostring(all["perk:Axe"].icon))
+    assert(all["perk:Sneak"].icon == "trait_sneaky", tostring(all["perk:Sneak"].icon))
+    assert(all["perk:Cobbling"].icon == "prof_cobbler", tostring(all["perk:Cobbling"].icon))
     assert(all["perk:FoodEaten"].icon == "media/ui/Moodles/48/Mood_Happy.png", tostring(all["perk:FoodEaten"].icon))
     assert(all["perk:Endurance"].icon == nil, tostring(all["perk:Endurance"].icon))
     assert(all["perk:Spellcraft"].icon == nil)
@@ -1124,6 +1152,7 @@ do
     assert(custom["perk:Sprinting"].icon == "media/ui/Mod/Sprint.png" and custom.health.icon == "media/ui/Mod/Health.png")
     Metrics.icons = {}
     assert(D.byId(Metrics.all())["perk:Sprinting"].icon == "trait_jogger" and D.byId(Metrics.all()).health.icon ~= "media/ui/Mod/Health.png")
+    assert(Metrics.gameIcons().weapons.spear == "Item_SpearLong", tostring(Metrics.gameIcons().weapons.spear))
     getScriptManager, CharacterTraitDefinition, CharacterProfessionDefinition, transformIntoKahluaTable = realScripts, realTraits, realProfessions, realTransform
     -- Every skill hidden until turned on.
     for _, id in ipairs({"Fitness", "Strength", "Sprinting", "Sneak", "Axe", "Carpentry", "Cobbling", "Spellcraft", "Endurance"}) do

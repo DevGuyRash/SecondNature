@@ -389,9 +389,10 @@ local ownIconDir = "media/ui/AutoMindful/hud/icons/"
 -- table, id -> texture path (a mod, or art added later, sets
 -- Metrics.icons["perk:Cooking"] = "media/ui/..."); a texture file named for the
 -- perk in one of these folders (%s is the perk's id); then what the game
--- itself ties to the skill: the icon of a skill book that trains it, else of
--- the trait, else the profession, that boosts it most when making a character
--- (gameIcons, below); then a good moodle of the same name. The game gives a
+-- itself ties to the skill: the icon of a weapon that trains it, else of the
+-- trait, else the profession, that boosts it most when making a character,
+-- else of a skill book that trains it and no other skill (gameIcons, below);
+-- then a good moodle of the same name. The game gives a
 -- perk no picture of its own to ask for, so a mod's skill, book or trait counts
 -- the same as the game's.
 Metrics.icons = {}
@@ -427,7 +428,8 @@ local function bestBoosts(list, keep)
             local count = 0
             for _ in pairs(map) do count = count + 1 end
             for perk, amount in pairs(map) do
-                local value, key = tonumber(amount), plain(read(function() return perk:getId() end, perk))
+                -- (A Java Integer reaches Lua as userdata: tonumber alone gives nil.)
+                local value, key = tonumber(tostring(amount)), plain(read(function() return perk:getId() end, perk))
                 local have = best[key]
                 if value and value > 0 and (not have or value > have.amount or (value == have.amount and count < have.count)) then
                     best[key] = {amount = value, count = count, tex = tex}
@@ -442,11 +444,32 @@ end
 
 local function gameIcons()
     if gameIconCache then return gameIconCache end
-    local books, low = {}, {}
+    local books, low, weapons, best = {}, {}, {}, {}
     -- Skill books: an item's SkillTrained names the skill; the first volume's icon.
+    -- Weapons: their categories name the skill they train (base:spear). The
+    -- truest weapon stands for it: one the game files as a Weapon, then any
+    -- other made one (a tool), then one crafted by hand, then an improvised
+    -- one, a broken one last; of those, the hardest hitting (its MaxDamage),
+    -- then the first listed. (The game's categories are a Java Set, which Lua
+    -- cannot walk: read from its text.)
     local items = read(function() return getScriptManager():getAllItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
+        local cats = read(function() return tostring(item:getWeaponCategories()) end, nil)
+        if cats and cats ~= "[]" then
+            local shown = read(function() return item:getDisplayCategory() end, nil)
+            local damage = tonumber(tostring(read(function() return item:getMaxDamage() end, 0))) or 0
+            local rank = (shown == "BrokenWeapon" and 4) or (cats:find("improvised", 1, true) and 3)
+                or (shown == "Weapon" and 0) or (shown == "WeaponCrafted" and 2) or 1
+            for word in cats:gmatch("[^%[%],%s]+") do
+                local key = plain(word:match(":(.+)$") or word)
+                local have = best[key]
+                if key ~= "improvised" and (not have or rank < have.rank or (rank == have.rank and damage > have.damage)) then
+                    local tex = textureName(read(function() return item:getNormalTexture() end, nil))
+                    if tex then weapons[key], best[key] = tex, {rank = rank, damage = damage} end
+                end
+            end
+        end
         local skill = read(function() return item:getSkillTrained() end, nil)
         if skill and skill ~= "" then
             local key, level = plain(skill), read(function() return item:getLevelSkillTrained() end, 0)
@@ -456,9 +479,14 @@ local function gameIcons()
             end
         end
     end
+    -- A book's picture only where no other skill's book shares it (most share
+    -- the game's generic book, which would say nothing).
+    local uses = {}
+    for _, tex in pairs(books) do uses[tex] = (uses[tex] or 0) + 1 end
+    for key, tex in pairs(books) do if uses[tex] > 1 then books[key] = nil end end
     local traits = CharacterTraitDefinition and read(function() return CharacterTraitDefinition.getTraits() end, nil)
     local professions = CharacterProfessionDefinition and read(function() return CharacterProfessionDefinition.getProfessions() end, nil)
-    gameIconCache = {books = books,
+    gameIconCache = {books = books, weapons = weapons,
         -- Only a trait worth taking: a skill's picture should not be a weakness.
         traits = bestBoosts(traits, function(def) return read(function() return def:getCost() end, 0) > 0 end),
         professions = bestBoosts(professions, function() return true end)}
@@ -466,11 +494,12 @@ local function gameIcons()
 end
 Metrics.gameIcons = function() gameIconCache = nil; return gameIcons() end
 
--- The game's picture for a skill: its book, its trait, its profession.
+-- The game's picture for a skill: a weapon that trains it, its trait, its
+-- profession, its own book.
 local function gameIconFor(id, name)
     local icons = gameIcons()
     local a, b = plain(id), plain(name or id)
-    for _, source in ipairs({icons.books, icons.traits, icons.professions}) do
+    for _, source in ipairs({icons.weapons, icons.traits, icons.professions, icons.books}) do
         local tex = source[a] or source[b]
         if tex then return tex end
     end

@@ -40,7 +40,7 @@ do
     assert(Metrics.value(knox, player) == 12 and knox.format(12) == "12%" and Metrics.severity(knox, 12) == 1 and Metrics.tone(knox, 12) == "bad")
     -- On a server the player's copy of the level jumps between updates: just Infected.
     isClient = function() return true end
-    assert(knox.format(12) == "Infected")
+    assert(knox.format(12) == "Infected" and Metrics.value(knox, player) == 100, "a full bar, not the jumping level")
     -- Cured on the server: the marks go, and a level the player's copy grew on its own counts for nothing.
     D.partInfected = false
     assert(Metrics.value(knox, player) == 0, "cured: gone")
@@ -584,7 +584,10 @@ do
     vitals:update()
     local held = vitals.width
     vitals:update(); vitals:update()
-    assert(HudSettings.get(0, "columns") == 2 and vitals.width == held and HudSettings.get(0, "width") == 330, "steady: " .. held)
+    assert(HudSettings.get(0, "columns") == 2 and vitals.width == held, "steady: " .. held)
+    -- From the switch on, the right edge keeps to the pointer: 20 px further is 20 px wider.
+    D.mouseX = 820; vitals:update()
+    assert(vitals.width == held + 20, vitals.width .. " vs " .. held)
     D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     HudSettings.set(0, "width", nil); HudSettings.set(0, "columns", nil)
     tick(vitals)
@@ -597,6 +600,15 @@ do
     D.mouseY = 700 - math.floor(tall / 3) - 2; vitals:update()
     D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     assert(HudSettings.get(0, "columns") == 1 and HudSettings.store(0).columns == nil, "no room: one column")
+    -- Already two columns (one shows for want of room): a drag sideways keeps the choice.
+    HudSettings.set(0, "columns", 2); tick(vitals)
+    D.now = D.now + 1000
+    D.button, D.mouseX, D.mouseY = true, 300, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseX = 320; vitals:update()
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    assert(HudSettings.get(0, "columns") == 2, "kept")
+    HudSettings.set(0, "columns", nil); HudSettings.set(0, "width", nil)
     getPlayerScreenWidth = wide
     tick(vitals)
     -- In two columns the grip's drag is split across them: 100 px wider is 50 a column.
@@ -830,9 +842,8 @@ do
     step()
     assert(#body.badges == 0 and body.opacity == 0.3)
     HudSettings.set(0, "badges", nil); HudSettings.set(0, "bodyOpacity", nil)
-    -- Resize from its grip. The figure keeps its shape (400 by 900), so the drag
-    -- counts along its diagonal: (dx * 400 + dy * 900) * 900 / (400^2 + 900^2)
-    -- px of height. 60 px down is 50.1 (190 + 50 = 240, on 10 px steps).
+    -- Resize from its grip. The figure keeps its shape (400 by 900), so a drag
+    -- counts in height: across times 900 / 400, and down. 60 px down: 250.
     local function drag(dx, dy)
         D.now = D.now + 1000
         D.button, D.mouseX, D.mouseY = true, 0, 0
@@ -844,17 +855,18 @@ do
         D.button = false; body:onMouseUp(body.width - 4, body.height - 4)
         step()
     end
-    assert(drag(0, 60) == 240); letGo()
-    assert(body.figureHeight == 240)
+    assert(drag(0, 60) == 250); letGo()
+    assert(body.figureHeight == 250)
     HudSettings.set(0, "bodySize", nil); step()
-    -- Across counts too: 40 px right and 10 down is 23.2 (190 + 23 = 210).
-    assert(drag(40, 10) == 210); letGo()
+    -- Across counts too, the corner following the farther way: 40 px right is
+    -- 90 of height, more than the 10 down (190 + 90 = 280).
+    assert(drag(40, 10) == 280); letGo()
     HudSettings.set(0, "bodySize", nil); step()
-    -- Across one way and down the other, it changes smoothly: 40 right and 89
-    -- up is -59.5 (130); 2 px further up, -61.1 (still 130), never a jump.
-    assert(drag(40, -89) == 130)
+    -- One way across, the other down, they add up, so nothing jumps where one
+    -- overtakes the other: 40 right (+90) and 89 up is +1 (190); 91 up, -1 (190).
+    assert(drag(40, -89) == 190)
     D.mouseY = -91; body:update()
-    assert(HudSettings.get(0, "bodySize") == 130); letGo()
+    assert(HudSettings.get(0, "bodySize") == 190); letGo()
     HudSettings.set(0, "bodySize", nil); step()
     -- The right-click hint: the longest wording that fits beside the title, else
     -- the short one, else none. At 7 px a letter "BODY" is 28 px, "Right-click

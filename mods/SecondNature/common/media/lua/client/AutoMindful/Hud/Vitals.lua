@@ -591,8 +591,9 @@ function Vitals:resizeTo(press, dx, dy)
     if from ~= 1 and from ~= 2 then return end
     local want = from
     if from == 1 and dy < -press.height / 3 then want = 2 elseif from == 2 and dy > press.height / 2 then want = 1 end
-    -- Two columns only where the layout would show them side by side.
-    if want == 2 then
+    -- Switched to two only where the layout would show them side by side (a
+    -- player who already has two keeps them, whatever fits now).
+    if from == 1 and want == 2 then
         local _, _, screenWidth = Panel.screen(self.playerNum)
         local colW = math.min(Vitals.widthFor(self.playerNum, self.line), screenWidth)
         if colW * 2 + self:figureRoom() > screenWidth then want = 1 end
@@ -601,6 +602,10 @@ function Vitals:resizeTo(press, dx, dy)
     if want ~= now then
         local entry = HudSettings.byKey.columns
         -- The default is kept as nothing, as every setting is.
+        -- The drag goes on from here at the new arrangement's scale, so the edge
+        -- keeps to the pointer.
+        press.size, press.mx = self:sizeValue(), getMouseX()
+        press.scale = math.max(1, self.line / 16) * want
         if entry and want == entry.default then want = nil end
         HudSettings.store(self.playerNum).columns = want
         self:resized()

@@ -260,11 +260,13 @@ local function derived()
         return lore ~= nil and tonumber(lore.Mortality) == 7
     end
     local knox = {id = "knox", group = "Body", label = "Knox infection", good = "low", min = 0, max = 100, warn = 0, fatal = true,
-        about = "The Knox infection, as the game itself tracks it: once infected, a survivor dies and rises unless something cures them. Shows only when infected.",
+        about = "The Knox infection, as the game itself tracks it: an infected survivor dies and rises unless something cures them, or the sandbox makes it never kill. Shows only when infected.",
         read = function(player)
             local bodyDamage = player:getBodyDamage()
             local marked = anyPartInfected(bodyDamage) or (not onServer() and bodyDamage:IsInfected())
             if not marked then return 0 end
+            -- (On a server, a full bar: the player's copy of the level jumps.)
+            if onServer() then return 100 end
             local level = CharacterStat and CharacterStat.ZOMBIE_INFECTION and player:getStats():get(CharacterStat.ZOMBIE_INFECTION) or 0
             return math.max(level, 0.01)
         end}

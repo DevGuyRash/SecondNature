@@ -50,12 +50,15 @@ end
 -- (The figure's size grows with the font: a grip drag is scaled back.)
 function Body:sizeScale() return math.max(1, Theme.line() / 16) end
 
--- The figure keeps its shape, so a grip drag takes the size that puts its
--- corner nearest the pointer: the drag measured along the figure's diagonal,
--- in height. It changes smoothly whichever way the pointer goes.
+-- The figure keeps its shape, so a grip drag counts in height: across (scaled
+-- to the figure's height) and down. Both growing, the corner follows the one
+-- that went further; both shrinking, likewise; one each way, they add up. It
+-- changes smoothly wherever the pointer goes.
 function Body:sizeDelta(press, dx, dy)
-    local w, h = Regions.canvas[1], Regions.canvas[2]
-    return (dx * w + dy * h) * h / (w * w + h * h)
+    local across = dx * Regions.canvas[2] / Regions.canvas[1]
+    if across >= 0 and dy >= 0 then return math.max(across, dy) end
+    if across <= 0 and dy <= 0 then return math.min(across, dy) end
+    return across + dy
 end
 
 local function figureOf(player) return read(function() return player:isFemale() end, false) and "female" or "male" end

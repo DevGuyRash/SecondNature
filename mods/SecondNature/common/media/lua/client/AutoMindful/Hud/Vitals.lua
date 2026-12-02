@@ -591,21 +591,24 @@ function Vitals:resizeTo(press, dx, dy)
     if from ~= 1 and from ~= 2 then return end
     local want = from
     if from == 1 and dy < -press.height / 3 then want = 2 elseif from == 2 and dy > press.height / 2 then want = 1 end
-    -- Switched to two only where the layout would show them side by side (a
-    -- player who already has two keeps them, whatever fits now).
-    if from == 1 and want == 2 then
+    local now = tonumber(HudSettings.get(self.playerNum, "columns")) or 1
+    -- Switched to two only where the layout would show them side by side; once
+    -- two (chosen before, or by this drag), they stay, whatever fits now.
+    local fits = true
+    if want == 2 and want ~= now then
         local _, _, screenWidth = Panel.screen(self.playerNum)
         local colW = math.min(Vitals.widthFor(self.playerNum, self.line), screenWidth)
-        if colW * 2 + self:figureRoom() > screenWidth then want = 1 end
+        fits = colW * 2 + self:figureRoom() <= screenWidth
     end
-    local now = tonumber(HudSettings.get(self.playerNum, "columns")) or 1
+    if from == 1 and want == 2 and now ~= 2 and not fits then want = 1 end
     if want ~= now then
         local entry = HudSettings.byKey.columns
         -- The default is kept as nothing, as every setting is.
         -- The drag goes on from here at the new arrangement's scale, so the edge
         -- keeps to the pointer.
         press.size, press.mx = self:sizeValue(), getMouseX()
-        press.scale = math.max(1, self.line / 16) * want
+        -- (At the scale of what is drawn: one column where two do not fit.)
+        press.scale = math.max(1, self.line / 16) * ((want == 2 and fits) and 2 or 1)
         if entry and want == entry.default then want = nil end
         HudSettings.store(self.playerNum).columns = want
         self:resized()

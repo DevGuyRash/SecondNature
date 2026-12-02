@@ -204,7 +204,9 @@ function HudSettings.save(playerNum)
     return ok
 end
 
-local function changed() HudSettings.revision = (HudSettings.revision or 0) + 1 end
+-- Bumped by every change; starts at 0 so a cache stamped with it is never taken as current before it is filled.
+HudSettings.revision = HudSettings.revision or 0
+local function changed() HudSettings.revision = HudSettings.revision + 1 end
 
 -- A setting's value: the player's, else the schema's default.
 function HudSettings.get(playerNum, key)
@@ -302,9 +304,11 @@ function HudSettings.mode(playerNum, metric)
     return Metrics.defaults[metric.id] or "off"
 end
 
--- How several stats show, saved once: changes is {{metric, mode}, ...}.
-function HudSettings.setModes(playerNum, changes)
+-- How several stats show, saved once: changes is {{metric, mode}, ...};
+-- also, other settings to change in the same save ({{key, value}, ...}).
+function HudSettings.setModes(playerNum, changes, also)
     local store = HudSettings.store(playerNum)
+    for _, pair in ipairs(also or {}) do store[pair[1]] = pair[2] end
     for _, change in ipairs(changes) do
         local id, mode = change[1].id, change[2]
         store["show." .. id], store["pin." .. id] = nil, nil
@@ -363,10 +367,13 @@ function HudSettings.warn(playerNum, metric)
 end
 
 function HudSettings.setWarn(playerNum, metric, value, live)
-    local store = HudSettings.store(playerNum)
-    store["warn." .. metric.id] = (value ~= nil and not HudSettings.same(value, metric.warn)) and value or nil
+    local store, key = HudSettings.store(playerNum), "warn." .. metric.id
+    local new = (value ~= nil and not HudSettings.same(value, metric.warn)) and value or nil
+    -- A slider held still sets the same line every frame: nothing changed, nothing redrawn.
+    local same = store[key] == new
+    store[key] = new
     if not live then HudSettings.save(playerNum) end
-    changed()
+    if not same then changed() end
 end
 
 -- A group hidden from the panel (in the settings), or folded on it.

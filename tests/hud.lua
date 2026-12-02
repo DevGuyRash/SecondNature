@@ -600,6 +600,21 @@ do
     D.mouseY = 700 - math.floor(tall / 3) - 2; vitals:update()
     D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     assert(HudSettings.get(0, "columns") == 1 and HudSettings.store(0).columns == nil, "no room: one column")
+    -- A screen with room for two: dragged up, two columns; then sideways at the
+    -- same height, it stays two, though two no longer fit (the switch is made).
+    function getPlayerScreenWidth() return 470 end
+    tick(vitals)
+    D.now = D.now + 1000
+    D.button, D.mouseX, D.mouseY = true, 300, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseY = 700 - math.floor(tall / 3) - 2; vitals:update()
+    assert(HudSettings.get(0, "columns") == 2 and vitals.width == 460, "two: " .. vitals.width)
+    D.mouseX = 320; vitals:update()
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
+    assert(HudSettings.get(0, "columns") == 2, "still two")
+    HudSettings.set(0, "columns", nil); HudSettings.set(0, "width", nil)
+    function getPlayerScreenWidth() return 400 end
+    tick(vitals)
     -- Already two columns (one shows for want of room): a drag sideways keeps the choice.
     HudSettings.set(0, "columns", 2); tick(vitals)
     D.now = D.now + 1000
@@ -608,6 +623,21 @@ do
     D.mouseX = 320; vitals:update()
     D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     assert(HudSettings.get(0, "columns") == 2, "kept")
+    -- Dragged down to one and back up within the same drag: the two it started
+    -- with comes back, though two still do not fit (it was never this drag's switch).
+    D.now = D.now + 1000
+    local startHeight = vitals.height
+    D.button, D.mouseX, D.mouseY = true, 300, 700
+    vitals:onMouseDown(vitals.width - 4, vitals.height - 4)
+    D.mouseY = 700 + math.floor(startHeight / 2) + 2; vitals:update()
+    assert(HudSettings.get(0, "columns") == 1, "down: one")
+    D.mouseY = 700; vitals:update()
+    assert(HudSettings.get(0, "columns") == 2, "back up: two again")
+    -- One column shows (two do not fit), so sideways the edge keeps to the pointer: 40 px is 40 px.
+    local before = vitals.width
+    D.mouseX = 340; vitals:update()
+    assert(vitals.width == before + 40, vitals.width .. " vs " .. before)
+    D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     HudSettings.set(0, "columns", nil); HudSettings.set(0, "width", nil)
     getPlayerScreenWidth = wide
     tick(vitals)

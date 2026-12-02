@@ -146,6 +146,15 @@ function Studio:build()
                 or "A key to show or hide the HUD can be set in Options, Mods, Second Nature."})
         end
     end
+    -- What each row shows of the settings, worked out here rather than every
+    -- frame (each lookup builds a settings key): any change to them rebuilds.
+    for _, it in ipairs(self.items) do
+        if it.kind == "group" or it.kind == "stat" then
+            it.ownHidden = HudSettings.groupHidden(num, it.group)
+            it.hidden = it.ownHidden or (it.top ~= nil and HudSettings.groupHidden(num, it.top))
+            if it.metric then it.showMode = HudSettings.mode(num, it.metric) end
+        end
+    end
     self.contentH = y + 8
     self:clampScroll()
 end
@@ -172,11 +181,21 @@ function Studio:clampScroll()
 end
 
 -- ---------------------------------------------------------------- update
+Studio.skillsMs = 2000
 function Studio:update()
     ISPanel.update(self)
     if getSpecificPlayer and getSpecificPlayer(self.playerNum) ~= self.player then return self:close() end
     if self.built ~= HudSettings.revision or self.buildTab ~= self.tab or self.buildWidth ~= self.width then self:build() end
     local t = now()
+    -- Every so often: skills the game (or a mod) added since the list was made.
+    if t >= (self.nextSkills or 0) then
+        self.nextSkills = t + Studio.skillsMs
+        Metrics.skillGroups()
+        -- Only the Stats and Warnings tabs are built from the metric list; never rebuilt under a drag (tried again shortly).
+        if (self.tab == "stats" or self.tab == "warnings") and self.metricsRevision ~= Metrics.skillsRevision then
+            if self.press then self.nextSkills = t + 250 else self:build() end
+        end
+    end
     if t >= self.nextValues then
         self.nextValues = t + Studio.valuesMs
         self.values, self.texts, self.flippedTexts = {}, {}, {}
@@ -341,8 +360,7 @@ function Studio:drawGroup(item, y, look)
     if self.press and self.press.dragging and self.press.item == item then return end
     -- The button says the group's own choice (what a click changes); a category
     -- whose Skills group is hidden is dimmed, not marked hidden itself.
-    local own = HudSettings.groupHidden(num, item.group)
-    local hidden = own or (item.top ~= nil and HudSettings.groupHidden(num, item.top))
+    local own, hidden = item.ownHidden, item.hidden
     local right = self.width - self.pad
     local by = y + 6
     local b = item.buttons or {}
@@ -435,13 +453,23 @@ function Studio:valueText(metric, flipped)
 end
 
 local modeWords = {auto = "Auto", always = "Always", problem = "If a problem", off = "Off"}
+-- Which way a stat reads and counts, kept on its row until a setting changes.
+local function rowLook(item, num)
+    if item.lookRevision == nil or item.lookRevision ~= HudSettings.revision then
+        item.lookRevision = HudSettings.revision
+        item.lookFlipped = HudSettings.flipped(num, item.metric)
+        item.lookDown = HudSettings.direction(num, item.metric) == "left"
+    end
+    return item.lookFlipped, item.lookDown
+end
+
 function Studio:drawStat(item, y, hovered, look)
     local num, metric = self.playerNum, item.metric
     local theme, font, line, pad = look.theme, self.font, self.line, self.pad
     if self.press and self.press.dragging and self.press.item == item then return end
-    local mode = HudSettings.mode(num, metric)
+    local mode = item.showMode or HudSettings.mode(num, metric)
     local on = mode ~= "off"
-    local groupHidden = HudSettings.groupHidden(num, item.group) or (item.top ~= nil and HudSettings.groupHidden(num, item.top))
+    local groupHidden = item.hidden
     local alpha = (on and not groupHidden) and 1 or 0.5
     local cy = y + math.floor((item.h - line) / 2)
     -- Handle, checkbox, picture, name.
@@ -456,7 +484,7 @@ function Studio:drawStat(item, y, hovered, look)
     local tex = texture(metric.icon)
     if tex then self:drawTextureScaledAspect(tex, x, cy, line, line, alpha, 1, 1, 1) end
     x = x + line + 6
-    local flipped = HudSettings.flipped(num, metric)
+    local flipped, down = rowLook(item, num)
     local label = Metrics.labelFor(metric, flipped)
     -- Right side: the value now, which way it counts, how it shows.
     local right = self.width - pad - 6
@@ -467,7 +495,6 @@ function Studio:drawStat(item, y, hovered, look)
     item.dir = nil
     if metric.percent and metric.good and metric.good ~= "middle" then
         -- Which way it runs as things get worse: down from 100% (fine when full) or up from 0%.
-        local down = HudSettings.direction(num, metric) == "left"
         local text = down and "Counts down" or "Counts up"
         local w = self.statDirectionW
         local over = hovered and self:over(right - w, y + 3, w, item.h - 6)
@@ -562,7 +589,7 @@ end
 function Studio:drawWarning(item, y, look)
     local num, metric = self.playerNum, item.metric
     local theme, font, line, pad = look.theme, self.font, self.line, self.pad
-    local flipped = HudSettings.flipped(num, metric)
+    local flipped, down = rowLook(item, num)
     local label = Metrics.labelFor(metric, flipped)
     local tex = texture(metric.icon)
     local x = pad
@@ -590,7 +617,6 @@ function Studio:drawWarning(item, y, look)
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
     else
         -- As the panel reads it: a bar full when fine is a problem below the line.
-        local down = HudSettings.direction(num, metric) == "left"
         words = (down and "below " or "above ") .. Metrics.text(metric, warn, flipped, self.player)
     end
     item.words, item.wordsRevision = words, HudSettings.revision
@@ -793,8 +819,9 @@ function Studio:click(item, x, y)
                     elseif not on and mode ~= "off" then changes[#changes + 1] = {metric, "off"} end
                 end
             end
-            if #changes > 0 then HudSettings.setModes(num, changes) end
-            if on and HudSettings.groupHidden(num, item.group) then HudSettings.setGroupHidden(num, item.group, false) end
+            -- (Ticking all in a hidden group shows the group too, in the same save.)
+            local also = (on and HudSettings.groupHidden(num, item.group)) and {{"group." .. item.group, nil}} or nil
+            if #changes > 0 or also then HudSettings.setModes(num, changes, also) end
         end
         self:sync()
     elseif item.kind == "stat" then

@@ -60,6 +60,8 @@ local function survivor(capacity, max, worn, level)
     function inventory:getCapacityWeight() return capacity end
     function inventory:getMaxWeight() return max end
     function inventory:hasRoomFor() return self.room end
+    -- What the inventory holds before the game drops what comes off (unset: no limit given).
+    function inventory:getEffectiveCapacity() return self.cap end
     function inventory:getItemById(wanted) for _, it in ipairs(self.items) do if it:getID() == wanted then return it end end end
     function self:getInventory() return inventory end
     function self:getModData() return self.data end
@@ -80,6 +82,9 @@ local function survivor(capacity, max, worn, level)
     function self:getCurrentSquare() return self.here end
     return self
 end
+
+-- A plan with nothing to set down: every bag stays with the survivor, to go back on after.
+local function keepsAll(plan) return plan ~= nil and #plan.bags == 0 and #plan.keep > 0 end
 
 local function carry(player, bag) bag.container = player.inventory; player.inventory.items = {bag} end
 local function lay(bag, sq)
@@ -102,34 +107,100 @@ end
 print("PASS the bags come off exactly when Lifestyle takes them off")
 
 do
-    -- A pack of planks: 3.75 on the back, 23 off it. Carrying 5.15 against 10:
-    -- 5.15 - 3.75 + 23 = 24.4, past 10, so it is set down first.
+    -- The game's costs, worked by hand with what it can carry at 10: standing
+    -- (Yoga), the Heavy Load moodle's second tier from 1.25 x 10 = 12.5 stops
+    -- endurance coming back; sitting (Meditation) costs nothing at any load;
+    -- either way, past what the inventory holds, the game drops what comes off.
+    -- A pack of planks: 3.75 on the back, 23 off it. Carrying 5.15:
+    -- 5.15 - 3.75 + 23 = 24.4, past 12.5, so for Yoga it is set down first
+    -- (leaving 5.15 - 3.75 = 1.4).
     local pack = item("InventoryContainer", 3.75, 23)
     local player = survivor(5.15, 10, {{item = pack, slot = "Back"}})
     assert(near(BagPark.weightAfter(player, "yoga", {{item = pack}}), 24.4))
-    local plan = BagPark.plan(player, "meditation")
-    assert(#plan.bags == 1 and plan.bags[1].slot == "Back" and near(plan.after, 24.4) and plan.limit == 10)
+    local plan = BagPark.plan(player, "yoga")
+    assert(#plan.bags == 1 and plan.bags[1].slot == "Back" and near(plan.after, 1.4) and plan.limit == 10 and plan.why == "load")
+    -- Sat for Meditation the load costs nothing: kept, unless the inventory
+    -- cannot hold it (20 here: 24.4 is past it, so it is set down after all).
+    assert(keepsAll(BagPark.plan(player, "meditation")), "sitting, the weight costs nothing")
+    player.inventory.cap = 20
+    plan = BagPark.plan(player, "meditation")
+    assert(plan and #plan.bags == 1 and plan.why == "room")
     -- Meditation also empties the hands: an axe at 0.6 in hand weighs 2 off it,
     -- 24.4 + 1.4 = 25.8. Yoga leaves the hands alone. A two-handed item counts once.
     local axe = item("HandWeapon", 0.6, 2, "Base.Axe")
     player.primary, player.secondary = axe, axe
     assert(near(BagPark.weightAfter(player, "meditation", {{item = pack}}), 25.8))
     assert(near(BagPark.weightAfter(player, "yoga", {{item = pack}}), 24.4))
-    -- Hands alone can tip it: a light bag (1 on, 2 off) at 8.5 of 10 is 9.5,
-    -- but with the axe out of hand 9.5 + 1.4 = 10.9.
+    -- The game's room check, as the bag leaves its slot: it already weighs its
+    -- 2 off the body and the check adds the 2 again. A light bag (1 on, 2 off)
+    -- at 8.5 is 9.5 off, checked as 11.5 against 10: it goes down, leaving
+    -- 8.5 - 1 + 1.4 (the axe out of hand) = 8.9.
     local light = item("InventoryContainer", 1, 2)
     player = survivor(8.5, 10, {{item = light, slot = "Back"}})
-    assert(BagPark.plan(player, "yoga") == nil, "9.5 of 10 is still carried: Lifestyle takes it off as usual")
-    player.primary = axe
-    assert(BagPark.plan(player, "meditation"), "10.9 of 10 is not")
-    -- Unlimited carry never sets anything down; no bag or no stripping, no plan.
+    assert(keepsAll(BagPark.plan(player, "yoga")), "9.5 standing is under 12.5: Lifestyle takes it off as usual")
+    player.primary, player.inventory.cap = axe, 10
+    plan = BagPark.plan(player, "meditation")
+    assert(plan and near(plan.after, 8.9), "11.5 does not fit in 10")
+    -- The hands do not count for room: Meditation empties them only after the
+    -- bags are off. At 47 with the axe in hand, the bag is 48 off and checked
+    -- as 50 against 50: it fits (with the axe it would be 51.4).
+    player = survivor(47, 10, {{item = light, slot = "Back"}})
+    player.primary, player.inventory.cap = axe, 50
+    assert(keepsAll(BagPark.plan(player, "meditation")), "the hands come later")
+    -- The game rounds the carried weight to hundredths before adding the bag,
+    -- and adds in single precision, so a sum on the room exactly fits: at
+    -- 46.2049 with a bag of 1 on and 2.4 off, it is 47.6049 off, rounded to
+    -- 47.60, plus 2.4 is 50 against 50: kept (unrounded it would be 50.0049).
+    local exact = item("InventoryContainer", 1, 2.4)
+    player = survivor(46.2049, 10, {{item = exact, slot = "Back"}})
+    player.inventory.cap = 50
+    assert(keepsAll(BagPark.plan(player, "meditation")), "rounded as the game rounds, it fits exactly")
+    -- Exactly 1.25 x 10 standing already stops endurance coming back: at 11.5
+    -- the bag off makes 12.5, so it goes down.
+    plan = BagPark.plan(survivor(11.5, 10, {{item = light, slot = "Back"}}), "yoga")
+    assert(plan and #plan.bags == 1 and plan.why == "load", "12.5 is the second tier already")
+    -- Unlimited carry never sets anything down, but the bags still come off and
+    -- go back on after; no bag or no stripping, no plan.
     player.unlimited = true
-    assert(BagPark.plan(player, "meditation") == nil)
+    assert(keepsAll(BagPark.plan(player, "meditation")))
     assert(BagPark.plan(survivor(5, 10, {}), "yoga") == nil and BagPark.plan(survivor(5, 10, {{item = pack, slot = "Back"}}, 3), "meditation") == nil)
     -- A worn item that is not a bag is never counted as one.
     assert(BagPark.plan(survivor(5, 10, {{item = item("Clothing", 0.1, 20, "Base.Shirt"), slot = "Torso"}}), "yoga") == nil)
 end
-print("PASS a bag is set down only when carrying it would overload the survivor, hands included")
+print("PASS a bag is set down only when the game would drop it or, standing, the load would cost endurance")
+
+do
+    -- The fewest bags: a big one (3 on, 15 off) and a small one (1 on, 4 off),
+    -- carrying 10. Both kept: 10 - 3 + 15 - 1 + 4 = 25; only the big one kept:
+    -- 10 - 1 - 3 + 15 = 21; only the small one kept: 10 - 3 - 1 + 4 = 10, under
+    -- 12.5. So the big one alone is set down and the small one stays.
+    local big, small = item("InventoryContainer", 3, 15), item("InventoryContainer", 1, 4)
+    local player = survivor(10, 10, {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}})
+    local plan = BagPark.plan(player, "yoga")
+    assert(#plan.bags == 1 and plan.bags[1].item == big and near(plan.after, 10) and plan.kept[2] and not plan.kept[1])
+    -- Two that would each do: the one leaving the most carried is kept. A (1
+    -- on, 3 off) and B (1 on, 2 off) at 10: both kept 13; A kept 10 - 1 - 1 + 3
+    -- = 11; B kept 10. Set B down, keep A.
+    local a, b = item("InventoryContainer", 1, 3), item("InventoryContainer", 1, 2)
+    player = survivor(10, 10, {{item = a, slot = "Back"}, {item = b, slot = "FannyPackFront"}})
+    plan = BagPark.plan(player, "yoga")
+    assert(#plan.bags == 1 and plan.bags[1].item == b and near(plan.after, 11))
+    -- Room is checked bag by bag as Lifestyle takes them off (in the order
+    -- worn), so it can pick the other bag. Carrying 31 (29 and two bags of 1
+    -- on), room for 50, able to carry 100: A (12 off) kept is 30 - 1 + 12 = 41,
+    -- checked as 53; B (10 off) kept is 39, checked as 49, which fits. So A
+    -- goes down (keeping A would carry more, but the game would drop it).
+    local bigA, smallB = item("InventoryContainer", 1, 12), item("InventoryContainer", 1, 10)
+    player = survivor(31, 100, {{item = bigA, slot = "Back"}, {item = smallB, slot = "FannyPackFront"}})
+    player.inventory.cap = 50
+    plan = BagPark.plan(player, "yoga")
+    assert(plan and #plan.bags == 1 and plan.bags[1].item == bigA and plan.why == "room" and plan.keep[1].item == smallB)
+    -- Carrying too much without any bag (20 of 10): no choice does it, so every bag goes down, as before.
+    local one = item("InventoryContainer", 1, 2)
+    plan = BagPark.plan(survivor(20, 10, {{item = one, slot = "Back"}}), "yoga")
+    assert(#plan.bags == 1 and near(plan.after, 19))
+end
+print("PASS only the fewest bags go down, the rest stay carried")
 
 do
     -- Each bag is taken off and placed where the game's place action accepts it:
@@ -261,6 +332,99 @@ do
     assert(BagPark.settle(player, receipt) == nil and receipt.bags[1].done)
 end
 print("PASS a bag the game drops as it comes off is picked back up and placed")
+
+do
+    -- Only some set down: the kept bag is in the receipt too, first and with
+    -- no spot, so once the job ends it is put back on from the inventory
+    -- (Lifestyle leaves it off), then the placed one is fetched.
+    local big, small = item("InventoryContainer", 3, 15), item("InventoryContainer", 1, 4)
+    local player = survivor(10, 10, {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}})
+    queued = {}
+    local receipt = BagPark.queuePlace(player, BagPark.plan(player, "yoga"), nil)
+    assert(#receipt.bags == 2 and receipt.bags[1].id == small:getID() and receipt.bags[1].at == nil and receipt.bags[2].at)
+    assert(not BagPark.placed(small), "a kept bag is no placed one")
+    -- Saved with the rest, so a reload puts it back on too.
+    local reloaded = BagPark.load(player)
+    assert(reloaded and #reloaded.bags == 2 and reloaded.bags[1].id == small:getID())
+    -- Lifestyle took both off: the small one is in the inventory, the big one on the floor.
+    player.worn = {}
+    carry(player, small)
+    receipt.bags[2].settling = nil
+    queued = {}
+    local kind, queue = BagPark.next(player, receipt)
+    assert(kind == "wear"); queue(); assert(queued[1].wear == small, "the kept bag goes on first")
+end
+do
+    -- Nothing to set down at all: the bags Lifestyle takes off are still
+    -- recorded, so they go back on after the job.
+    local light = item("InventoryContainer", 1, 2)
+    local player = survivor(5, 10, {{item = light, slot = "Back"}})
+    local receipt = BagPark.keep(player, BagPark.plan(player, "yoga"), nil)
+    assert(receipt and #receipt.bags == 1 and receipt.bags[1].kept and receipt.bags[1].at == nil)
+    player.worn = {}
+    carry(player, light)
+    queued = {}
+    local kind, queue = BagPark.next(player, receipt)
+    assert(kind == "wear"); queue(); assert(queued[1].wear == light)
+    -- Planned again before the session starts (a cycle, or more carried):
+    -- the bag is recorded once, the newest way. Kept, then placed: one placed entry.
+    local big, small = item("InventoryContainer", 3, 15), item("InventoryContainer", 1, 4)
+    player = survivor(10, 10, {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}})
+    receipt = BagPark.keep(player, {bags = {}, keep = {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}}}, nil)
+    receipt = BagPark.keep(player, {bags = {}, keep = {{item = big, slot = "Back"}, {item = small, slot = "FannyPackFront"}}}, receipt)
+    assert(#receipt.bags == 2, "the same bags kept twice are recorded once: " .. #receipt.bags)
+    receipt = BagPark.queuePlace(player, BagPark.plan(player, "yoga"), receipt)
+    local seen = {}
+    for _, entry in ipairs(receipt.bags) do seen[entry.id] = (seen[entry.id] or 0) + 1 end
+    assert(#receipt.bags == 2 and seen[big:getID()] == 1 and seen[small:getID()] == 1)
+    for _, entry in ipairs(receipt.bags) do
+        if entry.id == big:getID() then assert(entry.at and not entry.kept, "the big one is now a placed one") end
+    end
+    -- A kept bag the game dropped after all, too heavy to pick back up: its
+    -- spot is remembered, and the player told it was dropped (not placed).
+    local pack = item("InventoryContainer", 1, 2)
+    player = survivor(0, 10, {})
+    lay(pack, player.here)
+    player.inventory.room = false
+    receipt = {bags = {{id = pack:getID(), fullType = pack:getFullType(), slot = "Back", kept = true}}}
+    assert(BagPark.next(player, receipt) == "done")
+    assert(receipt.bags[1].at and receipt.bags[1].at.x == 10 and receipt.notice:find("dropped", 1, true) and not receipt.notice:find("not cleaned up", 1, true), tostring(receipt.notice))
+end
+do
+    -- A bag left on the floor once, then worn again by the player and kept in
+    -- a later session: one entry, the new one (the old spot is over).
+    local pack = item("InventoryContainer", 1, 2)
+    local player = survivor(5, 10, {{item = pack, slot = "Back"}})
+    local receipt = {bags = {{id = pack:getID(), fullType = pack:getFullType(), slot = "Back", at = {x = 3, y = 3, z = 0}, done = true, left = true}}}
+    receipt = BagPark.keep(player, BagPark.plan(player, "yoga"), receipt)
+    assert(#receipt.bags == 1 and receipt.bags[1].kept and receipt.bags[1].at == nil and not BagPark.placed(pack))
+    -- A kept bag the game dropped after all, seen at the next settle while
+    -- the survivor is beside it: it becomes a dropped bag to pick up and place.
+    player.worn = {}
+    local world = lay(pack, player.here)
+    picked = nil
+    local fix = BagPark.settle(player, receipt)
+    assert(not receipt.bags[1].kept and receipt.bags[1].at and receipt.bags[1].at.x == 10, "its spot is noted")
+    fix()
+    assert(picked and picked.world == world, "picked back up, to be placed")
+end
+do
+    -- An item lying on the floor is in no container: asking whether it is a
+    -- set-down bag's must not throw inside the guard (the game logs every
+    -- error a pcall catches, and the supply scan asks for every floor item).
+    local loose = item("Normal", 1, 1, "Base.Plank")
+    loose.container = nil
+    local failures, realPcall = 0, pcall
+    pcall = function(fn, ...)
+        local result = {realPcall(fn, ...)}
+        if not result[1] then failures = failures + 1 end
+        return unpack(result)
+    end
+    local placed = BagPark.placed(loose)
+    pcall = realPcall
+    assert(not placed and failures == 0, "errors caught: " .. failures)
+end
+print("PASS kept bags go back on after the job too")
 
 do
     -- In the inventory and its slot free: worn again. Then done.

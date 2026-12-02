@@ -822,7 +822,9 @@ function Controller.restoreBags(player, state, now)
     end
     -- How putting them back on went: any notice it raised, or that they are back on.
     if not Controller.logBagNotices(state, "bags-not-restored") then
-        Decisions.note(state, "bags-restored", "The bags Second Nature set down are back on.")
+        local placed = false
+        for _, entry in ipairs(receipt.bags) do if not entry.kept then placed = true end end
+        Decisions.note(state, "bags-restored", placed and "The bags Second Nature set down are back on." or "Your bags are back on.")
     end
     state.bagPark, state.bagNotice = nil, receipt.notice
     BagPark.close(player, receipt)
@@ -2414,17 +2416,27 @@ local function train(player, state, kind, bridge, course)
     if state.bagPark then state.bagPark.placed = nil end
     if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
     local bags = not course and BagPark.plan(player, kind)
+    -- Nothing to set down: Lifestyle takes the bags off, and they go back on after the job.
+    if bags and #bags.bags == 0 then
+        state.bagPark = BagPark.keep(player, bags, state.bagPark) or state.bagPark
+        bags = nil
+    end
     if bags then
         local receipt
-        local queued = ownBatch(player, state, "parking-bags", "Setting your bags down first: taking them off would overload you.",
+        local names = {}
+        for _, bag in ipairs(bags.bags) do names[#names + 1] = "your " .. tostring(bag.item:getDisplayName()) end
+        local which = table.concat(names, " and ")
+        local why = bags.why == "room" and "taken off, it would not all fit in your inventory and the game would drop what does not"
+            or "carried off your back, the weight would stop your endurance coming back while you stand to train"
+        local queued = ownBatch(player, state, "parking-bags", "Setting " .. which .. " down first: " .. why .. ".",
             function() receipt = BagPark.queuePlace(player, bags, state.bagPark) end)
         if receipt then
             state.bagPark = receipt
-            Log.event(player,"bags.placed","count",#bags.bags,"weight",bags.after,"limit",bags.limit)
+            Log.event(player,"bags.placed","count",#bags.bags,"why",bags.why,"weight",bags.after,"limit",bags.limit)
             return queued
         end
         -- Lifestyle would take them off and the game might drop them: not this session.
-        Controller.giveUp(player, "There is no floor space nearby to set your bags down, and taking them off would overload you. "
+        Controller.giveUp(player, "There is no floor space nearby to set " .. which .. " down, and " .. why .. ". "
             .. "Move somewhere with room, or take a bag off yourself.", "bags")
         return false
     end

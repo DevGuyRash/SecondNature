@@ -1,18 +1,25 @@
 -- Lifestyle takes worn bags off before Yoga, and before Meditation below rank
 -- 3, unless its sandbox keeps them on (ZenWellnessContextMenu.Options.*.onAction);
 -- Meditation also empties both hands for the session and refills them after.
--- Off the body a bag weighs its full weight in the main inventory, so taking
--- it off can overload the survivor, and a heavy one the game drops on the spot
--- (IsoGameCharacter.setWornItem, when the inventory has no room for it). A
--- dropped item counts for the world-item cleanup and can vanish while the
--- player is away; a *placed* one does not (ISDropWorldItemAction). So when
--- taking the bags off would overload the survivor (ISHotbar's own test,
--- willBeOverMaxWeight), each is first taken off and placed on the floor, as the
--- game's place cursor does it. A bag the game drops as it comes off is picked
--- straight back up and placed. Once the job ends the bags go back on.
+-- Off the body a bag weighs its full weight in the main inventory. What that
+-- costs, in the game's own rules: past what the inventory holds
+-- (ItemContainer.hasRoomFor against getEffectiveCapacity) the game drops a bag
+-- on the spot as it comes off, and a dropped item counts for the world-item
+-- cleanup and can vanish while the player is away; a *placed* one does not
+-- (ISDropWorldItemAction). Standing (Yoga), from the Heavy Load moodle's second
+-- tier endurance stops coming back (IsoPlayer.updateEndurance), and from its
+-- third the body is strained and loses health (BodyDamage.Update); sitting
+-- (Meditation: Lifestyle's needs the survivor sat on the ground) costs nothing
+-- at any load. So only as many bags as it takes are first taken off and placed
+-- on the floor, as the game's place cursor does it: the fewest that keep the
+-- rest from being dropped and, standing, keep the load under the moodle's
+-- second tier; the others stay with the survivor. A bag the game drops as it
+-- comes off anyway is picked straight back up and placed. Once the job ends
+-- the bags go back on, the kept ones too (Lifestyle leaves them off).
 local Facts = require "AutoMindful/WellnessFacts"
 local Fetch = require "AutoMindful/Fetch"
 local Grid = require "AutoMindful/Grid"
+local MoodleClock = require "AutoMindful/MoodleClock"
 
 local BagPark = {}
 -- Steps each bag may take (pick up, place or walk, wear, each with a retry)
@@ -53,32 +60,115 @@ local function wornBags(player)
     return list
 end
 
--- The carried weight once this session starts: each item leaving the body
--- weighs its unequipped weight instead of its equipped one (IsoGameCharacter
--- getInventoryWeight), as ISHotbar works it out.
-function BagPark.weightAfter(player, kind, bags)
+-- The carried weight once this session starts, keeping the given bags
+-- (default: every one) in the main inventory and placing the rest: each item
+-- leaving the body weighs its unequipped weight instead of its equipped one
+-- (IsoGameCharacter getInventoryWeight), as ISHotbar works it out; a placed
+-- bag leaves altogether. Returns that weight and what the survivor can carry.
+function BagPark.weightAfter(player, kind, bags, kept)
     local inventory = player:getInventory()
     local weight = inventory:getCapacityWeight()
     local leaving = {}
-    for _, bag in ipairs(bags) do leaving[#leaving + 1] = bag.item end
+    for index, bag in ipairs(bags) do
+        if kept == nil or kept[index] then leaving[#leaving + 1] = bag.item
+        else weight = weight - bag.item:getEquippedWeight() end
+    end
     if kind == "meditation" then
         local primary, secondary = player:getPrimaryHandItem(), player:getSecondaryHandItem()
         if primary then leaving[#leaving + 1] = primary end
         if secondary and secondary ~= primary then leaving[#leaving + 1] = secondary end
     end
     for _, item in ipairs(leaving) do weight = weight - item:getEquippedWeight() + item:getUnequippedWeight() end
-    return weight, inventory:getMaxWeight()
+    return weight, read(function() return player:getMaxWeight() end, nil) or inventory:getMaxWeight()
 end
 
--- The bags to set down before this session, {bags = {{item, slot}}, after,
--- limit}, or nil when the session takes none off or carrying them is fine.
+-- Sessions the survivor sits through: Lifestyle starts Meditation only sat on
+-- the ground (MeditateContextMenu) and stops Yoga if they sit (LSYogaAction).
+BagPark.seated = {meditation = true}
+
+-- The carried weight as the game's room check rounds it: to hundredths, a
+-- half and up rounded up (ItemContainer.floatingPointCorrection).
+local function hundredths(weight)
+    local scaled = weight * 100
+    if scaled - math.floor(scaled) >= 0.5 then scaled = scaled + 1 end
+    return math.floor(scaled) / 100
+end
+
+-- The Heavy Load moodle's tier lines, as the game has them (MoodleClock).
+local function loadLines()
+    for _, kind in ipairs(MoodleClock.kinds) do if kind.name == "HEAVY_LOAD" then return kind.lines end end
+end
+
+-- The bags to set down before this session, {bags = {{item, slot}}, keep =
+-- the others (to put back on after: Lifestyle leaves them off), kept, after,
+-- limit, why}: bags is empty when carrying them all is fine. Nil when the
+-- session takes none off. The fewest bags that do it; of those, the ones
+-- leaving the survivor carrying the most.
 function BagPark.plan(player, kind)
     if not BagPark.strips(player, kind) then return nil end
     local bags = wornBags(player)
-    if #bags == 0 or read(function() return player:isUnlimitedCarry() end, false) then return nil end
-    local after, limit = BagPark.weightAfter(player, kind, bags)
-    if after <= limit then return nil end
-    return {bags = bags, after = after, limit = limit}
+    if #bags == 0 then return nil end
+    local everyone = {}
+    for index = 1, #bags do everyone[index] = true end
+    -- Unlimited carry: nothing to set down, but they still come off, and go back on after.
+    if read(function() return player:isUnlimitedCarry() end, false) then
+        return {bags = {}, keep = bags, kept = everyone, after = BagPark.weightAfter(player, kind, bags), limit = nil}
+    end
+    local inventory = player:getInventory()
+    local room = read(function() return inventory:getEffectiveCapacity(player) end, nil)
+    local lines = loadLines()
+    local standing = not BagPark.seated[kind]
+    local carried = inventory:getCapacityWeight()
+    -- Whether keeping these bags (the rest placed first, so gone) costs
+    -- nothing, and if not why. Lifestyle takes the kept ones off in the order
+    -- they are worn; as each leaves its slot it already weighs its full weight
+    -- and the game's room check adds that weight again (setWornItem, then
+    -- hasRoomFor), so each is checked at that moment. (Meditation empties the
+    -- hands only after, so they do not count here.) Standing, the weight once
+    -- all are off must stay under the moodle's second tier: at it, endurance
+    -- already stops coming back.
+    local function fits(kept, max)
+        local weight = carried
+        for index, bag in ipairs(bags) do
+            if not kept[index] then weight = weight - bag.item:getEquippedWeight() end
+        end
+        for index, bag in ipairs(bags) do
+            if kept[index] then
+                weight = weight - bag.item:getEquippedWeight() + bag.item:getUnequippedWeight()
+                -- (The game adds in single precision: a sum that lands on the room exactly fits.)
+                if room and hundredths(weight) + bag.item:getUnequippedWeight() > room + 0.001 then return false, "room" end
+            end
+        end
+        if standing and lines and weight >= max * lines[2] then return false, "load" end
+        return true
+    end
+    local all, max = BagPark.weightAfter(player, kind, bags)
+    local fine, why = fits(everyone, max)
+    -- Nothing to set down: Lifestyle takes them all off, and they go back on after.
+    if fine then return {bags = {}, keep = bags, kept = everyone, after = all, limit = max} end
+    -- Every way to keep some and place the rest (a survivor wears a handful of bags at most).
+    local best
+    for mask = 0, 2 ^ #bags - 1 do
+        local kept, placed, rest = {}, {}, mask
+        for index = 1, #bags do
+            kept[index] = rest % 2 == 1
+            rest = math.floor(rest / 2)
+            if not kept[index] then placed[#placed + 1] = bags[index] end
+        end
+        if #placed > 0 and fits(kept, max) then
+            local after = BagPark.weightAfter(player, kind, bags, kept)
+            if not best or #placed < #best.bags or (#placed == #best.bags and after > best.after) then
+                best = {bags = placed, kept = kept, after = after}
+            end
+        end
+    end
+    -- None does it (the survivor carries too much without them): every bag, as before.
+    best = best or {bags = bags, after = BagPark.weightAfter(player, kind, bags, {}), kept = {}}
+    best.limit, best.why = max, why
+    -- The ones staying with the survivor, to put back on after (Lifestyle does not).
+    best.keep = {}
+    for index, bag in ipairs(bags) do if best.kept[index] then best.keep[#best.keep + 1] = bag end end
+    return best
 end
 
 -- The open squares around the survivor, then their own: the first where the
@@ -164,7 +254,7 @@ local function wornState(player, entry)
 end
 
 local function plain(entry)
-    return {id = entry.id, fullType = entry.fullType, slot = entry.slot, at = entry.at, left = entry.left}
+    return {id = entry.id, fullType = entry.fullType, slot = entry.slot, at = entry.at, left = entry.left, kept = entry.kept}
 end
 
 -- The receipt lives in the survivor's mod data too, so a reload still puts the
@@ -197,6 +287,33 @@ function BagPark.load(player, keepLeft)
     return #receipt.bags > 0 and receipt or nil
 end
 
+-- A bag already in the receipt is recorded anew, not twice: it is on the
+-- survivor again, so whatever an older entry said of it (even one left on the
+-- floor) is over.
+local function forget(receipt, id)
+    placedIds[id] = nil
+    for index = #receipt.bags, 1, -1 do
+        if receipt.bags[index].id == id then table.remove(receipt.bags, index) end
+    end
+end
+
+-- Records the bags staying with the survivor, so they go back on after the
+-- job too, first (from the inventory, which lightens the load before the
+-- floor's are picked up). No spot: one the game drops after all is looked for
+-- beside the survivor. Returns the receipt (nil when there is nothing to record).
+function BagPark.keep(player, plan, receipt)
+    receipt = receipt or BagPark.load(player, true)
+    if not receipt and #(plan.keep or {}) == 0 and #plan.bags == 0 then return nil end
+    receipt = receipt or {bags = {}}
+    for index, bag in ipairs(plan.keep or {}) do
+        local id = bag.item:getID()
+        forget(receipt, id)
+        table.insert(receipt.bags, index, {id = id, fullType = bag.item:getFullType(), slot = slotName(bag.slot), kept = true})
+    end
+    BagPark.save(player, receipt)
+    return receipt
+end
+
 -- Queues taking each bag off and placing it, and records each in the receipt.
 -- Returns the receipt, or nil when a bag has nowhere to go (nothing queued).
 function BagPark.queuePlace(player, plan, receipt)
@@ -210,8 +327,9 @@ function BagPark.queuePlace(player, plan, receipt)
             at = {x = square:getX(), y = square:getY(), z = square:getZ()}, settling = true, place = place}
     end
     for _, action in ipairs(steps) do ISTimedActionQueue.add(action) end
-    receipt = receipt or BagPark.load(player, true) or {bags = {}}
+    receipt = BagPark.keep(player, plan, receipt)
     for _, entry in ipairs(entries) do
+        forget(receipt, entry.id)
         placedIds[entry.id] = true
         receipt.bags[#receipt.bags + 1] = entry
     end
@@ -282,6 +400,17 @@ end
 -- action finished. Returns a function that queues the next fix, or nil.
 function BagPark.settle(player, receipt)
     for _, entry in ipairs(receipt and receipt.bags or {}) do
+        -- A kept bag the game dropped after all (as it came off), seen while the
+        -- survivor is still beside it: treated as any dropped bag, picked back up
+        -- and placed (or, too heavy for that, its spot told), so the cleanup never takes it.
+        if entry.kept and not entry.done and not wornState(player, entry) and not player:getInventory():getItemById(entry.id) then
+            local _, _, square = findOnFloor(player, entry)
+            if square then
+                entry.kept, entry.settling = nil, true
+                entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
+                BagPark.save(player, receipt)
+            end
+        end
         if entry.settling and not entry.done then
             local inventory = player:getInventory()
             local wearing = wornState(player, entry)
@@ -343,7 +472,9 @@ function BagPark.placed(item)
     local id = read(function() return item:getID() end, nil)
     if id ~= nil and placedIds[id] then return true end
     -- Or inside one: the planks in a pack set down are not fuel.
-    local holder = read(function() return item:getContainer():getContainingItem() end, nil)
+    -- (An item on the floor is in no container: asked without a nil to index, which the game logs as an error.)
+    local container = read(function() return item:getContainer() end, nil)
+    local holder = container and read(function() return container:getContainingItem() end, nil)
     local outer = holder and read(function() return holder:getID() end, nil)
     return outer ~= nil and placedIds[outer] == true
 end
@@ -363,7 +494,10 @@ local function step(player, entry)
         return "wear", action
     end
     local world, item, square = findOnFloor(player, entry)
-    if not world then return "manual", "A bag Second Nature set down is no longer where it was left." end
+    if not world then
+        if entry.kept then return "manual", "A bag that came off for the session is not in your inventory or where it fell. Check your equipment." end
+        return "manual", "A bag Second Nature set down is no longer where it was left."
+    end
     local here = player:getCurrentSquare()
     if here ~= square and not square:isAdjacentTo(here) then
         -- Only as far as Second Nature looks for supplies: further off, it is the player's call.
@@ -394,6 +528,14 @@ function BagPark.next(player, receipt)
                 local _, _, square = findOnFloor(player, entry)
                 if square then kind, detail = "left", "Your bag is still on the floor at " .. where(square) .. ". Placed items are not cleaned up."
                 else kind, detail = "manual", "A bag could not be put back on. Check your equipment." end
+            end
+            if kind == "left" and entry.kept then
+                -- A kept bag on the floor was dropped by the game, not placed: say so, and remember where.
+                local _, _, square = findOnFloor(player, entry)
+                if square then
+                    entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
+                    detail = "The game dropped your bag at " .. where(square) .. " and Second Nature could not pick it back up. Dropped items can be cleaned up: fetch it soon."
+                end
             end
             if kind == "done" or kind == "manual" or kind == "left" then
                 release(player, receipt, entry, kind ~= "done" and detail or nil, kind == "left")

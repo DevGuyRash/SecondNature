@@ -309,10 +309,13 @@ local function derived()
         end
     end
     -- Carried weight against what the survivor can carry; past 1 the game's Heavy Load moodle shows.
+    -- (The Heavy Load moodle's own value and lines, as MoodleClock has them.)
+    local load
+    for _, kind in ipairs(MoodleClock.kinds) do if kind.name == "HEAVY_LOAD" then load = kind end end
     list[#list + 1] = {id = "carry", group = "Nutrition", label = "Carried", good = "low", min = 0, max = 2,
-        lines = {1, 1.25, 1.5, 1.75}, warn = 1, moodle = "HEAVY_LOAD", icon = moodleIcon .. "Status_HeavyLoad.png",
+        lines = load.lines, warn = load.lines[1], moodle = "HEAVY_LOAD", icon = moodleIcon .. "Status_HeavyLoad.png",
         about = "Weight carried against what the survivor can carry. Past it they are heavily loaded: slower and tiring fast.",
-        read = function(player) return player:getInventory():getCapacityWeight() / math.max(1, player:getMaxWeight()) end,
+        read = load.value,
         format = function(value, player)
             local max = player and read(function() return player:getMaxWeight() end, nil)
             if max then return string.format("%.1f / %d", value * max, max) end

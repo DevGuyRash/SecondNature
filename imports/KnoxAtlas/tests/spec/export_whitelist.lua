@@ -164,7 +164,9 @@ test("a collection goes through a file and back as made, with its search in a fu
     files = {} worldName = "One" Store.open(1) Places.load()
     Places.saveCollection("Tools", collection().members, "kind:item cat:tool", 12)
     local plain = collectionOf(Places.exportRows(false))
-    c.query, c.members, c.t = nil, { c.members[1] }, "collection"
+    -- The count is of what a plain export carries (the Opus review: the search's total of 12 told how many were held back):
+    -- one member goes, so the total is 1.
+    c.query, c.members, c.t, c.total = nil, { c.members[1] }, "collection", 1
     same(plain, c, "the plain collection")
     worldName = "Test"
 end)
@@ -305,6 +307,41 @@ test("a route written by hand with foreign fields at every level is exported as 
             vias = {}, avoid = { { x = 50, y = 60, soft = true } }, prefer = {}, areas = { { x = 70, y = 80, r = 30 } } }, "exported (full = " .. tostring(full) .. ")")
         assert(not string.find(Json.encode(Places.exportRows(full)), "SECRET", 1, true), "a foreign field was exported")
     end
+    worldName = "Test"
+end)
+
+test("a plain export keeps only kinds of member it knows to be names and positions; the question counts what only a full export carries", function()
+    files = {} worldName = "One" Store.open(1) Places.load()
+    Places.saveCollection("Mixed", {
+        { key = "item:Base.Nails", kind = "item", id = "Base.Nails", title = "Nails", x = 1, y = 1 },
+        { key = "container:k1", kind = "container", id = "k1", title = "Crate", x = 2, y = 2 },
+        { key = "future:z", kind = "future", id = "z", title = "From a later version", x = 3, y = 3 } }, nil, 3)
+    local plain = collectionOf(Places.exportRows(false))
+    eq(#plain.members, 1) eq(plain.members[1].kind, "item") eq(plain.total, 1)
+    eq(#collectionOf(Places.exportRows(true)).members, 3, "a full export keeps them all")
+    eq(Places.observedMembers(), 1, "the remembered crate: the phrase names containers and vehicles only")
+    eq(Places.unknownMembers(), 1, "the kind a plain export does not know, counted for the log")
+    worldName = "Test"
+end)
+
+test("plain collections omit remembered container and vehicle members while full exports keep them", function()
+    files = {} worldName = "One" Store.open(1) Places.load()
+    local Picked = require "KnoxAtlas/Picked"
+    local item = assert(Picked.entry({ kind = "item", title = "Hammer", group = { types = { "Base.Hammer" } } }))
+    local container = assert(Picked.entry({ kind = "container", title = "Remembered crate", x = 123, y = 456, record = { key = "private-crate" } }))
+    local vehicle = assert(Picked.entry({ kind = "vehicle", title = "Remembered car", x = 789, y = 987, vehicle = { key = "private-car" } }))
+    Places.saveCollection("Tools", { item, container, vehicle }, "kind:container", 3)
+    local full = collectionOf(Places.exportRows(true))
+    same(full.members, { item, container, vehicle }, "full export keeps all selected members")
+    eq(full.query, "kind:container") eq(full.total, 3)
+    local plain = collectionOf(Places.exportRows(false))
+    same(plain.members, { { key = "item:Base.Hammer", kind = "item", title = "Hammer", id = "Base.Hammer" } }, "plain exports only the non-observation member")
+    eq(plain.query, nil)
+    assert(Store.writeFile("plain.txt", Places.exportRows(false)))
+    for _, secret in ipairs({ "private-crate", "private-car", "Remembered crate", "Remembered car", "123", "456", "789", "987" }) do
+        eq(files["KnoxAtlas/plain.txt"]:find(secret, 1, true), nil, secret .. " in plain export")
+    end
+    same(Places.collections[1].members, { item, container, vehicle }, "export leaves local collection intact")
     worldName = "Test"
 end)
 

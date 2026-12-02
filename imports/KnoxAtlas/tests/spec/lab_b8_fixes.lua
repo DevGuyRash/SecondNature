@@ -605,8 +605,8 @@ test("the sources row says one source, or several, as it is said for that number
 end)
 
 test("a sentence with several counts takes each as a phrase of its own", function()
-    eq(said("exportAsk", said("placesCountOne", "1"), said("routesCount", "0"), said("collectionsCount", "2"), said("hiddenPlacesCountOne", "1")),
-        "Export 1 place, 0 routes and 2 collections to a new file?\\nNames and positions only, or with notes, tags, folders,\\nthe searches behind collections and 1 hidden place too.")
+    eq(said("exportAsk", said("placesCountOne", "1"), said("routesCount", "0"), said("collectionsCount", "2"), said("hiddenPlacesCountOne", "1"), said("rememberedMembersCount", "3")),
+        "Export 1 place, 0 routes and 2 collections to a new file?\\nNames and positions only, or with notes, tags, folders,\\nthe searches behind collections, 1 hidden place and 3 remembered containers and vehicles in collections too.")
     eq(said("importAsk", said("placesCount", "4"), said("routesCountOne", "1"), said("collectionsCount", "0"), said("importAlreadyOne", "1"), said("importBad", "2")),
         "Add 4 places, 1 route and 0 collections?\\n1 is already here and 2 make no sense; those are left out.")
     eq(said("memorySummary", said("containersCountOne", "1"), said("buildingsCount", "3"), "1"), "1 container, 3 buildings entered, 1 searched")
@@ -631,7 +631,7 @@ test("every text for one has a text for other numbers beside it with the same bl
         end
     end
     -- By hand: the keys of this fix that have one (see tools/check.py, which reads them too).
-    eq(n, 39, "texts for one: 31 beside a text for any number, and 8 phrases")
+    eq(n, 41, "texts for one: 32 beside a text for any number, and 9 phrases (2.6: profilesExportAskOne, rememberedMembersCountOne)")
 end)
 
 T.finish()

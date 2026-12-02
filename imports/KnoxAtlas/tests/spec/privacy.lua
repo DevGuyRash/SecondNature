@@ -56,7 +56,8 @@ local Journal = require "KnoxAtlas/Journal"
 local Util = require "KnoxAtlas/Util"
 -- The native question box: the export asks which kind, and the test answers with each.
 local answer = "plain"
-package.loaded["KnoxAtlas/ui/Ask"] = { choose = function(_, _, _, plain, _, full) return (answer == "full" and full or plain)() end, confirm = function(_, _, fn) return fn() end, tell = function() end }
+local asked = nil
+package.loaded["KnoxAtlas/ui/Ask"] = { choose = function(_, text, _, plain, _, full) asked = text return (answer == "full" and full or plain)() end, confirm = function(_, _, fn) return fn() end, tell = function() end }
 local Game = require "KnoxAtlas/Game"
 Game.told, Game.tell = function() end, function() end
 
@@ -241,6 +242,72 @@ test("a mod's folder is kept in the manifest without the home folder above it", 
         eq(folder, c[2], c[1])
         scan("a manifest folder", folder)
     end
+end)
+
+test("a renamed item is logged by canonical type without its private display name", function()
+    sunk = {}
+    local Snap = require "KnoxAtlas/Snap"
+    local ActionLog = require "KnoxAtlas/ActionLog"
+    local item = newproxy(true)
+    getmetatable(item).__index = {
+        getFullType = function() return "Base.Hammer" end,
+        getDisplayName = function() return "Alice Smith at 123 Private Street" end,
+        getID = function() return 42 end,
+        getUnequippedWeight = function() return 1 end,
+    }
+    local oldInstanceof, oldQueue, oldBase = instanceof, ISTimedActionQueue, ISBaseTimedAction
+    instanceof = function(o, class) return o == item and class == "InventoryItem" end
+    ISTimedActionQueue = { addToQueue = function() return "queued" end, resetQueue = function() end }
+    ISBaseTimedAction = {}
+    ActionLog.install()
+    Log.enabled, Log.detailed = true, true
+    local result = ISTimedActionQueue.addToQueue({}, { Type = "ISGrabItemAction", item = item,
+        character = { isLocalPlayer = function() return true end } })
+    instanceof, ISTimedActionQueue, ISBaseTimedAction = oldInstanceof, oldQueue, oldBase
+    eq(result, "queued", "the action still reaches the original queue")
+    eq(#sunk, 1, "one queued action log line")
+    local line = assert(Json.decode(sunk[1]))
+    eq(line.ev, "action") eq(line.what, "queued") eq(line.type, "ISGrabItemAction")
+    eq(line.on.item.type, "Base.Hammer") eq(line.on.item.id, 42) eq(line.on.item.kg, 1)
+    eq(line.on.item.name, nil)
+    eq(sunk[1]:find("Alice Smith", 1, true), nil)
+    eq(sunk[1]:find("123 Private Street", 1, true), nil)
+    eq(Snap.item(item).name, nil)
+end)
+
+test("the export question counts what a full export adds, and the plain export's log line says what it held back", function()
+    session(false)
+    -- By hand: one shown place (the gas station), one route, two collections (Hardware, and Seen below); no hidden place;
+    -- one remembered crate, in both collections, counted once.
+    Places.saveCollection("Seen", { { key = "container:c1", kind = "container", id = "c1", title = "Crate", x = 3, y = 3 } }, nil, 1)
+    table.insert(Places.collections[1].members, { key = "container:c1", kind = "container", id = "c1", title = "Crate", x = 3, y = 3 })
+    sunk = {}
+    answer = "plain"
+    -- The texts the question is made of, in the order the game's getText gets them.
+    local said, real = {}, getText
+    getText = function(key, ...) said[#said + 1] = { key = key, ... } return real(key, ...) end
+    getTimestamp = function() return 1700000002 end
+    Game.exportPlaces()
+    getTimestamp = function() return 1700000000 end
+    getText = real
+    local parts
+    for _, c in ipairs(said) do if c.key == "UI_KnoxAtlas_exportAsk" then parts = c end end
+    assert(parts, "the question was asked")
+    local want = { "placesCountOne", "routesCountOne", "collectionsCount", "hiddenPlacesCount", "rememberedMembersCountOne" }
+    local counts = { "1", "1", "2", "0", "1" }
+    local k = 0
+    for _, c in ipairs(said) do
+        if c.key ~= "UI_KnoxAtlas_exportAsk" and c.key:find("Count") and k < #want then
+            k = k + 1
+            eq(c.key, "UI_KnoxAtlas_" .. want[k], "phrase " .. k) eq(c[1], counts[k], "count " .. k)
+        end
+    end
+    eq(k, 5, "five phrases, in the question's order")
+    local line
+    for _, text in ipairs(sunk) do if text:find('"what":"exported"', 1, true) then line = text end end
+    assert(line, "the export's log line")
+    assert(line:find('"rememberedMembers":1', 1, true), line)
+    assert(line:find('"hiddenPlaces":0', 1, true), line)
 end)
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))

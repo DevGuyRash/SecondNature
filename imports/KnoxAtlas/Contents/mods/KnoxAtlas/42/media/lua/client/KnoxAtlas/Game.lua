@@ -1678,13 +1678,18 @@ function Game.exportPlaces()
     local function write(full)
         local rows = Places.exportRows(full)
         local ok = Store.writeFile(name, rows)
-        Log.info("store", { what = "exported", ok = ok, rows = #rows, full = full })
+        local heldBack = nil
+        if not full then
+            local shown, every = count(rows), count(Places.exportRows(true))
+            heldBack = { hiddenPlaces = every - shown, rememberedMembers = Places.observedMembers(), unknownKinds = Places.unknownMembers() }
+        end
+        Log.info("store", { what = "exported", ok = ok, rows = #rows, full = full, heldBack = heldBack })
         if ok then Game.told("exported", "Zomboid/Lua/KnoxAtlas/" .. name) else Game.tell("exportFailed") end
         return ok
     end
     local places, routes, collections = count(Places.exportRows(false))
     local all = count(Places.exportRows(true))
-    Ask.choose("places.export", getText("UI_KnoxAtlas_exportAsk", counted(places, "placesCountOne", "placesCount"), counted(routes, "routesCountOne", "routesCount"), counted(collections, "collectionsCountOne", "collectionsCount"), counted(all - places, "hiddenPlacesCountOne", "hiddenPlacesCount")),
+    Ask.choose("places.export", getText("UI_KnoxAtlas_exportAsk", counted(places, "placesCountOne", "placesCount"), counted(routes, "routesCountOne", "routesCount"), counted(collections, "collectionsCountOne", "collectionsCount"), counted(all - places, "hiddenPlacesCountOne", "hiddenPlacesCount"), counted(Places.observedMembers(), "rememberedMembersCountOne", "rememberedMembersCount")),
         getText("UI_KnoxAtlas_exportPlain"), function() return write(false) end, getText("UI_KnoxAtlas_exportFull"), function() return write(true) end)
 end
 
@@ -1714,6 +1719,15 @@ local PROFILES_IN = "import-profiles.txt"
 function Game.exportProfiles()
     local Ask = require "KnoxAtlas/ui/Ask"
     if #Options.profiles == 0 then Ask.tell("profiles.export", getText("UI_KnoxAtlas_profilesNone")) return false end
+    -- Asked first, as an export of places is (PRD section 13: exports reviewable): what goes, and whether the dates go too.
+    Ask.choose("profiles.export", counted(#Options.profiles, "profilesExportAskOne", "profilesExportAsk"),
+        getText("UI_KnoxAtlas_profilesExportPlain"), function() return Game.writeProfiles(false) end,
+        getText("UI_KnoxAtlas_profilesExportDates"), function() return Game.writeProfiles(true) end)
+    return true
+end
+
+-- Writes the profiles to a new file, with or without the dates they were saved.
+function Game.writeProfiles(withDates)
     -- A new file, never over one there: a second export in the same second takes the next free name.
     local stamp, name, ok = getTimestamp(), nil, false
     for n = 1, 20 do
@@ -1722,11 +1736,18 @@ function Game.exportProfiles()
         -- failing disk is not left holding a broken file for every name tried.
         local _, why = Store.readFile(name, 1000)
         if why == "missing" then
-            ok = Store.writeFile(name, Options.exportRows())
+            ok = Store.writeFile(name, Options.exportRows(withDates))
             break
         end
     end
-    Log.info("store", { what = "profiles exported", ok = ok, profiles = #Options.profiles, file = name })
+    -- What the export left out of the profiles as they are kept: values that are not a number or yes/no, and fields of a row
+    -- this version does not read.
+    local dropped = 0
+    for _, p in ipairs(Options.profiles) do
+        for k, v in pairs(p.values) do if type(k) ~= "string" or (type(v) ~= "number" and type(v) ~= "boolean") then dropped = dropped + 1 end end
+        for k in pairs(p.row or {}) do if k ~= "t" and k ~= "name" and k ~= "values" and k ~= "at" then dropped = dropped + 1 end end
+    end
+    Log.info("store", { what = "profiles exported", ok = ok, profiles = #Options.profiles, dates = withDates, file = name, leftOut = dropped })
     if ok then Game.told("exported", "Zomboid/Lua/KnoxAtlas/" .. name) else Game.tell("exportFailed") end
     return ok
 end

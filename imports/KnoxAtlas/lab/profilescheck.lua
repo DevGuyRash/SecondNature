@@ -56,7 +56,7 @@ say("page undone: arrive %s", state("arrive"))
 
 -- Exported and read back as an import.
 local name = string.format("profiles-lab-%d.txt", getTimestamp())
-local written = Store.writeFile(name, Options.exportRows())
+local written = Store.writeFile(name, Options.exportRows(false))
 local rows = Store.readFile(name, 200)
 local import = rows and Options.importPlan(rows)
 say("export written %s; read back %d rows; import would add %d, renamed %d (the name is taken), bad %d", tostring(written), rows and #rows or -1,

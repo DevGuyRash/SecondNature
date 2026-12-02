@@ -16,7 +16,7 @@ end
 
 function Snap.item(item)
     if not item then return nil end
-    return { type = item:getFullType(), name = item:getDisplayName(), id = item:getID(), kg = r1(item:getUnequippedWeight()) }
+    return { type = item:getFullType(), id = item:getID(), kg = r1(item:getUnequippedWeight()) }
 end
 
 function Snap.object(o)

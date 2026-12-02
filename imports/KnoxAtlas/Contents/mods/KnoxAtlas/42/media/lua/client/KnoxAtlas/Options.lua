@@ -614,9 +614,16 @@ end
 -- Profiles as rows of a file to keep or take to another computer: settings only, nothing of what
 -- was seen or saved in any world.
 Options.EXPORT_KIND = "KnoxAtlas settings profiles"
-function Options.exportRows()
+-- `withDates`: the date each was saved goes too (the player chooses; Game.exportProfiles asks).
+function Options.exportRows(withDates)
     local rows = { { kind = Options.EXPORT_KIND, format = 1 } }
-    for _, p in ipairs(Options.profiles) do rows[#rows + 1] = profileRow(p) end
+    for _, p in ipairs(Options.profiles) do
+        local values = {}
+        for k, v in pairs(p.values) do
+            if type(k) == "string" and (type(v) == "number" or type(v) == "boolean") then values[k] = v end
+        end
+        rows[#rows + 1] = { t = "profile", name = p.name, values = values, at = withDates == true and p.at or nil }
+    end
     return rows
 end
 

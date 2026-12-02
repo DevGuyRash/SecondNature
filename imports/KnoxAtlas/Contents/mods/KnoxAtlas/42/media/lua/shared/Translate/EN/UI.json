@@ -752,7 +752,7 @@
   "UI_KnoxAtlas_opt_export_tip": "Writes your saved places, routes and collections to a new file in Zomboid/Lua/KnoxAtlas/. You choose whether notes, tags, folders and hidden places go in.",
   "UI_KnoxAtlas_opt_import": "Import saved places",
   "UI_KnoxAtlas_opt_import_tip": "Reads Zomboid/Lua/KnoxAtlas/import.txt (an export renamed), says how many places, routes and collections it would add and how many it leaves out, and adds them only on yes.",
-  "UI_KnoxAtlas_exportAsk": "Export %1, %2 and %3 to a new file?\\nNames and positions only, or with notes, tags, folders,\\nthe searches behind collections and %4 too.",
+  "UI_KnoxAtlas_exportAsk": "Export %1, %2 and %3 to a new file?\\nNames and positions only, or with notes, tags, folders,\\nthe searches behind collections, %4 and %5 too.",
   "UI_KnoxAtlas_exportFailed": "KnoxAtlas could not write the export. See its log.",
   "UI_KnoxAtlas_importMissing": "Put an export at %1 to import it.",
   "UI_KnoxAtlas_importTooLong": "%1 is too long to be an export.",
@@ -1180,5 +1180,11 @@
   "UI_KnoxAtlas_profileUnknownMore": "and %1 more settings this version does not know",
   "UI_KnoxAtlas_profileUndoFollows_world": "(this world follows the value for every world again)",
   "UI_KnoxAtlas_profileUndoFollows_session": "(this session follows the world's value again)",
-  "UI_KnoxAtlas_profileUndoFollows_page": "(the default again)"
+  "UI_KnoxAtlas_profileUndoFollows_page": "(the default again)",
+  "UI_KnoxAtlas_profilesExportAsk": "Export %1 settings profiles to a new file? It holds each profile's name and settings, nothing seen or saved in any world. The dates they were saved can go too.",
+  "UI_KnoxAtlas_profilesExportPlain": "Names and settings",
+  "UI_KnoxAtlas_profilesExportDates": "With the dates",
+  "UI_KnoxAtlas_rememberedMembersCount": "%1 remembered containers and vehicles in collections",
+  "UI_KnoxAtlas_rememberedMembersCountOne": "%1 remembered container or vehicle in a collection",
+  "UI_KnoxAtlas_profilesExportAskOne": "Export %1 settings profile to a new file? It holds the profile's name and settings, nothing seen or saved in any world. The date it was saved can go too."
 }

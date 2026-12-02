@@ -299,9 +299,41 @@ end
 
 -- Everything the player made, as rows to write: { t = "place" | "route" | "collection" |
 -- "folder", ... }. `full` false leaves out notes, tags, folders, places hidden from the
--- map and the searches collections came from: names and positions only. A route's tags
+-- map, remembered containers and vehicles, and the searches collections came from:
+-- names and positions only. A route's tags
 -- go too, and so do the ids of its saving and its trip (rid, trip, from), which hold the
 -- real time they were made at and mean nothing in another world.
+-- The kinds of collection member a plain export keeps (Picked.lua lists them all): not remembered containers or vehicles,
+-- which are what this player saw.
+local PLAIN_KINDS = { item = true, place = true, street = true, saved = true, route = true, building = true, room = true, fixture = true, listed = true }
+
+-- How many remembered containers and vehicles only a full export carries, for the export's question, each counted once
+-- however many collections hold it (the Opus review: the phrase names containers and vehicles, so only they are counted;
+-- members of kinds a plain export does not know are left out of a plain export too, and counted in its log).
+function Places.observedMembers()
+    local seen, n = {}, 0
+    for _, c in ipairs(Places.collections) do
+        for _, m in ipairs(c.members or {}) do
+            if type(m) == "table" and (m.kind == "container" or m.kind == "vehicle") then
+                local key = tostring(m.key or (m.kind .. ":" .. tostring(m.id)))
+                if not seen[key] then seen[key], n = true, n + 1 end
+            end
+        end
+    end
+    return n
+end
+
+-- How many collection members of kinds a plain export does not know (a later version's, another file's), for the log.
+function Places.unknownMembers()
+    local n = 0
+    for _, c in ipairs(Places.collections) do
+        for _, m in ipairs(c.members or {}) do
+            if type(m) == "table" and not PLAIN_KINDS[m.kind] and m.kind ~= "container" and m.kind ~= "vehicle" then n = n + 1 end
+        end
+    end
+    return n
+end
+
 function Places.exportRows(full)
     local rows = { { t = "knoxatlas", format = 1 } }
     local kept = {}
@@ -324,10 +356,14 @@ function Places.exportRows(full)
         local r = Places.cleanCollection(c)
         if not full then
             r.query = nil
-            -- A hidden place is not given away by a collection either.
+            -- Observations and hidden places are not given away by a collection either: only the kinds of member that are
+            -- names and positions anyone could look up go (an allow list, so a kind from another file or a later version does
+            -- not slip through), and the count is of what goes.
             local members = {}
-            for _, m in ipairs(r.members) do if m.kind ~= "saved" or kept[m.id] then members[#members + 1] = m end end
-            r.members = members
+            for _, m in ipairs(r.members) do
+                if PLAIN_KINDS[m.kind] and (m.kind ~= "saved" or kept[m.id]) then members[#members + 1] = m end
+            end
+            r.members, r.total = members, #members
         end
         r.t = "collection"
         rows[#rows + 1] = r

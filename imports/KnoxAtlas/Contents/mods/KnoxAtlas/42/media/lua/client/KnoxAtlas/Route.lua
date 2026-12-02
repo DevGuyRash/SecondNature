@@ -336,7 +336,11 @@ function Route.calculate(reason, scope)
     local run = Route.version
     -- What it was asked, while it is worked out: asked again as it was if it is cancelled.
     Route.runningScope = scope
-    if not Route.exists() then return end
+    -- No route any more: whoever holds work for the old legs (the map's drawing) lets it go.
+    if not Route.exists() then
+        if Route.onCleared then Route.onCleared() end
+        return
+    end
     local began = getTimestampMs and getTimestampMs() or 0
     local x, y = Route.env.position()
     Route.originX, Route.originY = x, y
@@ -478,6 +482,8 @@ function Route.calculate(reason, scope)
             rows[n] = { to = l.stop.name, length = Util.round(l.length), direct = l.direct and l.why or nil, roads = names, gapStart = Util.round(l.startGap), gapEnd = Util.round(l.endGap) }
         end
         Log.step("route calculated", { reason = reason, ms = (getTimestampMs and getTimestampMs() or 0) - began, from = { math.floor(Route.originX), math.floor(Route.originY) }, kept = kept, lost = #Route.lostRoads(), legs = rows })
+        -- No leg left to go (every stop reached): as good as no route for whoever holds work for the old legs.
+        if #Route.legs == 0 and Route.onCleared then Route.onCleared() end
         if Route.onChange then Route.onChange(reason) end
     end
     Route.busy = #todo > 0

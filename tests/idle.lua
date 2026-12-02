@@ -335,6 +335,26 @@ test("a book is put down for a step too, and goes back",function()
     C.stop(p)
 end)
 
+test("asleep mid-read, a borrowed book still goes back on waking",function()
+    local p=survivor(0)
+    local shelf=T.container(1,0); p.available={shelf}
+    local item=T.add(shelf,book(1,2))
+    start(p)
+    await(p,"read")
+    -- The game lies the survivor down by clearing the queue.
+    Q.clear(p); p.asleep=true
+    steps(p,4)
+    p.asleep=false
+    for _=1,40 do
+        step(p,500)
+        local h=head(p)
+        if h then h:perform() end
+        if item:getContainer()==shelf then break end
+    end
+    assert(item:getContainer()==shelf,"back on its shelf after waking")
+    C.stop(p)
+end)
+
 -- Stock up -----------------------------------------------------------------
 
 test("nothing at hand in the evening: looked for again in a while",function()

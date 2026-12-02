@@ -4705,6 +4705,8 @@ function Controller.update(player)
         return
     end
     if player:isAsleep() then
+        -- Asleep mid-read: the game cleared the queue, so the book goes back on waking.
+        if state.study then Controller.closeStudy(player,state,now,"asleep"); state.pending=nil end
         state.idleSince,state.sleepDeclined=nil,nil
         if state.bedTry then state.bedTry.slept=true end
         if state.active then setPhase(state, "sleeping", state.recovery and "Sleeping. Continues after waking." or "Sleeping. Training resumes after waking.") end

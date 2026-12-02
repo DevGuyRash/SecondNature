@@ -615,7 +615,8 @@ test("a controller or a split-screen player counts as present; only real silence
     getJoypadMovementAxisY=function() return 0 end
     getJoypadAimingAxisX=function() return 0 end
     getJoypadAimingAxisY=function() return 0 end
-    isJoypadPressed=function(id,button) return pressed and id==3 and button==4 end
+    -- The game's own pollable buttons (LuaManager.GlobalObject): RB here.
+    isJoypadRBPressed=function(id) return pressed and id==3 end
     local now=1000000
     Presence.touch(pad,now)
     Presence.observe(pad,now)
@@ -631,7 +632,7 @@ test("a controller or a split-screen player counts as present; only real silence
     getJoypadMovementAxisX=function() return 0 end
     now=now+Options.awayMs()+1
     assert(Presence.away(pad,now),"real silence is away")
-    getJoypadMovementAxisX,getJoypadMovementAxisY,getJoypadAimingAxisX,getJoypadAimingAxisY,isJoypadPressed=nil,nil,nil,nil,nil
+    getJoypadMovementAxisX,getJoypadMovementAxisY,getJoypadAimingAxisX,getJoypadAimingAxisY,isJoypadRBPressed=nil,nil,nil,nil,nil
 end)
 
 -- ---------------------------------------- review findings: bags and the places they lie

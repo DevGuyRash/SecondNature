@@ -1267,7 +1267,7 @@ end
 function Kitchen.store(player, state, now)
     local data = player:getModData()
     local list = data.AutoMindfulLeftovers
-    if not list or Kitchen.ledger(player) or Needs.due(player, "food") or not Options.cookMeals() then return false end
+    if not list or Kitchen.ledger(player) or Needs.due(player, "food") or Needs.diet(player) > 0 or not Options.cookMeals() then return false end
     local inventory, items = player:getInventory(), {}
     for _, id in ipairs(list) do
         local item = inventory:getItemById(id)

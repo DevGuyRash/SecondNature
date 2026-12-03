@@ -143,6 +143,8 @@ function Recovery.optionalWork(player, state)
         return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
     end
     if not state.pending or #state.pending == 0 then return false end
+    -- A meal eaten only for the diet goal is not a need: a zombie in view stops it.
+    if state.dietEating and state.phase == "eating" then return true end
     -- Fetching food for practice can wait; taking a dish out cannot.
     if state.phase == "kitchen" then
         local entry = Kitchen.ledger(player)

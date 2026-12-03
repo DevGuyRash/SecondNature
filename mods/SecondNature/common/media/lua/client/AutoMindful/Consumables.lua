@@ -156,6 +156,8 @@ function Consumables.inspect(player, item, includeNearby, holder)
                 if safeScriptFood(result) and (result:getHungerChange() < 0 or result:getThirstChange() < 0) then
                     consumableOutputs = consumableOutputs + 1
                     effects(description, -result:getHungerChange() / 100, -result:getThirstChange() / 100)
+                    local ok, calories = pcall(function() return result:getCalories() end)
+                    description.calories = ok and type(calories) == "number" and math.max(0, calories) or 0
                 end
             end
         end
@@ -224,8 +226,9 @@ function Consumables.plan(player, description, kind)
     local hungerEffect, thirstEffect = description.hungerEffect, description.thirstEffect
     local need, otherNeed = kind == "water" and thirst or hunger, kind == "water" and hunger or thirst
     local effect, otherEffect = kind == "water" and thirstEffect or hungerEffect, kind == "water" and hungerEffect or thirstEffect
-    -- The diet goal's calories count as hunger for this food: as much of it as covers them.
-    if kind == "food" and (description.calories or 0) > 0 and hungerEffect > 0 then
+    -- The optional diet meal (Controller sets dietFor): the wanted calories count as hunger
+    -- for this food, as much of it as covers them. Ordinary hunger meals plan as before.
+    if kind == "food" and Consumables.dietFor == player and (description.calories or 0) > 0 and hungerEffect > 0 then
         local want = Needs.diet(player)
         if want > 0 then
             hunger = math.max(hunger, want * hungerEffect / description.calories)

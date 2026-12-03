@@ -99,4 +99,33 @@ do -- Too full: no meal.
     C.stop(p)
 end
 print("PASS no meal when the game says the survivor cannot eat more")
+
+do -- The calorie target is the optional diet meal's alone: ordinary hunger plans portions as before.
+    local Consumables=require "AutoMindful/Consumables"
+    local Recovery=require "AutoMindful/Recovery"
+    local p=new(80,-2000); p.values.HUNGER=.16
+    local description={hungerEffect=.8,thirstEffect=0,calories=320}
+    local plan=Consumables.plan(p,description,"food")
+    assert(math.abs(plan.fraction-.16/.8)<1e-9,"Hunger .16 of a .8 food: a fifth of it, as before")
+    Consumables.dietFor=p
+    local diet=Consumables.plan(p,description,"food")
+    Consumables.dietFor=nil
+    assert(diet.fraction==1,"The diet meal covers the 1200 kcal wanted with the whole 320 kcal food")
+    -- A meal eaten only for the diet goal is optional work: a zombie in view stops it.
+    local base={phase="eating",pending={{}}}
+    assert(not Recovery.optionalWork(p,base),"A hunger meal is essential")
+    base.dietEating=true
+    assert(Recovery.optionalWork(p,base),"A diet-only meal is optional")
+    print("PASS only the diet meal plans for calories, and it gives way to danger")
+end
+
+do -- Food marked as a favourite is never eaten for the goal.
+    local p=new(60,100)
+    local item=meal(p)[1]
+    function item:isFavorite() return true end
+    assert(C.start(p,"recovery",false))
+    assert(not eaten(p) and count(p,"eat")==0,"A favourite is kept")
+    C.stop(p)
+    print("PASS favourite food is kept")
+end
 print("DIET NEED PASS")

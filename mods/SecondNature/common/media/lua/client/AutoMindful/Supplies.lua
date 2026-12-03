@@ -532,6 +532,8 @@ local function kitchenCooks()
 end
 
 local function consider(player, candidate, best, kind, critical)
+    -- Food kept for later is not eaten for the diet goal (Consumables.dietFor).
+    if kind == "food" and Consumables.dietFor == player and candidate.item and Grid.favorite(candidate.item) then return best end
     if not candidate.plan then
         candidate.plan = Consumables.plan(player, candidate.description, kind)
         -- The diet goal decides between foods that would do about as well.

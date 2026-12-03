@@ -270,7 +270,7 @@ end
 
 -- A relief session ends when the need it was started for is met. Meditation
 -- stops at no cost; Yoga's early stop costs XP (the caller says so in
--- yogaCosts: Yoga is trained, below level 10, XP gained), so its set is finished instead. Plan sessions and tier building run on.
+-- yogaCosts: below level 10 with XP gained this session), so its set is finished instead. Plan sessions and tier building run on.
 function PracticeCare.endsWhenMet(course, yogaCosts)
     if type(course) ~= "table" or course.need == "training" or course.need == "mindfulness"
             or course.strictTier or course.hungerPrerequisite then return false end

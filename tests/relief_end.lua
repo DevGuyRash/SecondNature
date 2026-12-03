@@ -103,23 +103,20 @@ local function yogaCourse(mode, level, gained)
     return p, action
 end
 do
-    local p, yoga = yogaCourse("meditation", 5, 10)
-    assert(yoga.stopped and not yoga.autoMindfulFinished, "Need met: the relief Yoga is stopped, not run to the end")
-    C.stop(p)
-    print("PASS relief Yoga stops when its need is met outside Yoga training")
-end
-do
-    local p, yoga = yogaCourse("both", 5, 10)
-    assert(not yoga.stopped and head(p) == yoga, "Train Both trains Yoga: the set is finished to keep its XP")
-    C.stop(p)
-    print("PASS relief Yoga finishes its set while Yoga is trained and stopping would cost XP")
+    -- Stopping would cost XP (level below 10, XP gained this session): the set is finished, in any mode.
+    for _, mode in ipairs({"meditation", "both"}) do
+        local p, yoga = yogaCourse(mode, 5, 10)
+        assert(not yoga.stopped and head(p) == yoga, mode .. ": the set is finished to keep its XP")
+        C.stop(p)
+    end
+    print("PASS relief Yoga finishes its set while stopping would cost XP")
 end
 do
     -- LSYogaAction reduceXP returns early at level 10, and with no XP gained yet: stopping is free.
-    local p, yoga = yogaCourse("both", 10, 10)
+    local p, yoga = yogaCourse("meditation", 10, 10)
     assert(yoga.stopped, "Level 10: stopping costs nothing, so it stops")
     C.stop(p)
-    p, yoga = yogaCourse("both", 5, 0)
+    p, yoga = yogaCourse("meditation", 5, 0)
     assert(yoga.stopped, "No XP gained yet: stopping costs nothing, so it stops")
     C.stop(p)
     print("PASS relief Yoga stops at once when stopping is free")
@@ -136,4 +133,4 @@ end
 
 for kind, onAction in pairs(originalMenus) do ZenWellnessContextMenu.Options[kind].onAction = onAction end
 getModInfoByID, Options.practiceCare = originalProvider, originalOption
-print("RELIEF END PASS 4 cases; explicit game-boundary doubles, not native gameplay evidence")
+print("RELIEF END PASS 3 cases; explicit game-boundary doubles, not native gameplay evidence")

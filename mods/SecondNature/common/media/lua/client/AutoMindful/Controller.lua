@@ -4426,7 +4426,8 @@ local function finishPending(player, state, now)
         if stopped and improved then
             if kind=="literature" then
                 local data=item:hasModData() and item:getModData()
-                received=data and data.literatureTitle and player:isLiteratureRead(data.literatureTitle)
+                received=data and ((data.literatureTitle and player:isLiteratureRead(data.literatureTitle))
+                    or (data.printMedia and player:getReadPrintMedia():contains(data.printMedia.id)))
             else
                 local current=Supplies.inventoryItem(player,item)
                 local needFell=(kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)

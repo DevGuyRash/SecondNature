@@ -200,7 +200,9 @@ for _,result in ipairs({"applied","hunger-later","item-later","too-late","hunger
 end
 print("PASS stopped multiplayer intake needs a started action, the selected portion and matching relief to continue downstairs")
 
-for _,received in ipairs({true,false}) do
+for _,case in ipairs({"title","no-title","printed","other-print"}) do
+    local printed=case=="printed" or case=="other-print"
+    local received=case=="title" or case=="printed"
     T.client=true
     newHouse()
     local p=survivor(1,1,1)
@@ -208,8 +210,11 @@ for _,received in ipairs({true,false}) do
     local fridge,books=shelf(8,1,0),shelf(2,1,0)
     p.available={fridge,books}
     local food=T.add(fridge,T.item("Food",{hunger=-.5,baseHunger=-.5}))
-    local first=T.add(books,T.item("Literature",{boredom=-20,data={literatureTitle="Fixture one"}}))
-    local second=T.add(books,T.item("Literature",{boredom=-20,data={literatureTitle="Fixture two"}}))
+    local function reading(id)
+        local data=printed and {printMedia={id=id}} or {literatureTitle=id}
+        return T.add(books,T.item("Literature",{boredom=-20,data=data}))
+    end
+    local first,second=reading("Fixture one"),reading("Fixture two")
     local reads=0
     firstReturn(p,"recovery",nil,function()
         T.tick(p,false)
@@ -226,7 +231,8 @@ for _,received in ipairs({true,false}) do
             end
             assert(current)
             reads=reads+1
-            if received then p.read[current.data.literatureTitle]=T.nights end
+            if printed then p.printRead[received and current.data.printMedia.id or "Another newspaper"]=true
+            elseif received then p.read[current.data.literatureTitle]=T.nights end
             p.values.BOREDOM=p.values.BOREDOM-20
             head:stop()
         else head:perform() end
@@ -234,12 +240,12 @@ for _,received in ipairs({true,false}) do
     assert(fridge:contains(food) and food.hunger==-.25 and p.values.HUNGER==.0006,
         "return the half-eaten food, with the planned portion and hunger change replicated before stop")
     assert(reads==(received and 2 or 1) and books:contains(first) and books:contains(second),
-        "continue after a stopped reading only when the game confirms that particular title")
+        "continue after a stopped reading only when the game confirms the selected title or print media ID")
     assert(p.values.BOREDOM==(received and 15 or 35) and walkCount(p)==3)
     C.stop(p)
     T.client=false
 end
-print("PASS stopped half-portion at the fridge, then stopped readings with and without native title confirmation")
+print("PASS stopped half-portion at the fridge, then stopped readings with matching and missing title and print media records")
 
 -- Finishing the first fridge does not end the trip when the next food is
 -- across the kitchen. The book's smaller effect leaves a second book useful.

@@ -12,6 +12,20 @@ local function loadShared(name)
     return assert(loadfile("mods/SecondNature/common/media/lua/shared/" .. name))()
 end
 
+-- The game's own files where they can be read (the installed game's media folder: argument 1 of a plain run, the
+-- reference of the installed interpreter), else the copies below.
+local function upstream(rel)
+    if loadUpstream then loadUpstream("shared/" .. rel); return true end
+    if arg and arg[1] then dofile(arg[1] .. "/lua/shared/" .. rel); return true end
+    return false
+end
+local alarms = 0
+triggerEvent = function() end
+for _, name in ipairs({"ISBaseObject", "TimedActions/ISBaseTimedAction"}) do package.loaded[name] = true end
+local real = upstream("ISBaseObject.lua") and upstream("TimedActions/ISBaseTimedAction.lua")
+    and upstream("TimedActions/ISOpenCloseDoor.lua") and upstream("Vehicles/TimedActions/ISOpenVehicleDoor.lua")
+    and upstream("Vehicles/TimedActions/ISUnlockVehicleDoor.lua")
+if not real then
 ISBaseObject = {Type = "ISBaseObject"}
 function ISBaseObject:derive(type)
     local o = {}
@@ -38,7 +52,6 @@ function ISOpenCloseDoor:new(character, item)
     return o
 end
 
-local alarms = 0
 ISOpenVehicleDoor = ISBaseTimedAction:derive("ISOpenVehicleDoor")
 function ISOpenVehicleDoor:complete()
     if not self.part:getDoor():isLocked() then self.part:getDoor():setOpen(true) end
@@ -66,6 +79,7 @@ function ISUnlockVehicleDoor:new(character, part)
     return o
 end
 
+end
 local function door(open)
     local d = {open = open}
     function d:IsOpen() return self.open end
@@ -86,7 +100,11 @@ local function car(opts)
     function vehicle:setPreviouslyEntered(value) self.entered = value end
     function vehicle:getKeyId() return self.keyId end
     function vehicle:isKeysInIgnition() return false end
+    function vehicle:transmitPartDoor() end
+    function vehicle:triggerAlarm() alarms = alarms + 1 end
+    function vehicle:toggleLockedDoor(part, character, locked) part:getDoor():setLocked(locked) end
     function part:getVehicle() return vehicle end
+    function part:getContainerSeatNumber() return -1 end
     local pack = {key = opts.key ~= false}
     function pack:haveThisKeyId(id) return self.key and id == 77 and {} or nil end
     local character = {}
@@ -94,7 +112,7 @@ local function car(opts)
     return {vehicle = vehicle, part = part, leaf = leaf, character = character, pack = pack}
 end
 
-isClient, isServer = function() return true end, function() return false end
+isClient, isServer = function() return false end, function() return true end   -- the server runs it
 loadShared("SecondNatureActions.lua")
 assert(SNCloseDoor and SNOpenVehicleDoor and SNUnlockVehicleDoor, "the three classes exist as globals (a server finds them by name)")
 

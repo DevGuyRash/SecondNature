@@ -910,6 +910,8 @@ do
     assert(sent == 1)
     for _ = 1, 5 do assert(Outdoors.settle(p) == 1) end
     assert(sent == 1, "a settle that changes nothing sends nothing")
+    Outdoors.dropDoor(p, "no such door")
+    assert(sent == 1, "nor does dropping a record that is not there")
     door.open = false
     assert(Outdoors.settle(p) == 0 and sent == 2, "one that drops a record sends it")
     client = false
@@ -923,6 +925,8 @@ do
     assert(not Outdoors.sightedFromInside(p), "none listed: nothing says where the one in view is")
     zombie(20, 7)
     assert(Outdoors.sightedFromInside(p), "one in the street, 13 tiles off: seen from inside")
+    zombies[1].x = 60
+    assert(Outdoors.sightedFromInside(p), "a far one is no more reason to stop than a near one")
     zombies[1].x = 11
     assert(not Outdoors.sightedFromInside(p), "four tiles from the survivor, at the door: close")
     zombies[1].x, zombies[1].y = 6, 7
@@ -1028,3 +1032,129 @@ do
     assert(#kept.food == 0, "two failed approaches in the pantry put the whole room aside: " .. #kept.food)
 end
 print("PASS the forecast honours the part, the lock and the whole-room rejection")
+
+-- ======================================================================= fourth round
+-- Unloaded squares are counted apart: the pantry tile is inside, a tile of the yard is outside.
+do
+    world()
+    local p = person(7, 7)
+    local before = Nearby.scan(p, p:getSquare(), 10)
+    W.world().cells["6:1:0"] = nil
+    Nearby.invalidate(p)
+    local scan = Nearby.scan(p, p:getSquare(), 10)
+    assert(scan.unloadedSquares > before.unloadedSquares and scan.unloadedOutside == before.unloadedOutside,
+        "an indoor tile: unloaded, not outside")
+    W.world().cells["11:5:0"] = nil
+    Nearby.invalidate(p)
+    local again = Nearby.scan(p, p:getSquare(), 10)
+    assert(again.unloadedOutside == scan.unloadedOutside + 1, "a tile of the yard is outside")
+end
+print("PASS unloaded squares inside and outside the building are counted apart")
+
+-- Which actions: the mod's own where the server has them, the stock ones where it does not (a client that loads the
+-- mod through LuaBuddy, whose server has not listed it).
+do
+    world()
+    local p = person(7, 7)
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
+    local function class(name) return {new = function() return {name = name} end} end
+    ISOpenCloseDoor, SNCloseDoor = class("stock"), class("sn")
+    local before = {isClient, getActivatedMods}
+    isClient = function() return false end
+    assert(Outdoors.closeAction(p, door).name == "sn", "single player has the mod")
+    isClient = function() return true end
+    local listed = {}
+    getActivatedMods = function() return {contains = function(_, id) return listed[id] == true end} end
+    assert(Outdoors.closeAction(p, door).name == "stock", "a server that does not list the mod cannot build the mod's action")
+    listed.SecondNature = true
+    assert(Outdoors.closeAction(p, door).name == "sn", "one that lists it can")
+    getActivatedMods = nil
+    assert(Outdoors.closeAction(p, door).name == "stock", "no list to read: the stock action")
+    isClient, getActivatedMods = before[1], before[2]
+    ISOpenCloseDoor, SNCloseDoor = nil, nil
+end
+print("PASS the mod's own actions are queued only where the server lists the mod")
+
+-- Two same-model cars: both trunks are recorded, and a car is shut only from beside it.
+do
+    world()
+    local p = person(7, 7)
+    local a, b = car(12, 7), car(14, 7)
+    local parts = {}
+    for index, vehicle in ipairs({a, b}) do
+        local leaf = {open = true}
+        function leaf:isOpen() return self.open end
+        local part = {leaf = leaf}
+        function part:getId() return "TrunkDoor" end
+        function part:getDoor() return self.leaf end
+        function part:getVehicle() return vehicle end
+        vehicle.doors.TrunkDoor = part
+        function vehicle:getScriptName() return "Base.CarNormal" end
+        local key = index * 11
+        function vehicle:getKeyId() return key end
+        parts[index] = part
+    end
+    Outdoors.noteCar(p, a, parts[1]); Outdoors.noteCar(p, b, parts[2])
+    assert(#Outdoors.ledger(p).cars == 2, "each trunk has its record: " .. #Outdoors.ledger(p).cars)
+    Outdoors.noteCar(p, b, parts[2])
+    assert(#Outdoors.ledger(p).cars == 2, "the same trunk is not recorded twice")
+    p.sq = W.square(13, 7, 0)
+    assert(#Outdoors.openCarsNear(p, 4) == 2, "beside them: both")
+    p.sq = W.square(7, 7, 0)
+    assert(#Outdoors.openCarsNear(p, 4) == 0, "from the hall, five tiles off and more: neither")
+end
+print("PASS both trunks of two close cars are recorded, and cars are shut only from beside them")
+
+-- A remembered stop in a building that no longer qualifies at the distance now set is not walked to.
+do
+    world()
+    setting.buildings, setting.distance = true, 15
+    W.edge("door", 14, 7, 15, 7, 0)
+    local rec = W.record(15, 4, 5, 5)
+    local shop = W.room(rec, "shop", 15, 4, 5, 5, 0)
+    local p = person(7, 7)
+    Places.forget()
+    W.furniture(17, 7, 0, {W.item({food = true})})
+    local source = W.square(17, 7, 0)
+    assert(Outdoors.buildingQualifies(p:getSquare(), source), "within 15 tiles of the door")
+    setting.distance = 3
+    assert(not Outdoors.buildingQualifies(p:getSquare(), source), "not within 3: the door is four tiles from ours")
+    setting.buildings, setting.distance = false, 15
+end
+print("PASS a remembered building is asked again whether it is near enough")
+
+-- Exact tiles: the tile chosen to walk to is itself inside the circle, not only its section: the test the walk is given
+-- for a tile refuses one nine tiles from the door and accepts one seven tiles from it.
+do
+    world()
+    setting.buildings, setting.area, setting.distance = true, "tiles", 7
+    W.edge("door", 14, 7, 15, 7, 0)
+    local rec = W.record(15, 4, 10, 5)
+    W.room(rec, "front", 15, 4, 5, 5, 0)
+    W.room(rec, "back", 20, 4, 5, 5, 0, true)
+    for y = 4, 8 do W.edge("open", 19, y, 20, y, 0) end
+    local p = person(7, 7)
+    Places.forget(); Nearby.invalidate(p)
+    quiet(p, 200)
+    local seen = {}
+    local original = Places.nextExplore
+    Places.nextExplore = function(scope, here, progress, options) seen[#seen + 1] = options; return original(scope, here, progress, options) end
+    find(p, "food")
+    Places.nextExplore = original
+    local theirs
+    for _, options in ipairs(seen) do if options.within then theirs = options end end    -- the next building's walk (exact tiles)
+    assert(theirs and theirs.permitted, "the next building is walked")
+    assert(theirs.permitted(W.square(18, 6, 0)) == false, "a tile nine tiles from the door at (9,7) is not one to walk to")
+    assert(theirs.permitted(W.square(16, 7, 0)) == true, "one seven tiles from it is")
+    setting.buildings, setting.area, setting.distance = false, "rooms", 15
+end
+print("PASS exact tiles: the waypoint tile itself is inside the circle")
+
+-- A locked way out stays a way out; a locked door between rooms is a wall.
+do
+    world()
+    W.edge("locked", 9, 7, 10, 7, 0); Places.forget()
+    local doors = Places.doors(Places.scope(W.square(7, 7, 0)).place)
+    assert(#doors == 1 and doors[1].x == 9, "the survivor's own locked front door is still its way out")
+end
+print("PASS a locked way out of the building is still a way out")

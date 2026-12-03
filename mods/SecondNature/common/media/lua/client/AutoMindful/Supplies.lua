@@ -1019,7 +1019,8 @@ function Supplies.report(player, includeNearby, collectNearby, area, collectArea
         local ok, Outdoors = pcall(require, "AutoMindful/Outdoors")
         local ignoreOutside = ok and type(Outdoors) == "table" and Outdoors.settings().trips == "never"
             and player:getSquare() and Outdoors.insidePlace(player:getSquare())
-        if report.unloadedSquares > 0 and not ignoreOutside then
+        local unloaded = report.unloadedSquares - (ignoreOutside and (area.unloadedOutside or 0) or 0)
+        if unloaded > 0 then
             report.warnings[#report.warnings + 1] = "Part of the search area is not loaded; those supplies are unknown."
         end
     end

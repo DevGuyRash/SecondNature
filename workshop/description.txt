@@ -51,6 +51,6 @@ Decisions, containers and the survivor's state go to [i]Zomboid/Lua/AutoMindful/
 [h2]Requirements and multiplayer[/h2]
 Project Zomboid Build 42.22+. Yoga and Meditation also need [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858]Lifestyle: Hobbies by Angry[/url] with Wellness enabled; Autopilot works without it. Tested on 42.22.2 with Lifestyle 0.4.0.3. No Lifestyle files are bundled.
 
-All Second Nature code runs on the client. On a server it must normally be in the server's mod list (LuaBuddy can load it otherwise), and the server's rules and, with Lifestyle, its own requirements apply.
+Client Lua plus one small shared file (door and car actions that re-check on a server). On a server it must normally be in the mod list (LuaBuddy loads it without the re-check); the server's rules and, with Lifestyle, its own requirements apply.
 
 Mod ID: SecondNature. Coming from the old AutoMindful item? It has been replaced by this one. Subscribe here, then in your save's mods (Load, select the save, More, Mods) turn on Second Nature in place of the missing AutoMindful. Settings and progress carry over. Servers: Mods=SecondNature with this item in WorkshopItems.

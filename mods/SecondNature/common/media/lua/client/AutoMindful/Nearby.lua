@@ -66,10 +66,10 @@ end
 -- snapshot expires).
 local MAX_TILES, MAX_OFF_FLOOR_TILES, offFloorMs = 8000, 16000, 10000
 local LISTS = {"food", "water", "literature", "pain", "waterSources", "unknownTargets", "emptyTargets", "unusables"}
-local COUNTS = {"unloadedSquares", "containerCount", "cooldownLiterature", "potentialBulk"}
+local COUNTS = {"unloadedSquares", "unloadedOutside", "containerCount", "cooldownLiterature", "potentialBulk"}
 
 local function emptyResult()
-    local result = {unloadedSquares = 0, containerCount = 0, cooldownLiterature = 0, potentialBulk = 0}
+    local result = {unloadedSquares = 0, unloadedOutside = 0, containerCount = 0, cooldownLiterature = 0, potentialBulk = 0}
     for _, name in ipairs(LISTS) do result[name] = {} end
     return result
 end
@@ -293,7 +293,7 @@ local function neighbourPart(player, scope, origin, force)
         local tiles, truncated, done = Places.eachTile(other, floors, budget, function(x, y, level)
             if not inside(x, y) then return end
             local square = cell:getGridSquare(x, y, level)
-            if not square then part.unloadedSquares = part.unloadedSquares + 1 else visit(square) end
+            if not square then part.unloadedSquares, part.unloadedOutside = part.unloadedSquares + 1, part.unloadedOutside + 1 else visit(square) end
         end, {x = origin:getX(), y = origin:getY(), z = origin:getZ()})
         budget = math.max(0, budget - tiles)
         part.tiles = (part.tiles or 0) + tiles
@@ -377,7 +377,21 @@ local function scanNearby(player, originSquare, radius, force)
             local dx, dy = x - ox, y - oy
             if dx * dx + dy * dy <= reach then
                 local square = cell:getGridSquare(x, y, z)
-                if not square then result.unloadedSquares = result.unloadedSquares + 1; layout[#layout+1]="?"
+                if not square then
+                    result.unloadedSquares = result.unloadedSquares + 1
+                    -- Outside only when it is not a tile of the building's own rooms (read, and counted, with them below).
+                    if outside then
+                        local mine = false
+                        for _, room in ipairs(scope.rooms) do
+                            if room.z == z then
+                                for _, rect in ipairs(room.rects) do
+                                    if x >= rect.x and x < rect.x2 and y >= rect.y and y < rect.y2 then mine = true end
+                                end
+                            end
+                        end
+                        if not mine then result.unloadedOutside = result.unloadedOutside + 1 end
+                    end
+                    layout[#layout+1]="?"
                 elseif not scope or not roomOf(square) then
                     layout[#layout+1]=visit(square, within)
                     local def = not scope and roomOf(square)
@@ -574,7 +588,14 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         -- The exact-tiles search area walks only the sections that touch the circle.
         local ox, oy, reach = originSquare:getX(), originSquare:getY(), normalizedRadius(radius)
         local options = {
-            permitted = function(square) return Storage.permitted(player, square) end,
+            -- With exact tiles the tile chosen to walk to is itself within the distance (not only its section).
+            permitted = function(square)
+                if not Storage.permitted(player, square) then return false end
+                if not snapshot.exact then return true end
+                local x, y = square:getX(), square:getY()
+                if outsideTag then return not snapshot.neighbourInside or snapshot.neighbourInside(x, y) end
+                return (x - ox) ^ 2 + (y - oy) ^ 2 <= reach * reach
+            end,
             skip = function(exploreKey)
                 local id = "unknown:" .. exploreKey
                 return SurvivalRoute.blocked(rejectedTargets, id, {key = id}, routeLayout, now)

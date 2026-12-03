@@ -130,16 +130,17 @@ local function contains(room, x, y)
     return false
 end
 
--- A door that is no way through for a survivor already inside: the plan counts a locked or barricaded inside door as a
--- wall (the game itself opens an ordinary locked door from inside, IsoDoor couldBeOpen and canBeOpenFromInside, Build
+-- A door that is no way through for a survivor already inside: the plan counts a locked or barricaded inside door (one
+-- between rooms; a locked way out of the building is still a way out) as a wall (the game itself opens an ordinary locked door from inside, IsoDoor couldBeOpen and canBeOpenFromInside, Build
 -- 42.22.2, but a search that planned on that would be breaking a lock the survivor was not meant to). A locked door,
 -- a barricaded one, one its sprite says is forceLocked, a padlocked one and one with a mod lock (mod data CustomLock)
 -- all stay walls here.
-local function sealed(from, to)
+local function sealed(from, to, between)
     local door = call(from, "getDoorTo", to)
     if not door then return false end
-    if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true
-            or call(door, "isLocked") == true or call(door, "isLockedByKey") == true then return true end
+    if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true then return true end
+    -- Between rooms a locked door is a wall; the building's own way out stays one (the game opens it from inside).
+    if between and (call(door, "isLocked") == true or call(door, "isLockedByKey") == true) then return true end
     local props = call(door, "getProperties")
     if props and (call(props, "has", "forceLocked") == true or call(props, "Is", "forceLocked") == true) then return true end
     local data = call(door, "getModData")
@@ -161,7 +162,7 @@ local function between(cell, a, b)
             local to = from and cell:getGridSquare(x2, y2, z)
             if not to then unknown = unknown or unseen(cell, x1, y1, z) or unseen(cell, x2, y2, z)
             elseif call(from, "isDoorTo", to) == true then
-                if sealed(from, to) then blocked = true else walked = true end
+                if sealed(from, to, true) then blocked = true else walked = true end
             elseif not (call(from, "isWallTo", to) == true or call(from, "isWindowTo", to) == true) then
                 walked, open = true, true
                 return
@@ -551,7 +552,7 @@ function Places.roomDoors(room)
         local inside, other = cell:getGridSquare(x, y, room.z), cell:getGridSquare(ox, oy, room.z)
         if not inside or not other or roomOf(other) == room.def then return end
         local id = x .. ":" .. y .. ":" .. ox .. ":" .. oy
-        if not seen[id] and call(inside, "isDoorTo", other) == true and not sealed(inside, other) then
+        if not seen[id] and call(inside, "isDoorTo", other) == true and not sealed(inside, other, roomOf(other) ~= nil) then
             seen[id] = true
             doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, interior = roomOf(other) ~= nil}
         end

@@ -109,7 +109,8 @@ end
 Outdoors.zombiesWithin = zombiesWithin
 
 -- A zombie only in view from a window, the street or the building next door: the survivor is inside a place, the game
--- lists zombies within hearing, and none of them stands in that place or close to it. False when the game lists none
+-- lists zombies, and none of them stands in that place or close to it (however far the others are: a zombie far off
+-- is no more reason to stop than one that is near). False when the game lists none
 -- (nothing says what is in view), so a zombie of unknown whereabouts still counts as one that may be in the room.
 function Outdoors.sightedFromInside(player)
     local here = call(player, "getSquare")
@@ -124,7 +125,7 @@ function Outdoors.sightedFromInside(player)
         local zombie = call(list, "get", index)
         if zombie and call(zombie, "isDead") ~= true then
             local x, y, z = num(call(zombie, "getX")), num(call(zombie, "getY")), num(call(zombie, "getZ"))
-            if x and y and (x - px) ^ 2 + (y - py) ^ 2 <= Outdoors.heardTiles * Outdoors.heardTiles then
+            if x and y then
                 listed = listed + 1
                 local at = call(cell, "getGridSquare", math.floor(x), math.floor(y), math.floor(z or 0))
                 -- (A square that is not loaded is not in this building.)
@@ -231,7 +232,12 @@ end
 -- (it has no quiet spell to have been waited out): with a zombie in view or close it no longer does.
 function Outdoors.admitted(player, now, trip)
     if not trip or not trip.urgent then return true end
-    return Outdoors.gate(player, now, trip.purpose or "yard", true)
+    -- The zombie scan runs at most four times a second however often this is asked.
+    local last = trip.admitCheck
+    if last and now >= last.at and now - last.at < 250 then return last.ok end
+    local ok = Outdoors.gate(player, now, trip.purpose or "yard", true)
+    trip.admitCheck = {at = now, ok = ok}
+    return ok
 end
 
 -- The conditions that do not run on a clock: the setting and the danger right now. What the forecast and the Supplies
@@ -253,6 +259,18 @@ function Outdoors.classify(here, source)
     if not (room and call(room, "getRoomDef")) then return "yard" end
     if not Outdoors.settings().buildings then return "forbidden" end
     return "building"
+end
+
+-- Whether the building a remembered stop is in is one of those near the survivor's doors at the distance set now.
+function Outdoors.buildingQualifies(here, source)
+    local scope = Places.scope(here)
+    local room = call(source, "getRoom")
+    local def = room and call(room, "getRoomDef")
+    if not scope or not def then return false end
+    for _, near in ipairs(Places.neighbours(scope, Outdoors.settings().buildingDistance)) do
+        if near.scope.byDef[def] then return true end
+    end
+    return false
 end
 
 function Outdoors.insidePlace(square) return square ~= nil and Places.at(square) ~= nil end
@@ -362,6 +380,18 @@ function Outdoors.vehicleOpening(player, vehicle, door)
     return {door = door, unlock = locked}
 end
 
+-- Whether the mod's own door and car actions may be queued: only where whatever builds them has them. A single-player
+-- game (or the host of one) has the mod. On a client in multiplayer the server builds the action from its class name,
+-- so the server must list the mod: the game's list of active mods (getActivatedMods, which on a client is the server's
+-- list and is not what a loader such as LuaBuddy restores on its own) says so. Unknown counts as not.
+function Outdoors.sharedActions()
+    if not (isClient and isClient()) then return true end
+    local mods = getActivatedMods and getActivatedMods()
+    return mods ~= nil and call(mods, "contains", "SecondNature") == true
+end
+
+local function actionClass(mine, stock) return Outdoors.sharedActions() and mine or stock end
+
 -- The actions that open that door, from beside the car (unlocking first with the key). Decided from live state at the
 -- moment they are queued, one visit, and the actions themselves look again when they complete (SecondNatureActions, under
 -- `shared` so that the server builds the same class): the key still in the pack, the door still locked or shut. Where
@@ -371,21 +401,10 @@ function Outdoors.openActions(player, vehicle, door)
     local opening = Outdoors.vehicleOpening(player, vehicle, door)
     if not opening then return nil end
     local actions = {}
-    local unlock, open = SNUnlockVehicleDoor or ISUnlockVehicleDoor, SNOpenVehicleDoor or ISOpenVehicleDoor
+    local unlock = actionClass(SNUnlockVehicleDoor, ISUnlockVehicleDoor) or ISUnlockVehicleDoor
+    local open = actionClass(SNOpenVehicleDoor, ISOpenVehicleDoor) or ISOpenVehicleDoor
     if opening.unlock and unlock then actions[#actions + 1] = unlock:new(player, door) end
     if open then actions[#actions + 1] = open:new(player, vehicle, door) end
-    return actions
-end
-
--- Puts back what a trip opened, from beside the car.
-function Outdoors.closeActions(player, parts)
-    local actions = {}
-    for _, part in ipairs(parts or {}) do
-        local vehicle, leaf = call(part, "getVehicle"), call(part, "getDoor")
-        if vehicle and leaf and call(leaf, "isOpen") == true and ISCloseVehicleDoor then
-            actions[#actions + 1] = ISCloseVehicleDoor:new(player, vehicle, part)
-        end
-    end
     return actions
 end
 
@@ -420,7 +439,7 @@ function Outdoors.stopAction(action) return action ~= nil and stops[action.Type]
 -- toggles, and on a server is rebuilt there and run as it stands). It is only queued by Controller after
 -- Outdoors.doorBeside found the door open this moment with the survivor beside it, one door at a time.
 function Outdoors.closeAction(player, door)
-    local class = SNCloseDoor or ISOpenCloseDoor
+    local class = actionClass(SNCloseDoor, ISOpenCloseDoor) or ISOpenCloseDoor
     if not door or not class then return nil end
     return class:new(player, door)
 end
@@ -462,10 +481,23 @@ function Outdoors.ledger(player)
     return ledger
 end
 
+-- What the ledger says, to tell whether it changed. A send replaces the survivor's whole mod data table on a server (the
+-- game's way of sending a player's table), so it is sent only when this record is different from the one last sent.
+local sentDigest = {}
+local function digest(ledger)
+    local parts = {}
+    for _, d in ipairs(ledger.doors) do parts[#parts + 1] = "d" .. d.key end
+    for _, c in ipairs(ledger.cars) do parts[#parts + 1] = "c" .. c.script .. c.door .. c.x .. ":" .. c.y .. ":" .. c.z .. ":" .. tostring(c.keyId) end
+    return table.concat(parts, "|")
+end
 local function commit(player)
     local ok, Saved = pcall(require, "AutoMindful/Saved")
     local data = call(player, "getModData")
-    if ok and type(Saved) == "table" and type(data) == "table" and data[KEY] then pcall(Saved.set, player, KEY, data[KEY]) end
+    if not (ok and type(Saved) == "table" and type(data) == "table" and data[KEY]) then return end
+    local now = digest(data[KEY])
+    if sentDigest[player] == now then return end
+    sentDigest[player] = now
+    pcall(Saved.set, player, KEY, data[KEY])
 end
 
 local function doorKey(ax, ay, bx, by, z)
@@ -495,13 +527,15 @@ function Outdoors.noteCar(player, vehicle, part)
     local ledger = Outdoors.ledger(player)
     local square, door = call(vehicle, "getSquare"), call(part, "getId")
     local script = call(vehicle, "getScriptName")
+    local keyId = num(call(vehicle, "getKeyId"))
     if not square or not door or type(script) ~= "string" then return end
     local x, y, z = square:getX(), square:getY(), square:getZ()
     for _, entry in ipairs(ledger.cars) do
-        if entry.script == script and entry.door == door and math.abs(entry.x - x) <= 3 and math.abs(entry.y - y) <= 3 then return end
+        if entry.script == script and entry.door == door and math.abs(entry.x - x) <= 3 and math.abs(entry.y - y) <= 3
+                and (entry.keyId == nil or keyId == nil or entry.keyId == keyId) then return end
     end
     ledger.cars[#ledger.cars + 1] = {script = script, door = door, x = x, y = y, z = z, hours = worldHours(),
-        keyId = num(call(vehicle, "getKeyId"))}
+        keyId = keyId}
     commit(player)
 end
 
@@ -674,10 +708,11 @@ end
 function Outdoors.openCarsNear(player, tiles)
     local ledger = Outdoors.ledger(player)
     local hx, hy = num(call(player, "getX")), num(call(player, "getY"))
+    local hz = num(call(player, "getZ"))
     local parts = {}
     for _, entry in ipairs(ledger.cars) do
         local part = Outdoors.carPart(entry)
-        if part and hx and (entry.x - hx) ^ 2 + (entry.y - hy) ^ 2 <= tiles * tiles and call(call(part, "getDoor"), "isOpen") == true then
+        if part and hx and entry.z == hz and (entry.x - hx) ^ 2 + (entry.y - hy) ^ 2 <= tiles * tiles and call(call(part, "getDoor"), "isOpen") == true then
             parts[#parts + 1] = part
         end
     end
@@ -706,7 +741,8 @@ function Outdoors.quietly(player, state, now)
     -- On the move for care: a trip, or the walk to a bed, the stove or a first aid kit.
     local moving = trip ~= nil or (state.active and walking[state.phase] == true)
     local want = false
-    if trip and trip.outdoor or state.active and (state.shelter or state.closing) then want = true
+    local parked = state.active and state.parkedTrip and state.parkedTrip.outdoor
+    if trip and trip.outdoor or parked or state.active and (state.shelter or state.closing) then want = true
     elseif moving and Outdoors.settings().quietly then
         Outdoors.observe(player, now)
         want = Outdoors.near(player)

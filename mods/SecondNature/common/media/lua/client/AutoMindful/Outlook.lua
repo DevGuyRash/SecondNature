@@ -162,7 +162,7 @@ end
 -- severity 3: would likely kill an unattended survivor. 2: would cost a lot.
 -- 1: worth knowing. Only what is true right now is listed.
 function Outlook.read(player, range, state)
-    local held = stock(player, range, state and (state.boxedIn or state.guard) and true, state and state.kitchenSkip,
+    local held = stock(player, range, state and (state.boxedIn or state.guard and not state.guard.window) and true, state and state.kitchenSkip,
         state and state.travelRejected)
     -- Hours to trouble: known food, known relief, and the Mindfulness still running (named, not counted,
     -- when it could be earned again).

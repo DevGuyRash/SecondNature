@@ -78,7 +78,8 @@ end
 -- long it waits depends on how badly it is needed.
 function Recovery.mayTravel(player, state, kind, now)
     local vital = kind == "food" or kind == "water"
-    if state.guard then return vital and state.guard.level ~= "vehicle" and Needs.critical(player, kind) end
+    -- A zombie seen only from inside does not hold back scouting for care; everything else about it stays as it was.
+    if state.guard and not state.guard.window then return vital and state.guard.level ~= "vehicle" and Needs.critical(player, kind) end
     if not state.recovery then return true end
     local level = vital and Needs.level(player, kind) or 0
     if Recovery.backingOff(state, now, level >= 4) then return false end
@@ -337,7 +338,7 @@ function Recovery.readGuard(player, state)
     if level == "engaged" then return level, reason end
     if state.recovery and player:getVehicle() then
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
-    elseif level == "wary" and not Outdoors.sightedFromInside(player) then state.guard = {level="wary", reason=reason}
+    elseif level == "wary" then state.guard = {level="wary", reason=reason, window=Outdoors.sightedFromInside(player) or nil}
     elseif Danger.bleeding(player) then state.guard = {level="bleeding", reason="the survivor is bleeding"} end
     return state.guard and state.guard.level or "clear", state.guard and state.guard.reason
 end
@@ -1148,7 +1149,7 @@ end
 function Recovery.guarded(player, state, now)
     local guard = state.guard
     P.sampleIdle(state, now)
-    Recovery.parkTrip(state)
+    if not (guard.window and state.excursion and not state.excursion.outdoor) then Recovery.parkTrip(state) end
     if Recovery.firstAid(player, state, now) then return end
     if Kitchen.urgent(player) and Kitchen.duty(player, state, now, false) then return end
     if state.guardAt and now >= state.guardAt and now - state.guardAt < guardMs then return end
@@ -1159,7 +1160,7 @@ function Recovery.guarded(player, state, now)
     local acted = false
     for _, kind in ipairs(Needs.critical(player, "food") and not Needs.critical(player, "water") and foodFirst or waterFirst) do
         if not acted and (Needs.due(player, kind) or Needs.critical(player, kind)) and (kind == "water" or not full) then
-            local here = not Needs.critical(player, kind) or guard.level == "vehicle"
+            local here = (not Needs.critical(player, kind) or guard.level == "vehicle") and not guard.window
             acted = P.supply(player, state, kind, kind == "water" and full, nil, nil, true, here) and true or false
         end
     end

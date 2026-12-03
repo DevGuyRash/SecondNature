@@ -633,13 +633,15 @@ do
     local Supplies=require "AutoMindful/Supplies"
     local p=survivor(1,1,0)
     local area={radius=10,scope={mode="building",floors={0}},food={},water={},literature={},pain={},waterSources={},
-        unknownTargets={},unloadedSquares=3,potentialBulk=0,cooldownLiterature=0,containerCount=0}
+        unknownTargets={},unloadedSquares=3,unloadedOutside=3,potentialBulk=0,cooldownLiterature=0,containerCount=0}
     local function unloaded(report) for _,w in ipairs(report.warnings) do if w:find("not loaded",1,true) then return true end end return false end
     local before=Options.outdoorTrips
     Options.outdoorTrips=function() return "quiet" end
     assert(unloaded(Supplies.report(p,true,true,area)),"going out is allowed: ground that is not loaded may hold supplies")
     Options.outdoorTrips=function() return "never" end
     assert(not unloaded(Supplies.report(p,true,true,area)),"never: the yard is not part of what is searched, so no warning about it")
+    area.unloadedOutside=0        -- the same three squares, inside the building
+    assert(unloaded(Supplies.report(p,true,true,area)),"never hides only what is outside: unloaded indoor ground still warns")
     Options.outdoorTrips=before
 end
 print("PASS no warning about unloaded ground outside when trips are never")

@@ -273,8 +273,11 @@ do
         if critical then p.values.THIRST=.2 end -- ordinary thirst with no confirmed drink is not a competing survival action
         local unknown=T.container(1,0)
         local seen=0
-        nearby.find=function(_,kind)
+        local Routes=require "AutoMindful/SurvivalRoute"
+        nearby.find=function(_,kind,_,_,rejected)
             if kind=="food" or critical and kind=="water" then
+                -- Like the real search, a container the survivor has set aside is not offered again.
+                if rejected and Routes.blocked(rejected,"unknown:crate",{key="unknown:crate",container=unknown},nil,T.now) then return nil end
                 seen=seen+1; return {unknown=true,key="unknown:crate",container=unknown,square=unknown:getSourceGrid()}
             end
         end

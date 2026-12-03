@@ -18,6 +18,7 @@ local WellnessInfo = require "AutoMindful/WellnessInfo"
 require "AutoMindful/CompletionHUD"
 local Fluids = require "AutoMindful/Fluids"
 local Nearby = require "AutoMindful/Nearby"
+local Places = require "AutoMindful/Places"
 local Storage = require "AutoMindful/Storage"
 require "Vehicles/TimedActions/ISPathFindAction"
 local Options = require "AutoMindful/Options"
@@ -1964,7 +1965,7 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
         target=cached.target
     else
         target = not skipRemembered and learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
-            or Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected)
+            or Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected,state.scoutMemory)
         if target and target.remembered and SurvivalRoute.known(target,kind) and Nearby.routeEvidence then
             target.routeLayout,target.routeScope=Nearby.routeEvidence(player,square,radius)
         end
@@ -1972,7 +1973,8 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
             critical=critical, time=now, target=target}
     end
     if target and target.unknown and (not Recovery.mayExplore(player,state,kind,now) or Controller.scoutCooling(player,state,kind,now)
-            or critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind)) then return nil end
+            -- A walk already admitted keeps its admission for every waypoint after the first.
+            or not (trip and trip.exploring) and (critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind))) then return nil end
     return target
 end
 
@@ -1998,33 +2000,37 @@ function Controller.scoutCooling(player,state,kind,now)
 end
 
 function Controller.noteBlindTrip(player,state,trip,now)
-    if not trip.target or not trip.target.unknown then return end
+    -- A step of the walk through the place's rooms is not a blind look into a container.
+    if not trip.target or not trip.target.unknown or trip.target.explore then return end
     state.scoutBackoff=state.scoutBackoff or {}
     local here=state.excursion and state.excursion.origin or player:getSquare()
     local record=state.scoutBackoff[trip.kind]
     if not record then
         record={count=0,level=(trip.kind=="water" or trip.kind=="food") and Needs.level(player,trip.kind) or 0,
-            x=here.x or here:getX(),y=here.y or here:getY(),z=here.z or here:getZ()}
+            x=here.x or here:getX(),y=here.y or here:getY(),z=here.z or here:getZ(),seen={}}
         state.scoutBackoff[trip.kind]=record
     end
-    -- The same container ending unconfirmed again, with no other trip between.
+    record.seen=record.seen or {}
+    -- Distinct containers tried are what the back-off counts: one tried again, or rejected
+    -- and then picked again, is not one more.
     local key=trip.target.key
+    local repeated=key~=nil and record.seen[key]==true
+    if key~=nil then record.seen[key]=true end
+    -- The same container ending unconfirmed again, with no other trip between.
     if not trip.streakNoted then
         trip.streakNoted=true
         record.streak=key~=nil and record.lastKey==key and (record.streak or 1)+1 or 1
         record.lastKey=key
     end
     if (record.streak or 0)>=2 and key~=nil then
-        -- Set aside, and the need's own wait starts at once at a flat length: a source
-        -- that does not look at the set-aside still cannot be inspected over and over.
+        -- Set aside for a while. It is not counted again, so it starts no wait of its own.
         state.travelRejected=state.travelRejected or {}
         SurvivalRoute.aside(state.travelRejected,trip.target,now,Tune.asideMs)
-        record.count=math.max(record.count,blindTrips)
         record.at=now
-        record.nextAt=math.max(record.nextAt or 0,now+blindWaitMs)
         Log.event(player,"trip.aside","need",trip.kind,"key",key,"inARow",record.streak,"waitS",Tune.asideMs/1000)
         return
     end
+    if repeated then return end
     record.count=record.count+1
     record.at=now
     if record.count>=blindTrips then
@@ -2095,7 +2101,8 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     if not here then return false end
     local prior=state.excursion
     if Controller.scoutEgress(player,state,kind,target,here) then return true end
-    if prior then
+    -- A walk through the place's rooms may go on to the next stop, on any floor of the place.
+    if prior and not prior.exploring then
         local origin,radius=prior.origin,math.min(prior.outing.radius,Options.searchRadius())
         local dx,dy=target.square:getX()-origin.x,target.square:getY()-origin.y
         if target.unknown or target.square:getZ()~=origin.z or dx*dx+dy*dy>radius*radius
@@ -2103,10 +2110,11 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     end
     state.excursion = {origin = prior and prior.origin or state.parkedTrip and state.parkedTrip.origin or rememberOrigin(player, here), target = target, kind = kind,
         resumeSpeed = prior and prior.resumeSpeed, outing = prior and prior.outing or {served={},learned={},turns=0,radius=Options.searchRadius()}, indirect=prior~=nil,
-        onlyWorldWater = onlyWorldWater, waterObject = waterObject, careTarget = selectedCare, exactStorage = exact, stage = "outbound"}
+        onlyWorldWater = onlyWorldWater, waterObject = waterObject, careTarget = selectedCare, exactStorage = exact, stage = "outbound",
+        exploring = prior and prior.exploring or target.explore~=nil or nil}
     state.travelScan = nil
-    if target.unknown and ((target.part and Storage.vehicleAccessible(player, target.part))
-            or (not target.part and here and here:canReachTo(target.square))) then
+    if target.unknown and not target.explore and ((target.part and Storage.vehicleAccessible(player, target.part))
+            or (not target.part and here and here:getZ()==target.square:getZ() and here:canReachTo(target.square))) then
         state.excursion.stage, state.excursion.inspectUntil = "inspect", getTimestampMs() + 3000
         Controller.scoutTrace(player,state,state.excursion,"inspect","already-within-reach")
         setPhase(state, "scouting", "Inspecting a nearby container through the normal loot interface.")
@@ -2119,6 +2127,7 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
         or (selectedCare and (kind == "restroom" and (target.remembered and "Walking to a known toilet; returning here after care."
             or "Walking to a nearby toilet; returning here after care.") or (target.remembered
             and "Walking to a known place to wash; returning here after care." or "Walking to a place to wash; returning here after care.")))
+        or (target.explore and "Looking through the rooms of this building for supplies; returning here after care.")
         or (target.remembered and "Walking to a known supply container; returning here after care."
             or "Walking to a supply container; returning here after care.")
     local queued = ownBatch(player, state, "travelling", message, function()
@@ -2137,6 +2146,9 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
             if front then
                 ISTimedActionQueue.add(ISWalkToTimedAction:new(player,front)); route=true
             else route=luautils.walkAdjObject(player, selectedCare.object, true, true) end
+        elseif target.explore then
+            -- A tile of the place's own rooms, on any floor: the game's path crosses its stairs.
+            ISTimedActionQueue.add(ISWalkToTimedAction:new(player, target.square)); route = true
         elseif SurvivalRoute.known(target,kind) then
             route = SurvivalRoute.walk(player,target.square,waterObject)
         else
@@ -2248,11 +2260,20 @@ local function returnToOrigin(player, state, now)
     -- Do not retain an IsoGridSquare across an outing. The native route uses
     -- XYZ, but current loading, permissions, and floor still need validation.
     local origin = resolveOrigin(trip.origin)
-    if not origin or not here or origin:getZ() ~= here:getZ() or not Storage.permitted(player, origin) then
+    -- Ground that has streamed out is not ground that is gone: while it lies in a room of the
+    -- building the survivor is in, walk toward its coordinates (the path loads it).
+    local unloaded = false
+    if not origin and here and Places.holds(here, trip.origin) then
+        local o = trip.origin
+        unloaded, origin = true, {getX=function() return o.x end, getY=function() return o.y end, getZ=function() return o.z end}
+    end
+    -- Another floor of the same place is a walk by its stairs, not a refusal.
+    if not origin or not here or (not unloaded and not (origin:getZ() == here:getZ() or Places.together(origin, here)))
+            or (not unloaded and not Storage.permitted(player, origin)) then
         Controller.giveUp(player, "The original training spot is no longer accessible. Stopped without forcing movement.")
         return true
     end
-    if ScoutEgress.obstructed(origin) then
+    if not unloaded and ScoutEgress.obstructed(origin) then
         Controller.scoutTrace(player,state,trip,"return-blocked","original-tile-obstructed")
         if here.canStand and here:canStand() and Storage.permitted(player,here) then
             state.excursion,state.travelScan=nil,nil
@@ -3332,6 +3353,98 @@ local function earlyRecoverySupply(player,state,localOnly)
     return false
 end
 
+-- Reading a tall building is the one costly thing the place search does: say what it cost,
+-- when it was worth noticing (at most once in twenty seconds).
+function Nearby.onScan(info,player)
+    local now=getTimestampMs()
+    if (info.scanMs or 0)<20 and (info.tiles or 0)<1500 then return end
+    if Controller.scanLogAt and now>=Controller.scanLogAt and now-Controller.scanLogAt<20000 then return end
+    Controller.scanLogAt=now
+    Log.event(player,"scout.scan","ms",info.scanMs,"tiles",info.tiles,"rooms",info.scope and #info.scope.rooms,
+        "floors",info.scope and #info.scope.floors,"unloaded",info.unloadedSquares,"containers",info.containerCount,
+        "truncated",info.truncated or nil)
+end
+
+-- Looked into a container that was not explored, waited the bounded time, and it is explored
+-- with nothing in it. The game never says a multiplayer container is empty, so this is a
+-- decision with a time to look once more (ScoutMemory), not a proof; it never makes the
+-- container unknown again in between.
+function Controller.noteLookedEmpty(player,state,trip,now)
+    local target=trip.target
+    local container=target and target.container
+    if not container or not target.key then return end
+    local ok,explored,size=pcall(function() return container:isExplored(),container:getItems():size() end)
+    if not ok or not explored or size>0 then return end
+    -- A container taken out of the world on the way (its tile still there) gets no look.
+    if not target.part then
+        local ok2,index=pcall(function()
+            local parent=container.getParent and container:getParent()
+            if parent==nil and container.getParent then return -1 end
+            return parent and parent.getObjectIndex and parent:getObjectIndex() or 0
+        end)
+        if ok2 and (tonumber(tostring(index)) or 0)<0 then return end
+    end
+    local key=target.key:gsub("^unknown:","")
+    if ScoutMemory.lookedEmpty(state.scoutMemory,key,container,now) then
+        local _,record=ScoutMemory.verdict(state.scoutMemory,key,container,now)
+        Log.event(player,"trip.looked-empty","need",trip.kind,"key",key,"looks",record and record.looks,
+            "recheckInS",record and record.recheckAt and math.floor((record.recheckAt-now)/1000) or nil)
+        return true
+    end
+end
+
+-- A stop on the walk through the place's rooms was reached. Look around from here (the loaded
+-- rooms are already in the scan; arriving loads the ground beyond), use what is usable, drain what
+-- is known and open what is unopened nearby, then go on to the nearest room section still unvisited,
+-- one floor per hop; when nothing is left, or danger, a need or the permission says stop, come home.
+-- True when another leg was queued.
+local exploreLegLimit=60
+function Controller.exploreSettle(player,state,trip,now)
+    local origin=resolveOrigin(trip.origin)
+    local scope=Places.scope(origin or player:getSquare())
+    local progress=scope and Places.progress(state.scoutMemory,scope)
+    if progress then Places.arrived(progress,trip.target.explore) end
+    Nearby.invalidate(player)
+    Supplies.refreshNearby(player)
+    state.travelScan=nil
+    if supply(player,state,trip.kind,trip.onlyWorldWater,nil,nil) then
+        Controller.scoutTrace(player,state,trip,"care-queued","usable-supply-selected")
+        trip.stage="care"
+        Nearby.invalidate(player)
+        return true
+    end
+    local outing=trip.outing
+    outing.exploreLegs=(outing.exploreLegs or 0)+1
+    local why
+    if not scope then why="the-place-could-not-be-read"
+    elseif Danger.read(player)~="clear" then why="danger"
+    elseif outing.exploreLegs>=exploreLegLimit then why="leg-limit"
+    else
+        trip.stage="errands"
+        local nextTarget=nearbyTarget(player,state,trip.kind,trip.onlyWorldWater,true)
+        trip.stage="inspect"
+        if nextTarget then
+            Controller.scoutTrace(player,state,trip,"explore-next",nextTarget.explore and "next-section" or "found-in-place")
+            if tryExcursion(player,state,trip.kind,trip.onlyWorldWater,nil,nextTarget) then return true end
+            why="no-route-to-next-stop"
+        else why="nothing-left-to-look-at" end
+    end
+    if scope then
+        local summary=Places.summary(scope,progress)
+        local list={}
+        for index,room in ipairs(summary.unreached) do
+            if index>6 then list[#list+1]="..."; break end
+            list[#list+1]=tostring(room.name~="" and room.name or room.id).."@"..room.z..": "..room.reason
+        end
+        Log.event(player,"explore.done","need",trip.kind,"why",why,"rooms",summary.rooms,"floors",summary.floors,
+            "sections",summary.sections,"visited",summary.visited,"legs",summary.legs,"unreached",#summary.unreached,
+            "reasons",#list>0 and table.concat(list," | ") or nil)
+    end
+    trip.stage="care"
+    state.careNotice="Looked through the rooms of this building. Returning before trying anything else."
+    return false
+end
+
 -- At a witnessed stop, share the same owned supply/fixture admission as
 -- normal care. No sleep, speculative loot, practice, or waiting in the field.
 -- Reopen a need only for measurably incomplete portions. Eight witnessed turns
@@ -3401,10 +3514,10 @@ function Controller.continueErrands(player,state,now)
         and not player:tooDarkToRead() and stock("literature") or false
 end
 
--- Recovery has no owed XP turn. Only consider blind MP inspection after
+-- Recovery has no owed XP turn. Only consider blind inspection (and the walk through the rooms) after
 -- known care and optional native relief have both had their opportunity.
 function Controller.lookInside(player,state,boredom)
-    if not isClient() or not Options.searchNearby()
+    if not Options.searchNearby()
             or state.noConfirmedFood and Controller.hungerOpportunity(player,state) then return false end
     state.recoveryUnknown=true
     local started=false
@@ -5368,6 +5481,8 @@ function Controller.update(player)
         LifestyleCare.reject(state,target,now)
         Controller.forgetScoutStop(state,target)
         trip.stage="care"
+    elseif trip and trip.stage == "inspect" and trip.target.explore then
+        if Controller.exploreSettle(player,state,trip,now) then return end
     elseif trip and trip.stage == "inspect" then
         local exact=trip.exactStorage
         local inspectReason
@@ -5395,9 +5510,12 @@ function Controller.update(player)
                 return
             end
         end
+        -- A container that looked empty is decided by its verdict (a recheck is scheduled in
+        -- ScoutMemory), so it is not also rejected until the navigation changes.
+        local decided=trip.target.unknown and not inspectReason and Controller.noteLookedEmpty(player,state,trip,now)
         Controller.forgetScoutStop(state,trip.target)
-        local reject=not exact or not trip.target.remembered or trip.target.storageScoped
-        local retry=reject and Controller.rejectScoutInspection(state,trip,now) or "forget-remembered-source"
+        local reject=not decided and (not exact or not trip.target.remembered or trip.target.storageScoped)
+        local retry=decided and "looked-empty-verdict" or reject and Controller.rejectScoutInspection(state,trip,now) or "forget-remembered-source"
         Controller.scoutTrace(player,state,trip,"inspect-ended",(inspectReason or (trip.target.unknown
             and "no-usable-stock-confirmed-before-timeout" or "selected-supply-unusable"))
             .." retry="..retry)

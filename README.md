@@ -73,9 +73,9 @@ Under **Settings**, choose how far each practice should go in **Training both**,
 
 ### How far care may reach
 
-**Look for supplies** has three answers: **Walk to nearby supplies** (default, within the search radius), **Only what is within reach**, and **Only what you carry**. The radius defaults to 10 tiles and can be 2 to 30 in Mod Options.
+**Look for supplies** has three answers: **Walk to nearby supplies** (default, within the search radius), **Only what is within reach**, and **Only what you carry**. The radius defaults to 10 tiles and can be 2 to 30 in Mod Options; it applies outdoors. Indoors the search is the whole building the survivor stands in (every room joined by doors, openings and stairs, on every floor the stairs reach), with **Indoors, search** (whole building, this floor, this room) and **floors up / down to search** (no limit by default) in Mod Options. A barricaded or sealed inside door is a wall (an ordinary locked one opens from inside, as the game allows), and other buildings are not searched.
 
-On a trip Second Nature walks with the game's own pathfinding to a loaded square on the same floor, rechecks access and safety there, uses what it came for, returns borrowed items at the source, and walks back to the training spot. If fast-forward was on, it is restored on arrival. It never opens or unlocks doors, enters vehicles, breaks windows, or moves loot remotely. Locked, safehouse, moving-vehicle and unsafe-corpse storage is skipped.
+On a trip Second Nature walks with the game's own pathfinding (down or up the building's own stairs when the supply is on another floor) to a loaded square, rechecks access and safety there, uses what it came for, returns borrowed items at the source, and walks back to the training spot. If fast-forward was on, it is restored on arrival. It never opens or unlocks doors, enters vehicles, breaks windows, or moves loot remotely. Locked, safehouse, moving-vehicle and unsafe-corpse storage is skipped.
 
 A source that failed is left alone until its surroundings change, and each further failure lengthens the wait. When the game finds no path to two things in the same room, the rest of that room is ruled out with them, and the next known source is tried from where the survivor already is. Opening unknown containers is limited to three fruitless trips per need before backing off.
 

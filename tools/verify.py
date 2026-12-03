@@ -76,7 +76,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("consumable-contracts", "consumables.lua"), ("supply-policy-contracts", "supply_policy.lua"),
                          ("water-source-contracts", "water_sources.lua"), ("fluid-transfer-contracts", "fluid_transfers.lua"),
                          ("pain-policy", "pain_care.lua"), ("pain-supplies", "pain_supplies.lua"),
-                         ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua")):
+                         ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
+                         ("places", "places.lua"), ("places-trip", "places_trip.lua")):
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua"):
             suite.append(str(game.expanduser().resolve() / "media"))
@@ -151,7 +152,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-consumable-contracts", "consumables.lua"),
                                      ("native-water-source-contracts", "water_sources.lua"),
                                      ("native-fluid-transfer-contracts", "fluid_transfers.lua"),
-                                     ("native-nearby-contracts", "nearby.lua")):
+                                     ("native-nearby-contracts", "nearby.lua"),
+                                     ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua")):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
                     suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua") else reference_root

@@ -600,12 +600,14 @@ function Supplies.scoutProbe(player,kind,rejected)
     end
 end
 
--- Read only already-replicated stock of this recalled stop. MP's empty list
--- is never proof of emptiness; observing positive contents needs no request.
+-- Read only already-replicated stock of this recalled stop; observing positive contents
+-- needs no request. A container the game has explored with nothing in it is empty, on a
+-- client too (world containers stream in explored, with their contents), so the stop is
+-- obsolete; an unexplored one is merely unknown, not obsolete.
 function Supplies.scoutedStock(player,kind,container,rejected)
     local items=container:getItems()
     local size=items:size()
-    if size==0 then return false,container:isExplored() and not isClient() end
+    if size==0 then return false,container:isExplored() end
     local probe=Supplies.scoutProbe(player,kind,rejected)
     for i=0,math.min(size,128)-1 do
         if probe({item=items:get(i),container=container}) then return true end

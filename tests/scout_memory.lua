@@ -277,4 +277,39 @@ test("new measurements replace only that origin; malformed ones and old excess o
     for _,t in ipairs(mem.water[1].times) do for _,n in pairs(t) do assert(type(n)=="number") end end
 end)
 
+-- What a visit to a container decided. The times are the module's contract, worked out here:
+-- the first empty look is checked once more after ten minutes (600000 ms), the second stands.
+local function bin(items)
+    local c={items=items or {}}
+    function c:getItems() return {size=function()return #c.items end,get=function(_,i)return c.items[i+1]end} end
+    return c
+end
+test("an empty look is remembered, rechecked once after ten minutes, then final",function()
+    local mem={}
+    local c=bin()
+    assert(M.verdict(mem,"6:1:1",c,0)==nil,"no look, no verdict")
+    assert(M.lookedEmpty(mem,"6:1:1",c,1000))
+    assert(M.verdict(mem,"6:1:1",c,1000)=="looked")
+    assert(M.verdict(mem,"6:1:1",c,1000+599999)=="looked","not yet at nine minutes fifty-nine")
+    assert(M.verdict(mem,"6:1:1",c,1000+600000)=="recheck","due at ten minutes")
+    assert(M.lookedEmpty(mem,"6:1:1",c,700000))
+    assert(M.verdict(mem,"6:1:1",c,700000+10*3600*1000)=="empty","the second empty look stands for good")
+end)
+test("anything in it, another container or a clock that went back ends or ignores the verdict",function()
+    local mem={}
+    local c=bin()
+    M.lookedEmpty(mem,"k",c,5000)
+    assert(M.verdict(mem,"k",bin(),5000)==nil and M.verdict(mem,"k",c,5000)=="looked",
+        "a reloaded or twin container has none of its own and does not end this one's")
+    assert(M.verdict(mem,"k",c,4000)==nil,"time never runs backwards")
+    M.lookedEmpty(mem,"k",c,5000)
+    c.items[1]={}
+    assert(M.verdict(mem,"k",c,5000)==nil,"an item in it ends the verdict")
+    c.items={}
+    assert(M.verdict(mem,"k",c,5000)==nil,"and it stays ended")
+    assert(not M.lookedEmpty({}, 7, c, 1) and not M.lookedEmpty(nil, "k", c, 1) and not M.lookedEmpty({}, "k", nil, 1) and not M.lookedEmpty({}, "k", c, 0/0))
+    M.lookedEmpty(mem,"k",c,6000); M.forgetVerdict(mem,"k")
+    assert(M.verdict(mem,"k",c,6000)==nil)
+end)
+
 print("scouting fixture memory: "..n.." passed; no save, route, receipt, or permission emulation")

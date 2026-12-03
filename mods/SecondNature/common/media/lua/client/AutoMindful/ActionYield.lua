@@ -319,11 +319,13 @@ end
 
 function ActionYield.leftArea(state, player, ownWalk)
     local square = player:getSquare()
-    if not square or not state.motionZ or state.motionZ ~= square:getZ() then return true end
+    if not square or not state.motionZ then return true end
+    -- Our own walk may take the building's stairs; anyone else's change of floor is not ours.
     if ownWalk then
         ActionYield.rememberPosition(state, player)
         return false
     end
+    if state.motionZ ~= square:getZ() then return true end
     local dx, dy = player:getX() - state.motionX, player:getY() - state.motionY
     return dx * dx + dy * dy > 1.5 * 1.5
 end

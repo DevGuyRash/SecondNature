@@ -159,8 +159,12 @@ assert(#Nearby.scan(player,origin,10).unknownTargets==1 and #Nearby.scan(player,
 assert(not find("literature").unknown, "positive observed contents usable even while unexplored")
 unknown.explored=true; refresh(); assert(#Nearby.scan(player,origin,10).unknownTargets==0)
 unknown.items={}; refresh(); assert(not find("food"), "confirmed SP explored empty is empty")
-client=true; refresh(); assert(find("food").unknown, "MP explored empty remains unconfirmed")
-now=1000000; assert(find("food").unknown, "elapsed time never proves MP empty")
+-- Measured in the real game (B42.22.2 multiplayer client): every world container arrives already
+-- explored, with its contents, as its chunk streams in, the empty ones included. Explored with
+-- nothing in it is therefore empty on a client too; only an unexplored one is unknown.
+client=true; refresh(); assert(not find("food"), "MP explored empty is empty, not unknown")
+now=1000000; assert(not find("food"), "elapsed time never turns an explored empty container back into unknown")
+assert(#Nearby.scan(player,origin,10).unknownTargets==0 and #Nearby.scan(player,origin,10).emptyTargets==1)
 unknown.items={item({unsafe=true,food=true})}; refresh()
 assert(not find("food"), "MP explored nonempty with only unsafe stock is not an unknown target")
 unknown.explored=false; refresh(); assert(find("food").unknown, "unexplored nonempty still unknown")
@@ -189,12 +193,12 @@ do
     local sibling=find("literature",10,{[first.key]=true})
     assert(sibling and sibling.storageScoped and sibling.container~=first.container and sibling.square==first.square,
         "Rejecting one verified shelf must not hide suitable contents of its same-tile sibling")
-    client=true; a.items,b.items={},{}; refresh()
+    client=true; a.items,b.items={},{}; a.explored,b.explored=false,false; refresh()
     local unknownFirst=find("literature")
     assert(unknownFirst and unknownFirst.unknown and unknownFirst.storageScoped)
     local unknownSibling=find("food",10,{[unknownFirst.key]=true})
     assert(unknownSibling and unknownSibling.unknown and unknownSibling.container~=unknownFirst.container,
-        "Both MP empty lists are unconfirmed, with rejection scoped to the concrete source")
+        "Both unexplored containers are unknown, with rejection scoped to the concrete source")
     bo.spriteName=ao.spriteName
     refresh()
     local ambiguous=find("literature")
@@ -289,7 +293,7 @@ part.id="TruckBedOpen"; part.zeroCapacity=true; part.uninstalled=true; refresh()
 part.zeroCapacity=false; part.uninstalled=false; client=true; area.noLoot=true; refresh()
 assert(not find("literature"), "vehicle area safehouse protected")
 area.noLoot=false; center.noLoot=true; refresh(); assert(not find("literature"), "vehicle center safehouse protected")
-center.noLoot=false; part.inventory.items={}; refresh()
+center.noLoot=false; part.inventory.items={}; part.inventory.explored=false; refresh()
 assert(find("food").unknown and find("food").part==part, "unknown MP vehicle contents are scoutable")
 assert(find("food").key=="unknown:8:0:0:vehicle:12:0")
 assert(not find("food",10,{["unknown:8:0:0:vehicle:12:0"]=true}))
@@ -357,6 +361,7 @@ do
     local Route=require "AutoMindful/SurvivalRoute"
     local a=object(square(3,0),{}).containers[1]
     local b=object(square(4,0),{}).containers[1]
+    a.explored,b.explored=false,false
     local door=object(square(1,0)); door.kind="IsoDoor"
     function door:IsOpen() return self.open end
     local rejected={}

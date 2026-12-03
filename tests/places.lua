@@ -69,14 +69,17 @@ assert(Places.scope(up.sq, {mode="building", down=1}).key ~= scope.key, "the cac
 assert(Places.together(up.sq, square(8, 8, 0)) and not Places.together(up.sq, square(11, 1, 0)))
 print("PASS the home place: rooms joined by doors, openings and stairs, caps and narrower scopes, ladder-only attic excluded")
 
--- A barricaded or forceLocked inside door is a wall; a pantry with another way in is still in the place.
--- An ordinary locked inside door is not: the game opens it from the room on either side for a survivor
--- who is inside (IsoDoor.couldBeOpen / canBeOpenFromInside, Build 42.22.2 bytecode).
+-- A locked inside door is a wall, as the plan says (the game would open it from inside; the plan still says wall): the
+-- pantry with another way in is still in the place, and with every door locked it is kept out and reported.
+house()
+edge("locked", 4, 2, 5, 2, 0)
+assert(Places.scope(player(1, 1, 1).sq, {mode="building"}).byId["pantry@0"], "the kitchen door still leads in")
 house()
 edge("locked", 4, 2, 5, 2, 0)
 edge("locked", 7, 4, 7, 5, 0)
-assert(Places.scope(player(1, 1, 1).sq, {mode="building"}).byId["pantry@0"], "locked inside doors open from inside: the pantry is in the place")
-print("PASS an ordinary locked inside door is a way through for a survivor inside")
+local lockedIn = Places.scope(player(1, 1, 1).sq, {mode="building"})
+assert(not lockedIn.byId["pantry@0"] and lockedIn.byId["kitchen@0"], "every door locked is a wall")
+print("PASS a locked inside door is a wall, as the plan says")
 for _, sealedKind in ipairs({"barricaded", "forced"}) do
     house()
     edge(sealedKind, 4, 2, 5, 2, 0)

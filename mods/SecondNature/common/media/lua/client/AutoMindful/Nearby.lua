@@ -107,7 +107,9 @@ local function collector(player, result)
         -- Food that is there but no use says why (a can opener, say): the forecast names it.
         if not description.food and not description.water and description.reason and instanceof(item, "Food") then
             result.unusable = result.unusable or description.reason
-            result.unusables[#result.unusables + 1] = stamp({reason = description.reason})
+            -- With where it was, so the forecast can ask the same questions of it as of the food it would fetch.
+            result.unusables[#result.unusables + 1] = stamp({reason = description.reason, square = square,
+                key = scopedKey or key(square), part = part, shut = shut, item = item})
         end
         if description.needsVessel and (description.food or description.water) then
             result.potentialBulk = result.potentialBulk + 1
@@ -262,8 +264,9 @@ local function neighbourPart(player, scope, origin, force)
             and now - cached.time < offFloorMs then
         return cached.result
     end
-    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil, 12)
-        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil, 12)
+    -- Nearest first, none left out: the scan runs until its tile budget is spent, not up to a fixed number of buildings.
+    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil)
+        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil)
     -- Exact tiles: only what is within the distance of the doors (of the survivor, outdoors).
     local exact = settings.area == "tiles"
     local reach = settings.buildingDistance
@@ -300,6 +303,22 @@ local function neighbourPart(player, scope, origin, force)
         if budget <= 0 then break end
     end
     part.inside = inside
+    -- A section of a building next door (an 8x8 piece of a room) touches the distance when any of it is within the reach of
+    -- a door (or of the survivor, outdoors): the waypoints of an exact-tiles search are held to that too.
+    part.insideSection = exact and function(section)
+        local x1, y1, x2, y2 = section.x1, section.y1, section.x2 - 1, section.y2 - 1
+        local function away(px, py)
+            local dx, dy = math.max(x1 - px, 0, px - x2), math.max(y1 - py, 0, py - y2)
+            return dx * dx + dy * dy
+        end
+        if scope then
+            for _, door in ipairs(Places.doors(scope.place)) do
+                if away(door.x, door.y) <= reach * reach then return true end
+            end
+            return false
+        end
+        return away(origin:getX(), origin:getY()) <= reach * reach
+    end or nil
     neighbourCache[player] = {id = id, client = isClient(), time = now, result = part}
     return part
 end
@@ -396,6 +415,7 @@ local function scanNearby(player, originSquare, radius, force)
     if others then
         absorb(result, others)
         result.neighbours, result.neighbourRooms, result.neighbourInside = others.scopes, others.scannedRooms, others.inside
+        result.neighbourSection = others.insideSection
     end
     if part then
         absorb(result, part)
@@ -559,7 +579,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
                 local id = "unknown:" .. exploreKey
                 return SurvivalRoute.blocked(rejectedTargets, id, {key = id}, routeLayout, now)
             end,
-            within = not outsideTag and snapshot.exact and function(section)
+            within = outsideTag and snapshot.exact and snapshot.neighbourSection or not outsideTag and snapshot.exact and function(section)
                 local dx = math.max(section.x1 - ox, 0, ox - section.x2 + 1)
                 local dy = math.max(section.y1 - oy, 0, oy - section.y2 + 1)
                 return dx * dx + dy * dy <= reach * reach
@@ -656,6 +676,10 @@ function Nearby.fetchable(player, area, rejected)
             local id = (listName == "unknownTargets" and "unknown:" or kind .. ":") .. entry.key
             if SurvivalRoute.blocked(rejected, id, entry, area.routeLayout, now) then return false end
         end
+        -- A whole room that approaches failed on is left alone as the search leaves it alone.
+        if rejected and entry.square and SurvivalRoute.roomBlocked(rejected, entry.square, player:getSquare(), area.routeLayout, now) then
+            return false
+        end
         return true
     end
     local copy = {}
@@ -666,8 +690,13 @@ function Nearby.fetchable(player, area, rejected)
         for _, entry in ipairs(area[name] or {}) do if allowed(entry, kinds[name], name) then kept[#kept + 1] = entry end end
         copy[name] = kept
     end
-    -- What the lists no longer hold no longer explains or warns.
-    copy.unusable = copy.unusables[1] and copy.unusables[1].reason or nil
+    -- What the lists no longer hold no longer explains or warns: an unusable food is asked the same questions.
+    local keptUnusable = {}
+    for _, entry in ipairs(area.unusables or {}) do
+        if allowed(entry, entry.key and entry.square and "food" or nil, "unusables") then keptUnusable[#keptUnusable + 1] = entry end
+    end
+    copy.unusables = keptUnusable
+    copy.unusable = keptUnusable[1] and keptUnusable[1].reason or nil
     local bulk, seen = 0, {}
     for _, name in ipairs({"food", "water"}) do
         for _, entry in ipairs(copy[name]) do

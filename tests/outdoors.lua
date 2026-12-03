@@ -5,7 +5,7 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 next = nil
 package.loaded["AutoMindful/Consumables"] = {inspect = function(_, item)
-    return {food = item.food == true, water = item.water == true}
+    return {food = item.food == true, water = item.water == true, reason = item.reason}
 end}
 package.loaded["AutoMindful/Supplies"] = {scoutProbe = function()
     return function(entry) return entry.item and not entry.item.unsafe end
@@ -446,13 +446,30 @@ do
     local hidden = W.world().cells["10:7:0"]
     W.world().cells["10:7:0"] = nil
     assert(Outdoors.settle(p) == 1, "out of sight: the record is kept")
-    assert(Outdoors.nextDoor(p) == nil, "and not acted on while it cannot be seen")
+    assert(Outdoors.nextDoor(p, nil, {path = {["9:7:0"] = true}}) == nil, "and not acted on while it cannot be seen")
     W.world().cells["10:7:0"] = hidden
-    assert(Outdoors.settle(p) == 1 and Outdoors.nextDoor(p), "back in sight, still there to shut")
+    assert(Outdoors.settle(p) == 1 and Outdoors.nextDoor(p, nil, {path = {["9:7:0"] = true}}), "back in sight, still there to shut")
     door.open = false
     assert(Outdoors.settle(p) == 0, "seen shut: dropped")
 end
 print("PASS a ledger record whose ground is not loaded is kept")
+
+-- Which ledger doors a trip goes back to: its own (shut ones too, the way in opens them), and an older one only when it
+-- is open and right on this trip's path; an old one elsewhere waits for a trip that passes it.
+do
+    world()
+    local p = person(9, 7)
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
+    door.open = true
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0}, "earlier")
+    assert(Outdoors.nextDoor(p, nil, {tag = "now", path = {["30:30:0"] = true}}) == nil, "an old open door far from the path: left")
+    assert(Outdoors.nextDoor(p, nil, {tag = "now"}) == nil, "no path, no detour")
+    assert(Outdoors.nextDoor(p, nil, {tag = "now", path = {["8:8:0"] = true}}), "an old open door within three tiles of the path")
+    door.open = false
+    assert(Outdoors.nextDoor(p, nil, {tag = "now", path = {["9:7:0"] = true}}) == nil, "an old door that is shut is not gone back for")
+    assert(Outdoors.nextDoor(p, nil, {tag = "earlier"}), "this trip's own, shut as it is (the way in opens it)")
+end
+print("PASS a trip goes back only to its own doors and to old open ones on its path")
 
 -- A car is found again by its script and place, not by the game's short runtime number.
 do
@@ -554,6 +571,23 @@ do
     setting.buildings = false
 end
 print("PASS exploring the next building carries the building's own route limit")
+
+-- ... and, with exact tiles, only toward what is within that distance of the door: the rear room is nine tiles on.
+do
+    world()
+    setting.buildings, setting.area, setting.distance = true, "tiles", 7
+    W.edge("door", 14, 7, 15, 7, 0)
+    local rec = W.record(15, 4, 10, 5)
+    W.room(rec, "front", 15, 4, 5, 5, 0)
+    W.room(rec, "back", 20, 4, 5, 5, 0, true)
+    for y = 4, 8 do W.edge("open", 19, y, 20, y, 0) end
+    local p = person(7, 7)
+    quiet(p, 200)
+    local t = find(p, "food")
+    assert(not (t and t.explore), "no waypoint toward a room that is out of the distance: " .. tostring(t and t.square:getX()))
+    setting.buildings, setting.area, setting.distance = false, "rooms", 15
+end
+print("PASS exact tiles: no waypoint next door beyond the building distance")
 
 -- ------------------------------------------------------------------- crouching, unit
 do
@@ -793,3 +827,204 @@ do
     assert(Outdoors.doorBeside(p, spec) == nil, "nor from another floor")
 end
 print("PASS a door is only queued to be shut when it is open now and the survivor is beside it")
+
+-- ======================================================================= third round
+-- The mod's own actions are the ones queued where they exist (they check again when they complete, on the server too);
+-- the stock ones where they do not.
+do
+    world()
+    local p = person(7, 7)
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
+    local function class(name) return {new = function() return {name = name} end} end
+    ISOpenCloseDoor, ISOpenVehicleDoor, ISUnlockVehicleDoor = class("stock close"), class("stock open"), class("stock unlock")
+    SNCloseDoor, SNOpenVehicleDoor, SNUnlockVehicleDoor = class("sn close"), class("sn open"), class("sn unlock")
+    assert(Outdoors.closeAction(p, door).name == "sn close", "a door is shut by the mod's action")
+    local vehicle = car(12, 7)
+    local leaf = {open = false, locked = true}
+    function leaf:isOpen() return self.open end
+    function leaf:isLocked() return self.locked end
+    local part = {}
+    function part:getDoor() return leaf end
+    function part:getId() return "TrunkDoor" end
+    p.getInventory = function() return {haveThisKeyId = function() return {} end} end
+    local actions = Outdoors.openActions(p, vehicle, part)
+    assert(#actions == 2 and actions[1].name == "sn unlock" and actions[2].name == "sn open", "a locked trunk with its key: the mod's unlock, then its open")
+    SNCloseDoor, SNOpenVehicleDoor, SNUnlockVehicleDoor = nil, nil, nil
+    assert(Outdoors.closeAction(p, door).name == "stock close", "where the mod's class is not there, the stock one")
+    actions = Outdoors.openActions(p, vehicle, part)
+    assert(actions[1].name == "stock unlock" and actions[2].name == "stock open")
+    ISOpenCloseDoor, ISOpenVehicleDoor, ISUnlockVehicleDoor = nil, nil, nil
+end
+print("PASS the mod's own door and car actions are queued where they exist")
+
+-- A zombie that came close a moment ago counts for a dying survivor's yard trip: read fresh, not from the last second's look.
+do
+    world()
+    local p = person(7, 7)
+    quiet(p, 10)
+    assert(Outdoors.gate(p, now, "yard", true), "nothing close: the yard, dying")
+    zombie(11, 7)                                 -- four tiles away, in no list the last look had
+    now = now + 100
+    assert(not Outdoors.gate(p, now, "yard", true), "a zombie four tiles away 100 ms after a clear look stops it")
+end
+print("PASS the dying survivor's yard gate reads proximity fresh")
+
+-- Two cars of one model close together: the ledger finds the one it saved, by its key id, and by being nearest when
+-- no key id was saved.
+do
+    world()
+    local p = person(7, 7)
+    local a, b = car(12, 7), car(14, 7)
+    local function trunk(vehicle, key)
+        local leaf = {open = true}
+        function leaf:isOpen() return self.open end
+        local part = {leaf = leaf}
+        function part:getId() return "TrunkDoor" end
+        function part:getDoor() return self.leaf end
+        vehicle.doors.TrunkDoor = part
+        function vehicle:getScriptName() return "Base.CarNormal" end
+        function vehicle:getKeyId() return key end
+        return part
+    end
+    trunk(a, 11); local partB = trunk(b, 22)
+    Outdoors.noteCar(p, b, partB)
+    local entry = Outdoors.ledger(p).cars[1]
+    local part, vehicle = Outdoors.carPart(entry)
+    assert(vehicle == b and part == partB, "the second car, though the first is listed first")
+    entry.keyId = nil
+    part, vehicle = Outdoors.carPart(entry)
+    assert(vehicle == b, "without a key id, the nearest to where it stood")
+end
+print("PASS two cars of one model are told apart on the ledger")
+
+-- The ledger is sent only when it changes.
+do
+    world()
+    local p = person(9, 7)
+    local sent = 0
+    function p:transmitModData() sent = sent + 1 end
+    client = true
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
+    door.open = true
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
+    assert(sent == 1)
+    for _ = 1, 5 do assert(Outdoors.settle(p) == 1) end
+    assert(sent == 1, "a settle that changes nothing sends nothing")
+    door.open = false
+    assert(Outdoors.settle(p) == 0 and sent == 2, "one that drops a record sends it")
+    client = false
+end
+print("PASS settling the ledger sends it only when it changed")
+
+-- A zombie in view only through a window or in the street is not a zombie in the room.
+do
+    world()
+    local p = person(7, 7)
+    assert(not Outdoors.sightedFromInside(p), "none listed: nothing says where the one in view is")
+    zombie(20, 7)
+    assert(Outdoors.sightedFromInside(p), "one in the street, 13 tiles off: seen from inside")
+    zombies[1].x = 11
+    assert(not Outdoors.sightedFromInside(p), "four tiles from the survivor, at the door: close")
+    zombies[1].x, zombies[1].y = 6, 7
+    assert(not Outdoors.sightedFromInside(p), "in the house with it: not a window")
+    zombies[1].x = 20
+    local q = person(12, 7)
+    assert(not Outdoors.sightedFromInside(q), "a survivor outside is not looking out of a window")
+end
+print("PASS a zombie in the street is told from one in the building")
+
+-- A building at the end of a long street: every building near a door is searched until the tile budget is spent, not the
+-- first twelve.
+do
+    world()
+    setting.buildings, setting.distance = true, 30
+    W.yard(11, 0, 14, 40, 0)
+    for k = 0, 12 do
+        local y = 4 + 2 * k
+        local rec = W.record(15, y, 2, 2)
+        W.room(rec, "shop" .. k, 15, y, 2, 2, 0)
+        W.edge("door", 14, y, 15, y, 0)
+    end
+    W.furniture(16, 28, 0, {W.item({food = true})})           -- in the thirteenth, the farthest
+    local p = person(7, 7)
+    Places.forget(); Nearby.invalidate(p)
+    quiet(p, 200)
+    local list = Places.neighbours(Places.scope(W.square(7, 7, 0)), 30)
+    assert(#list == 13, "all thirteen are found: " .. #list)
+    local t = find(p, "food")
+    assert(t and t.building and t.square:getY() == 28, "and the only food is in the last of them")
+    setting.buildings, setting.distance = false, 15
+end
+print("PASS no building near a door is left out by a fixed cap")
+
+-- Exact tiles next door: a waypoint is held to the distance of the home door, not only the tiles read.
+do
+    world()
+    setting.buildings, setting.distance, setting.area = true, 7, "tiles"
+    W.edge("door", 14, 7, 15, 7, 0)
+    local rec = W.record(15, 4, 10, 5)
+    W.room(rec, "shop", 15, 4, 10, 5, 0)
+    local p = person(7, 7)
+    Places.forget(); Nearby.invalidate(p)
+    quiet(p, 200)
+    local scan = Nearby.scan(p, p:getSquare(), 10)
+    assert(scan.neighbourSection, "exact tiles carry the section test")
+    assert(scan.neighbourSection({x1 = 15, y1 = 4, x2 = 23, y2 = 12}), "the front of the shop is within seven tiles of the door at (9,7)")
+    assert(not scan.neighbourSection({x1 = 18, y1 = 4, x2 = 26, y2 = 12}), "the rear of it is not: nine tiles")
+    setting.buildings, setting.distance, setting.area = false, 15, "rooms"
+end
+print("PASS exact tiles hold a neighbour's waypoints to the building distance")
+
+-- The forecast asks the same questions of a food it cannot use as of the food it would fetch.
+do
+    world()
+    local p = person(7, 7)
+    local vehicle, part, c = car(12, 7)
+    c.items = {{kind = "Food", reason = "needs a can opener"}}
+    local leaf = {open = false, locked = true}
+    function leaf:isOpen() return self.open end
+    function leaf:isLocked() return self.locked end
+    local door = {}
+    function door:getDoor() return leaf end
+    function door:getId() return "TrunkDoor" end
+    function door:getInventoryItem() return {} end
+    function door:getVehicle() return vehicle end
+    vehicle.doors.TrunkDoor = door
+    quiet(p, 200)
+    local scan = Nearby.scan(p, p:getSquare(), 10)
+    assert(scan.unusable, "the raw scan sees food it cannot use")
+    local seen = Nearby.fetchable(p, scan)
+    assert(seen.unusable == nil and #seen.unusables == 0, "in a locked trunk with no key it is not said to be the trouble: " .. tostring(seen.unusable))
+    p.getInventory = function() return {haveThisKeyId = function() return {} end} end
+    seen = Nearby.fetchable(p, scan)
+    assert(seen.unusable == "needs a can opener", "with the key it is")
+    p.getInventory = function() return {haveThisKeyId = function() return nil end} end
+    -- A room that approaches failed on is left alone by the forecast as by the search.
+    local SurvivalRoute = require "AutoMindful/SurvivalRoute"
+    world()
+    p = person(7, 7)
+    local a = W.furniture(6, 1, 0, {W.item({food = true})})
+    local b = W.furniture(7, 1, 0, {W.item({food = true})})
+    local d = W.furniture(8, 1, 0, {W.item({food = true})})
+    -- (One room object per room, as the game has: the rejections are kept by it.)
+    local pantryRoom, hallRoom = W.square(6, 1, 0):getRoom(), p:getSquare():getRoom()
+    for _, x in ipairs({6, 7, 8}) do local sq = W.square(x, 1, 0); function sq:getRoom() return pantryRoom end end
+    function p:getSquare() local sq = self.sq; function sq:getRoom() return hallRoom end; return sq end
+    scan = Nearby.scan(p, p:getSquare(), 10)
+    assert(#scan.food == 3)
+    local rejected = {}
+    local count = 0
+    for _, entry in ipairs(scan.food) do
+        if count < 2 then
+            count = count + 1
+            local target = {}
+            for field, value in pairs(entry) do target[field] = value end
+            target.key = "food:" .. entry.key
+            SurvivalRoute.reject(rejected, target, "food", now)
+            SurvivalRoute.rejectRoom(rejected, target, p:getSquare(), now)
+        end
+    end
+    local kept = Nearby.fetchable(p, scan, rejected)
+    assert(#kept.food == 0, "two failed approaches in the pantry put the whole room aside: " .. #kept.food)
+end
+print("PASS the forecast honours the part, the lock and the whole-room rejection")

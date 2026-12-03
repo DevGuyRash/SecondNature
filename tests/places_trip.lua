@@ -609,17 +609,37 @@ do
     area.food={{}}
     assert(Supplies.place(area).short=="This building","indoor stock only: the building")
     area.food={{outdoor=true}}
-    assert(Supplies.place(area).short=="This building + outside","stock in the yard or a car is outside it")
+    assert(Supplies.place(area).short=="This building +","stock in the yard or a car is more than the building")
+    assert(#Supplies.place(area).short<=16,"the heading fits its column")
+    assert(Supplies.place(area).phrase=="in this building, on 2 floors, and the yard or cars outside","the summary says what")
     area.scope.mode="floor"
-    assert(Supplies.place(area).phrase=="on this floor, and in the yard or cars outside","the yard is not said to be off the floor it may be on")
+    assert(Supplies.place(area).phrase=="on this floor, and the yard or cars outside","the yard is not said to be off the floor it may be on")
     area.scope.mode="building"
     area.food={{outdoor=true,building="a"},{outdoor=true,building="b"},{outdoor=true,building="a"}}
     local both=Supplies.place(area)
-    assert(both.short=="This building + 2" and both.phrase:find("and 2 nearby buildings",1,true),both.short)
+    assert(both.short=="This building +" and both.phrase=="in this building, on 2 floors, and 2 nearby buildings","other buildings: "..both.phrase)
     area.water={{outdoor=true}}
-    assert(Supplies.place(area).short=="This building + outside + 2")
+    assert(Supplies.place(area).short=="This building +" and Supplies.place(area).phrase=="in this building, on 2 floors, and 2 nearby buildings, and the yard or cars outside",
+        Supplies.place(area).phrase)
     area.food,area.water={},{}
     area.neighbours={{},{}}
     assert(Supplies.place(area).short=="This building","buildings searched but nothing of theirs counted are not named")
 end
 print("PASS the Supplies heading names the yard, cars and other buildings only when they are in the numbers")
+
+-- Unloaded ground outside is not warned about when the survivor is indoors and never goes out.
+do
+    newHouse()
+    local Supplies=require "AutoMindful/Supplies"
+    local p=survivor(1,1,0)
+    local area={radius=10,scope={mode="building",floors={0}},food={},water={},literature={},pain={},waterSources={},
+        unknownTargets={},unloadedSquares=3,potentialBulk=0,cooldownLiterature=0,containerCount=0}
+    local function unloaded(report) for _,w in ipairs(report.warnings) do if w:find("not loaded",1,true) then return true end end return false end
+    local before=Options.outdoorTrips
+    Options.outdoorTrips=function() return "quiet" end
+    assert(unloaded(Supplies.report(p,true,true,area)),"going out is allowed: ground that is not loaded may hold supplies")
+    Options.outdoorTrips=function() return "never" end
+    assert(not unloaded(Supplies.report(p,true,true,area)),"never: the yard is not part of what is searched, so no warning about it")
+    Options.outdoorTrips=before
+end
+print("PASS no warning about unloaded ground outside when trips are never")

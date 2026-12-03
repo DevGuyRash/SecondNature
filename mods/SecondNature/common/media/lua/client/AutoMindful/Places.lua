@@ -3,10 +3,10 @@
 -- building records: every room reachable from where the survivor stands through
 -- doors, openings and stairs without stepping outside. Joined stores (an inside
 -- door between them) are one place; two shops that share a record and only open
--- to the street are two. A barricaded or sealed inside door is a wall (breaking
+-- to the street are two. A locked, barricaded or sealed inside door is a wall (breaking
 -- in is never Second Nature's call), and so are windows, ladders and sheet ropes.
--- An ordinary locked inside door is not: the game lets a survivor who is inside
--- open it from the room on either side (IsoDoor.canBeOpenFromInside).
+-- (The game lets a survivor who is inside open a locked door from the room on either side, IsoDoor.canBeOpenFromInside;
+-- the plan still says wall.)
 --
 -- The place model, the 8x8 room sections, the floor penalty and the frontier walk
 -- are ported from the author's own LootBox mod (LootBox/Places.lua, Survey.lua,
@@ -130,15 +130,16 @@ local function contains(room, x, y)
     return false
 end
 
--- A door that is no way through for a survivor already inside. The game opens a locked
--- door from the room on either side of it for anyone who is not outside (IsoDoor
--- couldBeOpen and canBeOpenFromInside, Build 42.22.2), unless the door is barricaded,
--- its sprite says forceLocked, or it carries a mod lock (mod data CustomLock) or a
--- padlock; those stay shut and are walls here.
+-- A door that is no way through for a survivor already inside: the plan counts a locked or barricaded inside door as a
+-- wall (the game itself opens an ordinary locked door from inside, IsoDoor couldBeOpen and canBeOpenFromInside, Build
+-- 42.22.2, but a search that planned on that would be breaking a lock the survivor was not meant to). A locked door,
+-- a barricaded one, one its sprite says is forceLocked, a padlocked one and one with a mod lock (mod data CustomLock)
+-- all stay walls here.
 local function sealed(from, to)
     local door = call(from, "getDoorTo", to)
     if not door then return false end
-    if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true then return true end
+    if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true
+            or call(door, "isLocked") == true or call(door, "isLockedByKey") == true then return true end
     local props = call(door, "getProperties")
     if props and (call(props, "has", "forceLocked") == true or call(props, "Is", "forceLocked") == true) then return true end
     local data = call(door, "getModData")
@@ -373,7 +374,7 @@ local function placeOf(graph, mine)
             if graph.find(inside.index) == root and graph.find(outside.index) ~= root and not listed[outside.id] then
                 listed[outside.id] = true
                 place.walled[#place.walled + 1] = {id = outside.id, name = outside.name, z = outside.z,
-                    reason = "behind a barricaded or sealed door"}
+                    reason = "behind a locked, barricaded or sealed door"}
             end
         end
     end
@@ -585,7 +586,7 @@ end
 -- Other places within `distance` tiles of the points {ox, oy} (a place's doors, or where the survivor
 -- stands): the rest of a joined record that the walk through doors does not connect (two shops that only
 -- open to the street), and other buildings. Each is scoped by the same settings, entered by the
--- ground-floor room nearest to the points. Nearest first, at most `limit`. `home` is the place not to
+-- ground-floor room nearest to the points. Nearest first, at most `limit` when one is given. `home` is the place not to
 -- return. Settings carry over: floors up and down, whole building or floor.
 function Places.around(points, home, distance, settings, limit)
     if not points or #points == 0 or not distance or distance <= 0 then return {} end
@@ -657,7 +658,7 @@ function Places.around(points, home, distance, settings, limit)
         if a.distance ~= b.distance then return a.distance < b.distance end
         return a.scope.key < b.scope.key
     end)
-    while #list > (limit or 30) do table.remove(list) end
+    while limit and #list > limit do table.remove(list) end
     return list
 end
 

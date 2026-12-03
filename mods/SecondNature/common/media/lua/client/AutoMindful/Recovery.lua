@@ -126,6 +126,11 @@ function Recovery.optionalWork(player, state)
         -- The way back in from outside is never optional: stopping it leaves the survivor in the yard (and the car's
         -- door open) for as long as a zombie stays in view.
         if trip.outdoor and trip.stage == "homebound" then return false end
+        -- The way out is optional, whatever the need, unless it is the dying survivor's yard trip and that still passes its
+        -- gate this moment (a zombie in view or close makes it wait, or turn back).
+        if trip.outdoor and trip.stage == "outbound" then
+            return not (trip.urgent and Outdoors.admitted(state.player or player, getTimestampMs(), trip))
+        end
         local speculative = trip.target and (trip.target.unknown or trip.target.explore)
         return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
     end
@@ -283,12 +288,17 @@ function Recovery.parkTrip(state)
     if not trip then return end
     -- Danger on a trip outside: were we followed? Outdoor trips pause, and the survivor shelters or holds.
     if trip.outdoor and state.player then Outdoors.watchDoors(state.player, trip) end
-    -- Only once it is back inside: a zombie met in the yard is the way home's business, checked where it comes in.
+    -- Only once it is back inside its own building after having been out of it (not still indoors on the way out, not
+    -- in the next building's doorway): a zombie met in the yard or next door is the way home's business, checked where
+    -- it comes in.
     local here = state.player and state.player:getSquare()
-    if trip.outdoor and here and Places.at(here) then Recovery.followed(state.player, state, getTimestampMs(), trip) end
+    if trip.outdoor and trip.wasOut and here and trip.origin and Places.holds(here, trip.origin) then
+        Recovery.followed(state.player, state, getTimestampMs(), trip)
+    end
     -- A trip outside keeps what it knows: that it went out, and what it opened (the way home shuts it again).
     if trip.origin and not trip.egressPlan and not state.parkedTrip then
-        state.parkedTrip = {origin=trip.origin, stage="resume-home", outdoor=trip.outdoor, opened=trip.opened}
+        state.parkedTrip = {origin=trip.origin, stage="resume-home", outdoor=trip.outdoor, opened=trip.opened, wasOut=trip.wasOut,
+            tag=trip.tag, path=trip.path}
     end
     state.excursion = nil
 end
@@ -327,7 +337,7 @@ function Recovery.readGuard(player, state)
     if level == "engaged" then return level, reason end
     if state.recovery and player:getVehicle() then
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
-    elseif level == "wary" then state.guard = {level="wary", reason=reason}
+    elseif level == "wary" and not Outdoors.sightedFromInside(player) then state.guard = {level="wary", reason=reason}
     elseif Danger.bleeding(player) then state.guard = {level="bleeding", reason="the survivor is bleeding"} end
     return state.guard and state.guard.level or "clear", state.guard and state.guard.reason
 end

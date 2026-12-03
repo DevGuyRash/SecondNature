@@ -956,6 +956,7 @@ function Supplies.place(area)
     end
     local others = 0
     for _ in pairs(buildings) do others = others + 1 end
+    -- The heading is short (the column is narrow): the place, and a "+" when more than it is counted. The summary says what.
     local short, phrase
     if scope.mode == "room" then
         short, phrase = "This room", "in this room"
@@ -965,11 +966,11 @@ function Supplies.place(area)
         short, phrase = "This building", "in this building"
         if floors > 1 then phrase = phrase .. ", on " .. floors .. " floors" end
     end
-    if yard then short, phrase = short .. " + outside", phrase .. ", and in the yard or cars outside" end
     if others > 0 then
-        local word = others == 1 and "1 nearby building" or (others .. " nearby buildings")
-        short, phrase = short .. " + " .. others, phrase .. " and " .. word
+        phrase = phrase .. ", and " .. (others == 1 and "1 nearby building" or (others .. " nearby buildings"))
     end
+    if yard then phrase = phrase .. ", and the yard or cars outside" end
+    if yard or others > 0 then short = short .. " +" end
     return {short = short, phrase = phrase}
 end
 
@@ -1014,7 +1015,11 @@ function Supplies.report(player, includeNearby, collectNearby, area, collectArea
             report.warnings[#report.warnings + 1] = tostring(report.unknownContainers)
                 .. " container(s) have uninspected or unconfirmed contents. Counts show known supplies, not a guarantee of access."
         end
-        if report.unloadedSquares > 0 then
+        -- Unloaded squares outside count only where the survivor would go: not with outdoor trips never, from inside.
+        local ok, Outdoors = pcall(require, "AutoMindful/Outdoors")
+        local ignoreOutside = ok and type(Outdoors) == "table" and Outdoors.settings().trips == "never"
+            and player:getSquare() and Outdoors.insidePlace(player:getSquare())
+        if report.unloadedSquares > 0 and not ignoreOutside then
             report.warnings[#report.warnings + 1] = "Part of the search area is not loaded; those supplies are unknown."
         end
     end

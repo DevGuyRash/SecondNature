@@ -148,7 +148,7 @@ local radius = settings:getOption("searchRadius") or settings:addSlider("searchR
 -- defaults: the whole building the survivor stands in, every stair-connected floor.
 Options.scopeEntries = {
     {id = "building", label = "Whole building", short = "Building",
-        help = "Every room joined to this one by doors, openings and stairs, on every floor the stairs reach (a barricaded or sealed inside door is a wall; an ordinary locked one is opened from inside, as the game allows)."},
+        help = "Every room joined to this one by doors, openings and stairs, on every floor the stairs reach (a locked, barricaded or sealed inside door is a wall)."},
     {id = "floor", label = "This floor", short = "Floor", help = "Only the rooms of this place on the floor you are on."},
     {id = "room", label = "This room", short = "Room", help = "Only this room, and the rooms open to it with no wall between."},
 }

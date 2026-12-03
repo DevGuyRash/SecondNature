@@ -1044,3 +1044,329 @@ do
     C.stop(p)
 end
 print("PASS a survivor leaving with food in the yard is not told it has none")
+
+-- ======================================================================= third round
+-- The car's access square is the outdoor tile of the front door: arrival at the door is on the home-side tile only. On
+-- the far tile of a door that is shut the way home goes through it first, and shuts it from inside.
+do
+    local vehicle,leaf,c=carWorld(12,7)
+    local area=World.square(10,7,0); vehicle.area=area; c.square=area
+    function area:getVehicleContainer() return vehicle end
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    carTrip(p,c,185,nil,100)
+    for _=1,4 do T.tick(p) end
+    local front=doorBetween(9,7,10,7)
+    assert(count(p,"eat")>=1 and p:getSquare()==origin,"it fetched from the trunk at the door and is home")
+    assert(not front:IsOpen(),"the front door is shut behind it on the way in")
+    assert(#doorLog==2 and doorLog[1].x==10 and doorLog[2].x==9,"shut from outside going out and from inside coming back: "..#doorLog)
+    assert(#p.data.AutoMindfulOpened.doors==0 and not leaf.open,"nothing left on the ledger, the trunk shut")
+    C.stop(p)
+end
+print("PASS a car at the front door: the way home goes through the door and shuts it from inside")
+
+-- A chase met on the first step into the next building, on the way out: the way home carries on (the survivor's own
+-- building is not the shop), the shop's door is not left open, no room is hidden in over there.
+do
+    newYard()
+    World.edge("door",14,7,15,7,0)
+    local rec=World.record(15,4,5,5)
+    World.room(rec,"shop",15,4,5,5,0)
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    local shelfNext=shelf(17,7,0)
+    T.add(shelfNext,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={shelfNext}
+    Options.searchBuildings=function() return true end
+    Outdoors.forget(p,true); doorLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local state=C.stateFor(p)
+    local chased=false
+    p.pauseAt=15                                   -- one look at the world from the first tile inside the shop
+    for _=1,200 do
+        T.tick(p)
+        if p:getSquare():getX()==15 and not chased then chased=true; p.chasing=1; p.zombies=1; zombie(16,7) end
+        if chased and p:getSquare():getX()<=9 and not state.excursion and not state.parkedTrip then break end
+    end
+    Options.searchBuildings=nil
+    assert(chased,"it was in the shop's doorway when the chase began")
+    assert(p:getSquare():getX()<=9,"and went home, not on: "..p:getSquare():getX())
+    assert(not doorBetween(14,7,15,7):IsOpen() and not doorBetween(9,7,10,7):IsOpen(),"both doors shut behind it")
+    assert(not state.shelter or state.shelter.origin,"no room over there was hidden in")
+    C.stop(p)
+end
+print("PASS chased in the next building on the way out: home, both doors shut")
+
+-- Dying of hunger, a zombie in view before the walk out ran: the trip is not taken.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.8; p.hungerMoodle=4
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    Outdoors.forget(p,true); doorLog={}
+    begin(p,true)
+    local state=C.stateFor(p)
+    local exposed=false
+    local farthest=0
+    for _=1,60 do
+        T.tick(p)
+        farthest=math.max(farthest,p:getSquare():getX())
+        if not exposed and state.excursion and state.excursion.stage=="outbound" then
+            exposed=true; p.zombies=1; zombie(18,7)       -- in view, 11 tiles off, after the trip was planned
+        end
+    end
+    assert(exposed,"the trip was planned")
+    -- (The walk double carries the survivor to the tile outside the door in the tick it was queued; the real walk would not
+    -- have got that far.) It does not go on to the crate, eat in the yard, or stay out.
+    assert(farthest<=10 and count(p,"eat")==0,"with a zombie in view it did not go on for the crate ("..farthest..")")
+    assert(p:getSquare():getX()<=9 and not doorBetween(9,7,10,7):IsOpen(),"it is back inside with the door shut")
+    C.stop(p)
+end
+print("PASS dying of hunger: a zombie in view before the walk out ran turns the yard trip back")
+
+-- The same with the zombie close but not in view (heard, so nothing guards): each step of the way out asks again.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.8; p.hungerMoodle=4
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    Outdoors.forget(p,true); doorLog={}
+    begin(p,true)
+    local state=C.stateFor(p)
+    local exposed=false
+    for _=1,60 do
+        T.tick(p)
+        if not exposed and state.excursion and state.excursion.stage=="outbound" then exposed=true; zombie(11,7) end   -- four tiles off, not seen
+    end
+    assert(exposed and count(p,"eat")==0,"a zombie close but unseen turned the dying survivor back before the crate")
+    assert(p:getSquare():getX()<=9 and not doorBetween(9,7,10,7):IsOpen(),"back inside, door shut")
+    C.stop(p)
+end
+print("PASS dying of hunger: each step of the way out asks the gate again")
+
+-- Dying of hunger: known food indoors beats a remembered crate in the yard.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.8; p.hungerMoodle=4
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    local pantry=shelf(6,1,0)
+    T.add(pantry,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate,pantry}
+    Outdoors.forget(p,true)
+    begin(p,true)
+    local state=C.stateFor(p)
+    state.scoutMemory=state.scoutMemory or {}
+    local instance=instanceof
+    function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
+    assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=crate.square.objects[#crate.square.objects],square=crate.square,container=crate},T.now))
+    local first
+    for _=1,40 do
+        T.tick(p)
+        local trip=state.excursion
+        if trip and trip.target and not first then first=trip.target end
+        if first then break end
+    end
+    instanceof=instance
+    assert(first and first.container==pantry and not first.outdoor,"known food in the pantry before the remembered crate, though it is dying")
+    C.stop(p)
+end
+print("PASS dying of hunger: known indoor food before a remembered crate outside")
+
+-- A door left open on the ledger, cleanup begun: the player takes over, and the record and the survivor's place are left
+-- as they are; the walk is not picked up again as if nothing had happened.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=0
+    local origin=p:getSquare()
+    local front=doorBetween(9,7,10,7); front.open=true
+    Outdoors.noteDoor(p,{x=9,y=7,z=0},{x=10,y=7,z=0},{x=7,y=7,z=0})
+    Outdoors.forget(p,true)
+    setting.trips="never"
+    begin(p,true)
+    local state=C.stateFor(p)
+    for _=1,60 do T.tick(p); if state.closing then break end end
+    assert(state.closing,"the cleanup began")
+    p.square=World.square(2,2,0)                      -- the player carries the survivor off
+    state.walkTakenOver=true
+    T.tick(p)
+    assert(state.closing==nil,"a takeover ends the cleanup")
+    assert(#p.data.AutoMindfulOpened.doors==1 and front.open,"the door is still open and still on the ledger")
+    assert(p:getSquare():getX()==2,"and the survivor is not walked back to where the cleanup began")
+    setting.trips="quiet"
+    C.stop(p)
+end
+print("PASS a takeover ends the cleanup and keeps its record")
+
+-- The walk for a cleanup is blocked: the door stays on the ledger, and is shut when the way is clear.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=0
+    p.square=World.square(7,6,0)                      -- not beside the door: it has to walk
+    local front=doorBetween(9,7,10,7); front.open=true
+    Outdoors.noteDoor(p,{x=9,y=7,z=0},{x=10,y=7,z=0},{x=7,y=7,z=0})
+    Outdoors.forget(p,true)
+    setting.trips="never"
+    p.pathBlocked=true
+    begin(p,true)
+    local state=C.stateFor(p)
+    for _=1,80 do T.tick(p) end
+    assert(front.open and #p.data.AutoMindfulOpened.doors==1,"the walk was blocked: the door is open and its record kept")
+    p.pathBlocked=nil
+    T.now=T.now+130000
+    for _=1,80 do T.tick(p); if not front.open and #p.data.AutoMindfulOpened.doors==0 then break end end
+    assert(not front.open and #p.data.AutoMindfulOpened.doors==0,"later, with the way clear, it is shut and the record goes")
+    setting.trips="quiet"
+    C.stop(p)
+end
+print("PASS a blocked cleanup walk keeps the record and tries again later")
+
+-- An old record of the shop's door open: a normal yard trip does not detour to it on the way home.
+do
+    newYard()
+    World.edge("door",14,7,15,7,0)
+    local rec=World.record(15,4,5,5)
+    World.room(rec,"shop",15,4,5,5,0)
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    local crate=shelf(11,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    local shop=doorBetween(14,7,15,7); shop.open=true
+    Outdoors.noteDoor(p,{x=14,y=7,z=0},{x=15,y=7,z=0},{x=7,y=7,z=0},"an earlier trip")
+    Outdoors.forget(p,true); doorLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local farthest,went=0,false
+    for _=1,100 do
+        T.tick(p)
+        farthest=math.max(farthest,p:getSquare():getX())
+        if p:getSquare():getX()>=10 then went=true end
+        if went and p:getSquare()==origin then break end
+    end
+    assert(went and count(p,"eat")>=1 and p:getSquare()==origin,"it fetched and came home")
+    assert(farthest<=11,"without going on to the shop's door: "..farthest)
+    assert(shop.open,"the shop's door waits for a trip that passes it")
+    C.stop(p)
+end
+print("PASS an old open door off the trip's path is not gone back to")
+
+-- Parked while still indoors on the way out: nothing followed it in, so no alert, no hold, no pause.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.5
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    Outdoors.forget(p,true)
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local state=C.stateFor(p)
+    local exposed=false
+    for _=1,40 do
+        T.tick(p)
+        if not exposed and state.excursion and p:getSquare():getX()<=9 then
+            exposed=true; p.zombies=1; zombie(11,7)       -- in view, four tiles off the survivor, outside
+        end
+    end
+    assert(exposed,"the trip was planned with the survivor indoors")
+    assert(not state.shelter,"nothing followed it in: it was never out")
+    for _,alert in ipairs(p.alerts) do assert(not alert.detail:find("followed",1,true),alert.detail) end
+    assert(not Outdoors.paused(p,T.now),"and outdoor trips are not paused for twenty minutes")
+    C.stop(p)
+end
+print("PASS no 'followed back in' while the survivor is still indoors on the way out")
+
+-- Stop outside: the survivor is stood up if Second Nature crouched it.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.5
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    Outdoors.forget(p,true)
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    for _=1,60 do T.tick(p); if p:getSquare():getX()>=10 then break end end
+    assert(p:getSquare():getX()>=10 and p.sneaking,"outside, crouched")
+    C.stop(p); Q.clear(p)
+    assert(not p.sneaking,"Stop stands it up again")
+end
+print("PASS Stop outside stands the survivor up")
+
+-- A car in the survivor's own garage, outdoor trips never: the trunk is shut again too.
+do
+    newYard()
+    local vehicle,leaf,c=newCar(2,5)
+    local center,area=vehicle.center,vehicle.area
+    center.def=World.square(2,5,0).def
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    setting.trips="never"
+    p.available={c}
+    p.inventory.haveThisKeyId=function() return nil end
+    Outdoors.forget(p,true); doorLog={}; carLog={}
+    begin(p,true)
+    for _=1,80 do T.tick(p); if count(p,"eat")>=1 and p:getSquare()==origin then break end end
+    for _=1,6 do T.tick(p) end
+    setting.trips="quiet"
+    assert(carLog[1]=="open","the trunk was opened from beside the car: "..table.concat(carLog,","))
+    assert(carLog[#carLog]=="close" and not leaf.open,"and shut again: "..table.concat(carLog,","))
+    assert(#(p.data.AutoMindfulOpened and p.data.AutoMindfulOpened.cars or {})==0,"nothing left on the ledger")
+    C.stop(p)
+end
+print("PASS a trunk opened in the survivor's own garage is shut again")
+
+-- A zombie only seen through a window does not stop ordinary scouting of known indoor food.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.5; p.hungerMoodle=3
+    local pantry=shelf(6,1,0)
+    T.add(pantry,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={pantry}
+    Outdoors.forget(p,true)
+    begin(p,true)
+    p.zombies=1; zombie(18,7)                          -- in the street, eleven tiles off, in view
+    local state=C.stateFor(p)
+    local Recovery=require "AutoMindful/Recovery"
+    for _=1,80 do T.tick(p); if count(p,"eat")>=1 then break end end
+    assert(count(p,"ISWalkToTimedAction")>=1 and count(p,"eat")>=1,"it walked to the pantry and ate, with a zombie in view outside")
+    assert(Recovery.readGuard(p,state)=="clear","a zombie in the street is no guard")
+    zombies[1].x=6; zombies[1].y=6                      -- in the house with it
+    assert(Recovery.readGuard(p,state)=="wary","one in the building is")
+    C.stop(p)
+end
+print("PASS a zombie seen only from inside does not stop scouting known indoor food")
+
+-- A remembered stop in another building carries the building distance, not the radius.
+do
+    newYard()
+    World.edge("door",14,7,15,7,0)
+    local rec=World.record(15,4,5,5)
+    World.room(rec,"shop",15,4,5,5,0)
+    local p=survivor(); p.values.HUNGER=.5; p.hungerMoodle=2
+    local shopShelf=shelf(17,7,0)
+    T.add(shopShelf,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={shopShelf}
+    Options.searchBuildings=function() return true end
+    Outdoors.forget(p,true)
+    begin(p,true)
+    local state=C.stateFor(p)
+    state.scoutMemory=state.scoutMemory or {}
+    local instance=instanceof
+    function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
+    assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=shopShelf.square.objects[#shopShelf.square.objects],square=shopShelf.square,container=shopShelf},T.now))
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local trip
+    for _=1,40 do T.tick(p); trip=state.excursion; if trip and trip.target then break end end
+    instanceof=instance
+    Options.searchBuildings=nil
+    assert(trip and trip.target and trip.target.remembered,"it set out for the remembered stop")
+    assert(trip.reachBound=="building" and trip.routeLimit==2*Outdoors.settings().buildingDistance,
+        "held to the building distance: "..tostring(trip.reachBound)..","..tostring(trip.routeLimit))
+    C.stop(p)
+end
+print("PASS a remembered stop in another building is held to the building distance")

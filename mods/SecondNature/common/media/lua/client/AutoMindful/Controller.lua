@@ -1114,7 +1114,7 @@ function Controller.recoveryInterruption(player,state,queue)
             or ActionYield.leftArea(state,player,ownWalk or queuedWalk)
         if walking then
             ActionYield.rememberPosition(state,player)
-            state.excursion,state.walkTakenOver,state.parkedTrip=nil,nil,nil
+            state.excursion,state.walkTakenOver,state.parkedTrip,state.closing=nil,nil,nil,nil
         end
     else
         state.motionZ=nil
@@ -1446,6 +1446,7 @@ function Controller.pauseRecovery(player,state,reason,cause)
     PainCare.observeForeign(player,state,queueFor(player),now)
     PainCare.observe(player,state,now)
     state.careHandoff,state.careWait,state.careReleaseSince=nil,nil,nil
+    state.closing=nil -- a cleanup walk is not carried on after the player stepped in (it is begun afresh later)
     yieldToPlayer(player,state,false,cause=="walking",false,reason,cause)
 end
 
@@ -1885,6 +1886,17 @@ end
 -- True when it queued something or settled the trip.
 function Controller.outboundStep(player,state,trip,now,failedPath)
     if failedPath then return false end
+    -- Each step of the way out is taken only while the trip is still admitted (a dying survivor's yard trip is asked
+    -- again here: a zombie in view or close since it was planned turns it back).
+    if trip.urgent and not Outdoors.admitted(player,now,trip) then
+        Controller.scoutTrace(player,state,trip,"outbound-failed","outdoors-closed")
+        trip.exitStep,trip.queueRoute=nil,nil
+        trip.stage="care"
+        state.travelScan=nil
+        state.careNotice="A zombie is close: the trip outside is called off."
+        clearOwned(player,state)
+        return true
+    end
     if trip.exitStep then
         local step=trip.exitStep
         trip.exitStep=nil
@@ -1951,9 +1963,9 @@ function Controller.outdoorTick(player,state)
     if trip and trip.outdoor then
         Outdoors.watchDoors(player,trip)
         -- Where there is no door to shut (a gap in the wall), the check is made at the first step inside.
-        if not trip.entryChecked and (trip.stage=="homebound" or trip.stage=="resume-home") and not trip.doorLeg then
+        if trip.wasOut and not trip.entryChecked and (trip.stage=="homebound" or trip.stage=="resume-home") and not trip.doorLeg then
             local at=player:getSquare()
-            if at and Places.at(at) and not Outdoors.nextDoor(player,trip.doorsDone) then Controller.entryCheck(player,state,trip,now) end
+            if at and Places.at(at) and not Outdoors.nextDoor(player,trip.doorsDone,trip) then Controller.entryCheck(player,state,trip,now) end
         end
         trip=state.active and state.excursion
     end
@@ -2053,17 +2065,19 @@ function Controller.doorStep(player,state,trip,now)
         return false
     end
     trip.doorsDone=trip.doorsDone or {}
-    local entry=Outdoors.nextDoor(player,trip.doorsDone)
+    local entry=Outdoors.nextDoor(player,trip.doorsDone,trip)
     if not entry then
         local here=player:getSquare()
-        if not trip.entryChecked and here and Places.at(here) then return Controller.entryCheck(player,state,trip,now) end
+        if trip.outdoor and trip.wasOut and not trip.entryChecked and here and Places.at(here) then return Controller.entryCheck(player,state,trip,now) end
         return false
     end
     trip.doorEntry=entry
     local spec=Outdoors.doorSpec(entry)
     local at=player:getSquare()
-    local onPair=at and at:getZ()==entry.z and ((at:getX()==entry.ax and at:getY()==entry.ay) or (at:getX()==entry.bx and at:getY()==entry.by))
-    if onPair then Controller.doorArrived(player,state,trip,now); return true end
+    -- Arrived only on the home-side tile: on the far tile of a door that is shut the way home goes through it first
+    -- (the walk opens it), and it is shut from the home side.
+    local onHome=at and at:getZ()==entry.z and at:getX()==entry.hx and at:getY()==entry.hy
+    if onHome then Controller.doorArrived(player,state,trip,now); return true end
     local tile=getCell():getGridSquare(entry.hx,entry.hy,entry.z)
     if not tile then trip.doorsDone[entry.key]=true; trip.doorEntry=nil; return Controller.doorStep(player,state,trip,now) end
     if batch("Going back through the door the trip opened.",function() ISTimedActionQueue.add(leg(ISWalkToTimedAction:new(player,tile))) end) then return true end
@@ -2106,13 +2120,22 @@ function Controller.closeLeftOpen(player,state,now)
         return state.closing~=nil
     end
     if closing and not state.pending then
-        local door=closing.stage=="walk" and Outdoors.doorBeside(player,Outdoors.doorSpec(closing.entry))
+        local entry=closing.entry
+        local door=closing.stage=="walk" and Outdoors.doorBeside(player,Outdoors.doorSpec(entry))
         local close=door and Outdoors.closeAction(player,door)
         if close then
             closing.stage="close"
             if ownBatch(player,state,"travelling","Shutting a door the last trip left open.",function() ISTimedActionQueue.add(close) end) then return true end
         end
-        Outdoors.dropDoor(player,closing.entry.key)
+        -- The record goes only when the door is seen shut or is gone. One still open that the walk did not reach (it was
+        -- blocked) keeps its record and is tried again later, a few times at most.
+        local status=Outdoors.doorStatus(entry)
+        if status=="shut" or status=="gone" then Outdoors.dropDoor(player,entry.key)
+        else
+            state.closeTries=state.closeTries or {}
+            state.closeTries[entry.key]=(state.closeTries[entry.key] or 0)+1
+            state.leftOpenAt=now+120000
+        end
         state.closing=nil
         local back=closing.back and getCell():getGridSquare(closing.back.x,closing.back.y,closing.back.z)
         if back and back~=player:getSquare() and ownBatch(player,state,"travelling","Back to where it was.",function()
@@ -2125,7 +2148,7 @@ function Controller.closeLeftOpen(player,state,now)
     if state.leftOpenAt and now<state.leftOpenAt then return false end
     state.leftOpenAt=now+30000
     if Outdoors.settle(player)==0 then return false end
-    local entry=Outdoors.nextHomeDoor(player)
+    local entry=Outdoors.nextHomeDoor(player,state.closeTries)
     local here=player:getSquare()
     if not entry or not here then return false end
     local tile=getCell():getGridSquare(entry.hx,entry.hy,entry.z)
@@ -2163,7 +2186,9 @@ local function learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
         if purpose then
             local urgent=purpose=="yard" and (kind=="food" or kind=="water") and Needs.critical(player,kind)
             if not Outdoors.gate(player,now,purpose,urgent) then return end
-            target.outdoor,target.radiusBound,target.building=true,true,purpose=="building" or nil
+            target.outdoor=true
+            -- Another building's stop is held to the building distance, not the radius.
+            if purpose=="building" then target.building,target.reachBound=true,"building" else target.radiusBound=true end
         end
         if SurvivalRoute.roomBlocked(state.travelRejected,sourceSquare,square,nil,now) then return end
         if state.travelRejected[key] then
@@ -2218,7 +2243,7 @@ local function arrivedHome(player,state,trip,now)
     -- shelters or holds.)
     if trip.outdoor then
         Outdoors.settle(player)
-        if not trip.entryChecked then Recovery.followed(player,state,now,trip) end
+        if trip.wasOut and not trip.entryChecked then Recovery.followed(player,state,now,trip) end
     end
     Controller.restoreSpeed(trip)
     state.parkedTrip=nil
@@ -2284,9 +2309,10 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
     else
         target = not skipRemembered and learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
         -- Indoors first: a remembered stop outside does not jump what the building has to offer (unless the need is critical).
-        if target and target.outdoor and not critical then
+        -- At critical need only what is known to be there beats it.
+        if target and target.outdoor then
             local indoor=Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected,state.scoutMemory)
-            if indoor and not indoor.outdoor then target=indoor end
+            if indoor and not indoor.outdoor and (not critical or not indoor.unknown) then target=indoor end
         end
         target = target
             or Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected,state.scoutMemory)
@@ -2442,8 +2468,17 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     -- watched against the radius the target was chosen by (up to twice it, through the building's own doors).
     local outing=state.excursion
     outing.outdoor=(prior and prior.outdoor) or target.outdoor or nil
+    if outing.outdoor then
+        outing.purpose=prior and prior.purpose or (target.building and "building" or target.vehicle and "vehicle" or "yard")
+        outing.urgent=prior and prior.urgent
+        if outing.urgent==nil and not prior then
+            outing.urgent=outing.purpose=="yard" and (kind=="food" or kind=="water") and Needs.critical(player,kind) or nil
+        end
+    end
     outing.radius=outing.outing.radius
     outing.opened=prior and prior.opened or nil
+    -- What the trip has done so far goes with it from one leg to the next.
+    if prior then outing.tag,outing.path,outing.wasOut,outing.doorsDone=prior.tag,prior.path,prior.wasOut,prior.doorsDone end
     local exitLeg=target.outdoor and not (prior and prior.outdoor) and Outdoors.exitLeg(player,target) or nil
     -- The longest way it may walk to this target: twice the radius for what the radius chose, and for a car or another
     -- building, the walk to the door plus twice its own distance setting.
@@ -2519,7 +2554,7 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
         end
         -- Whatever happens next, this door is on the ledger: the way back goes through it.
         if exitLeg.door then
-            Outdoors.noteDoor(player,{x=exitLeg.x,y=exitLeg.y,z=exitLeg.z},{x=exitLeg.ox,y=exitLeg.oy,z=exitLeg.z},trip.origin)
+            Outdoors.noteDoor(player,{x=exitLeg.x,y=exitLeg.y,z=exitLeg.z},{x=exitLeg.ox,y=exitLeg.oy,z=exitLeg.z},trip.origin,Outdoors.tagOf(trip))
         end
     end
     -- A synchronous callback may already have yielded or stopped us.
@@ -2612,7 +2647,8 @@ local function returnToOrigin(player, state, now)
     end
     local here = player:getSquare()
     -- From outside: back through what the trip opened (a car's door, each door on the ledger), one decided at a time.
-    if trip.outdoor and not trip.legFailed and not trip.homeFailures and Controller.doorStep(player,state,trip,now) then return true end
+    -- (A car opened in the survivor's own garage is shut again too, though nothing went outside.)
+    if (trip.outdoor or trip.opened) and not trip.legFailed and not trip.homeFailures and Controller.doorStep(player,state,trip,now) then return true end
     if atOrigin(here, trip.origin) then
         arrivedHome(player,state,trip,now)
         return false
@@ -6008,13 +6044,13 @@ function Controller.update(player)
     if endedTraining and state.active and not state.backgroundPractice and not atSkillGoal(player, state) then
         state.cycleUntil = now + ActionYield.cooperativeWindowMs
     end
-    if state.active and state.shelter and not state.pending and returnBorrowed(player, state) then return end
-    if state.active and state.shelter and Controller.shelter(player,state,now) then return end
     -- Out in the open with a zombie only in view, the way home goes on at once (the way back in is not optional work);
-    -- any other trip waits until it is safe.
+    -- any other trip waits until it is safe. Before the shelter hold: a trip still on its way in is finished first.
     if state.parkedTrip and not state.excursion and Controller.mayUnpark(player,state,now) then
         Recovery.unparkTrip(player,state)
     end
+    if state.active and state.shelter and not state.excursion and not state.pending and returnBorrowed(player, state) then return end
+    if state.active and state.shelter and not state.excursion and Controller.shelter(player,state,now) then return end
     -- The way back in from outside is never held for a zombie in view (it is not optional work): on from one batch of
     -- it to the next, not parked in the yard.
     local comingIn=state.excursion and state.excursion.outdoor and (state.excursion.stage=="resume-home" or state.excursion.stage=="homebound")

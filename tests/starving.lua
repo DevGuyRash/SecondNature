@@ -1554,6 +1554,27 @@ test("bleeding with no dressing and only a book in reach clears nothing",functio
     assert(not foreign.stopped,"the work stands: nothing the bleeding guard allows could replace it")
     C.stop(p)
 end)
+-- What "at the controls" means for maps, dialogs and menus: input in the last 15 seconds; after I am
+-- going AFK only deliberate input (a key, a click, a step), so a mouse nudge or jiggler does not count.
+test("attending: 15 seconds of input, and after I am going AFK only deliberate input",function()
+    local ActionYield=require "AutoMindful/ActionYield"
+    local p=T.playerNew()
+    local oldX,oldY,oldDown=getMouseX,getMouseY,isMouseButtonDown
+    local mx=0
+    getMouseX=function() return mx end; getMouseY=function() return 0 end; isMouseButtonDown=function() return false end
+    Presence.touch(p,T.now); Presence.observe(p,T.now)
+    assert(ActionYield.attending(p,T.now+14000) and not ActionYield.attending(p,T.now+15000),"input within 15 seconds")
+    T.now=T.now+20000
+    mx=5; Presence.observe(p,T.now)
+    assert(ActionYield.attending(p,T.now),"not pinned: the pointer is input")
+    Presence.pin(p,true)
+    T.now=T.now+20000
+    mx=9; Presence.observe(p,T.now)
+    assert(not ActionYield.attending(p,T.now),"after I am going AFK the pointer alone is not")
+    Presence.touch(p,T.now)   -- what a key press does for this survivor (Presence.key)
+    assert(ActionYield.attending(p,T.now),"a key is")
+    getMouseX,getMouseY,isMouseButtonDown=oldX,oldY,oldDown
+end)
 -- Mood alone interrupts other work only from its second moodle (boredom 50, unhappiness 45): a little
 -- boredom waits for a free queue, the user's 80% boredom does not.
 test("mood interrupts other work while away only from the second moodle",function()

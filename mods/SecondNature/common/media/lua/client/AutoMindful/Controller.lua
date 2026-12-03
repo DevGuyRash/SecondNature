@@ -67,8 +67,8 @@ local yogaBridgeMs, noXPGameHours, finalPracticeSampleMs = 30000, 6, 1500
 local yogaEnduranceBridge = "yoga-endurance"
 local minRecoveryPracticeMs = 5000
 local interruptBoredom = 30
-local careMenuWait = "Care is paused while the context menu is open. Close it to continue."
-local careWindowWait = "Care is paused while a game window is open. Close it to continue."
+local careMenuWait = "Care is paused while you use the right-click menu. It carries on 15 seconds after your last input, or when you close it."
+local careWindowWait = "Care is paused while you use the map or a dialog. It carries on 15 seconds after your last input, or when you close it."
 local homeNoRoute = "The game found no path back to the original training spot after three attempts. Clear the route and start training again."
 
 -- Persistent Recovery is more sensitive than a training interruption, but
@@ -1127,7 +1127,7 @@ function Controller.recoveryInterruption(player,state,queue)
     end
     if player:isAttacking() then return "Autopilot is waiting for your attacks to finish.","manual-input" end
     if player:isDraggingCorpse() then return "Autopilot is waiting for you to finish moving the corpse.","manual-input" end
-    if state.uiCancelHeld then return "Autopilot is waiting for your game window to close.","inspection-open" end
+    if state.uiCancelHeld then return "Autopilot is waiting while you close the map, menu or dialog.","inspection-open" end
 end
 
 function Controller.recoveryNativeStop(player,state,queue,action,original,...)

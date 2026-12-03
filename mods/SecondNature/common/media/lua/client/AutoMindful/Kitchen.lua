@@ -908,23 +908,41 @@ function Kitchen.meal(player, state, now, preferring)
     return Kitchen.cook(player, state, now, entry, stove, found.food, "meal", found)
 end
 
+-- Whether any powered fridge found has room for this item or weight (not only the nearest).
+local function coldRoom(found, player, what)
+    for _, fridge in ipairs(found.fridges) do
+        if fridge.container:hasRoomFor(player, what) then return true end
+    end
+    return false
+end
+
 -- Cooking practice: when nobody is hungry, raw food from the cupboards is cooked
 -- for Cooking XP and put back cold. "spoiling" takes only what would spoil
 -- within three days; "all" any spare raw food. What is carried stays carried.
-function Kitchen.practice(player, state, now)
+-- `forced` is the Cooking job the player started: the same cooking (food that
+-- would spoil when the setting is Off), without the wait between looks, and
+-- state.cookingEnd says why there is nothing left to do (the job then hands
+-- back to Autopilot).
+function Kitchen.practice(player, state, now, forced)
     local mode = Options.cookTraining()
+    if forced and mode == "off" then mode = "spoiling" end
+    if forced then state.cookingEnd = nil end
+    if forced and not Options.cookMeals() then state.cookingEnd = "Cooking is switched off in Settings." end
     if mode == "off" or not Options.cookMeals() or Kitchen.ledger(player) or Needs.due(player, "food") then return false end
     -- Practice waits for a rested, watered survivor: a lit stove holds up sleep and trips for water.
     if Needs.due(player, "water") or P.stat(player, "FATIGUE") >= Kitchen.policy.tired then return false end
     -- At level 10 there is nothing left to learn.
     local skill = Progress.perk(player, Perks and Perks.Cooking)
-    if skill and skill.capped then return false end
-    if state.practiceNext and now < state.practiceNext and state.practiceNext - now <= Kitchen.policy.practiceMs then return false end
+    if skill and skill.capped then
+        if forced then state.cookingEnd = "Cooking is level 10: nothing left to learn." end
+        return false
+    end
+    if not forced and state.practiceNext and now < state.practiceNext and state.practiceNext - now <= Kitchen.policy.practiceMs then return false end
     state.practiceNext = now + Kitchen.policy.practiceMs
     local found = Kitchen.scan(player, skip(state), now)
     -- A dish from spare ingredients first, when there is a fridge for it afterwards.
     local plan, why
-    if Options.makeSoup() and found.fridges[1] then plan, why = Dish.plan(player, found, "practice", dishHeat(found), skip(state), now) end
+    if Options.makeSoup() and coldRoom(found, player, 1) then plan, why = Dish.plan(player, found, "practice", dishHeat(found), skip(state), now) end
     if why and not plan then
         Log.event(player, "dish.none", "reason", "practice", "bases", why.bases, "ingredients", why.ingredients,
             "noWater", why.dry, "noHeat", why.cold, "cooked", why.cooked, "tooFew", why.few)
@@ -937,11 +955,18 @@ function Kitchen.practice(player, state, now)
     local entry = Kitchen.choose(pool, player)
     local stove = entry and Kitchen.heatFor(found.stoves, entry.item) or nil
     -- The cooked food needs somewhere cold to go back to.
-    local fridge = found.fridges[1]
-    local cold = fridge and entry and fridge.container:hasRoomFor(player, entry.item)
+    local cold = entry and coldRoom(found, player, entry.item)
     Log.event(player, "kitchen.practice", "mode", mode, "raw", #pool, "stoves", #found.stoves, "fridge", cold == true,
         "chosen", entry and Snap.item(entry.item))
-    if not entry or not stove or not cold then return false end
+    if not entry or not stove or not cold then
+        if forced then
+            state.cookingEnd = not entry and (mode == "all" and "No spare raw food is left to cook."
+                    or "No spare raw food that would spoil soon is left to cook.")
+                or not stove and "There is no free powered stove, microwave or grill to cook it on."
+                or "There is no powered fridge with room to put the cooked food in."
+        end
+        return false
+    end
     return Kitchen.cook(player, state, now, entry, stove, pool, "practice", found)
 end
 

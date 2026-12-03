@@ -10,6 +10,7 @@ local Preferences = require "AutoMindful/Preferences"
 local Progress = require "AutoMindful/Progress"
 local Registry = require "AutoMindful/Registry"
 local Theme = require "AutoMindful/Theme"
+local Icons = require "AutoMindful/MenuIcons"
 local Tiers = require "AutoMindful/TierTargets"
 local Wellness = require "AutoMindful/WellnessInfo"
 local Clock = require "AutoMindful/Clock"
@@ -739,7 +740,7 @@ function Views.hud(window)
                 onClick=function()
                     local menu = window:menu()
                     for _, choice in ipairs(entry.choices) do
-                        local option = menu:addOption(choice[2], nil, function() changed(key, choice[1]) end)
+                        local option = Icons.give(menu, menu:addOption(choice[2], nil, function() changed(key, choice[1]) end))
                         if option and choice[1] == value then menu:setOptionChecked(option, true) end
                     end
                 end}

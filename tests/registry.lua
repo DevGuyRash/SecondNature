@@ -204,7 +204,7 @@ do
     assert(Registry.title("meditateTo") == "Meditation" and Registry.title("yogaTo") == "Yoga", "a tier goal is named by its practice")
     assert(Registry.skillsOf("yogaTo")[1].id == "yoga" and Registry.get("yogaTo").needs == "lifestyle")
     assert(Registry.isMode("recovery") and Registry.isMode("treat") and Registry.isMode("both") and Registry.isMode("meditateTo")
-        and not Registry.isMode("cooking") and not Registry.isMode("nothing"), "Cooking practice is an idle step, never a mode to start")
+        and Registry.isMode("cooking") and not Registry.isMode("nothing"), "Cooking starts as Autopilot asked to cook")
     assert(Registry.practiceClass("yoga") == "LSYogaAction" and Registry.practiceClass("meditation") == "LSMeditateAction"
         and Registry.practiceClass("both") == nil)
     assert(Registry.isWorkPhase("yoga") and Registry.isWorkPhase("meditation") and not Registry.isWorkPhase("both")
@@ -224,7 +224,7 @@ end
 -- Adapters call the Controller's existing paths, unchanged ----------------------
 do
     local expected = {yoga={"train", "yoga"}, meditation={"train", "meditation"}, both={"advanceTraining"}, meditateTo={"advanceTierGoal"},
-        yogaTo={"advanceTierGoal"}, recovery={"advanceRecovery", 5}, treat={"advanceTreat", 5}}
+        yogaTo={"advanceTierGoal"}, recovery={"advanceRecovery", 5}, treat={"advanceTreat", 5}, cooking={"advanceRecovery", 5}}
     for id, call in pairs(expected) do
         local seen = {}
         local ctx = {player="p", state="s", now=5}
@@ -235,7 +235,6 @@ do
         assert(#seen == 1 and seen[1][1] == call[1] and seen[1][2] == "p" and seen[1][3] == "s", id)
         assert(seen[1][4] == call[2], id)
     end
-    assert(Registry.get("cooking").run == nil)
     passed("every shipped adapter calls its own existing path with the survivor and state")
 end
 
@@ -342,7 +341,8 @@ do
     assert(ok == false and reason == "This activity cannot be started yet.", tostring(reason))
     assert(C.start(p, "norun", false) == false and not C.status(p).active, "refused, nothing runs as Train Both")
     local _, unknown = C.check(p, "nothing")
-    local _, idle = C.check(p, "cooking")
+    assert(Registry.define({id="idler", kind="training", title="Idler", idle=true}))
+    local _, idle = C.check(p, "idler")
     assert(unknown == "Unknown training mode." and idle == "This activity cannot be started yet.", "an idle step is not a mode")
     -- A run of its own is not enough: the Controller must dispatch it, and it does not yet.
     local ran = 0
@@ -364,7 +364,7 @@ end
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,reloading,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end
@@ -392,7 +392,7 @@ do
     end
     assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true), table.concat(names, "|"))
     assert(other and other.notAvailable, "the menu shows the unavailable one as unavailable")
-    assert(table.concat(names, "|"):find("Yoga and Meditation|Reloading|Declared only|Stub practice|Counted|Autopilot", 1, true), table.concat(names, "|"))
+    assert(table.concat(names, "|"):find("Yoga and Meditation|Cooking|Reloading|Declared only|Stub practice|Counted|Autopilot", 1, true), table.concat(names, "|"))
     passed("the right-click menu offers them with their icons")
 end
 

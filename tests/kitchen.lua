@@ -450,6 +450,48 @@ do
     passed("cooking practice uses spoiling food from the cupboards and puts it back cold")
 end
 do
+    -- The Cooking job the player starts is that practice asked for now: it cooks when the setting
+    -- is Off, does not wait between looks, and says why when there is nothing left to do.
+    squares={}
+    local p=survivor(0,0); local s=state()
+    p.values.HUNGER=0
+    function p:getStats() return {get=function() return 0 end} end
+    function p:getMoodles() return {getMoodleLevel=function() return 0 end} end
+    local oven=stove(1,0)
+    local fridge=T.container(-1,0); fridge.square=square(-1,0)
+    function fridge:getType() return "fridge" end
+    function fridge:isPowered() return true end
+    fridge.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return fridge end}}
+    Options.cookTraining=function() return "off" end
+    assert(not Kitchen.practice(p,s,1000,true) and s.cookingEnd=="No spare raw food that would spoil soon is left to cook.",
+        tostring(s.cookingEnd))
+    local soon=T.add(fridge,food({name="Chicken",rotsAt=2}))
+    s.practiceNext=1200
+    assert(not Kitchen.practice(p,s,1300),"The idle step waits a minute between looks, and is off")
+    assert(Kitchen.practice(p,s,1300,true) and Kitchen.ledger(p).reason=="practice" and Kitchen.ledger(p).item==soon:getID(),
+        "The Cooking job cooks at once, whatever the setting")
+    assert(s.cookingEnd==nil, "cooking, so nothing has ended")
+    run(); Kitchen.settle(p,s,1400,false); s.pending=nil
+    -- Food but nowhere cold to put it back: it says so.
+    local s2=state()
+    local other=T.add(fridge,food({name="Chicken",rotsAt=2}))
+    function fridge:isPowered() return false end
+    Kitchen.ended(p)
+    assert(not Kitchen.practice(p,s2,5000,true) and s2.cookingEnd=="There is no powered fridge with room to put the cooked food in.",
+        tostring(s2.cookingEnd))
+    -- Any fridge with room will do, not only the nearest.
+    function fridge:isPowered() return true end
+    function fridge:hasRoomFor() return false end -- the nearest is full
+    local roomy=T.container(-3,0); roomy.square=square(-3,0)
+    function roomy:getType() return "fridge" end
+    function roomy:isPowered() return true end
+    roomy.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return roomy end}}
+    local s3=state()
+    Kitchen.ended(p)
+    assert(Kitchen.practice(p,s3,9000,true) and s3.cookingEnd==nil,"a full fridge beside a roomy one does not stop the cooking")
+    passed("the Cooking job practises whatever the setting, at once, and says why when it has nothing to do")
+end
+do
     local p=T.playerNew()
     local perk={getXpForLevel=function(_,level) return level*100 end,getTotalXpForLevel=function(_,level) return level*(level+1)*50 end}
     function p:getPerkLevel() return 2 end

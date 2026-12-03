@@ -9,6 +9,7 @@ local Tiers = require "AutoMindful/TierTargets"
 local Theme = require "AutoMindful/Theme"
 local Log = require "AutoMindful/Log"
 local Books = require "AutoMindful/Books"
+local Icons = require "AutoMindful/MenuIcons"
 
 local Jobs = {}
 
@@ -17,7 +18,7 @@ function Jobs.title(status)
     if Registry.tierKind(status.mode) then
         return "Reach " .. (goal and Tiers.label(goal.kind, goal.target) or "a moodle tier")
     end
-    local name = Registry.title(status.mode) or Theme.brand
+    local name = Registry.title(status.cooking and "cooking" or status.mode) or Theme.brand
     if status.plan and status.plan.ids then
         local names = {}
         for _, id in ipairs(status.plan.ids) do names[#names + 1] = Registry.title(id) or id end
@@ -98,7 +99,9 @@ local function add(list, player, status, job, ok, reason)
     -- A plan is Autopilot with chosen activities: they are what is running, and Autopilot alone stays a way to switch to.
     local planned = false
     for _, id in ipairs(status.plan and status.plan.ids or {}) do if id == job.id then planned = true end end
-    job.running = status.active and (planned or status.mode == job.id and not status.plan) or nil
+    -- Cooking is Autopilot asked to cook: it is the running job, and Autopilot a way to switch back to.
+    job.running = status.active and (planned or job.id == "cooking" and status.cooking
+        or status.mode == job.id and not status.plan and not status.cooking) or nil
     list[#list + 1] = job
 end
 
@@ -166,7 +169,8 @@ function Jobs.list(player, status)
             if row.entry.needs == "lifestyle" then
                 if wellness == nil then wellness = row.reason end
             elseif row.ok then addEntry(list, player, status, row)
-            elseif not missing then missing = row.reason end
+            -- Cooking's own refusal (its setting, level 10) is not the missing-Lifestyle sentence.
+            elseif not missing and row.entry.id ~= "cooking" then missing = row.reason end
         end
         local notice = wellness and missing and missing ~= wellness and (wellness .. " " .. missing) or wellness or missing
         return list, Theme.plain(notice)
@@ -217,8 +221,9 @@ function Jobs.fillTiers(menu, player, tiers)
     local function leaf(parent, entry)
         local option = parent:addOption(entry.label, player, Jobs.launch, entry.mode, entry.tier)
         if option then
+            -- The moodle's picture, tinted by tier: Lifestyle has one picture, so the tint tells the tiers apart.
             option.iconTexture, option.color = Tiers.texture(entry.kind, entry.tier)
-            if not option.iconTexture then option.color = nil end
+            if not option.iconTexture then option.color = nil; Icons.give(parent, option) end
         end
     end
     local groups = {}
@@ -231,7 +236,7 @@ function Jobs.fillTiers(menu, player, tiers)
         if #groups > 1 then
             local group = menu:addOption(entry.family, nil, nil)
             if group then
-                group.iconTexture = Theme.icon(entry.icon)
+                Icons.give(menu, group, Theme.icon(entry.icon))
                 parent = ISContextMenu:getNew(menu)
                 menu:addSubMenu(group, parent)
             end

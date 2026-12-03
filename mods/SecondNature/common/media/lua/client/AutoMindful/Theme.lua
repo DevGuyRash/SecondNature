@@ -93,6 +93,9 @@ function Theme.file(path)
     return cache[path]
 end
 
+-- A texture the game itself ships, by its own name ("Item_Pan", "Quest_Failed").
+function Theme.game(name) return lookup(name) end
+
 function Theme.icon(name)
     return Theme.file("media/ui/AutoMindful/" .. name .. ".png") or lookup(Theme.stock[name]) or lookup("media/ui/Perks/" .. name .. ".png")
 end

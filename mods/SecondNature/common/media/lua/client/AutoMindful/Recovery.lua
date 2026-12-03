@@ -1265,7 +1265,11 @@ function Recovery.advance(player, state, now)
     -- What the player chose to train (Reloading, for one): after every care step above, so it can never take their place.
     if (state.plan or Receipt.owed(player)) and not (state.plan and Shelter.afterDanger(state, now)) and P.plan(player, state, now) then return end
     -- Practice walks to the cupboards: the same permission as any other look around.
-    if Options.searchNearby() and Recovery.permit(player, state, "explore", now) and Kitchen.practice(player, state, now) then return end
+    -- The Cooking job the player started goes at once, whether or not scouting is on or the player is at the controls;
+    -- everything above it (care) has already had its turn.
+    local asked = state.cooking and not state.guard
+    if (asked or Options.searchNearby() and Recovery.permit(player, state, "explore", now))
+            and Kitchen.practice(player, state, now, state.cooking) then return end
     -- Every need met and nobody at the controls for a while: something useful.
     if Idle.advance(player, state, now) or not state.active then return end
     if not (calm and P.restNaturally(player, state, endurance)) then

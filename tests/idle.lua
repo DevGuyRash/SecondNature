@@ -443,4 +443,64 @@ test("in the evening a sip from what is at hand, once a night",function()
     C.stop(p)
 end)
 
+-- The Cooking job: Autopilot asked to cook ------------------------------------
+
+test("Cooking starts as Autopilot asked to cook, ends into plain Autopilot, and stops like any job",function()
+    local Kitchen=require "AutoMindful/Kitchen"
+    local Jobs=require "AutoMindful/Jobs"
+    local Registry=require "AutoMindful/Registry"
+    local Alerts=require "AutoMindful/Alerts"
+    local realNotice,notice=Alerts.notice,nil
+    Alerts.notice=function(_,title,detail) notice=title..": "..detail end
+    local keepGate=Presence.policy.explore
+    Presence.policy.explore=10^9 -- the 30-second wait for a quiet player: the Cooking job does not wait for it
+    local real,realScan=Kitchen.practice,Kitchen.scan
+    Kitchen.scan=function() return {stoves={},food={},frozen={},fridges={},bases={},ingredients={},vessels={},taps={},ready=0,dishes=0,heats=0,containers={},fuel={},tinder={},starters={},freezers={},heatList={}} end -- the outlook looks too; there is no kitchen in this harness
+    local asked={}
+    local reply
+    Kitchen.practice=function(player,state,now,forced)
+        asked[#asked+1]=forced and true or false
+        if reply and forced then state.cookingEnd=reply end
+        return false
+    end
+    local p=survivor(0); switches.study=false
+    local realMeals=Options.cookMeals
+    Options.cookMeals=function() return false end
+    local ok,why=C.start(p,"cooking",false)
+    assert(not ok and why:find("cook raw food on a stove",1,true),"Cooking needs its setting on: "..tostring(why))
+    Options.cookMeals=function() return true end
+    assert(C.check(p,"cooking"))
+    assert(C.start(p,"cooking",false))
+    local status=C.status(p)
+    assert(status.active and status.mode=="recovery" and status.cooking==true and status.plan==nil,"Autopilot, asked to cook")
+    assert(Jobs.title(status)=="Cooking" and Registry.shown(status)=="cooking")
+    local running={}
+    for _,job in ipairs(Jobs.list(p,status)) do if job.running then running[#running+1]=job.id end end
+    assert(table.concat(running,",")=="cooking","Cooking is the running job, not Autopilot: "..table.concat(running,","))
+    steps(p,6)
+    assert(#asked>0 and asked[1]==true,"the cooking practice is asked for, not left to the idle wait")
+    local _,again=C.launch(p,"cooking",false)
+    assert(C.launch(p,"cooking",false)==false and again=="That is already running.")
+    -- Nothing left to cook: Autopilot carries on, as after a plan.
+    reply="No spare raw food that would spoil soon is left to cook."
+    step(p)
+    status=C.status(p)
+    assert(status.active and status.mode=="recovery" and not status.cooking,"back to plain Autopilot")
+    assert(notice and notice:find("No spare raw food",1,true) and notice:find("Autopilot stays on",1,true),tostring(notice))
+    assert(status.phase~="recovering" or status.message~=notice,"the reason is a notice, not a phase that Autopilot's care could be hiding")
+    asked={}; reply=nil
+    steps(p,6)
+    for _,forced in ipairs(asked) do assert(forced==false,"plain Autopilot never asks for the cooking job") end
+    -- Back to cooking from Autopilot, then to Autopilot from cooking, then Stop.
+    assert(C.launch(p,"cooking",false)); steps(p,6)
+    assert(C.status(p).cooking==true,"switched to cooking")
+    assert(C.launch(p,"recovery",false)); steps(p,6)
+    assert(C.status(p).active and not C.status(p).cooking,"Autopilot again is not blocked as already running")
+    assert(C.launch(p,"cooking",false)); steps(p,6)
+    C.stop(p,"You stopped Second Nature.","player")
+    assert(not C.status(p).active and not C.status(p).cooking)
+    Alerts.notice,Presence.policy.explore=realNotice,keepGate
+    Kitchen.practice,Kitchen.scan=real,realScan; Options.cookMeals=realMeals
+end)
+
 print(n.." idle tests passed")

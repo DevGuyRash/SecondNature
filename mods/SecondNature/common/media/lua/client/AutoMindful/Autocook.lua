@@ -13,6 +13,7 @@ local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
 local Storage = require "AutoMindful/Storage"
 local Theme = require "AutoMindful/Theme"
+local Icons = require "AutoMindful/MenuIcons"
 local colors = Theme.colors
 
 local Autocook = {}
@@ -685,13 +686,13 @@ function Autocook.fill(playerIndex, context, worldobjects)
     end
     if not stove then return end
     if Autocook.watching(stove) then
-        context:addOption(Theme.brand .. ": stop watching the " .. Autocook.kindOf(stove), player, function() Autocook.stop(player, stove, "menu") end)
+        Icons.give(context, context:addOption(Theme.brand .. ": stop watching the " .. Autocook.kindOf(stove), player, function() Autocook.stop(player, stove, "menu") end), "stop")
         return
     end
     local plan, why = Autocook.plan(player, stove)
     local option = context:addOption(Theme.brand .. ": Autocook", player, function() Autocook.start(player, stove) end)
     if not option then return end
-    option.iconTexture = Theme.icon(Theme.defaultIcon)
+    Icons.give(context, option, "autocook")
     local tooltip = ISToolTip:new()
     tooltip:initialise()
     tooltip:setName("Autocook")

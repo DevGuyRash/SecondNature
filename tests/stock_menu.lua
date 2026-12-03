@@ -43,7 +43,7 @@ for round = 1, 3 do
         local tiers = ours:getSubMenu(tier.subOption)
         assert(tier.onSelect == nil and tiers.player == index and tiers:getOptionFromName("Zen").subOption)
         for _, option in ipairs(ours.options) do
-            if option.name ~= "Show window" then assert(option.iconTexture, option.name .. " has an icon") end
+            assert(option.iconTexture, option.name .. " has an icon")
         end
         -- Pooled options must not leak our marks into the next menu.
         root:clear()

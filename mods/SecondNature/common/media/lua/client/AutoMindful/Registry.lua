@@ -359,7 +359,7 @@ end
 -- The entry a status shows as the running job: the first activity of a plan (Autopilot
 -- with chosen activities), else the mode itself.
 function Registry.shown(status)
-    return status.plan and status.plan.ids and status.plan.ids[1] or status.mode
+    return status.plan and status.plan.ids and status.plan.ids[1] or status.cooking and "cooking" or status.mode
 end
 
 -- The entry whose XP bar the strip draws for this status, if any.
@@ -367,6 +367,7 @@ function Registry.progressKind(status)
     local planned = status.plan and status.plan.ids and status.plan.ids[1]
     local owner = planned and Registry.skillsOf(planned)[1]
     if owner then return owner.id end
+    if status.cooking then return "cooking" end
     local entry = Registry.get(status.mode)
     if not entry then return nil end
     local kind = entry.progressKind and entry.progressKind(status)

@@ -10,7 +10,7 @@ Second Nature (formerly AutoMindful) looks after your survivor: food, water, rea
 
 [h2]Autopilot[/h2]
 [list]
-[*][b]Knows whether you are there.[/b] While you or another mod keep the action queue busy, a carried bite or sip goes between two actions; nothing is cancelled or reordered. While you stand around it does small things. Once you are away (3 minutes without input, or [i]I am going AFK[/i]) it does everything it can.
+[*][b]Knows whether you are there.[/b] While you play, a carried bite or sip fits between actions. Full care starts after 15 seconds without input by default. Select [i]I am going AFK[/i] to start it now. [i]Interrupt work for needs while away[/i] lets Autopilot stop queued work for care.
 [*][b]Danger in degrees.[/b] Being chased, touched or on fire: hands off. A zombie in view, a wound or a parked car: it stays where it is but still eats, drinks and bandages.
 [*][b]First aid.[/b] Wounds are treated in the order of the game's doctor menu, the most dangerous first: bleeding, glass and bullets, infections, deep wounds, fractures, burns and dirty dressings. Tweezers, disinfectant, needle and thread, a splint and clean or sterile dressings are fetched first, and stitches and splints come off when the game allows. Between wounds it washes dirty bandages and sterilizes clean ones with alcohol or by boiling them. Everything borrowed goes back where it came from.
 [*][b]One-click first aid.[/b] Treat one wound, or all of them, in one click from the Body tab or the Health tab's right-click menu, or replace a dressing with the clean one you choose. Everything it needs is fetched first.
@@ -43,7 +43,7 @@ Right-click the ground, open Lifestyle's [b]Wellness[/b] menu and choose [b]Seco
 
 The window has [b]Now[/b] (what it is doing and why), [b]Body[/b] (wounds, nutrition, what is coming up), [b]Supplies[/b] (what it knows of nearby), [b]Kitchen[/b] (every stove, grill and fire nearby and what it needs, food, fridges and freezers), [b]Log[/b] (recent decisions and Copy report), [b]Guide[/b], [b]HUD[/b] and [b]Settings[/b]. Drag a corner to resize; double-click it to fit.
 
-Under Supplies, choose how far care may reach: only what you carry, what is within arm's reach, or a short walk to nearby supplies (default 10 tiles). Borrowed items go back where they came from.
+Under Supplies, choose how far to look: inventory, within reach, or a walk. The default covers connected rooms and floors indoors or 10 tiles outdoors. Borrowed items go back where they came from.
 
 [h2]Logs[/h2]
 Decisions, containers and the survivor's state go to [i]Zomboid/Lua/AutoMindful/log-N.txt[/i]. If something goes wrong, use Copy report in the Log tab and include it in your report.

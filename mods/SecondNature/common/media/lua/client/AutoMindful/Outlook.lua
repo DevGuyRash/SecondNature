@@ -23,17 +23,30 @@ local worldHours = Clock.worldHours
 
 function Outlook.realHours(gameHours) return Clock.realSeconds(gameHours * 60) / 3600 end
 
--- Every rise counts; a drop is a meal and starts the next span.
+-- The hunger Mindfulness will still take off, from Lifestyle (nil without it).
+local function mindfulness(player)
+    local ok, Info = pcall(require, "AutoMindful/WellnessInfo")
+    if not ok or type(Info) ~= "table" or type(Info.mindfulnessHunger) ~= "function" then return nil end
+    local good, value = pcall(Info.mindfulnessHunger, player, (Clock.minuteOfDay() or 0) % 1)
+    return good and type(value) == "table" and value or nil
+end
+
+-- Every rise counts; a drop is a meal and starts the next span. Not while Mindfulness is taking hunger off or hunger
+-- sits at zero (the game clamps it there): what the stat does then is not the survivor's own rate, and counting the
+-- flat stretch as rises of nothing would decay the learned rate by a third every hour.
 function Outlook.sample(player, now)
     local hours = worldHours()
     if not hours then return end
+    local held = mindfulness(player)
+    local masked = held and held.minutes and held.minutes > 0
     local mine = rates[player]
     if not mine then mine = {}; rates[player] = mine end
     for kind, name in pairs({food="HUNGER", water="THIRST"}) do
         local value = player:getStats():get(CharacterStat[name])
         local span = mine[kind]
         if not span then span = {hours=0, rise=0}; mine[kind] = span end
-        if span.at and hours > span.at and hours - span.at < 2 and value >= span.value and value < 0.95 then
+        local flat = kind == "food" and (masked or value <= 0.0005)
+        if span.at and hours > span.at and hours - span.at < 2 and value >= span.value and value < 0.95 and not flat then
             span.hours, span.rise = span.hours + hours - span.at, span.rise + value - span.value
             if span.hours >= minimumHours then
                 local measured = span.rise / span.hours
@@ -56,7 +69,7 @@ local function add(total, entry, field)
     return total + math.max(0, d[field] or 0)
 end
 
-local function stock(player, range, boxedIn, skip)
+local function stock(player, range, boxedIn, skip, rejected)
     local near = range ~= "carried"
     local scan = Supplies.scan(player, near, near)
     local result = {food=0, water=0, carriedWater=0, carriedFood=0, endless=false}
@@ -90,7 +103,7 @@ local function stock(player, range, boxedIn, skip)
     fixtures(scan.waterSources)
     if range == "walk" and player:getSquare() and not boxedIn then
         -- Only what it would actually fetch now, under the settings and the outdoor rules.
-        local area = Nearby.fetchable(player, Nearby.scan(player, player:getSquare(), Options.searchRadius()))
+        local area = Nearby.fetchable(player, Nearby.scan(player, player:getSquare(), Options.searchRadius()), rejected)
         if area then
             collect(area.food, "food", "hungerRelief")
             collect(area.water, "water", "thirstRelief")
@@ -125,19 +138,6 @@ local function stock(player, range, boxedIn, skip)
     return result
 end
 
--- The hunger Mindfulness will still take off, from Lifestyle (nil without it).
-local function mindfulness(player)
-    local ok, Info = pcall(require, "AutoMindful/WellnessInfo")
-    if not ok or type(Info) ~= "table" or type(Info.mindfulnessHunger) ~= "function" then return nil end
-    local good, value = pcall(Info.mindfulnessHunger, player, (Clock.minuteOfDay() or 0) % 1)
-    return good and type(value) == "table" and value or nil
-end
-
-local function hoursLeft(player, kind, relief)
-    local current = player:getStats():get(kind == "water" and CharacterStat.THIRST or CharacterStat.HUNGER)
-    return math.max(0, sinkingAt - current + relief) / Outlook.rate(player, kind)
-end
-
 -- Game hours until hunger matters, with the known relief and the Mindfulness still running. Lifestyle takes its hunger
 -- off the current stat each minute and the game clamps hunger at zero, so relief the stat cannot take is lost: hunger
 -- is followed through the minutes it works (drifting up at `rate` an hour, down at 60 x perMinute), floored at zero,
@@ -150,6 +150,11 @@ function Outlook.trouble(current, rate, relief, mind)
     return minutes / 60 + math.max(0, sinkingAt - at + relief) / rate
 end
 
+local function hoursLeft(player, kind, relief)
+    local current = player:getStats():get(kind == "water" and CharacterStat.THIRST or CharacterStat.HUNGER)
+    return math.max(0, sinkingAt - current + relief) / Outlook.rate(player, kind)
+end
+
 local function moodle(player, name)
     return MoodleType[name] and player:getMoodles():getMoodleLevel(MoodleType[name]) or 0
 end
@@ -157,7 +162,8 @@ end
 -- severity 3: would likely kill an unattended survivor. 2: would cost a lot.
 -- 1: worth knowing. Only what is true right now is listed.
 function Outlook.read(player, range, state)
-    local held = stock(player, range, state and (state.boxedIn or state.guard) and true, state and state.kitchenSkip)
+    local held = stock(player, range, state and (state.boxedIn or state.guard) and true, state and state.kitchenSkip,
+        state and state.travelRejected)
     -- Hours to trouble: known food, known relief, and the Mindfulness still running (named, not counted,
     -- when it could be earned again).
     local mind = mindfulness(player)

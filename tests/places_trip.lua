@@ -610,6 +610,9 @@ do
     assert(Supplies.place(area).short=="This building","indoor stock only: the building")
     area.food={{outdoor=true}}
     assert(Supplies.place(area).short=="This building + outside","stock in the yard or a car is outside it")
+    area.scope.mode="floor"
+    assert(Supplies.place(area).phrase=="on this floor, and in the yard or cars outside","the yard is not said to be off the floor it may be on")
+    area.scope.mode="building"
     area.food={{outdoor=true,building="a"},{outdoor=true,building="b"},{outdoor=true,building="a"}}
     local both=Supplies.place(area)
     assert(both.short=="This building + 2" and both.phrase:find("and 2 nearby buildings",1,true),both.short)

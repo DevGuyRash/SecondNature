@@ -165,3 +165,21 @@ do
     C.stop(p)
 end
 print("PASS the farewell alert fires only at severity 3")
+
+-- The learned hunger rate does not decay while hunger sits at zero under a Mindfulness badge: those flat stretches are
+-- not the survivor's own rate (counted as rises of nothing they would take 30% off it every hour).
+do
+    local p=survivor(10)
+    assert(near(Outlook.rate(p,"food"),.02,1e-9))
+    badge(p,0.65,180); p.values.HUNGER=0
+    for _=1,12 do Outlook.sample(p,T.now); hours=hours+.5 end          -- six game hours at the floor, badge running
+    Outlook.sample(p,T.now)
+    assert(near(Outlook.rate(p,"food"),.02,1e-9),"badge running, hunger flat at zero: "..Outlook.rate(p,"food"))
+    badge(p,0,false)
+    for _=1,12 do Outlook.sample(p,T.now); hours=hours+.5 end          -- the badge over, still nothing to take off
+    assert(near(Outlook.rate(p,"food"),.02,1e-9),"hunger at zero with no badge either: "..Outlook.rate(p,"food"))
+    -- Real rises still teach it.
+    for _=1,8 do p.values.HUNGER=p.values.HUNGER+.01; Outlook.sample(p,T.now); hours=hours+.5 end
+    assert(near(Outlook.rate(p,"food"),.02,.003),"and a real rise of 0.02 an hour is the rate: "..Outlook.rate(p,"food"))
+end
+print("PASS the learned hunger rate does not decay while Mindfulness holds hunger at zero")

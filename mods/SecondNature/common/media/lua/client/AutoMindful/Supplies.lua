@@ -965,7 +965,7 @@ function Supplies.place(area)
         short, phrase = "This building", "in this building"
         if floors > 1 then phrase = phrase .. ", on " .. floors .. " floors" end
     end
-    if yard then short, phrase = short .. " + outside", phrase .. " and outside it" end
+    if yard then short, phrase = short .. " + outside", phrase .. ", and in the yard or cars outside" end
     if others > 0 then
         local word = others == 1 and "1 nearby building" or (others .. " nearby buildings")
         short, phrase = short .. " + " .. others, phrase .. " and " .. word

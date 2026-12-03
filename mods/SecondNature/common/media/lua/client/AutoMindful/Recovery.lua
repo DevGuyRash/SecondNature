@@ -282,7 +282,10 @@ function Recovery.parkTrip(state)
     local trip = state.excursion
     if not trip then return end
     -- Danger on a trip outside: were we followed? Outdoor trips pause, and the survivor shelters or holds.
-    if trip.outdoor and state.player then Recovery.followed(state.player, state, getTimestampMs(), trip) end
+    if trip.outdoor and state.player then Outdoors.watchDoors(state.player, trip) end
+    -- Only once it is back inside: a zombie met in the yard is the way home's business, checked where it comes in.
+    local here = state.player and state.player:getSquare()
+    if trip.outdoor and here and Places.at(here) then Recovery.followed(state.player, state, getTimestampMs(), trip) end
     -- A trip outside keeps what it knows: that it went out, and what it opened (the way home shuts it again).
     if trip.origin and not trip.egressPlan and not state.parkedTrip then
         state.parkedTrip = {origin=trip.origin, stage="resume-home", outdoor=trip.outdoor, opened=trip.opened}

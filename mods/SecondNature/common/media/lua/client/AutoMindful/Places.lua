@@ -512,7 +512,8 @@ function Places.doors(place)
                 seen[id] = true
                 doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy}
             end
-        elseif call(inside, "isWallTo", outside) == false and call(inside, "isWindowTo", outside) == false then
+        elseif call(inside, "isWallTo", outside) == false and call(inside, "isWindowTo", outside) == false
+                and call(inside, "isHoppableTo", outside) ~= true then
             -- A gap with no wall at all (a garage, an open frame) is a way out too, with no door to shut.
             seen[id] = true
             doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, gap = true}
@@ -631,17 +632,20 @@ function Places.around(points, home, distance, settings, limit)
             if not (home and graph == home.graph and root == home.root) then
                 local other = placeOf(graph, first)
                 if not seenPlace[other.key] then
-                    -- Reached on the ground: the nearest ground-floor room to any of the points.
+                    -- Reached by a usable way in: the place's own door (or gap) nearest the points, within the distance,
+                    -- and the room it opens into. A wall that happens to be near is no entrance.
                     local entrance, away
-                    for _, room in ipairs(other.rooms) do
-                        if room.z == 0 then
-                            for _, point in ipairs(points) do
-                                local d = roomRectDistance(room, point.ox, point.oy)
-                                if d and (not away or d < away) then entrance, away = room, d end
+                    for _, door in ipairs(Places.doors(other)) do
+                        for _, point in ipairs(points) do
+                            local d = math.sqrt((door.ox - point.ox) ^ 2 + (door.oy - point.oy) ^ 2)
+                            if d <= distance and (not away or d < away) then
+                                for _, room in ipairs(other.rooms) do
+                                    if room.z == door.z and contains(room, door.x, door.y) then entrance, away = room, d end
+                                end
                             end
                         end
                     end
-                    if entrance and away <= distance then
+                    if entrance then
                         seenPlace[other.key] = true
                         list[#list + 1] = {scope = Places.scopeOf(other, entrance, settings), distance = away, entrance = entrance}
                     end
@@ -653,7 +657,7 @@ function Places.around(points, home, distance, settings, limit)
         if a.distance ~= b.distance then return a.distance < b.distance end
         return a.scope.key < b.scope.key
     end)
-    while #list > (limit or 12) do table.remove(list) end
+    while #list > (limit or 30) do table.remove(list) end
     return list
 end
 

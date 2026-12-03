@@ -1,4 +1,4 @@
-# Second Nature (books)
+# Second Nature 0.17.0
 
 - **Skill books are read first when it pays.** Before training a skill, Second Nature works out whether the book's XP multiplier saves more training time than the book takes to read, and reads it first if it does. At Reloading 5, Vol 3 (x4) is read before any training. At Reloading 0, Vol 1 (x1.5) is not: it takes longer to read than it saves.
 - **Reading fills the waits.** When training cannot run (nothing to train with, the skill's gate is closed), it reads the book for that skill instead.

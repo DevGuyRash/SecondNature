@@ -23,6 +23,18 @@ function Grid.reachable(here, square)
     return here == square or not here.canReachTo or here:canReachTo(square)
 end
 
+-- The action that picks one item up off the floor, as the stock world menu queues it (ISWorldObjectContextMenu
+-- onGrabAllWItems): on a client an inventory transfer from the item's floor container (ISGrabItemAction merges the
+-- grabs it is given and transacts only the first world object there); in single player ISGrabItemAction on the world
+-- object, since a dropped item has no container to transfer from.
+function Grid.grabAction(player, item, world)
+    local source = item:getContainer()
+    if isClient() and source then
+        return ISInventoryTransferUtil.newInventoryTransferAction(player, item, source, player:getInventory())
+    end
+    return ISGrabItemAction:new(player, world, 50)
+end
+
 function Grid.containerSquare(container)
     local square = container:getSourceGrid()
     if square then return square end

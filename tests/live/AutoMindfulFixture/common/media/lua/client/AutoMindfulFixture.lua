@@ -325,6 +325,84 @@ local function setupFluidCase(player, mode)
         .. " reason=" .. tostring(report.fluidReason))
 end
 
+-- reloadcase <case>: a survivor with something to train Reloading on, and a line of what the world holds,
+-- so that a stop at any phase can be judged against it (ammo, magazines, guns, in the main inventory and bags).
+local function reloadState(player, label)
+    local counts = {}
+    local function walk(container, where)
+        local list = container:getItems()
+        for index = 0, list:size() - 1 do
+            local item = list:get(index)
+            local kind = item:getFullType()
+            if instanceof(item, "HandWeapon") and item:isRanged() then
+                kind = kind .. "[clip=" .. tostring(item:isContainsClip()) .. ",n=" .. tostring(item:getCurrentAmmoCount())
+                    .. ",chambered=" .. tostring(item:isRoundChambered()) .. "]"
+            elseif item:getMaxAmmo() and item:getMaxAmmo() > 0 then
+                kind = kind .. "[n=" .. tostring(item:getCurrentAmmoCount()) .. "]"
+            end
+            local key = where .. ":" .. kind
+            counts[key] = (counts[key] or 0) + 1
+            if instanceof(item, "InventoryContainer") then walk(item:getInventory(), "bag") end
+        end
+    end
+    walk(player:getInventory(), "main")
+    local names = {}
+    for key, n in pairs(counts) do names[#names + 1] = key .. "=" .. n end
+    table.sort(names)
+    print("[Fixture] reload " .. label .. " xp=" .. tostring(player:getXp():getXP(Perks.Reloading)) .. " level=" .. tostring(player:getPerkLevel(Perks.Reloading))
+        .. " :: " .. table.concat(names, " "))
+end
+
+local function setupReloadCase(player, case)
+    local inventory = player:getInventory()
+    local function add(kind, n) for _ = 1, n or 1 do inventory:AddItem(kind) end end
+    local function loaded(kind, count)
+        local magazine = instanceItem(kind)
+        magazine:setCurrentAmmoCount(count)
+        inventory:AddItem(magazine)
+    end
+    if case == "pistol" then
+        add("Base.Pistol"); loaded("Base.9mmClip", 15); loaded("Base.9mmClip", 15); add("Base.Bullets9mm", 10)
+    elseif case == "revolver" then
+        add("Base.Revolver"); add("Base.Bullets38", 14)
+    elseif case == "revolver3" then
+        -- A revolver holding 3 of its 6, and 14 loose rounds: exactly 3 must end in it, the 14 loose.
+        local gun = instanceItem("Base.Revolver")
+        gun:setCurrentAmmoCount(3)
+        inventory:AddItem(gun)
+        add("Base.Bullets38", 14)
+    elseif case == "partialmag" then
+        -- No bag at all: a spare magazine holding 7 and 20 loose rounds, so the surplus has to be set on the floor.
+        add("Base.Pistol"); loaded("Base.9mmClip", 7); add("Base.Bullets9mm", 20)
+    elseif case == "shotgun" then
+        add("Base.Shotgun"); add("Base.ShotgunShells", 8)
+    elseif case == "seated" or case == "seatedloaded" then
+        -- The only magazine is in the gun, loaded, and the gun chambered (or, "seatedloaded", not chambered).
+        local gun = instanceItem("Base.Pistol")
+        gun:setContainsClip(true)
+        gun:setCurrentAmmoCount(15)
+        gun:setRoundChambered(case == "seated")
+        inventory:AddItem(gun)
+    elseif case == "drum" then
+        local drum = instanceItem("Base.AutoMindfulDrum100")
+        inventory:AddItem(drum)
+        add("Base.Bullets9mm", 150)
+    elseif case == "shotgunloaded" then
+        -- Shells in the tube with nothing chambered: the mod must leave it alone.
+        local gun = instanceItem("Base.Shotgun")
+        gun:setCurrentAmmoCount(3)
+        inventory:AddItem(gun)
+        add("Base.ShotgunShells", 8)
+    elseif case == "bag" then
+        local bag = instanceItem("Base.Bag_DuffelBag")
+        inventory:AddItem(bag)
+        local inner = bag:getInventory()
+        inner:AddItem(instanceItem("Base.9mmClip"))
+        for _ = 1, 20 do inner:AddItem("Base.Bullets9mm") end
+    end
+    reloadState(player, "start " .. tostring(case))
+end
+
 local function progressSnapshot(player)
     local window = AutoMindful.UI.windows[0]
     local status = Controller.status(player)
@@ -573,6 +651,8 @@ Events.OnPlayerUpdate.Add(function(player)
                 for square, sprite in pairs({[here]="floors_rugs_01_52", [east]="floors_rugs_01_53"}) do
                     square:AddTileObject(IsoObject.new(getCell(), square, sprite))
                 end
+            elseif command == "reloadcase" then setupReloadCase(player, line:match("^%S+%s+(%S+)"))
+            elseif command == "reloadstate" then reloadState(player, line:match("^%S+%s+(%S+)") or "now")
             elseif command == "watercase" then startWaterCase(player, line:match("^%S+%s+(%S+)"))
             elseif command == "scoutcase" then startScoutCase(player, line:match("^%S+%s+(%S+)"))
             elseif command == "fluidcase" then setupFluidCase(player, line:match("^%S+%s+(%S+)") or "owned")

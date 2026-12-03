@@ -80,7 +80,7 @@ local function root(context, player, status)
     local option = context:addOption(label, nil, nil)
     if not option then return nil end
     option.autoMindful = true
-    option.iconTexture = Theme.icon(status.active and Registry.icon(status.mode) or Theme.defaultIcon)
+    option.iconTexture = Theme.icon(status.active and Registry.icon(Registry.shown(status)) or Theme.defaultIcon)
     return submenu(context, option)
 end
 

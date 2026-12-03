@@ -67,9 +67,9 @@ local Strip = ISPanel:derive("AutoMindfulStrip")
 function Strip:prerender()
     local window, line = self.window, Theme.line()
     local status = window.status or {}
-    local c = Registry.color(status.mode) or colors.recovery
+    local c = Registry.color(Registry.shown(status)) or colors.recovery
     self:drawRect(0, 0, 3, self.height, 1, c.r, c.g, c.b)
-    local icon = Theme.icon(Registry.icon(status.mode) or Theme.defaultIcon)
+    local icon = Theme.icon(Registry.icon(Registry.shown(status)) or Theme.defaultIcon)
     if icon then self:drawTextureScaledAspect(icon, 8, math.floor((self.height - line) / 2), line, line, 1, 1, 1, 1) end
     local text = status.active and (Theme.plain(status.decisionLabel) or Jobs.title(status)) or "Nothing running"
     local stop = Theme.width("Stop")
@@ -494,7 +494,7 @@ function Window:refresh()
     end
     if self.wasRunning ~= running then self.wasRunning, self.resetFit = running, true end
     if running then self.startError = nil end
-    self.accent = running and Registry.color(self.status.mode) or colors.recovery
+    self.accent = running and Registry.color(Registry.shown(self.status)) or colors.recovery
     self.title = self.geometry.mini and running and Jobs.title(self.status) or Theme.brand
     self.collected = nil
     self.body:setRows(Views[self.view](self))

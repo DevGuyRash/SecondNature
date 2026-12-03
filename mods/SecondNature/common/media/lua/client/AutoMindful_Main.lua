@@ -4,6 +4,7 @@ local Theme = require "AutoMindful/Theme"
 local Log = require "AutoMindful/Log"
 local Presence = require "AutoMindful/Presence"
 local WorldMenu = require "AutoMindful/WorldMenu"
+local ItemMenu = require "AutoMindful/ItemMenu"
 require "XpSystem/ISUI/ISCharacterInfo"
 require("AutoMindful/SkillsPane").install()
 require("AutoMindful/SkillDecay").installTooltip(ISSkillProgressBar)
@@ -60,15 +61,17 @@ if old then
         Events.OnSave.Remove(old.save)
         Events.EveryOneMinute.Remove(old.flushDue or old.save)
     end
+    if old.itemMenu and Events.OnFillInventoryObjectContextMenu then Events.OnFillInventoryObjectContextMenu.Remove(old.itemMenu) end
     if old.autocookMenu then Events.OnFillWorldObjectContextMenu.Remove(old.autocookMenu) end
     if old.autocookTick and Events.OnPlayerUpdate then Events.OnPlayerUpdate.Remove(old.autocookTick) end
 end
 AutoMindful.uiEvents = {context=WorldMenu.fill, key=keyPressed, start=onGameStart, playerReady=ZenMoodle.onPlayerReady, save=Log.flush, flushDue=Log.flushDue,
-    wheel=input, autocookMenu=Autocook.fill, autocookTick=Autocook.onPlayerUpdate}
+    wheel=input, autocookMenu=Autocook.fill, autocookTick=Autocook.onPlayerUpdate, itemMenu=ItemMenu.fill}
 Events.OnFillWorldObjectContextMenu.Add(Autocook.fill)
 if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(Autocook.onPlayerUpdate) end
 Autocook.hookManual()
 Events.OnFillWorldObjectContextMenu.Add(WorldMenu.fill)
+if Events.OnFillInventoryObjectContextMenu then Events.OnFillInventoryObjectContextMenu.Add(ItemMenu.fill) end
 Events.OnKeyPressed.Add(keyPressed)
 if Events.OnMouseWheel then Events.OnMouseWheel.Add(input) end
 Events.OnGameStart.Add(onGameStart)

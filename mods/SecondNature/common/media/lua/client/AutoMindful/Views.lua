@@ -121,6 +121,38 @@ local function skillBars(rows, status)
     end
 end
 
+-- What each activity of a plan is doing, in words: the method and its pace while it runs, or why it waits,
+-- then anything it could not put back exactly. One line each, in the colours of the other rows.
+local function planRows(rows, status)
+    local plan = status.plan
+    if not plan then return end
+    for _, entry in ipairs(plan.entries) do
+        local name = Registry.skillName(entry.id) or entry.id
+        local spans = {{name .. ": ", colors.muted}}
+        local current = plan.current and plan.current.id == entry.id and plan.current
+        if entry.status == "done" then
+            spans[#spans + 1] = {"Done", colors.good}
+        elseif current then
+            spans[#spans + 1] = {tostring(current.label), colors.text}
+            if current.perMinute then
+                spans[#spans + 1] = {", about " .. Progress.number(math.floor(current.perMinute + 0.5)) .. " XP a minute", colors.muted}
+            end
+        elseif entry.status == "waiting" or entry.status == "blocked" then
+            spans[#spans + 1] = {"Waiting: ", colors.warn}
+            spans[#spans + 1] = {Theme.plain(entry.reason) or "nothing to practise with yet", colors.muted}
+        else
+            spans[#spans + 1] = {entry.reason and Theme.plain(entry.reason) or "Next", colors.muted}
+        end
+        rows[#rows + 1] = {kind="text", spans=spans, text=Theme.joinSpans(spans), color=colors.muted}
+    end
+    if plan.restoring then
+        rows[#rows + 1] = {kind="text", text="Putting everything back as it was.", color=colors.muted}
+    end
+    for _, text in ipairs(plan.notes or {}) do
+        rows[#rows + 1] = {kind="text", bullet=true, text=Theme.plain(text), color=colors.warn}
+    end
+end
+
 -- Things the player may want to act on. Empty most of the time.
 local function notices(player, status, report, startError, said)
     local list = {}
@@ -140,6 +172,7 @@ local function notices(player, status, report, startError, said)
         add(status.painNotice)
     end
     add(status.returnNotice, nil, Theme.placeSpans(status.returnNotice, colors.warn))
+    add(status.restoreWaiting and (status.restoreWaiting:sub(1, 1):upper() .. status.restoreWaiting:sub(2)), colors.warn)
     -- Borrowing is routine while a job runs; it matters when it is left over.
     if not status.active then
         for _, loan in ipairs(Controller.loans(player)) do
@@ -197,7 +230,8 @@ function Views.now(window)
     if status.active or status.switching then
         local label, detail, tone = activity(status)
         rows[#rows + 1] = {kind="title", text=Jobs.title(status), right=status.elapsed and elapsed(status.elapsed),
-            color=Registry.color(status.mode) or colors.recovery, icon=Theme.icon(Registry.icon(status.mode) or Theme.defaultIcon)}
+            color=Registry.color(Registry.shown(status)) or colors.recovery,
+            icon=Theme.icon(Registry.icon(Registry.shown(status)) or Theme.defaultIcon)}
         gap(rows, 4)
         rows[#rows + 1] = {kind="text", text=label, color=tone, tight=detail ~= nil}
         -- A practice that is simply running needs no second sentence.
@@ -220,6 +254,7 @@ function Views.now(window)
         end
         gap(rows, 2)
         skillBars(rows, status)
+        planRows(rows, status)
         chips(rows, player)
         local said
         local kitchen = status.kitchen

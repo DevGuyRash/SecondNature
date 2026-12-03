@@ -10,10 +10,17 @@ local Registry = {}
 local entries, order = {}, {}
 -- Every refusal, newest last: {id, problem}. Kept even when logging is off.
 Registry.rejected = {}
--- Phase codes the Log tab already words (DecisionHistory reserves them).
+-- Phase codes the Log tab already words. Read from their own leaf module when this
+-- one loads, so a built-in declaration is held to them too and a reload of this
+-- module alone keeps them.
 local reserved = {}
 -- True while the built-in declarations load; only they may declare dispatch.
 local loading = true
+-- The entries the Controller itself dispatches. Private: an entry's own table can be
+-- edited by anyone holding it, so what it says about dispatch never decides anything.
+local dispatching = {}
+-- The entries the plan runs (they declared methods and no run), private for the same reason.
+local planned = {}
 
 local kinds = {job=true, training=true, chore=true}
 local exposures = {still=true, moving=true, outdoor=true}
@@ -88,6 +95,10 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   unattended, restful, idleAtMax   flags the runner will schedule by
 --   minTurnMs         shortest turn under take turns
 --   wants, ready, capture, restore, menu   the runner's hooks (R2)
+--   need              function(ctx) -> a want id and the reason, when nothing carried will do
+--   differences       function(receipt, live) -> sentences on how the restore ended against the start
+--   liveState         function(ctx, receipt) -> the live state differences compares with
+--   settleRestore     function(ctx, receipt, step): update the receipt from what a restore step did
 --   methods, settings                      the runner's method list and options (R2)
 local fields = {id=text, kind=function(v) return kinds[v] == true end, title=text, parent=text, sessionTitle=text,
     skills=list(text), color=colour, icon=text, iconStock=text, summary=text, describe=func, offer=func, listed=flag, idle=flag,
@@ -95,6 +106,7 @@ local fields = {id=text, kind=function(v) return kinds[v] == true end, title=tex
     cardXP=flag, progress=func, progressKind=func, practising=func,
     exposure=function(v) return exposures[v] == true end, unattended=flag, restful=flag, idleAtMax=flag, minTurnMs=number,
     wants=func, ready=func, capture=func, restore=func, menu=func, methods=list(method),
+    need=func, differences=func, liveState=func, settleRestore=func,
     settings=function(v) return type(v) == "table" end}
 
 -- A refused entry is recorded and printed plainly: nothing here can throw,
@@ -120,6 +132,8 @@ function Registry.reserve(codes)
     for code in pairs(codes) do reserved[code] = true end
 end
 
+for code in pairs(require "AutoMindful/DecisionCodes") do reserved[code] = true end
+
 local function taken(code) return reserved[code] == true or Registry.phaseLabel(code) ~= nil end
 
 local function check(e)
@@ -142,9 +156,6 @@ local function check(e)
     if e.listed == true and e.idle == true then return "listed and idle together" end
     if e.dispatch and not loading then return "dispatch is reserved to the built-in entries" end
     if e.gatePhase and not (e.phases and rawget(e.phases, e.gatePhase)) then return "gatePhase is not one of its phases" end
-    -- The Log tab's own codes are reserved when its module loads; load it now if
-    -- it has not (not while the built-ins load: it needs this file to finish).
-    if not loading then require "AutoMindful/DecisionHistory" end
     for code in pairs(e.phases or {}) do
         if taken(code) then return "phase code " .. code .. " is already worded" end
     end
@@ -152,10 +163,21 @@ local function check(e)
     return nil
 end
 
-local function copy(value)
+-- A deep copy that refuses a table which contains itself (the walk would never end)
+-- or is nested absurdly deep. path holds the tables being walked down, so a table
+-- shared by two fields is fine and only a loop is refused.
+local function copy(value, path, depth)
     if type(value) ~= "table" then return value end
+    if path[value] then return nil, "has a table that contains itself" end
+    if depth > 8 then return nil, "is nested too deeply" end
+    path[value] = true
     local result = {}
-    for key, item in pairs(value) do result[key] = type(item) == "table" and copy(item) or item end
+    for key, item in pairs(value) do
+        local kept, problem = copy(item, path, depth + 1)
+        if problem then path[value] = nil; return nil, problem end
+        result[key] = kept
+    end
+    path[value] = nil
     return result
 end
 
@@ -166,7 +188,11 @@ function Registry.define(entry)
     if getmetatable(entry) ~= nil then return reject(rawget(entry, "id"), "has a metatable") end
     -- Copied raw, nested tables too: nothing stored can run a metamethod later.
     local e = {}
-    for key, value in pairs(entry) do e[key] = copy(value) end
+    for key, value in pairs(entry) do
+        local kept, problem = copy(value, {}, 1)
+        if problem then return reject(rawget(entry, "id"), (type(key) == "string" and key or "a field") .. " " .. problem) end
+        e[key] = kept
+    end
     local problem = check(e)
     if problem then return reject(e.id, problem) end
     local parent = e.parent and entries[e.parent]
@@ -185,6 +211,8 @@ function Registry.define(entry)
     if e.listed == nil then e.listed = not e.idle end
     entries[e.id] = e
     order[#order + 1] = e
+    if e.dispatch == "controller" then dispatching[e.id] = true end
+    if e.methods and not e.run and not e.idle then planned[e.id] = true end
     return true
 end
 
@@ -205,7 +233,13 @@ end
 -- A mode the Controller can start: it declares how it runs (an idle step does not).
 function Registry.isMode(id)
     local entry = Registry.get(id)
-    return entry ~= nil and not entry.idle and entry.run ~= nil and entry.dispatch == "controller"
+    return entry ~= nil and not entry.idle and entry.run ~= nil and dispatching[id] == true
+end
+
+-- An entry the plan can run: it declares methods (an adapter declares run instead).
+function Registry.isPlanned(id)
+    local entry = Registry.get(id)
+    return entry ~= nil and planned[id] == true and entry.methods ~= nil
 end
 
 function Registry.title(id)
@@ -310,14 +344,29 @@ end
 -- Whether a status (Controller.status) shows this entry training right now.
 function Registry.trained(status, entry)
     if entry.practising then return entry.practising(status) == true end
+    -- A plan (Autopilot running chosen activities) trains the skills of its entries.
+    for _, id in ipairs(status.plan and status.plan.ids or {}) do
+        for _, owner in ipairs(Registry.skillsOf(id)) do
+            if owner == entry then return true end
+        end
+    end
     for _, owner in ipairs(Registry.skillsOf(status.mode)) do
         if owner == entry then return true end
     end
     return false
 end
 
+-- The entry a status shows as the running job: the first activity of a plan (Autopilot
+-- with chosen activities), else the mode itself.
+function Registry.shown(status)
+    return status.plan and status.plan.ids and status.plan.ids[1] or status.mode
+end
+
 -- The entry whose XP bar the strip draws for this status, if any.
 function Registry.progressKind(status)
+    local planned = status.plan and status.plan.ids and status.plan.ids[1]
+    local owner = planned and Registry.skillsOf(planned)[1]
+    if owner then return owner.id end
     local entry = Registry.get(status.mode)
     if not entry then return nil end
     local kind = entry.progressKind and entry.progressKind(status)
@@ -345,7 +394,7 @@ function Registry.startable(player)
 end
 
 -- Kahlua cannot list a directory, so every declaration is named here.
-for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking"}) do
+for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking", "Reloading"}) do
     Registry.define(require("AutoMindful/Activities/" .. name))
 end
 loading = false

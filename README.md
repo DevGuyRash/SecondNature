@@ -25,6 +25,7 @@ With Lifestyle, right-click and open its **Wellness** menu. Lifestyle's own **Yo
 | --- | --- |
 | Yoga, Meditation | Train that skill to level 10. At level 10, practise while idle. |
 | Yoga and Meditation | Take turns. Offered while both are below 10, or once both are there. |
+| Reloading | Train Reloading to level 10 by loading and unloading magazines and guns, then put everything back as it was. Also in the item menu: **Train Reloading with this**. |
 | Reach a moodle tier | Practise until a Mindfulness or Zen tier is active, then stop. Only tiers you can reach are listed. |
 | Autopilot | Look after needs in the background without training. |
 

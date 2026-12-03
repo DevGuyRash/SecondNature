@@ -1,0 +1,16 @@
+module Base
+{
+    /* Test-only: a 100-round magazine, to watch a long load that must never be called a stall. */
+    item AutoMindfulDrum100
+    {
+        DisplayCategory = Ammo,
+        ItemType = base:normal,
+        Weight = 0.5,
+        Icon = BerettaClip,
+        AmmoType = base:bullets_9mm,
+        CanStack = false,
+        MaxAmmo = 100,
+        StaticModel = GunMagazine,
+        WorldStaticModel = Gun_Pistol_Magazine,
+    }
+}

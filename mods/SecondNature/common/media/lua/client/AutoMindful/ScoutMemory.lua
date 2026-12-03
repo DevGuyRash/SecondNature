@@ -1,10 +1,13 @@
 -- Optional session hints for verified reusable fixtures or typed storage. Caller owns the table for
 -- one local survivor/world and records only after the exact native success receipt.
 -- Hints are never object IDs, permission, path proof, or entries in game ModData.
+local Wants = require "AutoMindful/Wants"
 local Memory = {}
 local MAX_PER_KIND, MAX_ORIGINS, TTL_MS = 4, 4, 2*60*60*1000
 local fixtures = {restroom=true, hygiene=true, water=true}
 local supplies = {literature=true, food=true, pain=true, water=true}
+-- A registered want (Wants.lua) is a supply kind like the rest.
+local function isSupply(kind) return supplies[kind] == true or Wants.get(kind) ~= nil end
 
 local function finite(n)
     return type(n) == "number" and n == n and math.abs(n) < math.huge
@@ -14,7 +17,7 @@ local function static(target,kind)
     if type(target) ~= "table" or not target.object or not target.square
             or target.item or target.ground or target.unknown or target.vehicle then return false end
     kind=kind or target.kind
-    if target.container then return supplies[kind] and not target.part end
+    if target.container then return isSupply(kind) and not target.part end
     return fixtures[kind] and (not target.part or target.part == target.object)
 end
 
@@ -120,7 +123,7 @@ function Memory.storageSuffix(container,square)
 end
 
 local function storageTarget(kind,container)
-    if not supplies[kind] then return end
+    if not isSupply(kind) then return end
     local object=container and container.getParent and container:getParent()
     local square=object and object.getSquare and object:getSquare()
     if square and signature(object,square) and storageSlot(object,square,container)~=nil then
@@ -222,7 +225,7 @@ local function closer(d,at,oldD,oldAt)
 end
 
 local function choose(memory, kind, currentSquare, radius, now, resolve)
-    if type(memory) ~= "table" or (not fixtures[kind] and not supplies[kind]) or not currentSquare or not finite(radius) or radius < 0
+    if type(memory) ~= "table" or (not fixtures[kind] and not isSupply(kind)) or not currentSquare or not finite(radius) or radius < 0
             or not finite(now) or type(resolve) ~= "function" then return end
     local records = bucket(memory,kind,now)
     local cell = records and #records>0 and getCell()
@@ -343,6 +346,39 @@ end
 
 function Memory.forgetVerdict(memory, key)
     if type(memory) == "table" and memory.verdicts then memory.verdicts[key] = nil end
+end
+
+-- The live container a saved identity names: the one on square x, y, z whose
+-- storageSuffix is suffix (what a receipt keeps of a shelf, since nothing here is an
+-- object id). nil and why when it cannot be found: "unloaded" while the square is not
+-- in the world right now (it may be there again), "missing" when the square is loaded
+-- and nothing there matches (moved, replaced, or one of two identical).
+function Memory.resolveStorage(x, y, z, suffix)
+    if not (coordinate(x) and coordinate(y) and coordinate(z)) or type(suffix) ~= "string" or suffix == "" then
+        return nil, "missing"
+    end
+    local ok, container, why = pcall(function()
+        local cell = getCell()
+        local square = cell and cell:getGridSquare(x, y, z)
+        if not square then return nil, "unloaded" end
+        local objects = square:getObjects()
+        local found
+        for index = 0, objects:size() - 1 do
+            local object = objects:get(index)
+            local count = object and object.getContainerCount and object:getContainerCount() or 0
+            for slot = 0, count - 1 do
+                local candidate = object:getContainerByIndex(slot)
+                if candidate and Memory.storageSuffix(candidate, square) == suffix then
+                    if found then return nil, "missing" end -- twins are never guessed between
+                    found = candidate
+                end
+            end
+        end
+        if found then return found end
+        return nil, "missing"
+    end)
+    if not ok then return nil, "missing" end
+    return container, why
 end
 
 return Memory

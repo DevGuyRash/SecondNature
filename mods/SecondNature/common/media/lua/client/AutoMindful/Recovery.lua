@@ -22,6 +22,7 @@ local Log = require "AutoMindful/Log"
 local Needs = require "AutoMindful/SurvivalNeeds"
 local Options = require "AutoMindful/Options"
 local Outlook = require "AutoMindful/Outlook"
+local Outdoors = require "AutoMindful/Outdoors"
 local Preferences = require "AutoMindful/Preferences"
 local Presence = require "AutoMindful/Presence"
 local Snap = require "AutoMindful/Snapshot"
@@ -114,6 +115,9 @@ local essential = {eating=true, drinking=true, preparing=true, transferring=true
 -- Work that can wait until it is safe. A bite, a bandage and the way to water
 -- for someone dying of thirst are not.
 function Recovery.optionalWork(player, state)
+    -- Shutting itself in a room because something followed it is the answer to the danger, not work
+    -- that waits for it to pass.
+    if state.shelter and state.shelter.walked and state.pending and state.phase == "travelling" then return false end
     if state.practiceCare and not (state.practiceCare.lowHealthHeal or state.practiceCare.target == "hunger") then return true end
     local trip = state.excursion
     if trip and state.pending and (trip.stage == "outbound" or trip.stage == "homebound" or trip.stage == "bed") then
@@ -273,8 +277,24 @@ function Recovery.danger(player) return Danger.read(player) end
 function Recovery.parkTrip(state)
     local trip = state.excursion
     if not trip then return end
+    -- Danger on a trip outside: were we followed? Outdoor trips pause, and the survivor shelters or holds.
+    if trip.outdoor and state.player then Recovery.followed(state.player, state, getTimestampMs(), trip) end
     if trip.origin and not trip.egressPlan and not state.parkedTrip then state.parkedTrip = {origin=trip.origin, stage="resume-home"} end
     state.excursion = nil
+end
+
+-- After an outdoor trip (back in, or stopped by danger): whether something followed or is after the
+-- survivor. If so outdoor trips pause for a long while; with the player present the survivor shuts itself
+-- in a room with a door and warns, away it keeps still and alerts (the log-off ladder is a later release).
+function Recovery.followed(player, state, now, trip)
+    local found = Outdoors.after(player, now)
+    if not found then return false end
+    state.shelter = {at = now, present = found.present, reason = found.reason, origin = trip and trip.origin, exit = trip and trip.exit}
+    Alerts.raise(player, "followed", found.present
+        and ("Something followed the survivor back in (" .. found.reason .. "). Shutting itself in a room with a door.")
+        or ("Something may have followed the survivor back in (" .. found.reason .. "). Keeping still, out of sight."),
+        now, not found.present)
+    return true
 end
 
 -- Walked off by someone, or on another floor: home is wherever they are now.

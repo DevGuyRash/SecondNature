@@ -95,8 +95,10 @@ local function stock(player, range, boxedIn, skip)
             collect(area.water, "water", "thirstRelief")
             fixtures(area.waterSources)
             result.unknown = #area.unknownTargets
+            result.unusable = area.unusable
         end
     end
+    result.unusable = result.unusable or scan.foodReason or scan.openingReason
     -- Food the kitchen can make safe: raw meat and the like, with a stove or
     -- grill to cook it on. Read lazily; the outlook works without a kitchen.
     -- Not while boxed in, in danger or in a car: the stove is out of reach then.
@@ -122,6 +124,14 @@ local function stock(player, range, boxedIn, skip)
     return result
 end
 
+-- The hunger Mindfulness will still take off, from Lifestyle (nil without it).
+local function mindfulness(player)
+    local ok, Info = pcall(require, "AutoMindful/WellnessInfo")
+    if not ok or type(Info) ~= "table" or type(Info.mindfulnessHunger) ~= "function" then return nil end
+    local good, value = pcall(Info.mindfulnessHunger, player, (Clock.minuteOfDay() or 0) % 1)
+    return good and type(value) == "table" and value or nil
+end
+
 local function hoursLeft(player, kind, relief)
     local current = player:getStats():get(kind == "water" and CharacterStat.THIRST or CharacterStat.HUNGER)
     return math.max(0, sinkingAt - current + relief) / Outlook.rate(player, kind)
@@ -135,10 +145,14 @@ end
 -- 1: worth knowing. Only what is true right now is listed.
 function Outlook.read(player, range, state)
     local held = stock(player, range, state and (state.boxedIn or state.guard) and true, state and state.kitchenSkip)
-    local food, water = hoursLeft(player, "food", held.food), hoursLeft(player, "water", held.water)
+    -- Hours to trouble: known food, known relief, and the Mindfulness still running (named, not counted,
+    -- when it could be earned again).
+    local mind = mindfulness(player)
+    local buffer = mind and mind.relief or 0
+    local food, water = hoursLeft(player, "food", held.food + buffer), hoursLeft(player, "water", held.water)
     local result = {foodHours=food, waterHours=not held.endless and water or nil, endlessWater=held.endless,
-        carriedFoodHours=hoursLeft(player, "food", held.carriedFood), carriedWaterHours=hoursLeft(player, "water", held.carriedWater),
-        unknown=held.unknown, issues={},
+        carriedFoodHours=hoursLeft(player, "food", held.carriedFood + buffer), carriedWaterHours=hoursLeft(player, "water", held.carriedWater),
+        unknown=held.unknown, issues={}, mindfulHours=mind and mind.minutes > 0 and buffer / Outlook.rate(player, "food") or nil,
         cookHours=held.cookFood and held.cookFood > 0 and held.cookFood / Outlook.rate(player, "food") or nil}
     local function issue(id, severity, text) result.issues[#result.issues + 1] = {id=id, severity=severity, text=text} end
     local danger, reason = Danger.read(player)
@@ -155,7 +169,24 @@ function Outlook.read(player, range, state)
     -- A dish in a stove that is on and powered.
     local cooking = status and status.on and status.progress ~= nil
     if held.food <= 0 and cooking then issue("food", 2, "Food is cooking on the stove.")
-    elseif held.food <= 0 then issue("food", 3, "No food it could use.")
+    elseif held.food <= 0 then
+        local unexplored = held.unknown or 0
+        if unexplored > 0 then
+            -- Nothing known, but there is somewhere to look: worth knowing, not a danger.
+            issue("food", 1, string.format("No food known yet; %d container%s nearby %s unexplored. It looks when hungry.",
+                unexplored, unexplored == 1 and "" or "s", unexplored == 1 and "is" or "are"))
+        else
+            -- Nothing known and nothing left to look into: the forecast, serious only below 24 hours.
+            local plain = hoursLeft(player, "food", held.food)
+            local clause = ""
+            if mind and buffer > 0 then
+                clause = string.format("; Meditation holds it off about %d more, without calories",
+                    math.floor(buffer / Outlook.rate(player, "food") + 0.5))
+            elseif mind and mind.capable then clause = "; Meditation can hold it off again, without calories" end
+            local fine = string.format("Hunger is fine for about %d hours%s.", math.floor(plain + 0.5), clause)
+            if held.unusable then fine = held.unusable .. " " .. fine end
+            if food < 24 then issue("food", 3, "No food it could use. " .. fine) else issue("food", 2, fine) end
+        end
     elseif food < 24 then issue("food", 2, "Food runs out soon.") end
     if not held.endless then
         if held.water <= 0 then issue("water", 3, "No drink it could use.")

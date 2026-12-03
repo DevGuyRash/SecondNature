@@ -317,6 +317,56 @@ for _,where in ipairs({"outside","inside"}) do
 end
 print("PASS followed back in or at the door: outdoor trips pause; the player here, it shuts itself in a room; away, it keeps still and alerts")
 
+-- Away and followed in: the ladder, not a five-minute timer. It keeps still while the follower is near, however long,
+-- is released a minute after it is gone, and leaves the game if the follower keeps coming (engaged for 3 seconds).
+for _,mode in ipairs({"gone","stays","comes"}) do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.5; p.hungerMoodle=3
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    Outdoors.forget(p); doorLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,125)
+    local state=C.stateFor(p)
+    local quits=0
+    function getCore() return {quit=function() quits=quits+1 end} end
+    function getPlayer() return p end
+    local went,followed=false,false
+    for _=1,120 do
+        T.tick(p)
+        if outside(p) then went=true end
+        if went and count(p,"eat")>=1 and not followed then
+            followed=true
+            p.zombies=1
+            zombie(p:getSquare():getX()+3,p:getSquare():getY())
+        end
+        if followed and state.shelter then break end
+    end
+    assert(state.shelter and not state.shelter.present,"away: it noticed the follower: "..mode)
+    for _=1,16 do T.tick(p) end
+    if mode=="gone" then
+        for _,z in ipairs(zombies) do z.x=200 end
+        p.zombies=0
+        for _=1,50 do T.tick(p) end
+        assert(state.shelter,"fifty seconds after it went, still held")
+        for _=1,20 do T.tick(p) end
+        assert(not state.shelter and quits==0,"a minute after the danger it is released, and nobody leaves")
+    elseif mode=="stays" then
+        for _=1,400 do T.tick(p) end
+        assert(state.shelter and quits==0,"a follower that stays in view for six minutes: still held, not released at five")
+    else
+        p.chasing=1
+        for _=1,2 do T.tick(p) end
+        assert(quits==0,"two seconds")
+        for _=1,3 do T.tick(p) end
+        assert(quits==1,"engaged for three seconds: it leaves")
+    end
+    getCore,getPlayer=nil,nil
+    C.stop(p)
+end
+print("PASS followed in while away: held until the danger passes, and it leaves if it keeps coming")
+
 -- ------------------------------------------------------------------ crouching near zombies, indoors
 for _,quietly in ipairs({true,false}) do
     newYard()

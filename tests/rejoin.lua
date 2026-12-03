@@ -305,6 +305,24 @@ end
 print("PASS a kick or ban holds rejoining until the player joins again")
 
 do
+    -- Second Nature logged off for zombies while nobody was there: the menu must not rejoin into them, whatever
+    -- the delay, until the player joins again themselves.
+    reload()
+    local data = Rejoin.load(); data.held, data.told, data.tries, data.since, data.newCharacter = nil, nil, nil, nil, nil; Rejoin.save(data)
+    Rejoin.holdDanger()
+    assert(Rejoin.load().held == "danger")
+    reload()
+    MainScreen.instance.bottomPanel.shown = true
+    joins, now = {}, 4000000
+    Rejoin.tick(); now = now + 3600000; Rejoin.tick()
+    assert(#joins == 0 and text(shown.lines[2]):find("zombies came close", 1, true), "no join, and it says why")
+    ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    Rejoin.connected()
+    assert(Rejoin.load().held == nil, "joined by hand: rejoining is back")
+end
+print("PASS a log-off for danger holds rejoining until the player joins again")
+
+do
     -- Died on the server, then the game's own Exit to the menu: no rejoin into
     -- character creation.
     reload()

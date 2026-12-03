@@ -8,6 +8,7 @@ local Kitchen = require "AutoMindful/Kitchen"
 local Places = require "AutoMindful/Places"
 local Grid = require "AutoMindful/Grid"
 local Saved = require "AutoMindful/Saved"
+local Shelter = require "AutoMindful/Shelter"
 local Beds = require "AutoMindful/Beds"
 local Danger = require "AutoMindful/Danger"
 local FirstAid = require "AutoMindful/FirstAid"
@@ -42,6 +43,7 @@ local foodFirst = {"food", "water"}
 
 function Recovery.bind(parts)
     P = parts
+    Shelter.bind(parts)
     Kitchen.bind(parts)
     Idle.bind(parts, {permit=Recovery.permit, away=Recovery.away, backingOff=Recovery.backingOff,
         bottle=function(player, state) return Recovery.idleBottle(player, state) end})
@@ -265,6 +267,7 @@ function Recovery.ended(player)
     Alerts.forget(player)
     Presence.forget(player)
     Outdoors.forget(player)
+    Shelter.forget(player)
 end
 
 -- After Stop has cleared its own actions, so the switch-off is not cleared with them.
@@ -1134,10 +1137,15 @@ function Recovery.watch(player, state, now)
     if not away then Alerts.clear(player, "farewell") end
 end
 
+-- True when the safety ladder took this update (the survivor is leaving the game).
 function Recovery.observe(player, state, now)
     Presence.observe(player, now)
     Recovery.watch(player, state, now)
+    return Shelter.tick(player, state, now)
 end
+
+-- A shelter taken after something followed the survivor in is held until the danger has passed (Shelter.holdOver).
+function Recovery.shelterOver(shelter, player, now) return Shelter.holdOver(shelter, player, now) end
 
 function Recovery.between(player, state, queue, now, minLevel)
     return Interject.consider(player, state, queue, now, minLevel)
@@ -1255,7 +1263,7 @@ function Recovery.advance(player, state, now)
     if calm and Recovery.refill(player, state, now) then return end
     if away and Recovery.fetchWater(player, state, now) then return end
     -- What the player chose to train (Reloading, for one): after every care step above, so it can never take their place.
-    if (state.plan or Receipt.owed(player)) and P.plan(player, state, now) then return end
+    if (state.plan or Receipt.owed(player)) and not (state.plan and Shelter.afterDanger(state, now)) and P.plan(player, state, now) then return end
     -- Practice walks to the cupboards: the same permission as any other look around.
     if Options.searchNearby() and Recovery.permit(player, state, "explore", now) and Kitchen.practice(player, state, now) then return end
     -- Every need met and nobody at the controls for a while: something useful.

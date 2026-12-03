@@ -45,7 +45,7 @@ Fluid = {Water="Water"}
 SkillBook = {Cooking=true}
 SandboxVars = {Yoga={KeepBags=true}, Meditation={KeepBags=true}, LSMeditation={RemoveLevitation=false}}
 Events = {}
-for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnGameStart", "OnTickEvenPaused"}) do Events[name] = {Add=function(callback) Events[name].callback=callback end} end
+for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnGameStart", "OnTickEvenPaused", "OnKeyPressed"}) do Events[name] = {Add=function(callback) Events[name].callback=callback end} end
 function getTimestampMs() return T.now end
 function getGameTime() return {getNightsSurvived=function() return T.nights end} end
 HaloTextHelper = {addBadText=function(player,text) player.halos[#player.halos+1]=text end}

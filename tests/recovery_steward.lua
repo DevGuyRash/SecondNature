@@ -899,4 +899,206 @@ do
     coexist.finishReload,O.takeOver=actual,setting
 end
 passed("stopped Autopilot hands a parked trainer back after manual work")
+
+-- The safety ladder, end to end ----------------------------------------------------------------------------
+-- Expected values are the plan's table (docs/research/plan.md 4.4) and the user's answer: log off by default
+-- while away, on shared servers too; engaged for 3 seconds before a still survivor leaves; a countdown of 15
+-- seconds for someone who may be there; a present player is never logged off.
+do
+    local okShelter,Shelter=pcall(require,"AutoMindful/Shelter")
+    local okBanner,Banner=pcall(require,"AutoMindful/ShelterBanner")
+    local Recovery=require "AutoMindful/Recovery"
+    local files,quits,who={},0,nil
+    function getFileWriter(name)
+        local parts={}
+        return {write=function(_,text) parts[#parts+1]=text end,close=function() files[name]=table.concat(parts) end}
+    end
+    function getFileReader(name)
+        local text=files[name]
+        if not text then return nil end
+        local lines={}
+        for line in text:gmatch("([^\n]*)\n") do lines[#lines+1]=line end
+        local index=0
+        return {readLine=function() index=index+1; return lines[index] end,close=function() end}
+    end
+    -- The game's Exit is Core.quit; with no player it would close the whole game, so the test says there is one.
+    function getCore() return {quit=function() quits=quits+1 end} end
+    function getPlayer() return who end
+    local banner={}
+    if okBanner then
+        Banner.countdown=function(_,left,fraction) banner[#banner+1]={left=left,fraction=fraction} end
+        Banner.hide=function() banner.hidden=(banner.hidden or 0)+1 end
+    end
+    local function fresh(client)
+        files,quits,banner={},0,{}
+        sounds={}
+        T.client=client or false
+        local p=survivor(); who=p
+        return p
+    end
+    local function say(p,text) return alerted(p,text) end
+    local function mouse()
+        local x=0
+        function getMouseX() return x end
+        function getMouseY() return 0 end
+        return function() x=x+1 end
+    end
+
+    -- Away (AFK clicked), single player: a zombie in view keeps it still; close for 3 seconds, it leaves.
+    do
+        local p=fresh(false)
+        begin(p); C.setAway(p,true); seconds(p,3)
+        p.zombies=1; seconds(p,30)
+        assert(quits==0 and C.status(p).active and C.status(p).phase=="recovery-paused","in view: keeps still, does not leave: "..C.status(p).message)
+        p.chasing=1
+        seconds(p,2)
+        assert(quits==0,"two seconds engaged is not three")
+        seconds(p,2)
+        assert(quits==1,"three seconds engaged and nobody there: it leaves, once")
+        assert(Recovery.rememberedJob(p)=="recovery","the job to carry on with is Autopilot")
+        local note=files["AutoMindful/shelter.txt"]
+        assert(note and note:find("why=zombies came close",1,true) and note:find("doing=looking after the survivor",1,true),tostring(note))
+        assert(say(p,"Logging off now") and sounds[#sounds]=="ZombieSurprisedPlayer","sound and a card first")
+        assert(files["AutoMindful/rejoin.txt"]==nil,"single player has no server to wait for")
+        seconds(p,30)
+        assert(quits==1,"asked once")
+    end
+    -- On a server the same, and the auto-rejoin is told not to go back into it.
+    do
+        local p=fresh(true)
+        begin(p); C.setAway(p,true); seconds(p,3)
+        p.chasing,p.zombies=1,1; seconds(p,5)
+        assert(quits==1,"a shared server too")
+        assert(files["AutoMindful/rejoin.txt"] and files["AutoMindful/rejoin.txt"]:find("held=danger",1,true),tostring(files["AutoMindful/rejoin.txt"]))
+        T.client=false
+    end
+    -- The player is here (the mouse moves): hands off and a sound, never a log-off.
+    do
+        local p=fresh(false)
+        local move=mouse()
+        begin(p)
+        p.zombies=1
+        for _=1,40 do move(); step(p,1) end
+        assert(say(p,"Zombies are in view") and quits==0,"in view, present: it waits and says so once")
+        p.chasing=1
+        sounds={}
+        for _=1,160 do move(); step(p,1) end
+        assert(quits==0 and C.status(p).active,"present, chased for 40 seconds: no log-off")
+        assert(say(p,"Zombies are close") and sounds[1]=="ZombieSurprisedPlayer","hands off, with sound")
+        C.stop(p)
+    end
+    -- Unsure (no input for 12 seconds, no AFK click): a countdown first; a key in time and nothing drastic.
+    do
+        local p=fresh(false)
+        begin(p); seconds(p,12)
+        p.chasing=1
+        seconds(p,5)
+        assert(quits==0 and say(p,"press any key within 15 seconds"),"the countdown starts, with its alert")
+        assert(okBanner and #banner>=1 and banner[1].left==15 and banner[#banner].left<15,"and its banner counts down from 15")
+        seconds(p,5)
+        assert(quits==0)
+        if okShelter and Events.OnKeyPressed.callback then Events.OnKeyPressed.callback(30) end
+        seconds(p,1)
+        assert(not C.status(p).away and (banner.hidden or 0)>=1,"a key: someone is here, the banner goes")
+        seconds(p,8)
+        assert(quits==0,"nothing drastic while they are shown to be there")
+        C.stop(p)
+    end
+    -- Unsure and no key: it leaves when the 15 seconds are up, not before.
+    do
+        local p=fresh(false)
+        begin(p); seconds(p,12)
+        p.chasing=1
+        seconds(p,3)
+        seconds(p,14)
+        assert(quits==0,"14 of the 15 seconds")
+        seconds(p,3)
+        assert(quits==1,"no key: as if away")
+    end
+    -- Keep still only: never leaves.
+    do
+        local p=fresh(false)
+        O.dangerAway=function() return "still" end
+        begin(p); C.setAway(p,true); seconds(p,3)
+        p.chasing,p.zombies=1,1; seconds(p,120)
+        assert(quits==0 and C.status(p).active,"Keep still only")
+        O.dangerAway=nil
+        C.stop(p)
+    end
+    -- With the shipped 15 s away time: a chase 11 s after the last input shows the banner at 14 s; the away time
+    -- passes a second later, and the countdown still runs its 15 seconds.
+    do
+        local p=fresh(false)
+        local awayMs=O.awayMs
+        O.awayMs=function() return 15000 end
+        begin(p); seconds(p,11)
+        p.chasing=1
+        seconds(p,4)
+        assert(say(p,"press any key within 15 seconds") and quits==0)
+        seconds(p,13)
+        assert(quits==0,"away since second 15, but the countdown has had only 13 of its 15 seconds")
+        seconds(p,4)
+        assert(quits==1,"and then it leaves")
+        O.awayMs=awayMs
+    end
+    -- Danger easing below the rung ends the countdown; a later chase starts a fresh one.
+    do
+        local p=fresh(false)
+        begin(p); seconds(p,12)
+        p.chasing,p.zombies=1,1
+        seconds(p,5)
+        assert(banner[#banner])
+        p.chasing=0
+        seconds(p,2)
+        assert((banner.hidden or 0)>=1,"zombies only in view: the banner goes")
+        seconds(p,30)
+        local shown=#banner
+        p.chasing=1
+        seconds(p,5)
+        assert(quits==0 and #banner>shown and banner[#banner].left>=13,"a new chase, a new 15 seconds")
+    end
+    -- Typing in the chat box is someone being there, though the game withholds the key events.
+    do
+        local p=fresh(false)
+        ISChat={focused=true}
+        begin(p); seconds(p,30)
+        p.chasing=1
+        seconds(p,60)
+        assert(quits==0 and not C.status(p).away,"typing: never away")
+        ISChat=nil
+    end
+    -- Split screen: the game's exit is for everyone, so nobody leaves while another local player is there.
+    do
+        local p=fresh(false)
+        local other=T.playerNew()
+        other.slot=1; T.player=p
+        function getNumActivePlayers() return 2 end
+        local realGet=getSpecificPlayer
+        function getSpecificPlayer(i) if i==1 then return other end return realGet(i) end
+        begin(p); C.setAway(p,true); seconds(p,3)
+        Presence.touch(other,T.now)
+        p.chasing=1; seconds(p,6)
+        assert(quits==0,"the other player is here")
+        seconds(p,25)
+        Presence.pin(other,true)
+        seconds(p,2)
+        assert(quits==1,"nobody else is there: it leaves")
+        getNumActivePlayers,getSpecificPlayer=nil,realGet
+    end
+    -- The note, the remembered job and the rejoin hold are written only once the game has taken the exit.
+    do
+        local p=fresh(true)
+        local cooldown=true
+        function isQuitCooldown() return cooldown end
+        begin(p); C.setAway(p,true); seconds(p,3)
+        p.chasing=1; seconds(p,6)
+        assert(quits==0 and files["AutoMindful/shelter.txt"]==nil and files["AutoMindful/rejoin.txt"]==nil,"refused: nothing recorded")
+        cooldown=false
+        seconds(p,2)
+        assert(quits==1 and files["AutoMindful/shelter.txt"] and files["AutoMindful/rejoin.txt"]:find("held=danger",1,true),"taken: recorded")
+        isQuitCooldown=nil
+        T.client=false
+    end
+end
+passed("the safety ladder: away logs off after three seconds engaged, a server too, present never, unsure counts down, Keep still only never")
 print("RECOVERY STEWARD PASS")

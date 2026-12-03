@@ -279,6 +279,10 @@ function Views.now(window)
                 onClick=function() Controller.setAway(player, not status.away); window:invalidate() end,
                 tip="Away: it also walks for small needs, practises for relief, sleeps in bed, fills bottles and warns you out loud. "
                     .. "It starts by itself after " .. Options.awayLabel() .. " without input; moving or a key ends it."}
+            -- Beside it: what happens when zombies come while you are away.
+            local danger = Options.choice("dangerAway")
+            rows[#rows + 1] = {kind="setting", label=Options.windowText.dangerAway[1], value=danger.short or danger.label, menu=true,
+                tip=danger.help, onClick=function() window:openChoiceMenu("dangerAway") end}
         end
         gap(rows, 4)
         rows[#rows + 1] = {kind="buttons", buttons={
@@ -587,6 +591,7 @@ function Views.settings(window)
     head(rows, "Autopilot")
     choice(window, rows, "dietGoal")
     choice(window, rows, "recoveryAway")
+    choice(window, rows, "dangerAway")
     for _, id in ipairs(Options.autopilotToggles) do
         toggle(window, rows, id)
         if id == "recoveryCook" then choice(window, rows, "cookTraining") end

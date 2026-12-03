@@ -222,6 +222,10 @@ function T.playerNew()
         end
     end}
     p.data = {LSMoodles={Embarrassed={Value=0,Level=0}, MindfulState={Value=0,Level=0}, WasTaughtSkill={Value=0,Level=0}, Zen={Value=0,Level=0}}}
+    -- Each test survivor is its own character: what Saved keeps in the client file is told apart by name.
+    T.survivors = (T.survivors or 0) + 1
+    local username = "survivor" .. T.survivors
+    function p:getUsername() return username end
     function p:getModData() return self.data end
     function p:getInventory() return self.inventory end
     function p:isLocalPlayer() return true end

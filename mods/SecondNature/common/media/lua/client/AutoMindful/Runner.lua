@@ -113,6 +113,10 @@ function Runner.admit(player, id)
     else
         local perk = def.skills and Perks and Perks[def.skills[1]]
         if def.skills and not perk then return false, "This skill is not in this version of the game." end
+        if def.admit then
+            local ok, reason = guarded(player, "admit", def.admit, player)
+            if ok == false then return false, reason end
+        end
     end
     local level = Runner.levelOf(player, def)
     if level and level >= 10 and not def.idleAtMax then
@@ -389,6 +393,7 @@ function Runner.settle(player, state, at, cut, skipped)
     if not work or not work.step then return false end
     plan.current = nil
     local def = Registry.get(work.id)
+    plan.putBack = def and def.restoreAfter and work.id or nil
     local ctx = def and context(player, state, plan, def, at)
     local method
     for _, candidate in ipairs(def and def.methods or {}) do if candidate.id == work.method then method = candidate end end
@@ -420,7 +425,7 @@ function Runner.settle(player, state, at, cut, skipped)
             local limit = Runner.watchLimit(chance)
             if isClient() then limit = math.max(limit, 3) end
             if plan.zero[blockKey] >= limit then
-                plan.blocked[blockKey] = {untilMs = at + blockMs * 6, reason = "this gun never awards " .. (Registry.skillName(work.id) or "skill") .. " XP"}
+                plan.blocked[blockKey] = {untilMs = at + blockMs * 6, reason = (method.noXp or "this gun") .. " never awards " .. (Registry.skillName(work.id) or "skill") .. " XP"}
                 note(player, plan, "Set aside " .. (method.label or method.id) .. ": " .. plan.blocked[blockKey].reason .. ".")
                 plan.zero[blockKey] = 0
             end
@@ -453,7 +458,9 @@ local countWork = {park = true, unpark = true, ["load-mag"] = true, ["unload-mag
 
 -- Everything an activity changed goes back, one owned and verified step at a time, until its
 -- restore has nothing left to do; then loans may return. True while it is acting or waiting.
-function Runner.restore(player, state, at)
+-- keep: an activity about to work, whose own receipt and loans stay as they are.
+-- only: put back that activity's changes and nothing else.
+function Runner.restore(player, state, at, keep, only)
     -- Another automation holds the survivor (Auto All's trainer between two batches): put things back after it.
     -- That is waiting, not having nothing to do: the caller holds everything else meanwhile.
     local receipts = Receipt.read(player).receipts
@@ -465,7 +472,7 @@ function Runner.restore(player, state, at)
         return owed, owed or nil
     end
     local ids = {}
-    for id in pairs(receipts) do ids[#ids + 1] = id end
+    for id in pairs(receipts) do if id ~= keep and (not only or id == only) then ids[#ids + 1] = id end end
     table.sort(ids)
     for _, id in ipairs(ids) do
         local def, record = Registry.get(id), receipts[id]
@@ -530,9 +537,10 @@ function Runner.restore(player, state, at)
         end
         return true
     end
+    if only then return false end
     -- Nothing changed that needs putting back: what was only borrowed may go back now.
     for _, loan in ipairs(state.loans) do
-        if loan.plan and loan.held then loan.held, loan.defer = nil, nil end
+        if loan.plan and loan.held and (not keep or loan.activity ~= keep) then loan.held, loan.defer = nil, nil end
     end
     return false
 end
@@ -655,7 +663,7 @@ function Runner.reseat(player, state, at)
     local receipts = Receipt.read(player).receipts
     for id, record in pairs(receipts) do
         local def = Registry.get(id)
-        if def and def.restore then
+        if def and def.restore and not def.restoreAfter then
             local step = def.restore(context(player, state, state.plan, def, at), record, {quick = true, done = record.done})
             if step and step.queue and not step.blocked then
                 local queued = P.ownBatch(player, state, "reloading-reseat", "Putting the magazine back in the gun.", step.queue)
@@ -880,6 +888,18 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
     end
     -- Training can run: first, the volume that would speed it up, if it pays.
     if not idle and readBooks(player, state, plan, entry, ctx, choice, at) then return true end
+    -- What another entry changed goes back first, so that two receipts never overlap (a gun in hand is not exercised with).
+    if def.capture then
+        for other in pairs(Receipt.read(player).receipts) do
+            if other ~= def.id then
+                if Runner.restore(player, state, at, def.id) then
+                    setStatus(entry, "running", "Putting back what " .. (Registry.title(other) or other) .. " changed")
+                    return true
+                end
+                break
+            end
+        end
+    end
     local setup = choice.setup
     if setup.gather and #setup.gather > 0 then
         local activity = def.id
@@ -995,6 +1015,9 @@ local function choose(player, state, plan, at, skip)
             -- A native session ends on its own (settleNative); a method entry's turn is its minutes of work.
             if def.work or (turn.ran or 0) < (def.minTurnMs or defaultTurnMs) then return turn.id, turn.id, "retained" end
             plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, turn.id)
+            -- Its turn is over: the window says what it waits for, not that it is still running.
+            local ok, why = entryReady(player, state, plan, def, at)
+            setStatus(entry, ok and "ready" or "waiting", not ok and why or nil)
         end
         plan.turn = nil
     end
@@ -1051,6 +1074,11 @@ function Runner.advance(player, state, at)
     if plan.current and plan.current.step then Runner.settle(player, state, at, not plan.current.stalled) end
     settleNative(player, state, plan, at)
     if plan.course then return true end
+    -- An exercise's changes go back after each set (the hands), not only when the plan ends.
+    if plan.putBack then
+        if Receipt.owed(player, plan.putBack) and Runner.restore(player, state, at, nil, plan.putBack) then return true end
+        plan.putBack = nil
+    end
     -- Idle training gives way to whatever keeps idle work from starting (someone at the controls, a need).
     if plan.explicit == false and not plan.ending then
         local held = P.idleHeld(player, state, at)

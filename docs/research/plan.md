@@ -582,7 +582,7 @@ Pulled forward ahead of R2 at the user's request, together with the scouting fix
 - `Exercise.lua`, two entries, rest windows filled by restful entries, the weight gate, decay win-back at 10.
 - Real game: a long AFK plan of Fitness and Reloading: exercise to moodle 3, reload while recovering, eat and drink by Autopilot, stiffness 12 game hours later treated; dumbbells borrowed and returned.
 - Integration: the installed `ISFitnessAction.lua` over doubles for start rules and the endurance stop.
-- In-game checks: queuing `ISFitnessAction` without the panel; whether XP at the level-10 total resets the decay timers.
+- In-game checks: queuing `ISFitnessAction` without the panel (needs `Fitness:init()` first, which the panel's constructor does); whether XP at the level-10 total resets the decay timers (no: `XP.AddXP` returns at XP >= level 10's total, so there is no XP event; decay is won back from the level it takes, by idle training to 10).
 
 ### R8 (0.20.0): inventory chores and Tailoring
 

@@ -72,6 +72,11 @@ function Presence.observe(player, now)
     if not e.act then e.act = e.input end
     -- Coming out of a pause is somebody at the controls (the click on Play is gone by now).
     if e.paused then e.paused, e.input, e.act = nil, now, now end
+    -- Typing in the chat box: the game then withholds key events, but someone is there.
+    if player:getPlayerNum() == 0 and ISChat and ISChat.focused == true then
+        e.input, e.act, e.pinned = now, now, nil
+        return
+    end
     if player:pressedMovement(true) or player:isAiming() or player:isAttacking() or joypadActive(player) then
         e.input, e.act, e.pinned = now, now, nil
         return

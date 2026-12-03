@@ -97,6 +97,38 @@ do
 end
 passed("outdoor work: leave, hide first, Keep still only")
 
+-- Before leaving: a quick in-place restore the plan can finish runs first (a second or two), then the exit.
+do
+    local quits,reseats,queued=0,0,{1}
+    function getCore() return {quit=function() quits=quits+1 end} end
+    local p=T.playerNew()
+    function getPlayer() return p end
+    function getFileWriter(n) return {write=function() end,close=function() end} end
+    Shelter.bind({queueFor=function() return queued end,planGuard=function() reseats=reseats+1; return true end})
+    Presence.pin(p,true); p.chasing=1
+    local state={active=true,mode="recovery",plan={current={id="yard"}}}
+    for t=1,6 do Shelter.tick(p,state,1000+t*250) end
+    assert(reseats==1 and quits==0,"engaged long enough, but the restore is still running "..reseats.." "..quits)
+    queued={}
+    Shelter.tick(p,state,2600)
+    assert(quits==1,"restore done: it leaves")
+    Shelter.forget(p); quits,reseats,queued=0,0,{1}
+    for t=1,12 do Shelter.tick(p,state,10000+t*250) end
+    for t=1,12 do Shelter.tick(p,state,20000+t*250) end
+    assert(quits==1,"a restore that does not finish in 2.5 seconds is not waited for")
+    getCore=nil; getPlayer=nil
+end
+passed("a quick restore first, then the exit")
+
+-- After danger: still work waits ten quiet seconds, moving or outdoor work a minute.
+do
+    local still,moving={dangerSeenAt=1000},{dangerSeenAt=1000,plan={current={id="walker"}}}
+    assert(Shelter.afterDanger(still,10999) and not Shelter.afterDanger(still,11000),"ten seconds")
+    assert(Shelter.afterDanger(moving,60999) and not Shelter.afterDanger(moving,61000),"a minute")
+    assert(not Shelter.afterDanger({},5000))
+end
+passed("after danger")
+
 -- The banner and the load note.
 do
     UIFont={Small=1,Medium=2}

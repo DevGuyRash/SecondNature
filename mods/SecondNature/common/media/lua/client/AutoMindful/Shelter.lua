@@ -36,6 +36,8 @@ Shelter.gapMs = 1500
 -- After danger: still work waits ten quiet seconds (Recovery.dangerQuietMs), work on the move or outdoors a minute.
 Shelter.quietMs = {still = 10000, moving = 60000, outdoor = 60000}
 -- No zombie this close to the first leg of a walk indoors.
+-- A re-seat before leaving may take this long, no more.
+Shelter.finishMs = 2500
 Shelter.hideTiles = 6
 -- What a logged-off survivor leaves for the next load: a client file, never the survivor's mod data.
 Shelter.file = "AutoMindful/shelter.txt"
@@ -100,6 +102,13 @@ function Shelter.awayRung(i)
     -- Engaged.
     if not exposed and (i.engagedMs or 0) < Shelter.engagedMs then return {act = "still", waiting = Shelter.engagedMs - (i.engagedMs or 0)} end
     return {act = "logoff", why = "zombies came close"}
+end
+
+-- Still work waits ten quiet seconds after danger, work on the move or outdoors a minute (plan 4.4).
+function Shelter.afterDanger(state, now)
+    local seen = state.dangerSeenAt
+    if not seen or now < seen then return false end
+    return now - seen < Shelter.quietMs[Shelter.exposure(state)]
 end
 
 -- Whether an activity may not run now, and why: with "Keep still only", work that is outdoors or on the
@@ -250,30 +259,51 @@ end
 
 -- Sound and halo, a headline, a note for the next load, the job remembered as Autopilot, the rejoin held, then the
 -- game's own Exit. Returns true once it is under way (or waiting for a quick restore), so nothing else runs.
+-- Another local player (split screen) who is not away: Core.quit exits for everyone, so nobody leaves.
+function Shelter.othersHere(player, now)
+    local count = read(function() return tonumber(tostring(getNumActivePlayers())) end, 1)
+    for index = 0, count - 1 do
+        local other = read(function() return getSpecificPlayer(index) end, nil)
+        if other and other ~= player and not read(function() return other:isDead() end, false) then
+            pcall(Presence.observe, other, now)
+            if Presence.level(other, now) ~= "away" then return true end
+        end
+    end
+    return false
+end
+
+-- Sound and halo, a headline, the plan's in-place restore if it can finish in a second or two, then the game's own
+-- Exit; only once the game has taken it are the note, the remembered job and the rejoin hold written. Returns true
+-- while it is leaving or waiting for the restore, so nothing else runs.
 function Shelter.logOff(player, state, now, why, rung)
     local m = mine(player)
     if m.leaving then return true end
+    if Shelter.othersHere(player, now) then return false end
     if not m.announced then
         m.announced = true
-        local text = "Zombies are close and nobody is here. Logging off now to keep the survivor safe."
         Log.headline(player, "shelter.logoff", "why", why, "rung", rung, "doing", doing(state),
             "setting", Shelter.setting(), "presence", Presence.level(player, now))
-        Alerts.raise(player, "logoff", text, now, true)
+        Alerts.raise(player, "logoff", "Zombies are close and nobody is here. Logging off now to keep the survivor safe.", now, true)
         banner("hide")
-        Shelter.saveNote({who = survivorName(player), at = gameClock(), why = why, doing = doing(state)})
-        -- Autopilot, not the plan: after the load the survivor is looked after first; what the plan changed is owed by its receipt.
-        local Recovery = require "AutoMindful/Recovery"
-        pcall(Recovery.rememberJob, player, "recovery")
-        if isClient() then
-            local Rejoin = require "AutoMindful/Rejoin"
-            pcall(Rejoin.holdDanger)
-        end
     end
-    m.leaving = {at = now}
+    -- A magazine in hand that seats without racking goes back in first (Runner.reseat); a second or two at most.
+    if not m.reseated then
+        m.reseated = true
+        if not state.pending and P.planGuard and P.planGuard(player, state, now) then m.finishBy = now + Shelter.finishMs end
+    end
+    if m.finishBy and now < m.finishBy and #P.queueFor(player) > 0 then return true end
     if not Shelter.quit() then
         -- The game would not take it (no player, or a quit cooldown): it keeps still and asks again next update.
-        m.leaving = nil
         return false
+    end
+    m.leaving = {at = now}
+    Shelter.saveNote({who = survivorName(player), at = gameClock(), why = why, doing = doing(state)})
+    -- Autopilot, not the plan: after the load the survivor is looked after first; what the plan changed is owed by its receipt.
+    local Recovery = require "AutoMindful/Recovery"
+    pcall(Recovery.rememberJob, player, "recovery")
+    if isClient() then
+        local Rejoin = require "AutoMindful/Rejoin"
+        pcall(Rejoin.holdDanger)
     end
     return true
 end
@@ -288,7 +318,7 @@ end
 local function reset(player)
     local m = mine(player)
     clearCountdown(m)
-    m.engagedAt, m.lastEngaged, m.heldEntry = nil, nil, nil
+    m.engagedAt, m.lastEngaged, m.heldEntry, m.announced, m.reseated, m.finishBy = nil, nil, nil, nil, nil, nil
     return m
 end
 
@@ -309,6 +339,8 @@ function Shelter.tick(player, state, now)
         m.engagedAt, m.lastEngaged = nil, nil
     end
     local presence = Presence.level(player, now)
+    -- A countdown on show runs its 15 seconds even if the away time passes meanwhile; only an AFK click skips it.
+    if m.countdown and presence == "away" and not Presence.pinned(player) then presence = "unsure" end
     local exposure, def = Shelter.exposure(state)
     local setting = Shelter.setting()
     -- A moving or outdoor activity already running pauses once when the player goes away with Keep still only.
@@ -324,11 +356,12 @@ function Shelter.tick(player, state, now)
         canHide = setting == "hide" and level == "wary" and exposure ~= "still" and presence ~= "present" and Shelter.canHide(player, state)})
     local act = decision.act
     -- The player is back, or the danger is gone: whatever was counting down stops.
-    if act == "run" or presence == "present" then
-        if m.countdown then Log.event(player, "shelter.countdown.over", "why", act == "run" and "clear" or "present") end
+    if m.countdown and act ~= "countdown" then
+        Log.event(player, "shelter.countdown.over", "why", act == "run" and "clear" or presence == "present" and "present" or "danger eased")
         clearCountdown(m)
     end
     if act == "run" then
+        m.announced, m.reseated, m.finishBy = nil, nil, nil
         Alerts.clear(player, "zombies-view"); Alerts.clear(player, "zombies-close")
         return false
     end

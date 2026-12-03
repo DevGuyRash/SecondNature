@@ -1025,6 +1025,80 @@ do
         O.dangerAway=nil
         C.stop(p)
     end
+    -- With the shipped 15 s away time: a chase 11 s after the last input shows the banner at 14 s; the away time
+    -- passes a second later, and the countdown still runs its 15 seconds.
+    do
+        local p=fresh(false)
+        local awayMs=O.awayMs
+        O.awayMs=function() return 15000 end
+        begin(p); seconds(p,11)
+        p.chasing=1
+        seconds(p,4)
+        assert(say(p,"press any key within 15 seconds") and quits==0)
+        seconds(p,13)
+        assert(quits==0,"away since second 15, but the countdown has had only 13 of its 15 seconds")
+        seconds(p,4)
+        assert(quits==1,"and then it leaves")
+        O.awayMs=awayMs
+    end
+    -- Danger easing below the rung ends the countdown; a later chase starts a fresh one.
+    do
+        local p=fresh(false)
+        begin(p); seconds(p,12)
+        p.chasing,p.zombies=1,1
+        seconds(p,5)
+        assert(banner[#banner])
+        p.chasing=0
+        seconds(p,2)
+        assert((banner.hidden or 0)>=1,"zombies only in view: the banner goes")
+        seconds(p,30)
+        local shown=#banner
+        p.chasing=1
+        seconds(p,5)
+        assert(quits==0 and #banner>shown and banner[#banner].left>=13,"a new chase, a new 15 seconds")
+    end
+    -- Typing in the chat box is someone being there, though the game withholds the key events.
+    do
+        local p=fresh(false)
+        ISChat={focused=true}
+        begin(p); seconds(p,30)
+        p.chasing=1
+        seconds(p,60)
+        assert(quits==0 and not C.status(p).away,"typing: never away")
+        ISChat=nil
+    end
+    -- Split screen: the game's exit is for everyone, so nobody leaves while another local player is there.
+    do
+        local p=fresh(false)
+        local other=T.playerNew()
+        other.slot=1; T.player=p
+        function getNumActivePlayers() return 2 end
+        local realGet=getSpecificPlayer
+        function getSpecificPlayer(i) if i==1 then return other end return realGet(i) end
+        begin(p); C.setAway(p,true); seconds(p,3)
+        Presence.touch(other,T.now)
+        p.chasing=1; seconds(p,6)
+        assert(quits==0,"the other player is here")
+        seconds(p,25)
+        Presence.pin(other,true)
+        seconds(p,2)
+        assert(quits==1,"nobody else is there: it leaves")
+        getNumActivePlayers,getSpecificPlayer=nil,realGet
+    end
+    -- The note, the remembered job and the rejoin hold are written only once the game has taken the exit.
+    do
+        local p=fresh(true)
+        local cooldown=true
+        function isQuitCooldown() return cooldown end
+        begin(p); C.setAway(p,true); seconds(p,3)
+        p.chasing=1; seconds(p,6)
+        assert(quits==0 and files["AutoMindful/shelter.txt"]==nil and files["AutoMindful/rejoin.txt"]==nil,"refused: nothing recorded")
+        cooldown=false
+        seconds(p,2)
+        assert(quits==1 and files["AutoMindful/shelter.txt"] and files["AutoMindful/rejoin.txt"]:find("held=danger",1,true),"taken: recorded")
+        isQuitCooldown=nil
+        T.client=false
+    end
 end
 passed("the safety ladder: away logs off after three seconds engaged, a server too, present never, unsure counts down, Keep still only never")
 print("RECOVERY STEWARD PASS")

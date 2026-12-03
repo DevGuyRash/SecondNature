@@ -1263,7 +1263,7 @@ function Recovery.advance(player, state, now)
     if calm and Recovery.refill(player, state, now) then return end
     if away and Recovery.fetchWater(player, state, now) then return end
     -- What the player chose to train (Reloading, for one): after every care step above, so it can never take their place.
-    if (state.plan or Receipt.owed(player)) and P.plan(player, state, now) then return end
+    if (state.plan or Receipt.owed(player)) and not (state.plan and Shelter.afterDanger(state, now)) and P.plan(player, state, now) then return end
     -- Practice walks to the cupboards: the same permission as any other look around.
     if Options.searchNearby() and Recovery.permit(player, state, "explore", now) and Kitchen.practice(player, state, now) then return end
     -- Every need met and nobody at the controls for a while: something useful.

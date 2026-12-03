@@ -15,6 +15,7 @@
 
 Good to know:
 
+- "Hide first" has no effect yet: it applies to outdoor or on-the-move activities, and none exist in this release.
 - The game's close-zombie count only sees zombies the survivor can see, not ones behind a wall. A zombie pushing at a door or wall counts once it is chasing the survivor.
 - On a server with PvP, the safety system and a disconnect delay set, a survivor whose safety timer is running stays in the world for up to twice that delay after you log off. Otherwise the character leaves at once.
 - If the game refuses the exit, the survivor keeps still and the ladder asks again on the next update.

@@ -16,6 +16,7 @@ local Coexist = require "AutoMindful/Coexist"
 local Alerts = require "AutoMindful/Alerts"
 local Books = require "AutoMindful/Books"
 local Shelter = require "AutoMindful/Shelter"
+local TrainingCycle = require "AutoMindful/TrainingCycle"
 
 local Runner = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -51,15 +52,22 @@ end
 
 -- ------------------------------------------------------------------ plans
 
--- "reloading,meditation|alternate": entries then policy. Entries that cannot run in a plan are dropped.
+-- "reloading=7,meditation|alternate": entries (with a goal level when it is not 10) then policy. Entries that
+-- cannot run in a plan are dropped.
 local policies = {alternate = true, lowest = true, closest = true, sequential = true}
 
 function Runner.parse(spec)
     if type(spec) ~= "string" or spec == "" then return nil end
     local list, policy, pin = spec:match("^([^|]*)|?([^|]*)|?(.*)$")
-    local ids = {}
-    for id in (list or ""):gmatch("[^,]+") do
-        if Registry.isPlanned(id) then ids[#ids + 1] = id end
+    local ids, goals, seen = {}, {}, {}
+    for item in (list or ""):gmatch("[^,]+") do
+        local id, goal = item:match("^([^=]+)=?(%d*)$")
+        if id and Registry.isPlannable(id) and not seen[id] then
+            seen[id] = true -- an activity is in a plan once
+            ids[#ids + 1] = id
+            goal = tonumber(goal)
+            if goal and goal >= 1 and goal <= 10 then goals[id] = goal end
+        end
     end
     if #ids == 0 then return nil end
     -- What it chose to train with is kept by type: an item id is not promised to last a load.
@@ -68,22 +76,22 @@ function Runner.parse(spec)
     fullType = fullType or rest
     local chosen = kind and fullType and ((kind == "gun" and {gunType = fullType, gunId = tonumber(id)})
         or (kind == "magazine" and {magazineType = fullType, magazineId = tonumber(id)})) or nil
-    return ids, policies[policy] and policy or "alternate", chosen
+    return ids, policies[policy] and policy or "alternate", chosen, goals
 end
 
 function Runner.new(ids, policy, options)
     options = options or {}
     local plan = {entries = {}, policy = policy or "alternate", rates = {}, blocked = {}, strikes = {}, zero = {},
         explicit = options.explicit ~= false, pin = options.pin or {}, stage = "run", notes = {}}
-    for _, id in ipairs(ids) do plan.entries[#plan.entries + 1] = {id = id, goal = 10, status = "ready"} end
+    for _, id in ipairs(ids) do plan.entries[#plan.entries + 1] = {id = id, goal = options.goals and options.goals[id] or 10, status = "ready"} end
     return plan
 end
 
 -- What is remembered across a load: "plan:reloading|alternate".
-function Runner.spec(plan)
+function Runner.spec(plan, bare)
     local ids = {}
-    for _, entry in ipairs(plan.entries) do ids[#ids + 1] = entry.id end
-    local pin = plan.pin or {}
+    for _, entry in ipairs(plan.entries) do ids[#ids + 1] = entry.id .. (entry.goal ~= 10 and ("=" .. entry.goal) or "") end
+    local pin = not bare and plan.pin or {}
     local chosen = pin.gunType and ("|gun=" .. pin.gunType .. (pin.gunId and (":" .. pin.gunId) or ""))
         or pin.magazineType and ("|magazine=" .. pin.magazineType .. (pin.magazineId and (":" .. pin.magazineId) or "")) or ""
     return table.concat(ids, ",") .. "|" .. (plan.policy or "alternate") .. chosen
@@ -98,16 +106,30 @@ end
 -- Whether it could be started now and why not: the skill has to exist and have levels left.
 function Runner.admit(player, id)
     local def = Registry.get(id)
-    if not def or not Registry.isPlanned(id) then return false, "This activity cannot be started yet." end
-    local perk = def.skills and Perks and Perks[def.skills[1]]
-    if def.skills and not perk then return false, "This skill is not in this version of the game." end
-    if perk and player:getPerkLevel(perk) >= 10 and not def.idleAtMax then
-        return false, Registry.skillName(id) .. " is already at level 10."
+    if not def or not Registry.isPlannable(id) then return false, "This activity cannot be started yet." end
+    if def.work then
+        local ok, reason = P.entryGate(player, id, false)
+        if not ok then return false, reason end
+    else
+        local perk = def.skills and Perks and Perks[def.skills[1]]
+        if def.skills and not perk then return false, "This skill is not in this version of the game." end
+    end
+    local level = Runner.levelOf(player, def)
+    if level and level >= 10 and not def.idleAtMax then
+        return false, Registry.skillName(id) .. " is already at level 10.", "capped"
     end
     return true
 end
 
 local function perkOf(def) return def.skills and Perks and Perks[def.skills[1]] or nil end
+
+-- The skill's level, from the game's perk or the entry's own reader (Yoga is a hidden skill).
+function Runner.levelOf(player, def)
+    local perk = perkOf(def)
+    if perk then return player:getPerkLevel(perk) end
+    local progress = Registry.progress(player, def)
+    return progress and progress.level or nil
+end
 
 local function xpOf(player, perk) return perk and player:getXp():getXP(perk) or 0 end
 
@@ -378,6 +400,8 @@ function Runner.settle(player, state, at, cut, skipped)
     local key = work.id .. ":" .. work.method .. ":" .. work.level
     local rate = plan.rates[key] or {xp = 0, ms = 0, units = 0}
     rate.xp, rate.ms, rate.units = rate.xp + math.max(0, gained), rate.ms + ranMs, rate.units + units
+    -- A turn is time spent working: care breaks and waits are not part of it.
+    if plan.turn and plan.turn.id == work.id then plan.turn.ran = (plan.turn.ran or 0) + ranMs end
     plan.rates[key] = rate
     local blockKey = work.id .. ":" .. work.method
     local ok, reason = true, nil
@@ -721,33 +745,56 @@ end
 
 -- ------------------------------------------------------------------ the plan slot
 
--- The next entry that still has levels to gain. An entry the safety ladder holds back (work on the move or
--- outdoors while the player is away and "Keep still only" is chosen) waits, and the next one is looked at;
--- held is true when only such entries are left, so the plan waits instead of ending.
-local function nextEntry(player, plan)
-    local held
+-- The turn an entry gets before the plan looks at the others again, and what idle training waits after a plan that found nothing to do.
+local defaultTurnMs, idleRestMs = 300000, 600000
+
+local function entryOf(plan, id)
+    for _, entry in ipairs(plan.entries) do if entry.id == id then return entry end end
+end
+
+-- Whether an entry could do work right now, from what is carried and at hand (nothing is fetched).
+local function entryReady(player, state, plan, def, at)
+    if def.work then
+        local blocked = plan.blocked[def.id .. ":session"]
+        if blocked and at < blocked.untilMs then return false, blocked.reason end
+        return P.entryGate(player, def.id, true, Receipt.owed(player))
+    end
+    local ctx = context(player, state, plan, def, at)
+    if def.ready then
+        local ok, reason = guarded(player, "ready", def.ready, ctx)
+        if not ok then return false, reason end
+    end
+    local choice, why = chooseMethod(ctx, plan, def)
+    return choice ~= nil, why
+end
+
+-- Whether idle training could start this entry now: it can be admitted and something is at hand to train with.
+function Runner.startable(player, state, id)
+    local def = Registry.get(id)
+    if not def or not Runner.admit(player, id) then return false end
+    return entryReady(player, state, Runner.new({id}), def, now()) == true
+end
+
+-- Marks the entries that reached their goal; false when none is left.
+local function refreshEntries(player, plan)
+    local left = false
     for _, entry in ipairs(plan.entries) do
         local def = Registry.get(entry.id)
-        local perk = def and perkOf(def)
         if def and entry.status ~= "done" then
-            if perk and player:getPerkLevel(perk) >= entry.goal and not def.idleAtMax then
-                setStatus(entry, "done")
-            else
-                local why = Shelter.entryHeld(player, def, now())
-                if not why then return entry, def end
-                setStatus(entry, "waiting", why)
-                held = true
-            end
+            local level = Runner.levelOf(player, def)
+            if level and level >= entry.goal and not def.idleAtMax then setStatus(entry, "done")
+            else left = true end
         end
     end
-    return nil, nil, held
+    return left
 end
 
 -- Where the plan stands for the window: one line per entry.
 function Runner.status(player, state)
     local plan = state.plan
     if not plan then return nil end
-    local result = {ids = Runner.ids(plan), entries = {}, notes = plan.notes, stage = plan.stage, pin = plan.pin}
+    local result = {ids = Runner.ids(plan), entries = {}, notes = plan.notes, stage = plan.stage, pin = plan.pin,
+        explicit = plan.explicit ~= false, policy = plan.policy, turn = plan.turn and plan.turn.id}
     for _, entry in ipairs(plan.entries) do
         local def = Registry.get(entry.id)
         result.entries[#result.entries + 1] = {id = entry.id, status = entry.status, reason = entry.reason, goal = entry.goal,
@@ -784,78 +831,20 @@ local function readBooks(player, state, plan, entry, ctx, choice, at)
     return started
 end
 
--- The slot Recovery gives the plan, after every care step: a pending restore first, then one
--- more unit of work. True when it acted or is waiting on something it asked for.
-function Runner.advance(player, state, at)
-    local plan = state.plan
-    -- Loaded with something still owed: it goes back before anything new starts.
-    if state.resumedReceipts then
-        if Runner.restore(player, state, at) then return true end
-        -- The borrowed rounds come back too before practice starts: it would train on what is not yet returned.
-        local count, blocked = pendingLoans(state)
-        state.resumedGate = state.resumedGate or at
-        if count > blocked and at - state.resumedGate < 120000 then return true end
-        state.resumedReceipts, state.resumedGate = nil, nil
-    end
-    if not plan then
-        -- A plan that is gone leaves what it changed; it goes back all the same.
-        if Receipt.owed(player) then return Runner.restore(player, state, at) end
-        return false
-    end
-    Runner.keep(player, state)
-    -- (The end of a plan is below: its card waits for what it borrowed to come back.)
-    if plan.stage == "restore" and not plan.ending then plan.stage = "run" end
-    -- A batch that was cleared from outside (a stall, a care break, danger) has no end of its own: read it now.
-    if plan.current and plan.current.step then Runner.settle(player, state, at, not plan.current.stalled) end
-    local entry, def, held = nextEntry(player, plan)
-    if not entry and held then return false end
-    if not entry then
-        if not plan.ending then
-            plan.ending = true
-            plan.stage = "restore"
-            plan.endingAt = at
-            Log.event(player, "plan.ending", "reason", "targets reached")
-        end
-        if Runner.restore(player, state, at) then return true end
-        -- The card says what came back, so it waits for the loans to come back (or to be said to stay).
-        local count, blocked, waiting = pendingLoans(state)
-        -- The time given to the loans starts when the restore is over, not when the plan ended: a wait for rounds set
-        -- down is not spent from it.
-        plan.loanWaitSince = plan.loanWaitSince or at
-        if count > blocked and at - plan.loanWaitSince < 120000 then return true end
-        plan.loanWaitSince = nil
-        plan.stage, plan.ending = "run", nil
-        state.restoreDone = nil
-        local notes = state.restoreNotes or {}
-        local returned = Runner.returnedText(state)
-        if returned then notes[#notes + 1] = returned end
-        if blocked > 0 then notes[#notes + 1] = "Still borrowed: " .. blocked .. " (their shelf is out of reach)." end
-        if waiting > 0 then notes[#notes + 1] = "Still borrowed: " .. waiting .. " could not be found yet; they go back when their shelf is in reach." end
-        if count > blocked then
-            -- Still owed after the time given: said by name, never as everything being back.
-            local names = {}
-            for _, loan in ipairs(state.loans or {}) do
-                if loan.plan and not loan.loggedNotice then
-                    local kind = loan.fullType or (loan.original and loan.original:getFullType())
-                    local name = type(getItemDisplayName) == "function" and kind and getItemDisplayName(kind) or kind or "an item"
-                    names[#names + 1] = name
-                end
-            end
-            notes[#notes + 1] = "Still to be returned: " .. table.concat(names, ", ") .. "."
-        end
-        if #notes == 0 then notes[1] = "Everything is back as it was." end
-        state.restoreNotes = notes
-        state.planReturned, state.planStays = nil, nil
-        P.planDone(player, state)
-        return true
-    end
-    plan.focus = def.id
+-- One more unit of work for a method entry (Reloading): its readiness, what to fetch, a book first, then a batch.
+-- fetchOnly: its turn came while its gate is closed; it may ask for what it lacks, but must not fill the wait
+-- with reading, because another entry runs instead.
+local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
+    -- Idle training uses only what is at hand: it never fetches, walks or reads for a wait.
+    local idle = plan.explicit == false
+    fetchOnly = fetchOnly or idle
     local ctx = context(player, state, plan, def, at)
     if def.ready then
         local ok, reason = def.ready(ctx)
         if not ok then
             setStatus(entry, "waiting", reason)
             -- Its gate is closed: the wait is the time to read.
+            if fetchOnly then return false end
             return readBooks(player, state, plan, entry, ctx, nil, at)
         end
     end
@@ -869,6 +858,7 @@ function Runner.advance(player, state, at)
             if wanted then need, reason, plan.fetchLimit = wanted, why2, limit else reason = why or why2 end
         end
         setStatus(entry, "waiting", reason or why)
+        if idle then return false end
         if need and (not plan.fetchAt or at < plan.fetchAt or at - plan.fetchAt >= retryFetchMs) then
             plan.fetchAt = at
             if P.supply(player, state, need) then
@@ -885,10 +875,11 @@ function Runner.advance(player, state, at)
             end
         end
         -- Nothing to train with and nothing to fetch for it: reading fills the wait.
+        if fetchOnly then return false end
         return readBooks(player, state, plan, entry, ctx, nil, at)
     end
     -- Training can run: first, the volume that would speed it up, if it pays.
-    if readBooks(player, state, plan, entry, ctx, choice, at) then return true end
+    if not idle and readBooks(player, state, plan, entry, ctx, choice, at) then return true end
     local setup = choice.setup
     if setup.gather and #setup.gather > 0 then
         local activity = def.id
@@ -914,6 +905,230 @@ function Runner.advance(player, state, at)
         return false
     end
     return true
+end
+
+-- One session of a native practice (Meditation, Yoga), run as a care course: every need can break it off.
+local function runNativeEntry(player, state, plan, entry, def, at)
+    local ok, reason = entryReady(player, state, plan, def, at)
+    if not ok then
+        setStatus(entry, "waiting", reason)
+        return false
+    end
+    -- What another entry changed goes back first (a gun in hand is not set down for sitting).
+    if Receipt.owed(player) and Runner.restore(player, state, at) then return true end
+    ok, reason = entryReady(player, state, plan, def, at)
+    if not ok then
+        setStatus(entry, "waiting", reason)
+        return false
+    end
+    -- What it borrowed goes back to its shelf before the next entry starts.
+    local count, blocked = pendingLoans(state)
+    if count > blocked then
+        plan.loanGate = plan.loanGate or at
+        if at - plan.loanGate < 120000 then
+            setStatus(entry, "waiting", "Waiting for borrowed items to go back")
+            return true
+        end
+    end
+    plan.loanGate = nil
+    local started = P.trainEntry(player, state, def.id, plan.explicit == false)
+    if type(started) == "table" then
+        plan.course = started
+        plan.current = {id = def.id, method = "session", label = def.title or def.id, startedAt = at,
+            level = Runner.levelOf(player, def) or 0}
+        setStatus(entry, "running", def.title)
+        return true
+    elseif started == true then
+        setStatus(entry, "running", "Getting ready")
+        return true
+    end
+    -- The game would not start it: three times in a row sets it aside for a while.
+    local key = def.id .. ":session"
+    plan.refusals = (plan.refusals or 0) + 1
+    plan.strikes[key] = (plan.strikes[key] or 0) + 1
+    if plan.strikes[key] >= strikeLimit then
+        plan.blocked[key] = {untilMs = at + blockMs, reason = "the game would not start it"}
+        plan.strikes[key] = 0
+    end
+    setStatus(entry, "waiting", "The game did not start it")
+    return false
+end
+
+-- A session that ended (finished, or broken off by a need or the player): read what it was. A finished one,
+-- or one that ran its time, spends the entry's turn; one a need cut short leaves it to resume.
+local function settleNative(player, state, plan, at)
+    local course = plan.course
+    if not course or state.practiceCare == course then return end
+    plan.course, plan.current = nil, nil
+    local completed = course.finished or (not course.cut and at - course.startedAt >= course.maxMs)
+    Log.event(player, "plan.session", "entry", course.kind, "finished", course.finished, "cut", course.cut, "completed", completed,
+        "ranMs", at - course.startedAt)
+    if completed then
+        plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, course.kind)
+        plan.turn = nil
+    end
+end
+
+-- Dispatches one unit of work to the kind of entry it is.
+local function runEntry(player, state, plan, entry, at, fetchOnly)
+    local def = Registry.get(entry.id)
+    if not def then return false end
+    -- The safety ladder holds back work on the move or outdoors while the player is away and keeping still is chosen.
+    local held = Shelter.entryHeld(player, def, at)
+    if held then setStatus(entry, "waiting", held); return false end
+    if def.work then
+        -- A native practice has nothing to fetch: waiting is not its turn's business.
+        if fetchOnly then return false end
+        return runNativeEntry(player, state, plan, entry, def, at)
+    end
+    return runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
+end
+
+-- Which entry takes the next unit of work: the one whose turn is on, else the policy's choice among those
+-- that can run now. Returns the chosen id (nil when none can run), the entry the policy preferred, and why.
+local function choose(player, state, plan, at, skip)
+    local turn = plan.turn
+    if turn and not skip[turn.id] then
+        local entry = entryOf(plan, turn.id)
+        local def = entry and Registry.get(turn.id)
+        if entry and def and entry.status ~= "done" then
+            -- A native session ends on its own (settleNative); a method entry's turn is its minutes of work.
+            if def.work or (turn.ran or 0) < (def.minTurnMs or defaultTurnMs) then return turn.id, turn.id, "retained" end
+            plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, turn.id)
+        end
+        plan.turn = nil
+    end
+    -- One entry left to train: nothing to choose between, and it keeps asking for what it lacks.
+    local only
+    for _, entry in ipairs(plan.entries) do
+        if entry.status ~= "done" and Registry.get(entry.id) then
+            if only then only = false; break end
+            only = entry.id
+        end
+    end
+    if only and not skip[only] then return only, only, "only" end
+    local entries = {}
+    for _, entry in ipairs(plan.entries) do
+        local def = Registry.get(entry.id)
+        entries[#entries + 1] = {id = entry.id, needed = def ~= nil and entry.status ~= "done",
+            progress = def and Registry.progress(player, def), allowCapped = def and def.idleAtMax == true,
+            eligible = function() return not skip[entry.id] and def ~= nil and entryReady(player, state, plan, def, at) == true end}
+    end
+    local picked = TrainingCycle.pick(plan.policy, plan.lastCompleted, plan.owed, entries)
+    plan.owed = picked.owed
+    return picked.id, picked.preferred, picked.reason
+end
+
+-- Idle training that has nothing left to do ends quietly and rests; the caller finishes it after the restore.
+local function endPlan(player, plan, at, reason)
+    if plan.ending then return end
+    plan.ending, plan.stage, plan.endingAt = true, "restore", at
+    Log.event(player, "plan.ending", "reason", reason)
+end
+
+-- The slot Recovery gives the plan, after every care step: a pending restore first, then one
+-- more unit of work. True when it acted or is waiting on something it asked for.
+function Runner.advance(player, state, at)
+    local plan = state.plan
+    -- Loaded with something still owed: it goes back before anything new starts.
+    if state.resumedReceipts then
+        if Runner.restore(player, state, at) then return true end
+        -- The borrowed rounds come back too before practice starts: it would train on what is not yet returned.
+        local count, blocked = pendingLoans(state)
+        state.resumedGate = state.resumedGate or at
+        if count > blocked and at - state.resumedGate < 120000 then return true end
+        state.resumedReceipts, state.resumedGate = nil, nil
+    end
+    if not plan then
+        -- A plan that is gone leaves what it changed; it goes back all the same.
+        if Receipt.owed(player) then return Runner.restore(player, state, at) end
+        return false
+    end
+    Runner.keep(player, state)
+    -- (The end of a plan is below: its card waits for what it borrowed to come back.)
+    if plan.stage == "restore" and not plan.ending then plan.stage = "run" end
+    -- A batch that was cleared from outside (a stall, a care break, danger) has no end of its own: read it now.
+    if plan.current and plan.current.step then Runner.settle(player, state, at, not plan.current.stalled) end
+    settleNative(player, state, plan, at)
+    if plan.course then return true end
+    -- Idle training gives way to whatever keeps idle work from starting (someone at the controls, a need).
+    if plan.explicit == false and not plan.ending then
+        local held = P.idleHeld(player, state, at)
+        if held then endPlan(player, plan, at, "idle held: " .. held) end
+    end
+    if plan.ending or not refreshEntries(player, plan) then
+        if not plan.ending then endPlan(player, plan, at, "targets reached") end
+        if Runner.restore(player, state, at) then return true end
+        -- The card says what came back, so it waits for the loans to come back (or to be said to stay).
+        local count, blocked, waiting = pendingLoans(state)
+        -- The time given to the loans starts when the restore is over, not when the plan ended: a wait for rounds set
+        -- down is not spent from it.
+        plan.loanWaitSince = plan.loanWaitSince or at
+        if count > blocked and at - plan.loanWaitSince < 120000 then return true end
+        plan.loanWaitSince = nil
+        -- Idle training leaves no card: what it put back is told by Runner.settleNotice once the plan is gone.
+        if plan.explicit == false then
+            state.plan = nil
+            return false
+        end
+        plan.stage, plan.ending = "run", nil
+        state.restoreDone = nil
+        local notes = state.restoreNotes or {}
+        local returned = Runner.returnedText(state)
+        if returned then notes[#notes + 1] = returned end
+        if blocked > 0 then notes[#notes + 1] = "Still borrowed: " .. blocked .. " (their shelf is out of reach)." end
+        if waiting > 0 then notes[#notes + 1] = "Still borrowed: " .. waiting .. " could not be found yet; they go back when their shelf is in reach." end
+        if count > blocked then
+            -- Still owed after the time given: said by name, never as everything being back.
+            local names = {}
+            for _, loan in ipairs(state.loans or {}) do
+                if loan.plan and not loan.loggedNotice then
+                    local kind = loan.fullType or (loan.original and loan.original:getFullType())
+                    local name = type(getItemDisplayName) == "function" and kind and getItemDisplayName(kind) or kind or "an item"
+                    names[#names + 1] = name
+                end
+            end
+            notes[#notes + 1] = "Still to be returned: " .. table.concat(names, ", ") .. "."
+        end
+        if #notes == 0 then notes[1] = "Everything is back as it was." end
+        state.restoreNotes = notes
+        state.planReturned, state.planStays = nil, nil
+        P.planDone(player, state)
+        return true
+    end
+    local skip = {}
+    for _ = 1, #plan.entries + 1 do
+        local id, preferred, why = choose(player, state, plan, at, skip)
+        if not id and not preferred then break end
+        -- The preferred entry's gate is closed and another runs: it still asks for what it lacks, so a gun
+        -- on a shelf is fetched while Meditation has its turn.
+        if id and preferred and id ~= preferred and not skip[preferred] and plan.explicit ~= false then
+            local waiting = entryOf(plan, preferred)
+            if runEntry(player, state, plan, waiting, at, true) then return true end
+            skip[preferred] = true
+        end
+        local target = id or preferred
+        local entry = entryOf(plan, target)
+        if not id and skip[target] then break end
+        plan.focus = target
+        if runEntry(player, state, plan, entry, at, false) then
+            if id and (not plan.turn or plan.turn.id ~= id) then
+                plan.turn = {id = id, startedAt = at}
+                Log.event(player, "plan.turn", "entry", id, "reason", why, "preferred", preferred, "owed", plan.owed)
+            end
+            return true
+        end
+        -- It could not act after all: it keeps no turn, and the next look picks again without it.
+        skip[target] = true
+        if plan.turn and plan.turn.id == target then plan.turn = nil end
+        if not id then break end
+    end
+    -- Nothing could run. Idle training does not wait for something to turn up: it ends and rests.
+    if plan.explicit == false then
+        state.idleTrainNext = at + idleRestMs
+        endPlan(player, plan, at, "nothing ready")
+    end
+    return false
 end
 
 -- Stop or Switch: the plan is over; what it changed goes back (the Controller keeps ticking for it).

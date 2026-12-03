@@ -4,14 +4,17 @@
 -- Mindfulness before stress, panic, pain or hunger come; keep carried bottles
 -- full; read skill books (for the plan's skills, then those trained by hand lately, then any in reach; a read
 -- gives way when Mindfulness needs renewing). Each has its own switch, gives way to any need, danger or input like
--- the rest of Autopilot, and rests after it ends so it never flaps. Every
--- choice and every skip is logged with its reason.
+-- the rest of Autopilot, and rests after it ends so it never flaps. Last, any
+-- training the player allowed for idle time (IdleTraining), run as a plan of
+-- its own. Every choice and every skip is logged with its reason.
 local Clock = require "AutoMindful/Clock"
 local Fluids = require "AutoMindful/Fluids"
 local Log = require "AutoMindful/Log"
 local Needs = require "AutoMindful/SurvivalNeeds"
 local Options = require "AutoMindful/Options"
 local Books = require "AutoMindful/Books"
+local IdleTraining = require "AutoMindful/IdleTraining"
+local Runner = require "AutoMindful/Runner"
 
 local Idle = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -25,6 +28,7 @@ Idle.studyRestMs = 600000    -- after a book was put down without progress
 Idle.fetchRestMs = 1200000   -- between walks to fill bottles
 Idle.eveningRetryMs = 600000 -- after nothing at hand for an evening top-up
 Idle.careRestMs = 60000      -- after a book was put down for other care
+Idle.trainRestMs = 600000    -- after idle training found nothing it could start
 -- Care that puts a book down but that the idle rule does not itself wait on.
 Idle.otherCare = {["care:painkillers-available"]=true, ["care:lifestyle-care"]=true,
     ["care:boredom-reading"]=true, ["care:other-automation"]=true}
@@ -133,16 +137,49 @@ activities[#activities + 1] = {id = "study", run = function(player, state, now)
         others = true, trips = trips})
 end}
 
+-- Training the player allowed for idle time: a plan of those skills that can start now, up to their own goal levels,
+-- run by the same Runner as any plan (so the same care, danger, bag and restore rules), and ended by the first
+-- thing that keeps idle work from starting. Nothing is fetched for it.
+activities[#activities + 1] = {id = "train", run = function(player, state, now)
+    local chosen = IdleTraining.chosen()
+    if #chosen == 0 then return false, "off" end
+    if state.plan then return false, "plan-running" end
+    -- Cooking the player asked for is the job; idle training does not start beside it.
+    if state.cooking then return false, "cooking" end
+    -- Only someone who counts as away by the configured time: the generic idle wait is shorter.
+    if not R.away(player, now) then return false, "not-away" end
+    if state.idleTrainNext and now < state.idleTrainNext and state.idleTrainNext - now <= Idle.trainRestMs then return false, "resting" end
+    local Registry = require "AutoMindful/Registry"
+    local ids, goals = {}, {}
+    for _, row in ipairs(chosen) do
+        local def = Registry.get(row.id)
+        local level = def and Runner.levelOf(player, def)
+        if level and level < row.goal and Runner.startable(player, state, row.id) then
+            ids[#ids + 1], goals[row.id] = row.id, row.goal
+        end
+    end
+    if #ids == 0 then
+        state.idleTrainNext = now + Idle.trainRestMs
+        return false, "nothing-ready"
+    end
+    state.plan = Runner.new(ids, "alternate", {explicit = false, goals = goals})
+    Log.event(player, "idle.train", "entries", table.concat(ids, ","))
+    return Runner.advance(player, state, now)
+end}
+
 Idle.activities = activities
 
-function Idle.advance(player, state, now)
+-- before: an activity's id; those ahead of it are tried and it, with the rest, is not (a running idle plan asks
+-- whether anything ahead of training wants the time).
+function Idle.advance(player, state, now, before)
     local blocked = Idle.blocked(player, state, now)
     if blocked then
-        Log.change(player, "idle.skip", blocked, "reason", blocked)
+        if not before then Log.change(player, "idle.skip", blocked, "reason", blocked) end
         return false
     end
     local skipped = {}
     for _, activity in ipairs(activities) do
+        if activity.id == before then return false end
         local started, why = activity.run(player, state, now)
         if started then
             Log.change(player, "idle.skip", "chose:" .. activity.id, "reason", "chose", "activity", activity.id)

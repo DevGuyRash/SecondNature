@@ -2205,7 +2205,7 @@ local function learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
             target.outdoor=true
             -- Another building's stop is held to the building distance, not the radius.
             if purpose=="building" then
-                if not Outdoors.buildingQualifies(square,sourceSquare) then return end
+                if not Outdoors.buildingQualifies(player,square,sourceSquare) then return end
                 target.building,target.reachBound=true,"building"
             else target.radiusBound=true end
         end

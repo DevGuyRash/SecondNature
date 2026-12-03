@@ -512,7 +512,11 @@ function Places.doors(place)
         if call(inside, "isDoorTo", outside) == true then
             if not sealed(inside, outside) then
                 seen[id] = true
-                doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy}
+                -- Locked: opened from inside, but from the street only with its key (keyId, for those who carry it).
+                local object = call(inside, "getDoorTo", outside)
+                local locked = object ~= nil and (call(object, "isLocked") == true or call(object, "isLockedByKey") == true)
+                doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, locked = locked or nil,
+                    keyId = locked and num(call(object, "getKeyId")) or nil}
             end
         elseif call(inside, "isWallTo", outside) == false and call(inside, "isWindowTo", outside) == false
                 and call(inside, "isHoppableTo", outside) ~= true then
@@ -589,7 +593,7 @@ end
 -- open to the street), and other buildings. Each is scoped by the same settings, entered by the
 -- ground-floor room nearest to the points. Nearest first, at most `limit` when one is given. `home` is the place not to
 -- return. Settings carry over: floors up and down, whole building or floor.
-function Places.around(points, home, distance, settings, limit)
+function Places.around(points, home, distance, settings, limit, canEnter)
     if not points or #points == 0 or not distance or distance <= 0 then return {} end
     settings = settings or Places.settings()
     local grid = getWorld and call(getWorld(), "getMetaGrid")
@@ -638,6 +642,7 @@ function Places.around(points, home, distance, settings, limit)
                     -- and the room it opens into. A wall that happens to be near is no entrance.
                     local entrance, away
                     for _, door in ipairs(Places.doors(other)) do
+                      if not door.locked or (canEnter and canEnter(door)) then
                         for _, point in ipairs(points) do
                             local d = math.sqrt((door.ox - point.ox) ^ 2 + (door.oy - point.oy) ^ 2)
                             if d <= distance and (not away or d < away) then
@@ -646,6 +651,7 @@ function Places.around(points, home, distance, settings, limit)
                                 end
                             end
                         end
+                      end
                     end
                     if entrance then
                         seenPlace[other.key] = true
@@ -664,12 +670,12 @@ function Places.around(points, home, distance, settings, limit)
 end
 
 -- The other places within `distance` of a scope's place's doors.
-function Places.neighbours(scope, distance, settings, limit)
+function Places.neighbours(scope, distance, settings, limit, canEnter)
     local place = scope and scope.place
     if not place then return {} end
     local points = {}
     for _, door in ipairs(Places.doors(place)) do points[#points + 1] = {ox = door.ox, oy = door.oy} end
-    return Places.around(points, place, distance, settings, limit)
+    return Places.around(points, place, distance, settings, limit, canEnter)
 end
 
 -- Whether a square lies in the scope's rooms (so the walk to it stays inside the place).

@@ -262,15 +262,24 @@ function Outdoors.classify(here, source)
 end
 
 -- Whether the building a remembered stop is in is one of those near the survivor's doors at the distance set now.
-function Outdoors.buildingQualifies(here, source)
+function Outdoors.buildingQualifies(player, here, source)
     local scope = Places.scope(here)
     local room = call(source, "getRoom")
     local def = room and call(room, "getRoomDef")
     if not scope or not def then return false end
-    for _, near in ipairs(Places.neighbours(scope, Outdoors.settings().buildingDistance)) do
+    for _, near in ipairs(Places.neighbours(scope, Outdoors.settings().buildingDistance, nil, nil, Outdoors.keyCheck(player))) do
         if near.scope.byDef[def] then return true end
     end
     return false
+end
+
+-- Whether the survivor may come in by a locked street door: it carries the door's key.
+function Outdoors.keyCheck(player)
+    return function(door)
+        local id = door.keyId
+        local inventory = call(player, "getInventory")
+        return id ~= nil and inventory ~= nil and call(inventory, "haveThisKeyId", id) ~= nil
+    end
 end
 
 function Outdoors.insidePlace(square) return square ~= nil and Places.at(square) ~= nil end
@@ -470,34 +479,101 @@ local function worldHours()
     return ok and num(hours) or nil
 end
 
-local KEY = "AutoMindfulOpened"
+-- The ledger is kept in a file on this computer, one record per survivor and server (as the rejoin and the job to resume
+-- are), not in the survivor's mod data: sending that table to a server replaces everything in it, other mods' keys included.
+Outdoors.ledgerFile = "AutoMindful/opened.txt"
+local ledgers = setmetatable({}, {__mode = "k"})
+local lastWritten = setmetatable({}, {__mode = "k"})
+local MAX_DOORS, MAX_CARS = 60, 20
 
-function Outdoors.ledger(player)
-    local data = call(player, "getModData")
-    if type(data) ~= "table" then return {doors = {}, cars = {}} end
-    local ledger = data[KEY]
-    if type(ledger) ~= "table" then ledger = {doors = {}, cars = {}}; data[KEY] = ledger end
-    ledger.doors, ledger.cars = ledger.doors or {}, ledger.cars or {}
+local function ownerOf(player)
+    local function try(fn) local ok, v = pcall(fn); if ok then return v end end
+    local name = try(function() local d = player:getDescriptor(); return d:getForename() .. " " .. d:getSurname() end) or "?"
+    local user = try(function() return player:getUsername() end) or ""
+    local where = "sp"
+    if isClient and try(isClient) == true then
+        where = tostring(try(getServerIP) or "") .. ":" .. tostring(try(getServerPort) or "")
+    else
+        where = "sp:" .. tostring(try(function() return getWorld():getWorld() end) or "")
+    end
+    return (table.concat({where, user, name}, "|"):gsub("[\t\r\n]", " "))
+end
+
+local function field(value) return value == nil and "-" or tostring(value):gsub("[\t\r\n]", " ") end
+local function unfield(text) if text == nil or text == "-" then return nil end return text end
+
+local function readLines()
+    local lines = {}
+    pcall(function()
+        local reader = getFileReader and getFileReader(Outdoors.ledgerFile, false)
+        if not reader then return end
+        local line = reader:readLine()
+        while line do lines[#lines + 1] = line; line = reader:readLine() end
+        reader:close()
+    end)
+    return lines
+end
+
+local function parse(player)
+    local ledger = {doors = {}, cars = {}}
+    local owner = ownerOf(player)
+    for _, line in ipairs(readLines()) do
+        local f = {}
+        for part in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = part end
+        if f[1] == owner and f[2] == "D" and #f >= 12 then
+            ledger.doors[#ledger.doors + 1] = {key = f[3], ax = tonumber(f[4]), ay = tonumber(f[5]), bx = tonumber(f[6]),
+                by = tonumber(f[7]), z = tonumber(f[8]), hx = tonumber(f[9]), hy = tonumber(f[10]), hours = tonumber(f[11]),
+                tag = unfield(f[12])}
+        elseif f[1] == owner and f[2] == "C" and #f >= 10 then
+            ledger.cars[#ledger.cars + 1] = {script = f[3], door = f[4], x = tonumber(f[5]), y = tonumber(f[6]),
+                z = tonumber(f[7]), hours = tonumber(f[8]), keyId = tonumber(unfield(f[9]) or "")}
+        end
+    end
     return ledger
 end
 
--- What the ledger says, to tell whether it changed. A send replaces the survivor's whole mod data table on a server (the
--- game's way of sending a player's table), so it is sent only when this record is different from the one last sent.
-local sentDigest = {}
+function Outdoors.ledger(player)
+    local ledger = ledgers[player]
+    if not ledger then ledger = parse(player); ledgers[player] = ledger end
+    return ledger
+end
+
+-- Forgets what is held in memory, so the next look reads the file again (a new session does).
+function Outdoors.reloadLedger(player) ledgers[player] = nil end
+
 local function digest(ledger)
     local parts = {}
     for _, d in ipairs(ledger.doors) do parts[#parts + 1] = "d" .. d.key end
     for _, c in ipairs(ledger.cars) do parts[#parts + 1] = "c" .. c.script .. c.door .. c.x .. ":" .. c.y .. ":" .. c.z .. ":" .. tostring(c.keyId) end
     return table.concat(parts, "|")
 end
+
+-- Written only when the record changed. Other survivors' lines in the file are kept.
 local function commit(player)
-    local ok, Saved = pcall(require, "AutoMindful/Saved")
-    local data = call(player, "getModData")
-    if not (ok and type(Saved) == "table" and type(data) == "table" and data[KEY]) then return end
-    local now = digest(data[KEY])
-    if sentDigest[player] == now then return end
-    sentDigest[player] = now
-    pcall(Saved.set, player, KEY, data[KEY])
+    local ledger = Outdoors.ledger(player)
+    while #ledger.doors > MAX_DOORS do table.remove(ledger.doors, 1) end
+    while #ledger.cars > MAX_CARS do table.remove(ledger.cars, 1) end
+    local now = digest(ledger)
+    if lastWritten[player] == now then return end
+    lastWritten[player] = now
+    pcall(function()
+        if not getFileWriter then return end
+        local owner = ownerOf(player)
+        local keep = {}
+        for _, line in ipairs(readLines()) do
+            if line:sub(1, #owner + 1) ~= owner .. "\t" then keep[#keep + 1] = line end
+        end
+        for _, d in ipairs(ledger.doors) do
+            keep[#keep + 1] = table.concat({owner, "D", d.key, d.ax, d.ay, d.bx, d.by, d.z, d.hx, d.hy, field(d.hours), field(d.tag)}, "\t")
+        end
+        for _, c in ipairs(ledger.cars) do
+            keep[#keep + 1] = table.concat({owner, "C", c.script, c.door, c.x, c.y, c.z, field(c.hours), field(c.keyId), "-"}, "\t")
+        end
+        local writer = getFileWriter(Outdoors.ledgerFile, true, false)
+        if not writer then return end
+        writer:write(table.concat(keep, "\n") .. (#keep > 0 and "\n" or ""))
+        writer:close()
+    end)
 end
 
 local function doorKey(ax, ay, bx, by, z)
@@ -518,6 +594,13 @@ function Outdoors.noteDoor(player, a, b, home, tag)
     local da = home and ((a.x - home.x) ^ 2 + (a.y - home.y) ^ 2) or 0
     local db = home and ((b.x - home.x) ^ 2 + (b.y - home.y) ^ 2) or 1
     local near = da <= db and a or b
+    -- The home side is the tile inside the building the trip began in, when one of the two is (a courtyard tile can be
+    -- nearer the resting spot, across the building, than the tile inside the door).
+    if home then
+        local sa, sb = squareAt(a.x, a.y, a.z), squareAt(b.x, b.y, b.z)
+        local ina, inb = sa and Places.holds(sa, home), sb and Places.holds(sb, home)
+        if ina and not inb then near = a elseif inb and not ina then near = b end
+    end
     ledger.doors[#ledger.doors + 1] = {key = key, ax = a.x, ay = a.y, bx = b.x, by = b.y, z = a.z, hx = near.x, hy = near.y,
         hours = worldHours(), tag = tag}
     commit(player)
@@ -633,13 +716,13 @@ function Outdoors.settle(player, carsOnly)
         local entry = ledger.doors[index]
         local door, loaded = doorOf(entry)
         local old = hours and entry.hours and hours - entry.hours > 12
-        if loaded and (not door or call(door, "IsOpen") ~= true) or old then table.remove(ledger.doors, index); changed = true end
+        if loaded and (not door or call(door, "IsOpen") ~= true) or (not loaded and old) then table.remove(ledger.doors, index); changed = true end
     end
     for index = #ledger.cars, 1, -1 do
         local entry = ledger.cars[index]
         local part, _, loaded = Outdoors.carPart(entry)
         local old = hours and entry.hours and hours - entry.hours > 12
-        if loaded and (not part or call(call(part, "getDoor"), "isOpen") ~= true) or old then table.remove(ledger.cars, index); changed = true end
+        if loaded and (not part or call(call(part, "getDoor"), "isOpen") ~= true) or (not loaded and old) then table.remove(ledger.cars, index); changed = true end
     end
     if changed then commit(player) end
     return #ledger.doors + #ledger.cars
@@ -707,13 +790,19 @@ end
 -- The open door parts of the cars on the ledger within `tiles` of the survivor.
 function Outdoors.openCarsNear(player, tiles)
     local ledger = Outdoors.ledger(player)
-    local hx, hy = num(call(player, "getX")), num(call(player, "getY"))
-    local hz = num(call(player, "getZ"))
+    local here = call(player, "getSquare")
     local parts = {}
     for _, entry in ipairs(ledger.cars) do
-        local part = Outdoors.carPart(entry)
-        if part and hx and entry.z == hz and (entry.x - hx) ^ 2 + (entry.y - hy) ^ 2 <= tiles * tiles and call(call(part, "getDoor"), "isOpen") == true then
-            parts[#parts + 1] = part
+        local part, vehicle = Outdoors.carPart(entry)
+        if part and here and call(call(part, "getDoor"), "isOpen") == true then
+            -- Beside the car's access tile, with a way to it (not through a wall): where the open was made from.
+            local area = call(part, "getArea")
+            local access = area and call(vehicle, "getSquareForArea", area)
+            if access and access:getZ() == here:getZ()
+                    and math.abs(access:getX() - here:getX()) <= 1 and math.abs(access:getY() - here:getY()) <= 1
+                    and (access == here or call(here, "canReachTo", access) ~= false) then
+                parts[#parts + 1] = part
+            end
         end
     end
     return parts

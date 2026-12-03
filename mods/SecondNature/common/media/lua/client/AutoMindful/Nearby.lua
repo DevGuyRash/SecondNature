@@ -265,8 +265,9 @@ local function neighbourPart(player, scope, origin, force)
         return cached.result
     end
     -- Nearest first, none left out: the scan runs until its tile budget is spent, not up to a fixed number of buildings.
-    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil)
-        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil)
+    local canEnter = Outdoors.keyCheck(player)
+    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil, nil, canEnter)
+        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil, nil, canEnter)
     -- Exact tiles: only what is within the distance of the doors (of the survivor, outdoors).
     local exact = settings.area == "tiles"
     local reach = settings.buildingDistance

@@ -732,6 +732,14 @@ do
     local sent=0
     function p:transmitModData() sent=sent+1 end
     T.client=true
+    local files={}
+    getFileWriter=function(name) local buf={} return {write=function(_,t) buf[#buf+1]=t end, close=function() files[name]=table.concat(buf) end} end
+    getFileReader=function(name)
+        local text=files[name]; if not text then return nil end
+        local lines={}; for l in text:gmatch("([^\n]*)\n") do lines[#lines+1]=l end
+        local i=0
+        return {readLine=function() i=i+1; return lines[i] end, close=function() end}
+    end
     Outdoors.forget(p,true); doorLog={}; carLog={}
     begin(p,true)
     Outdoors.observe(p,T.now); quiet(p,200)
@@ -740,13 +748,17 @@ do
     local at=p:getSquare()
     C.stop(p); Q.clear(p)
     assert(p:getSquare()==at and at:getX()>=10,"Stop leaves the survivor where it is, outside")
-    local ledger=p.data.AutoMindfulOpened
+    local ledger=Outdoors.ledger(p)
     assert(ledger and #ledger.cars==1 and #ledger.doors==1,"the car and the front door are on the ledger")
-    sent=0
+    assert(p.data.AutoMindfulOpened==nil,"nothing was put in the survivor's own data")
+    assert(files[Outdoors.ledgerFile] and files[Outdoors.ledgerFile]:find("Base.CarNormal",1,true),"the ledger is in a file of its own")
+    Outdoors.reloadLedger(p)
+    assert(#Outdoors.ledger(p).cars==1 and #Outdoors.ledger(p).doors==1,"read back from it, as a new session does")
+    ledger=Outdoors.ledger(p)
+    local sentBefore=sent
     Outdoors.noteDoor(p,{x=1,y=1,z=0},{x=2,y=1,z=0},{x=1,y=1,z=0})
-    assert(sent==1,"and the server is told of each change, as it is for what else a survivor keeps")
     Outdoors.dropDoor(p,"1:1|2:1|0")
-    assert(sent==2)
+    assert(sent==sentBefore,"recording and dropping a door sends the survivor's data nowhere")
     assert(ledger.cars[1].script=="Base.CarNormal" and ledger.cars[1].x==12,"the car is kept by its script and place, not the game's runtime number")
     -- Back inside by the player's hand, the front door left open behind.
     local door=doorBetween(9,7,10,7); door.open=true; p.square=origin
@@ -762,16 +774,17 @@ do
     assert(not door:IsOpen(),"the door left open is shut")
     assert(farthest<=9,"without stepping outside, with outdoor trips never: "..farthest)
     assert(p:getSquare()==origin,"and the survivor is where it was, indoors")
-    assert(leaf.open and #p.data.AutoMindfulOpened.cars==1,"the car is not gone after: it waits for a trip that passes")
+    assert(leaf.open and #Outdoors.ledger(p).cars==1,"the car is not gone after: it waits for a trip that passes")
     -- It does not go round again.
     local walks=count(p,"ISWalkToTimedAction")
     for _=1,120 do T.tick(p) end
     assert(count(p,"ISWalkToTimedAction")==walks and not door:IsOpen(),"once is enough: no walking in and out every half minute")
-    assert(#p.data.AutoMindfulOpened.doors==0,"the door is off the ledger")
+    assert(#Outdoors.ledger(p).doors==0,"the door is off the ledger")
     T.client=false; setting.trips="quiet"
+    getFileWriter,getFileReader=nil,nil
     C.stop(p)
 end
-print("PASS Stop at the car: the survivor stays, the ledger is kept and sent, and the next job shuts the door from inside, once")
+print("PASS Stop at the car: the survivor stays, the ledger is kept in a file, and the next job shuts the door from inside, once")
 
 -- The door the pathfinder opened a step ahead of the crossing is on the ledger when Stop comes between: here the
 -- shop's door, which nothing had recorded when the trip was planned.
@@ -793,11 +806,11 @@ do
     for _=1,60 do T.tick(p); if door:IsOpen() then break end end
     Options.searchBuildings=nil
     assert(door:IsOpen() and p:getSquare():getX()==14,"opened, and the survivor has not crossed")
-    local ledger=p.data.AutoMindfulOpened
+    local ledger=Outdoors.ledger(p)
     for _,entry in ipairs(ledger.doors) do assert(entry.ax~=14,"not yet seen: it was opened between two looks") end
     C.stop(p)
     local found
-    for _,entry in ipairs(p.data.AutoMindfulOpened.doors) do if entry.ax==14 and entry.bx==15 then found=true end end
+    for _,entry in ipairs(Outdoors.ledger(p).doors) do if entry.ax==14 and entry.bx==15 then found=true end end
     assert(found,"Stop looks once more before the trip is dropped: the shop's door is on the ledger")
 end
 print("PASS a Stop between the pathfinder opening a door and the crossing does not lose the door")
@@ -823,7 +836,7 @@ do
     T.tick(p); T.tick(p)
     assert(went and count(p,"eat")>=1,"it fetched the food")
     assert(not door:IsOpen() and #doorLog==2,"an open front door is shut going out and again coming back: "..#doorLog)
-    assert(#p.data.AutoMindfulOpened.doors==0,"nothing left on the ledger")
+    assert(#Outdoors.ledger(p).doors==0,"nothing left on the ledger")
     C.stop(p)
 end
 print("PASS a front door already open is crossed, shut behind and shut again coming back")
@@ -1060,7 +1073,7 @@ do
     assert(count(p,"eat")>=1 and p:getSquare()==origin,"it fetched from the trunk at the door and is home")
     assert(not front:IsOpen(),"the front door is shut behind it on the way in")
     assert(#doorLog==2 and doorLog[1].x==10 and doorLog[2].x==9,"shut from outside going out and from inside coming back: "..#doorLog)
-    assert(#p.data.AutoMindfulOpened.doors==0 and not leaf.open,"nothing left on the ledger, the trunk shut")
+    assert(#Outdoors.ledger(p).doors==0 and not leaf.open,"nothing left on the ledger, the trunk shut")
     C.stop(p)
 end
 print("PASS a car at the front door: the way home goes through the door and shuts it from inside")
@@ -1196,7 +1209,7 @@ do
     state.walkTakenOver=true
     T.tick(p)
     assert(state.closing==nil,"a takeover ends the cleanup")
-    assert(#p.data.AutoMindfulOpened.doors==1 and front.open,"the door is still open and still on the ledger")
+    assert(#Outdoors.ledger(p).doors==1 and front.open,"the door is still open and still on the ledger")
     assert(p:getSquare():getX()==2,"and the survivor is not walked back to where the cleanup began")
     setting.trips="quiet"
     C.stop(p)
@@ -1216,11 +1229,11 @@ do
     begin(p,true)
     local state=C.stateFor(p)
     for _=1,80 do T.tick(p) end
-    assert(front.open and #p.data.AutoMindfulOpened.doors==1,"the walk was blocked: the door is open and its record kept")
+    assert(front.open and #Outdoors.ledger(p).doors==1,"the walk was blocked: the door is open and its record kept")
     p.pathBlocked=nil
     T.now=T.now+130000
-    for _=1,80 do T.tick(p); if not front.open and #p.data.AutoMindfulOpened.doors==0 then break end end
-    assert(not front.open and #p.data.AutoMindfulOpened.doors==0,"later, with the way clear, it is shut and the record goes")
+    for _=1,80 do T.tick(p); if not front.open and #Outdoors.ledger(p).doors==0 then break end end
+    assert(not front.open and #Outdoors.ledger(p).doors==0,"later, with the way clear, it is shut and the record goes")
     setting.trips="quiet"
     C.stop(p)
 end
@@ -1317,7 +1330,7 @@ do
     setting.trips="quiet"
     assert(carLog[1]=="open","the trunk was opened from beside the car: "..table.concat(carLog,","))
     assert(carLog[#carLog]=="close" and not leaf.open,"and shut again: "..table.concat(carLog,","))
-    assert(#(p.data.AutoMindfulOpened and p.data.AutoMindfulOpened.cars or {})==0,"nothing left on the ledger")
+    assert(#Outdoors.ledger(p).cars==0,"nothing left on the ledger")
     C.stop(p)
 end
 print("PASS a trunk opened in the survivor's own garage is shut again")
@@ -1427,7 +1440,7 @@ do
     end
     assert(went and count(p,"eat")>=1,"it fetched from the crate")
     assert(shutAtEnd==true,"the door is shut when the outing ends at the door's inside tile")
-    assert(#doorLog==2 and #p.data.AutoMindfulOpened.doors==0,"shut going out and coming back, nothing left on the ledger: "..#doorLog)
+    assert(#doorLog==2 and #Outdoors.ledger(p).doors==0,"shut going out and coming back, nothing left on the ledger: "..#doorLog)
     C.stop(p)
 end
 print("PASS a return that ends on the door's inside tile shuts the door first")
@@ -1455,11 +1468,11 @@ do
         if p:getSquare():getX()>=10 then went=true end
         if went and p:getSquare()==origin and not state.excursion then break end
     end
-    assert(front.open and #p.data.AutoMindfulOpened.doors==1,"the close did not take: the door is open and its record is kept")
+    assert(front.open and #Outdoors.ledger(p).doors==1,"the close did not take: the door is open and its record is kept")
     front.stuck=nil
     T.now=T.now+60000
-    for _=1,60 do T.tick(p); if not front.open and #p.data.AutoMindfulOpened.doors==0 then break end end
-    assert(not front.open and #p.data.AutoMindfulOpened.doors==0,"later, with it free, it is shut and the record goes")
+    for _=1,60 do T.tick(p); if not front.open and #Outdoors.ledger(p).doors==0 then break end end
+    assert(not front.open and #Outdoors.ledger(p).doors==0,"later, with it free, it is shut and the record goes")
     C.stop(p)
 end
 print("PASS a close that did not take keeps its record")
@@ -1588,3 +1601,31 @@ do
     C.stop(p)
 end
 print("PASS a car far from the trip's way is not shut from a distance")
+
+-- ======================================================================= fifth round
+-- A zombie seen only through a window: at every hunger level, away or present, the walk to the pantry still goes ahead
+-- (levels 0 to 2 ask Recovery.permit, which used to refuse under any guard).
+for _,away in ipairs({true,false}) do
+    for level=(away and 0 or 1),2 do          -- (present at level 0 does not set out even with nothing in view)
+        for _,zombieSeen in ipairs({false,true}) do
+            newYard()
+            local p=survivor(); p.values.HUNGER=.2+.1*level; p.hungerMoodle=level
+            local pantry=shelf(6,1,0)
+            T.add(pantry,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+            p.available={pantry}
+            Outdoors.forget(p,true)
+            begin(p,away)
+            local state=C.stateFor(p)
+            if zombieSeen then p.zombies=1; zombie(18,7) end
+            for _=1,120 do
+                T.tick(p)
+                if not away then Recovery.setAway(p,state,false) end
+                if count(p,"eat")>=1 then break end
+            end
+            local label="level "..level..(away and " away" or " present")..(zombieSeen and " with a zombie in the street" or " (control)")
+            assert(count(p,"eat")>=1,"it walked to the pantry and ate: "..label)
+            C.stop(p)
+        end
+    end
+end
+print("PASS a zombie seen only through a window does not hold back the walk to known food at any hunger level")

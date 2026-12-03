@@ -897,26 +897,54 @@ do
 end
 print("PASS two cars of one model are told apart on the ledger")
 
--- The ledger is sent only when it changes.
+-- The ledger is kept in a file, never sent with the survivor's data, and written only when it changes. Other survivors'
+-- lines in the file are kept; an old record whose door is loaded and open is never dropped.
 do
     world()
     local p = person(9, 7)
-    local sent = 0
+    local sent, writes, files = 0, 0, {}
     function p:transmitModData() sent = sent + 1 end
     client = true
+    getFileWriter = function(name)
+        local buf = {}
+        return {write = function(_, t) buf[#buf + 1] = t end, close = function() files[name] = table.concat(buf); writes = writes + 1 end}
+    end
+    getFileReader = function(name)
+        local text = files[name]
+        if not text then return nil end
+        local lines = {}
+        for l in text:gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+        local i = 0
+        return {readLine = function() i = i + 1; return lines[i] end, close = function() end}
+    end
+    files[Outdoors.ledgerFile] = "someone else|x|y\tD\t1:1|2:1|0\t1\t1\t2\t1\t0\t1\t1\t-\t-\n"
     local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
     door.open = true
     Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
-    assert(sent == 1)
+    assert(writes == 1 and sent == 0 and p.data.AutoMindfulOpened == nil, "written, not sent, and nothing put in the survivor's data")
+    assert(files[Outdoors.ledgerFile]:find("someone else", 1, true), "another survivor's line is kept")
     for _ = 1, 5 do assert(Outdoors.settle(p) == 1) end
-    assert(sent == 1, "a settle that changes nothing sends nothing")
     Outdoors.dropDoor(p, "no such door")
-    assert(sent == 1, "nor does dropping a record that is not there")
+    assert(writes == 1, "a settle or a drop that changes nothing writes nothing")
+    Outdoors.reloadLedger(p)
+    assert(#Outdoors.ledger(p).doors == 1 and Outdoors.ledger(p).doors[1].key == "9:7|10:7|0", "read back from the file")
     door.open = false
-    assert(Outdoors.settle(p) == 0 and sent == 2, "one that drops a record sends it")
+    assert(Outdoors.settle(p) == 0 and writes == 2, "one that drops a record writes it")
+    -- Old and open and loaded: kept. Old and out of sight: let go.
+    local hours = 0
+    getGameTime = function() return {getWorldAgeHours = function() return hours end} end
+    door.open = true
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
+    hours = 40
+    assert(Outdoors.settle(p) == 1, "a loaded door that is open is never let go, however old")
+    local hidden = W.world().cells["10:7:0"]
+    W.world().cells["10:7:0"] = nil
+    assert(Outdoors.settle(p) == 0, "one that cannot be checked any more is")
+    W.world().cells["10:7:0"] = hidden
+    getGameTime, getFileWriter, getFileReader = nil, nil, nil
     client = false
 end
-print("PASS settling the ledger sends it only when it changed")
+print("PASS the ledger is kept in a file, written only on change, and an open loaded door is never let go")
 
 -- A zombie in view only through a window or in the street is not a zombie in the room.
 do
@@ -1088,6 +1116,7 @@ do
         function part:getId() return "TrunkDoor" end
         function part:getDoor() return self.leaf end
         function part:getVehicle() return vehicle end
+        function part:getArea() return "TruckBed" end
         vehicle.doors.TrunkDoor = part
         function vehicle:getScriptName() return "Base.CarNormal" end
         local key = index * 11
@@ -1098,10 +1127,15 @@ do
     assert(#Outdoors.ledger(p).cars == 2, "each trunk has its record: " .. #Outdoors.ledger(p).cars)
     Outdoors.noteCar(p, b, parts[2])
     assert(#Outdoors.ledger(p).cars == 2, "the same trunk is not recorded twice")
-    p.sq = W.square(13, 7, 0)
-    assert(#Outdoors.openCarsNear(p, 4) == 2, "beside them: both")
+    p.sq = W.square(14, 7, 0)
+    assert(#Outdoors.openCarsNear(p, 4) == 2, "beside both access tiles: both")
     p.sq = W.square(7, 7, 0)
-    assert(#Outdoors.openCarsNear(p, 4) == 0, "from the hall, five tiles off and more: neither")
+    assert(#Outdoors.openCarsNear(p, 4) == 0, "from the hall, far off: neither")
+    -- A car just beyond a wall: close by the coordinates, not reachable from here.
+    function p.sq:canReachTo(other) return false end
+    p.sq = W.square(13, 6, 0)
+    function p.sq:canReachTo(other) return false end
+    assert(#Outdoors.openCarsNear(p, 4) == 0, "next to the access tile but with no way to it: not shut")
 end
 print("PASS both trunks of two close cars are recorded, and cars are shut only from beside them")
 
@@ -1116,9 +1150,9 @@ do
     Places.forget()
     W.furniture(17, 7, 0, {W.item({food = true})})
     local source = W.square(17, 7, 0)
-    assert(Outdoors.buildingQualifies(p:getSquare(), source), "within 15 tiles of the door")
+    assert(Outdoors.buildingQualifies(p, p:getSquare(), source), "within 15 tiles of the door")
     setting.distance = 3
-    assert(not Outdoors.buildingQualifies(p:getSquare(), source), "not within 3: the door is four tiles from ours")
+    assert(not Outdoors.buildingQualifies(p, p:getSquare(), source), "not within 3: the door is four tiles from ours")
     setting.buildings, setting.distance = false, 15
 end
 print("PASS a remembered building is asked again whether it is near enough")
@@ -1158,3 +1192,51 @@ do
     assert(#doors == 1 and doors[1].x == 9, "the survivor's own locked front door is still its way out")
 end
 print("PASS a locked way out of the building is still a way out")
+
+-- ======================================================================= fifth round
+-- A courtyard: the door between the left wing and the courtyard, with the resting spot in the right wing. The tile in
+-- the courtyard is nearer the resting spot than the tile inside the door; the home side is still the one inside.
+do
+    world()
+    local rec = W.record(20, 0, 9, 12)
+    W.room(rec, "left", 20, 0, 3, 9, 0)
+    W.room(rec, "right", 26, 0, 3, 9, 0)
+    W.room(rec, "bottom", 20, 9, 9, 3, 0)
+    for x = 20, 22 do W.edge("open", x, 8, x, 9, 0) end
+    for x = 26, 28 do W.edge("open", x, 8, x, 9, 0) end
+    W.yard(23, 0, 25, 8, 0)
+    W.edge("door", 22, 4, 23, 4, 0)
+    Places.forget()
+    local p = person(28, 4)
+    Outdoors.noteDoor(p, {x = 22, y = 4, z = 0}, {x = 23, y = 4, z = 0}, {x = 28, y = 4, z = 0})
+    local entry = Outdoors.ledger(p).doors[1]
+    assert(entry.hx == 22 and entry.hy == 4, "the home side is the tile inside the building, not the courtyard's: " .. entry.hx)
+end
+print("PASS the home side of a door is the tile inside the origin's building")
+
+-- A shop whose only street door is locked: it is no entrance from outside (it opens from inside, which is another
+-- matter), unless the survivor carries its key.
+do
+    world()
+    setting.buildings, setting.distance = true, 15
+    W.edge("locked", 14, 7, 15, 7, 0)
+    local door = W.square(14, 7, 0):getDoorTo(W.square(15, 7, 0))
+    function door:getKeyId() return 5 end
+    local rec = W.record(15, 4, 5, 5)
+    W.room(rec, "shop", 15, 4, 5, 5, 0)
+    W.furniture(17, 7, 0, {W.item({food = true})})
+    Places.forget()
+    local p = person(7, 7)
+    local keys = {}
+    p.getInventory = function() return {haveThisKeyId = function(_, id) return keys[id] and {} or nil end} end
+    Nearby.invalidate(p)
+    quiet(p, 200)
+    assert(#Places.neighbours(Places.scope(W.square(7, 7, 0)), 15) == 0, "no entrance from outside without the key")
+    assert(not find(p, "food"), "so the shelf in the shop is not walked to")
+    keys[5] = true
+    Nearby.invalidate(p)
+    local t = find(p, "food")
+    assert(t and t.building, "with its key it is")
+    setting.buildings = false
+end
+print("PASS a neighbour's locked street door is an entrance only for the survivor with its key")

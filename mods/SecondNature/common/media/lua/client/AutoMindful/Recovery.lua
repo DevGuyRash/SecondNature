@@ -67,9 +67,11 @@ function Recovery.setAway(player, state, away)
     Log.event(player, "presence.pin", "away", away)
 end
 
-function Recovery.permit(player, state, what, now)
+-- scouting: a guard that only says a zombie is in view from a window does not hold back the walk to supplies or the
+-- looking for them (it still holds back everything else).
+function Recovery.permit(player, state, what, now, scouting)
     if not state.recovery then return true end
-    if state.guard then return false end
+    if state.guard and not (scouting and state.guard.window) then return false end
     if Presence.away(player, now) then return true end
     return Recovery.aloneMs(player, state, now) >= Presence.policy[what]
 end
@@ -85,14 +87,14 @@ function Recovery.mayTravel(player, state, kind, now)
     if Recovery.backingOff(state, now, level >= 4) then return false end
     if vital then
         if level >= 3 or state.lowHealth then return true end
-        if level == 2 then return Recovery.permit(player, state, "pressing", now) end
-        if level == 1 then return Recovery.permit(player, state, "due", now) end
-        if Needs.due(player, kind) then return Recovery.permit(player, state, "early", now) end
+        if level == 2 then return Recovery.permit(player, state, "pressing", now, true) end
+        if level == 1 then return Recovery.permit(player, state, "due", now, true) end
+        if Needs.due(player, kind) then return Recovery.permit(player, state, "early", now, true) end
         return Presence.away(player, now)
     end
-    if kind == "restroom" then return Recovery.permit(player, state, "pressing", now) end
-    if kind == "literature" then return Recovery.permit(player, state, "explore", now) end
-    return Recovery.permit(player, state, "due", now)
+    if kind == "restroom" then return Recovery.permit(player, state, "pressing", now, true) end
+    if kind == "literature" then return Recovery.permit(player, state, "explore", now, true) end
+    return Recovery.permit(player, state, "due", now, true)
 end
 
 -- After a setback nobody is walked anywhere for a while; a dying survivor waits
@@ -105,7 +107,7 @@ end
 function Recovery.mayExplore(player, state, kind, now)
     if not state.recovery or state.lowHealth then return true end
     if (kind == "food" or kind == "water") and Needs.level(player, kind) >= 3 then return true end
-    return Recovery.permit(player, state, "explore", now)
+    return Recovery.permit(player, state, "explore", now, true)
 end
 
 -- ------------------------------------------------------------------ danger

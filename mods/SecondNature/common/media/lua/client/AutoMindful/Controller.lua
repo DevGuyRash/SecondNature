@@ -67,8 +67,8 @@ local yogaBridgeMs, noXPGameHours, finalPracticeSampleMs = 30000, 6, 1500
 local yogaEnduranceBridge = "yoga-endurance"
 local minRecoveryPracticeMs = 5000
 local interruptBoredom = 30
-local careMenuWait = "Care is paused while the context menu is open. Close it to continue."
-local careWindowWait = "Care is paused while a game window is open. Close it to continue."
+local careMenuWait = "Care is paused while you use the right-click menu. It carries on 15 seconds after your last input, or when you close it."
+local careWindowWait = "Care is paused while you use the map or a dialog. It carries on 15 seconds after your last input, or when you close it."
 local homeNoRoute = "The game found no path back to the original training spot after three attempts. Clear the route and start training again."
 
 -- Persistent Recovery is more sensitive than a training interruption, but
@@ -89,8 +89,10 @@ end
 -- Called both by normal polling and at the native stop boundary. A real
 -- Escape in the world is a stop; Escape dismissing an inspection is not.
 local function sampleInspection(player, state, queue, now)
+    -- Every job needs to know how long the player has been idle: a map or menu left open by
+    -- somebody who walked away is no reason to wait (ActionYield.attending).
+    Presence.observe(player,now)
     if state.pausedReload and not (state.active and state.recovery) then
-        Presence.observe(player,now)
         state.contextVisible=ActionYield.contextOpen(player)
     end
     if state.uiQueueHead ~= queue[1] or (state.paperMapOpen and player:pressedCancelAction()) then
@@ -99,8 +101,11 @@ local function sampleInspection(player, state, queue, now)
     state.uiQueueHead = queue[1]
     local wasInspecting = state.inspectingUI
     state.inspectingUI = ActionYield.inspecting(player, state, now)
+    -- Escape with a map, a dialog or a menu open closes it, however long it was left open:
+    -- never a stop (the game closes a map on the key's release, after Second Nature sees it).
+    local shown = state.inspectingUI or ActionYield.uiOpen(player, state, now) or ActionYield.contextShown(player)
     if not player:pressedCancelAction() then state.uiCancelHeld = nil
-    elseif state.inspectingUI or wasInspecting then state.uiCancelHeld = true end
+    elseif shown or wasInspecting then state.uiCancelHeld = true end
 end
 
 local function trainingPhase(phase)
@@ -342,6 +347,7 @@ local function showSessionEnd(player, state)
     if state.endPhase == "complete" then
         Log.headline(player,"job.complete","mode",state.mode,"message",state.endMessage,"tally",Controller.tally(state))
         if not state.active then Log.endJob(player) end
+        Log.flush()
     end
     local session = state.session
     if not session then return end
@@ -415,6 +421,8 @@ function Controller.stop(player, reason, cause, nativeReason)
         Log.headline(player,"job.stop","mode",state.mode,"reason",reason,"cause",cause,"native",nativeReason,"phase",state.phase,
             "trip",state.excursion and state.excursion.stage,"supply",state.supplyKind,"loans",#state.loans,"tally",Controller.tally(state))
         Log.endJob(player)
+        -- A job's end (a death included) is written at once, not with the next batch.
+        Log.flush()
     end
     MaskRestore.observe(player,state.maskRestore,queueFor(player))
     if cause ~= "switch" and state.mode ~= "treat" then Recovery.remember(player, false) end
@@ -1078,7 +1086,7 @@ function Controller.recoveryInterruption(player,state,queue)
         state.contextVisible,state.inspectingUI=false,nil
     end
     if player:pressedCancelAction() then
-        if priorContext or state.contextVisible then state.uiCancelHeld=true end
+        if priorContext or state.contextVisible or ActionYield.contextShown(player) then state.uiCancelHeld=true end
         -- Escape also opens the game's own menu. It means "not now", never
         -- "stop looking after this survivor".
         if not state.uiCancelHeld then return "Cancelled by your input. Autopilot stays on.","manual-input" end
@@ -1119,7 +1127,7 @@ function Controller.recoveryInterruption(player,state,queue)
     end
     if player:isAttacking() then return "Autopilot is waiting for your attacks to finish.","manual-input" end
     if player:isDraggingCorpse() then return "Autopilot is waiting for you to finish moving the corpse.","manual-input" end
-    if state.uiCancelHeld then return "Autopilot is waiting for your game window to close.","inspection-open" end
+    if state.uiCancelHeld then return "Autopilot is waiting while you close the map, menu or dialog.","inspection-open" end
 end
 
 function Controller.recoveryNativeStop(player,state,queue,action,original,...)
@@ -4431,8 +4439,14 @@ local function finishPending(player, state, now)
         if stopped and improved then
             if kind=="literature" then
                 local data=item:hasModData() and item:getModData()
+                local titled=data and (data.literatureTitle or data.printMedia)
                 received=data and ((data.literatureTitle and player:isLiteratureRead(data.literatureTitle))
                     or (data.printMedia and player:getReadPrintMedia():contains(data.printMedia.id)))
+                if not received and not titled then
+                    -- Without a title to look up (a crossword, a word search), the server's own finish
+                    -- shows as the item consumed on read. Boredom alone proves nothing: panic resets it.
+                    received=not Supplies.inventoryItem(player,item) and not item:getContainer() and not item:getWorldItem()
+                end
             else
                 local current=Supplies.inventoryItem(player,item)
                 local needFell=(kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
@@ -4950,7 +4964,7 @@ local function takeOverPlan(player,state,now)
             end
         end
     end
-    if not Needs.critical(player,"food") and not Needs.critical(player,"water") and Recovery.moodDue(player) then
+    if not Needs.critical(player,"food") and not Needs.critical(player,"water") and Recovery.moodSevere(player) then
         if stat(player,"BOREDOM")>=recoveryPolicy.readAt and comfortSupplyAvailable(player,state,"literature",true) then return "literature" end
         local med,yoga=levels(player)
         if practiceCare(player,state,now,meditationGate(player),yogaAdmission(player),med,yoga,nil,nil,nil,nil,nil,true) then return "relief" end
@@ -5023,7 +5037,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     -- A bite or sip placed this very tick is on its way.
     if placed then return false end
     if not Presence.away(player,now) then state.takeOverStall=nil; return false end
-    if not bleeding and not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
+    if not bleeding and not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodSevere(player) then return false end
     local food,water=Needs.level(player,"food"),Needs.level(player,"water")
     local intake,at=ActionYield.firstIntake(queue)
     -- Being eaten or drunk right now: left to finish.
@@ -5056,11 +5070,16 @@ function Controller.takeOver(player,state,queue,now,placed)
         state.interject,state.interjectNext=nil,nil
     end
     if bleeding and not Recovery.firstAid(player,state,now,clearWork) then
-        -- A missing dressing need not hold up the carried meal or drink already waiting.
+        -- A missing dressing need not hold up the carried meal or drink already waiting,
+        -- nor a meal or drink within reach: whatever else care can do now still goes ahead.
         local bite=state.interject
-        if not bite or not intake or intake~=bite.action or not Needs.due(player,bite.kind)
-                or not Interject.supply(player,bite.kind,state.rejected) then return false end
-        plan=bite.kind
+        if bite and intake and intake==bite.action and Needs.due(player,bite.kind)
+                and Interject.supply(player,bite.kind,state.rejected) then plan=bite.kind
+        else
+            -- Only what the bleeding guard still allows: eating or drinking, not reading or practice.
+            plan=takeOverPlan(player,state,now)
+            if plan~="food" and plan~="water" then return false end
+        end
     end
     if cleared==0 and intake and intake.autoMindfulInterject and at==2 and not Coexist.reloading(player,queue) then
         cleared=ActionYield.stopHeadForBite(player,state)

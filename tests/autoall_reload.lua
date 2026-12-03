@@ -146,6 +146,24 @@ do
     assert(#q==2, "the interrupted unload completed the first of two pairs")
     print("PASS finishes a partly completed pair holding all available rounds")
 end
+-- The finishing unload is Second Nature's; what the player queues behind it is theirs. Auto All's Stop
+-- Training clears the whole queue when its task says clearQueueOnStop (AutoAll_Core stop): it must not then.
+do
+    local p,t,q=setup(true,2)
+    finish(p)
+    mag.rounds,p.loose=5,0
+    local state=admitted(p,t,q)
+    finish(p)
+    assert(Coexist.finishReload(p,state,true))
+    assert(#q==1 and q[1].Type=="ISUnloadBulletsFromMagazine")
+    local read=action(p,"ISReadABook")
+    ISTimedActionQueue.add(read)
+    AA.Reload.onStop(p)
+    local kept=false
+    for _,a in ipairs(q) do if a==read then kept=true end end
+    assert(kept and not read.cancelled and not read.stopped,"Stop Training left the player's read alone")
+    print("PASS Stop Training during the finishing unload keeps the player's own queued work")
+end
 do
     local gun=setmetatable({class="HandWeapon",getMagazineType=noop}, {__index=mag})
     local p,t,q=setup(true,2,gun)

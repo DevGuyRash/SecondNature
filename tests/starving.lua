@@ -1526,6 +1526,70 @@ for _,bleeding in ipairs({0,1}) do
     end)
 end
 
+-- Review of 0.14.1: when first aid cannot start (no dressing), the meal within reach still goes ahead.
+test("bleeding with no dressing does not hold up a meal within reach: away, the work is cleared and the survivor eats",function()
+    local p,foreign=busy(4,0)
+    p.bleeding=1
+    settleIn(p,3); present(p); away(p)
+    for _=1,90 do
+        step(p,1000)
+        local a=head(p)
+        if a and a~=foreign and a:isValid() then a:perform() end
+    end
+    assert(foreign.stopped,"the long work was cleared")
+    assert(count(p,"eat")>=1 and p.values.HUNGER<.95,"and the food in the crate was eaten: "..p.values.HUNGER)
+    C.stop(p)
+end)
+-- The bleeding guard refuses reading and practice, so with no dressing and only a book to offer
+-- nothing is cleared: clearing would leave the work gone and no care queued.
+test("bleeding with no dressing and only a book in reach clears nothing",function()
+    local p,foreign=busy(0,0,{crate=false,boredom=80})
+    p.values.HUNGER,p.hungerMoodle=0,0
+    p.bleeding=1
+    local shelf=T.container(1,0)
+    T.add(shelf,T.item("Literature",{boredom=-30,data={literatureTitle="BleedFixture"}}))
+    p.available={shelf}
+    settleIn(p,3); present(p); away(p)
+    settleIn(p,40)
+    assert(not foreign.stopped,"the work stands: nothing the bleeding guard allows could replace it")
+    C.stop(p)
+end)
+-- What "at the controls" means for maps, dialogs and menus: input in the last 15 seconds; after I am
+-- going AFK only deliberate input (a key, a click, a step), so a mouse nudge or jiggler does not count.
+test("attending: 15 seconds of input, and after I am going AFK only deliberate input",function()
+    local ActionYield=require "AutoMindful/ActionYield"
+    local p=T.playerNew()
+    local oldX,oldY,oldDown=getMouseX,getMouseY,isMouseButtonDown
+    local mx=0
+    getMouseX=function() return mx end; getMouseY=function() return 0 end; isMouseButtonDown=function() return false end
+    Presence.touch(p,T.now); Presence.observe(p,T.now)
+    assert(ActionYield.attending(p,T.now+14000) and not ActionYield.attending(p,T.now+15000),"input within 15 seconds")
+    T.now=T.now+20000
+    mx=5; Presence.observe(p,T.now)
+    assert(ActionYield.attending(p,T.now),"not pinned: the pointer is input")
+    Presence.pin(p,true)
+    T.now=T.now+20000
+    mx=9; Presence.observe(p,T.now)
+    assert(not ActionYield.attending(p,T.now),"after I am going AFK the pointer alone is not")
+    Presence.touch(p,T.now)   -- what a key press does for this survivor (Presence.key)
+    assert(ActionYield.attending(p,T.now),"a key is")
+    getMouseX,getMouseY,isMouseButtonDown=oldX,oldY,oldDown
+end)
+-- Mood alone interrupts other work only from its second moodle (boredom 50, unhappiness 45): a little
+-- boredom waits for a free queue, the user's 80% boredom does not.
+test("mood interrupts other work while away only from the second moodle",function()
+    for _,case in ipairs({{boredom=20,takes=false},{boredom=80,takes=true}}) do
+        local p,foreign=busy(0,0,{crate=false,boredom=case.boredom})
+        p.values.HUNGER,p.hungerMoodle=0,0
+        local shelf=T.container(1,0)
+        T.add(shelf,T.item("Literature",{boredom=-30,data={literatureTitle="MoodFixture"..case.boredom}}))
+        p.available={shelf}
+        settleIn(p,3); present(p); away(p)
+        settleIn(p,30)
+        assert((foreign.stopped and true or false)==case.takes,"boredom "..case.boredom..": interrupted="..tostring(foreign.stopped))
+        C.stop(p)
+    end
+end)
 test("a head that keeps changing is progressing: a chain of short actions is not a stall, and the bite is eaten between them",function()
     queueMocks()
     local p,foreign=busy(4,0,{crate=false,head="chop"})

@@ -62,8 +62,11 @@ return function(T, C, test, scoutTarget)
                     assert(queue(p)[1]==map and p.nativeHead==map.action); untouched(map)
                     map:perform()
                     local count=#p.history
+                    -- While the player is using the map (input in the last 15 seconds) the job waits, however long.
+                    local Presence=require "AutoMindful/Presence"
                     for i=1,8 do
-                        T.now=T.now+60000
+                        T.now=T.now+10000
+                        Presence.touch(p,T.now)
                         T.tick(p,false,2)
                         assert(C.status(p).active and #queue(p)==0 and #p.history==count and #p.cards==0)
                     end
@@ -77,8 +80,70 @@ return function(T, C, test, scoutTarget)
                     for i=1,6 do T.tick(p,false); if C.status(p).phase==mode then break end end
                     assert(C.status(p).active and C.status(p).phase==mode and #p.cards==0 and #p.halos==0)
                     C.stop(p)
+                    -- A map left open by a player who walked away (no input for 15 seconds) is no reason to wait:
+                    -- the user, "the design should go off whether or not I'm afk in the map for like 10-15s".
+                    panels.items={}; ISWorldMap_instance=nil
+                    p=T.playerNew(); p.sitting=mode=="meditation"
+                    assert(C.start(p,mode,false)); T.tick(p,false)
+                    if kind=="ISReadMapItem" then panels:paper(p:getPlayerNum()) else panels:world(p:getPlayerNum()) end
+                    ISTimedActionQueue.clear(p)
+                    Presence.touch(p,T.now)
+                    T.tick(p,false)
+                    assert(C.status(p).active and #queue(p)==0,"in use: waits")
+                    T.now=T.now+16000
+                    for i=1,6 do T.tick(p,false); if C.status(p).phase==mode then break end end
+                    assert(C.status(p).active and C.status(p).phase==mode,"left open while away: "..mode.." carries on: "..tostring(C.status(p).phase))
+                    -- Back at the keyboard, Escape closes that map (the game closes it on the key's release, after
+                    -- Second Nature sees the key): never a stop, however long the map was left open.
+                    p.cancelInput=true; T.tick(p,false); p.cancelInput=false; T.tick(p,false)
+                    assert(C.status(p).active,"Escape on a map left open is no stop: "..tostring(C.status(p).message))
+                    C.stop(p)
+                    panels.items={}; ISWorldMap_instance=nil
                 end
             end
+        end)
+    end)
+    -- The user's report (log of 2026-12-03 04:10-04:13 UTC): with the skills window open, Meditation stopped
+    -- after 41 seconds and a new Meditation job never started ("yield cause=inspection-open"). Ordinary
+    -- windows (skills, crafting, building, mechanics, an entity's window) are often left open: never a pause.
+    test("an open skills, crafting, building, mechanics or entity window never pauses training",function()
+        withPanels(function(panels)
+            for _,kind in ipairs({"ISCharacterInfoWindow","ISHandcraftWindow","ISBuildWindow","ISVehicleMechanics","ISEntityWindow"}) do
+                for _,mode in ipairs({"yoga","meditation"}) do
+                    panels.items={}; ISWorldMap_instance=nil
+                    local p=T.playerNew(); p.sitting=mode=="meditation"
+                    local panel={Type=kind,playerNum=p:getPlayerNum(),visible=true,isCollapsed=false}
+                    function panel:isReallyVisible() return self.visible end
+                    panels.items[#panels.items+1]=panels:java(panel)
+                    require("AutoMindful/Presence").touch(p,T.now)   -- the player is right there, even
+                    assert(C.start(p,mode,false))
+                    for i=1,6 do T.tick(p,false); if C.status(p).phase==mode then break end end
+                    assert(C.status(p).active and C.status(p).phase==mode and queue(p)[1],kind.." open: "..mode.." runs: "..tostring(C.status(p).phase))
+                    local head=queue(p)[1]
+                    for i=1,4 do require("AutoMindful/Presence").touch(p,T.now); T.tick(p,false) end
+                    assert(queue(p)[1]==head and not head.stopped,kind.." open: the running "..mode.." is not stopped")
+                    C.stop(p)
+                end
+            end
+            panels.items={}
+        end)
+    end)
+    -- The stock Sleep? question is an ISModalDialog added to the UI without being the registered modal.
+    test("a stock confirmation dialog in use pauses training like a modal",function()
+        withPanels(function(panels)
+            local p=T.playerNew(); p.sitting=true
+            local Dialog={Type="ISModalDialog"}; Dialog.__index=Dialog
+            local dialog=setmetatable({player=p:getPlayerNum(),visible=true,isCollapsed=false},Dialog)
+            function dialog:isReallyVisible() return self.visible end
+            panels.items={panels:java(dialog)}
+            require("AutoMindful/Presence").touch(p,T.now)
+            assert(C.start(p,"meditation",false))
+            for i=1,4 do require("AutoMindful/Presence").touch(p,T.now); T.tick(p,false) end
+            assert(C.status(p).active and #queue(p)==0,"nothing is queued while the player answers the dialog")
+            dialog.visible=false; panels.items={}
+            for i=1,6 do T.tick(p,false); if C.status(p).phase=="meditation" then break end end
+            assert(C.status(p).phase=="meditation","answered: Meditation starts")
+            C.stop(p)
         end)
     end)
     test("native modal and lost no-queue actions pause without restart loops or stop cards",function()
@@ -91,7 +156,8 @@ return function(T, C, test, scoutTarget)
                     panels.modal=panels:java({visible=true,playerNum=p:getPlayerNum()})
                     ISTimedActionQueue.clear(p) -- foreign UI invalidates training, without queuing a replacement
                     local count=#p.history
-                    for i=1,6 do T.tick(p,false); assert(C.status(p).active and #queue(p)==0 and #p.history==count and #p.cards==0) end
+                    -- In use: the player is at the controls (ActionYield.attending).
+                    for i=1,6 do require("AutoMindful/Presence").touch(p,T.now); T.tick(p,false); assert(C.status(p).active and #queue(p)==0 and #p.history==count and #p.cards==0) end
                     panels.modal=nil
                     for i=1,6 do T.tick(p,false); if C.status(p).phase==mode then break end end
                     assert(C.status(p).phase==mode and #p.cards==0)
@@ -107,6 +173,7 @@ return function(T, C, test, scoutTarget)
                 assert(C.start(p,mode,false)); T.tick(p,false)
                 panels.modal=panels:java({visible=true})
                 ISTimedActionQueue.clear(p)
+                require("AutoMindful/Presence").touch(p,T.now)
                 T.tick(p,false); T.tick(p,false)
                 assert(C.status(p).active and #queue(p)==0 and #p.cards==0)
                 panels.modal=nil
@@ -213,13 +280,26 @@ return function(T, C, test, scoutTarget)
         T.add(p.inventory,T.item("Literature",{boredom=-30,data={literatureTitle="CareFixture"}}))
         p.contextOpen=true
         boredomBreak(p)
+        -- While the player is choosing (input in the last 15 seconds) care waits, however long.
+        local Presence=require "AutoMindful/Presence"
         for _=1,3 do
-            local status=careTick(p,60000)
-            assert(status.active and status.careWaiting and status.message:find("context menu",1,true))
+            Presence.touch(p,T.now)
+            local status=careTick(p,10000)
+            assert(status.active and status.careWaiting and status.message:find("right-click menu",1,true))
             assert(#queue(p)==0 and #p.cards==0 and owned.stopped)
         end
         p.contextOpen=false; T.tick(p,false)
         assert(C.status(p).phase=="reading" and not C.status(p).careWaiting and queue(p)[1].Type=="read")
+        C.stop(p)
+        -- A menu left open by a player who walked away is no reason to wait.
+        p,owned=began()
+        T.add(p.inventory,T.item("Literature",{boredom=-30,data={literatureTitle="CareFixture"}}))
+        p.contextOpen=true
+        boredomBreak(p)
+        Presence.touch(p,T.now)
+        T.now=T.now+16000
+        for _=1,6 do T.tick(p,false); if queue(p)[1] then break end end
+        assert(C.status(p).phase=="reading" and queue(p)[1] and queue(p)[1].Type=="read","left open while away: care goes on")
         C.stop(p)
     end)
     test("an orphaned owned release is bounded only with no active action or open menu",function()
@@ -364,7 +444,8 @@ return function(T, C, test, scoutTarget)
             ISTimedActionQueue.clear(p)
             p.aimInput=true
             for i=1,6 do
-                T.now=T.now+60000; C.update(p)
+                -- The player is choosing in the menu (input in the last 15 seconds: ActionYield.attending).
+                T.now=T.now+10000; require("AutoMindful/Presence").touch(p,T.now); C.update(p)
                 assert(C.status(p).active and #queue(p)==0 and #p.cards==0)
             end
             child.visible=false; p.aimInput=false

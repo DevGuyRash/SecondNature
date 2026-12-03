@@ -18,7 +18,7 @@ local labels = {
     resuming="Rechecking after a pause", stopped="Second Nature stopped", complete="Mode complete",
     ["current-action"]="Waiting for your current action", walking="Waiting for movement to settle",
     ["manual-input"]="Waiting for your controls to settle", ["recovery-danger"]="Careful: not safe here",
-    ["inspection-open"]="Waiting for the map or dialog to close", interrupted="Checking an interrupted action",
+    ["inspection-open"]="Waiting while you use the map or a dialog", interrupted="Checking an interrupted action",
     ["settling-action"]="Waiting for the previous action to settle",
     ["admission-retry"]="Lifestyle did not start the practice",
     ["water-unavailable"]="No safe water confirmed", ["food-unavailable"]="No suitable food confirmed",
@@ -50,7 +50,7 @@ end
 local liveDetails = {
     ["current-action"]="Second Nature will resume once it finishes.",
     walking="Second Nature will resume when movement stops.",
-    ["inspection-open"]="Close the window to continue. Your mode stays on.",
+    ["inspection-open"]="It carries on 15 seconds after your last input, or when you close it. Your mode stays on.",
     interrupted="Second Nature will check before trying the action again.",
     ["settling-action"]="Second Nature will resume when the queue is clear.",
     ["manual-input"]="It resumes when you are idle.",

@@ -18,7 +18,7 @@ Run `git log --first-parent --reverse <range>` in each repository. To fetch the 
 
 ## Verification
 
-On `6474ce2`, the multiplayer survivor made three trips for three eggs. The return started before the server confirmed the meal. On `0b51d2d`, all 158 staged files matched the tested build. In one outing the survivor ate three eggs at the downstairs fridge, drank at another stop, read and returned the same book to its shelf, then returned once to the original upstairs tile. Hunger fell from 32% to 5.9% after the meals. Boredom fell from 45 to 0.02. [PR 134](https://github.com/DevGuyRash/SecondNature/pull/134)
+On `6474ce2`, the multiplayer survivor made three trips for three eggs. The client saw hunger fall after the first egg. Because the game reported that the eating action had stopped, Second Nature rejected the meal and started walking home. On `0b51d2d`, all 158 staged files matched the tested build. In one outing the survivor ate three eggs at the downstairs fridge, drank at another stop, read and returned the same book to its shelf, then returned once to the original upstairs tile. Hunger fell from 32% to 5.9% after the meals. Boredom fell from 45 to 0.02. [PR 134](https://github.com/DevGuyRash/SecondNature/pull/134)
 
 A separate in-game control reached food and then a book from 26% hunger and 80% boredom and unhappiness after roughly 15 seconds idle.
 

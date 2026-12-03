@@ -11,6 +11,7 @@
 -- Joining and leaving a server both reload all Lua, so what must outlast that
 -- (the server, the join under way, tries in a row, a dead character) is in the
 -- file; the countdown is not.
+local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
 local Theme = require "AutoMindful/Theme"
 local colors = Theme.colors
@@ -664,6 +665,7 @@ end
 -- (ServerDisconnectState: Lua events are cleared there, the UI still updates):
 -- the same countdown, then its own "Quit to menu", so the menu can rejoin.
 function Rejoin.disconnectScreen(ui, reason)
+    Log.flush()
     if not ui or not Options.autoRejoin() then return end
     local kind = Rejoin.refusal(reason)
     if kind then

@@ -754,4 +754,13 @@ do
 end
 print("PASS an automatic rejoin asks LuaBuddy to go past Click to Start, and nothing else does")
 
+do
+    local Log = require "AutoMindful/Log"
+    Log.flush()
+    Log.event(nil, "fixture.preDisconnect")
+    assert(not (files[Log.fileName()] or ""):find("fixture.preDisconnect", 1, true))
+    rejoinOn = false
+    Rejoin.disconnectScreen({}, "Connection lost")
+    assert((files[Log.fileName()] or ""):find("fixture.preDisconnect", 1, true), "disconnect persists buffered diagnostics even with rejoin disabled")
+end
 print("Rejoin PASS")

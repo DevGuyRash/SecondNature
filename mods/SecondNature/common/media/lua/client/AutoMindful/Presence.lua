@@ -124,6 +124,14 @@ function Presence.away(player, now)
     return Presence.pinned(player) or Presence.aloneMs(player, now) >= Options.awayMs()
 end
 
+-- "present" (input within the last ten seconds), "unsure" (from ten seconds up to the away
+-- time, with no AFK click) or "away". The safety ladder counts down before it acts on unsure.
+function Presence.level(player, now)
+    if Presence.away(player, now) then return "away" end
+    if Presence.aloneMs(player, now) < Presence.policy.posture then return "present" end
+    return "unsure"
+end
+
 function Presence.forget(player) seen[player] = nil end
 
 return Presence

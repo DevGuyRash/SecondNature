@@ -2029,12 +2029,12 @@ function Controller.outdoorTick(player,state)
 end
 
 -- Something followed the survivor in (Recovery.followed): shut in a room with a door when the player is
--- here, hold still out of sight when not. True when it took this update.
-local shelterHoldMs=5*60*1000
+-- here (held five minutes), hold still out of sight when not: that one is the safety ladder's, held until the
+-- danger has passed, and if it keeps coming the ladder logs off (Shelter.lua). True when it took this update.
 function Controller.shelter(player,state,now)
     local shelter=state.shelter
     if not shelter then return false end
-    if now<shelter.at or now-shelter.at>=shelterHoldMs or Needs.critical(player,"food") or Needs.critical(player,"water")
+    if Recovery.shelterOver(shelter,player,now) or Needs.critical(player,"food") or Needs.critical(player,"water")
             or player:isAsleep() then
         state.shelter=nil
         Alerts.clear(player,"followed")
@@ -2067,6 +2067,21 @@ function Controller.shelter(player,state,now)
     if Recovery.firstAid(player,state,now) then return true end
     setPhase(state,"recovery-paused","Keeping still: something followed the survivor in. Outdoor trips are paused for a while.","recovery-danger")
     return true
+end
+
+-- The safety ladder's hide step: shut itself in a room with a door, from wherever it stands (Shelter.canHide
+-- checked the way is clear). True when the walk is queued.
+function Controller.hide(player,state,origin)
+    local plan=Outdoors.shelterPlan(player,origin)
+    local actions=plan and Outdoors.shelterActions(player,plan)
+    if not actions or #actions==0 then return false end
+    state.shelter={at=getTimestampMs(),present=false,hide=true,origin=origin,walked=true,plan=plan}
+    Log.event(player,"outdoors.shelter","room",plan.room and plan.room.name,"crossing",plan.crosses,"hide",true)
+    local queued=ownBatch(player,state,"travelling","Hiding in a room with a door: zombies are in view.",function()
+        for _,action in ipairs(actions) do ISTimedActionQueue.add(action) end
+    end)
+    if not queued then state.shelter=nil end
+    return queued and true or false
 end
 
 -- Back in from outside, the doors shut: did anything follow it in? Then it shelters here rather than lead it on to its
@@ -5667,7 +5682,7 @@ function Controller.update(player)
     sampleInspection(player, state, queue, now)
     Recovery.allowTainted(state)
     if state.active and state.recovery then
-        Recovery.observe(player,state,now)
+        if Recovery.observe(player,state,now) then return end -- the safety ladder is leaving the game
         if Controller.recoveryYields(player,state,queue) then return end
     else
         local danger = unsafeReason(player, state)
@@ -6778,6 +6793,7 @@ Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFo
         state.travelPeek=before
         return found
     end,
-    pause=function(player,state,reason,cause) Controller.pauseRecovery(player,state,reason,cause) end})
+    pause=function(player,state,reason,cause) Controller.pauseRecovery(player,state,reason,cause) end,
+    hide=function(player,state,origin) return Controller.hide(player,state,origin) end})
 
 return Controller

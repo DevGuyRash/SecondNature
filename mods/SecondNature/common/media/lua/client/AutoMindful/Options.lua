@@ -289,6 +289,30 @@ function Options.awayLabel() return awayEntries[Options.awayIndex()].label end
 function Options.awayMs() return Options.awayMinutes[Options.awayIndex()] * 60000 end
 choices("recoveryAway", awayEntries, Options.awayIndex)
 
+-- What happens when zombies come while you are away (Shelter.lua). PZ stores the index. Keep this order stable.
+Options.dangerAwayEntries = {
+    {id = "logoff", label = "Log off", short = "Log off",
+        help = "Away, with zombies close, the survivor leaves the game safely (single player: saves and quits; a server: disconnects, so the character is out of the world). A note is shown when you load again, and a rejoin waits for you."},
+    {id = "hide", label = "Hide first, then log off", short = "Hide, then log off",
+        help = "When zombies are only in view and the work is outdoors or on the move, it first shuts itself in a room with a door if that looks safe; if they come close, it logs off."},
+    {id = "still", label = "Keep still only", short = "Keep still only",
+        help = "Never logs off. Away, it keeps still when zombies come; work that is outdoors or on the move pauses while you are away."},
+}
+local dangerAway = settings:getOption("dangerAway")
+if not dangerAway then
+    dangerAway = settings:addComboBox("dangerAway", "If zombies come while you are away",
+        "Log off (default), hide first and then log off, or only keep still. A present player is never logged off: it pauses and warns, and when it is unsure you are there it counts down first.")
+    for _, entry in ipairs(Options.dangerAwayEntries) do dangerAway:addItem(entry.label) end
+    dangerAway:setValue(1)
+end
+function Options.dangerAwayIndex()
+    local index = tonumber(dangerAway:getValue())
+    return index and Options.dangerAwayEntries[index] and index or 1
+end
+function Options.dangerAway() return Options.dangerAwayEntries[Options.dangerAwayIndex()].id end
+choices("dangerAway", Options.dangerAwayEntries, Options.dangerAwayIndex)
+Options.windowText.dangerAway = {"If zombies come while away", "Log off, hide first and then log off, or only keep still."}
+
 local recoveryTicks = {}
 -- {id, Options > Mods label, its help, window label, window tip}
 for _, row in ipairs({

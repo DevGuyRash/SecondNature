@@ -24,7 +24,8 @@ local FILE = "AutoMindful/rejoin.txt"
 -- countdown, so the menu joins without a second one.
 -- held: why rejoining waits until the player joins again themselves (kick:
 -- kicked or banned; login: the server would not take the account; tries: no
--- answer after many tries; cancel: the player said no). newCharacter: the
+-- answer after many tries; cancel: the player said no; danger: Second Nature
+-- logged off because zombies came close while nobody was there). newCharacter: the
 -- character there died. told: the note already shown (Close), so it is not
 -- shown on every visit to the menu. pat: when the join under way began.
 -- since: when the first of the tries in a row began (for "Keep trying for").
@@ -141,6 +142,12 @@ local function hold(data, why)
     if data.held ~= why then data.held, data.told = why, nil; Rejoin.save(data) end
 end
 Rejoin.hold = hold
+
+-- Second Nature logged off because zombies came close while nobody was there (Shelter.lua): a rejoin would put
+-- the survivor straight back into it, so it waits for the player to join again themselves.
+function Rejoin.holdDanger()
+    hold(Rejoin.load(), "danger")
+end
 
 -- The wait: "Rejoin after" at first; after a try that did not connect, "Retry
 -- every" (never "at once": a server that is restarting is not hammered).
@@ -541,6 +548,7 @@ function Rejoin.tick()
     if data.held == "cancel" then Rejoin.hide(); return end
     if data.held == "kick" then return note("kick", "The server kicked or banned this account: join yourself when you mean to.", colors.bad) end
     if data.held == "login" then return note("login", "The server would not take this account (password, account or game version).", colors.bad) end
+    if data.held == "danger" then return note("danger", "Second Nature logged off because zombies came close while you were away: join yourself when you are back.", colors.warn) end
     if data.held == "tries" and data.wfail == "mismatch" then
         return note("tries", ((data.wmod and data.wmod ~= "") and data.wmod or "A mod") .. " still differs from the server's after "
             .. Options.rejoinForLabel() .. ": restarting Steam fetches the newest copy; or join yourself once the server has updated.", colors.warn)

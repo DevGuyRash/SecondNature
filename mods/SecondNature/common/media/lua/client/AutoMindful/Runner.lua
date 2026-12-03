@@ -15,6 +15,7 @@ local Log = require "AutoMindful/Log"
 local Coexist = require "AutoMindful/Coexist"
 local Alerts = require "AutoMindful/Alerts"
 local Books = require "AutoMindful/Books"
+local Shelter = require "AutoMindful/Shelter"
 
 local Runner = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -717,8 +718,11 @@ end
 
 -- ------------------------------------------------------------------ the plan slot
 
--- The next entry that still has levels to gain.
+-- The next entry that still has levels to gain. An entry the safety ladder holds back (work on the move or
+-- outdoors while the player is away and "Keep still only" is chosen) waits, and the next one is looked at;
+-- held is true when only such entries are left, so the plan waits instead of ending.
 local function nextEntry(player, plan)
+    local held
     for _, entry in ipairs(plan.entries) do
         local def = Registry.get(entry.id)
         local perk = def and perkOf(def)
@@ -726,10 +730,14 @@ local function nextEntry(player, plan)
             if perk and player:getPerkLevel(perk) >= entry.goal and not def.idleAtMax then
                 setStatus(entry, "done")
             else
-                return entry, def
+                local why = Shelter.entryHeld(player, def, now())
+                if not why then return entry, def end
+                setStatus(entry, "waiting", why)
+                held = true
             end
         end
     end
+    return nil, nil, held
 end
 
 -- Where the plan stands for the window: one line per entry.
@@ -796,7 +804,8 @@ function Runner.advance(player, state, at)
     if plan.stage == "restore" and not plan.ending then plan.stage = "run" end
     -- A batch that was cleared from outside (a stall, a care break, danger) has no end of its own: read it now.
     if plan.current and plan.current.step then Runner.settle(player, state, at, not plan.current.stalled) end
-    local entry, def = nextEntry(player, plan)
+    local entry, def, held = nextEntry(player, plan)
+    if not entry and held then return false end
     if not entry then
         if not plan.ending then
             plan.ending = true

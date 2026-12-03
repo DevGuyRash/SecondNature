@@ -8,6 +8,7 @@ local Kitchen = require "AutoMindful/Kitchen"
 local Places = require "AutoMindful/Places"
 local Grid = require "AutoMindful/Grid"
 local Saved = require "AutoMindful/Saved"
+local Shelter = require "AutoMindful/Shelter"
 local Beds = require "AutoMindful/Beds"
 local Danger = require "AutoMindful/Danger"
 local FirstAid = require "AutoMindful/FirstAid"
@@ -42,6 +43,7 @@ local foodFirst = {"food", "water"}
 
 function Recovery.bind(parts)
     P = parts
+    Shelter.bind(parts)
     Kitchen.bind(parts)
     Idle.bind(parts, {permit=Recovery.permit, away=Recovery.away, backingOff=Recovery.backingOff,
         bottle=function(player, state) return Recovery.idleBottle(player, state) end})
@@ -265,6 +267,7 @@ function Recovery.ended(player)
     Alerts.forget(player)
     Presence.forget(player)
     Outdoors.forget(player)
+    Shelter.forget(player)
 end
 
 -- After Stop has cleared its own actions, so the switch-off is not cleared with them.
@@ -1134,10 +1137,15 @@ function Recovery.watch(player, state, now)
     if not away then Alerts.clear(player, "farewell") end
 end
 
+-- True when the safety ladder took this update (the survivor is leaving the game).
 function Recovery.observe(player, state, now)
     Presence.observe(player, now)
     Recovery.watch(player, state, now)
+    return Shelter.tick(player, state, now)
 end
+
+-- A shelter taken after something followed the survivor in is held until the danger has passed (Shelter.holdOver).
+function Recovery.shelterOver(shelter, player, now) return Shelter.holdOver(shelter, player, now) end
 
 function Recovery.between(player, state, queue, now, minLevel)
     return Interject.consider(player, state, queue, now, minLevel)

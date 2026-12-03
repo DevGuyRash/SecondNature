@@ -865,4 +865,38 @@ do
     p.movementInput,p.moving=false,false
 end
 passed("one click sees to what was asked, says what is left, and ends")
+do
+    local p=survivor()
+    begin(p)
+    local state=C.stateFor(p)
+    local coexist=require "AutoMindful/Coexist"
+    local actual,setting=coexist.finishReload,O.takeOver
+    O.takeOver=function() return false end
+    coexist.finishReload=function(who,owner,resume)
+        assert(who==p and resume)
+        owner.pausedReload=nil
+        Q.add(T.action(who,"ISLoadBulletsInMagazine"))
+        return true
+    end
+    state.pausedReload={at=T.now}
+    Presence.touch(p,T.now-10000)
+    assert(not C.takeOverBlocked(p,state,T.now),"fixture has no competing input or native work")
+    state.aidOrigin={}
+    assert(not C.handBackReload(p,state,T.now),"the survivor still owes their return walk")
+    state.aidOrigin=nil
+    state.loans={{aidReturn=true}}
+    assert(not C.handBackReload(p,state,T.now),"medical supplies still need returning")
+    state.loans={}
+    Presence.touch(p,T.now)
+    C.stop(p,"Stop Autopilot")
+    p.movementInput=true
+    seconds(p,7)
+    assert(#queue(p)==0,"no reload over a player's movement")
+    p.movementInput=false
+    seconds(p,6)
+    assert(#queue(p)==1 and queue(p)[1].Type=="ISLoadBulletsInMagazine",
+        "stopping Autopilot returns the still-requested training after manual input settles")
+    coexist.finishReload,O.takeOver=actual,setting
+end
+passed("stopped Autopilot hands a parked trainer back after manual work")
 print("RECOVERY STEWARD PASS")

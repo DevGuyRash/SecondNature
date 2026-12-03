@@ -39,3 +39,9 @@ The old default and explicit three-minute setting share an index. Both now mean 
 Second Nature declares Build 42.22 or later. Its early reconnect request requires LuaBuddy's `skipClickToStartForExistingPlayer`. LuaBuddy rc.14 has the older `skipClickToStart` API, which Second Nature can call only if its later `OnConnected` handler runs. Without either API, the player clicks to enter.
 
 Release notes and published downloads appear under the target tags. [Second Nature v0.14.0](https://github.com/DevGuyRash/SecondNature/releases/tag/v0.14.0) · [LuaBuddy v0.1.0-rc.15](https://github.com/DevGuyRash/LuaBuddy/releases/tag/v0.1.0-rc.15)
+
+## Away care and Train Reload, 0.14.1
+
+Claude's next Second Nature review range is `8296494f22a19066ae064740dc515d4a5a6f5359..83545116cd9746c33fc72087f21fcf189bb7525e`. Check how Autopilot recognizes a meal stalled behind another mod, takes control for bleeding only when it can queue treatment, and chooses other available care when it cannot treat the wound. For Auto All's Train Reload, check handback after care or Stop, ownership of the item and trainer, and the remaining cycle count. Other mods decide whether to repeat their own cancelled actions.
+
+The 0.14.1 package passed all 162 checks with stable source, installed Kahlua, Lifestyle and Auto All. Ten cases ran the installed Auto All scheduler and stock queue over a simulated survivor, including a partially completed cycle, a change of weapon and an explicit cancellation. The tested ZIP SHA-256 is `4fc8e89c33d5d0eaaeee3f2d0aff5a11deb4cd6e7173ed080be7c81e5d5a4a3d`.

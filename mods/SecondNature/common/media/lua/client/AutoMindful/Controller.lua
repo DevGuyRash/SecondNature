@@ -5048,7 +5048,6 @@ function Controller.takeOver(player,state,queue,now,placed)
     if not ActionYield.canClearHead(player,head) then return false end
     local plan=bleeding and "firstaid" or takeOverPlan(player,state,now)
     if not plan then return false end
-    local reason=bleeding and "away-bleeding" or (food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
     local cleared=0
     local function clearWork()
         if cleared>0 then return end
@@ -5056,10 +5055,14 @@ function Controller.takeOver(player,state,queue,now,placed)
         if not Coexist.pauseReload(player,state,queue,plan) then ISTimedActionQueue.clear(player) end
         state.interject,state.interjectNext=nil,nil
     end
-    if bleeding then
-        -- Interrupt only once first aid can enqueue treatment or obtain its supplies.
-        if not Recovery.firstAid(player,state,now,clearWork) then return false end
-    elseif intake and intake.autoMindfulInterject and at==2 and not Coexist.reloading(player,queue) then
+    if bleeding and not Recovery.firstAid(player,state,now,clearWork) then
+        -- A missing dressing need not hold up the carried meal or drink already waiting.
+        local bite=state.interject
+        if not bite or not intake or intake~=bite.action or not Needs.due(player,bite.kind)
+                or not Interject.supply(player,bite.kind,state.rejected) then return false end
+        plan=bite.kind
+    end
+    if cleared==0 and intake and intake.autoMindfulInterject and at==2 and not Coexist.reloading(player,queue) then
         cleared=ActionYield.stopHeadForBite(player,state)
     end
     if cleared==0 then
@@ -5074,6 +5077,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     if watch and watch.queued==queued then waitMs=math.min(Tune.takeOverLimitMs,watch.waitMs*2) end
     state.takeOverWatch={at=now,waitMs=waitMs,queued=queued}
     Controller.count(state,"takeovers")
+    local reason=plan=="firstaid" and "away-bleeding" or (food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
     Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
         "intakeCleared",intake~=nil and not intake.autoMindfulInterject,"nextWaitS",waitMs/1000)
     Decisions.note(state,"takeover","Autopilot interrupted work to address a need while you are away.")

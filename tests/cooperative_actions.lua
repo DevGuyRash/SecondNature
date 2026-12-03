@@ -285,7 +285,7 @@ return function(T, C, test, scoutTarget)
         for _=1,3 do
             Presence.touch(p,T.now)
             local status=careTick(p,10000)
-            assert(status.active and status.careWaiting and status.message:find("context menu",1,true))
+            assert(status.active and status.careWaiting and status.message:find("right-click menu",1,true))
             assert(#queue(p)==0 and #p.cards==0 and owned.stopped)
         end
         p.contextOpen=false; T.tick(p,false)

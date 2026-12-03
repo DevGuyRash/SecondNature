@@ -1238,6 +1238,8 @@ function Recovery.advance(player, state, now)
     if P.lifestyleCare(player, state, P.lifestyleReady(player, state, now), now) then return end
     local pain = P.painAvailable(player, state, now)
     if pain and P.supply(player, state, "pain") then return end
+    -- The diet goal's calories: cook for them first (a dish already made is eaten before), then eat.
+    if Recovery.permit(player, state, "topUp", now) and Kitchen.prefer(player, state, now, true) then return end
     if Recovery.permit(player, state, "topUp", now) and P.earlySupply(player, state, true) then return end
     if Recovery.permit(player, state, "topUp", now) and Recovery.dressings(player, state, now) then return end
     local boredom = P.stat(player, "BOREDOM")

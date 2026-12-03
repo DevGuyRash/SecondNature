@@ -224,6 +224,14 @@ function Consumables.plan(player, description, kind)
     local hungerEffect, thirstEffect = description.hungerEffect, description.thirstEffect
     local need, otherNeed = kind == "water" and thirst or hunger, kind == "water" and hunger or thirst
     local effect, otherEffect = kind == "water" and thirstEffect or hungerEffect, kind == "water" and hungerEffect or thirstEffect
+    -- The diet goal's calories count as hunger for this food: as much of it as covers them.
+    if kind == "food" and (description.calories or 0) > 0 and hungerEffect > 0 then
+        local want = Needs.diet(player)
+        if want > 0 then
+            hunger = math.max(hunger, want * hungerEffect / description.calories)
+            need = hunger
+        end
+    end
     if need <= Consumables.restoredThreshold or effect <= 0 then return nil end
     local fraction = math.min(1, need / effect)
     if hunger > Consumables.pairedNeedThreshold and thirst > Consumables.pairedNeedThreshold and hungerEffect > 0 and thirstEffect > 0 then

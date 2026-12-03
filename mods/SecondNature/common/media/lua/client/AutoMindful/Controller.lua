@@ -2823,7 +2823,8 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
     if kind == "pain" and not wantsPainCare(player, state, getTimestampMs()) then return false end
     -- Nothing worth a sip or a bite left: never queue one (it would only be
     -- the game's own creep since the last, and the next would follow it).
-    if (kind == "water" or kind == "food") and stat(player, kind == "water" and "THIRST" or "HUNGER") <= Needs.residualThreshold then
+    if (kind == "water" or kind == "food") and stat(player, kind == "water" and "THIRST" or "HUNGER") <= Needs.residualThreshold
+            and not (kind == "food" and Needs.diet(player) > 0) then
         state.careNeeds[kind] = nil
         return false
     end
@@ -3874,7 +3875,8 @@ local function earlyRecoverySupply(player,state,localOnly)
     local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
     for _,kind in ipairs({"water","food"}) do
         local need=stat(player,kind=="water" and "THIRST" or "HUNGER")
-        if need>=recoveryPolicy.supplyAt and need<Consumables.careThreshold and (kind=="water" or not full)
+        if (need>=recoveryPolicy.supplyAt and need<Consumables.careThreshold or kind=="food" and Needs.diet(player)>0)
+                and (kind=="water" or not full)
                 and supply(player,state,kind,kind=="water" and full,nil,nil,true,localOnly) then return true end
     end
     return false
@@ -5289,6 +5291,15 @@ function Controller.updateStrictRecoveryPractice(player,state,course,head,now,pr
     state.cooperativePending={}
 end
 
+-- Whether Yoga is something being trained right now: its mode, Train Both, a Yoga tier goal or a Yoga plan entry.
+function Controller.yogaTrained(state)
+    if state.mode=="yoga" or state.mode=="both" or state.tierGoal and state.tierGoal.kind=="yoga" then return true end
+    for _,entry in ipairs(state.plan and state.plan.entries or {}) do
+        if entry.id=="yoga" then return true end
+    end
+    return false
+end
+
 function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
     local course=state.practiceCare
     if course.hungerPrerequisite then
@@ -5381,6 +5392,14 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
                 return
             end
         end
+    end
+    if careResolved==nil and head and head.autoMindfulOwner==state and isPractice(head,course.kind)
+            and head:isStarted() and not head.autoMindfulStopped
+            -- Lifestyle's early stop costs Yoga XP below level 10, once the session has gained some.
+            and PracticeCare.endsWhenMet(course,Controller.yogaTrained(state)
+                and (type(head.skillLevel)=="number" and head.skillLevel or course.rank)<10 and head.gainedXP~=0) then
+        readings=practiceReadings(player,nil,course.need~="stiffness")
+        careResolved=not Controller.tierCareNeed(course,readings)
     end
     if not Tiers.wellnessEnabled() or priority or drawback or careResolved or (relief or acquired) and not waitingForTier
             or now-course.startedAt>=(waitingForTier and course.tierMaxMs or course.maxMs)

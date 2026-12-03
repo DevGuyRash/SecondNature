@@ -16,6 +16,22 @@ function Needs.valueDue(value,level,threshold)
         and (value>=(threshold or Needs.careThreshold) or (level or 0)>=1)
 end
 
+-- The diet goal as a need: calories to eat now, even when not hungry, while the
+-- game still lets the survivor eat (its own "can't eat more" is Food Eaten 3).
+-- Read at most twice a second; callers ask many times while choosing food.
+local dietRead
+function Needs.diet(player)
+    local at=getTimestampMs and getTimestampMs() or 0
+    if dietRead and dietRead.player==player and at>=dietRead.at and at-dietRead.at<500 then return dietRead.want end
+    local ok,want=pcall(function()
+        if player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3 then return 0 end
+        return require("AutoMindful/Diet").want(player)
+    end)
+    want=ok and type(want)=="number" and want>0 and want or 0
+    dietRead={player=player,at=at,want=want}
+    return want
+end
+
 function Needs.due(player,kind,threshold)
     local stat=kind=="water" and CharacterStat.THIRST or CharacterStat.HUNGER
     return Needs.valueDue(player:getStats():get(stat),Needs.level(player,kind),threshold)

@@ -108,13 +108,13 @@ do
 end
 print("PASS food only in a pantry a floor down: a trip downstairs and back")
 
-local function firstReturn(p,mode,afterTick)
+local function firstReturn(p,mode,afterTick,advance)
     local origin=p:getSquare()
     assert(C.start(p,mode,true))
     if mode=="recovery" then Recovery.setAway(p,C.stateFor(p),true) end
     local downstairs=false
     for _=1,100 do
-        T.tick(p)
+        (advance or T.tick)(p)
         if afterTick then afterTick() end
         if p:getSquare():getZ()==0 then downstairs=true end
         if downstairs and p:getSquare()==origin then return end
@@ -151,6 +151,95 @@ for _,client in ipairs({false,true}) do
     T.client=false
 end
 print("PASS three eggs from the downstairs fridge, two cupboard inspections and a borrowed book on a single trip")
+
+-- In B42 multiplayer, the client stopped the eating action after the server
+-- removed the egg and changed hunger from .32377 to .23332. No perform fired.
+for _,result in ipairs({"applied","hunger-later","item-later","too-late","hunger-only","item-only","calories-only","never-started"}) do
+    T.client=true
+    newHouse()
+    local p=survivor(1,1,1)
+    p.values.HUNGER,p.values.BOREDOM=.32377,45
+    local fridge,books=shelf(8,1,0),shelf(2,1,0)
+    p.available={fridge,books}
+    for _=1,3 do T.add(fridge,T.item("Food",{fullType="Base.Egg",hunger=-.091,baseHunger=-.091,calories=70})) end
+    local book=T.add(books,T.item("Literature",{boredom=-40,data={literatureTitle="Fixture novel"}}))
+    local meals=0
+    local pending
+    firstReturn(p,"recovery",nil,function()
+        T.tick(p,false)
+        -- Deliver the second server update only after the controller has already polled.
+        if pending and T.now>=pending.at then pending.apply(); pending=nil end
+        local head=Q.getTimedActionQueue(p).queue[1]
+        if not head then return end
+        if head.Type=="eat" then
+            meals=meals+1
+            assert(p.inventory:contains(head.item) and p:getSquare():getZ()==0)
+            local debit=function() T.remove(p.inventory,head.item) end
+            local relief=function() p.values.HUNGER=p.values.HUNGER-.09045 end
+            if result=="item-later" then pending={at=T.now+1000,apply=debit}
+            elseif result~="hunger-only" then debit() end
+            if result=="calories-only" then p.calories=p.calories+70
+            elseif result=="hunger-later" then pending={at=T.now+1000,apply=relief}
+            elseif result=="too-late" then pending={at=T.now+3000,apply=relief}
+            elseif result~="item-only" then relief() end
+            if result=="never-started" then function head:isStarted() return false end end
+            head:stop()
+        else head:perform() end
+    end)
+    if result=="applied" or result=="hunger-later" or result=="item-later" then
+        assert(meals==3 and #fridge.items==0 and math.abs(p.values.HUNGER-.05242)<.000001,
+            "use the remaining eggs before the first return, without eating past hunger")
+        assert(p.values.BOREDOM==5 and books:contains(book) and walkCount(p)==3,
+            "read and return the separate book downstairs before the single walk home")
+    else
+        assert(meals==1 and p.values.BOREDOM==45 and not hasHistory(p,"read") and walkCount(p)==2,
+            result..": a stopped action needs both the selected portion and its own need relieved")
+    end
+    C.stop(p)
+    T.client=false
+end
+print("PASS stopped multiplayer intake needs a started action, the selected portion and matching relief to continue downstairs")
+
+for _,received in ipairs({true,false}) do
+    T.client=true
+    newHouse()
+    local p=survivor(1,1,1)
+    p.values.HUNGER,p.values.BOREDOM=.25,55
+    local fridge,books=shelf(8,1,0),shelf(2,1,0)
+    p.available={fridge,books}
+    local food=T.add(fridge,T.item("Food",{hunger=-.5,baseHunger=-.5}))
+    local first=T.add(books,T.item("Literature",{boredom=-20,data={literatureTitle="Fixture one"}}))
+    local second=T.add(books,T.item("Literature",{boredom=-20,data={literatureTitle="Fixture two"}}))
+    local reads=0
+    firstReturn(p,"recovery",nil,function()
+        T.tick(p,false)
+        local head=Q.getTimedActionQueue(p).queue[1]
+        if not head then return end
+        if head.Type=="eat" then
+            assert(head.item==food)
+            food.hunger,p.values.HUNGER=-.25,.0006
+            head:stop()
+        elseif head.Type=="read" then
+            local current
+            for _,item in ipairs(p.inventory.items) do
+                if item.kind=="Literature" then current=item end
+            end
+            assert(current)
+            reads=reads+1
+            if received then p.read[current.data.literatureTitle]=T.nights end
+            p.values.BOREDOM=p.values.BOREDOM-20
+            head:stop()
+        else head:perform() end
+    end)
+    assert(fridge:contains(food) and food.hunger==-.25 and p.values.HUNGER==.0006,
+        "return the half-eaten food, with the planned portion and hunger change replicated before stop")
+    assert(reads==(received and 2 or 1) and books:contains(first) and books:contains(second),
+        "continue after a stopped reading only when the game confirms that particular title")
+    assert(p.values.BOREDOM==(received and 15 or 35) and walkCount(p)==3)
+    C.stop(p)
+    T.client=false
+end
+print("PASS stopped half-portion at the fridge, then stopped readings with and without native title confirmation")
 
 -- Finishing the first fridge does not end the trip when the next food is
 -- across the kitchen. The book's smaller effect leaves a second book useful.

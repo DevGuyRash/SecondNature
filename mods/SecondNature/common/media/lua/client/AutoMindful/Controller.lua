@@ -666,6 +666,9 @@ local function ownAction(player, state, action)
                 local pending, queue = state.pending, queueFor(player)
                 if method == "stop" then
                     self.autoMindfulStopped = true
+                    if state.supplyBaseline and state.supplyBaseline.action==self then
+                        state.supplyBaseline.started=self:isStarted()
+                    end
                     local yogaStarted=self.autoMindfulYogaStartedAt
                     if pending and state.active and queue[1]==self and yogaStarted
                             and getTimestampMs()-yogaStarted<1000 and self:isStarted()
@@ -1677,19 +1680,24 @@ local function useSupply(player, state, kind, item, loan)
             Consumables.prepare(player, item, descriptor)
         end)
     else
-        state.supplyBaseline = {hunger = stat(player, "HUNGER"), calories = player:getNutrition():getCalories(),
+        local baseline = {hunger = stat(player, "HUNGER"), calories = player:getNutrition():getCalories(),
             thirst = stat(player, "THIRST"), boredom = stat(player, "BOREDOM")}
+        state.supplyBaseline = baseline
         Supplies.watchLoan(player, loan, item)
         if kind == "literature" then
             queued = ownBatch(player, state, "reading", "Reading " .. item:getDisplayName() .. " to relieve boredom.", function()
-                ISTimedActionQueue.add(ISReadABook:new(player, item))
+                local action=ISReadABook:new(player, item)
+                baseline.action=action
+                ISTimedActionQueue.add(action)
             end)
         else
             Controller.scoutIntakeTrace(player,state,"intake-requested","native-action",
                 Supplies.scoutIntakeDetails(item).." thirstBefore="..state.supplyBaseline.thirst.." hungerBefore="..state.supplyBaseline.hunger)
             queued = ownBatch(player, state, kind == "food" and "eating" or "drinking", "Using " .. item:getDisplayName() .. ".", function()
-                local _, goal = Consumables.consume(player, item, kind)
-                if type(goal) == "table" then state.supplyGoal = goal end
+                local _, goal, action = Consumables.consume(player, item, kind)
+                if state.supplyBaseline==baseline and type(goal) == "table" then
+                    state.supplyGoal, baseline.action = goal, action
+                end
             end)
         end
     end
@@ -4412,7 +4420,28 @@ local function finishPending(player, state, now)
                 or player:getNutrition():getCalories() > before.calories))
             or (state.supplyKind == "water" and stat(player, "THIRST") < before.thirst)
             or (state.supplyKind == "literature" and stat(player, "BOREDOM") < before.boredom)
-        if improved then
+        local kind,item=state.supplyKind,state.supplyItem
+        local stopped=failed and before.started and item and state.excursion
+        local received=nativeCompleted
+        if stopped and improved then
+            if kind=="literature" then
+                local data=item:hasModData() and item:getModData()
+                received=data and data.literatureTitle and player:isLiteratureRead(data.literatureTitle)
+            else
+                local current=Supplies.inventoryItem(player,item)
+                local needFell=(kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
+                    or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold)
+                received=needFell and (current==item or not current and not item:getContainer() and not item:getWorldItem())
+                    and Consumables.portionUsed(item,state.supplyGoal)
+            end
+        end
+        -- B42 may stop the client action before the server's item and stat changes both arrive.
+        if (stopped and not received) or (nativeCompleted and not improved) then
+            state.awaitSupplyUntil = state.awaitSupplyUntil or now + 2000
+            if now < state.awaitSupplyUntil then return true end
+            failed = true
+        end
+        if improved and (not stopped or received) then
             if state.supplySource then state.rejected[state.supplySource.object]=nil end
             local completed = not failed
             local verifiedGoal = state.supplyKind~="literature" and Consumables.goalSatisfied(
@@ -4429,8 +4458,7 @@ local function finishPending(player, state, now)
                 learnFacility(state,state.supplyStop,now)
                 state.supplyStop=nil
             end
-            if completed then
-                local kind=state.supplyKind
+            if received then
                 local partial=kind=="literature" and (state.recovery or meditationGate(player).kind=="boredom")
                     or not verifiedGoal and ((kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
                         or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold))
@@ -4447,10 +4475,6 @@ local function finishPending(player, state, now)
             elseif verifiedGoal then
                 state.careNeeds[state.supplyKind] = nil
             end
-        elseif not failed then
-            state.awaitSupplyUntil = state.awaitSupplyUntil or now + 2000
-            if now < state.awaitSupplyUntil then return true end
-            failed = true
         end
         if not before.traceSettled and (state.supplyKind=="water" or state.supplyKind=="food") then
             before.traceSettled=true

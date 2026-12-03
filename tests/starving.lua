@@ -481,11 +481,12 @@ test("Take over for severe needs off: today's behaviour, nothing taken over",fun
     end
     takeOverOn=true
 end)
-test("a second moodle is not severe, away or not",function()
+test("Autopilot interrupts work for food at the second moodle once the player is away",function()
     local p,foreign=busy(2,1)
+    present(p)
     away(p)
     settleIn(p,8)
-    assert(not foreign.stopped and care(p)==0)
+    assert(foreign.stopped and care(p)>0,C.status(p).message)
     C.stop(p)
 end)
 
@@ -601,12 +602,13 @@ test("food in a carried bag or pocket goes first; takeover only once none is lef
     ISTimedActionQueue.addAfter=nil
 end)
 
-test("a menu or window open is never cleared even when away; a book being read is stopped like any other head, away and severe",function()
+test("an open menu and a book both yield to care once the player is away",function()
     local p,foreign=busy(3,1)
     p.contextOpen=true
+    present(p)
     away(p)
     settleIn(p,8)
-    assert(not foreign.stopped and takeoverLines(p)==p.takeoverBase,"menu open")
+    assert(p.contextOpen and foreign.stopped and care(p)>0,"care started with the menu still open")
     C.stop(p)
     p,foreign=busy(3,1,{head="ISReadABook"})
     settleIn(p,3); present(p)
@@ -799,12 +801,12 @@ test("the stock Open and Eat queue and a pill: never touched while present; away
         p,foreign,waits=busy(3,1)
         meal=shape=="pill" and takePill(p) or openAndEat(p)
         settleIn(p,3); present(p); away(p)
-        settleIn(p,30)
+        settleIn(p,3)
         assert(not foreign.stopped and not waits[1].cancelled,shape.." away: the meal gets its time first")
         untouched(meal)
         -- Past the bounded time the head has stalled: everything queued goes, the meal that never
         -- started with it (what it leans on cannot be told apart reliably), and Autopilot eats.
-        settleIn(p,40)
+        settleIn(p,5)
         assert(foreign.stopped,shape.." the stalled head is stopped")
         local queue=ISTimedActionQueue.getTimedActionQueue(p).queue
         for _,a in ipairs(queue) do
@@ -830,7 +832,7 @@ test("a bite blocked behind a stalled running action: after a bounded time the q
     for _,a in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue) do if a.Type=="chooser" then bite=a end end
     assert(bite,"the bite waits right behind the running action")
     -- The running action never ends (a 300 s replay stayed at 0.95 before).
-    for _=1,40 do step(p,1000) end
+    for _=1,3 do step(p,1000) end
     assert(not foreign.stopped and p.values.HUNGER==.95,"a bounded time is allowed first")
     for _=1,200 do
         step(p,1000)
@@ -932,13 +934,17 @@ local function withPanels(fn)
     assert(ok,reason)
 end
 
-test("an open world map, paper map, modal window, context menu, character or mechanics window blocks takeover however long the player has been away",function()
+test("ordinary Autopilot waits for map and menu input, then eats at 26% hunger with the panel still open",function()
     withPanels(function(panels)
+        local oldAway,oldX,oldY=Options.awayMs,getMouseX,getMouseY
+        Options.awayMs=function() return 15000 end
+        local x=0
+        getMouseX,getMouseY=function() return x end,function() return 0 end
         for _,what in ipairs({"world map","paper map","modal","context menu","ISCharacterInfoWindow","ISVehicleMechanics","entity subclass"}) do
             panels.items={}; panels.modal=nil; ISWorldMap_instance=nil
-            local p,foreign,waits=busy(3,1)
+            local p,foreign,waits=busy(2,1,{boredom=80})
+            p.values.HUNGER,p.values.UNHAPPINESS=.26,80
             local panel
-            settleIn(p,3); present(p); away(p)
             if what=="world map" then panel=panels:world(p:getPlayerNum())
             elseif what=="paper map" then panel=panels:paper(p:getPlayerNum())
             elseif what=="modal" then panel=panels:dialog(p:getPlayerNum())
@@ -952,17 +958,79 @@ test("an open world map, paper map, modal window, context menu, character or mec
                 function panel:isReallyVisible() return self.visible end
                 panels.items[#panels.items+1]=panels:java(panel)
             else p.contextOpen=true end
-            settleIn(p,60)
-            assert(not foreign.stopped and not waits[1].cancelled and takeoverLines(p)==p.takeoverBase,what.." open")
-            assert(not C.stateFor(p).inspectingUI,"(the unattended path had forgotten it: "..what..")")
-            -- Closed: the takeover goes ahead.
-            if panel and panel.visible~=nil then panel.visible=false end
-            panels.items={}; panels.modal=nil; ISWorldMap_instance=nil; p.contextOpen=false
-            settleIn(p,10)
-            assert(foreign.stopped and takeoverLines(p)>p.takeoverBase,what.." closed: "..C.status(p).message)
+            for _=1,20 do x=x+1; step(p,1000) end
+            settleIn(p,14)
+            assert(not C.status(p).away and not foreign.stopped,what.." still in use")
+            step(p,1000)
+            assert(C.status(p).away and foreign.stopped and care(p)>0,what.." after 15 seconds: "..C.status(p).message)
+            assert(drive(p,15,function() return p.values.HUNGER<.26 end),"food eaten through "..what)
             C.stop(p)
         end
+        Options.awayMs,getMouseX,getMouseY=oldAway,oldX,oldY
     end)
+end)
+
+test("with the work queue cancelled, ordinary Autopilot starts relief under an idle map and an active Auto All job",function()
+    withPanels(function(panels)
+        local oldAway,oldAuto=Options.awayMs,AutoAll
+        Options.awayMs=function() return 15000 end
+        local p=busy(2,1,{boredom=80,crate=false,meditation=10})
+        p.values.HUNGER,p.values.UNHAPPINESS=.26,80
+        AutoAll={tasks={[p:getPlayerNum()]={kind="exercise",active=true}}}
+        panels:world(p:getPlayerNum())
+        step(p)
+        ISTimedActionQueue.clear(p)
+        assert(not head(p),"work was cancelled")
+        settleIn(p,14)
+        assert(not head(p),"map is still in use")
+        assert(drive(p,12,function() return p.values.BOREDOM<80 end),"relief completed while the map stayed open: "..C.status(p).message)
+        assert(C.status(p).away and ISWorldMap_instance:isVisible(),"away without the AFK command")
+        Options.awayMs,AutoAll=oldAway,oldAuto
+        C.stop(p)
+    end)
+end)
+
+test("Autopilot leaves treatment already under way alone even when the player is away",function()
+    local p,treatment=busy(2,0,{head="ISApplyBandage"})
+    treatment.bodyPart,treatment.otherPlayer={},p
+    present(p); away(p); settleIn(p,12)
+    assert(head(p)==treatment and not treatment.stopped and care(p)==0)
+    C.stop(p)
+end)
+
+test("a started foreign walk yields to food when hands-off and stays with the player while movement input is held",function()
+    local p,walk=busy(2,0,{head="ISWalkToTimedAction"})
+    p.moving,p.rawMovementInput=true,true
+    settleIn(p,20)
+    assert(head(p)==walk and not walk.stopped,"manual walking retains control")
+    p.rawMovementInput=false
+    away(p)
+    step(p)
+    assert(walk.stopped and care(p)>0,"the queued walk was not fresh input: "..C.status(p).message)
+    C.stop(p)
+end)
+
+test("critical thirst with no water leaves work alone when only boredom relief is available",function()
+    local p,work=busy(0,0,{crate=false,boredom=80,meditation=0})
+    p.values.HUNGER,p.values.THIRST,p.thirstMoodle=0,.95,4
+    present(p); away(p); settleIn(p,12)
+    assert(head(p)==work and not work.stopped,"ordinary relief cannot run while thirst is critical")
+    C.stop(p)
+end)
+
+test("adding unrelated work behind Autopilot's running meal leaves the meal to finish",function()
+    local p=survivor({hunger=.26,boredom=0,level=2})
+    T.add(p.inventory,T.item("Food"))
+    present(p); away(p)
+    assert(drive(p,10,function() return head(p) and head(p).Type=="eat" end))
+    local eat=head(p)
+    local waiter=T.action(p,"chop")
+    ISTimedActionQueue.add(waiter)
+    step(p)
+    assert(head(p)==eat and not eat.stopped,"meal in progress")
+    eat:perform()
+    assert(p.values.HUNGER<.26 and head(p)==waiter,"meal completed and the queued work got its turn")
+    C.stop(p)
 end)
 
 -- ------------------------------------------------ third review: face buttons
@@ -1359,7 +1427,7 @@ test("a head that keeps changing is progressing: a chain of short actions is not
         step(p,1000)
         local a=head(p)
         -- Each chop ends before the stall time, the way a chain of short chops does, and the next is queued.
-        if a and tostring(a.Type):find("chop",1,true) and T.now-startedAt>=20000 then
+        if a and tostring(a.Type):find("chop",1,true) and T.now-startedAt>=3000 then
             a:perform()
             local nextChop=T.action(p,"chop"..#chops)
             ISTimedActionQueue.add(nextChop); chops[#chops+1]=nextChop

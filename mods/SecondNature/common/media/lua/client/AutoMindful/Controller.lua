@@ -51,7 +51,7 @@ local Controller = {}
 AutoMindful.Controller = Controller
 -- Bounds of the care added for starvation, in one table (the file is near Lua's limit of locals).
 local Tune = {careBagsQuietMs=15000, bridgeSessions=6, bridgeProgress=1, severeLevel=3, severeWaitMs=60000, asideMs=300000,
-    takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=45000, takeOverHoldMs=10000, takeOverHoldClears=4, takeOverQuietMs=5000}
+    takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=5000, takeOverHoldMs=10000, takeOverHoldClears=4, takeOverQuietMs=5000}
 local states = {}
 -- A mode's name for cards and notices; the registry holds the wording.
 -- The code a skill's Lifestyle gate is recorded under; the entry declares it.
@@ -1063,7 +1063,10 @@ function Controller.recoveryInterruption(player,state,queue)
     if player:isDead() then return "Stopped because the survivor died.","stop" end
     local priorContext=state.contextVisible
     state.contextVisible=ActionYield.contextOpen(player)
-    if (state.contextVisible or state.inspectingUI) and Recovery.unattended(player,state,getTimestampMs()) then
+    local now=getTimestampMs()
+    local unattended=state.mode=="recovery" and Presence.away(player,now) and Presence.quietMs(player,now)>=Tune.takeOverQuietMs
+    if unattended or (state.mode=="treat" and (state.contextVisible or state.inspectingUI) and Presence.away(player,now)
+            and (Needs.level(player,"water")>=3 or Needs.level(player,"food")>=3 or state.guard and state.guard.level=="bleeding")) then
         state.contextVisible,state.inspectingUI=false,nil
     end
     if player:pressedCancelAction() then
@@ -1077,8 +1080,9 @@ function Controller.recoveryInterruption(player,state,queue)
     local walking
     if square then
         local ownWalk=excursionMotion(player,state)
-        walking=player:pressedMovement(true) or state.walkTakenOver or ActionYield.foreignMoving(player,queue,state)
-            or (player:isPlayerMoving() and not ownWalk) or ActionYield.leftArea(state,player,ownWalk)
+        local queuedWalk=unattended and ActionYield.foreignMoving(player,queue,state)
+        walking=player:pressedMovement(true) or state.walkTakenOver or (player:isPlayerMoving() and not ownWalk and not queuedWalk)
+            or ActionYield.leftArea(state,player,ownWalk or queuedWalk)
         if walking then
             ActionYield.rememberPosition(state,player)
             state.excursion,state.walkTakenOver,state.parkedTrip=nil,nil,nil
@@ -3164,7 +3168,7 @@ function Controller.observeMindfulness(player,state,head,now)
     end
 end
 
-local function practiceCare(player,state,now,m,y,meditation,yoga,training,reading,pain,hungerOnly,healthOnly)
+local function practiceCare(player,state,now,m,y,meditation,yoga,training,reading,pain,hungerOnly,healthOnly,preview)
     local retry=state.utilityTierRetry
     if retry and (now<retry.startedAt or now>=retry.expires) then state.utilityTierRetry=nil; retry=nil end
     local cooling=state.practiceCareNext and now<state.practiceCareNext
@@ -3205,6 +3209,7 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
         hungerOnly=hungerOnly,healthOnly=healthOnly,renewHunger=not state.hungerAid or state.hungerAid.helped,
         hungerBridge=not healthOnly and state.noConfirmedFood and Controller.bridgeWanted(player,state) or nil,
         acquireHunger=not (state.hungerAid and state.hungerAid.tried and not state.hungerAid.helped)})
+    if preview then return course end
     -- What chooses is the combined readiness: Lifestyle's own gate and the gear
     -- (hands, bags) the practice needs; the raw gates are kept beside it.
     Log.change(player,"relief",(course and course.kind.."|"..course.need or "none")..(passive and "|passive" or "")
@@ -4750,7 +4755,8 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
     local priority=(urgent and (not hungerCare or criticalNeed(player,"water") and (not state.noEmergencyDrink
             or comfortSupplyAvailable(player,state,"water",true)))) and "critical-food-or-water"
         -- Another automation took the survivor: a relief practice gives way, or its queue never empties.
-        or (state.recovery and not urgent and not hungerCare and Coexist.owner(player)) and "other-automation"
+        or (state.recovery and not urgent and not hungerCare and Coexist.owner(player)
+            and not Recovery.awayMoodCare(player,now)) and "other-automation"
         or (not urgent and (sleepAdmitted(bedtime) and (not state.recovery or Recovery.permit(player,state,"sleep",now)))) and "sleep"
         or (not hungerCare and Controller.firstHungerCourse(player,state)) and "hunger-care"
         or (((hungerCare or state.recovery) and Needs.due(player,"food") or Needs.pressing(player,"food")) and comfortSupplyAvailable(player,state,"food",true)) and "food"
@@ -4882,27 +4888,10 @@ function Controller.traceWalkStop(player,trip,action,nativeFailure)
         "to",trip.target and Snap.square(trip.target.square) or nil,"approaches",action.autoMindfulApproaches or "stock")
 end
 
--- Autopilot's answer to a severe need while somebody else's actions keep the queue
--- busy, with "Take over for severe needs" on (Interject has already tried a bite or
--- sip from what is carried, bags included, right after the running action):
---   away (no input for the away period, or "I am going AFK") from the third food
---   or thirst moodle: the foreign queue is cleared, and ordinary care, trips
---   included, runs.
--- Never with the player present: what is queued then may be the player's own work, and
--- nothing in a queued action says who queued it. Never while the player is moving or
--- aiming, or with a menu, window or map open. Intake being eaten or drunk (or a pill
--- being taken) is never cancelled, whoever queued it: a meal still waiting behind work
--- that has not ended after a bounded time is cleared with that work, and Autopilot
--- fetches the food itself. True when it took over. A read is stopped like any other head: with
--- the player away and a need severe, nothing says the book matters more than the meal.
--- What Autopilot would do instead, concretely: a confirmed reachable supply, a route
--- to known food or water, the Yoga/Meditation bridge for hunger (asked the same way
--- the practice itself is), or, with nothing else possible, a look into a container
--- nobody has opened. Never just "the need is severe".
 local function takeOverPlan(player,state,now)
     for _,kind in ipairs({"food","water"}) do
         local level=Needs.level(player,kind)
-        if level>=Tune.severeLevel then
+        if Needs.due(player,kind) then
             local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
             if not (kind=="food" and full) then
                 if comfortSupplyAvailable(player,state,kind,true) then return kind end
@@ -4917,20 +4906,18 @@ local function takeOverPlan(player,state,now)
             end
         end
     end
+    if not Needs.critical(player,"food") and not Needs.critical(player,"water") and Recovery.moodDue(player) then
+        if stat(player,"BOREDOM")>=recoveryPolicy.readAt and comfortSupplyAvailable(player,state,"literature",true) then return "literature" end
+        local med,yoga=levels(player)
+        if practiceCare(player,state,now,meditationGate(player),yogaAdmission(player),med,yoga,nil,nil,nil,nil,nil,true) then return "relief" end
+    end
 end
 
--- Whether the player's own doing rules a takeover out: moving, aiming, fighting, a
--- menu, window or map open, or deliberate input in the last few seconds (a key, a click,
--- a step, a pad; after I am going AFK the pointer alone does not count): somebody at the
--- controls may be queuing work right now. Read
--- live: the unattended path forgets a menu or window that is open, and an open map,
--- window or menu is never cleared away, however long the player has been gone.
 function Controller.takeOverBlocked(player,state,now)
-    if Presence.quietMs(player,now)<Tune.takeOverQuietMs then return true end
-    if player:pressedMovement(false) or player:isPlayerMoving() or state.walkTakenOver or state.aimStarted or player:isAiming()
-            or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse() or Danger.read(player)=="engaged"
-            or state.contextVisible or state.inspectingUI then return true end
-    return ActionYield.contextOpen(player) or ActionYield.inspecting(player,state,now)
+    return Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
+        or (player:isPlayerMoving() and not ActionYield.foreignMoving(player,queueFor(player),state)) or state.walkTakenOver
+        or state.aimStarted or player:isAiming() or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse()
+        or Danger.read(player)=="engaged"
 end
 
 -- After a takeover that freed the queue: a mod that queues its next action whenever the
@@ -4947,14 +4934,15 @@ function Controller.holdQueue(player,state,queue,now)
     -- Over once our action is at the head, or on any deliberate input since it began.
     if (head and head.autoMindfulOwner==state) or Presence.quietMs(player,now)<now-hold.at
             or now<hold.at or now-hold.at>=Tune.takeOverHoldMs
-            or hold.clears>=Tune.takeOverHoldClears or state.guard or not Interject.severe(player,state)
+            or hold.clears>=Tune.takeOverHoldClears or state.guard or not state.takeOver
             or not Presence.away(player,now) or Controller.takeOverBlocked(player,state,now)
             or not takeOverPlan(player,state,now) then
         state.takeOverHold=nil
         return false
     end
     -- Intake, whoever queued it, is never cleared; nor a handoff still draining.
-    if not head or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
+    if not head or ActionYield.caring(player,head)
+            or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
             or ISTimedActionQueue.getTimedActionQueue(player).autoMindfulHandoff then return false end
     hold.clears=hold.clears+1
     local cleared=#queue
@@ -4966,54 +4954,52 @@ end
 
 -- Care while somebody else's actions keep the queue busy: a carried bite or sip
 -- after the running action (always, with Eat and drink between actions on; for
--- severe needs only, with that off), and then, for a severe need, taking over.
+-- severe needs only, with that off), then taking over for actionable needs while away.
 -- True when it took the queue over.
 function Controller.betweenActions(player,state,queue,now)
     state.takeOver=Options.takeOver and Options.takeOver() or false
     if Controller.holdQueue(player,state,queue,now) then return true end
     local between=Options.careBetween()
     local severe=Interject.severe(player,state)
-    if not between and not severe then return false end
-    local placed=Recovery.between(player,state,queue,now,not between and 3 or nil)
+    local placed=(between or severe) and Recovery.between(player,state,queue,now,not between and 3 or nil)
     return Controller.takeOver(player,state,queue,now,placed)
 end
 
 function Controller.takeOver(player,state,queue,now,placed)
-    if not Interject.severe(player,state) or state.guard then return false end
+    if not state.takeOver or state.guard then return false end
     local watch=state.takeOverWatch
     if watch and now>=watch.at and now<watch.at+watch.waitMs then return false end
     if Controller.takeOverBlocked(player,state,now) then return false end
     local head=queue[1]
     -- Only somebody else's work: never our own bite or sip.
-    if not head or head.autoMindfulOwner==state or not ActionYield.hasForeign(queue,state) then return false end
+    if not head or head.autoMindfulOwner==state or ActionYield.caring(player,head)
+            or ISTimedActionQueue.getTimedActionQueue(player).autoMindfulHandoff then return false end
     -- A bite or sip placed this very tick is on its way.
     if placed then return false end
     if not Presence.away(player,now) then state.takeOverStall=nil; return false end
+    if not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
     local food,water=Needs.level(player,"food"),Needs.level(player,"water")
     local intake,at=ActionYield.firstIntake(queue)
     -- Being eaten or drunk right now: left to finish.
-    if player.isEating and player:isEating() then return false end
     if intake and (at==1 or intake:isStarted()) then state.takeOverStall=nil; return false end
     for _,action in ipairs(state.interject and state.interject.actions or {}) do
         if action:isStarted() and not action.autoMindfulFinished then state.takeOverStall=nil; return false end
     end
-    local carried=false
-    for _,kind in ipairs({"food","water"}) do
-        if Needs.level(player,kind)>=Tune.severeLevel and Interject.supply(player,kind,state.rejected) then carried=true end
-    end
-    if intake or carried or state.interject then
+    if intake or state.interject then
         -- A bite, sip or meal is on its way, behind the running action: it gets a bounded
         -- time to be reached. Past it the head counts as stalled, whatever it is (a
         -- transfer, a book): a head that has not changed for that long has not progressed.
-        local key=intake or "carried"
+        local key=intake or state.interject
         local stall=state.takeOverStall
         if not stall or stall.key~=key or stall.head~=head or now<stall.since then state.takeOverStall={key=key,head=head,since=now}; return false end
         if now-stall.since<Tune.biteStallMs then return false end
     else state.takeOverStall=nil end
     -- Only with something to do instead.
+    if state.takeOverPlanAt and now>=state.takeOverPlanAt and now-state.takeOverPlanAt<1000 then return false end
+    state.takeOverPlanAt=now
     local plan=takeOverPlan(player,state,now)
     if not plan then return false end
-    local reason=(food>=4 or water>=4) and "away-critical" or "away-severe"
+    local reason=(food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
     -- Our own bite right behind the stalled head: only the head goes, and the bite is next.
     local cleared=intake and intake.autoMindfulInterject and at==2 and ActionYield.stopHeadForBite(player,state) or 0
     if cleared==0 then
@@ -5038,8 +5024,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     Controller.count(state,"takeovers")
     Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
         "intakeCleared",intake~=nil and not intake.autoMindfulInterject,"nextWaitS",waitMs/1000)
-    Decisions.note(state,"takeover","Autopilot took over: you are away and a need is severe. "..(plan=="inspect" and "Looking into a container for food or drink now."
-        or plan=="practice" and "Easing hunger with Yoga and Meditation now." or "Looking for food or drink now."))
+    Decisions.note(state,"takeover","Autopilot interrupted work to address a need while you are away.")
     return true
 end
 
@@ -5100,7 +5085,10 @@ function Controller.update(player)
         end
         state.restroomDrain=nil
     end
-    local occupied = ActionYield.occupied(player, queue, state) or state.inspectingUI
+    local head=queue[1]
+    local finishCare=state.mode=="recovery" and head and head.autoMindfulOwner==state
+        and Recovery.away(player,now) and ActionYield.caring(player,head)
+    local occupied = ActionYield.occupied(player, queue, state, finishCare) or state.inspectingUI
     local lost = observeTrainingBatch(player, state, queue, now)
     if state.stalledSkill then
         Controller.giveUp(player,stalledMessage(state.stalledSkill))

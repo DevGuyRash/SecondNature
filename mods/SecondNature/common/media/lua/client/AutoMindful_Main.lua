@@ -39,8 +39,10 @@ local function onGameStart()
     Autocook.hookManual()
 end
 
+local function input() Presence.key(getTimestampMs()) end
+
 local function keyPressed(key)
-    Presence.key(getTimestampMs())
+    input()
     if getCore():isDoingTextEntry() or (ISChat and ISChat.focused) then return end
     if key == 0 or key ~= Options.windowKey() then return end
     local player = getSpecificPlayer(0)
@@ -51,6 +53,7 @@ local old = AutoMindful.uiEvents
 if old then
     Events.OnFillWorldObjectContextMenu.Remove(old.context)
     Events.OnKeyPressed.Remove(old.key)
+    if old.wheel and Events.OnMouseWheel then Events.OnMouseWheel.Remove(old.wheel) end
     Events.OnGameStart.Remove(old.start)
     if old.playerReady then Events.OnCreatePlayer.Remove(old.playerReady) end
     if old.save then
@@ -61,12 +64,13 @@ if old then
     if old.autocookTick and Events.OnPlayerUpdate then Events.OnPlayerUpdate.Remove(old.autocookTick) end
 end
 AutoMindful.uiEvents = {context=WorldMenu.fill, key=keyPressed, start=onGameStart, playerReady=ZenMoodle.onPlayerReady, save=Log.flush, flushDue=Log.flushDue,
-    autocookMenu=Autocook.fill, autocookTick=Autocook.onPlayerUpdate}
+    wheel=input, autocookMenu=Autocook.fill, autocookTick=Autocook.onPlayerUpdate}
 Events.OnFillWorldObjectContextMenu.Add(Autocook.fill)
 if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(Autocook.onPlayerUpdate) end
 Autocook.hookManual()
 Events.OnFillWorldObjectContextMenu.Add(WorldMenu.fill)
 Events.OnKeyPressed.Add(keyPressed)
+if Events.OnMouseWheel then Events.OnMouseWheel.Add(input) end
 Events.OnGameStart.Add(onGameStart)
 Events.OnCreatePlayer.Add(ZenMoodle.onPlayerReady)
 Events.OnSave.Add(Log.flush)

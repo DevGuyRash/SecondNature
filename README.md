@@ -173,11 +173,13 @@ If no usable food is confirmed, eligible Meditation can build Strong Mindfulness
 
 **Autopilot** looks after the survivor without training. It works at any rank and has three gears, which it picks by itself:
 
-- **Working:** while you, or another mod, keep the action queue busy, a carried bite or sip goes between two actions. Nothing of yours is cancelled, replaced or reordered.
-- **Here:** while you stand around, it eats and drinks what is within reach. The longer the survivor is left alone (mouse, keyboard and movement all count), the more it does: a walk for a second moodle after 5 seconds and for a first one after 15, resting, reading and practising for relief after 10, sleep after a minute.
-- **Away:** after 3 minutes without input, or at once with **I am going AFK**, it does everything: small needs, a nearby bed and back, filling the bottles, canteens and water bags it carries, wears or has on a belt, looking into containers. A step, a key or an aim ends it.
+- **Working.** While you use the controls, Autopilot can put a carried bite or sip after the current action.
+- **Here.** While you stand still, it eats or drinks what is within reach. More pressing needs can justify a short walk after five seconds.
+- **Away.** By default, 15 seconds without mouse, keyboard or controller input activates full care. **I am going AFK** activates it immediately. In a running world, leaving the map, a menu or a window open still allows care. You can change **Away after** in Settings. The former three-minute default now means 15 seconds. Choose **3 minutes** to restore that delay. Saved one-, five- and ten-minute choices retain their delays.
 
-Autopilot's own actions (standing up for yoga, a practice, a bite) never count as you coming back, so it carries on without waiting again. A full bladder or a wash interrupts a relief practice, and sleep stops one only once Autopilot would really go to bed. **Beside Auto All:** while one of Auto All's jobs runs (exercise, farming, cooking, log hauling and the rest), Autopilot keeps to what cannot wait: danger, first aid, the stove, eating and drinking when due, the toilet, leftovers, pain and sleep. Relief practice, reading, top-ups, cooking practice and exploring wait, and a running relief practice gives way, so a job that waits for an idle survivor is never held up.
+With **Interrupt work for needs while away** on, Autopilot can stop queued work to eat, drink, read for boredom or start relief practice. An active bite, drink, dose or wound treatment can finish. A meal waiting behind a stalled action gets five seconds to start before Autopilot intervenes. Deliberate input gives you control again. Autopilot's own actions, including standing, walking, practice and meals, do not reset the away timer.
+
+A full bladder or a wash interrupts a relief practice. Sleep interrupts one once Autopilot would go to bed. Autopilot cooperates with Auto All. While another job is running it still handles immediate care. Once you are away it can also read or practise for a current need. Optional activities such as studying and cooking practice wait.
 
 **Danger** comes in degrees. Chased, touched or on fire: hands off. Zombies only in view: no walking, practice or sleep, but eating, drinking, bandaging and a painkiller go on, and someone dying of thirst may still walk to water. Bleeding is bandaged at once; with zombies in view, any other first aid waits and the window says what is waiting. In a parked vehicle it uses what you carry. The same rules stand behind every training job.
 

@@ -121,6 +121,10 @@ function ActionYield.intake(action)
     return false
 end
 
+function ActionYield.caring(player, head)
+    return (player.isEating and player:isEating()) or ActionYield.intake(head) or (head and head.bodyPart and head.otherPlayer)
+end
+
 -- Whether any intake waits in the queue, and where.
 function ActionYield.firstIntake(queue)
     for index, action in ipairs(queue) do
@@ -241,8 +245,8 @@ function ActionYield.foreignMoving(player,queue,owner)
     return native:size()==1 and native:contains(head.action)
 end
 
-function ActionYield.occupied(player, queue, owner)
-    if ActionYield.hasForeign(queue, owner) then return true end
+function ActionYield.occupied(player, queue, owner, finishCare)
+    if not finishCare and ActionYield.hasForeign(queue, owner) then return true end
     if not queue[1] then return ActionYield.nativeBusy(player) end
     local native = player:getCharacterActions()
     return not native:isEmpty() and (native:size() ~= 1 or not queue[1].action or not native:contains(queue[1].action))

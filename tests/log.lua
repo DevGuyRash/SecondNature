@@ -248,5 +248,25 @@ Log.start("9.9","x")
 Log.error(p,"Controller.update","attempted index of nil","at line 5")
 need(" error ","where=Controller.update","attempted index of nil","trace=","me=")
 passed("errors record where, what, the trace and the survivor")
+-- A job's end (a death included) and an error are on disk at once, without waiting for the batch:
+-- a crash or a quit without saving must not take them with it.
+local dying=T.playerNew(); dying.sitting=true
+assert(C.start(dying,"meditation",true))
+Log.event(dying,"pending.test")
+C.stop(dying,"Stopped because the survivor died.","died")
+assert((files[Log.fileName()] or ""):find("job.stop",1,true) and files[Log.fileName()]:find("pending.test",1,true),
+    "the job's end and what was pending before it are written without a flush call")
+Log.error(p,"Somewhere","broke")
+assert(files[Log.fileName()]:find("where=Somewhere",1,true),"an error is written at once")
+passed("a job's end and errors are written at once")
+-- A session that starts while the disk refuses keeps the previous session's pending batch.
+local healthy=getFileWriter
+getFileWriter=function() error("disk full") end
+T.now=T.now+2000; Log.event(p,"carried.test")
+Log.start("9.9","next")
+getFileWriter=healthy
+Log.flush()
+assert(files[Log.fileName()]:find("carried.test",1,true),"the batch the failed flush could not write is kept")
+passed("a new session keeps a batch the disk refused")
 print=realPrint
 print("LOG PASS")

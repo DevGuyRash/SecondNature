@@ -344,6 +344,7 @@ local function showSessionEnd(player, state)
     if state.endPhase == "complete" then
         Log.headline(player,"job.complete","mode",state.mode,"message",state.endMessage,"tally",Controller.tally(state))
         if not state.active then Log.endJob(player) end
+        Log.flush()
     end
     local session = state.session
     if not session then return end
@@ -417,6 +418,8 @@ function Controller.stop(player, reason, cause, nativeReason)
         Log.headline(player,"job.stop","mode",state.mode,"reason",reason,"cause",cause,"native",nativeReason,"phase",state.phase,
             "trip",state.excursion and state.excursion.stage,"supply",state.supplyKind,"loans",#state.loans,"tally",Controller.tally(state))
         Log.endJob(player)
+        -- A job's end (a death included) is written at once, not with the next batch.
+        Log.flush()
     end
     MaskRestore.observe(player,state.maskRestore,queueFor(player))
     if cause ~= "switch" and state.mode ~= "treat" then Recovery.remember(player, false) end
@@ -4433,8 +4436,15 @@ local function finishPending(player, state, now)
         if stopped and improved then
             if kind=="literature" then
                 local data=item:hasModData() and item:getModData()
+                local titled=data and (data.literatureTitle or data.printMedia)
                 received=data and ((data.literatureTitle and player:isLiteratureRead(data.literatureTitle))
                     or (data.printMedia and player:getReadPrintMedia():contains(data.printMedia.id)))
+                if not received and not titled then
+                    -- Without a title to look up (a crossword, a plain magazine), the server's own finish
+                    -- shows as the item consumed on read, or as boredom down by what a finished read gives.
+                    local consumed=not Supplies.inventoryItem(player,item) and not item:getContainer() and not item:getWorldItem()
+                    received=consumed or stat(player,"BOREDOM")<=before.boredom-5
+                end
             else
                 local current=Supplies.inventoryItem(player,item)
                 local needFell=(kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
@@ -4952,7 +4962,7 @@ local function takeOverPlan(player,state,now)
             end
         end
     end
-    if not Needs.critical(player,"food") and not Needs.critical(player,"water") and Recovery.moodDue(player) then
+    if not Needs.critical(player,"food") and not Needs.critical(player,"water") and Recovery.moodSevere(player) then
         if stat(player,"BOREDOM")>=recoveryPolicy.readAt and comfortSupplyAvailable(player,state,"literature",true) then return "literature" end
         local med,yoga=levels(player)
         if practiceCare(player,state,now,meditationGate(player),yogaAdmission(player),med,yoga,nil,nil,nil,nil,nil,true) then return "relief" end
@@ -5025,7 +5035,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     -- A bite or sip placed this very tick is on its way.
     if placed then return false end
     if not Presence.away(player,now) then state.takeOverStall=nil; return false end
-    if not bleeding and not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
+    if not bleeding and not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodSevere(player) then return false end
     local food,water=Needs.level(player,"food"),Needs.level(player,"water")
     local intake,at=ActionYield.firstIntake(queue)
     -- Being eaten or drunk right now: left to finish.
@@ -5058,11 +5068,15 @@ function Controller.takeOver(player,state,queue,now,placed)
         state.interject,state.interjectNext=nil,nil
     end
     if bleeding and not Recovery.firstAid(player,state,now,clearWork) then
-        -- A missing dressing need not hold up the carried meal or drink already waiting.
+        -- A missing dressing need not hold up the carried meal or drink already waiting,
+        -- nor a meal or drink within reach: whatever else care can do now still goes ahead.
         local bite=state.interject
-        if not bite or not intake or intake~=bite.action or not Needs.due(player,bite.kind)
-                or not Interject.supply(player,bite.kind,state.rejected) then return false end
-        plan=bite.kind
+        if bite and intake and intake==bite.action and Needs.due(player,bite.kind)
+                and Interject.supply(player,bite.kind,state.rejected) then plan=bite.kind
+        else
+            plan=takeOverPlan(player,state,now)
+            if not plan then return false end
+        end
     end
     if cleared==0 and intake and intake.autoMindfulInterject and at==2 and not Coexist.reloading(player,queue) then
         cleared=ActionYield.stopHeadForBite(player,state)

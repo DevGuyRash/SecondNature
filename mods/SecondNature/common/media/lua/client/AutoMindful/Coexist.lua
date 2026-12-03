@@ -82,7 +82,9 @@ function Coexist.finishReload(player, state, resume)
     local ammoKey = item:getAmmoType():getItemKey()
     if not receipt.unloadQueued and rounds > 0 and (receipt.unloading or not inventory:containsWithModule(ammoKey)) then
         receipt.unloadQueued = true
-        receipt.task.clearQueueOnStop = true
+        -- Stop Training leaves the queue alone: whatever the player queues behind this stock
+        -- unload is theirs, and the unload itself is harmless to let finish.
+        receipt.task.clearQueueOnStop = false
         state.pausedReload = receipt
         if AutoAll.Reload.isMagazine(item) then ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine(player,item)
         else ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm(player,item) end

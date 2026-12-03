@@ -260,6 +260,9 @@ end
 function Log.error(player, where, message, trace)
     print("[AutoMindful] ERROR in " .. tostring(where) .. ": " .. tostring(message))
     emit(player, "error", {me=true}, {"where", where, "message", message, "trace", trace}, 6)
+    -- An error, like a job's end or a death, is written at once: a crash or a quit without
+    -- saving would otherwise take it with the pending batch.
+    Log.flush()
 end
 
 -- This survivor's lines from this session, oldest first.
@@ -279,7 +282,8 @@ function Log.start(version, lifestyle)
         isClient and isClient() and "multiplayer client" or "singleplayer")
     header = bounded(header)
     contexts, rates, ring = {}, {}, {}
-    buffer, bufferedChars, bufferedAt, failed = {}, 0, nil, false
+    -- A batch the flush above could not write is kept for the new session's first write.
+    if #buffer == 0 then buffer, bufferedChars, bufferedAt, failed = {}, 0, nil, false end
     slot, written = readSlot() % slots + 1, 0
 end
 

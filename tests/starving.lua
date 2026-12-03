@@ -1526,6 +1526,35 @@ for _,bleeding in ipairs({0,1}) do
     end)
 end
 
+-- Review of 0.14.1: when first aid cannot start (no dressing), the meal within reach still goes ahead.
+test("bleeding with no dressing does not hold up a meal within reach: away, the work is cleared and the survivor eats",function()
+    local p,foreign=busy(4,0)
+    p.bleeding=1
+    settleIn(p,3); present(p); away(p)
+    for _=1,90 do
+        step(p,1000)
+        local a=head(p)
+        if a and a~=foreign and a:isValid() then a:perform() end
+    end
+    assert(foreign.stopped,"the long work was cleared")
+    assert(count(p,"eat")>=1 and p.values.HUNGER<.95,"and the food in the crate was eaten: "..p.values.HUNGER)
+    C.stop(p)
+end)
+-- Mood alone interrupts other work only from its second moodle (boredom 50, unhappiness 45): a little
+-- boredom waits for a free queue, the user's 80% boredom does not.
+test("mood interrupts other work while away only from the second moodle",function()
+    for _,case in ipairs({{boredom=20,takes=false},{boredom=80,takes=true}}) do
+        local p,foreign=busy(0,0,{crate=false,boredom=case.boredom})
+        p.values.HUNGER,p.hungerMoodle=0,0
+        local shelf=T.container(1,0)
+        T.add(shelf,T.item("Literature",{boredom=-30,data={literatureTitle="MoodFixture"..case.boredom}}))
+        p.available={shelf}
+        settleIn(p,3); present(p); away(p)
+        settleIn(p,30)
+        assert((foreign.stopped and true or false)==case.takes,"boredom "..case.boredom..": interrupted="..tostring(foreign.stopped))
+        C.stop(p)
+    end
+end)
 test("a head that keeps changing is progressing: a chain of short actions is not a stall, and the bite is eaten between them",function()
     queueMocks()
     local p,foreign=busy(4,0,{crate=false,head="chop"})

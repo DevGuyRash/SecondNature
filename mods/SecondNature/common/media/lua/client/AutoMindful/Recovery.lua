@@ -759,8 +759,17 @@ function Recovery.moodDue(player, need)
         or (not need or need == "unhappiness") and P.stat(player, "UNHAPPINESS") >= 20
 end
 
+-- Serious enough to interrupt other work while away: the second moodle of boredom (50) or
+-- of unhappiness (45), as the game's moodles grade them. Below that, mood care waits for a
+-- free queue (moodDue), so a mod's job or the player's queued work is not cut short for a
+-- little boredom.
+function Recovery.moodSevere(player, need)
+    return (not need or need == "boredom") and P.stat(player, "BOREDOM") >= 50
+        or (not need or need == "unhappiness") and P.stat(player, "UNHAPPINESS") >= 45
+end
+
 function Recovery.awayMoodCare(player, now)
-    return Options.takeOver and Options.takeOver() and Presence.away(player, now) and Recovery.moodDue(player)
+    return Options.takeOver and Options.takeOver() and Presence.away(player, now) and Recovery.moodSevere(player)
 end
 
 -- Lifestyle is gone or still loading: nothing here works without it.

@@ -593,6 +593,18 @@ end
 -- open to the street), and other buildings. Each is scoped by the same settings, entered by the
 -- ground-floor room nearest to the points. Nearest first, at most `limit` when one is given. `home` is the place not to
 -- return. Settings carry over: floors up and down, whole building or floor.
+-- Whether the survivor could come in by this door from outside right now: read from the door itself (not from the record
+-- of the place, which can be a few seconds old): not locked, or locked and its key carried (canEnter({keyId})).
+function Places.openFromOutside(door, canEnter)
+    local cell = getCell and getCell()
+    local inside = cell and cell:getGridSquare(door.x, door.y, door.z)
+    local outside = inside and cell:getGridSquare(door.ox, door.oy, door.z)
+    local object = inside and outside and call(inside, "getDoorTo", outside)
+    if not object then return not door.locked or (canEnter ~= nil and canEnter(door)) end
+    if call(object, "isLocked") ~= true and call(object, "isLockedByKey") ~= true then return true end
+    return canEnter ~= nil and canEnter({keyId = num(call(object, "getKeyId"))}) == true
+end
+
 function Places.around(points, home, distance, settings, limit, canEnter)
     if not points or #points == 0 or not distance or distance <= 0 then return {} end
     settings = settings or Places.settings()
@@ -640,14 +652,14 @@ function Places.around(points, home, distance, settings, limit, canEnter)
                 if not seenPlace[other.key] then
                     -- Reached by a usable way in: the place's own door (or gap) nearest the points, within the distance,
                     -- and the room it opens into. A wall that happens to be near is no entrance.
-                    local entrance, away
+                    local entrance, away, entranceDoor
                     for _, door in ipairs(Places.doors(other)) do
-                      if not door.locked or (canEnter and canEnter(door)) then
+                      if Places.openFromOutside(door, canEnter) then
                         for _, point in ipairs(points) do
                             local d = math.sqrt((door.ox - point.ox) ^ 2 + (door.oy - point.oy) ^ 2)
                             if d <= distance and (not away or d < away) then
                                 for _, room in ipairs(other.rooms) do
-                                    if room.z == door.z and contains(room, door.x, door.y) then entrance, away = room, d end
+                                    if room.z == door.z and contains(room, door.x, door.y) then entrance, away, entranceDoor = room, d, door end
                                 end
                             end
                         end
@@ -655,7 +667,7 @@ function Places.around(points, home, distance, settings, limit, canEnter)
                     end
                     if entrance then
                         seenPlace[other.key] = true
-                        list[#list + 1] = {scope = Places.scopeOf(other, entrance, settings), distance = away, entrance = entrance}
+                        list[#list + 1] = {scope = Places.scopeOf(other, entrance, settings), distance = away, entrance = entrance, door = entranceDoor}
                     end
                 end
             end

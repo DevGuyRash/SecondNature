@@ -1629,3 +1629,27 @@ for _,away in ipairs({true,false}) do
     end
 end
 print("PASS a zombie seen only through a window does not hold back the walk to known food at any hunger level")
+
+-- A zombie seen only through a window: the walk to an unopened cupboard goes ahead too (not only to known food).
+for _,level in ipairs({0,1,2}) do
+    for _,zombieSeen in ipairs({false,true}) do
+        newYard()
+        local p=survivor(); p.values.HUNGER=.2+.1*level; p.hungerMoodle=level
+        local cupboard=shelf(6,1,0,false)          -- never opened: its contents are not known
+        p.available={cupboard}
+        Outdoors.forget(p,true)
+        begin(p,true)
+        local state=C.stateFor(p)
+        if zombieSeen then p.zombies=1; zombie(18,7) end
+        local target
+        for _=1,60 do
+            T.tick(p)
+            local trip=state.excursion
+            if trip and trip.target and trip.target.container==cupboard then target=trip.target; break end
+        end
+        local label="level "..level..(zombieSeen and " with a zombie in the street" or " (control)")
+        assert(target and target.unknown,"it set out for the unopened cupboard: "..label)
+        C.stop(p)
+    end
+end
+print("PASS a zombie seen only through a window does not stop the walk to an unopened cupboard")

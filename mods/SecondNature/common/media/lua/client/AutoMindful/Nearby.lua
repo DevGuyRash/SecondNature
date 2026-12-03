@@ -287,6 +287,8 @@ local function neighbourPart(player, scope, origin, force)
     for _, near in ipairs(list) do
         local other = near.scope
         part.scopes[#part.scopes + 1] = other
+        part.entrances = part.entrances or {}
+        part.entrances[other.key] = near.door
         -- Its cars are read by their own pass (by the doors, under the vehicle distance), not with its rooms.
         mark({outdoor = true, building = other.key, reachBound = "building", noCars = true})
         local floors = {}
@@ -431,6 +433,7 @@ local function scanNearby(player, originSquare, radius, force)
         absorb(result, others)
         result.neighbours, result.neighbourRooms, result.neighbourInside = others.scopes, others.scannedRooms, others.inside
         result.neighbourSection = others.insideSection
+        result.neighbourEntrances = others.entrances
     end
     if part then
         absorb(result, part)
@@ -506,6 +509,11 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         local purpose = entry.building and "building" or entry.vehicle and "vehicle" or "yard"
         if mayGo[purpose] == nil then
             mayGo[purpose] = Outdoors.gate(player, now, purpose, purpose == "yard" and critical()) and true or false
+        end
+        -- Another building: its entrance is read again as the target is chosen (the scan may be a few seconds old).
+        if purpose == "building" and mayGo[purpose] then
+            local door = snapshot.neighbourEntrances and snapshot.neighbourEntrances[entry.building]
+            if door and not Places.openFromOutside(door, Outdoors.keyCheck(player)) then return false end
         end
         return mayGo[purpose]
     end

@@ -1127,15 +1127,14 @@ do
     assert(#Outdoors.ledger(p).cars == 2, "each trunk has its record: " .. #Outdoors.ledger(p).cars)
     Outdoors.noteCar(p, b, parts[2])
     assert(#Outdoors.ledger(p).cars == 2, "the same trunk is not recorded twice")
-    p.sq = W.square(14, 7, 0)
-    assert(#Outdoors.openCarsNear(p, 4) == 2, "beside both access tiles: both")
+    p.sq = W.square(13, 7, 0)
+    assert(#Outdoors.openCarsNear(p, 4) == 1 and Outdoors.openCarsNear(p, 4)[1] == parts[1], "on the first car's access tile: that car")
+    p.sq = W.square(15, 7, 0)
+    assert(#Outdoors.openCarsNear(p, 4) == 1 and Outdoors.openCarsNear(p, 4)[1] == parts[2], "on the second's: that one")
+    p.sq = W.square(12, 6, 0)
+    assert(#Outdoors.openCarsNear(p, 4) == 0, "a tile beside the access tile, a clear diagonal away: not shut from there")
     p.sq = W.square(7, 7, 0)
     assert(#Outdoors.openCarsNear(p, 4) == 0, "from the hall, far off: neither")
-    -- A car just beyond a wall: close by the coordinates, not reachable from here.
-    function p.sq:canReachTo(other) return false end
-    p.sq = W.square(13, 6, 0)
-    function p.sq:canReachTo(other) return false end
-    assert(#Outdoors.openCarsNear(p, 4) == 0, "next to the access tile but with no way to it: not shut")
 end
 print("PASS both trunks of two close cars are recorded, and cars are shut only from beside them")
 
@@ -1240,3 +1239,143 @@ do
     setting.buildings = false
 end
 print("PASS a neighbour's locked street door is an entrance only for the survivor with its key")
+
+-- ======================================================================= sixth round
+local function fileDoubles()
+    local fs = {text = nil, writes = 0, failRead = false, failWrite = false}
+    getFileWriter = function()
+        if fs.failWrite == true then return nil end
+        local buf = {}
+        return {write = function(_, t) if fs.failWrite == "throw" then error("disk full") end buf[#buf + 1] = t end, close = function() fs.text = table.concat(buf); fs.writes = fs.writes + 1 end}
+    end
+    getFileReader = function()
+        if fs.failRead then error("cannot read") end
+        if not fs.text then return nil end
+        local lines = {}
+        for l in fs.text:gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+        local i = 0
+        return {readLine = function() i = i + 1; return lines[i] end, close = function() end}
+    end
+    return fs
+end
+local function noFiles() getFileWriter, getFileReader, getTimestamp, getCore, getGameTime = nil, nil, nil, nil, nil end
+
+-- Every field is checked as a row is read: a row with a coordinate that is not a number is skipped, not trusted.
+do
+    world()
+    local p = person(9, 7)
+    local fs = fileDoubles()
+    local owner = "sp:|" .. "" .. "|?|0"
+    -- the owner this survivor reads under: write one good row and one bad, then read as this survivor
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
+    local good = fs.text:match("([^\n]*)\tD\t")
+    fs.text = fs.text .. good .. "\tC\tBase.CarNormal\tTrunkDoor\tabc\t7\t0\t-\t-\t-\n"
+        .. good .. "\tD\tbad\t1\t2\tx\t4\t0\t1\t1\t-\t-\n"
+    Outdoors.reloadLedger(p)
+    local ledger = Outdoors.ledger(p)
+    assert(#ledger.doors == 1 and #ledger.cars == 0, "the rows with a bad coordinate are skipped: " .. #ledger.doors .. "," .. #ledger.cars)
+    noFiles()
+end
+print("PASS a row with a field that is not a number is skipped")
+
+-- Survivors are told apart by save (world and game mode) and by the local player slot.
+do
+    world()
+    local fs = fileDoubles()
+    local mode = "Sandbox"
+    getCore = function() return {getGameMode = function() return mode end} end
+    local p = person(9, 7)
+    function p:getPlayerNum() return self.slot or 0 end
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0)); door.open = true
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
+    Outdoors.reloadLedger(p)
+    assert(#Outdoors.ledger(p).doors == 1, "the same survivor finds its record")
+    mode = "Apocalypse"; Outdoors.reloadLedger(p)
+    assert(#Outdoors.ledger(p).doors == 0, "another game mode, same names: not its record")
+    mode = "Sandbox"; p.slot = 1; Outdoors.reloadLedger(p)
+    assert(#Outdoors.ledger(p).doors == 0, "the second local player: not its record")
+    noFiles()
+end
+print("PASS survivors are told apart by save, game mode and local player slot")
+
+-- Other survivors' rows are kept, unless the survivor has not been seen for thirty real days; a file that could not be
+-- read is not rewritten; a write that failed is tried again at the next change.
+do
+    world()
+    local p = person(9, 7)
+    local fs = fileDoubles()
+    local seconds = 100 * 24 * 3600
+    getTimestamp = function() return seconds end
+    fs.text = "old|x|y|0\tT\t" .. (seconds - 40 * 24 * 3600) .. "\nold|x|y|0\tD\t1:1|2:1|0\t1\t1\t2\t1\t0\t1\t1\t-\t-\n"
+        .. "recent|x|y|0\tT\t" .. (seconds - 2 * 24 * 3600) .. "\nrecent|x|y|0\tD\t3:1|4:1|0\t3\t1\t4\t1\t0\t3\t1\t-\t-\n"
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0)); door.open = true
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
+    assert(not fs.text:find("old|x|y", 1, true), "a survivor not seen for forty days is let go")
+    assert(fs.text:find("recent|x|y", 1, true), "one seen two days ago is kept")
+    -- a failed read: no rewrite, nothing lost
+    local before, writes = fs.text, fs.writes
+    fs.failRead = true
+    local door2 = W.square(8, 7, 0)
+    Outdoors.noteDoor(p, {x = 1, y = 1, z = 0}, {x = 2, y = 1, z = 0}, {x = 1, y = 1, z = 0})
+    assert(fs.text == before and fs.writes == writes, "the file could not be read: it is left as it was")
+    fs.failRead = false
+    Outdoors.noteDoor(p, {x = 3, y = 3, z = 0}, {x = 4, y = 3, z = 0}, {x = 3, y = 3, z = 0})
+    assert(fs.text:find("recent|x|y", 1, true) and fs.text:find("3:3|4:3|0", 1, true) and fs.text:find("1:1|2:1|0\t1\t1\t2", 1, true),
+        "the next change writes everything, the one skipped included, and the others' rows are still there")
+    -- a failed write: not counted as written
+    fs.failWrite = true
+    Outdoors.noteDoor(p, {x = 5, y = 5, z = 0}, {x = 6, y = 5, z = 0}, {x = 5, y = 5, z = 0})
+    assert(not fs.text:find("5:5|6:5|0", 1, true))
+    fs.failWrite = "throw"                       -- opened, but the write itself fails
+    Outdoors.noteDoor(p, {x = 9, y = 5, z = 0}, {x = 10, y = 5, z = 0}, {x = 9, y = 5, z = 0})
+    fs.failWrite = false
+    Outdoors.dropDoor(p, "no such door")                -- the next time the ledger is looked at, with nothing new in it
+    assert(fs.text:find("5:5|6:5|0", 1, true) and fs.text:find("9:5|10:5|0", 1, true),
+        "the write that failed is tried again, not counted as done")
+    noFiles()
+end
+print("PASS the ledger file keeps others' rows, prunes the long unseen, and survives a failed read or write")
+
+-- Past the cap the oldest record that is not an open door in sight goes, not the oldest.
+do
+    world()
+    local p = person(9, 7)
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0)); door.open = true
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})   -- the oldest, open and loaded
+    for index = 1, 60 do
+        Outdoors.noteDoor(p, {x = 100 + index, y = 1, z = 0}, {x = 101 + index, y = 1, z = 0}, {x = 100, y = 1, z = 0})   -- ground not loaded
+    end
+    local ledger = Outdoors.ledger(p)
+    local found
+    for _, entry in ipairs(ledger.doors) do if entry.key == "9:7|10:7|0" then found = true end end
+    assert(found, "the open door that is in sight is still owed after the 61st record")
+    assert(#ledger.doors == 60, "and one of the others went: " .. #ledger.doors)
+end
+print("PASS the ledger cap never lets go of an open door in sight")
+
+-- A shop door locked after the scan: the next choice reads the door again.
+do
+    world()
+    setting.buildings, setting.distance = true, 15
+    W.edge("door", 14, 7, 15, 7, 0)
+    local door = W.square(14, 7, 0):getDoorTo(W.square(15, 7, 0))
+    function door:getKeyId() return 5 end
+    local rec = W.record(15, 4, 5, 5)
+    W.room(rec, "shop", 15, 4, 5, 5, 0)
+    W.furniture(17, 7, 0, {W.item({food = true})})
+    Places.forget()
+    local p = person(7, 7)
+    p.getInventory = function() return {haveThisKeyId = function() return nil end} end
+    Nearby.invalidate(p)
+    quiet(p, 200)
+    local t = find(p, "food")
+    assert(t and t.building, "unlocked: the shop's shelf")
+    W.edge("locked", 14, 7, 15, 7, 0)                      -- locked behind the scan's back
+    local locked = W.square(14, 7, 0):getDoorTo(W.square(15, 7, 0))
+    function locked:getKeyId() return 5 end
+    assert(not find(p, "food"), "locked now: the cached scan is not trusted for the door")
+    local source = W.square(17, 7, 0)
+    assert(not Outdoors.buildingQualifies(p, p:getSquare(), source), "nor is a remembered stop there")
+    setting.buildings = false
+end
+print("PASS a neighbour's entrance is read live when a target is chosen")

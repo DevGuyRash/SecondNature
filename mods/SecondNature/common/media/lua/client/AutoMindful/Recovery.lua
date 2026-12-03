@@ -1163,7 +1163,8 @@ function Recovery.guarded(player, state, now)
     for _, kind in ipairs(Needs.critical(player, "food") and not Needs.critical(player, "water") and foodFirst or waterFirst) do
         if not acted and (Needs.due(player, kind) or Needs.critical(player, kind)) and (kind == "water" or not full) then
             local here = (not Needs.critical(player, kind) or guard.level == "vehicle") and not guard.window
-            acted = P.supply(player, state, kind, kind == "water" and full, nil, nil, true, here) and true or false
+            -- (confirmed stock only, unless the guard is only a zombie seen from a window: then unopened containers are looked into too)
+            acted = P.supply(player, state, kind, kind == "water" and full, nil, nil, not guard.window, here) and true or false
         end
     end
     if not acted and guard.level ~= "vehicle" and P.painReady(player, state, now) then

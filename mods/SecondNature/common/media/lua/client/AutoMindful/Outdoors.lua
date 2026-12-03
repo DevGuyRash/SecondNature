@@ -490,43 +490,65 @@ local function ownerOf(player)
     local function try(fn) local ok, v = pcall(fn); if ok then return v end end
     local name = try(function() local d = player:getDescriptor(); return d:getForename() .. " " .. d:getSurname() end) or "?"
     local user = try(function() return player:getUsername() end) or ""
-    local where = "sp"
+    local slot = tostring(try(function() return player:getPlayerNum() end) or 0)
+    local where
     if isClient and try(isClient) == true then
-        where = tostring(try(getServerIP) or "") .. ":" .. tostring(try(getServerPort) or "")
+        where = "mp:" .. tostring(try(getServerIP) or "") .. ":" .. tostring(try(getServerPort) or "")
     else
-        where = "sp:" .. tostring(try(function() return getWorld():getWorld() end) or "")
+        -- A save is told apart by its world and its game mode (a Sandbox and an Apocalypse save can share a name).
+        where = "sp:" .. tostring(try(function() return getWorld():getWorld() end) or "") .. ":"
+            .. tostring(try(function() return getCore():getGameMode() end) or "")
     end
-    return (table.concat({where, user, name}, "|"):gsub("[\t\r\n]", " "))
+    return (table.concat({where, user, name, slot}, "|"):gsub("[\t\r\n]", " "))
 end
 
-local function field(value) return value == nil and "-" or tostring(value):gsub("[\t\r\n]", " ") end
+local function field(value) if value == nil then return "-" end return (tostring(value):gsub("[\t\r\n]", " ")) end
 local function unfield(text) if text == nil or text == "-" then return nil end return text end
 
+-- All the lines of the file, and whether it could be read (a file that is not there reads as empty and fine).
 local function readLines()
     local lines = {}
-    pcall(function()
+    local ok = pcall(function()
         local reader = getFileReader and getFileReader(Outdoors.ledgerFile, false)
         if not reader then return end
         local line = reader:readLine()
         while line do lines[#lines + 1] = line; line = reader:readLine() end
         reader:close()
     end)
-    return lines
+    return lines, ok
+end
+
+local function splitTabs(line)
+    local f = {}
+    for part in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = part end
+    return f
+end
+
+-- A row is used only when every field it is read by is the kind it should be.
+local function integer(text) local n = tonumber(text); if n and n == math.floor(n) then return n end end
+local function parseDoor(f)
+    local ax, ay, bx, by, z, hx, hy = integer(f[4]), integer(f[5]), integer(f[6]), integer(f[7]), integer(f[8]), integer(f[9]), integer(f[10])
+    if not (type(f[3]) == "string" and f[3] ~= "" and ax and ay and bx and by and z and hx and hy) then return nil end
+    return {key = f[3], ax = ax, ay = ay, bx = bx, by = by, z = z, hx = hx, hy = hy, hours = tonumber(unfield(f[11]) or ""),
+        tag = unfield(f[12])}
+end
+local function parseCar(f)
+    local x, y, z = integer(f[5]), integer(f[6]), integer(f[7])
+    if not (f[3] and f[3] ~= "" and f[4] and f[4] ~= "" and x and y and z) then return nil end
+    return {script = f[3], door = f[4], x = x, y = y, z = z, hours = tonumber(unfield(f[8]) or ""), keyId = tonumber(unfield(f[9]) or "")}
 end
 
 local function parse(player)
     local ledger = {doors = {}, cars = {}}
     local owner = ownerOf(player)
-    for _, line in ipairs(readLines()) do
-        local f = {}
-        for part in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = part end
+    for _, line in ipairs((readLines())) do
+        local f = splitTabs(line)
         if f[1] == owner and f[2] == "D" and #f >= 12 then
-            ledger.doors[#ledger.doors + 1] = {key = f[3], ax = tonumber(f[4]), ay = tonumber(f[5]), bx = tonumber(f[6]),
-                by = tonumber(f[7]), z = tonumber(f[8]), hx = tonumber(f[9]), hy = tonumber(f[10]), hours = tonumber(f[11]),
-                tag = unfield(f[12])}
+            local entry = parseDoor(f)
+            if entry then ledger.doors[#ledger.doors + 1] = entry end
         elseif f[1] == owner and f[2] == "C" and #f >= 10 then
-            ledger.cars[#ledger.cars + 1] = {script = f[3], door = f[4], x = tonumber(f[5]), y = tonumber(f[6]),
-                z = tonumber(f[7]), hours = tonumber(f[8]), keyId = tonumber(unfield(f[9]) or "")}
+            local entry = parseCar(f)
+            if entry then ledger.cars[#ledger.cars + 1] = entry end
         end
     end
     return ledger
@@ -548,21 +570,55 @@ local function digest(ledger)
     return table.concat(parts, "|")
 end
 
--- Written only when the record changed. Other survivors' lines in the file are kept.
+-- Past the cap the oldest record goes, but never one whose door is loaded and seen open: that one is still owed.
+local function trim(ledger)
+    local function owed(entry, isCar)
+        if isCar then
+            local part, _, loaded = Outdoors.carPart(entry)
+            return loaded and part ~= nil and call(call(part, "getDoor"), "isOpen") == true
+        end
+        return Outdoors.doorStatus(entry) == "open"
+    end
+    for _, spec in ipairs({{ledger.doors, MAX_DOORS, false}, {ledger.cars, MAX_CARS, true}}) do
+        local list, cap, isCar = spec[1], spec[2], spec[3]
+        while #list > cap do
+            local gone
+            for index, entry in ipairs(list) do if not owed(entry, isCar) then gone = index; break end end
+            if not gone then break end
+            table.remove(list, gone)
+        end
+    end
+end
+
+local PRUNE_SECONDS = 30 * 24 * 3600
+
+-- Written only when the record changed. Other survivors' lines are kept, except those not seen for thirty real days; a
+-- file that could not be read is not rewritten (that would drop what was in it), and a write that failed is tried again
+-- at the next change rather than counted as done.
 local function commit(player)
     local ledger = Outdoors.ledger(player)
-    while #ledger.doors > MAX_DOORS do table.remove(ledger.doors, 1) end
-    while #ledger.cars > MAX_CARS do table.remove(ledger.cars, 1) end
-    local now = digest(ledger)
+    local ok = pcall(trim, ledger)
+    local now = select(2, pcall(digest, ledger))
     if lastWritten[player] == now then return end
-    lastWritten[player] = now
     pcall(function()
         if not getFileWriter then return end
         local owner = ownerOf(player)
-        local keep = {}
-        for _, line in ipairs(readLines()) do
-            if line:sub(1, #owner + 1) ~= owner .. "\t" then keep[#keep + 1] = line end
+        local lines, readable = readLines()
+        if not readable then return end
+        local seconds = getTimestamp and tonumber(select(2, pcall(getTimestamp))) or nil
+        local seen = {}
+        for _, line in ipairs(lines) do
+            local f = splitTabs(line)
+            if f[2] == "T" then seen[f[1]] = tonumber(f[3]) end
         end
+        local keep = {}
+        for _, line in ipairs(lines) do
+            local f = splitTabs(line)
+            local mine = f[1] == owner
+            local stale = seconds and seen[f[1]] and seconds - seen[f[1]] > PRUNE_SECONDS
+            if not mine and not stale and #f >= 3 then keep[#keep + 1] = line end
+        end
+        keep[#keep + 1] = table.concat({owner, "T", field(seconds or 0)}, "\t")
         for _, d in ipairs(ledger.doors) do
             keep[#keep + 1] = table.concat({owner, "D", d.key, d.ax, d.ay, d.bx, d.by, d.z, d.hx, d.hy, field(d.hours), field(d.tag)}, "\t")
         end
@@ -571,8 +627,9 @@ local function commit(player)
         end
         local writer = getFileWriter(Outdoors.ledgerFile, true, false)
         if not writer then return end
-        writer:write(table.concat(keep, "\n") .. (#keep > 0 and "\n" or ""))
+        local wrote = pcall(writer.write, writer, table.concat(keep, "\n") .. "\n")
         writer:close()
+        if wrote then lastWritten[player] = now end
     end)
 end
 
@@ -795,12 +852,10 @@ function Outdoors.openCarsNear(player, tiles)
     for _, entry in ipairs(ledger.cars) do
         local part, vehicle = Outdoors.carPart(entry)
         if part and here and call(call(part, "getDoor"), "isOpen") == true then
-            -- Beside the car's access tile, with a way to it (not through a wall): where the open was made from.
+            -- On the car's access tile itself: where the open was made from (the stock close does not look at distance).
             local area = call(part, "getArea")
             local access = area and call(vehicle, "getSquareForArea", area)
-            if access and access:getZ() == here:getZ()
-                    and math.abs(access:getX() - here:getX()) <= 1 and math.abs(access:getY() - here:getY()) <= 1
-                    and (access == here or call(here, "canReachTo", access) ~= false) then
+            if access and access:getZ() == here:getZ() and access:getX() == here:getX() and access:getY() == here:getY() then
                 parts[#parts + 1] = part
             end
         end

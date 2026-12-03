@@ -35,11 +35,9 @@ function Books.bind(parts) P = parts end
 
 -- A perk that gained XP counts as trained by hand for this many game hours.
 Books.recentHours = 24
--- A book set down without a page turned or a multiplier gained is not picked up again for this long.
-Books.asideMs = 600000
--- A walk to a book that did not end in reading is not repeated for this long.
-Books.tripRestMs = 600000
--- Looking through every bag and shelf in reach is not free: when nothing was found, look again after this long.
+-- A book set down without a page turned, or a walk to one that ended without reading, is not tried again for this long.
+Books.restMs = 600000
+-- Looking through every bag and shelf in reach, or for books known further off, is not free: not again for this long.
 Books.scanMs = 30000
 local pollMs, rowMs = 30000, 5000
 
@@ -69,6 +67,8 @@ end
 
 -- Every volume the loaded scripts define, by the skill string they teach: the book need not be
 -- in the world for the plan to know what reading it would do. Mods' books come with their scripts.
+-- The script's top level is one more than the book's (Item.getMaxLevelTrained is start + count,
+-- the inventory item's is start + count - 1, which ISReadABook reads), so the item's is kept.
 local volumes
 local function catalog()
     if volumes then return volumes end
@@ -82,7 +82,7 @@ local function catalog()
                 local list = built[skill] or {}
                 built[skill] = list
                 list[#list + 1] = {fullType = script:getFullName(), skill = skill, from = script:getLevelSkillTrained(),
-                    to = script:getMaxLevelTrained(), pages = script:getNumberOfPages()}
+                    to = script:getMaxLevelTrained() - 1, pages = script:getNumberOfPages()}
             end
         end
     end)
@@ -272,9 +272,19 @@ function Books.planPerks(state)
     return perks
 end
 
--- What is set aside for now, per perk id: {until, strikes}.
+-- The perk with this id, when it has a skill book and is not in the list yet.
+function Books.addPerk(list, id)
+    local perk = Perks and Perks[id]
+    if perk and #skillsOf(perk) > 0 then
+        for _, have in ipairs(list) do if have == perk then return list end end
+        list[#list + 1] = perk
+    end
+    return list
+end
+
+-- What is set aside for now, per perk id; when a walk to a book was last tried; what each reader last found in reach.
 local function memory(state)
-    state.books = state.books or {aside = {}, trips = {}}
+    state.books = state.books or {aside = {}, trips = {}, scans = {}}
     return state.books
 end
 
@@ -297,25 +307,52 @@ function Books.advance(player, state, now, opts)
     local blocked = Books.blocked(player)
     if blocked then return false, blocked end
     local places, order = {}, {}
-    local function add(perk, group)
+    local function add(perk)
         if perk and not places[perk] and not Books.asideUntil(state, perkId(perk), now) then
-            order[#order + 1] = {perk = perk, group = group}
+            order[#order + 1] = perk
             places[perk] = #order
         end
     end
-    for _, perk in ipairs(opts.plan or {}) do add(perk, "plan") end
+    for _, perk in ipairs(opts.plan or {}) do add(perk) end
     if opts.recent then
-        for _, entry in ipairs(Books.recent(player, now)) do add(entry.perk, "recent") end
+        for _, entry in ipairs(Books.recent(player, now)) do add(entry.perk) end
     end
     if #order == 0 and not opts.others then return false, "no-perks" end
-    local book, counts, why
+    -- A walk to a book known elsewhere, for the first wanted perk with one that is worth it and not in the dark.
+    local memo = memory(state)
+    local function walk()
+        if not opts.trips then return false end
+        for _, perk in ipairs(order) do
+            local volume = Books.volumeFor(player, perk)
+            local info = volume and volume.info
+            local lit = false
+            for _, entry in ipairs(info and Books.known(player, now)[info.perkId] or {}) do lit = lit or not entry.dark end
+            if lit and (not opts.worth or opts.worth(info)) then
+                local id = Books.wantId(perk, info.level)
+                local rest = memo.trips[id]
+                if not (rest and now < rest) then
+                    memo.source = opts.source
+                    local started = P.supply(player, state, id, false, nil, nil, true)
+                    -- Without a start (travel not yet allowed, no way there) it asks again soon; after one it waits.
+                    memo.trips[id] = now + (started and Books.restMs or Books.scanMs)
+                    if started then
+                        Log.event(player, "books.trip", "perk", info.perkId, "volume", info.volume, "for", opts.source)
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
     -- Looking through every bag and shelf in reach: not again for a while after finding nothing, unless moved.
-    local memo, here = memory(state), player:getSquare()
-    local signature = opts.source .. "|" .. #order .. "|" .. tostring(opts.others)
-    for _, entry in ipairs(order) do signature = signature .. "|" .. perkId(entry.perk) end
-    local last = memo.scan
-    if last and last.square == here and last.signature == signature and now >= last.at and now - last.at < Books.scanMs then
-        book, why = nil, last.why
+    -- Each reader keeps its own, so the plan and idle do not wipe each other's.
+    local here = player:getSquare()
+    local signature = opts.source .. "|" .. tostring(opts.others)
+    for _, perk in ipairs(order) do signature = signature .. "|" .. perkId(perk) end
+    local last = memo.scans[signature]
+    local book, counts, why
+    if last and last.square == here and now >= last.at and now - last.at < Books.scanMs then
+        why = last.why
     else
         book, counts, why = Supplies.skillBook(player, {priority = places, only = not opts.others})
         if not book then
@@ -323,43 +360,24 @@ function Books.advance(player, state, now, opts)
             for key, value in pairs(counts or {}) do if key ~= "seen" then passed[#passed + 1] = key .. "=" .. value end end
             table.sort(passed)
             why = why or (counts and counts.seen > 0 and "none-useful(" .. table.concat(passed, ",") .. ")" or "no-skill-books")
-            memo.scan = {at = now, square = here, signature = signature, why = why}
+            memo.scans[signature] = {at = now, square = here, why = why}
         else
-            memo.scan = nil
+            memo.scans[signature] = nil
         end
     end
+    -- A book of a skill nobody asked for (carried, in reach) does not come before a wanted one known further off.
+    if book and not places[book.perk] and walk() then return true end
     if book then
-        local ok, detail = true, nil
-        if opts.worth then ok, detail = opts.worth(book) end
-        if not ok then
-            memo.skipped = memo.skipped or {}
-            memo.skipped[book.perkId] = detail or "not-worth"
-            return false, "not-worth"
-        end
+        if opts.worth and not opts.worth(book) then return false, "not-worth" end
         local started, reason = P.readBook(player, state, now, book, {source = opts.source, waiting = opts.waiting})
         return started == true, reason
     end
-    if not opts.trips or #order == 0 then return false, why end
-    -- Nothing in reach: a book known elsewhere, for the first perk with one that is worth it.
-    for _, entry in ipairs(order) do
-        local volume = Books.volumeFor(player, entry.perk)
-        local info = volume and volume.info
-        if info then
-            local ok = true
-            if opts.worth then ok = opts.worth(info) end
-            local id = Books.wantId(entry.perk, info.level)
-            local rest = memo.trips[id]
-            if ok and not (rest and now < rest) then
-                memo.trips[id] = now + Books.tripRestMs
-                if P.supply(player, state, id, false, nil, nil, true) then
-                    Log.event(player, "books.trip", "perk", info.perkId, "volume", info.volume, "for", opts.source)
-                    return true
-                end
-            end
-        end
-    end
+    if walk() then return true end
     return false, why
 end
+
+-- What a walk to a book was for, so what it reads at the shelf is read for the same.
+function Books.tripSource(state) return memory(state).source or "idle" end
 
 -- What a finished or stopped read did, from the pages and the multiplier before and after: the
 -- XP-side receipt. A skill book does not change boredom, so that is never the judge.
@@ -381,8 +399,8 @@ function Books.noted(player, state, study, result, cause, now)
     if result.progressed then memo.aside[id] = nil; return end
     -- Put down for a need or by the player: not the book's fault.
     if cause:find("^care") or cause == "stop" or cause == "asleep" or cause == "context-menu" then return end
-    memo.aside[id] = {untilMs = now + Books.asideMs}
-    Log.event(player, "books.aside", "perk", id, "forS", Books.asideMs / 1000)
+    memo.aside[id] = {untilMs = now + Books.restMs}
+    Log.event(player, "books.aside", "perk", id, "forS", Books.restMs / 1000)
 end
 
 -- ------------------------------------------------------------------ the words
@@ -391,19 +409,56 @@ local function multiplierText(value) return "x" .. string.format("%g", value) en
 
 local lookCache = setmetatable({}, {__mode = "k"})
 
+-- Whether a square is too dark to read in, by the game's own test for the survivor (IsoPlayer.tooDarkToRead:
+-- the light there, evened out with the worn items' vision, under 0.43). Unknown is not dark.
+function Books.dark(player, square)
+    return read(function()
+        local light = square:getLightLevel(player:getPlayerNum())
+        return (light / player:getWornItemsVisionModifier() + light) / 2 < 0.43
+    end, false)
+end
+
+-- Where books for each skill are known to lie, for the walk and for the row: one scan for every skill together,
+-- kept for scanMs, so neither asks for a scan of its own. perk id -> {{dz, outdoor, dark}}.
+local knownCache = setmetatable({}, {__mode = "k"})
+function Books.known(player, now)
+    local cached = knownCache[player]
+    if cached and now >= cached.at and now - cached.at < Books.scanMs then return cached.found end
+    local found, ids, owner, seen = {}, {}, {}, {}
+    local radius = read(function() return Options.searchRadius() end, nil)
+    for _, entry in pairs(SkillBook or {}) do
+        local perk = type(entry) == "table" and entry.perk
+        local level = perk and not seen[perk] and read(function() return player:getPerkLevel(perk) end, nil)
+        if level and level < 10 then
+            seen[perk] = true
+            local id = Books.wantId(perk, level)
+            ids[#ids + 1], owner[id] = id, perkId(perk)
+        end
+    end
+    if radius and #ids > 0 then
+        local Nearby = require "AutoMindful/Nearby"
+        local area = read(function() return Nearby.scan(player, player:getSquare(), radius, nil, ids) end, nil)
+        local here = player:getSquare():getZ()
+        for id, list in pairs(area and area.wanted or {}) do
+            for _, entry in ipairs(list) do
+                local at = entry.square
+                local records = found[owner[id]] or {}
+                found[owner[id]] = records
+                records[#records + 1] = {dz = at and at:getZ() - here or 0, outdoor = entry.outdoor, dark = at and Books.dark(player, at) or false}
+            end
+        end
+    end
+    knownCache[player] = {at = now, found = found}
+    return found
+end
+
 -- Where the next volume is: in the survivor's things, next to them, or known elsewhere.
-local function whereIs(player, perk, level)
+local function whereIs(player, perk, id)
     local near = read(function() return Supplies.skillBook(player, {priority = {[perk] = 1}, only = true}) end, nil)
     if near then return near.owned and "carried" or "next to you" end
-    local radius = read(function() return Options.searchRadius() end, nil)
-    local Nearby = require "AutoMindful/Nearby"
-    local id = Books.wantId(perk, level)
-    local area = radius and read(function() return Nearby.scan(player, player:getSquare(), radius, nil, {id}) end, nil)
     local best
-    local here = player:getSquare():getZ()
-    for _, entry in ipairs(area and area.wanted and area.wanted[id] or {}) do
-        local dz = entry.square and entry.square:getZ() - here or 0
-        if not best or math.abs(dz) < math.abs(best.dz) then best = {dz = dz, outdoor = entry.outdoor} end
+    for _, entry in ipairs(Books.known(player, getTimestampMs())[id] or {}) do
+        if not best or (best.dark and not entry.dark) or (best.dark == entry.dark and math.abs(entry.dz) < math.abs(best.dz)) then best = entry end
     end
     if not best then return nil end
     if best.dz > 0 then return "upstairs" end
@@ -432,7 +487,7 @@ function Books.line(player, id)
             if info.read > 0 then
                 first = name .. " part read, " .. math.floor(info.read / info.pages * 100) .. "%"
             else
-                local where = whereIs(player, perk, info.level)
+                local where = whereIs(player, perk, info.perkId)
                 first = where and ("Reads " .. name .. " next (" .. where .. ")") or ("No " .. name .. " found")
             end
             text = first

@@ -50,7 +50,7 @@ local scripts = {}
 for _, skill in ipairs({"Reloading", "Aiming"}) do
     for volume = 1, 5 do
         scripts[#scripts + 1] = {getSkillTrained = function() return skill end, getFullName = function() return "Base.Book" .. skill .. volume end,
-            getLevelSkillTrained = function() return levelOf[volume] end, getMaxLevelTrained = function() return levelOf[volume] + 1 end,
+            getLevelSkillTrained = function() return levelOf[volume] end, getMaxLevelTrained = function() return levelOf[volume] + 2 end, -- Item.getMaxLevelTrained: start + count
             getNumberOfPages = function() return pagesOf[volume] end}
     end
 end
@@ -331,6 +331,191 @@ test("the row: read and working, part read, next to read and where, none found",
     T.now = T.now + 10000
     assert(Books.line(p, "Reloading").text == "No Vol 3 found", Books.line(p, "Reloading").text)
     assert(Books.line(p, "Meditation") == nil, "a skill with no book has no line")
+end)
+
+
+-- Review fixes ---------------------------------------------------------------------------------------------------
+
+test("a multiplier of 1 or below is none: a few pages of Vol 1 (x0.15) never put the book ahead of training", function()
+    local p = survivor("Reloading", 0)
+    p.mults.Reloading = 0.15
+    p.pages["Base.BookReloading1"] = 25
+    assert(Supplies.multiplierOf(p, Perks.Reloading) == 1, "the game applies book multipliers only above 1")
+    local shelf = T.container(1, 0)
+    p.available, p.nearby = {shelf}, {shelf}
+    volume("Reloading", 1, shelf)
+    trainable(p)
+    start(p)
+    assert(runUntil(p, function() return count(p, "ISLoadBulletsInMagazine") > 0 end), "it trained")
+    assert(count(p, "ISReadABook") == 0, "without reading first")
+    C.stop(p)
+end)
+
+test("a book in a vehicle's trunk is not borrowed to read: its loan could not be named in the record after a quit", function()
+    local p = survivor("Reloading", 5)
+    local trunk = T.container(1, 0)
+    trunk.getVehiclePart = function() return {} end
+    p.available, p.nearby = {trunk}, {trunk}
+    volume("Reloading", 3, trunk)
+    assert(Supplies.skillBook(p) == nil, "not chosen")
+    local shelf = T.container(1, 0)
+    p.available, p.nearby = {shelf}, {shelf}
+    local ok = volume("Reloading", 3, shelf)
+    assert(Supplies.skillBook(p).item == ok, "a shelf book is")
+end)
+
+test("the row and the walk use the book's own top level: at Reloading 2 the next volume is Vol 2, not Vol 1", function()
+    local p = survivor("Reloading", 2)
+    local v = Books.volumeFor(p, Perks.Reloading)
+    assert(v and v.volume == 2 and v.record.to == 4, "Vol 2 reads for levels 3 and 4 (start 3 + 2 levels - 1)")
+end)
+
+test("too dark is the game's test: the light there evened out with the worn items' vision, under 0.43", function()
+    local p = survivor("Reloading", 0)
+    function p:getWornItemsVisionModifier() return 1 end
+    local function square(light) return {getLightLevel = function() return light end} end
+    assert(Books.dark(p, square(0.4)) and not Books.dark(p, square(0.45)), "0.4 is dark, 0.45 is not")
+    function p:getWornItemsVisionModifier() return 0.5 end
+    -- (0.2 / 0.5 + 0.2) / 2 = 0.3 is dark; (0.3 / 0.5 + 0.3) / 2 = 0.45 is not.
+    assert(Books.dark(p, square(0.2)) and not Books.dark(p, square(0.3)))
+end)
+
+-- Walking, as tests/contracts.lua doubles it: a walk ends on the square it was asked for.
+ISWalkToTimedAction = {new = function(_, p, square)
+    local action = T.action(p, "ISWalkToTimedAction", function() p.square = square end)
+    action.location = square
+    return action
+end}
+luautils = luautils or {}
+function luautils.walkAdj(p, square)
+    ISTimedActionQueue.add(ISWalkToTimedAction:new(p, T.square(square:getX() - 1, square:getY(), square:getZ())))
+    return true
+end
+
+local Nearby = require "AutoMindful/Nearby"
+local function known(squareOf, light)
+    -- What a scan of the loaded place finds: the wanted books, by want id.
+    Nearby.scan = function(_, _, _, _, ids)
+        if not ids then return nil end
+        local wanted = {}
+        for _, id in ipairs(ids) do
+            local at = squareOf(id)
+            if at then wanted[id] = {{square = at, item = {}, container = {}}} end
+        end
+        return {wanted = wanted}
+    end
+end
+local function lit(z, light)
+    local at = T.square(5, 0, z or 0)
+    at.getLightLevel = function() return light or 1 end
+    return at
+end
+
+test("Reloading 5 with Vol 3 on a shelf across the room: walks there, reads it where it lies, puts it back, walks home, then trains", function()
+    local p = survivor("Reloading", 5)
+    function p:getWornItemsVisionModifier() return 1 end
+    local home = p:getSquare()
+    local shelf = T.container(6, 0)
+    p.available = {shelf}
+    local vol3 = volume("Reloading", 3, shelf)
+    trainable(p)
+    Options.searchNearby = function() return true end
+    known(function(id) return id:find("^book:Reloading") and lit(0) or nil end)
+    local find = Nearby.find
+    Nearby.find = function(_, kind) if kind:find("^book:") then return {square = shelf.square, key = "book:6:0:0", container = shelf} end end
+    start(p)
+    assert(runUntil(p, function() return p.mults.Reloading == 4 end, 200), "read at the shelf: " .. tostring(p.mults.Reloading))
+    assert(count(p, "ISLoadBulletsInMagazine") == 0, "before any training")
+    assert(runUntil(p, function() return vol3:getContainer() == shelf and count(p, "ISLoadBulletsInMagazine") > 0 end, 200), "put back, then trained")
+    assert(p:getSquare() == home, "and it is home")
+    C.stop(p)
+    Nearby.find, Options.searchNearby = find, function() return false end
+end)
+
+test("the row asks for one scan for every skill, not one each", function()
+    local p = survivor("Reloading", 5)
+    function p:getWornItemsVisionModifier() return 1 end
+    local scans = 0
+    known(function(id) return id:find("^book:Reloading") and lit(1) or nil end)
+    local inner = Nearby.scan
+    Nearby.scan = function(...) scans = scans + 1; return inner(...) end
+    T.now = T.now + 100000
+    assert(Books.line(p, "Reloading").text == "Reads Vol 3 next (upstairs)", Books.line(p, "Reloading").text)
+    assert(Books.line(p, "Aiming").text == "No Vol 1 found")
+    assert(scans == 1, "one scan served both rows: " .. scans)
+end)
+
+test("plan and idle each keep their own memory of what is in reach: two rounds, two looks, not four", function()
+    local p = survivor("Reloading", 5)
+    local state = C.stateFor(p)
+    local looks, real = 0, Supplies.skillBook
+    Supplies.skillBook = function(...) looks = looks + 1; return real(...) end
+    Books.bind({readBook = function() return true end, supply = function() return false end})
+    T.now = T.now + 100000
+    for _ = 1, 2 do
+        Books.advance(p, state, T.now, {source = "plan", plan = {Perks.Reloading}})
+        Books.advance(p, state, T.now, {source = "idle", plan = {Perks.Reloading}, others = true})
+    end
+    Supplies.skillBook = real
+    assert(looks == 2, "each looked once: " .. looks)
+end)
+
+test("a walk that was not allowed yet is asked again soon, not after ten minutes; one that started waits", function()
+    local p = survivor("Reloading", 5)
+    local state = C.stateFor(p)
+    function p:getWornItemsVisionModifier() return 1 end
+    known(function(id) return id:find("^book:Reloading") and lit(1) or nil end)
+    local asked, allowed = 0, false
+    Books.bind({readBook = function() return true end, supply = function() asked = asked + 1; return allowed end})
+    T.now = T.now + 100000
+    local opts = {source = "plan", plan = {Perks.Reloading}, trips = true}
+    assert(not Books.advance(p, state, T.now, opts) and asked == 1)
+    T.now = T.now + 31000
+    assert(not Books.advance(p, state, T.now, opts) and asked == 2, "asked again after half a minute")
+    allowed = true
+    T.now = T.now + 31000
+    assert(Books.advance(p, state, T.now, opts) and asked == 3)
+    T.now = T.now + 120000
+    assert(not Books.advance(p, state, T.now, opts) and asked == 3, "after a start it waits ten minutes")
+end)
+
+test("a book in a room too dark to read in is not walked to", function()
+    local p = survivor("Reloading", 5)
+    local state = C.stateFor(p)
+    function p:getWornItemsVisionModifier() return 1 end
+    known(function(id) return id:find("^book:Reloading") and lit(1, 0.1) or nil end)
+    local asked = 0
+    Books.bind({readBook = function() return true end, supply = function() asked = asked + 1; return true end})
+    T.now = T.now + 100000
+    assert(not Books.advance(p, state, T.now, {source = "plan", plan = {Perks.Reloading}, trips = true}) and asked == 0)
+end)
+
+test("what a walk was for is what is read at the shelf: an idle walk stays idle while a plan exists", function()
+    local p = survivor("Reloading", 5)
+    local state = C.stateFor(p)
+    function p:getWornItemsVisionModifier() return 1 end
+    known(function(id) return id:find("^book:Reloading") and lit(1) or nil end)
+    Books.bind({readBook = function() return true end, supply = function() return true end})
+    T.now = T.now + 100000
+    assert(Books.advance(p, state, T.now, {source = "idle", plan = {Perks.Reloading}, trips = true}))
+    assert(Books.tripSource(state) == "idle")
+end)
+
+test("idle goes for the book of the skill trained by hand before reading an unrelated one it carries; Cooking practice counts", function()
+    local p = survivor("Aiming", 0)
+    local state = C.stateFor(p)
+    function p:getWornItemsVisionModifier() return 1 end
+    volume("Reloading", 1, p.inventory)                      -- carried, not asked for
+    known(function(id) return id:find("^book:Aiming") and lit(1) or nil end)
+    local walked, read
+    Books.bind({readBook = function() read = true; return true end, supply = function(_, _, id) walked = id; return true end})
+    T.now = T.now + 100000
+    assert(Books.advance(p, state, T.now, {source = "idle", plan = {Perks.Aiming}, others = true, trips = true}))
+    assert(walked and walked:find("^book:Aiming") and not read, "walked for Aiming first: " .. tostring(walked))
+    Perks.Cooking = perk("Cooking")
+    SkillBook.Cooking = book("Cooking", {3, 5, 8, 12, 16})
+    local list = Books.addPerk({}, "Cooking")
+    assert(#list == 1 and list[1] == Perks.Cooking and #Books.addPerk(list, "Cooking") == 1, "Cooking joins once")
 end)
 
 print("BOOKS PASS " .. passes .. " cases")

@@ -113,7 +113,7 @@ local function xpOf(player, perk) return perk and player:getXp():getXP(perk) or 
 local function multiplier(player, perk)
     local ok, value = pcall(function() return player:getXp():getMultiplier(perk) end)
     value = ok and tonumber(tostring(value)) or 1
-    return value > 0 and value or 1
+    return value > 1 and value or 1
 end
 
 local function context(player, state, plan, def, at)
@@ -296,7 +296,7 @@ function Runner.supply(player, state, kind, exactContainer, confirmedOnly, local
         local info = Supplies.skillBookInfo(player, entry.item)
         if not info then return false end
         info.owned, info.inHand = entry.owned, entry.item:getContainer() == player:getInventory()
-        return P.readBook(player, state, now(), info, {source = state.plan and "plan" or "idle"}) == true
+        return P.readBook(player, state, now(), info, {source = Books.tripSource(state)}) == true
     end
     local activity = state.plan and state.plan.focus or "reloading"
     return Runner.collect(player, state, {entry}, "Collecting " .. want.label .. ".", activity)
@@ -761,15 +761,14 @@ end
 -- reading or walking to a book.
 local function readBooks(player, state, plan, entry, ctx, choice, at)
     local walks = Options.searchNearby()
-    local started, why
+    local started
     if choice then
         local rate = choice.rate and (choice.measured and choice.rate or choice.rate * Books.seedFactor(player, ctx.perk))
-        started, why = Books.advance(player, state, at, {source = "plan", plan = ctx.perk and {ctx.perk} or {}, trips = walks,
+        started = Books.advance(player, state, at, {source = "plan", plan = ctx.perk and {ctx.perk} or {}, trips = walks,
             worth = function(info) return Books.worth(player, info, rate, entry.goal) end})
     else
-        started, why = Books.advance(player, state, at, {source = "plan", plan = Books.planPerks(state), trips = walks, waiting = true})
+        started = Books.advance(player, state, at, {source = "plan", plan = Books.planPerks(state), trips = walks, waiting = true})
     end
-    entry.books = why
     if started then setStatus(entry, "running", choice and "Reading a skill book first" or "Reading a skill book while it waits") end
     return started
 end

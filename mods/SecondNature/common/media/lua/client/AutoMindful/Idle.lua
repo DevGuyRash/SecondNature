@@ -126,7 +126,10 @@ activities[#activities + 1] = {id = "study", run = function(player, state, now)
     -- like any walk for something not yet needed), then any skill book in reach, as before.
     local trips = Options.searchNearby() and R.away(player, now) and not R.backingOff(state, now)
         and R.permit(player, state, "explore", now) and true or false
-    return Books.advance(player, state, now, {source = "idle", plan = Books.planPerks(state), recent = Options.idleBooks and Options.idleBooks() or false,
+    local wanted = Books.planPerks(state)
+    -- Cooking practice is an idle entry of its own: its skill's book counts.
+    if Options.cookTraining and Options.cookTraining() ~= "off" then Books.addPerk(wanted, "Cooking") end
+    return Books.advance(player, state, now, {source = "idle", plan = wanted, recent = Options.idleBooks and Options.idleBooks() or false,
         others = true, trips = trips})
 end}
 

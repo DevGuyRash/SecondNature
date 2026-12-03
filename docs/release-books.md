@@ -11,6 +11,6 @@
 Limits:
 
 - The list of skills you trained by hand is kept while the game runs, not across a load: after loading, a skill is noticed again the next time it gains XP.
-- Books are only read in light, and not while driving.
+- Books are only read in light, and not while driving. A book known to lie in a room too dark to read in is not walked to, and a book in a vehicle is not borrowed to read.
 - The saving it works out before training starts uses the game's own timings; once a minute of training has been measured, it uses what the survivor really earns.
 - On a server, the game may not tell the client how many pages were read. A book that shows no progress is set aside for ten minutes and tried again.

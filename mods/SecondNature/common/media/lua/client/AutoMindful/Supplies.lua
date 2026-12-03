@@ -117,7 +117,8 @@ local volumeSlots = {[1] = "maxMultiplier1", [3] = "maxMultiplier2", [5] = "maxM
 function Supplies.multiplierOf(player, perk)
     local ok, value = pcall(function() return player:getXp():getMultiplier(perk) end)
     value = ok and tonumber(tostring(value)) or 1
-    return value > 0 and value or 1
+    -- The game applies a book's multiplier only above 1 (a few pages read are x0.15): below that there is none.
+    return value > 1 and value or 1
 end
 
 function Supplies.volumeInfo(player, record)
@@ -221,7 +222,8 @@ function Supplies.skillBook(player, filter)
             local container = nearby:get(index)
             local owned = container:getOutermostContainer() == inventory
             local floor = container:getType() == "floor"
-            if owned or floor or (Storage.containerReachable(player, container, reachable(player, containerSquare(container)))
+            -- (Not from a vehicle: a loan from its trunk could not be named in the saved record, and so not returned after a load.)
+            if owned or floor or (not Storage.partFor(container) and Storage.containerReachable(player, container, reachable(player, containerSquare(container)))
                     and Storage.permitted(player, sourceSquare(container))) then
                 visit(container, owned, owned, floor)
             end
@@ -634,7 +636,7 @@ function Supplies.scoutProbe(player,kind,rejected)
         local want=Wants.get(kind)
         if want then
             local ok,hit=pcall(want.match,player,item)
-            return ok and hit==true and not Grid.favorite(item)
+            return ok and hit==true and not Grid.favorite(item) and not (want.base=="book" and (entry.part or holder and Storage.partFor(holder)))
         end
         local d=Consumables.inspect(player,item,false,holder)
         if not d[kind] then return false end

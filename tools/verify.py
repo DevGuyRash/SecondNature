@@ -35,7 +35,8 @@ def check(evidence: Path, name: str, command: list[str], *, cwd: Path = ROOT, en
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
-def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None) -> bool:
+def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,
+           autoall: Path | None = None) -> bool:
     evidence = evidence.expanduser().resolve()
     evidence.mkdir(parents=True, exist_ok=False)
     source_before = fingerprint()
@@ -103,6 +104,9 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "stock-scout-route-outcome", [lua, "tests/stock_route_outcome.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-interject", [lua, "tests/stock_interject.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-takeover", [lua, "tests/stock_takeover.lua", str(game / "media")]))
+        if autoall:
+            checks.append(check(evidence, "stock-autoall-reload", [lua, "tests/autoall_reload.lua",
+                str(game / "media"), str(autoall.expanduser().resolve())]))
         checks.append(check(evidence, "stock-menu", [lua, "tests/stock_menu.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-pain-action", [lua, "tests/stock_pain.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-supply-loans", [lua, "tests/stock_supply_loans.lua", str(game / "media")]))
@@ -177,8 +181,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game", type=Path)
     parser.add_argument("--tag", help="Require the package version to match this stable release tag")
+    parser.add_argument("--autoall", type=Path, help="Installed Auto All client Lua directory, for use with --game")
     parser.add_argument("--lifestyle", type=Path, help="Installed Lifestyle mod root; read without modification")
     parser.add_argument("--evidence", type=Path, default=Path.home() / ".local/state/app-verification/AutoMindful" /
                         time.strftime("verify-%Y%m%d-%H%M%S", time.gmtime()))
     args = parser.parse_args()
-    raise SystemExit(0 if verify(args.evidence, args.game, args.lifestyle, args.tag) else 1)
+    if args.autoall and not args.game:
+        parser.error("--autoall requires --game")
+    raise SystemExit(0 if verify(args.evidence, args.game, args.lifestyle, args.tag, args.autoall) else 1)

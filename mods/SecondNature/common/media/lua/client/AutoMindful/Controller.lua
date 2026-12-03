@@ -406,6 +406,7 @@ end
 function Controller.stop(player, reason, cause, nativeReason)
     local state = stateFor(player)
     state.switchTo = nil
+    if player:isDead() then Coexist.finishReload(player,state,false) end
     if state.active then
         Log.headline(player,"job.stop","mode",state.mode,"reason",reason,"cause",cause,"native",nativeReason,"phase",state.phase,
             "trip",state.excursion and state.excursion.stage,"supply",state.supplyKind,"loans",#state.loans,"tally",Controller.tally(state))
@@ -5084,12 +5085,30 @@ function Controller.finishAwayCare(player,state,queue,now)
     return true
 end
 
+function Controller.owesAidReturn(state)
+    if state.aidOrigin then return true end
+    for _,loan in ipairs(state.loans) do
+        if loan.aidReturn and (loan.aidWalks or 0)<2 then return true end
+    end
+    return false
+end
+
+function Controller.handBackReload(player,state,now,attempted)
+    if state.pending or state.excursion or state.interject or state.practiceCare or state.guard
+            or state.inspectingUI or state.contextVisible or player:isAsleep() or queueFor(player)[1]
+            or ActionYield.nativeBusy(player) or Controller.takeOverBlocked(player,state,now) then return false end
+    if state.active and (state.aidLoans or state.aidTry or Controller.owesAidReturn(state)) then return false end
+    if state.active and state.mode=="recovery" and Options.takeOver() and takeOverPlan(player,state,now)
+            and not (attempted and now-state.pausedReload.at>=Tune.takeOverHoldMs) then return false end
+    return Coexist.finishReload(player,state,true)
+end
+
 function Controller.update(player)
     local state = states[player]
     if not state or not player:isLocalPlayer() then return end
     ActionYield.finishHandoff(player)
     if state.switchTo and Controller.continueSwitch(player,state) then return end
-    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark then return end
+    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark and not state.pausedReload then return end
     local now = getTimestampMs()
     local queue = queueFor(player)
     Controller.observeMaskRestore(player,state,queue)
@@ -5226,7 +5245,7 @@ function Controller.update(player)
         end
         return
     end
-    if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark then return end
+    if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark and not state.pausedReload then return end
     if state.aimStarted then state.idleSince = nil; return end
     -- A takeover that left nothing queued and nothing running goes straight on into care in
     -- this update: the queue stays empty only until the foreign work puts something back.
@@ -5609,11 +5628,13 @@ function Controller.update(player)
     if not careFirst and returnBorrowed(player, state) then return end
     if state.active and Controller.continueErrands(player,state,now) then return end
     if state.active and returnToOrigin(player, state, now) then return end
+    if state.pausedReload and Controller.handBackReload(player,state,now) then return end
     if not state.active then
         if state.endPhase then setPhase(state, state.endPhase, state.endMessage, state.endCause, state.endNativeReason) end
         return
     end
     advance(player, state)
+    if state.pausedReload then Controller.handBackReload(player,state,now,true) end
     if careFirst and state.active and not state.pending then returnBorrowed(player, state) end
 end
 
@@ -5710,6 +5731,7 @@ local function begin(player, mode, collectNearby, tier, switching)
     end
     state.loans, state.returnNotice = old.loans or {}, old.returnNotice
     state.maskRestore, state.maskNotice = old.maskRestore, old.maskNotice
+    state.pausedReload = old.pausedReload
     state.bagPark = old.bagPark
     -- A restore the new job interrupts starts counting afresh when it resumes.
     if state.bagPark then state.bagPark.restoring = nil end
@@ -5789,8 +5811,7 @@ function Controller.advanceTreat(player,state,now)
     else state.treatGuard=nil end
     -- The last borrowed things go back after it stops, as after any job; a
     -- walk back that cannot be made is not waited for long.
-    local owed=state.aidOrigin~=nil
-    for _,loan in ipairs(state.loans) do if loan.aidReturn and (loan.aidWalks or 0)<2 then owed=true end end
+    local owed=Controller.owesAidReturn(state)
     if state.aidFocus or state.aidLoans then state.treatQuiet=nil
     elseif not owed or (state.treatQuiet and now>=state.treatQuiet and now-state.treatQuiet>=10000) then
         local done=state.aidFinished
@@ -6015,7 +6036,7 @@ local function onPlayerUpdate(player)
     -- (Read again: carrying on may have just made the state.)
     if handBacks[player] then Controller.handBack(player,states[player],getTimestampMs()) end
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
-            and not state.bagPark and not state.switchTo) then return end
+            and not state.bagPark and not state.switchTo and not state.pausedReload) then return end
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end
     local ok, message, trace = pcall(Controller.update, player)
     if not ok then
@@ -6066,7 +6087,17 @@ Events.OnPlayerDeath.Add(function(player)
         Controller.stop(player, "Stopped because the survivor died.", "died")
     end
 end)
-Events.OnGameStart.Add(function() states, resumed, bagsLoaded = {}, {}, {} end)
+local function releasePausedReloads()
+    for player,state in pairs(states) do
+        if state.pausedReload then Coexist.finishReload(player,state,false) end
+    end
+end
+if Events.OnDisconnect then Events.OnDisconnect.Add(releasePausedReloads) end
+if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(releasePausedReloads) end
+Events.OnGameStart.Add(function()
+    releasePausedReloads()
+    states, resumed, bagsLoaded = {}, {}, {}
+end)
 
 Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFor, setPhase=setPhase, ownBatch=ownBatch, supply=supply, loanFor=loanFor,
     care=care, lifestyleCare=lifestyleCare, lifestyleReady=lifestyleReady, painAvailable=painAvailable, earlySupply=earlyRecoverySupply,

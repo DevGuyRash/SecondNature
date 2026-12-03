@@ -3446,8 +3446,13 @@ function Controller.exploreSettle(player,state,trip,now)
             "sections",summary.sections,"visited",summary.visited,"legs",summary.legs,"unreached",#summary.unreached,
             "reasons",#list>0 and table.concat(list," | ") or nil)
     end
-    trip.stage="care"
-    state.careNotice="Looked through the rooms of this building. Returning before trying anything else."
+    if why=="nothing-left-to-look-at" then
+        trip.stage,trip.openedWindow="errands",true
+        outing.turns=outing.turns+1
+    else
+        trip.stage="care"
+    end
+    state.careNotice="Finished looking through the rooms for this supply."
     return false
 end
 

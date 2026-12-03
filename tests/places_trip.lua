@@ -203,6 +203,29 @@ do
 end
 print("PASS an ample fridge still has a bounded outing and exact return")
 
+do
+    local house=newHouse()
+    local wing=World.room(house.rec,"storeroom",5,10,8,8,0,true)
+    World.edge("door",7,9,7,10,0)
+    local p=survivor(1,1,1)
+    p.values.BOREDOM=40
+    local drinks=shelf(2,1,0)
+    local bottle=T.add(drinks,T.water({thirst=-.5}))
+    p.available={drinks}
+    local reached=false
+    firstReturn(p,"meditation",function()
+        if not reached and p:getSquare():getZ()==0 and p:getSquare():getY()>=8 then
+            reached=true
+            for y=10,17 do for x=5,12 do World.square(x,y,0).def=wing end end
+            p.values.THIRST=.25
+        end
+    end)
+    assert(reached and hasHistory(p,"drink") and p.values.THIRST==0,"when the last room has no book, get the drink before going upstairs")
+    assert(drinks:contains(bottle) and bottle.fluid.amount==.5,"return the half-full bottle to the downstairs cabinet")
+    C.stop(p)
+end
+print("PASS a room search ending without a book still gets a downstairs drink before returning home")
+
 -- ----------------------------------- empty containers are decided, not looped on (MP client)
 do
     newHouse()

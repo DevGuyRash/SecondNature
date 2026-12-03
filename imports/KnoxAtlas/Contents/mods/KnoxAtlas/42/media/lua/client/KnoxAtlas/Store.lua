@@ -193,8 +193,8 @@ function Store.exists(name)
 end
 
 -- A list of JSON lines as a job: step, and a table that then holds `rows` (nil when
--- there is no file) and whether anything was `damaged`. `accept(row, false)` (the second argument is false, not
--- absent: Kahlua keeps a stale value for a parameter not passed) returns the row to
+-- there is no file) and whether anything was `damaged`. `accept(row, false, line)` (the second argument is false, not
+-- absent: Kahlua keeps a stale value for a parameter not passed; `line` is the text the row was read from) returns the row to
 -- use, or nil for one that makes no sense; those are kept aside like unreadable lines.
 function Store.loadJob(name, accept)
     local out = { damaged = false }
@@ -240,7 +240,7 @@ function Store.loadJob(name, accept)
             i = i + 1
             local value = Json.decode(line)
             if type(value) ~= "table" then value = nil
-            elseif accept then value = accept(value, false) end
+            elseif accept then value = accept(value, false, line) end
             if value ~= nil then rows[#rows + 1] = value elseif line ~= END then bad[#bad + 1] = line end
             return false
         end

@@ -1517,6 +1517,19 @@ local function saveDerived()
                 if file.rowsStep() then file.rows, file.rowsStep = file.rowsOut.rows, nil end
                 return false
             end
+            -- The mechanics carry a proof of the revisit counts: in a round whose revisit.txt was not written they would be
+            -- newer than it, so they wait too and the pair stays as it was on disk: the revisits of the round and what was learned
+            -- from them are lost together (the container memory is written all the same, so nothing finds them again).
+            if file.name == "mechanics" and not kstep then
+                local revisitFailed = false
+                for _, name in ipairs(waits) do if name == "revisit" then revisitFailed = true end end
+                if revisitFailed then
+                    file.module.dirty = true
+                    keptWaits[#keptWaits + 1] = file.name
+                    ki = ki + 1
+                    return false
+                end
+            end
             if not kstep then
                 kstep, kout = Store.saveJob(file.name, file.rows)
                 return false
@@ -1703,7 +1716,9 @@ function Game.save(why)
     end
     savePrefs()
     for _, k in ipairs(Game.KEPT) do
-        if not OWN[k.name] and k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
+        -- The mechanics wait for a revisit.txt that could not be written, as in a round.
+        local waitsForRevisit = k.name == "mechanics" and keptModule("revisit").dirty
+        if not OWN[k.name] and not waitsForRevisit and k.module.dirty and Store.save(k.name, k.module.rows()) then k.module.dirty = false end
     end
     -- Drafts now in their own file: prefs can let go of them from the next save on.
     if Route.Drafts.fromPrefs and not Route.Drafts.dirty then Route.Drafts.fromPrefs = nil end
@@ -1727,21 +1742,20 @@ function Game.exportPlaces()
         end
         return places, routes, collections
     end
-    local function write(full)
-        local rows = Places.exportRows(full)
+    -- Both kinds are made now, from what the question counts: a place saved, hidden or changed while it is open is not what the
+    -- player said yes to, and the answer writes these. A plain export counts what it leaves out as it goes
+    -- (Places.exportRowsCounted).
+    local plain, heldBack = Places.exportRowsCounted(false)
+    local full = Places.exportRowsCounted(true)
+    local function write(isFull)
+        local rows = isFull and full or plain
         local ok = Store.writeFile(name, rows)
-        local heldBack = nil
-        if not full then
-            local shown, every = count(rows), count(Places.exportRows(true))
-            heldBack = { hiddenPlaces = every - shown, rememberedMembers = Places.observedMembers(), unknownKinds = Places.unknownMembers() }
-        end
-        Log.info("store", { what = "exported", ok = ok, rows = #rows, full = full, heldBack = heldBack })
+        Log.info("store", { what = "exported", ok = ok, rows = #rows, full = isFull, heldBack = not isFull and heldBack or nil })
         if ok then Game.told("exported", "Zomboid/Lua/KnoxAtlas/" .. name) else Game.tell("exportFailed") end
         return ok
     end
-    local places, routes, collections = count(Places.exportRows(false))
-    local all = count(Places.exportRows(true))
-    Ask.choose("places.export", getText("UI_KnoxAtlas_exportAsk", counted(places, "placesCountOne", "placesCount"), counted(routes, "routesCountOne", "routesCount"), counted(collections, "collectionsCountOne", "collectionsCount"), counted(all - places, "hiddenPlacesCountOne", "hiddenPlacesCount"), counted(Places.observedMembers(), "rememberedMembersCountOne", "rememberedMembersCount")),
+    local places, routes, collections = count(plain)
+    Ask.choose("places.export", getText("UI_KnoxAtlas_exportAsk", counted(places, "placesCountOne", "placesCount"), counted(routes, "routesCountOne", "routesCount"), counted(collections, "collectionsCountOne", "collectionsCount"), counted(heldBack.hiddenPlaces, "hiddenPlacesCountOne", "hiddenPlacesCount"), counted(heldBack.rememberedMembers, "rememberedMembersCountOne", "rememberedMembersCount"), counted(heldBack.unsavedPlaces, "unsavedPlacesCountOne", "unsavedPlacesCount")),
         getText("UI_KnoxAtlas_exportPlain"), function() return write(false) end, getText("UI_KnoxAtlas_exportFull"), function() return write(true) end)
 end
 
@@ -1772,14 +1786,21 @@ function Game.exportProfiles()
     local Ask = require "KnoxAtlas/ui/Ask"
     if #Options.profiles == 0 then Ask.tell("profiles.export", getText("UI_KnoxAtlas_profilesNone")) return false end
     -- Asked first, as an export of places is (PRD section 13: exports reviewable): what goes, and whether the dates go too.
-    Ask.choose("profiles.export", counted(#Options.profiles, "profilesExportAskOne", "profilesExportAsk"),
-        getText("UI_KnoxAtlas_profilesExportPlain"), function() return Game.writeProfiles(false) end,
-        getText("UI_KnoxAtlas_profilesExportDates"), function() return Game.writeProfiles(true) end)
+    -- The rows are made now, from the profiles the question counts: a profile saved, imported, changed or deleted while it is
+    -- open is not what the player said yes to, and the answer writes these.
+    local version = Options.profilesVersion
+    local plain, plainLeft = Options.exportRowsCounted(false)
+    local dated, datedLeft = Options.exportRowsCounted(true)
+    Ask.choose("profiles.export", counted(#plain - 1, "profilesExportAskOne", "profilesExportAsk"),
+        getText("UI_KnoxAtlas_profilesExportPlain"), function() return Game.writeProfiles(false, plain, plainLeft, version) end,
+        getText("UI_KnoxAtlas_profilesExportDates"), function() return Game.writeProfiles(true, dated, datedLeft, version) end)
     return true
 end
 
--- Writes the profiles to a new file, with or without the dates they were saved.
-function Game.writeProfiles(withDates)
+-- Writes profiles to a new file, with or without the dates they were saved: `rows` and `left` as Options.exportRowsCounted made
+-- them when the question was asked (`version`, Options.profilesVersion then), or the profiles as they are now.
+function Game.writeProfiles(withDates, rows, left, version)
+    if not rows then rows, left = Options.exportRowsCounted(withDates) end
     -- A new file, never over one there: a second export in the same second takes the next free name.
     local stamp, name, ok = getTimestamp(), nil, false
     for n = 1, 20 do
@@ -1788,18 +1809,13 @@ function Game.writeProfiles(withDates)
         -- failing disk is not left holding a broken file for every name tried.
         local _, why = Store.readFile(name, 1000)
         if why == "missing" then
-            ok = Store.writeFile(name, Options.exportRows(withDates))
+            ok = Store.writeFile(name, rows)
             break
         end
     end
-    -- What the export left out of the profiles as they are kept: values that are not a number or yes/no, and fields of a row
-    -- this version does not read.
-    local dropped = 0
-    for _, p in ipairs(Options.profiles) do
-        for k, v in pairs(p.values) do if type(k) ~= "string" or (type(v) ~= "number" and type(v) ~= "boolean") then dropped = dropped + 1 end end
-        for k in pairs(p.row or {}) do if k ~= "t" and k ~= "name" and k ~= "values" and k ~= "at" then dropped = dropped + 1 end end
-    end
-    Log.info("store", { what = "profiles exported", ok = ok, profiles = #Options.profiles, dates = withDates, file = name, leftOut = dropped })
+    -- What was written is what was asked about; whether the profiles changed while the question was open is said.
+    Log.info("store", { what = "profiles exported", ok = ok, profiles = #rows - 1, dates = withDates, file = name, leftOut = left,
+        changedSinceAsked = version ~= nil and version ~= Options.profilesVersion or nil })
     if ok then Game.told("exported", "Zomboid/Lua/KnoxAtlas/" .. name) else Game.tell("exportFailed") end
     return ok
 end

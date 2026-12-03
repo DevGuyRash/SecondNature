@@ -733,18 +733,109 @@ test("the export holds the profiles and nothing else", function()
     for _, r in ipairs(rows) do for k in pairs(r) do assert(({ kind = 1, format = 1, t = 1, name = 1, values = 1, at = 1 })[k], "only profile fields: " .. k) end end
 end)
 
-test("exporting asks first, and the dates go only when chosen", function()
-    fresh()
-    local p = assert(Options.saveProfile("Dated"))
+-- The profile rows of an export file as written (Store's lines of JSON, ended by #end).
+local function profileRows(text)
+    local rows = {}
+    for line in string.gmatch(assert(text, "the file was written") .. "\n", "(.-)\n") do
+        if line ~= "" and line ~= "#end" then
+            local row = assert(Json.decode(line), line)
+            if row.t == "profile" then rows[#rows + 1] = row end
+        end
+    end
+    return rows
+end
+
+-- Asks for an export of the profiles with the question answered later: returns the question's text and its two choices.
+local function askExport()
     local Ask = require "KnoxAtlas/ui/Ask"
     local asked, choices, was = nil, nil, Ask.choose
     Ask.choose = function(_, text, l1, f1, l2, f2) asked, choices = text, { { l1, f1 }, { l2, f2 } } end
-    eq(Game.exportProfiles(), true)
+    local ok = Game.exportProfiles()
     Ask.choose = was
+    eq(ok, true, "asked")
+    return asked, choices
+end
+
+test("exporting asks first, writes nothing until answered, and the dates go only when chosen", function()
+    fresh()
+    local stamp = getTimestamp
+    getTimestamp = function() return 1690000000 end
+    assert(Options.saveProfile("Dated"))
+    getTimestamp = function() return 1700000100 end
+    HaloTextHelper = { addGoodText = none, addBadText = none }
+    getSpecificPlayer = function() return nil end
+    local before = {}
+    for path, text in pairs(files) do before[path] = text end
+    local asked, choices = askExport()
+    for path, text in pairs(files) do eq(before[path], text, "written by asking alone: " .. path) end
     eq(asked, "Export 1 settings profile to a new file? It holds the profile's name and settings, nothing seen or saved in any world. The date it was saved can go too.")
     eq(choices[1][1], "Names and settings") eq(choices[2][1], "With the dates")
-    eq(Options.exportRows(false)[2].at, nil, "no date unless chosen")
-    eq(Options.exportRows(true)[2].at, p.at)
+    -- The first answer takes the time's name, the second (the same second) the next free one.
+    eq(choices[1][2](), true)
+    local plain = profileRows(files["KnoxAtlas/profiles-1700000100.txt"])
+    eq(#plain, 1) eq(plain[1].name, "Dated") eq(plain[1].at, nil, "no date unless chosen")
+    eq(choices[2][2](), true)
+    local dated = profileRows(files["KnoxAtlas/profiles-1700000100-2.txt"])
+    eq(#dated, 1) eq(dated[1].name, "Dated") eq(dated[1].at, 1690000000, "the date it was saved")
+    getTimestamp = stamp
+end)
+
+-- The export's log line, as the log writes it, from what `fn` does.
+local function exportLine(fn)
+    local Log = require "KnoxAtlas/Log"
+    local sink, line = Log.sink, nil
+    Log.sink = function(text) if text:find('"what":"profiles exported"', 1, true) then line = assert(Json.decode(text)) end end
+    fn()
+    Log.sink = sink
+    return assert(line, "the export's log line")
+end
+
+test("the answer writes the profiles the question counted, not ones saved, changed or deleted while it was open", function()
+    fresh()
+    local stamp = getTimestamp
+    getTimestamp = function() return 1690000000 end
+    local keep = assert(Options.saveProfile("Asked about"))
+    local gone = assert(Options.saveProfile("Deleted since"))
+    getTimestamp = function() return 1700000200 end
+    HaloTextHelper = { addGoodText = none, addBadText = none }
+    getSpecificPlayer = function() return nil end
+    local asked, choices = askExport()
+    eq(asked:find("Export 2 settings profiles", 1, true) ~= nil, true, asked)
+    -- While the question is open: one saved, one imported, one deleted, one renamed.
+    assert(Options.saveProfile("Saved since"))
+    assert(Options.importApply(assert(Options.importPlan({ { kind = Options.EXPORT_KIND, format = 1 }, { t = "profile", name = "Imported since", values = { arrive = 30 }, at = 1650000000 } }))))
+    assert(Options.deleteProfile(gone))
+    assert(Options.renameProfile(keep, "Renamed since"))
+    local line = exportLine(function() eq(choices[2][2](), true) end)
+    local rows = profileRows(files["KnoxAtlas/profiles-1700000200.txt"])
+    eq(#rows, 2) eq(rows[1].name, "Asked about") eq(rows[2].name, "Deleted since")
+    eq(rows[1].at, 1690000000) eq(rows[2].at, 1690000000)
+    eq(line.profiles, 2) eq(line.dates, true) eq(line.changedSinceAsked, true)
+    -- Asked and answered with nothing changed in between: not said.
+    asked, choices = askExport()
+    line = exportLine(function() eq(choices[1][2](), true) end)
+    eq(line.profiles, 3) eq(line.changedSinceAsked, nil)
+    getTimestamp = stamp
+end)
+
+test("the export's log line counts the settings, row fields and dates it left out, each apart", function()
+    fresh()
+    local stamp = getTimestamp
+    getTimestamp = function() return 1700000300 end
+    HaloTextHelper = { addGoodText = none, addBadText = none }
+    getSpecificPlayer = function() return nil end
+    -- By hand: values account (a string), observations (a table) and [1] (no name) are 3 settings a file cannot carry; the row's
+    -- account, path, address and observations are 4 fields this version does not read; it has a date.
+    local planted = { t = "profile", name = "Portable", at = 1700000000,
+        account = "AliceAccount", path = "/home/alice/private", address = "198.51.100.7", observations = { x = 123, y = 456 },
+        values = { arrive = 30, voice = false, account = "AliceAccount", observations = { x = 123 }, [1] = 99 } }
+    assert(Options.importApply(assert(Options.importPlan({ { kind = Options.EXPORT_KIND, format = 1 }, planted }))))
+    local _, choices = askExport()
+    local line = exportLine(function() eq(choices[1][2](), true) end)
+    eq(line.dates, false) eq(line.leftOut.settings, 3) eq(line.leftOut.fields, 4) eq(line.leftOut.dates, 1, "the date not chosen")
+    line = exportLine(function() eq(choices[2][2](), true) end)
+    eq(line.dates, true) eq(line.leftOut.settings, 3) eq(line.leftOut.fields, 4) eq(line.leftOut.dates, 0, "the date went")
+    getTimestamp = stamp
 end)
 
 test("an imported profile exports only scalar settings and approved row fields, while local saves keep unknown fields", function()
@@ -829,6 +920,93 @@ test("every refusal and every flag has its words", function()
     for _, scope in ipairs({ "page", "world", "session" }) do
         assert(english["UI_KnoxAtlas_profileApply_" .. scope] and english["UI_KnoxAtlas_profileApplyAsk_" .. scope] and english["UI_KnoxAtlas_profileApplied_" .. scope], scope)
     end
+end)
+
+-- The save-collection action of the picked list (ui/Actions.lua), with its name asked for later --------------------------------
+
+test("a collection is saved from what is picked when its name is given, not when it was asked for", function()
+    fresh()
+    local Places, Picked = require "KnoxAtlas/Places", require "KnoxAtlas/Picked"
+    Places.load()
+    local loaded = Game.loaded
+    Game.loaded = true
+    HaloTextHelper = { addGoodText = none, addBadText = none }
+    getSpecificPlayer = function() return nil end
+    local g = Places.add("Garage", 50, 60, 0)
+    -- The Garage is in a collection already, so a rename writes the collections and lets go of what they said before.
+    assert(Places.saveCollection("C0", { { key = "saved:" .. g.id, kind = "saved", id = g.id, title = "Garage", x = 50, y = 60 } }, nil, 1))
+    Picked.clear()
+    Picked.toggle(assert(Picked.entry({ kind = "saved", title = "Garage", place = g, x = 50, y = 60 })))
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local text, named = Ask.text, nil
+    Ask.text = function(_, _, _, fn) named = fn end
+    local action
+    for _, a in ipairs(Actions.picked) do if a.id == "collection" then action = a end end
+    eq(action.run(), "asked for a name")
+    Ask.text = text
+    -- While the name is being typed, the Garage is renamed, and written whole.
+    eq(Places.change(g, "name", "Workshop"), true)
+    named("Mine")
+    local function member(name) for _, c in ipairs(Places.collections) do if c.name == name then return c.members[1] end end end
+    eq(member("Mine").title, "Workshop", "the place as it is when the name is given")
+    -- GPT's sequence on: another collection saved, the place renamed again; read back, both collections say it.
+    assert(Places.saveCollection("C2", {}, nil, 0))
+    eq(Places.change(g, "name", "New Base"), true)
+    Places.load()
+    eq(member("Mine").title, "New Base") eq(member("C0").title, "New Base")
+    eq(select(2, Places.exportRowsCounted(false)).savedMembers, 0)
+    Picked.clear()
+    Game.loaded = loaded
+end)
+
+test("picks cleared while the name is asked for save no collection and replace none", function()
+    fresh()
+    local Places, Picked = require "KnoxAtlas/Places", require "KnoxAtlas/Picked"
+    Places.load()
+    local loaded = Game.loaded
+    Game.loaded = true
+    local told = {}
+    HaloTextHelper = { addGoodText = none, addBadText = function(_, text) told[#told + 1] = text end }
+    getSpecificPlayer = function() return {} end
+    local g = Places.add("Garage", 50, 60, 0)
+    local member = { key = "saved:" .. g.id, kind = "saved", id = g.id, title = "Garage", x = 50, y = 60 }
+    assert(Places.saveCollection("Mine", { member }, nil, 1))
+    Picked.clear()
+    Picked.toggle(assert(Picked.entry({ kind = "saved", title = "Garage", place = g, x = 50, y = 60 })))
+    local Ask = require "KnoxAtlas/ui/Ask"
+    local text, confirm, named, replace = Ask.text, Ask.confirm, nil, nil
+    Ask.text = function(_, _, _, fn) named = fn end
+    Ask.confirm = function(_, _, fn) replace = fn end
+    local action
+    for _, a in ipairs(Actions.picked) do if a.id == "collection" then action = a end end
+    eq(action.run(), "asked for a name")
+    Picked.clear()
+    named("Mine")
+    Ask.text, Ask.confirm = text, confirm
+    -- "Mine" exists, so the replace question comes first; agreeing to it with nothing picked still saves nothing.
+    assert(replace, "the replace question was asked")
+    replace()
+    local kept
+    for _, c in ipairs(Places.collections) do if c.name == "Mine" then kept = c end end
+    eq(#kept.members, 1, "the collection keeps its one member")
+    eq(kept.members[1].title, "Garage")
+    eq(#told, 1, "the player is told once")
+    Places.load()
+    kept = nil
+    for _, c in ipairs(Places.collections) do if c.name == "Mine" then kept = c end end
+    assert(kept, "the collection is still on disk")
+    eq(#kept.members, 1, "and it is still one member on disk")
+    -- Nothing picked when the save is asked for: an empty collection is saved on purpose, as before.
+    named = nil
+    Ask.text = function(_, _, _, fn) named = fn end
+    eq(action.run(), "asked for a name")
+    Ask.text = text
+    named("Empty")
+    local empty
+    for _, c in ipairs(Places.collections) do if c.name == "Empty" then empty = c end end
+    eq(#assert(empty, "an empty collection saved on purpose").members, 0)
+    eq(#told, 1, "and nothing said")
+    Game.loaded = loaded
 end)
 
 T.finish()

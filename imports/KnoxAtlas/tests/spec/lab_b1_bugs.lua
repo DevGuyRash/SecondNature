@@ -413,5 +413,46 @@ test("a picked set over the pin limit says how many are not pinned", function()
     Select.clear()
 end)
 
+test("a picked saved place held back from a plain export says so, and why, not that it is gone", function()
+    worldOfStores()
+    local Picked = require "KnoxAtlas/Picked"
+    local Places = require "KnoxAtlas/Places"
+    local Dock = require "KnoxAtlas/ui/Dock"
+    local list = Places.list
+    Places.list = { { id = 1, name = "Garage", x = 50, y = 60 } }
+    Picked.clear()
+    -- By hand: the Garage as it is (there); its name far away and another name and position (held back: the id of the Garage
+    -- with another name or position); an id no place has (gone).
+    -- The keys they have: a pick of the Garage (kind and id); held-back members as the load keys them (Places.loadJob); a deleted
+    -- place's. And two with a coordinate missing: not the Garage either (its position is known).
+    Picked.addAll({
+        { key = "saved:1", kind = "saved", id = 1, title = "Garage", x = 50, y = 60 },
+        { key = "saved:elsewhere:1:Garage@900,800", kind = "saved", id = 1, title = "Garage", x = 900, y = 800 },
+        { key = "saved:elsewhere:1:Foreign Stash@900,800", kind = "saved", id = 1, title = "Foreign Stash", x = 900, y = 800 },
+        { key = "saved:99", kind = "saved", id = 99, title = "Gone", x = 1, y = 1 },
+        { key = "saved:elsewhere:1:Garage@nil,800", kind = "saved", id = 1, title = "Garage", y = 800 },
+        { key = "saved:elsewhere:1:Garage@nil,nil", kind = "saved", id = 1, title = "Garage" } })
+    eq(#Picked.list, 6, "six keys, six picks")
+    selectAndWait(function() Select.picked() end)
+    local view
+    selectAndWait(function() view = Dock.pickedView(Select.current) end)
+    local byTitle = {}
+    for _, row in ipairs(view.rows) do if row.title then byTitle[#byTitle + 1] = row end end
+    eq(byTitle[1].right ~= nil, true, "the Garage as it is is there")
+    for i = 2, 3 do
+        eq(string.find(byTitle[i].sub, "pickedHeldBack", 1, true) ~= nil, true, byTitle[i].title .. ": " .. byTitle[i].sub)
+        eq(byTitle[i].explain and byTitle[i].explain[1], "UI_KnoxAtlas_pickedHeldBackWhy:Garage")
+        eq(byTitle[i].right, nil)
+    end
+    eq(string.find(byTitle[4].sub, "pickedGone", 1, true) ~= nil, true, byTitle[4].sub)
+    for i = 5, 6 do
+        eq(string.find(byTitle[i].sub, "pickedHeldBack", 1, true) ~= nil, true, "a coordinate missing: " .. byTitle[i].sub)
+        eq(byTitle[i].right, nil)
+    end
+    Picked.clear()
+    Select.clear()
+    Places.list = list
+end)
+
 if note ~= "" then io.write("lab_b1_bugs: " .. note .. "\n") end
 T.finish()

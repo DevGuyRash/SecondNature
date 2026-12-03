@@ -146,4 +146,111 @@ test("expanded support loads without trusting the derived legacy shares", functi
     R.Mechanics.load(rows)
 end)
 
+test("a saved row with a hole in a list is set aside as damaged, and loading goes on", function()
+    local Store = require "KnoxAtlas/Store"
+    local files = {}
+    T.installGame({ files = function() return files end })
+    Store.open(100)
+    R.reset()
+    -- By hand: two periods (24, 48) need 2 and 2 x 4 = 8 entries; a null where the second phase weight is leaves a hole that
+    -- the sum of the others (0 + 0.5 + 0.5 = 1) does not show. The same for a hole among three periods, and in a legacy
+    -- row's eight shares (0.5 + 0.5 without the hole).
+    local cases = {
+        { id = "?/s0/w0", h = { n = 2, c = { 24, 48 }, phase = { 0, 0, 0, 0, 0, 0, 0, 0 }, never = 0.5, other = 0.5 },
+          from = '"phase":[0,0,', to = '"phase":[0,null,' },
+        { id = "?/s0/w0", h = { n = 2, c = { 24, 48, 72 }, phase = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, never = 0.5, other = 0.5 },
+          from = '"c":[24,48,', to = '"c":[24,null,' },
+        { id = "unknown legacy", h = { n = 2, w = { 0.5, 0, 0, 0, 0, 0, 0, 0.5 } }, from = '"w":[0.5,0,', to = '"w":[0.5,null,' },
+    }
+    local path, aside = Store.root .. Store.world .. "/mechanics.txt", Store.root .. Store.world .. "/mechanics.damaged.txt"
+    for _, case in ipairs(cases) do
+        local row = { id = case.id, h = case.h }
+        eq(R.Mechanics.accept(row), row, "whole, it is accepted")
+        Store.save("mechanics", { row })
+        local at = string.find(files[path], case.from, 1, true)
+        assert(at, "the place for the hole: " .. case.from)
+        files[path] = string.sub(files[path], 1, at - 1) .. case.to .. string.sub(files[path], at + #case.from)
+        local rows, damaged = Store.load("mechanics", R.Mechanics.accept)
+        eq(damaged, true, case.to) eq(#rows, 0, case.to)
+        R.Mechanics.load(rows)
+        eq(#R.Mechanics.entries, 0, case.to)
+        assert(files[aside] and string.find(files[aside], case.to, 1, true), "the damaged row is kept aside: " .. case.to)
+        files[aside] = nil
+    end
+    -- revisit.txt's single legacy accumulator, the same: whole it is read, with a hole it is not.
+    local hypo = '{"t":"hypo","n":1,"w":[0.5,0,0,0,0,0,0,0.5]}'
+    assert(R.accept(assert(Json.decode(hypo))), "the whole accumulator")
+    eq(R.accept(assert(Json.decode((string.gsub(hypo, "%[0%.5,0,", "[0.5,null,"))))), nil, "the accumulator with a hole")
+end)
+
+test("a row carries the proof older versions compare whole, every scope's count, and apart the weighed one", function()
+    R.reset()
+    -- One weighed scope (?|mp, 1 revisit) and one not (168/5/0|mp, 3). By byte order "1" comes before "?".
+    R.scores["?|mp"] = { n = 1, brier = 0, base = 0, buildings = {}, windows = {}, nb = 0, nw = 0 }
+    R.scores["168/5/0|mp"] = { n = 3, brier = 0, base = 0, buildings = {}, windows = {}, nb = 0, nw = 0 }
+    eq(R.observe("?|mp|kitchen|1", "b", 10, true), "counted")
+    R.weigh(0, 48, true)
+    local row = R.Mechanics.rows()[1]
+    eq(row.proof, '[["168/5/0|mp",3],["?|mp",2]]', "what 2.6.x computes from revisit.txt and compares")
+    eq(row.weighed, '[["?|mp",2]]')
+    -- An older version's row, with no `weighed`, is checked by its proof as before: it pairs on the same counts.
+    R.Mechanics.load({ { id = row.id, h = row.h, proof = row.proof } })
+    eq(R.Mechanics.entries[1].id, row.id)
+end)
+
+test("a 2.6.x row is checked on the scopes 2.6.x weighs, those whose interval could not be read", function()
+    -- 2.6.x saved its every-scope proof: ?|mp 2, 168/5/0|mp 3 (rules read, never weighed).
+    local function scope(n) return { n = n, brier = 0, base = 0, buildings = {}, windows = {}, nb = 0, nw = 0 } end
+    local h = { n = 2, c = { 24, 48 }, phase = { 0, 0, 0, 0, 0, 0, 0, 0 }, never = 0.5, other = 0.5 }
+    local proof = '[["168/5/0|mp",3],["?|mp",2]]'
+    -- A revisit counted under rules that were read since: 168/5/0|mp is 4. Not one 2.6.x weighed: still paired.
+    R.reset() R.scores["?|mp"], R.scores["168/5/0|mp"] = scope(2), scope(4)
+    R.Mechanics.load({ { id = "?/s0/w0", h = h, proof = proof } })
+    eq(R.Mechanics.entries[1].id, "?/s0/w0")
+    -- A fallback revisit counted since (?|mp 3): set aside.
+    R.reset() R.scores["?|mp"], R.scores["168/5/0|mp"] = scope(3), scope(3)
+    R.Mechanics.load({ { id = "?/s0/w0", h = h, proof = proof } })
+    eq(R.Mechanics.entries[1].id, "unpaired/?/s0/w0")
+    -- A fallback scope the proof does not list, with a revisit (nil/5/0|mp 1): set aside; with none, paired.
+    R.reset() R.scores["?|mp"], R.scores["168/5/0|mp"], R.scores["nil/5/0|mp"] = scope(2), scope(3), scope(1)
+    R.Mechanics.load({ { id = "?/s0/w0", h = h, proof = proof } })
+    eq(R.Mechanics.entries[1].id, "unpaired/?/s0/w0")
+    R.reset() R.scores["?|mp"], R.scores["168/5/0|mp"], R.scores["nil/5/0|mp"] = scope(2), scope(3), scope(0)
+    R.Mechanics.load({ { id = "?/s0/w0", h = h, proof = proof } })
+    eq(R.Mechanics.entries[1].id, "?/s0/w0")
+end)
+
+test("a null the decoder would drop, in a list or in a proof, sets the row aside as damaged", function()
+    local Store = require "KnoxAtlas/Store"
+    local files = {}
+    T.installGame({ files = function() return files end })
+    Store.open(100)
+    R.reset()
+    -- By hand: [24,48,null] declares three periods, so 12 phase weights; the eight there fit two, which is all the decoder
+    -- leaves. "[null]" declares one proof entry and decodes to none; [[a,1],null,[b,2]] declares three and has a hole.
+    local whole = { id = "?/s0/w0", proof = "[]", h = { n = 2, c = { 24, 48 }, phase = { 0, 0, 0, 0, 0, 0, 0, 0 }, never = 0.5, other = 0.5 } }
+    local cases = {
+        { from = '"c":[24,48]', to = '"c":[24,48,null]' },
+        { from = '"proof":"[]"', to = '"proof":"[null]"' },
+        { from = '"proof":"[]"', to = '"proof":"[[\\"?|mp\\",0],null,[\\"x|mp\\",0]]"' },
+        { from = '"proof":"[]"', to = '"proof":"["' },
+        { from = '"proof":"[]"', to = '"proof":"[[\\"?|mp\\",0,7]]"' },
+    }
+    local path, aside = Store.root .. Store.world .. "/mechanics.txt", Store.root .. Store.world .. "/mechanics.damaged.txt"
+    for _, case in ipairs(cases) do
+        Store.save("mechanics", { whole })
+        local at = string.find(files[path], case.from, 1, true)
+        assert(at, "the place to plant: " .. case.from)
+        files[path] = string.sub(files[path], 1, at - 1) .. case.to .. string.sub(files[path], at + #case.from)
+        local rows, damaged = Store.load("mechanics", R.Mechanics.accept)
+        eq(damaged, true, case.to) eq(#rows, 0, case.to)
+        assert(files[aside] and string.find(files[aside], case.to, 1, true), "kept aside: " .. case.to)
+        files[aside] = nil
+    end
+    -- The same row whole is read.
+    Store.save("mechanics", { whole })
+    local rows, damaged = Store.load("mechanics", R.Mechanics.accept)
+    eq(damaged, false) eq(#rows, 1)
+end)
+
 T.finish()

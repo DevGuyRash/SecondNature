@@ -96,7 +96,13 @@ local function placeChildren(ctx)
     end
     return {
         { id = "rename", label = t("rename"), run = function()
-            Ask.text("place.rename", t("rename"), place.name, function(name) Places.change(place, "name", name) Select.target(Targets.saved(place)) end)
+            Ask.text("place.rename", t("rename"), place.name, function(name)
+                local ok, failed = Places.change(place, "name", name)
+                -- Said as it is: the place saved but not the collections that hold it, or not saved at all.
+                if not ok and #failed == 1 and failed[1] == "collections" then Game.tell("collectionsNotSaved")
+                elseif not ok then Game.tell("saveFailed") end
+                Select.target(Targets.saved(place))
+            end)
         end },
         { id = "note", label = t("placeNote"), run = function()
             Ask.text("place.note", t("placeNote"), place.note or "", function(text) Places.change(place, "note", text) Select.target(Targets.saved(place)) end, true, 1000)
@@ -1709,9 +1715,20 @@ Actions.picked = {
     { id = "route", icon = "map_arrowsoutheast", label = function() return t("routeCreate") end, when = function() if not ready() then return false, "index not ready" end return anyPlace() end, run = function() return Actions.routePicked(true) end },
     { id = "addRoute", icon = "map_target", label = function() return t("routeAddPicked") end, when = function() if not (ready() and Route.exists()) then return false, "no route" end return anyPlace() end, run = function() return Actions.routePicked(false) end },
     { id = "collection", icon = "map_star", label = function() return t("saveCollection") end, when = function() return Game.loaded, "still loading" end, run = function()
-        local members, snapshot = Picked.copy(), Picked.snapshot
+        -- Whether anything was picked when the save was asked for: an empty list saved on purpose stays possible.
+        local hadPicks = #Picked.copy() > 0
         Ask.text("collection.save", t("saveCollectionAsk"), "", function(name)
-            local function save() if not Places.saveCollection(name, members, snapshot and snapshot.query, snapshot and snapshot.total) then Game.tell("saveFailed") end end
+            -- What is picked when the save is confirmed (the question is not modal: a place may be renamed meanwhile).
+            local function save()
+                local members, snapshot = Picked.copy(), Picked.snapshot
+                -- Picks cleared while the question was open: nothing is saved (that empty list never replaces a collection).
+                if hadPicks and #members == 0 then
+                    Log.step("collection not saved", { name = name, why = "nothing picked when confirmed" })
+                    Game.tell("collectionNothingPicked")
+                    return
+                end
+                if not Places.saveCollection(name, members, snapshot and snapshot.query, snapshot and snapshot.total) then Game.tell("saveFailed") end
+            end
             if Places.find(Places.collections, name) then Ask.confirm("collection.replace", t("replaceAsk", name), save) else save() end
         end)
         return "asked for a name"

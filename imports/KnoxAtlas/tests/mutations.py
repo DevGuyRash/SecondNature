@@ -39,6 +39,28 @@ def run(code):
     )
 
 
+# Expectations of a "before" spec (at BASE) that the shipped code has since changed on purpose, for reasons other
+# than the gap a case demonstrates: each is replaced in that spec, by hand, so that "before" is BASE's spec for
+# everything but them and passes on the unmutated code. Each must occur exactly once.
+REBASE = {
+    # 2.6.0 (#113): a plain export's collection counts the members it carries (one of the fixture's three), no longer the
+    # search's total of 12, which told how many were held back.
+    "export_whitelist": [
+        ('    c.query, c.members, c.t = nil, { c.members[1] }, "collection"\n',
+         '    c.query, c.members, c.t, c.total = nil, { c.members[1] }, "collection", 1\n'),
+    ],
+}
+
+
+def spec_source(spec, before):
+    text = source("tests/spec/" + spec + ".lua", before)
+    if before:
+        for old, new in REBASE.get(spec, []):
+            assert text.count(old) == 1, (spec, old)
+            text = text.replace(old, new)
+    return text
+
+
 def spec_code(spec, before, module, old, new):
     path = CLIENT + module + ".lua"
     shipped = source(path)
@@ -51,7 +73,7 @@ table.insert(package.loaders, 1, function(name)
     if name == {lua_string(module)} then return assert(loadstring({lua_string(mutated)}, '@{path}')) end
 end)
 arg = {{ [1] = '' }}
-assert(loadstring({lua_string(source('tests/spec/' + spec + '.lua', before))}, '@tests/spec/{spec}.lua'))()
+assert(loadstring({lua_string(spec_source(spec, before))}, '@tests/spec/{spec}.lua'))()
 """
 
 
@@ -120,17 +142,27 @@ def main():
     ]
     cases.insert(1, ("1 shared near: numeric string trip mean", "lab_b7_fixes", "KnoxAtlas/Travel",
                      "s.mean = s.mean + d / s.n", "s.mean = tostring(s.mean + d / s.n)"))
+    selected = 0
     for label, spec, module, old, new in cases:
         if not label.startswith(args.only):
             continue
+        selected += 1
         for before in (True, False):
             result = run(spec_code(spec, before, module, old, old))
             if result.returncode:
                 raise AssertionError(f"unmutated {label}\n{result.stdout}\n{result.stderr}")
         demonstrate(label, lambda before: spec_code(spec, before, module, old, new))
 
-    if args.only and not "2".startswith(args.only):
-        return
+    if "2".startswith(args.only):
+        selected += runner_demonstrations()
+    if not selected:
+        # A prefix that matches nothing demonstrates nothing; passing would claim otherwise.
+        raise SystemExit(f"--only {args.only!r} selects no demonstration")
+    print(f"{selected} demonstration(s) run")
+
+
+def runner_demonstrations():
+    """The runner's demonstrations (group 2); returns how many ran."""
     log = source(CLIENT + "KnoxAtlas/Log.lua")
     child = "io.write('1 passed, 0 failed\\n'); os.exit(7)\n" + log
     demonstrate("2 child exits 7 after passing summary", lambda before: runner_code(before, child))
@@ -139,6 +171,7 @@ def main():
         result = run(runner_code(before, "os.exit(0)"))
         assert result.returncode != 0, "a missing summary must fail"
     print("2 missing summary: rejected before and after (existing protection retained)")
+    return 3
 
 
 if __name__ == "__main__":

@@ -32,7 +32,9 @@ local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 
 -- Kept in a file older versions never open: adding row kinds or fields to revisit.txt
 -- would be lost on downgrade. Four generations, in creation order; oldest goes first.
 Revisit.MOST_HYPOTHESES = 4
-local Mechanics = { entries = {}, dirty = false }
+-- `scopes`: the scopes (rules generation and mode, Revisit.scopeOf) whose counted revisits the
+-- hypotheses weighed (Revisit.weigh), the only counts the pairing with revisit.txt is made of.
+local Mechanics = { entries = {}, dirty = false, scopes = {} }
 Revisit.Mechanics = Mechanics
 local legacyHypo = { w = { 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125 }, n = 0 }
 
@@ -68,29 +70,76 @@ function Revisit.hypothesis()
     return h
 end
 
-function Mechanics.accept(row)
-    if (row.proof ~= nil and type(row.proof) ~= "string") or type(row.id) ~= "string" or type(row.h) ~= "table" or not Util.whole(row.h.n, 0, 1e12) then return nil end
+-- The sum of entries 1 to n of a list, each a number from 0 to 1, or nil if one is not. Every index is read: a list read from a
+-- file with a hole in it (a null) can say it is n long while ipairs stops at the hole.
+local function shares(list, n)
+    local sum = 0
+    for i = 1, n do
+        local w = list[i]
+        if not Util.num(w, 0, 1) then return nil end
+        sum = sum + w
+    end
+    return sum
+end
+
+-- A proof as written ([[scope, count], ...]): the list, or nil when the text is not one. Every entry the text declares is
+-- there (no null the decoder would drop, read by index, nothing but the list's own keys) and is a scope and a whole count.
+local function proofList(text)
+    if type(text) ~= "string" or Json.hasNull(text) then return nil end
+    local list = Json.decode(text)
+    if type(list) ~= "table" then return nil end
+    local n = #list
+    for k in pairs(list) do if not Util.whole(k, 1, n) then return nil end end
+    for i = 1, n do
+        local p = list[i]
+        if type(p) ~= "table" or type(p[1]) ~= "string" or not Util.whole(p[2], 0, 1e12) then return nil end
+        for k in pairs(p) do if k ~= 1 and k ~= 2 then return nil end end
+    end
+    return list
+end
+
+-- `line`, when Store gives it, is the text the row was read from: a null in it is an entry the decoder dropped, so the row
+-- is not what was written.
+function Mechanics.accept(row, _, line)
+    if type(line) == "string" and Json.hasNull(line) then return nil end
+    if (row.proof ~= nil and not proofList(row.proof)) or (row.weighed ~= nil and not proofList(row.weighed)) or type(row.id) ~= "string" or type(row.h) ~= "table" or not Util.whole(row.h.n, 0, 1e12) then return nil end
     local h = row.h
     if not h.c then
         if row.id ~= "unknown legacy" and string.sub(row.id, 1, 7) ~= "legacy/" then return nil end
         if type(h.w) ~= "table" or #h.w ~= Hypotheses.SIZE then return nil end
-        local sum = 0
-        for _, w in ipairs(h.w) do if not Util.num(w, 0, 1) then return nil end sum = sum + w end
-        return sum > 0 and row or nil
+        local sum = shares(h.w, Hypotheses.SIZE)
+        return sum and sum > 0 and row or nil
     end
     if type(h.c) ~= "table" or #h.c < 2 or #h.c > Hypotheses.MAX_PERIODS or type(h.phase) ~= "table" or #h.phase ~= #h.c * Hypotheses.PHASES
         or not Util.num(h.never, 0, 1) or not Util.num(h.other, 0, 1) then return nil end
-    local sum = h.never + h.other
-    for i, c in ipairs(h.c) do if not Util.num(c, 1e-12, 1e12) or (i > 1 and c <= h.c[i - 1]) then return nil end end
-    for _, w in ipairs(h.phase) do if not Util.num(w, 0, 1) then return nil end sum = sum + w end
-    if math.abs(sum - 1) > 0.0001 then return nil end
+    for i = 1, #h.c do
+        local c = h.c[i]
+        if not Util.num(c, 1e-12, 1e12) or (i > 1 and c <= h.c[i - 1]) then return nil end
+    end
+    local sum = shares(h.phase, #h.c * Hypotheses.PHASES)
+    if not sum or math.abs(sum + h.never + h.other - 1) > 0.0001 then return nil end
     return row
 end
 
 -- The sidecar and revisit.txt are separate atomic writes. A different cut of the
 -- revisit counts cannot certify which baselines the sidecar already learned from.
 -- Retain that support apart on load rather than applying an observation twice.
-local function revisitProof()
+-- The proof is the count of each scope the hypotheses may have learned from, as [[scope, count], ...]
+-- by scope: those weighed (Mechanics.scopes), and every scope whose revisits Watch weighs by its
+-- rule, the ones whose interval could not be read (fallbackScope), weighed yet or not, so that one
+-- first weighed in a round whose sidecar was not written still unpairs it. A revisit counted in a
+-- scope whose interval was read is not learned from, and changing its count does not unpair the
+-- sidecar. It is written as `weighed`, a field older versions do not read; `proof` stays what
+-- they compare as a whole, every scope's count (allProof), so that the sidecar is written again
+-- whenever any count changes and an older version reading it finds it paired. A row with no
+-- `weighed` (an older version's) is checked on the fallback scopes of its `proof` only, the ones an
+-- older version weighs (Watch weighs a revisit only when the interval could not be read): a revisit
+-- counted under readable rules after going back to it does not set its support aside.
+local function fallbackScope(id)
+    return string.sub(id, 1, 2) == "?|" or string.sub(id, 1, 4) == "nil/"
+end
+
+local function allProof()
     local ids, proof = {}, {}
     for id in pairs(Revisit.scores) do ids[#ids + 1] = id end
     table.sort(ids)
@@ -98,10 +147,44 @@ local function revisitProof()
     return Json.encode(proof)
 end
 
+local function revisitProof()
+    local ids, proof = {}, {}
+    for id in pairs(Mechanics.scopes) do ids[#ids + 1] = id end
+    for id in pairs(Revisit.scores) do if fallbackScope(id) and not Mechanics.scopes[id] then ids[#ids + 1] = id end end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local sc = Revisit.scores[id]
+        proof[#proof + 1] = { id, sc and sc.n or 0 }
+    end
+    return Json.encode(proof)
+end
+
+-- Whether every count a saved proof lists is the count loaded (a scope with no scores counts 0),
+-- and every fallback scope loaded that it does not list has none; and the scopes it lists. A proof
+-- that cannot be read pairs nothing. `fallbackOnly`: only the fallback scopes it lists are compared
+-- (an older version's every-scope proof).
+local function provenBy(text, fallbackOnly)
+    local list = proofList(text)
+    if not list then return false end
+    local listed = {}
+    for i = 1, #list do
+        local p = list[i]
+        if not fallbackOnly or fallbackScope(p[1]) then
+            local sc = Revisit.scores[p[1]]
+            if (sc and sc.n or 0) ~= p[2] then return false end
+            listed[p[1]] = true
+        end
+    end
+    for id, sc in pairs(Revisit.scores) do
+        if fallbackScope(id) and not listed[id] and sc.n ~= 0 then return false end
+    end
+    return true, list
+end
+
 function Mechanics.rowsJob()
     local out, rows, i = {}, {}, 1
     -- At most four small states; snapshot now so later updates cannot change the cut.
-    local entries, proof = {}, revisitProof()
+    local entries, proof, weighed = {}, allProof(), revisitProof()
     for _, entry in ipairs(Mechanics.entries) do
         local h, copy = entry.h, { n = entry.h.n, w = {} }
         for k, v in ipairs(h.w) do copy.w[k] = v end
@@ -110,7 +193,7 @@ function Mechanics.rowsJob()
             for k, v in ipairs(h.c) do copy.c[k] = v end
             for k, v in ipairs(h.phase) do copy.phase[k] = v end
         end
-        entries[#entries + 1] = { id = entry.id, h = copy, proof = proof }
+        entries[#entries + 1] = { id = entry.id, h = copy, proof = proof, weighed = weighed }
     end
     return function()
         if entries[i] then rows[#rows + 1] = entries[i] i = i + 1 return false end
@@ -124,22 +207,29 @@ function Mechanics.rows()
     return out.rows
 end
 function Mechanics.reset()
-    Mechanics.entries, Mechanics.dirty = {}, false
+    Mechanics.entries, Mechanics.dirty, Mechanics.scopes = {}, false, {}
 end
 function Mechanics.load(rows)
-    Mechanics.entries = {}
-    local proof = revisitProof()
+    Mechanics.entries, Mechanics.scopes = {}, {}
     for _, row in ipairs(rows or {}) do
-        if Mechanics.accept(row) then
+        -- Every argument passed: the game's Lua can hand a parameter not passed a stale value (docs/developing.md).
+        if Mechanics.accept(row, false, false) then
             if row.h.c then
                 -- Legacy shares are derived from validated phase support, not trusted input.
                 row.h.w = {}
                 Hypotheses.project(row.h)
             end
             local id = row.id
-            if row.h.c and row.proof ~= proof and string.sub(id, 1, 9) ~= "unpaired/" then
-                id = "unpaired/" .. id
-                require("KnoxAtlas/Log").warn("revisit", { what = "hypothesis support kept apart", generation = row.id, why = "saved revisit counts do not match" })
+            if row.h.c and string.sub(id, 1, 9) ~= "unpaired/" then
+                local paired, listed = provenBy(row.weighed or row.proof, row.weighed == nil)
+                if paired then
+                    -- The scopes it learned from stay in the proof the next save writes. (An older version's proof lists
+                    -- every scope; of those, the ones it weighed are the fallback scopes, which every proof holds.)
+                    if row.weighed then for _, p in ipairs(listed) do Mechanics.scopes[p[1]] = true end end
+                else
+                    id = "unpaired/" .. id
+                    require("KnoxAtlas/Log").warn("revisit", { what = "hypothesis support kept apart", generation = row.id, why = "saved revisit counts do not match", proof = row.weighed or row.proof })
+                end
             end
             keepHypothesis(id, row.h)
         end
@@ -199,7 +289,12 @@ local function link(key, on, keep)
     local scope = Revisit.scopeOf(key)
     local n = (Revisit.scopeGroups[scope] or 0) + (on and 1 or -1)
     Revisit.scopeGroups[scope] = n > 0 and n or nil
-    if n <= 0 and scope ~= keep then Revisit.scores[scope] = nil end
+    if n <= 0 and scope ~= keep then
+        Revisit.scores[scope] = nil
+        -- A scope let go leaves both proofs: the sidecar is written again without it.
+        Mechanics.scopes[scope] = nil
+        Mechanics.dirty = #Mechanics.entries > 0 or Mechanics.dirty
+    end
     local parent = parentOf(key)
     if not parent then return end
     local set = Revisit.members[parent]
@@ -355,8 +450,10 @@ end
 
 -- When the loot rules cannot be read, each counted revisit also weighs what the respawn
 -- interval could be (Hypotheses). `hours` is the time since the visit before.
+-- It follows the revisit counted (Revisit.observe), whose scope is then one the proof holds.
 function Revisit.weigh(l, u, found)
     Hypotheses.observe(Revisit.hypothesis(), l, u, found)
+    if Revisit.lastCounted then Mechanics.scopes[Revisit.lastCounted] = true end
     Mechanics.dirty = true
     Revisit.dirty = true
 end
@@ -410,6 +507,9 @@ function Revisit.observe(key, building, at, found, container, since)
     -- Counted up to a few hundred each: the gate needs far fewer, and memory is a budget.
     if not sc.buildings[b] and sc.nb < Revisit.MOST_COVER then sc.buildings[b] = true sc.nb = sc.nb + 1 end
     if not sc.windows[window] and sc.nw < Revisit.MOST_COVER then sc.windows[window] = true sc.nw = sc.nw + 1 end
+    Revisit.lastCounted = Revisit.scopeOf(key)
+    -- A count changed: the sidecar is written again with both proofs, weighed or not.
+    if #Mechanics.entries > 0 then Mechanics.dirty = true end
     Revisit.dirty = true
     Revisit.version = Revisit.version + 1
     return "counted"
@@ -634,8 +734,10 @@ function Revisit.accept(row)
     if row.t == "rules" and require("KnoxAtlas/Util").whole(row.epoch, 0, 1e6) and (row.serial == nil or require("KnoxAtlas/Util").whole(row.serial, 0, 1e6)) and (row.interval == nil or num(row.interval)) and (row.maxItems == nil or num(row.maxItems))
         and (row.seenHours == nil or num(row.seenHours)) and (row.construction == nil or type(row.construction) == "boolean") and (row.safehouse == nil or type(row.safehouse) == "boolean") then return row end
     if row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
+        -- Every share read, so a hole in the list (a null in the file) is not taken for a whole one.
         local sum = 0
-        for _, w in ipairs(row.w) do
+        for i = 1, Hypotheses.SIZE do
+            local w = row.w[i]
             if not num(w) then return nil end
             sum = sum + w
         end
@@ -692,7 +794,7 @@ function Revisit.load(rows)
 end
 
 function Revisit.reset()
-    Mechanics.entries, Mechanics.dirty = {}, false
+    Mechanics.entries, Mechanics.dirty, Mechanics.scopes, Revisit.lastCounted = {}, false, {}, nil
     legacyHypo = { w = { 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125 }, n = 0 }
     Revisit.groups, Revisit.scores, Revisit.hypo, Revisit.members = {}, {}, Hypotheses.new(), {}
     Revisit.worldEpoch, Revisit.rulesEpoch, Revisit.world, Revisit.rulesSeen, Revisit.rulesSerial, Revisit.scopeGroups = 0, 0, nil, nil, 0, {}

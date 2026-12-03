@@ -281,6 +281,13 @@ test("the export question counts what a full export adds, and the plain export's
     -- one remembered crate, in both collections, counted once.
     Places.saveCollection("Seen", { { key = "container:c1", kind = "container", id = "c1", title = "Crate", x = 3, y = 3 } }, nil, 1)
     table.insert(Places.collections[1].members, { key = "container:c1", kind = "container", id = "c1", title = "Crate", x = 3, y = 3 })
+    -- And a saved place no longer here (id 99), twice, and a hidden place: a plain export holds back all three members. By
+    -- hand the question counts the hidden place once among the hidden places, and the place no longer here once.
+    table.insert(Places.collections[1].members, { key = "saved:99", kind = "saved", id = 99, title = "Gone", x = 9, y = 9 })
+    table.insert(Places.collections[1].members, { key = "saved:99", kind = "saved", id = 99, title = "Gone", x = 9, y = 9 })
+    local secret = Places.add("Secret", 20, 20, 0)
+    secret.hidden = true
+    table.insert(Places.collections[1].members, { key = "saved:" .. secret.id, kind = "saved", id = secret.id, title = "Secret", x = 20, y = 20 })
     sunk = {}
     answer = "plain"
     -- The texts the question is made of, in the order the game's getText gets them.
@@ -293,8 +300,8 @@ test("the export question counts what a full export adds, and the plain export's
     local parts
     for _, c in ipairs(said) do if c.key == "UI_KnoxAtlas_exportAsk" then parts = c end end
     assert(parts, "the question was asked")
-    local want = { "placesCountOne", "routesCountOne", "collectionsCount", "hiddenPlacesCount", "rememberedMembersCountOne" }
-    local counts = { "1", "1", "2", "0", "1" }
+    local want = { "placesCountOne", "routesCountOne", "collectionsCount", "hiddenPlacesCountOne", "rememberedMembersCountOne", "unsavedPlacesCountOne" }
+    local counts = { "1", "1", "2", "1", "1", "1" }
     local k = 0
     for _, c in ipairs(said) do
         if c.key ~= "UI_KnoxAtlas_exportAsk" and c.key:find("Count") and k < #want then
@@ -302,12 +309,95 @@ test("the export question counts what a full export adds, and the plain export's
             eq(c.key, "UI_KnoxAtlas_" .. want[k], "phrase " .. k) eq(c[1], counts[k], "count " .. k)
         end
     end
-    eq(k, 5, "five phrases, in the question's order")
+    eq(k, 6, "six phrases, in the question's order")
     local line
     for _, text in ipairs(sunk) do if text:find('"what":"exported"', 1, true) then line = text end end
     assert(line, "the export's log line")
     assert(line:find('"rememberedMembers":1', 1, true), line)
-    assert(line:find('"hiddenPlaces":0', 1, true), line)
+    assert(line:find('"hiddenPlaces":1', 1, true), line)
+    assert(line:find('"savedMembers":3', 1, true), line)
+    assert(line:find('"unsavedPlaces":1', 1, true), line)
+end)
+
+test("the plain export's log line counts each thing it left out, and a full export's counts nothing", function()
+    session(false)
+    Places.list, Places.routes, Places.collections, Places.searches, Places.nextId, Places.hiddenFolders = {}, {}, {}, {}, 1, {}
+    -- Built by hand. Places: 1 shown, with a note, a tag and the folder "Trips"; 2 hidden itself (its note goes with it,
+    -- not counted as a note); 3 in the hidden folder "Private"; 4 shown, with an empty note and no tags.
+    local shown = Places.add("Shown", 10, 10, 0)
+    shown.note, shown.tags, shown.folder = "by the river", { "fuel" }, "Trips"
+    local hidden = Places.add("Hidden", 20, 20, 0)
+    hidden.hidden, hidden.note = true, "secret"
+    local private = Places.add("Private one", 30, 30, 0)
+    private.folder = "Private"
+    Places.hiddenFolders["Private"] = true
+    local bare = Places.add("Bare", 40, 40, 0)
+    bare.note, bare.tags = "", {}
+    -- Routes: one with a tag, one without.
+    Places.saveRoute("Tagged", { stops = { { id = 1, name = "A", x = 1, y = 1 } }, vias = {}, avoid = {} })
+    Places.saveRoute("Untagged", { stops = { { id = 1, name = "B", x = 2, y = 2 } }, vias = {}, avoid = {} })
+    Places.routes[1].tags = { "night" }
+    -- Collections: one from a search, holding saved places 1 (goes), 2 and 3 (hidden: left out), a crate, a car, an item and
+    -- a kind from a later version; one from no search, holding the same crate again and the later kind again.
+    Places.saveCollection("From a search", {
+        { key = "saved:1", kind = "saved", id = shown.id, title = "Shown", x = 10, y = 10 },
+        { key = "saved:2", kind = "saved", id = hidden.id, title = "Hidden", x = 20, y = 20 },
+        { key = "saved:3", kind = "saved", id = private.id, title = "Private one", x = 30, y = 30 },
+        { key = "container:c1", kind = "container", id = "c1", title = "Crate", x = 3, y = 3 },
+        { key = "vehicle:v1", kind = "vehicle", id = "v1", title = "Car", x = 4, y = 4 },
+        { key = "item:Base.Axe", kind = "item", id = "Base.Axe", title = "Axe", x = 5, y = 5 },
+        { key = "future:z", kind = "future", id = "z", title = "Later", x = 6, y = 6 } }, "kind:item axe", 7)
+    Places.saveCollection("Picked", {
+        { key = "container:c1", kind = "container", id = "c1", title = "Crate", x = 3, y = 3 },
+        { key = "future:y", kind = "future", id = "y", title = "Later too", x = 7, y = 7 } }, nil, 2)
+    local function logged()
+        for _, text in ipairs(sunk) do
+            if text:find('"what":"exported"', 1, true) then return assert(Json.decode(text)) end
+        end
+    end
+    sunk = {}
+    answer = "plain"
+    getTimestamp = function() return 1700000003 end
+    Game.exportPlaces()
+    local line = assert(logged(), "the plain export's log line")
+    eq(line.ok, true) eq(line.full, false)
+    -- 1 header, 2 places (1 and 4), 2 routes, 2 collections.
+    eq(line.rows, 7)
+    -- The two saved-place members held back are of the two hidden places: no place that is not saved here (unsavedPlaces 0).
+    local want = { hiddenPlaces = 2, savedMembers = 2, unsavedPlaces = 0, rememberedMembers = 2, unknownKinds = 2, notes = 1, tags = 2, folders = 2, searches = 1 }
+    for k, v in pairs(want) do eq(line.heldBack[k], v, k) end
+    for k in pairs(line.heldBack) do eq(want[k] ~= nil, true, "a field the test does not know: " .. k) end
+    sunk = {}
+    answer = "full"
+    getTimestamp = function() return 1700000004 end
+    Game.exportPlaces()
+    getTimestamp = function() return 1700000000 end
+    line = assert(logged(), "the full export's log line")
+    -- 1 header, 4 places, 2 routes, 2 collections, 1 hidden folder.
+    eq(line.full, true) eq(line.rows, 10) eq(line.heldBack, nil)
+end)
+
+test("the export writes what the question counted: a place added and hidden while it is open does not go", function()
+    session(false)
+    local Ask = package.loaded["KnoxAtlas/ui/Ask"]
+    local choose, later = Ask.choose, nil
+    Ask.choose = function(_, text, _, plain, _, full) later = { text = text, plain = plain, full = full } end
+    getTimestamp = function() return 1700000005 end
+    Game.exportPlaces()
+    Ask.choose = choose
+    assert(later, "asked")
+    -- While the question is open the player saves a place and hides it.
+    local cache = Places.add("PrivateCache", 500, 500, 0)
+    cache.hidden = true
+    eq(later.full(), true)
+    local written = files["KnoxAtlas/export-1700000005.txt"]
+    assert(written, "the full export")
+    eq(written:find("PrivateCache", 1, true), nil, "not in what the question counted")
+    -- By hand: the session's one place (the gas station), its route and its collection.
+    local places = 0
+    for line in written:gmatch("[^\n]+") do if line:find('"t":"place"', 1, true) then places = places + 1 end end
+    eq(places, 1)
+    getTimestamp = function() return 1700000000 end
 end)
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))

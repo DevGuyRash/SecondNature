@@ -384,6 +384,15 @@ local function pickedView(sel)
     local rows, x, y = {}, Game.position()
     local found = {}
     for _, f in ipairs(sel.found or {}) do found[f.entry.key] = f end
+    -- The saved places by id, made the first time a picked one is not found: one with the id of a place here is held back, not gone.
+    local byId = nil
+    local function placeOf(id)
+        if not byId then
+            byId = {}
+            for _, p in ipairs(Places.list) do if p.id ~= nil then byId[p.id] = p end end
+        end
+        return byId[id]
+    end
     for i, e in ipairs(Picked.list) do
         if i > MOST_ROWS then
             rows[#rows + 1] = { title = t("andMore", tostring(#Picked.list - MOST_ROWS)) }
@@ -393,14 +402,16 @@ local function pickedView(sel)
         local target = f and f.target
         local group = e.kind == "item" and Items.byType[e.id]
         -- Until it is worked out, nothing is said about where it is.
-        local where = ""
+        local where, heldBy = "", nil
         if f and not target then
             local placed = e.kind == "saved" or e.kind == "container" or e.kind == "vehicle" or e.kind == "building"
-            where = "  -  " .. (placed and t("pickedGone") or t("pickedNotOne"))
+            heldBy = e.kind == "saved" and e.id ~= nil and placeOf(e.id) or nil
+            where = "  -  " .. (heldBy and t("pickedHeldBack") or (placed and t("pickedGone") or t("pickedNotOne")))
         end
         local row = { title = e.title, icon = not group and KIND_ICON[e.kind] or nil, script = group and group.script or nil,
             sub = t("kind_" .. e.kind) .. where,
             right = target and Game.distance(Util.dist(x, y, target.x, target.y)) or nil,
+            explain = heldBy and { t("pickedHeldBackWhy", heldBy.name) } or nil,
             tick = { on = function() return Picked.has(e.key) end, flip = function() Picked.remove(e.key) end } }
         if target then
             row.run = function() Actions.centerOn(target.x, target.y) end

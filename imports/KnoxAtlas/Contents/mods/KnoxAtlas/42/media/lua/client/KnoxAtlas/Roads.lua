@@ -10,6 +10,12 @@ local Roads = { ready = false, nodes = {}, edges = {}, streets = {}, grid = {}, 
 local CELL = 64
 local SLACK = 2.5
 local MERGE = 3
+-- The overlap scan's units a step (Roads.builder): a candidate compared, a grid cell entered, a stretch moved in the sort or
+-- merged. Each is a fixed amount of work: in standard Lua 5.1 a step of one unit costs under 200 instructions, the step's own cost
+-- included, so a step of 40 stays under 8,000 (tests/spec/map_provenance.lua asserts both, for 100 and 4,000 stretches of one pair,
+-- and prints what it measured). The step that ends the scan also starts the search for connected parts, 40 nodes a step: its
+-- cost is in the 8,000 asserted.
+Roads.OVERLAP_UNITS = 40
 
 local function key(cx, cy) return cx * 100000 + cy end
 
@@ -42,6 +48,36 @@ local function cross(ax, ay, bx, by, cx, cy, dx, dy)
     local u = ((cx - ax) * ry - (cy - ay) * rx) / den
     if t < 0 or t > 1 or u < 0 or u > 1 then return nil end
     return ax + t * rx, ay + t * ry, t, u
+end
+
+-- Two segments run along each other when their directions differ by at most 15 degrees: a road
+-- drawn again by another map keeps its direction, while a crossing, a T and a corner do not.
+local PARALLEL = math.sin(math.rad(15))
+
+-- How far, measured along the segment (ax, ay)-(bx, by), the segment (cx, cy)-(dx, dy) runs
+-- within `reach` of it to either side: 0 for segments more than 15 degrees apart or of no
+-- length. The side offset of the second segment changes linearly along the first, so the
+-- stretch within reach is one interval, clipped to the part of the first both cover; it is
+-- returned too, as its start and end along the first segment.
+function Roads.alongside(ax, ay, bx, by, cx, cy, dx, dy, reach)
+    local ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
+    local la, lb = math.sqrt(ux * ux + uy * uy), math.sqrt(vx * vx + vy * vy)
+    if la == 0 or lb == 0 then return 0 end
+    ux, uy = ux / la, uy / la
+    if math.abs(ux * vy - uy * vx) / lb > PARALLEL then return 0 end
+    local s1, n1 = (cx - ax) * ux + (cy - ay) * uy, ux * (cy - ay) - uy * (cx - ax)
+    local s2, n2 = (dx - ax) * ux + (dy - ay) * uy, ux * (dy - ay) - uy * (dx - ax)
+    if s2 < s1 then s1, s2, n1, n2 = s2, s1, n2, n1 end
+    local lo, hi = math.max(0, s1), math.min(la, s2)
+    if n1 == n2 then
+        if math.abs(n1) > reach then return 0 end
+    else
+        local k = (n2 - n1) / (s2 - s1)
+        local e1, e2 = s1 + (-reach - n1) / k, s1 + (reach - n1) / k
+        lo, hi = math.max(lo, math.min(e1, e2)), math.min(hi, math.max(e1, e2))
+    end
+    if hi <= lo then return 0 end
+    return hi - lo, lo, hi
 end
 
 -- raw.maps holds shared directory names; each street has a numeric map index (nil when unknown).
@@ -112,39 +148,101 @@ function Roads.builder(raw)
         s.cuts[#s.cuts + 1] = { at = at, node = n }
     end
 
-    -- Width coverage, not map precedence or a claim about levels. Both streets remain.
-    -- Each candidate costs one unit, including repeats in adjacent grid cells; dense cells
-    -- resume next step instead of comparing every pair in one frame.
+    -- Streets of two known maps that run along each other (street.overlap), not map precedence or a
+    -- claim about levels. Both streets remain. For each pair, the length over which their lines lie
+    -- within the two half-widths of each other (where the paved widths meet), at most 15 degrees
+    -- apart, is taken over their segments (Roads.alongside, measured along the lower id's street), each stretch of the
+    -- lower id's street once however many passes of the other lie beside it (a street that doubles back).
+    -- The pair overlaps when that length is at least half the shorter street, and longer than the two
+    -- ends' join reach together (half a width plus SLACK each, the rule `ends` joins by), so that an
+    -- end that runs on a little into the other street is a join. A crossing (more than 15 degrees),
+    -- a T or a corner never counts; a merge that shares less than half the shorter street does not.
+    -- Each candidate costs one unit, including repeats in adjacent grid cells; dense cells resume
+    -- next step instead of comparing every pair in one frame. A street's segments are consecutive
+    -- in segs, so a pair's stretches are all there when the scan leaves the lower id's street; they
+    -- are then made one set (sorted by start, overlapping ones merged) in steps from the same budget:
+    -- a unit moves one stretch in the sort or merges one.
     local oi, ox, oy, ox0, ox1, oy1, ol, oj, seen = 1, nil, nil, nil, nil, nil, nil, 1, {}
+    -- The pairs of the street being scanned, in the order first met, and the street being finished.
+    local shared, others, settling = {}, {}, nil
+    local function byStart(r, q) return r[1] < q[1] end
+    -- Does up to `units` of the finish; returns how many it did (at least one).
+    local function settleStep(units)
+        local st, used = settling, 0
+        while used < units do
+            local o = st.others[st.i]
+            if not o then settling = nil return math.max(used, 1) end
+            local list = st.shared[o]
+            if not st.sorted then
+                st.sort = st.sort or Util.sortJob(list, byStart)
+                local finished, n = st.sort(units - used, false)
+                used = used + math.max(n, 1)
+                if finished then st.sorted, st.sort, st.j, st.along, st.from, st.to = true, nil, 1, 0, nil, nil end
+            else
+                local r = list[st.j]
+                if r then
+                    if st.to and r[1] <= st.to then
+                        if r[2] > st.to then st.to = r[2] end
+                    else
+                        if st.to then st.along = st.along + (st.to - st.from) end
+                        st.from, st.to = r[1], r[2]
+                    end
+                    st.j = st.j + 1
+                else
+                    if st.to then st.along = st.along + (st.to - st.from) end
+                    local s = st.s
+                    local reach = (s.width + o.width) / 2 + 2 * SLACK
+                    if st.along >= math.min(s.length, o.length) / 2 and st.along > reach then s.overlap, o.overlap = true, true end
+                    st.i, st.sorted = st.i + 1, false
+                end
+                used = used + 1
+            end
+        end
+        return used
+    end
     local function overlaps()
         if mapCount < 2 then return true end
-        for _ = 1, 64 do
-            local a = segs[oi]
-            if not a then return true end
-            if not ox then
-                local pad = (a.street.width + maxWidth) / 2
-                ox0, ox1 = math.floor((math.min(a.ax, a.bx) - pad) / CELL), math.floor((math.max(a.ax, a.bx) + pad) / CELL)
-                ox, oy = ox0, math.floor((math.min(a.ay, a.by) - pad) / CELL)
-                oy1 = math.floor((math.max(a.ay, a.by) + pad) / CELL)
-            end
-            if not ol then ol, oj = segGrid[key(ox, oy)] or {}, 1 end
-            local b = ol[oj]
-            if b then
-                oj = oj + 1
-                if b.street.id > a.street.id and a.street.map and b.street.map and a.street.map ~= b.street.map and not seen[b] then
-                    seen[b] = true
-                    local x = cross(a.ax, a.ay, a.bx, a.by, b.ax, b.ay, b.bx, b.by)
-                    local d = x and 0 or math.min(
-                        Util.project(a.ax, a.ay, b.ax, b.ay, b.bx, b.by),
-                        Util.project(a.bx, a.by, b.ax, b.ay, b.bx, b.by),
-                        Util.project(b.ax, b.ay, a.ax, a.ay, a.bx, a.by),
-                        (Util.project(b.bx, b.by, a.ax, a.ay, a.bx, a.by)))
-                    if d <= (a.street.width + b.street.width) / 2 then a.street.overlap, b.street.overlap = true, true end
-                end
+        local units = Roads.OVERLAP_UNITS
+        while units > 0 do
+            if settling then
+                units = units - settleStep(units)
             else
-                ol, ox = nil, ox + 1
-                if ox > ox1 then ox, oy = ox0, oy + 1 end
-                if oy > oy1 then oi, ox, seen = oi + 1, nil, {} end
+                units = units - 1
+                local a = segs[oi]
+                if not a then return true end
+                if not ox then
+                    local pad = (a.street.width + maxWidth) / 2
+                    ox0, ox1 = math.floor((math.min(a.ax, a.bx) - pad) / CELL), math.floor((math.max(a.ax, a.bx) + pad) / CELL)
+                    ox, oy = ox0, math.floor((math.min(a.ay, a.by) - pad) / CELL)
+                    oy1 = math.floor((math.max(a.ay, a.by) + pad) / CELL)
+                end
+                if not ol then ol, oj = segGrid[key(ox, oy)] or {}, 1 end
+                local b = ol[oj]
+                if b then
+                    oj = oj + 1
+                    local o = b.street
+                    if o.id > a.street.id and a.street.map and o.map and a.street.map ~= o.map and not seen[b] then
+                        seen[b] = true
+                        local along, lo, hi = Roads.alongside(a.ax, a.ay, a.bx, a.by, b.ax, b.ay, b.bx, b.by, (a.street.width + o.width) / 2)
+                        if along > 0 then
+                            -- Where along the lower id's street, from its start.
+                            local at = a.street.cum[a.i]
+                            local list = shared[o]
+                            if not list then list = {} shared[o] = list others[#others + 1] = o end
+                            list[#list + 1] = { at + lo, at + hi }
+                        end
+                    end
+                else
+                    ol, ox = nil, ox + 1
+                    if ox > ox1 then ox, oy = ox0, oy + 1 end
+                    if oy > oy1 then
+                        oi, ox, seen = oi + 1, nil, {}
+                        if (not segs[oi] or segs[oi].street ~= a.street) and #others > 0 then
+                            settling = { s = a.street, shared = shared, others = others, i = 1, sorted = false }
+                            shared, others = {}, {}
+                        end
+                    end
+                end
             end
         end
         return false

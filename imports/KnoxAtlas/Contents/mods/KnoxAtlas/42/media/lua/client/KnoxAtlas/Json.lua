@@ -233,6 +233,31 @@ read = function(s, i, depth)
     return n, e + 1
 end
 
+-- Whether JSON text holds a null outside its strings. The decoder drops a null in a list (a Lua table cannot hold nil): a list
+-- with one at the end reads shorter than it was written, one in the middle leaves a hole. A reader that needs every entry a
+-- row declares asks this of the line first.
+function Json.hasNull(s)
+    local i = 1
+    while true do
+        local at = string.find(s, '["n]', i)
+        if not at then return false end
+        if string.sub(s, at, at) == '"' then
+            -- Past the string, and the escapes in it.
+            i = at + 1
+            while true do
+                local q = string.find(s, '["\\]', i)
+                if not q then return false end
+                if string.sub(s, q, q) == '"' then i = q + 1 break end
+                i = q + 2
+            end
+        elseif string.sub(s, at, at + 3) == "null" then
+            return true
+        else
+            i = at + 1
+        end
+    end
+end
+
 -- Returns value, or nil and a message.
 function Json.decode(s)
     if type(s) ~= "string" then return nil, "not a string" end

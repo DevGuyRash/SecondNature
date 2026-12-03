@@ -415,11 +415,11 @@ end
 
 -- PZ stores the combo's index. Keep this order stable.
 local diets = {
-    {id="auto", label="Auto: keep a healthy weight", help="Prefers calorie-dense food while underweight (75 kg or less) and lighter food while overweight (85 kg or more), as the game's own weight bands; otherwise balanced."},
+    {id="auto", label="Auto: keep a healthy weight", help="Prefers calorie-dense food while underweight (75 kg or less) and lighter food while overweight (85 kg or more), as the game's own weight bands; otherwise balanced. Autopilot also eats, and cooks, when calories fall short of that goal, even if not hungry: below the healthy band, to gain; inside it, to avoid losing weight."},
     {id="balanced", label="Balanced", help="No preference beyond what the need calls for."},
     {id="protein", label="High protein", help="Prefers protein-rich food when choices are close."},
-    {id="more", label="More calories (gain weight)", help="Prefers calorie-dense food when choices are close."},
-    {id="fewer", label="Fewer calories (lose weight)", help="Prefers lighter food when choices are close. The survivor may eat a little more often."},
+    {id="more", label="More calories (gain weight)", help="Prefers calorie-dense food when choices are close. Autopilot also eats, and cooks, when calories fall below what gaining weight needs, even if not hungry, as long as the survivor can still eat."},
+    {id="fewer", label="Fewer calories (lose weight)", help="Prefers lighter food when choices are close. The survivor may eat a little more often. Never eats extra for the goal."},
     {id="lowcarb", label="Low carb", help="Prefers food with fewer carbohydrates when choices are close."},
     {id="lowfat", label="Low fat", help="Prefers food with less fat when choices are close."},
 }

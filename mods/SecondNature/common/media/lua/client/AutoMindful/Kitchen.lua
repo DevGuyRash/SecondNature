@@ -673,7 +673,8 @@ end
 -- Hungry, but not yet badly, and not thirsty: cook what can be cooked rather
 -- than eat it raw. Runs before ordinary eating; when nothing can be cooked,
 -- eating goes on as usual.
-function Kitchen.prefer(player, state, now)
+-- diet: the diet goal wants calories though hunger is not due (Needs.diet).
+function Kitchen.prefer(player, state, now, diet)
     local entry = Kitchen.ledger(player)
     if entry then
         -- A plan under way goes on before anything is eaten, unless hunger presses:
@@ -683,12 +684,13 @@ function Kitchen.prefer(player, state, now)
         end
         return false
     end
-    if not Options.cookMeals() or not Needs.due(player, "food") or Needs.pressing(player, "food") or Needs.due(player, "water")
+    if diet and Needs.diet(player) <= 0 then return false end
+    if not Options.cookMeals() or not (diet or Needs.due(player, "food")) or Needs.pressing(player, "food") or Needs.due(player, "water")
             or Needs.lowHealth(player) or P.stat(player, "FATIGUE") >= Kitchen.policy.tired then return false end
     -- Its own timer: a look that found nothing must not hold up the real meal.
     if state.preferNext and now < state.preferNext and state.preferNext - now <= Kitchen.policy.lookMs then return false end
     state.preferNext = now + Kitchen.policy.lookMs
-    return Kitchen.meal(player, state, now, true)
+    return Kitchen.meal(player, state, now, diet and "diet" or true)
 end
 
 -- Dishes are not planned on a wood fire: its fuel is not planned with them.
@@ -847,7 +849,7 @@ end
 
 function Kitchen.meal(player, state, now, preferring)
     if Kitchen.ledger(player) then return Kitchen.duty(player, state, now, true) end
-    if not Options.cookMeals() or not Needs.due(player, "food") then return false end
+    if not Options.cookMeals() or not (Needs.due(player, "food") or preferring == "diet") then return false end
     if not preferring then
         if state.kitchenNext and now < state.kitchenNext and state.kitchenNext - now <= Kitchen.policy.lookMs then return false end
         state.kitchenNext = now + Kitchen.policy.lookMs
@@ -1265,7 +1267,7 @@ end
 function Kitchen.store(player, state, now)
     local data = player:getModData()
     local list = data.AutoMindfulLeftovers
-    if not list or Kitchen.ledger(player) or Needs.due(player, "food") or not Options.cookMeals() then return false end
+    if not list or Kitchen.ledger(player) or Needs.due(player, "food") or Needs.diet(player) > 0 or not Options.cookMeals() then return false end
     local inventory, items = player:getInventory(), {}
     for _, id in ipairs(list) do
         local item = inventory:getItemById(id)

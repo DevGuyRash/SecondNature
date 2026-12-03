@@ -43,6 +43,25 @@ function Diet.goal(player)
     return "balanced"
 end
 
+-- Calories the diet goal asks to be eaten now, hungry or not (0 when it asks
+-- for none). More calories (or Auto below the healthy band) keeps calories
+-- above the line where weight goes up; Auto inside the band keeps them out of
+-- the deficit where weight goes down. Fewer calories and the other goals never
+-- ask. cushion keeps clear of the line; a top-up reaches meal past the trigger.
+Diet.cushion, Diet.meal = 200, 300
+function Diet.want(player)
+    local Options = Diet.options()
+    local setting = Options and Options.dietGoal and Options.dietGoal() or "auto"
+    if setting ~= "auto" and setting ~= "more" then return 0 end
+    local goal = Diet.goal(player)
+    if goal ~= "more" and goal ~= "balanced" then return 0 end
+    local s = Nutrition.read(player)
+    if not s then return 0 end
+    local line = (goal == "more" and s.gainLine or s.lossLine) + Diet.cushion
+    if s.calories >= line then return 0 end
+    return line + Diet.meal - s.calories
+end
+
 -- -1..1: how well one item suits the goal, per unit of hunger it relieves.
 function Diet.fit(goal, item)
     if goal == "balanced" or not item or not instanceof(item, "Food") then return 0 end

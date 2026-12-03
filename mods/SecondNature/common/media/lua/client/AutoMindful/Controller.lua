@@ -1387,6 +1387,7 @@ local function resetSupply(state)
     state.supplyItem, state.supplyKind, state.supplyLoan, state.supplySource = nil, nil, nil, nil
     state.supplyStop = nil
     state.supplyBaseline, state.awaitSupplyUntil, state.preparation, state.supplyGoal = nil, nil, nil, nil
+    state.dietEating = nil
 end
 
 local function yieldToPlayer(player, state, unexplained, walking, settling, pauseReason, pauseCause)
@@ -2823,7 +2824,8 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
     if kind == "pain" and not wantsPainCare(player, state, getTimestampMs()) then return false end
     -- Nothing worth a sip or a bite left: never queue one (it would only be
     -- the game's own creep since the last, and the next would follow it).
-    if (kind == "water" or kind == "food") and stat(player, kind == "water" and "THIRST" or "HUNGER") <= Needs.residualThreshold then
+    if (kind == "water" or kind == "food") and stat(player, kind == "water" and "THIRST" or "HUNGER") <= Needs.residualThreshold
+            and not (kind == "food" and Consumables.dietFor == player and Needs.diet(player) > 0) then
         state.careNeeds[kind] = nil
         return false
     end
@@ -3874,8 +3876,24 @@ local function earlyRecoverySupply(player,state,localOnly)
     local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
     for _,kind in ipairs({"water","food"}) do
         local need=stat(player,kind=="water" and "THIRST" or "HUNGER")
-        if need>=recoveryPolicy.supplyAt and need<Consumables.careThreshold and (kind=="water" or not full)
-                and supply(player,state,kind,kind=="water" and full,nil,nil,true,localOnly) then return true end
+        if kind=="water" or not full then
+            if need>=recoveryPolicy.supplyAt and need<Consumables.careThreshold then
+                if supply(player,state,kind,kind=="water" and full,nil,nil,true,localOnly) then return true end
+            elseif kind=="food" and Needs.diet(player)>0 then
+                -- The optional diet meal: looked for at most every 30 s, never favourite food.
+                local now=getTimestampMs()
+                if not (state.dietNext and now<state.dietNext) then
+                    state.dietEating=true
+                    Consumables.dietFor=player
+                    local ok,went=pcall(supply,player,state,kind,false,nil,nil,true,localOnly)
+                    if not ok or not went then state.dietEating=nil end
+                    Consumables.dietFor=state.dietEating and player or nil
+                    if not ok then error(went,0) end
+                    if went then return true end
+                    state.dietNext=now+30000
+                end
+            end
+        end
     end
     return false
 end
@@ -5382,6 +5400,14 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
             end
         end
     end
+    if careResolved==nil and head and head.autoMindfulOwner==state and isPractice(head,course.kind)
+            and head:isStarted() and not head.autoMindfulStopped
+            -- Lifestyle's early stop costs Yoga XP below level 10, once the session has gained some.
+            and PracticeCare.endsWhenMet(course,
+                (type(head.skillLevel)=="number" and head.skillLevel or course.rank)<10 and head.gainedXP~=0) then
+        readings=practiceReadings(player,nil,course.need~="stiffness")
+        careResolved=not Controller.tierCareNeed(course,readings)
+    end
     if not Tiers.wellnessEnabled() or priority or drawback or careResolved or (relief or acquired) and not waitingForTier
             or now-course.startedAt>=(waitingForTier and course.tierMaxMs or course.maxMs)
             or (course.need~="training" and Options.practiceCare and not Options.practiceCare()) then
@@ -5714,8 +5740,14 @@ function Controller.handBackReload(player,state,now,attempted)
     return Coexist.finishReload(player,state,true)
 end
 
+-- Only the optional diet meal plans portions for calories (Consumables.dietFor).
+function Controller.syncDiet(player,state)
+    Consumables.dietFor = state and state.dietEating and player or nil
+end
+
 function Controller.update(player)
     local state = states[player]
+    Controller.syncDiet(player,state)
     if not state or not player:isLocalPlayer() then return end
     Controller.outdoorTick(player,state)
     ActionYield.finishHandoff(player)

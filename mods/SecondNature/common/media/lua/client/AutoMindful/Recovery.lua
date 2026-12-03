@@ -143,6 +143,8 @@ function Recovery.optionalWork(player, state)
         return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
     end
     if not state.pending or #state.pending == 0 then return false end
+    -- A meal eaten only for the diet goal is not a need: a zombie in view stops it.
+    if state.dietEating and state.phase == "eating" then return true end
     -- Fetching food for practice can wait; taking a dish out cannot.
     if state.phase == "kitchen" then
         local entry = Kitchen.ledger(player)
@@ -1238,6 +1240,8 @@ function Recovery.advance(player, state, now)
     if P.lifestyleCare(player, state, P.lifestyleReady(player, state, now), now) then return end
     local pain = P.painAvailable(player, state, now)
     if pain and P.supply(player, state, "pain") then return end
+    -- The diet goal's calories: cook for them first (a dish already made is eaten before), then eat.
+    if Recovery.permit(player, state, "topUp", now) and Kitchen.prefer(player, state, now, true) then return end
     if Recovery.permit(player, state, "topUp", now) and P.earlySupply(player, state, true) then return end
     if Recovery.permit(player, state, "topUp", now) and Recovery.dressings(player, state, now) then return end
     local boredom = P.stat(player, "BOREDOM")

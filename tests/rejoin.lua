@@ -29,8 +29,9 @@ function getCore() return {getScreenWidth = function() return 1920 end, isDoingT
 function getTextManager() return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #t * 7 end} end
 UIFont = {Small = 1}
 -- The game's Workshop event: whatever Rejoin registers last is what the game would call.
-local workshopListener
+local workshopListener, connectionListener
 Events = {OnFETick = {Add = function() end}, OnGameStart = {Add = function() end},
+    OnConnectionStateChanged = {Add = function(fn) connectionListener = fn end},
     OnServerWorkshopItems = {Add = function(fn) workshopListener = fn end}}
 
 local delayIndex, rejoinOn, intervalS, forMinutes, startOn = 3, true, 30, 60, true
@@ -720,15 +721,31 @@ do
     assert(#joins == 1)
     Rejoin.connected()
     assert(#asked == 1 and asked[1] == 600, "asked once, for ten minutes: " .. #asked)
+    -- With the connection-scoped API, the old menu can request the click before
+    -- Lua resets. If this mod runs after reset too, it renews the same scope.
+    local scoped = {}
+    LuaBuddy.skipClickToStartForExistingPlayer = function(seconds)
+        if seconds ~= false then scoped[#scoped + 1] = seconds end
+        return true
+    end
+    reload()
+    joins, now = {}, now + 600000
+    Rejoin.join({server = server, account = alice}, Rejoin.load())
+    connectionListener("Message")
+    connectionListener("Connected")
+    assert(#scoped == 1 and scoped[1] == 600, "scoped request before Lua resets")
+    Rejoin.connected()
+    assert(#scoped == 2 and #asked == 1, "the late caller preserves the scope")
     -- By hand.
     asked = {}
     ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
+    connectionListener("Connected")
     Rejoin.connected()
-    assert(#asked == 0, "a join by hand is the player's")
+    assert(#asked == 0 and #scoped == 2, "a join by hand is the player's")
     -- A new character (ours, but it died there).
     reload()
     joins, now = {}, now + 600000
-    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    Rejoin.join({server = server, account = alice}, Rejoin.load())
     savedPlayer = false
     Rejoin.connected()
     assert(#asked == 0, "a new character is the player's to make")
@@ -739,10 +756,20 @@ do
     startOn = false
     reload()
     joins, now = {}, now + 600000
-    Rejoin.tick(); now = now + 10000; Rejoin.tick()
+    Rejoin.join({server = server, account = alice}, Rejoin.load())
     Rejoin.connected()
-    assert(#asked == 0, "the setting is off")
+    connectionListener("Connected")
+    assert(#asked == 0 and #scoped == 2, "the setting is off")
     startOn = true
+    -- Restarted during an earlier automatic attempt; a manual Host connection
+    -- does not pass through the delegated server list's connect wrapper.
+    local stale = Rejoin.load()
+    stale.pip, stale.puser, stale.pauto, stale.pok = "10.0.0.5", "alice", "1", nil
+    Rejoin.save(stale)
+    reload()
+    Rejoin.cancel()
+    connectionListener("Connected")
+    assert(#scoped == 2, "a cancelled old attempt cannot click a manual Host connection")
     -- No LuaBuddy, or one without the call: the join goes on as before.
     LuaBuddy = nil
     assert(Rejoin.skipClickToStart() == false)

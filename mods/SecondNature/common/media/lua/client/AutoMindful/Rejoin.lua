@@ -309,7 +309,7 @@ end
 
 -- True when LuaBuddy took the request; false withdraws one still waiting.
 function Rejoin.skipClickToStart(want)
-    local skip = LuaBuddy and LuaBuddy.skipClickToStart
+    local skip = LuaBuddy and (LuaBuddy.skipClickToStartForExistingPlayer or LuaBuddy.skipClickToStart)
     if not skip then return false end
     local seconds = 600
     if want == false then seconds = false end
@@ -734,6 +734,16 @@ function Rejoin.install()
             if not ok and not Rejoin.logged then
                 Rejoin.logged = true
                 print("[AutoMindful] Rejoin skipped: " .. tostring(failure))
+            end
+        end)
+    end
+    if Events.OnConnectionStateChanged then
+        Events.OnConnectionStateChanged.Add(function(state)
+            -- The server resets Lua after Connected and may not load this mod for OnConnected.
+            if state ~= "Connected" or not LuaBuddy or not LuaBuddy.skipClickToStartForExistingPlayer then return end
+            local pending = Rejoin.load()
+            if pending.pip and pending.pauto == "1" and not pending.held and Rejoin.wantsStart() then
+                pcall(LuaBuddy.skipClickToStartForExistingPlayer, 600)
             end
         end)
     end

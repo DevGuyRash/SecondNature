@@ -93,6 +93,10 @@ return function(T, C, test, scoutTarget)
                     T.now=T.now+16000
                     for i=1,6 do T.tick(p,false); if C.status(p).phase==mode then break end end
                     assert(C.status(p).active and C.status(p).phase==mode,"left open while away: "..mode.." carries on: "..tostring(C.status(p).phase))
+                    -- Back at the keyboard, Escape closes that map (the game closes it on the key's release, after
+                    -- Second Nature sees the key): never a stop, however long the map was left open.
+                    p.cancelInput=true; T.tick(p,false); p.cancelInput=false; T.tick(p,false)
+                    assert(C.status(p).active,"Escape on a map left open is no stop: "..tostring(C.status(p).message))
                     C.stop(p)
                     panels.items={}; ISWorldMap_instance=nil
                 end
@@ -122,6 +126,24 @@ return function(T, C, test, scoutTarget)
                 end
             end
             panels.items={}
+        end)
+    end)
+    -- The stock Sleep? question is an ISModalDialog added to the UI without being the registered modal.
+    test("a stock confirmation dialog in use pauses training like a modal",function()
+        withPanels(function(panels)
+            local p=T.playerNew(); p.sitting=true
+            local Dialog={Type="ISModalDialog"}; Dialog.__index=Dialog
+            local dialog=setmetatable({player=p:getPlayerNum(),visible=true,isCollapsed=false},Dialog)
+            function dialog:isReallyVisible() return self.visible end
+            panels.items={panels:java(dialog)}
+            require("AutoMindful/Presence").touch(p,T.now)
+            assert(C.start(p,"meditation",false))
+            for i=1,4 do require("AutoMindful/Presence").touch(p,T.now); T.tick(p,false) end
+            assert(C.status(p).active and #queue(p)==0,"nothing is queued while the player answers the dialog")
+            dialog.visible=false; panels.items={}
+            for i=1,6 do T.tick(p,false); if C.status(p).phase=="meditation" then break end end
+            assert(C.status(p).phase=="meditation","answered: Meditation starts")
+            C.stop(p)
         end)
     end)
     test("native modal and lost no-queue actions pause without restart loops or stop cards",function()

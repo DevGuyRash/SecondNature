@@ -262,8 +262,14 @@ local function visibleOptions(menu)
         and (not menu.isReallyVisible or menu:isReallyVisible())
 end
 
+-- A right-click menu in use: shown, and the player at the controls (attending).
 function ActionYield.contextOpen(player)
     if getTimestampMs and not ActionYield.attending(player, getTimestampMs()) then return false end
+    return ActionYield.contextShown(player)
+end
+
+-- A right-click menu of this player's is shown, whoever is at the controls.
+function ActionYield.contextShown(player)
     local menu = getPlayerContextMenu and getPlayerContextMenu(player:getPlayerNum())
     if visibleOptions(menu) then return true end
     -- In single-menu mode the root can be hidden while a submenu is open.
@@ -292,8 +298,21 @@ end
 -- Stock map reading ends its timed action before the map closes. Paper maps are
 -- nonmodal windows, unlike a true blocking dialog. Only a map or a modal dialog in use
 -- (see attending) is evidence of the player looking at something instead of the world.
-function ActionYield.inspecting(player, state, now)
-    if not ActionYield.attending(player, now) then state.paperMapOpen = false; return false end
+-- A stock confirmation (ISModalDialog, or a class derived from it) is often added to the UI
+-- without being the game's registered modal (the Sleep? question, for one).
+local function modalDialog(panel)
+    local class = panel and getmetatable(panel)
+    for _ = 1, 12 do
+        if type(class) ~= "table" then return false end
+        if rawget(class, "Type") == "ISModalDialog" then return true end
+        class = getmetatable(class)
+    end
+    return false
+end
+
+-- Whether a map or a dialog of this player's is open, whoever is at the controls. Escape
+-- pressed with one open closes it; it is not a stop (see Controller sampleInspection).
+function ActionYield.uiOpen(player, state, now)
     local index = player:getPlayerNum()
     local world = ISWorldMap_instance
     if world and world.playerNum == index and world:isVisible() then return true end
@@ -311,13 +330,19 @@ function ActionYield.inspecting(player, state, now)
     for i = 0, elements:size()-1 do
         local element = elements:get(i)
         local panel = element and element.getTable and element:getTable()
-        local owner = panel and panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum
+        local owner = panel and (panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum
+            or modalDialog(panel) and (panel.player or panel.playerNum or index))
         if owner == index and not panel.isCollapsed and panel:isReallyVisible() then
             state.paperMapOpen = true
             break
         end
     end
     return state.paperMapOpen
+end
+
+-- A map or a dialog in use: open, and the player at the controls (attending).
+function ActionYield.inspecting(player, state, now)
+    return ActionYield.uiOpen(player, state, now) and ActionYield.attending(player, now)
 end
 
 function ActionYield.rememberPosition(state, player)

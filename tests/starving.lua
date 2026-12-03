@@ -1540,6 +1540,20 @@ test("bleeding with no dressing does not hold up a meal within reach: away, the 
     assert(count(p,"eat")>=1 and p.values.HUNGER<.95,"and the food in the crate was eaten: "..p.values.HUNGER)
     C.stop(p)
 end)
+-- The bleeding guard refuses reading and practice, so with no dressing and only a book to offer
+-- nothing is cleared: clearing would leave the work gone and no care queued.
+test("bleeding with no dressing and only a book in reach clears nothing",function()
+    local p,foreign=busy(0,0,{crate=false,boredom=80})
+    p.values.HUNGER,p.hungerMoodle=0,0
+    p.bleeding=1
+    local shelf=T.container(1,0)
+    T.add(shelf,T.item("Literature",{boredom=-30,data={literatureTitle="BleedFixture"}}))
+    p.available={shelf}
+    settleIn(p,3); present(p); away(p)
+    settleIn(p,40)
+    assert(not foreign.stopped,"the work stands: nothing the bleeding guard allows could replace it")
+    C.stop(p)
+end)
 -- Mood alone interrupts other work only from its second moodle (boredom 50, unhappiness 45): a little
 -- boredom waits for a free queue, the user's 80% boredom does not.
 test("mood interrupts other work while away only from the second moodle",function()

@@ -200,9 +200,10 @@ for _,result in ipairs({"applied","hunger-later","item-later","too-late","hunger
 end
 print("PASS stopped multiplayer intake needs a started action, the selected portion and matching relief to continue downstairs")
 
--- "untitled": a crossword or plain magazine carries neither a title nor a print-media ID. The server's
--- finish shows only as boredom down by a whole read (stock crosswords give -20), so that counts.
-for _,case in ipairs({"title","no-title","printed","other-print","untitled"}) do
+-- "untitled": a crossword or word search carries neither a title nor a print-media ID. The stock read
+-- consumes it (ISReadABook), so the server's finish shows as the item gone; boredom alone proves nothing
+-- ("untitled-kept": boredom fell, perhaps a panic reset, but the item is still there: not a finished read).
+for _,case in ipairs({"title","no-title","printed","other-print","untitled","untitled-kept"}) do
     local printed=case=="printed" or case=="other-print"
     local received=case=="title" or case=="printed" or case=="untitled"
     T.client=true
@@ -213,7 +214,8 @@ for _,case in ipairs({"title","no-title","printed","other-print","untitled"}) do
     p.available={fridge,books}
     local food=T.add(fridge,T.item("Food",{hunger=-.5,baseHunger=-.5}))
     local function reading(id)
-        local data=printed and {printMedia={id=id}} or case~="untitled" and {literatureTitle=id} or nil
+        local untitled=case=="untitled" or case=="untitled-kept"
+        local data=printed and {printMedia={id=id}} or not untitled and {literatureTitle=id} or nil
         return T.add(books,T.item("Literature",{boredom=-20,data=data}))
     end
     local first,second=reading("Fixture one"),reading("Fixture two")
@@ -235,6 +237,7 @@ for _,case in ipairs({"title","no-title","printed","other-print","untitled"}) do
             reads=reads+1
             if printed then p.printRead[received and current.data.printMedia.id or "Another newspaper"]=true
             elseif received and current.data and current.data.literatureTitle then p.read[current.data.literatureTitle]=T.nights end
+            if case=="untitled" then T.remove(p.inventory,current) end
             p.values.BOREDOM=p.values.BOREDOM-20
             head:stop()
         else head:perform() end
@@ -244,8 +247,8 @@ for _,case in ipairs({"title","no-title","printed","other-print","untitled"}) do
     if case=="untitled" then
         -- Nothing marks an untitled read as done, so with boredom still due it may read again: what
         -- matters is that the outing carried on after the stopped read instead of going home.
-        assert(reads>=2 and books:contains(first) and books:contains(second),"an untitled read the server finished counts: reads="..reads)
-        assert(p.values.BOREDOM<=15)
+        assert(reads==2 and not books:contains(first) and not books:contains(second),"an untitled read the server finished counts: reads="..reads)
+        assert(p.values.BOREDOM==15)
     else
         assert(reads==(received and 2 or 1) and books:contains(first) and books:contains(second),
             "continue after a stopped reading only when the game confirms the selected title or print media ID: "..case.." reads="..reads)

@@ -101,8 +101,11 @@ local function sampleInspection(player, state, queue, now)
     state.uiQueueHead = queue[1]
     local wasInspecting = state.inspectingUI
     state.inspectingUI = ActionYield.inspecting(player, state, now)
+    -- Escape with a map, a dialog or a menu open closes it, however long it was left open:
+    -- never a stop (the game closes a map on the key's release, after Second Nature sees it).
+    local shown = state.inspectingUI or ActionYield.uiOpen(player, state, now) or ActionYield.contextShown(player)
     if not player:pressedCancelAction() then state.uiCancelHeld = nil
-    elseif state.inspectingUI or wasInspecting then state.uiCancelHeld = true end
+    elseif shown or wasInspecting then state.uiCancelHeld = true end
 end
 
 local function trainingPhase(phase)
@@ -1083,7 +1086,7 @@ function Controller.recoveryInterruption(player,state,queue)
         state.contextVisible,state.inspectingUI=false,nil
     end
     if player:pressedCancelAction() then
-        if priorContext or state.contextVisible then state.uiCancelHeld=true end
+        if priorContext or state.contextVisible or ActionYield.contextShown(player) then state.uiCancelHeld=true end
         -- Escape also opens the game's own menu. It means "not now", never
         -- "stop looking after this survivor".
         if not state.uiCancelHeld then return "Cancelled by your input. Autopilot stays on.","manual-input" end
@@ -4440,10 +4443,9 @@ local function finishPending(player, state, now)
                 received=data and ((data.literatureTitle and player:isLiteratureRead(data.literatureTitle))
                     or (data.printMedia and player:getReadPrintMedia():contains(data.printMedia.id)))
                 if not received and not titled then
-                    -- Without a title to look up (a crossword, a plain magazine), the server's own finish
-                    -- shows as the item consumed on read, or as boredom down by what a finished read gives.
-                    local consumed=not Supplies.inventoryItem(player,item) and not item:getContainer() and not item:getWorldItem()
-                    received=consumed or stat(player,"BOREDOM")<=before.boredom-5
+                    -- Without a title to look up (a crossword, a word search), the server's own finish
+                    -- shows as the item consumed on read. Boredom alone proves nothing: panic resets it.
+                    received=not Supplies.inventoryItem(player,item) and not item:getContainer() and not item:getWorldItem()
                 end
             else
                 local current=Supplies.inventoryItem(player,item)
@@ -5074,8 +5076,9 @@ function Controller.takeOver(player,state,queue,now,placed)
         if bite and intake and intake==bite.action and Needs.due(player,bite.kind)
                 and Interject.supply(player,bite.kind,state.rejected) then plan=bite.kind
         else
+            -- Only what the bleeding guard still allows: eating or drinking, not reading or practice.
             plan=takeOverPlan(player,state,now)
-            if not plan then return false end
+            if plan~="food" and plan~="water" then return false end
         end
     end
     if cleared==0 and intake and intake.autoMindfulInterject and at==2 and not Coexist.reloading(player,queue) then

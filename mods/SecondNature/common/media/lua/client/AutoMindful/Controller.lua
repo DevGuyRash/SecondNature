@@ -89,6 +89,10 @@ end
 -- Called both by normal polling and at the native stop boundary. A real
 -- Escape in the world is a stop; Escape dismissing an inspection is not.
 local function sampleInspection(player, state, queue, now)
+    if state.pausedReload and not (state.active and state.recovery) then
+        Presence.observe(player,now)
+        state.contextVisible=ActionYield.contextOpen(player)
+    end
     if state.uiQueueHead ~= queue[1] or (state.paperMapOpen and player:pressedCancelAction()) then
         state.windowChecked = nil
     end
@@ -406,6 +410,7 @@ end
 function Controller.stop(player, reason, cause, nativeReason)
     local state = stateFor(player)
     state.switchTo = nil
+    if player:isDead() then Coexist.finishReload(player,state,false) end
     if state.active then
         Log.headline(player,"job.stop","mode",state.mode,"reason",reason,"cause",cause,"native",nativeReason,"phase",state.phase,
             "trip",state.excursion and state.excursion.stage,"supply",state.supplyKind,"loans",#state.loans,"tally",Controller.tally(state))
@@ -4953,7 +4958,7 @@ local function takeOverPlan(player,state,now)
 end
 
 function Controller.takeOverBlocked(player,state,now)
-    return Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
+    return player:isAsleep() or Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
         or (player:isPlayerMoving() and not ActionYield.foreignMoving(player,queueFor(player),state)) or state.walkTakenOver
         or state.aimStarted or player:isAiming() or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse()
         or Danger.read(player)=="engaged"
@@ -4998,6 +5003,7 @@ end
 function Controller.betweenActions(player,state,queue,now)
     state.takeOver=Options.takeOver and Options.takeOver() or false
     if Controller.holdQueue(player,state,queue,now) then return true end
+    if state.takeOver and Coexist.reloading(player,queue) and Controller.takeOver(player,state,queue,now) then return true end
     local between=Options.careBetween()
     local severe=Interject.severe(player,state)
     local placed=(between or severe) and Recovery.between(player,state,queue,now,not between and 3 or nil)
@@ -5005,7 +5011,8 @@ function Controller.betweenActions(player,state,queue,now)
 end
 
 function Controller.takeOver(player,state,queue,now,placed)
-    if not state.takeOver or state.guard then return false end
+    local bleeding=state.guard and state.guard.level=="bleeding"
+    if not state.takeOver or (state.guard and not bleeding) then return false end
     local watch=state.takeOverWatch
     if watch and now>=watch.at and now<watch.at+watch.waitMs then return false end
     if Controller.takeOverBlocked(player,state,now) then return false end
@@ -5016,7 +5023,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     -- A bite or sip placed this very tick is on its way.
     if placed then return false end
     if not Presence.away(player,now) then state.takeOverStall=nil; return false end
-    if not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
+    if not bleeding and not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
     local food,water=Needs.level(player,"food"),Needs.level(player,"water")
     local intake,at=ActionYield.firstIntake(queue)
     -- Being eaten or drunk right now: left to finish.
@@ -5025,34 +5032,43 @@ function Controller.takeOver(player,state,queue,now,placed)
         if action:isStarted() and not action.autoMindfulFinished then state.takeOverStall=nil; return false end
     end
     if intake or state.interject then
-        -- A bite, sip or meal is on its way, behind the running action: it gets a bounded
-        -- time to be reached. Past it the head counts as stalled, whatever it is (a
-        -- transfer, a book): a head that has not changed for that long has not progressed.
+        -- A prerequisite finishing brings the meal closer. A producer inserting its
+        -- successor ahead of the same meal has made no progress toward feeding the survivor.
         local key=intake or state.interject
         local stall=state.takeOverStall
-        if not stall or stall.key~=key or stall.head~=head or now<stall.since then state.takeOverStall={key=key,head=head,since=now}; return false end
+        if not stall or stall.key~=key or (at and stall.at and at<stall.at) or now<stall.since then
+            state.takeOverStall={key=key,at=at,since=now}
+            return false
+        end
         if now-stall.since<Tune.biteStallMs then return false end
     else state.takeOverStall=nil end
     -- Only with something to do instead.
     if state.takeOverPlanAt and now>=state.takeOverPlanAt and now-state.takeOverPlanAt<1000 then return false end
     state.takeOverPlanAt=now
-    local plan=takeOverPlan(player,state,now)
-    if not plan or not ActionYield.canClearHead(player,head) then return false end
-    local reason=(food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
-    -- Our own bite right behind the stalled head: only the head goes, and the bite is next.
-    local cleared=intake and intake.autoMindfulInterject and at==2 and ActionYield.stopHeadForBite(player,state) or 0
-    if cleared==0 then
-        -- Everything queued goes. Somebody else's meal or dose waiting behind the stalled
-        -- head has not started, and what it leans on (a transfer, a drop that makes room, a
-        -- merged move) cannot be told apart reliably from the outside: Autopilot fetches the
-        -- food itself instead, so nothing is left half done. What is being eaten is never
-        -- reached here.
+    if not ActionYield.canClearHead(player,head) then return false end
+    local plan=bleeding and "firstaid" or takeOverPlan(player,state,now)
+    if not plan then return false end
+    local cleared=0
+    local function clearWork()
+        if cleared>0 then return end
         cleared=#queue
-        ISTimedActionQueue.clear(player)
+        if not Coexist.pauseReload(player,state,queue,plan) then ISTimedActionQueue.clear(player) end
+        state.interject,state.interjectNext=nil,nil
+    end
+    if bleeding and not Recovery.firstAid(player,state,now,clearWork) then
+        -- A missing dressing need not hold up the carried meal or drink already waiting.
+        local bite=state.interject
+        if not bite or not intake or intake~=bite.action or not Needs.due(player,bite.kind)
+                or not Interject.supply(player,bite.kind,state.rejected) then return false end
+        plan=bite.kind
+    end
+    if cleared==0 and intake and intake.autoMindfulInterject and at==2 and not Coexist.reloading(player,queue) then
+        cleared=ActionYield.stopHeadForBite(player,state)
+    end
+    if cleared==0 then
+        clearWork()
         state.pending=nil
         state.takeOverHold={at=now,clears=0}
-        -- Our own bite cleared with the rest is no failed bite: no blocked wait before the next.
-        state.interject,state.interjectNext=nil,nil
     end
     state.takeOverStall=nil
     -- A takeover that led to no care at all waits longer the next time.
@@ -5061,6 +5077,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     if watch and watch.queued==queued then waitMs=math.min(Tune.takeOverLimitMs,watch.waitMs*2) end
     state.takeOverWatch={at=now,waitMs=waitMs,queued=queued}
     Controller.count(state,"takeovers")
+    local reason=plan=="firstaid" and "away-bleeding" or (food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
     Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
         "intakeCleared",intake~=nil and not intake.autoMindfulInterject,"nextWaitS",waitMs/1000)
     Decisions.note(state,"takeover","Autopilot interrupted work to address a need while you are away.")
@@ -5075,7 +5092,7 @@ function Controller.finishAwayCare(player,state,queue,now)
     local trip=state.excursion
     local need=(state.pending and state.pending.reliefNeed) or state.supplyKind or (trip and trip.stage=="outbound" and trip.kind)
     if need=="hunger" then need="food" elseif need=="literature" then need="boredom" end
-    if not ((need=="food" or need=="water") and Needs.due(player,need)
+    if not (state.aidTry and state.aidTry.step.urgent or (need=="food" or need=="water") and Needs.due(player,need)
             or (need=="boredom" or need=="unhappiness") and Recovery.moodDue(player,need)) then return false end
     for index=2,#queue do
         local waiter=queue[index]
@@ -5084,12 +5101,30 @@ function Controller.finishAwayCare(player,state,queue,now)
     return true
 end
 
+function Controller.owesAidReturn(state)
+    if state.aidOrigin then return true end
+    for _,loan in ipairs(state.loans) do
+        if loan.aidReturn and (loan.aidWalks or 0)<2 then return true end
+    end
+    return false
+end
+
+function Controller.handBackReload(player,state,now,attempted)
+    if state.pending or state.excursion or state.interject or state.practiceCare or state.guard
+            or state.inspectingUI or state.contextVisible or player:isAsleep() or queueFor(player)[1]
+            or ActionYield.nativeBusy(player) or Controller.takeOverBlocked(player,state,now) then return false end
+    if state.active and (state.aidLoans or state.aidTry or Controller.owesAidReturn(state)) then return false end
+    if state.active and state.mode=="recovery" and Options.takeOver() and takeOverPlan(player,state,now)
+            and not (attempted and now-state.pausedReload.at>=Tune.takeOverHoldMs) then return false end
+    return Coexist.finishReload(player,state,true)
+end
+
 function Controller.update(player)
     local state = states[player]
     if not state or not player:isLocalPlayer() then return end
     ActionYield.finishHandoff(player)
     if state.switchTo and Controller.continueSwitch(player,state) then return end
-    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark then return end
+    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark and not state.pausedReload then return end
     local now = getTimestampMs()
     local queue = queueFor(player)
     Controller.observeMaskRestore(player,state,queue)
@@ -5226,7 +5261,7 @@ function Controller.update(player)
         end
         return
     end
-    if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark then return end
+    if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark and not state.pausedReload then return end
     if state.aimStarted then state.idleSince = nil; return end
     -- A takeover that left nothing queued and nothing running goes straight on into care in
     -- this update: the queue stays empty only until the foreign work puts something back.
@@ -5609,11 +5644,13 @@ function Controller.update(player)
     if not careFirst and returnBorrowed(player, state) then return end
     if state.active and Controller.continueErrands(player,state,now) then return end
     if state.active and returnToOrigin(player, state, now) then return end
+    if state.pausedReload and Controller.handBackReload(player,state,now) then return end
     if not state.active then
         if state.endPhase then setPhase(state, state.endPhase, state.endMessage, state.endCause, state.endNativeReason) end
         return
     end
     advance(player, state)
+    if state.pausedReload then Controller.handBackReload(player,state,now,true) end
     if careFirst and state.active and not state.pending then returnBorrowed(player, state) end
 end
 
@@ -5710,6 +5747,7 @@ local function begin(player, mode, collectNearby, tier, switching)
     end
     state.loans, state.returnNotice = old.loans or {}, old.returnNotice
     state.maskRestore, state.maskNotice = old.maskRestore, old.maskNotice
+    state.pausedReload = old.pausedReload
     state.bagPark = old.bagPark
     -- A restore the new job interrupts starts counting afresh when it resumes.
     if state.bagPark then state.bagPark.restoring = nil end
@@ -5789,8 +5827,7 @@ function Controller.advanceTreat(player,state,now)
     else state.treatGuard=nil end
     -- The last borrowed things go back after it stops, as after any job; a
     -- walk back that cannot be made is not waited for long.
-    local owed=state.aidOrigin~=nil
-    for _,loan in ipairs(state.loans) do if loan.aidReturn and (loan.aidWalks or 0)<2 then owed=true end end
+    local owed=Controller.owesAidReturn(state)
     if state.aidFocus or state.aidLoans then state.treatQuiet=nil
     elseif not owed or (state.treatQuiet and now>=state.treatQuiet and now-state.treatQuiet>=10000) then
         local done=state.aidFinished
@@ -6015,7 +6052,7 @@ local function onPlayerUpdate(player)
     -- (Read again: carrying on may have just made the state.)
     if handBacks[player] then Controller.handBack(player,states[player],getTimestampMs()) end
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
-            and not state.bagPark and not state.switchTo) then return end
+            and not state.bagPark and not state.switchTo and not state.pausedReload) then return end
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end
     local ok, message, trace = pcall(Controller.update, player)
     if not ok then
@@ -6066,7 +6103,17 @@ Events.OnPlayerDeath.Add(function(player)
         Controller.stop(player, "Stopped because the survivor died.", "died")
     end
 end)
-Events.OnGameStart.Add(function() states, resumed, bagsLoaded = {}, {}, {} end)
+local function releasePausedReloads()
+    for player,state in pairs(states) do
+        if state.pausedReload then Coexist.finishReload(player,state,false) end
+    end
+end
+if Events.OnDisconnect then Events.OnDisconnect.Add(releasePausedReloads) end
+if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(releasePausedReloads) end
+Events.OnGameStart.Add(function()
+    releasePausedReloads()
+    states, resumed, bagsLoaded = {}, {}, {}
+end)
 
 Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFor, setPhase=setPhase, ownBatch=ownBatch, supply=supply, loanFor=loanFor,
     care=care, lifestyleCare=lifestyleCare, lifestyleReady=lifestyleReady, painAvailable=painAvailable, earlySupply=earlyRecoverySupply,

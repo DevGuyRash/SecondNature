@@ -8,6 +8,7 @@ local Registry = require "AutoMindful/Registry"
 local Tiers = require "AutoMindful/TierTargets"
 local Theme = require "AutoMindful/Theme"
 local Log = require "AutoMindful/Log"
+local Books = require "AutoMindful/Books"
 
 local Jobs = {}
 
@@ -141,6 +142,15 @@ end
 local function addEntry(list, player, status, row, gate)
     local entry = row.entry
     local job = describe(player, status, entry, gate)
+    -- What the skill's book is doing for it: "Vol 2 read, x2.5 until level 4", "Reads Vol 3 next (upstairs)".
+    local book = entry.skills and Books.line(player, entry.skills[1])
+    if book then
+        job.sub = ((job.sub and job.sub ~= "") and (job.sub .. ". ") or "") .. book.text
+        if job.subSpans then
+            job.subSpans[#job.subSpans + 1] = {". ", Theme.colors.muted}
+            for _, span in ipairs(book.spans) do job.subSpans[#job.subSpans + 1] = span end
+        end
+    end
     job.id, job.mode, job.title = entry.id, entry.id, entry.title
     add(list, player, status, job, row.ok, row.reason)
 end

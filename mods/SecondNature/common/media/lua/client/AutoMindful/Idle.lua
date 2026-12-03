@@ -2,7 +2,8 @@
 -- and nobody at the controls for a while (Presence.policy.idle, or away).
 -- Quick and timely first, long last: eat and drink before night; build
 -- Mindfulness before stress, panic, pain or hunger come; keep carried bottles
--- full; read skill books (a read gives way when Mindfulness needs renewing). Each has its own switch, gives way to any need, danger or input like
+-- full; read skill books (for the plan's skills, then those trained by hand lately, then any in reach; a read
+-- gives way when Mindfulness needs renewing). Each has its own switch, gives way to any need, danger or input like
 -- the rest of Autopilot, and rests after it ends so it never flaps. Every
 -- choice and every skip is logged with its reason.
 local Clock = require "AutoMindful/Clock"
@@ -10,6 +11,7 @@ local Fluids = require "AutoMindful/Fluids"
 local Log = require "AutoMindful/Log"
 local Needs = require "AutoMindful/SurvivalNeeds"
 local Options = require "AutoMindful/Options"
+local Books = require "AutoMindful/Books"
 
 local Idle = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -120,7 +122,12 @@ activities[#activities + 1] = {id = "study", run = function(player, state, now)
     -- that care a minute to start, so the book is not picked up and put down again.
     local care = last and Idle.otherCare[last.cause]
     if care and now >= last.at and now - last.at < Idle.careRestMs then return false, "after-care" end
-    return P.study(player, state, now)
+    -- The plan's perks first, then those trained by hand lately (a walk to a known book is for someone away,
+    -- like any walk for something not yet needed), then any skill book in reach, as before.
+    local trips = Options.searchNearby() and R.away(player, now) and not R.backingOff(state, now)
+        and R.permit(player, state, "explore", now) and true or false
+    return Books.advance(player, state, now, {source = "idle", plan = Books.planPerks(state), recent = Options.idleBooks and Options.idleBooks() or false,
+        others = true, trips = trips})
 end}
 
 Idle.activities = activities

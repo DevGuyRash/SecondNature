@@ -1,6 +1,7 @@
 -- Turns live state into rows. Nothing here draws or stores anything: a section
 -- appears only while it has something to say.
 local Controller = require "AutoMindful/Controller"
+local Books = require "AutoMindful/Books"
 local Decisions = require "AutoMindful/DecisionHistory"
 local Jobs = require "AutoMindful/Jobs"
 local Log = require "AutoMindful/Log"
@@ -144,6 +145,12 @@ local function planRows(rows, status)
             spans[#spans + 1] = {entry.reason and Theme.plain(entry.reason) or "Next", colors.muted}
         end
         rows[#rows + 1] = {kind="text", spans=spans, text=Theme.joinSpans(spans), color=colors.muted}
+        -- Its skill book, as a chip under it: the volume read and the multiplier it set, or the one to read next.
+        if entry.book then
+            rows[#rows + 1] = {kind="chips", chips={{text=entry.book.text, color=entry.book.tone or colors.muted,
+                tip="A skill book sets an XP multiplier for the skill's levels: Vol 1 for levels 1 and 2, Vol 2 for 3 and 4, and so on. "
+                    .. "The multiplier ends at the top of the volume's levels. Books are read where they lie and put back."}}}
+        end
     end
     if plan.restoring then
         rows[#rows + 1] = {kind="text", text="Putting everything back as it was.", color=colors.muted}
@@ -300,6 +307,17 @@ function Views.now(window)
                 tone=job.disabled and colors.warn or job.tone and colors[job.tone], disabled=job.disabled, fraction=job.fraction,
                 color=job.color, icon=Theme.icon(job.icon),
                 onClick=function() window:chooseJob(job) end}
+        end
+    end
+    -- Skills trained by hand lately that it has no practice for: all it can do is read their books.
+    local untrained = Books.untrained(player, getTimestampMs())
+    if #untrained > 0 then
+        gap(rows, 5)
+        head(rows, "Skills it can only read for")
+        gap(rows, 5)
+        for _, skill in ipairs(untrained) do
+            rows[#rows + 1] = {kind="job", title=skill.title, sub="No practice for it yet. " .. skill.text, disabled=true,
+                tone=colors.muted, color=colors.muted, icon=Theme.icon(skill.id), onClick=function() end}
         end
     end
     Views.glances(rows, window, false)

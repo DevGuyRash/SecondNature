@@ -105,47 +105,89 @@ local function canCollect(player, entry)
         or player:getInventory():hasRoomFor(player, entry.item)
 end
 
--- A skill book worth reading now, by the game's own rules in ISReadABook:
--- the skill's next level lies within the book's levels, and its pages are not
--- all read yet by this survivor (the game keeps that count per book type).
--- nil and why not, or the book with what it teaches.
+-- The rule for which volume of a skill book is worth reading, kept once, by the game's own rules
+-- in ISReadABook: the skill's next level lies within the volume's levels, its pages are not all
+-- read yet by this survivor (the game keeps that count per book type), and the multiplier it sets
+-- is not already there. It reads a volume record, {fullType, skill, from, to, pages}, so an item
+-- in the world and a volume only known from its script (Books.lua) are judged by the same code.
+-- Returns what it teaches, or nil and why not.
+local volumeSlots = {[1] = "maxMultiplier1", [3] = "maxMultiplier2", [5] = "maxMultiplier3", [7] = "maxMultiplier4", [9] = "maxMultiplier5"}
+
+-- The multiplier the survivor has for the perk now (the game's own, 1 when none).
+function Supplies.multiplierOf(player, perk)
+    local ok, value = pcall(function() return player:getXp():getMultiplier(perk) end)
+    value = ok and tonumber(tostring(value)) or 1
+    return value > 0 and value or 1
+end
+
+function Supplies.volumeInfo(player, record)
+    local trained = SkillBook and SkillBook[record.skill]
+    if type(trained) ~= "table" or not trained.perk then return nil end
+    local pages = record.pages
+    if not pages or pages <= 0 then return nil, "no-pages" end
+    local level = player:getPerkLevel(trained.perk)
+    if record.from > level + 1 then return nil, "too-advanced" end
+    if record.to < level + 1 then return nil, "already-past" end
+    -- The survivor's own count: the game sets the book's from it before reading.
+    local read = player:getAlreadyReadPages(record.fullType) or 0
+    if read >= pages then return nil, "finished" end
+    -- What finishing it sets (ISReadABook:new picks it by the volume's first level) against what is set now.
+    local key = volumeSlots[record.from]
+    local multiplier = key and tonumber(trained[key]) or nil
+    local current = Supplies.multiplierOf(player, trained.perk)
+    if multiplier and current >= multiplier then return nil, "multiplied" end
+    local name = record.skill
+    pcall(function() name = trained.perk:getName() or name end)
+    local id = name
+    pcall(function() id = trained.perk:getId() or id end)
+    -- The XP still to earn inside its levels: what the multiplier would speed up.
+    local band
+    pcall(function()
+        local top = trained.perk:getTotalXpForLevel(record.to)
+        band = math.max(0, top - player:getXp():getXP(trained.perk))
+    end)
+    return {perk = trained.perk, perkId = tostring(id), skill = tostring(name), level = level, read = read, pages = pages,
+        from = record.from, to = record.to, fullType = record.fullType, volume = math.floor((record.from + 1) / 2),
+        multiplier = multiplier, current = current, bandXp = band}
+end
+
+-- A skill book worth reading now (see volumeInfo): nil and why not, or the book with what it teaches.
 function Supplies.skillBookInfo(player, item)
     if not instanceof(item, "Literature") then return nil end
     local trained = SkillBook and SkillBook[item:getSkillTrained()]
-    if not trained or not trained.perk then return nil end
-    local pages = item:getNumberOfPages()
-    if not pages or pages <= 0 then return nil, "no-pages" end
-    local level = player:getPerkLevel(trained.perk)
-    if item:getLvlSkillTrained() > level + 1 then return nil, "too-advanced" end
-    if item:getMaxLevelTrained() < level + 1 then return nil, "already-past" end
-    -- The survivor's own count: the game sets the book's from it before reading.
-    local read = player:getAlreadyReadPages(item:getFullType()) or 0
-    if read >= pages then return nil, "finished" end
-    local name = item:getSkillTrained()
-    pcall(function() name = trained.perk:getName() or name end)
-    return {item = item, perk = trained.perk, skill = tostring(name), level = level, read = read, pages = pages,
-        from = item:getLvlSkillTrained(), to = item:getMaxLevelTrained()}
+    if type(trained) ~= "table" or not trained.perk then return nil end
+    local entry, why = Supplies.volumeInfo(player, {fullType = item:getFullType(), skill = item:getSkillTrained(),
+        from = item:getLvlSkillTrained(), to = item:getMaxLevelTrained(), pages = item:getNumberOfPages()})
+    if entry then entry.item = item end
+    return entry, why
 end
 
 -- The skill book to read next: carried, in a carried bag, or in a container or
--- on the floor within reach (no walking). One already started first, then the
--- lowest levels, then one already in hand. counts says what was passed over.
-function Supplies.skillBook(player)
+-- on the floor within reach (no walking). Of the perks the caller prefers (filter.priority maps a
+-- perk to its place in line; filter.only drops the rest), the first; then one already started, the
+-- most the multiplier would save on the XP still to earn, the lowest levels, then one already in
+-- hand. counts says what was passed over.
+function Supplies.skillBook(player, filter)
     local counts = {seen = 0}
     if player:hasTrait(CharacterTrait.ILLITERATE) then return nil, counts, "illiterate" end
+    local priority = filter and filter.priority or {}
     local inventory, visited, best = player:getInventory(), {}, nil
     local function consider(item, owned)
         local entry, why = Supplies.skillBookInfo(player, item)
         if entry == nil and why == nil then return end
         counts.seen = counts.seen + 1
         if not entry then counts[why] = (counts[why] or 0) + 1; return end
+        if filter and filter.only and not priority[entry.perk] then counts.unwanted = (counts.unwanted or 0) + 1; return end
         local inHand = item:getContainer() == inventory
         if not inHand and (Grid.favorite(item) or not (owned or inventory:hasRoomFor(player, item))) then
             counts.blocked = (counts.blocked or 0) + 1
             return
         end
         entry.owned, entry.inHand = owned, inHand
-        local function key(e) return {e.read > 0 and 0 or 1, e.from, e.inHand and 0 or 1, e.owned and 0 or 1} end
+        local function key(e)
+            local worth = e.bandXp and e.multiplier and e.bandXp * (1 - e.current / e.multiplier) or 0
+            return {priority[e.perk] or 99, e.read > 0 and 0 or 1, -worth, e.from, e.inHand and 0 or 1, e.owned and 0 or 1}
+        end
         if best then
             local a, b = key(entry), key(best)
             for index = 1, #a do

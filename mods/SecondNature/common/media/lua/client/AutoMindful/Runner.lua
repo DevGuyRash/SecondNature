@@ -14,11 +14,12 @@ local Options = require "AutoMindful/Options"
 local Log = require "AutoMindful/Log"
 local Coexist = require "AutoMindful/Coexist"
 local Alerts = require "AutoMindful/Alerts"
+local Books = require "AutoMindful/Books"
 
 local Runner = {}
 local P -- the Controller's parts, bound once it has loaded
 
-function Runner.bind(parts) P = parts end
+function Runner.bind(parts) P = parts; Books.bind(parts) end
 
 -- A method set aside stays aside this long; a step that failed three times in a row is set aside.
 local blockMs, strikeLimit, retryFetchMs = 600000, 3, 15000
@@ -135,8 +136,8 @@ local function rankOf(plan, def, method, ctx, setup)
     local factor = ctx.perk and multiplier(ctx.player, ctx.perk) or 1
     local rate = seed.xp * factor / math.max(1, seed.ms)
     local measured = plan.rates[def.id .. ":" .. method.id .. ":" .. ctx.level]
-    if measured and measured.ms >= minMeasureMs then rate = measured.xp / measured.ms end
-    return rate
+    if measured and measured.ms >= minMeasureMs then return measured.xp / measured.ms, true end
+    return rate, false
 end
 
 -- The method that earns most among those that can run now: its setup, or nil with the reason
@@ -158,10 +159,10 @@ local function chooseMethod(ctx, plan, def)
                 if method.safe then safe, unsafe = guarded(ctx.player, "safe", method.safe, ctx, setup) end
                 if safe == false then why = why or unsafe
                 else
-                    local rank = rankOf(plan, def, method, ctx, setup)
+                    local rank, measured = rankOf(plan, def, method, ctx, setup)
                     -- A tie goes to the method that touches no ammunition.
                     local better = not best or rank > bestRank * 1.01 or (rank >= bestRank * 0.99 and method.ammo == false and best.method.ammo ~= false)
-                    if better then best, bestRank = {method = method, setup = setup}, rank end
+                    if better then best, bestRank = {method = method, setup = setup, rate = rank, measured = measured}, rank end
                 end
             else
                 why = why or reason
@@ -288,6 +289,14 @@ function Runner.supply(player, state, kind, exactContainer, confirmedOnly, local
     if not entry then
         if exactContainer or localOnly then return false end
         return P.beginExcursion(player, state, kind, false, nil, nil, confirmedOnly) == true
+    end
+    -- A skill book is read where it lies (at the shelf a trip came to, or beside the survivor) and put back
+    -- there, not carried about: the one reader borrows it through its loan.
+    if want.base == "book" then
+        local info = Supplies.skillBookInfo(player, entry.item)
+        if not info then return false end
+        info.owned, info.inHand = entry.owned, entry.item:getContainer() == player:getInventory()
+        return P.readBook(player, state, now(), info, {source = state.plan and "plan" or "idle"}) == true
     end
     local activity = state.plan and state.plan.focus or "reloading"
     return Runner.collect(player, state, {entry}, "Collecting " .. want.label .. ".", activity)
@@ -729,7 +738,9 @@ function Runner.status(player, state)
     if not plan then return nil end
     local result = {ids = Runner.ids(plan), entries = {}, notes = plan.notes, stage = plan.stage, pin = plan.pin}
     for _, entry in ipairs(plan.entries) do
-        result.entries[#result.entries + 1] = {id = entry.id, status = entry.status, reason = entry.reason, goal = entry.goal}
+        local def = Registry.get(entry.id)
+        result.entries[#result.entries + 1] = {id = entry.id, status = entry.status, reason = entry.reason, goal = entry.goal,
+            book = def and def.skills and Books.line(player, def.skills[1]) or nil}
     end
     local current = plan.current
     if current then
@@ -742,6 +753,25 @@ function Runner.status(player, state)
     end
     result.restoring = state.restoreStep ~= nil
     return result
+end
+
+-- Skill books for the plan's perks. Before the entry trains, when reading pays (the benefit test,
+-- from the rate training would earn: measured, else the game's own timings with the perk's boost
+-- factor); at any wait, when nothing can train, whatever the plan's perks have. True when it started
+-- reading or walking to a book.
+local function readBooks(player, state, plan, entry, ctx, choice, at)
+    local walks = Options.searchNearby()
+    local started, why
+    if choice then
+        local rate = choice.rate and (choice.measured and choice.rate or choice.rate * Books.seedFactor(player, ctx.perk))
+        started, why = Books.advance(player, state, at, {source = "plan", plan = ctx.perk and {ctx.perk} or {}, trips = walks,
+            worth = function(info) return Books.worth(player, info, rate, entry.goal) end})
+    else
+        started, why = Books.advance(player, state, at, {source = "plan", plan = Books.planPerks(state), trips = walks, waiting = true})
+    end
+    entry.books = why
+    if started then setStatus(entry, "running", choice and "Reading a skill book first" or "Reading a skill book while it waits") end
+    return started
 end
 
 -- The slot Recovery gives the plan, after every care step: a pending restore first, then one
@@ -814,7 +844,8 @@ function Runner.advance(player, state, at)
         local ok, reason = def.ready(ctx)
         if not ok then
             setStatus(entry, "waiting", reason)
-            return false
+            -- Its gate is closed: the wait is the time to read.
+            return readBooks(player, state, plan, entry, ctx, nil, at)
         end
     end
     local choice, why = chooseMethod(ctx, plan, def)
@@ -842,8 +873,11 @@ function Runner.advance(player, state, at)
                 end
             end
         end
-        return false
+        -- Nothing to train with and nothing to fetch for it: reading fills the wait.
+        return readBooks(player, state, plan, entry, ctx, nil, at)
     end
+    -- Training can run: first, the volume that would speed it up, if it pays.
+    if readBooks(player, state, plan, entry, ctx, choice, at) then return true end
     local setup = choice.setup
     if setup.gather and #setup.gather > 0 then
         local activity = def.id

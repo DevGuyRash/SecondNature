@@ -89,8 +89,10 @@ end
 -- Called both by normal polling and at the native stop boundary. A real
 -- Escape in the world is a stop; Escape dismissing an inspection is not.
 local function sampleInspection(player, state, queue, now)
+    -- Every job needs to know how long the player has been idle: a map or menu left open by
+    -- somebody who walked away is no reason to wait (ActionYield.attending).
+    Presence.observe(player,now)
     if state.pausedReload and not (state.active and state.recovery) then
-        Presence.observe(player,now)
         state.contextVisible=ActionYield.contextOpen(player)
     end
     if state.uiQueueHead ~= queue[1] or (state.paperMapOpen and player:pressedCancelAction()) then

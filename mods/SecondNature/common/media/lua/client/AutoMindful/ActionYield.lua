@@ -263,6 +263,7 @@ local function visibleOptions(menu)
 end
 
 function ActionYield.contextOpen(player)
+    if getTimestampMs and not ActionYield.attending(player, getTimestampMs()) then return false end
     local menu = getPlayerContextMenu and getPlayerContextMenu(player:getPlayerNum())
     if visibleOptions(menu) then return true end
     -- In single-menu mode the root can be hidden while a submenu is open.
@@ -274,27 +275,25 @@ function ActionYield.contextOpen(player)
     return false
 end
 
--- Stock map reading ends its timed action before the map closes. Paper maps
--- are nonmodal windows, unlike a true blocking dialog. Neither the minimap
--- nor an always-open inventory panel is evidence of a player taking over.
--- Windows the player reads or works in (the stock ones that are not modal): open, they
--- mean somebody is looking, like a map. Inventory panes are always up and do not count.
-local inspectWindows = {ISCharacterInfoWindow=true, ISVehicleMechanics=true, ISHandcraftWindow=true,
-    ISBuildWindow=true, ISBaseEntityWindow=true, ISEntityWindow=true, ISEntityTabWindow=true}
-
--- The panel's own class or one it derives from (the game's derive sets each class as the
--- metatable of the next), so a mod's or the game's subclass of one counts too.
-local function inspectWindow(panel)
-    local class = panel and getmetatable(panel)
-    for _ = 1, 12 do
-        if type(class) ~= "table" then return false end
-        if inspectWindows[rawget(class, "Type") or false] then return true end
-        class = getmetatable(class)
-    end
-    return false
+-- Whether the player is at the controls: any input in the last 15 seconds (after I am
+-- going AFK, only deliberate input: a key, a click, a step). A map, a dialog or a
+-- right-click menu left open by somebody who has walked away is no reason to wait (the
+-- user: "the design should go off whether or not I'm afk in the map for like 10-15s or
+-- so without moving", and "even leaving anything open at all while I'm afk is a death
+-- sentence"). Ordinary windows (skills, crafting, building, mechanics, loot and
+-- inventory panes) never count: they are often left open while Second Nature works.
+ActionYield.attentionMs = 15000
+function ActionYield.attending(player, now)
+    local Presence = require "AutoMindful/Presence"
+    local idle = Presence.pinned(player) and Presence.quietMs(player, now) or Presence.aloneMs(player, now)
+    return idle < ActionYield.attentionMs
 end
 
+-- Stock map reading ends its timed action before the map closes. Paper maps are
+-- nonmodal windows, unlike a true blocking dialog. Only a map or a modal dialog in use
+-- (see attending) is evidence of the player looking at something instead of the world.
 function ActionYield.inspecting(player, state, now)
+    if not ActionYield.attending(player, now) then state.paperMapOpen = false; return false end
     local index = player:getPlayerNum()
     local world = ISWorldMap_instance
     if world and world.playerNum == index and world:isVisible() then return true end
@@ -312,8 +311,7 @@ function ActionYield.inspecting(player, state, now)
     for i = 0, elements:size()-1 do
         local element = elements:get(i)
         local panel = element and element.getTable and element:getTable()
-        local owner = panel and (panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum
-            or (inspectWindows[panel.Type or false] or inspectWindow(panel)) and (panel.playerNum or index))
+        local owner = panel and panel.Type == "ISMapWrapper" and panel.mapUI and panel.mapUI.playerNum
         if owner == index and not panel.isCollapsed and panel:isReallyVisible() then
             state.paperMapOpen = true
             break

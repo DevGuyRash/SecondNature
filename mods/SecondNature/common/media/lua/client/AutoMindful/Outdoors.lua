@@ -106,6 +106,8 @@ Outdoors.zombiesWithin = zombiesWithin
 function Outdoors.observe(player, now)
     local m = mine(player)
     if m.at and now >= m.at and now - m.at < 1000 then return end
+    -- Not watched for a while (no job running, a long pause): that stretch says nothing about quiet.
+    if m.at and (now < m.at or now - m.at > 15000) then m.since = now end
     m.at = now
     if not m.since or now < m.since then m.since = now end
     local level = Danger.read(player)
@@ -148,17 +150,21 @@ end
 -- May a trip go outside now, for this purpose ("yard", "vehicle" or "building")? True, or false and
 -- why. Never while chased or with zombies in view; the rest is the "Outdoor trips" setting:
 -- never | when quiet | always (always still never without light while the player is away).
-function Outdoors.gate(player, now, purpose)
+function Outdoors.gate(player, now, purpose, critical)
     local s = Outdoors.settings()
     local m = mine(player)
     local kind, reason
+    -- A survivor dying of thirst or hunger may step into the yard (a rain barrel, a crate) the moment nothing is in
+    -- view: no quiet spell, no light, not even a pause after a follower. Never against "Never", and cars and other
+    -- buildings still wait.
+    local urgent = critical == true and purpose == "yard"
     if s.trips == "never" then kind, reason = "off", "outdoor trips are off"
-    elseif m.pausedUntil and now < m.pausedUntil then
+    elseif m.pausedUntil and now < m.pausedUntil and not urgent then
         kind, reason = "paused", "something followed the survivor in, so outdoor trips are paused"
     else
         local level, why = Danger.read(player)
         if level ~= "clear" then kind, reason = "danger", why or "zombies are close"
-        else
+        elseif not urgent then
             local away = awayNow(player, now)
             -- The player's own eyes are the light while the player is here.
             if away and Outdoors.light() ~= true then kind, reason = "dark", "it is too dark to go out while nobody is watching"
@@ -176,6 +182,18 @@ function Outdoors.gate(player, now, purpose)
     end
     note(player, purpose, kind, reason)
     return kind == nil, reason
+end
+
+-- Where a source stands relative to the building the survivor is in: nil (in it, or the survivor is outdoors
+-- already), "yard" (in the open), "building" (in another place), or "forbidden" (another building while that
+-- option is off).
+function Outdoors.classify(here, source)
+    if not here or not source or not Places.at(here) then return nil end
+    if Places.together(here, source) then return nil end
+    local room = call(source, "getRoom")
+    if not (room and call(room, "getRoomDef")) then return "yard" end
+    if not Outdoors.settings().buildings then return "forbidden" end
+    return "building"
 end
 
 function Outdoors.pause(player, now, ms, why)
@@ -220,22 +238,30 @@ function Outdoors.vehicleTiles(vehicle)
     return tiles
 end
 
--- Vehicles standing within `distance` tiles of a place's doors. "Whole rooms and vehicles": a car
--- counts when any of its tiles is that near; "exact tiles": only its own square.
+-- Vehicles standing outside the place, within `distance` tiles of its doors. A car inside it (a garage) is an
+-- indoor target and is read with the rooms. "Whole rooms and vehicles": a car counts when any of its tiles is
+-- that near and all of it is read; "exact tiles": only its storage within the distance is.
 function Outdoors.vehiclesByDoors(player, scope, distance, area)
     local place = scope and scope.place
     if not place or not distance or distance <= 0 or #Places.doors(place) == 0 then return {} end
-    return Outdoors.vehicles(player, function(vehicle, square)
+    local function near(tile)
+        local door, away = Places.nearestDoor(place, tile:getX(), tile:getY())
+        return door ~= nil and away <= distance and tile:getZ() == door.z
+    end
+    local found = Outdoors.vehicles(player, function(vehicle, square)
+        local room = call(square, "getRoom")
+        local def = room and call(room, "getRoomDef")
+        if def and place.byDef[def] then return false end
         -- A car well beyond a car's length from the reach is not worth reading the parts of.
         local _, centre = Places.nearestDoor(place, square:getX(), square:getY())
         if not centre or centre > distance + 8 then return false end
-        local tiles = area == "tiles" and {square} or Outdoors.vehicleTiles(vehicle)
-        for _, tile in ipairs(tiles) do
-            local door, away = Places.nearestDoor(place, tile:getX(), tile:getY())
-            if door and away <= distance and tile:getZ() == door.z then return true end
+        for _, tile in ipairs(Outdoors.vehicleTiles(vehicle)) do
+            if near(tile) then return true end
         end
         return false
     end)
+    if area == "tiles" then for _, car in ipairs(found) do car.within = near end end
+    return found
 end
 
 -- Vehicles that have any storage tile within `radius` of a point, on its floor.
@@ -266,17 +292,34 @@ function Outdoors.vehicleOpening(player, vehicle, door)
             and not hasKey and call(vehicle, "isKeysInIgnition") ~= true then
         return nil, "its alarm would sound"
     end
+    -- The game locks a trunk through its door part (ISVehicleMenu.onToggleTrunkLocked): the part's own state.
     local locked = call(leaf, "isLocked") == true
-        or (call(door, "getId") == "TrunkDoor" and call(vehicle, "isTrunkLocked") == true)
     if locked and not hasKey then return nil, "it is locked and the survivor has no key to it" end
     return {door = door, unlock = locked}
 end
 
--- The actions that open that door from beside the car (unlocking first with the key).
+-- The actions that open that door from beside the car (unlocking first with the key). Each looks again when it
+-- begins: the key may have left the inventory since the choice, and the game sounds the alarm when its open
+-- action finishes without one, even for a door that stayed locked.
 function Outdoors.openActions(player, vehicle, opening)
     local actions = {}
-    if opening.unlock and ISUnlockVehicleDoor then actions[#actions + 1] = ISUnlockVehicleDoor:new(player, opening.door) end
-    if ISOpenVehicleDoor then actions[#actions + 1] = ISOpenVehicleDoor:new(player, vehicle, opening.door) end
+    local function guard(action)
+        local start = action.start
+        function action:start(...)
+            if not Outdoors.vehicleOpening(player, vehicle, opening.door) then
+                -- Nothing is done, and the action ends as an ordinary one: the arrival check finds the door shut and
+                -- sets the car aside. (Stopping it would read as an interrupted walk.)
+                self.autoMindfulVetoed = true
+                function self:complete() return true end
+                if self.forceComplete then self:forceComplete() elseif self.action and self.action.forceComplete then self.action:forceComplete() end
+                return
+            end
+            if start then return start(self, ...) end
+        end
+        return action
+    end
+    if opening.unlock and ISUnlockVehicleDoor then actions[#actions + 1] = guard(ISUnlockVehicleDoor:new(player, opening.door)) end
+    if ISOpenVehicleDoor then actions[#actions + 1] = guard(ISOpenVehicleDoor:new(player, vehicle, opening.door)) end
     return actions
 end
 
@@ -308,28 +351,180 @@ function Outdoors.exitLeg(player, target)
     local door = Places.nearestDoor(place, target.square:getX(), target.square:getY())
     if not door then return nil end
     local inside, outside = squareAt(door.x, door.y, door.z), squareAt(door.ox, door.oy, door.z)
-    local object = inside and outside and call(inside, "getDoorTo", outside)
-    if not object then return nil end
+    if not outside then return nil end
+    -- A gap with no wall has no door to shut; the walk out is the same.
+    local object = inside and call(inside, "getDoorTo", outside) or nil
     return {outside = outside, door = object, x = door.x, y = door.y, z = door.z, ox = door.ox, oy = door.oy}
-end
-
--- The tile inside that door and the door, for the way back in: walk to the tile, shut the door.
-function Outdoors.returnLeg(exit)
-    local inside, outside = squareAt(exit.x, exit.y, exit.z), squareAt(exit.ox, exit.oy, exit.z)
-    local object = inside and outside and call(inside, "getDoorTo", outside)
-    if not object then return nil end
-    return {inside = inside, door = object}
 end
 
 -- The actions a trip outside stops to do, beside the walks.
 local stops = {ISOpenCloseDoor = true, ISOpenVehicleDoor = true, ISUnlockVehicleDoor = true, ISCloseVehicleDoor = true}
 function Outdoors.stopAction(action) return action ~= nil and stops[action.Type] == true end
 
--- A close action for a door the survivor has just walked through (open now, whether it was shut or
--- left open before): the game's own open-or-close action.
+-- Shuts a door, reading its state when the action begins and again when it completes: the game's own action
+-- toggles, so an open door is shut and a shut one (the survivor went another way, somebody shut it first) is
+-- left alone, never opened.
 function Outdoors.closeDoor(player, door)
     if not door or not ISOpenCloseDoor then return nil end
-    return ISOpenCloseDoor:new(player, door)
+    local action = ISOpenCloseDoor:new(player, door)
+    local start = action.start
+    function action:start(...)
+        if call(self.item, "IsOpen") ~= true then
+            self.autoMindfulShut = true
+            if self.forceComplete then self:forceComplete()
+            elseif self.action and self.action.forceComplete then self.action:forceComplete() end
+            return
+        end
+        if start then return start(self, ...) end
+    end
+    function action:complete()
+        if call(self.item, "IsOpen") == true then self.item:ToggleDoor(self.character) end
+        return true
+    end
+    return action
+end
+
+-- ---------------------------------------------------------- what a trip opened
+-- Every door the survivor opens on the way (the way out, the way into another building, the doors between rooms)
+-- is told apart by watching: a door seen shut beside the survivor, then crossed. The ledger is kept with the
+-- survivor (it is saved with them), so a Stop, a danger that parks the walk home, or a load in the middle does
+-- not forget what is open. Doors are kept as the two tiles either side; cars as the vehicle and its door part.
+
+local function worldHours()
+    local ok, hours = pcall(function() return getGameTime():getWorldAgeHours() end)
+    return ok and num(hours) or nil
+end
+
+function Outdoors.ledger(player)
+    local data = call(player, "getModData")
+    if type(data) ~= "table" then return {doors = {}, cars = {}} end
+    local ledger = data.AutoMindfulOpened
+    if type(ledger) ~= "table" then ledger = {doors = {}, cars = {}}; data.AutoMindfulOpened = ledger end
+    ledger.doors, ledger.cars = ledger.doors or {}, ledger.cars or {}
+    return ledger
+end
+
+local function doorKey(ax, ay, bx, by, z)
+    if ax > bx or (ax == bx and ay > by) then ax, ay, bx, by = bx, by, ax, ay end
+    return ax .. ":" .. ay .. "|" .. bx .. ":" .. by .. "|" .. z
+end
+
+function Outdoors.noteDoor(player, a, b, home)
+    local ledger = Outdoors.ledger(player)
+    local key = doorKey(a.x, a.y, b.x, b.y, a.z)
+    for _, entry in ipairs(ledger.doors) do if entry.key == key then return end end
+    local da = home and ((a.x - home.x) ^ 2 + (a.y - home.y) ^ 2) or 0
+    local db = home and ((b.x - home.x) ^ 2 + (b.y - home.y) ^ 2) or 1
+    local near = da <= db and a or b
+    ledger.doors[#ledger.doors + 1] = {key = key, ax = a.x, ay = a.y, bx = b.x, by = b.y, z = a.z, hx = near.x, hy = near.y,
+        hours = worldHours()}
+end
+
+function Outdoors.noteCar(player, vehicle, part)
+    local ledger = Outdoors.ledger(player)
+    local id, door = num(call(vehicle, "getId")), call(part, "getId")
+    if not id or not door then return end
+    for _, entry in ipairs(ledger.cars) do if entry.id == id and entry.door == door then return end end
+    ledger.cars[#ledger.cars + 1] = {id = id, door = door, hours = worldHours()}
+end
+
+-- Called every update during a trip outside: sees doors beside the survivor, and the one just crossed.
+function Outdoors.watchDoors(player, trip)
+    local sq = call(player, "getSquare")
+    if not sq then return end
+    local x, y, z = sq:getX(), sq:getY(), sq:getZ()
+    local last = trip.lastSq
+    if last and last.x == x and last.y == y and last.z == z then return end
+    trip.doorSeen = trip.doorSeen or {}
+    if last and last.z == z and math.abs(last.x - x) + math.abs(last.y - y) == 1 then
+        local prev = squareAt(last.x, last.y, z)
+        if prev and call(prev, "isDoorTo", sq) == true and trip.doorSeen[doorKey(last.x, last.y, x, y, z)] == false then
+            Outdoors.noteDoor(player, last, {x = x, y = y, z = z}, trip.origin)
+        end
+    end
+    trip.lastSq = {x = x, y = y, z = z}
+    for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+        local other = squareAt(x + d[1], y + d[2], z)
+        if other and call(sq, "isDoorTo", other) == true then
+            local door = call(sq, "getDoorTo", other)
+            if door then trip.doorSeen[doorKey(x, y, x + d[1], y + d[2], z)] = call(door, "IsOpen") == true end
+        end
+    end
+end
+
+local function doorOf(entry)
+    local a, b = squareAt(entry.ax, entry.ay, entry.z), squareAt(entry.bx, entry.by, entry.z)
+    return a and b and call(a, "getDoorTo", b) or nil
+end
+
+local function vehicleById(id)
+    local found
+    Outdoors.vehicles(nil, function(vehicle)
+        if not found and num(call(vehicle, "getId")) == id then found = vehicle end
+        return false
+    end)
+    return found
+end
+
+-- The actions that put back everything on the ledger within reach of the survivor, nearest first: to the tile on the
+-- home side of each door and shut it (each reads the door when it begins), and a car's door from beside the car.
+-- allowCars: whether the survivor may go out to a car. Entries long out of reach or old are dropped.
+function Outdoors.closeLegs(player, allowCars)
+    local ledger = Outdoors.ledger(player)
+    local hx, hy = call(player, "getX"), call(player, "getY")
+    hx, hy = num(hx), num(hy)
+    local hours, list, actions = worldHours(), {}, {}
+    for index = #ledger.doors, 1, -1 do
+        local entry = ledger.doors[index]
+        if (hours and entry.hours and hours - entry.hours > 6) or not doorOf(entry) then table.remove(ledger.doors, index)
+        else list[#list + 1] = {entry = entry, away = hx and ((entry.hx - hx) ^ 2 + (entry.hy - hy) ^ 2) or 0} end
+    end
+    table.sort(list, function(a, b) return a.away < b.away end)
+    local count = 0
+    for _, item in ipairs(list) do
+        local entry = item.entry
+        local tile = squareAt(entry.hx, entry.hy, entry.z)
+        local door = doorOf(entry)
+        if tile and door and item.away <= 900 and ISWalkToTimedAction then
+            local walk = ISWalkToTimedAction:new(player, tile)
+            walk.autoMindfulLeg = true
+            actions[#actions + 1] = walk
+            actions[#actions + 1] = Outdoors.closeDoor(player, door)
+            count = count + 1
+        end
+    end
+    for index = #ledger.cars, 1, -1 do
+        local entry = ledger.cars[index]
+        local vehicle = vehicleById(entry.id)
+        local part = vehicle and call(vehicle, "getPartById", entry.door)
+        if not part or (hours and entry.hours and hours - entry.hours > 6) then table.remove(ledger.cars, index)
+        elseif allowCars and call(call(part, "getDoor"), "isOpen") == true and ISPathFindAction then
+            local area = call(part, "getArea")
+            if area then
+                local walk = ISPathFindAction:pathToVehicleArea(player, vehicle, area)
+                if walk then walk.autoMindfulLeg = true; actions[#actions + 1] = walk end
+                for _, close in ipairs(Outdoors.closeActions(player, {part})) do actions[#actions + 1] = close end
+                count = count + 1
+            end
+        end
+    end
+    return actions, count
+end
+
+-- What is still open on the ledger, shut ones removed.
+function Outdoors.settle(player)
+    local ledger = Outdoors.ledger(player)
+    for index = #ledger.doors, 1, -1 do
+        local door = doorOf(ledger.doors[index])
+        if not door or call(door, "IsOpen") ~= true then table.remove(ledger.doors, index) end
+    end
+    for index = #ledger.cars, 1, -1 do
+        local entry = ledger.cars[index]
+        local vehicle = vehicleById(entry.id)
+        local part = vehicle and call(vehicle, "getPartById", entry.door)
+        if not part or call(call(part, "getDoor"), "isOpen") ~= true then table.remove(ledger.cars, index) end
+    end
+    return #ledger.doors + #ledger.cars
 end
 
 -- ---------------------------------------------------------------- walking
@@ -367,17 +562,14 @@ end
 -- were chosen by. Returns true, how far and the limit, when the walk is longer than a route may be.
 function Outdoors.overBudget(player, trip)
     local x, y, z = num(call(player, "getX")), num(call(player, "getY")), num(call(player, "getZ"))
-    if not x or not y or not trip.radius then return false end
+    if not x or not y or not trip.routeLimit then return false end
     local from = trip.walkFrom
     trip.walkFrom = {x = x, y = y, z = z}
     if from then
-        local step = math.sqrt((x - from.x) ^ 2 + (y - from.y) ^ 2)
-        -- A flight of stairs is a change of floor, not a long way: 12 tiles a floor, as the walk ranks floors.
-        if z and from.z and z ~= from.z then step = step + 12 * math.abs(z - from.z) end
-        trip.walked = (trip.walked or 0) + step
+        trip.walked = (trip.walked or 0) + math.sqrt((x - from.x) ^ 2 + (y - from.y) ^ 2)
     end
-    local limit = 2 * trip.radius + 2
-    return (trip.walked or 0) > limit, trip.walked or 0, limit
+    local limit = trip.routeLimit
+    return limit ~= nil and (trip.walked or 0) > limit, trip.walked or 0, limit or 0
 end
 
 -- ---------------------------------------------------------------- followed

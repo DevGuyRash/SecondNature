@@ -35,6 +35,11 @@ local function shelf(x,y,z,explored)
     function object:getSquare() return self.square end
     function object:getMasterObject() return self end
     function object:hasWater() return false end
+    function object:getObjectName() return "IsoObject" end
+    function object:getSprite()
+        return {getName=function() return "crate_01" end, getProperties=function() return {get=function() return nil end} end}
+    end
+    function c:getParent() return object end
     function object:getContainerCount() return #self.containers end
     function object:getContainerByIndex(i) return self.containers[i+1] end
     c.square.objects[#c.square.objects+1]=object
@@ -44,9 +49,42 @@ local walkSpeed=1
 function getGameSpeed() return walkSpeed end
 UIManager={getSpeedControls=function() return {SetCurrentGameSpeed=function(_,value) walkSpeed=value end} end}
 BehaviorResult={Failed="Failed"}
-local standing={}
+-- A walk is the survivor carried tile by tile (as the game samples it), a closed door opened as it goes through;
+-- another floor, a jump. The game's door action toggles: its guard (Outdoors.closeDoor) is what is under test.
+-- The way between the regions of the test world goes through its doors: hall to yard at (9,7)|(10,7), yard to the
+-- shop next door at (14,7)|(15,7).
+local gates={{9,7,10,7},{14,7,15,7}}
+local function region(x) return x<=9 and 0 or x<=14 and 1 or 2 end
+local function stepTo(p,square)
+    local at=p:getSquare()
+    local x,y,z=at:getX(),at:getY(),at:getZ()
+    local trip=function() local st=C.stateFor(p); return st.active and st.excursion end
+    local tx,ty,tz=square:getX(),square:getY(),square:getZ()
+    -- Another floor: the stairs are not modelled, the survivor is on the other floor at the same place.
+    -- (Down at once, up at the end: the doors are on the ground floor.)
+    local final=square
+    if z>tz then z=tz; p.square=World.square(x,y,z) elseif z<tz then tz=z; square=World.square(square:getX(),square:getY(),z) end
+    local points,r1,r2={},region(x),region(tx)
+    if r1<r2 then for g=r1+1,r2 do points[#points+1]={gates[g][1],gates[g][2]}; points[#points+1]={gates[g][3],gates[g][4]} end
+    elseif r1>r2 then for g=r1,r2+1,-1 do points[#points+1]={gates[g][3],gates[g][4]}; points[#points+1]={gates[g][1],gates[g][2]} end end
+    points[#points+1]={tx,ty}
+    if trip() then Outdoors.watchDoors(p,trip()) end
+    for _,point in ipairs(points) do
+        while x~=point[1] or y~=point[2] do
+            local nx,ny=x,y
+            if x~=point[1] then nx=x+(point[1]>x and 1 or -1) else ny=y+(point[2]>y and 1 or -1) end
+            local from,to=World.square(x,y,z),World.square(nx,ny,z)
+            local door=from:isDoorTo(to) and from:getDoorTo(to)
+            if door then door.open=true end
+            p.square=to
+            if trip() then Outdoors.watchDoors(p,trip()) end
+            x,y=nx,ny
+        end
+    end
+    p.square=final
+end
 ISWalkToTimedAction={new=function(_,p,square)
-    local action=T.action(p,"ISWalkToTimedAction",function() if not p.pathBlocked then p.square=square end end)
+    local action=T.action(p,"ISWalkToTimedAction",function() if not p.pathBlocked then stepTo(p,square) end end)
     action.location=square
     function action:isValid() return walkSpeed<=2 end
     function action:start() end
@@ -55,10 +93,17 @@ end}
 -- The game's open-or-close action: it toggles whatever it is given.
 local doorLog={}
 ISOpenCloseDoor={new=function(_,p,door)
-    local action=T.action(p,"ISOpenCloseDoor",function()
-        doorLog[#doorLog+1]={x=p:getSquare():getX(),y=p:getSquare():getY(),crouched=p.sneaking==true}
+    local action
+    action=T.action(p,"ISOpenCloseDoor",function()
+        local was=door:IsOpen()
+        action:complete()
+        if was and not door:IsOpen() then
+            doorLog[#doorLog+1]={x=p:getSquare():getX(),y=p:getSquare():getY(),crouched=p.sneaking==true}
+            if p.onDoorShut then p.onDoorShut() end
+        end
     end)
     action.item=door
+    function action:complete() self.item:ToggleDoor(self.character) return true end
     return action
 end}
 luautils={}
@@ -114,8 +159,11 @@ local function begin(p,away)
 end
 -- The survivor's own clock: a quiet minute is a minute of ticks, however long the test is.
 local function quiet(p,seconds)
-    T.now=T.now+seconds*1000
-    Outdoors.observe(p,T.now)
+    local left=seconds
+    while left>0 do
+        local step=math.min(left,10)
+        T.now=T.now+step*1000; Outdoors.observe(p,T.now); left=left-step
+    end
 end
 local function outside(p) return p:getSquare():getX()>=10 end
 
@@ -220,7 +268,7 @@ for _,where in ipairs({"outside","inside"}) do
         begin(p,away)
         Outdoors.observe(p,T.now); quiet(p,125)
         local state=C.stateFor(p)
-        local went,followed=false,false
+        local went,followed,walks0,doors0=false,false,0,0
         for _=1,120 do
             T.tick(p)
             if not away then Recovery.setAway(p,state,false) end
@@ -228,6 +276,7 @@ for _,where in ipairs({"outside","inside"}) do
             local ready=where=="outside" and count(p,"eat")>=1 or where=="inside" and #doorLog==2
             if went and ready and not followed then
                 followed=true
+                walks0,doors0=count(p,"ISWalkToTimedAction"),count(p,"ISOpenCloseDoor")
                 p.zombies=1
                 zombie(p:getSquare():getX()+3,p:getSquare():getY())
             end
@@ -243,7 +292,7 @@ for _,where in ipairs({"outside","inside"}) do
         else assert(text:find("Shutting itself in a room",1,true),text) end
         assert(Outdoors.paused(p,T.now) and not Outdoors.gate(p,T.now,"yard"),"outdoor trips pause for a long while")
         assert(Outdoors.paused(p,T.now+19*60000) and not Outdoors.paused(p,T.now+21*60000),"for about twenty minutes")
-        local before,doors=count(p,"ISWalkToTimedAction"),count(p,"ISOpenCloseDoor")
+        local before,doors=walks0,doors0
         for _=1,16 do T.tick(p) end
         if away then
             assert(count(p,"ISWalkToTimedAction")==before,"away: it keeps still, it does not lead the zombie anywhere: "..label)
@@ -296,9 +345,19 @@ local carLog={}
 ISPathFindAction={pathToVehicleArea=function(_,p,vehicle,area)
     return T.action(p,"ISPathFindAction",function() p.square=vehicle:getSquareForArea(area) end)
 end}
-ISUnlockVehicleDoor={new=function(_,p,part) return T.action(p,"ISUnlockVehicleDoor",function() part.leaf.locked=false; carLog[#carLog+1]="unlock" end) end}
-ISOpenVehicleDoor={new=function(_,p,vehicle,part) return T.action(p,"ISOpenVehicleDoor",function()
-    if not part.leaf.locked then part.leaf.open=true end; carLog[#carLog+1]="open" end) end}
+-- The game's actions do their work in complete(); Outdoors may end one early without that.
+ISUnlockVehicleDoor={new=function(_,p,part)
+    local a
+    a=T.action(p,"ISUnlockVehicleDoor",function() a:complete() end)
+    function a:complete() part.leaf.locked=false; carLog[#carLog+1]="unlock"; return true end
+    return a
+end}
+ISOpenVehicleDoor={new=function(_,p,vehicle,part)
+    local a
+    a=T.action(p,"ISOpenVehicleDoor",function() a:complete() end)
+    function a:complete() if not part.leaf.locked then part.leaf.open=true end; carLog[#carLog+1]="open"; return true end
+    return a
+end}
 ISCloseVehicleDoor={new=function(_,p,vehicle,part) return T.action(p,"ISCloseVehicleDoor",function() part.leaf.open=false; carLog[#carLog+1]="close" end) end}
 local function newCar(x,y)
     local center,area=World.square(x,y,0),World.square(x+1,y,0)
@@ -324,6 +383,7 @@ local function newCar(x,y)
     function door:getDoor() return self.leaf end
     function door:getInventoryItem() return {} end
     function door:getVehicle() return vehicle end
+    function door:getArea() return "TruckBed" end
     vehicle.doorPart=door
     local c=T.container(x+1,y)
     c.square=area
@@ -441,7 +501,7 @@ do
         World.room(rec,"shop",15,4,5,5,0)
         local p=survivor(); p.values.HUNGER=.5
         local origin=p:getSquare()
-        local shelfNext=shelf(17,6,0)
+        local shelfNext=shelf(17,7,0)
         T.add(shelfNext,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
         p.available={shelfNext}
         Options.searchBuildings=function() return searchNext end
@@ -456,7 +516,7 @@ do
         end
         if searchNext then
             assert(went and count(p,"eat")>=1,"on: the next building is searched, by going out")
-            assert(#doorLog==2 and p:getSquare()==origin,"the door shut behind it going out and coming in, and home")
+            assert(#doorLog==2 and p:getSquare()==origin,"the door shut behind it going out and coming in, and home: "..#doorLog.." at "..p:getSquare():getX()..","..p:getSquare():getY())
         else
             assert(not went and count(p,"eat")==0,"off by default: only the building the survivor is in")
         end
@@ -514,3 +574,244 @@ do
     C.stop(p)
 end
 print("PASS a walk more than twice the search radius long puts the target out of reach")
+
+-- ======================================================================= after the reviews
+local ScoutMemory=require "AutoMindful/ScoutMemory"
+local function doorBetween(x1,y1,x2,y2,z) return World.square(x1,y1,z or 0):getDoorTo(World.square(x2,y2,z or 0)) end
+
+-- A remembered yard crate is still outside: the setting, and the shutting of the door, apply to it as to one just found.
+for _,mode in ipairs({"never","always"}) do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.5; p.hungerMoodle=3
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    Outdoors.forget(p); doorLog={}
+    setting.trips=mode
+    begin(p,true)
+    local state=C.stateFor(p)
+    state.scoutMemory=state.scoutMemory or {}
+    local object=crate.square.objects[#crate.square.objects]
+    local instance=instanceof
+    function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
+    local seeded=ScoutMemory.remember(state.scoutMemory,{kind="food",object=object,square=crate.square,container=crate},T.now)
+    assert(seeded,"seeded")
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local went=false
+    for _=1,60 do T.tick(p); if p:getSquare():getX()>=10 then went=true end end
+    if mode=="never" then
+        assert(not went and count(p,"eat")==0,"outdoor trips never: a remembered crate in the yard is left alone")
+    else
+        assert(went and count(p,"eat")>=1 and #doorLog==2,"always: the same crate, the door shut behind it both ways")
+    end
+    C.stop(p)
+    instanceof=instance
+end
+setting.trips="quiet"
+print("PASS a remembered crate in the yard obeys the outdoor setting and the doors, as one just found")
+
+-- A survivor upstairs fetches from a car on the ground floor: it comes back up, with the trunk and the door shut.
+do
+    carWorld(12,7)
+    local vehicle,leaf,c=carWorld(12,7)
+    local p=survivor(); p.square=World.square(1,1,1); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    p.available={c}
+    p.inventory.haveThisKeyId=function() return nil end
+    Outdoors.forget(p); doorLog={}; carLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local went=false
+    for _=1,100 do
+        T.tick(p)
+        if p:getSquare():getX()>=10 then went=true end
+        if went and p:getSquare()==origin then break end
+    end
+    T.tick(p)
+    assert(went and count(p,"eat")>=1,"it went out to the car")
+    assert(p:getSquare()==origin,"and is back on the floor it left: "..p:getSquare():getX()..","..p:getSquare():getY()..","..p:getSquare():getZ())
+    assert(not leaf.open and carLog[#carLog]=="close","the trunk is shut")
+    assert(not doorBetween(9,7,10,7):IsOpen(),"and so is the door")
+    C.stop(p)
+end
+print("PASS upstairs, a car on the ground floor: out, back up, trunk and door shut")
+
+-- The shop next door has a loft and its own front door: the survivor eats up there, comes back, and shuts both doors.
+do
+    newYard()
+    World.yard(10,0,14,9,0)
+    World.edge("door",14,7,15,7,0)
+    local rec=World.record(15,4,5,5)
+    World.room(rec,"shop",15,4,5,5,0); World.room(rec,"loft",15,4,5,5,1)
+    World.stairs(17,8,0)
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    local upstairs=shelf(17,7,1)
+    T.add(upstairs,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={upstairs}
+    Options.searchBuildings=function() return true end
+    Outdoors.forget(p); doorLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local went=false
+    for _=1,120 do
+        T.tick(p)
+        if p:getSquare():getX()>=10 then went=true end
+        if went and p:getSquare()==origin then break end
+    end
+    T.tick(p)
+    Options.searchBuildings=nil
+    assert(went and count(p,"eat")>=1,"it ate in the loft next door")
+    assert(p:getSquare()==origin and p:getSquare():getZ()==0,"and is home on the floor it left")
+    assert(not doorBetween(9,7,10,7):IsOpen() and not doorBetween(14,7,15,7):IsOpen(),"both its own door and the shop's are shut")
+    assert(Outdoors.settle(p)==0,"nothing left on the ledger")
+    C.stop(p)
+end
+print("PASS a trip to the loft next door comes home and shuts the doors of both buildings")
+
+-- A car at 25 tiles with the vehicle distance at 30: the walk is longer than twice the radius and is not cut short.
+do
+    local vehicle,leaf,c=carWorld(35,7)
+    World.yard(10,0,45,9,0)
+    Options.vehicleDistance=function() return 30 end
+    local p=survivor(); p.values.HUNGER=.5
+    assert(carTrip(p,c,300),"a car 27 tiles from the door is fetched when the vehicle distance is 30")
+    assert(count(p,"eat")>=1 and p:getSquare():getX()==7,"and the survivor is home")
+    Options.vehicleDistance=nil
+    C.stop(p)
+end
+print("PASS a car beyond the radius is not cut short by the route limit")
+
+-- Danger on the way back in: a zombie far off in view does not park the walk in the yard, trunk open.
+do
+    local vehicle,leaf,c=carWorld(12,7)
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    p.available={c}
+    p.inventory.haveThisKeyId=function() return nil end
+    Outdoors.forget(p); doorLog={}; carLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local state=C.stateFor(p)
+    local went,seen=false,false
+    for _=1,120 do
+        T.tick(p)
+        if p:getSquare():getX()>=10 then went=true end
+        if went and count(p,"eat")>=1 and not seen then
+            seen=true
+            p.zombies=1; zombie(60,7)       -- in view, far away: not near the door, not after it
+        end
+        if seen and p:getSquare()==origin and not state.excursion then break end
+    end
+    assert(seen and p:getSquare()==origin,"it came in with a zombie in view: "..p:getSquare():getX()..","..p:getSquare():getY())
+    assert(not leaf.open and not doorBetween(9,7,10,7):IsOpen(),"trunk and door shut behind it")
+    assert(not state.shelter,"nothing followed: no room to hide in")
+    C.stop(p)
+end
+print("PASS a zombie in view does not park the walk home in the yard")
+
+-- Stop in the middle: the ledger is kept with the survivor, and the next job shuts what was left open.
+do
+    local vehicle,leaf,c=carWorld(12,7)
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    p.available={c}
+    p.inventory.haveThisKeyId=function() return nil end
+    Outdoors.forget(p); doorLog={}; carLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    for _=1,60 do T.tick(p); if carLog[1]=="open" then break end end
+    assert(leaf.open,"the trunk is open")
+    C.stop(p); Q.clear(p)
+    assert(#Outdoors.ledger(p).cars==1,"the ledger remembers the car: it is saved with the survivor")
+    -- A load: nothing in memory but what was saved.
+    Outdoors.forget(p)
+    p.square=origin
+    doorBetween(9,7,10,7).open=true                       -- and the front door was left open
+    Outdoors.noteDoor(p,{x=9,y=7,z=0},{x=10,y=7,z=0},{x=7,y=7,z=0})
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    for _=1,80 do T.tick(p); if not leaf.open and not doorBetween(9,7,10,7):IsOpen() and p:getSquare()==origin then break end end
+    assert(not doorBetween(9,7,10,7):IsOpen(),"the door left open is shut")
+    assert(not leaf.open and carLog[#carLog]=="close","the trunk left open is shut, from beside the car")
+    assert(p:getSquare()==origin,"and the survivor is back where it was")
+    C.stop(p)
+end
+print("PASS what a stopped trip left open is shut by the next job, from the ledger kept with the survivor")
+
+-- A door that is shut already is not opened by the action meant to shut it: the survivor goes through another way.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.5
+    local door=doorBetween(9,7,10,7)
+    local action=Outdoors.closeDoor(p,door)
+    action.character=p
+    local before=door:IsOpen()
+    Q.add(action)
+    action:perform()
+    assert(before==false and door:IsOpen()==false,"nobody opened it")
+    door.open=true
+    action=Outdoors.closeDoor(p,door); action.character=p
+    Q.add(action); action:perform()
+    assert(door:IsOpen()==false,"an open door is shut")
+end
+print("PASS the door action reads the door: a shut one stays shut")
+
+-- The zombie is at the door but out of sight of the resting spot: the check is where the survivor comes in, not
+-- only where it ends up.
+do
+    newYard()
+    local p=survivor(); p.values.HUNGER=.5; p.hungerMoodle=3
+    local crate=shelf(12,7,0)
+    T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
+    p.available={crate}
+    Outdoors.forget(p); doorLog={}
+    begin(p,false)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local state=C.stateFor(p)
+    local went,placed=false,false
+    for _=1,120 do
+        T.tick(p)
+        Recovery.setAway(p,state,false)
+        if p:getSquare():getX()>=10 then went=true end
+        if went and #doorLog==2 and not placed then
+            placed=true; p.zombies=1; zombie(14,7)       -- 5 tiles from the door, 7 from the resting spot
+        end
+        if state.shelter then break end
+    end
+    assert(state.shelter,"it noticed at the door")
+    assert(p:getSquare():getX()<=9,"and it is inside, not leading it on home")
+    C.stop(p)
+end
+print("PASS followed: the check is made at the door it came in by")
+
+-- The key is gone from the inventory by the time the car's door is reached: the open action is not run (the game
+-- would sound the alarm on completing it, a locked door or not), and the survivor goes home without the job stopping.
+do
+    local vehicle,leaf,c=carWorld(12,7)
+    leaf.locked=true
+    function vehicle:isAlarmed() return true end
+    function vehicle:isPreviouslyEntered() return false end
+    local p=survivor(); p.values.HUNGER=.5
+    local origin=p:getSquare()
+    local held=1234
+    p.available={c}
+    p.inventory.haveThisKeyId=function(_,id) return held==id and {} or nil end
+    p.onDoorShut=function() held=nil end            -- it drops out of the pack as the building's door shuts behind
+    Outdoors.forget(p); doorLog={}; carLog={}
+    begin(p,true)
+    Outdoors.observe(p,T.now); quiet(p,200)
+    local went=false
+    for _=1,80 do
+        T.tick(p)
+        if p:getSquare():getX()>=10 then went=true end
+        if went and p:getSquare()==origin then break end
+    end
+    for _=1,3 do T.tick(p) end
+    assert(went,"it set out with the key")
+    assert(#carLog==0,"no unlock, no open, so no alarm: "..table.concat(carLog,","))
+    assert(leaf.locked and not leaf.open,"the car is as it was")
+    assert(C.status(p).active and p:getSquare()==origin,"the job goes on and the survivor is home")
+    C.stop(p)
+end
+print("PASS a key that is gone by the car's door stops the open action before the game can sound the alarm")

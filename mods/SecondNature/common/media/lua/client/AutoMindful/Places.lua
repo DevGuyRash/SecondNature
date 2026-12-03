@@ -476,6 +476,21 @@ function Places.scopeOf(place, mine, settings)
     return scope
 end
 
+-- The tiles of one room (its RoomDef) as {x, y, z}, up to a cap.
+function Places.roomTiles(def, cap)
+    local tiles = {}
+    local z = integer(call(def, "getZ")) or 0
+    for _, rect in ipairs(rectsOf(def)) do
+        for y = rect.y, rect.y2 - 1 do
+            for x = rect.x, rect.x2 - 1 do
+                if #tiles >= (cap or 2500) then return tiles end
+                tiles[#tiles + 1] = {x = x, y = y, z = z}
+            end
+        end
+    end
+    return tiles
+end
+
 -- The ways out of a place to open ground: a door (or a gap with no wall) between a tile of one of its
 -- ground-floor rooms and a loaded outdoor tile, that is no sealed door. Each is {x, y, z, ox, oy} (the
 -- tile inside and the tile just outside). Read once with the place; a tile that is not loaded is not
@@ -492,9 +507,15 @@ function Places.doors(place)
         if not outside or roomOf(outside) then return end
         local id = x .. ":" .. y .. ":" .. ox .. ":" .. oy .. ":" .. room.z
         if seen[id] then return end
-        if call(inside, "isDoorTo", outside) == true and not sealed(inside, outside) then
+        if call(inside, "isDoorTo", outside) == true then
+            if not sealed(inside, outside) then
+                seen[id] = true
+                doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy}
+            end
+        elseif call(inside, "isWallTo", outside) == false and call(inside, "isWindowTo", outside) == false then
+            -- A gap with no wall at all (a garage, an open frame) is a way out too, with no door to shut.
             seen[id] = true
-            doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy}
+            doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, gap = true}
         end
     end
     if cell then
@@ -568,7 +589,6 @@ end
 function Places.around(points, home, distance, settings, limit)
     if not points or #points == 0 or not distance or distance <= 0 then return {} end
     settings = settings or Places.settings()
-    if settings.mode == "room" then settings = {mode = "floor", up = settings.up, down = settings.down} end
     local grid = getWorld and call(getWorld(), "getMetaGrid")
     local cell = getCell()
     if not grid or not cell then return {} end
@@ -633,7 +653,7 @@ function Places.around(points, home, distance, settings, limit)
         if a.distance ~= b.distance then return a.distance < b.distance end
         return a.scope.key < b.scope.key
     end)
-    while #list > (limit or 4) do table.remove(list) end
+    while #list > (limit or 12) do table.remove(list) end
     return list
 end
 

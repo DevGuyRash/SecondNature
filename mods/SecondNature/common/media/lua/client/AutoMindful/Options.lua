@@ -155,7 +155,7 @@ Options.scopeEntries = {
 local scope = settings:getOption("searchScope")
 if not scope then
     scope = settings:addComboBox("searchScope", "Indoors, search",
-        "Where a supply trip looks when you are inside a building. Default: the whole building, floor by floor. Outdoors the search radius applies, and other buildings are not searched.")
+        "Where a supply trip looks when you are inside a building. Default: the whole building, floor by floor. Outdoors the search radius applies. Other buildings are searched only with Also search nearby buildings.")
     for _, entry in ipairs(Options.scopeEntries) do scope:addItem(entry.label) end
     scope:setValue(1)
 end
@@ -195,7 +195,7 @@ Options.searchFloorsDown = floorLimit("searchFloorsDown", "Indoors, floors down 
 -- tiles inside it. The radius bounds where targets are, not the route to them.
 Options.areaEntries = {
     {id = "rooms", label = "Whole rooms and vehicles", short = "Whole rooms",
-        help = "A room or vehicle counts when any tile of it is inside the circle, and all of it is searched."},
+        help = "A room or vehicle that has any tile inside the circle counts, and all of it is searched."},
     {id = "tiles", label = "Exact tiles", short = "Exact tiles", help = "Only containers on tiles inside the circle."},
 }
 local area = settings:getOption("searchArea")
@@ -215,7 +215,7 @@ choices("searchArea", Options.areaEntries, Options.areaIndex)
 -- Going outside (Outdoors.lua). Sensible defaults: only when it is quiet, crouched near zombies.
 Options.outdoorEntries = {
     {id = "quiet", label = "Only when it is quiet", short = "When quiet",
-        help = "While you are away: only after two quiet minutes with no zombie seen, and for vehicles and other buildings after a few. While you are here: when nothing is in view."},
+        help = "No zombie seen or heard nearby for a while, and nothing in view. While you are away: two minutes (three for cars and other buildings), and good light. While you are here: 30 seconds (three minutes for cars and other buildings). A survivor dying of thirst or hunger may step into the yard as soon as nothing is in view."},
     {id = "never", label = "Never", short = "Never", help = "Stay inside. Only what is in the building is searched, and the yard is left alone."},
     {id = "always", label = "Always", short = "Always",
         help = "Go out whenever nothing is in view and it is not too dark (while you are away). Never while zombies are after the survivor."},

@@ -91,17 +91,27 @@ do
     p.values.HUNGER=.1
     local read=Outlook.read(p,"carried")
     local issue=food(read)
-    -- (0.7 - 0.1 + 0.1872) / 0.02 = 39.36 hours to trouble; 30 without it and 9.36 of it.
-    assert(near(read.foodHours,39.36,.05) and near(read.mindfulHours,9.36,.05),read.foodHours.." "..tostring(read.mindfulHours))
-    assert(issue.severity==2 and issue.text=="Hunger is fine for about 30 hours; Meditation holds it off about 9 more, without calories.",issue.text)
-    -- 0.3: 20 hours alone would be serious; with 9.36 more it is 29.36, which is not.
+    -- The game clamps hunger at zero and Lifestyle takes the relief off the current stat, so what hunger cannot take is
+    -- lost. At 0.1, hunger falls 0.432 an hour (0.0072 x 60) against a drift of 0.02: net 0.412 an hour, gone after
+    -- 0.2427 hours, and the badge runs 26 minutes (0.4333 hours), so it ends with hunger at 0. Then 0.7 / 0.02 = 35
+    -- hours more: 35.4333 in all, against 30 without it. (Crediting all 0.1872 would say 39.36.)
+    assert(near(read.foodHours,35.4333,.01) and near(read.mindfulHours,5.4333,.01),read.foodHours.." "..tostring(read.mindfulHours))
+    assert(issue.severity==2 and issue.text=="Hunger is fine for about 30 hours; Meditation holds it off about 5 more, without calories.",issue.text)
+    -- 0.3: 20 hours alone would be serious. Hunger is still 0.3 - 0.412 x 0.4333 = 0.1215 when the badge ends, so
+    -- nothing was lost: 0.4333 + (0.7 - 0.1215) / 0.02 = 29.36 hours, which is not.
     p.values.HUNGER=.3
     read=Outlook.read(p,"carried"); issue=food(read)
     assert(issue.severity==2 and issue.text:find("about 20 hours; Meditation holds it off about 9 more",1,true),"the buffer counts: "..issue.text)
-    -- (0.7 - 0.4 + 0.1872) / 0.02 = 24.36; at 0.42 it is 23.36.
+    -- Likewise 0.4333 + (0.7 - 0.2215) / 0.02 = 24.36 at 0.4, and 23.36 at 0.42.
     p.values.HUNGER=.4; assert(food(Outlook.read(p,"carried")).severity==2)
     p.values.HUNGER=.42; issue=food(Outlook.read(p,"carried"))
     assert(issue.severity==3 and issue.text:find("No food it could use. ",1,true)==1,"23.36 hours is below 24: "..issue.text)
+    -- Rank 10: 0.012 a minute is 0.72 an hour, the badge holds for 361 minutes (6.0167 hours: 181 left at the top tier
+    -- and 180 more at the next). Hunger at 0.1 is at 0 within minutes and stays there, so the badge is worth its
+    -- length and no more: 6.0167 + 0.7 / 0.02 = 41.0167 hours, not the 246.6 that crediting 4.332 would say.
+    local ten=survivor(10); ten.values.HUNGER=.1; badge(ten,0.65,180)
+    read=Outlook.read(ten,"carried")
+    assert(near(read.foodHours,41.0167,.01),tostring(read.foodHours))
     -- Not running, but earnable: named, never counted.
     badge(p,0,false); p.values.HUNGER=.1
     read=Outlook.read(p,"carried"); issue=food(read)

@@ -123,6 +123,9 @@ function Recovery.optionalWork(player, state)
     if trip and state.pending and (trip.stage == "outbound" or trip.stage == "homebound" or trip.stage == "bed") then
         -- The way to known water or food for someone dying is essential. A search for a supply
         -- (an unopened container, or a walk through the rooms) is not: it waits for safety.
+        -- The way back in from outside is never optional: stopping it leaves the survivor in the yard (and the car's
+        -- door open) for as long as a zombie stays in view.
+        if trip.outdoor and trip.stage == "homebound" then return false end
         local speculative = trip.target and (trip.target.unknown or trip.target.explore)
         return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
     end
@@ -250,6 +253,7 @@ function Recovery.ended(player)
     Fluids.allowTainted = false
     Alerts.forget(player)
     Presence.forget(player)
+    Outdoors.forget(player)
 end
 
 -- After Stop has cleared its own actions, so the switch-off is not cleared with them.
@@ -279,7 +283,10 @@ function Recovery.parkTrip(state)
     if not trip then return end
     -- Danger on a trip outside: were we followed? Outdoor trips pause, and the survivor shelters or holds.
     if trip.outdoor and state.player then Recovery.followed(state.player, state, getTimestampMs(), trip) end
-    if trip.origin and not trip.egressPlan and not state.parkedTrip then state.parkedTrip = {origin=trip.origin, stage="resume-home"} end
+    -- A trip outside keeps what it knows: that it went out, and what it opened (the way home shuts it again).
+    if trip.origin and not trip.egressPlan and not state.parkedTrip then
+        state.parkedTrip = {origin=trip.origin, stage="resume-home", outdoor=trip.outdoor, opened=trip.opened}
+    end
     state.excursion = nil
 end
 
@@ -289,11 +296,14 @@ end
 function Recovery.followed(player, state, now, trip)
     local found = Outdoors.after(player, now)
     if not found then return false end
-    state.shelter = {at = now, present = found.present, reason = found.reason, origin = trip and trip.origin, exit = trip and trip.exit}
-    Alerts.raise(player, "followed", found.present
+    -- Being chased already is the player's to handle (hands off, as for any chase): no room is walked to.
+    local chased = Danger.read(player) == "engaged"
+    state.shelter = {at = now, present = found.present, reason = found.reason, origin = trip and trip.origin, walked = chased or nil}
+    Alerts.raise(player, "followed", chased and ("Something followed the survivor and is after it (" .. found.reason .. "). It needs you.")
+        or found.present
         and ("Something followed the survivor back in (" .. found.reason .. "). Shutting itself in a room with a door.")
         or ("Something may have followed the survivor back in (" .. found.reason .. "). Keeping still, out of sight."),
-        now, not found.present)
+        now, chased or not found.present)
     return true
 end
 
@@ -302,7 +312,7 @@ function Recovery.unparkTrip(player, state)
     local parked, square = state.parkedTrip, player:getSquare()
     state.parkedTrip = nil
     -- Another floor of the same place is still near: the way back goes by its stairs.
-    if parked and square and (square:getZ() == parked.origin.z or Places.holds(square, parked.origin)) then state.excursion = parked end
+    if parked and square and (parked.outdoor or square:getZ() == parked.origin.z or Places.holds(square, parked.origin)) then state.excursion = parked end
 end
 
 -- Sets state.guard: what is wrong, and therefore what is still allowed.

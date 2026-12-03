@@ -198,8 +198,13 @@ local function collector(player, result)
                 if Storage.safeCorpse(body) then visitContainer(body:getContainer(), square) end
             end
         end
+        -- The open ground around a building leaves its cars to their own pass (by the doors, under the vehicle distance
+        -- and the cars' own quiet): a car is never found again as a piece of yard.
+        if not (tag and tag.yard) then
+            local vehicle = square.getVehicleContainer and square:getVehicleContainer()
+            visitVehicle(vehicle, square, within)
+        end
         local vehicle = square.getVehicleContainer and square:getVehicleContainer()
-        visitVehicle(vehicle, square, within)
         return SurvivalRoute.tileState(square,vehicle)..edges
     end
     return visit, function(fields) tag = fields end, visitVehicle
@@ -226,7 +231,8 @@ local function offFloorPart(player, scope, z, force, from, filter)
         return cached.result
     end
     local part = emptyResult()
-    local visit = collector(player, part)
+    local visit, mark = collector(player, part)
+    if filter then mark({radiusBound = true}) end
     local cell = getCell()
     -- The layout of these floors (doors, walls, what can be stood on) is route evidence too: a door
     -- cleared on another floor must lift a rejection of what lies behind it.
@@ -249,14 +255,25 @@ local function neighbourPart(player, scope, origin, force)
     local settings = Outdoors.settings()
     if not settings.buildings then return nil end
     local now = getTimestampMs()
-    local id = (scope and scope.key or key(origin)) .. "|" .. settings.buildingDistance
+    local id = (scope and scope.key or key(origin)) .. "|" .. settings.buildingDistance .. "|" .. settings.area
     local cached = neighbourCache[player]
     if not force and cached and cached.id == id and cached.client == isClient() and now >= cached.time
             and now - cached.time < offFloorMs then
         return cached.result
     end
-    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil, 4)
-        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil, 4)
+    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil, 12)
+        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil, 12)
+    -- Exact tiles: only what is within the distance of the doors (of the survivor, outdoors).
+    local exact = settings.area == "tiles"
+    local reach = settings.buildingDistance
+    local function inside(x, y)
+        if not exact then return true end
+        if scope then
+            local door, away = Places.nearestDoor(scope.place, x, y)
+            return door ~= nil and away <= reach
+        end
+        return (x - origin:getX()) ^ 2 + (y - origin:getY()) ^ 2 <= reach * reach
+    end
     local part = emptyResult()
     part.scopes = {}
     local visit, mark = collector(player, part)
@@ -265,10 +282,11 @@ local function neighbourPart(player, scope, origin, force)
     for _, near in ipairs(list) do
         local other = near.scope
         part.scopes[#part.scopes + 1] = other
-        mark({outdoor = true, building = other.key})
+        mark({outdoor = true, building = other.key, reachBound = "building"})
         local floors = {}
         for _, level in ipairs(other.floors) do floors[level] = true end
         local tiles, truncated, done = Places.eachTile(other, floors, budget, function(x, y, level)
+            if not inside(x, y) then return end
             local square = cell:getGridSquare(x, y, level)
             if not square then part.unloadedSquares = part.unloadedSquares + 1 else visit(square) end
         end, {x = origin:getX(), y = origin:getY(), z = origin:getZ()})
@@ -318,27 +336,44 @@ local function scanNearby(player, originSquare, radius, force)
     local outside = scope ~= nil
     -- Cars first, so a car with any tile near is read whole: by the building's doors from inside, by
     -- the radius from outside. The radius bounds where it is, not the route to it.
-    mark({outdoor = outside, vehicle = true, radiusBound = true})
+    -- From inside, a car's way is bounded by the vehicle distance (set when the trip starts), not by the radius.
+    mark({outdoor = outside, vehicle = true, radiusBound = not scope or nil, reachBound = scope and "vehicle" or nil})
     local cars = scope and Outdoors.vehiclesByDoors(player, scope, settings.vehicles, settings.area)
         or Outdoors.vehiclesNear(player, ox, oy, z, radius, settings.area)
     for _, car in ipairs(cars) do
-        if permitted(player, car.square, false) then visitVehicle(car.vehicle, car.square, exact and not scope and within or nil) end
+        if permitted(player, car.square, false) then
+            visitVehicle(car.vehicle, car.square, car.within or (exact and not scope and within) or nil)
+        end
     end
     -- The open ground within the radius on this floor (the whole disc when the survivor is outside). From
     -- inside, rooms are the building's own (below) or another building's, which waits for "Also search
     -- nearby buildings".
-    mark({outdoor = outside, radiusBound = true})
+    mark({outdoor = outside, radiusBound = true, yard = outside or nil})
+    local touched, touchedAny = {}, false
     for x = ox - radius, ox + radius do
         for y = oy - radius, oy + radius do
             local dx, dy = x - ox, y - oy
             if dx * dx + dy * dy <= reach then
                 local square = cell:getGridSquare(x, y, z)
                 if not square then result.unloadedSquares = result.unloadedSquares + 1; layout[#layout+1]="?"
-                elseif not scope or not roomOf(square) then layout[#layout+1]=visit(square, within) end
+                elseif not scope or not roomOf(square) then
+                    layout[#layout+1]=visit(square, within)
+                    local def = not scope and roomOf(square)
+                    if def and not touched[def] then touched[def], touchedAny = true, true end
+                end
             end
         end
     end
-    mark(nil)
+    -- Whole rooms: from outside, a room that has any tile inside the circle is read all of it.
+    if touchedAny and not exact then
+        for def in pairs(touched) do
+            for _, tile in ipairs(Places.roomTiles(def)) do
+                local square = tile.z == z and cell:getGridSquare(tile.x, tile.y, tile.z) or nil
+                if square then visit(square, within) end
+            end
+        end
+    end
+    mark(exact and {radiusBound = true} or nil)
     -- The place's own rooms on this floor, however far across the building (only the tiles inside the
     -- circle when the search area is exact tiles).
     local filter = exact and {x = ox, y = oy, reach = reach} or nil
@@ -420,9 +455,20 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     end
     -- Outside the building waits for the outdoor-trip rules, asked once per purpose.
     local mayGo = {}
+    local isCritical
+    -- Dying of thirst or hunger: the yard may not wait for a quiet spell (Outdoors.gate).
+    local function critical()
+        if isCritical == nil then
+            local ok, value = pcall(function() return (kind == "food" or kind == "water") and Needs.critical(player, kind) end)
+            isCritical = ok and value == true
+        end
+        return isCritical
+    end
     local function mayGoOut(entry)
         local purpose = entry.building and "building" or entry.vehicle and "vehicle" or "yard"
-        if mayGo[purpose] == nil then mayGo[purpose] = Outdoors.gate(player, now, purpose) and true or false end
+        if mayGo[purpose] == nil then
+            mayGo[purpose] = Outdoors.gate(player, now, purpose, purpose == "yard" and critical()) and true or false
+        end
         return mayGo[purpose]
     end
     local function indoors(entry) return not entry.outdoor end
@@ -453,7 +499,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
                         unknown = entry.unknown, container = entry.container, storageScoped = entry.storageScoped,
                         item = entry.item, object = entry.object, part = entry.part, recheck = entry.recheck,
                         outdoor = entry.outdoor, vehicle = entry.vehicle, building = entry.building,
-                        radiusBound = entry.radiusBound, opening = openings[entry]}
+                        radiusBound = entry.radiusBound, reachBound = entry.reachBound, opening = openings[entry]}
                 end
             end
         end
@@ -464,19 +510,22 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     local function known(entries)
         return choose(entries, false, nil, indoors) or choose(entries, false, nil, outside)
     end
-    local function blind(entries)
-        return choose(entries, true, nil, indoors) or choose(entries, true, nil, outside)
-    end
+    local function blindIn(entries) return choose(entries, true, nil, indoors) end
+    local function blindOut(entries) return choose(entries, true, nil, outside) end
+    local function blind(entries) return blindIn(entries) or blindOut(entries) end
     local function stock(accept)
         local nearest = not onlyWorldWater and choose(snapshot[kind], false, nil, accept) or nil
         if kind == "water" then nearest = choose(snapshot.waterSources, false, nearest, accept) end
         return nearest
     end
-    local best = stock(indoors) or stock(outside)
+    -- Indoors comes first: known stock, then the unopened containers of the building, and only then what is out
+    -- there. A survivor dying of thirst or hunger takes known stock outside before opening cupboards.
+    local best = stock(indoors)
+    if not best and critical() then best = stock(outside) end
     if best then return best end
     -- Pain care only scouts known medicine; never rummage blind for a dose.
-    if kind == "pain" or onlyWorldWater then return nil end
-    local unknown = blind(snapshot.unknownTargets)
+    if kind == "pain" or onlyWorldWater then return stock(outside) end
+    local unknown = blindIn(snapshot.unknownTargets)
     if unknown then return unknown end
     -- A container that looked empty once is looked into once more, later (ScoutMemory).
     local due = {}
@@ -484,11 +533,13 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         if ScoutMemory.verdict(memory, entry.key, entry.container, now) == "recheck" then
             due[#due + 1] = {square=entry.square,key=entry.key,container=entry.container,part=entry.part,
                 storageScoped=entry.storageScoped,unknown=true,recheck=true,outdoor=entry.outdoor,vehicle=entry.vehicle,
-                building=entry.building,radiusBound=entry.radiusBound,shut=entry.shut}
+                building=entry.building,radiusBound=entry.radiusBound,reachBound=entry.reachBound,shut=entry.shut}
         end
     end
-    local recheck = blind(due)
+    local recheck = blindIn(due)
     if recheck then return recheck end
+    local out = stock(outside) or blindOut(snapshot.unknownTargets) or blindOut(due)
+    if out then return out end
     -- Nothing in the loaded place has what is needed: walk its rooms (Places.nextExplore), then, if the
     -- option is on and going out is allowed, the other buildings near its doors.
     local function found() return known(snapshot[kind]) or blind(snapshot.unknownTargets) end
@@ -519,7 +570,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
                     reader = {visit = visit, mark = mark}
                     snapshot.sectionVisits[scope.key] = reader
                 end
-                reader.mark(outsideTag)
+                reader.mark(outsideTag and {outdoor = true, building = scope.key, reachBound = "building"} or nil)
                 local cell, before = getCell(), snapshot.containerCount
                 for y = section.y1, section.y2 - 1 do
                     for x = section.x1, section.x2 - 1 do
@@ -574,6 +625,40 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         end
     end
     return nil
+end
+
+-- The scan as the survivor would act on it now: only what it would actually fetch under the settings and the gate.
+-- Cars behind a locked or alarmed door it cannot open, and anything outside (the yard, cars, other buildings) that the
+-- outdoor rules refuse at this moment, are left out; the Supplies tab and the food forecast read this, not the raw scan.
+function Nearby.fetchable(player, area)
+    if not area then return area end
+    local now = getTimestampMs()
+    local verdict = {}
+    local function allowed(entry)
+        if entry.shut and entry.part then
+            local vehicle = entry.part:getVehicle()
+            if not (vehicle and Outdoors.vehicleOpening(player, vehicle, entry.shut)) then return false end
+        end
+        if entry.outdoor then
+            local purpose = entry.building and "building" or entry.vehicle and "vehicle" or "yard"
+            if verdict[purpose] == nil then verdict[purpose] = Outdoors.gate(player, now, purpose) and true or false end
+            return verdict[purpose]
+        end
+        return true
+    end
+    local copy = {}
+    for field, value in pairs(area) do copy[field] = value end
+    for _, name in ipairs(LISTS) do
+        local kept = {}
+        for _, entry in ipairs(area[name] or {}) do if allowed(entry) then kept[#kept + 1] = entry end end
+        copy[name] = kept
+    end
+    -- Another building the survivor would not walk to is not part of what it searches.
+    if area.neighbours and #area.neighbours > 0 then
+        local ok = Outdoors.gate(player, now, "building")
+        copy.neighbours = ok and area.neighbours or {}
+    end
+    return copy
 end
 
 -- One scan is one batch for Consumables: what every item in it shares is looked up once.

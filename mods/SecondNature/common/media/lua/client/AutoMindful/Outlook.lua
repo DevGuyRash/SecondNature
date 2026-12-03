@@ -89,7 +89,8 @@ local function stock(player, range, boxedIn, skip)
     end
     fixtures(scan.waterSources)
     if range == "walk" and player:getSquare() and not boxedIn then
-        local area = Nearby.scan(player, player:getSquare(), Options.searchRadius())
+        -- Only what it would actually fetch now, under the settings and the outdoor rules.
+        local area = Nearby.fetchable(player, Nearby.scan(player, player:getSquare(), Options.searchRadius()))
         if area then
             collect(area.food, "food", "hungerRelief")
             collect(area.water, "water", "thirstRelief")
@@ -137,6 +138,18 @@ local function hoursLeft(player, kind, relief)
     return math.max(0, sinkingAt - current + relief) / Outlook.rate(player, kind)
 end
 
+-- Game hours until hunger matters, with the known relief and the Mindfulness still running. Lifestyle takes its hunger
+-- off the current stat each minute and the game clamps hunger at zero, so relief the stat cannot take is lost: hunger
+-- is followed through the minutes it works (drifting up at `rate` an hour, down at 60 x perMinute), floored at zero,
+-- and the rest is counted from where it ends. Food is eaten when needed, so it counts in full.
+function Outlook.trouble(current, rate, relief, mind)
+    local minutes = mind and mind.minutes or 0
+    local down = mind and mind.perMinute or 0
+    local at = current
+    if minutes > 0 and down > 0 then at = math.max(0, current + (rate - 60 * down) * minutes / 60) end
+    return minutes / 60 + math.max(0, sinkingAt - at + relief) / rate
+end
+
 local function moodle(player, name)
     return MoodleType[name] and player:getMoodles():getMoodleLevel(MoodleType[name]) or 0
 end
@@ -149,10 +162,11 @@ function Outlook.read(player, range, state)
     -- when it could be earned again).
     local mind = mindfulness(player)
     local buffer = mind and mind.relief or 0
-    local food, water = hoursLeft(player, "food", held.food + buffer), hoursLeft(player, "water", held.water)
+    local current = player:getStats():get(CharacterStat.HUNGER)
+    local food, water = Outlook.trouble(current, Outlook.rate(player, "food"), held.food, mind), hoursLeft(player, "water", held.water)
     local result = {foodHours=food, waterHours=not held.endless and water or nil, endlessWater=held.endless,
-        carriedFoodHours=hoursLeft(player, "food", held.carriedFood + buffer), carriedWaterHours=hoursLeft(player, "water", held.carriedWater),
-        unknown=held.unknown, issues={}, mindfulHours=mind and mind.minutes > 0 and buffer / Outlook.rate(player, "food") or nil,
+        carriedFoodHours=Outlook.trouble(current, Outlook.rate(player, "food"), held.carriedFood, mind), carriedWaterHours=hoursLeft(player, "water", held.carriedWater),
+        unknown=held.unknown, issues={}, mindfulHours=mind and mind.minutes > 0 and food - hoursLeft(player, "food", held.food) or nil,
         cookHours=held.cookFood and held.cookFood > 0 and held.cookFood / Outlook.rate(player, "food") or nil}
     local function issue(id, severity, text) result.issues[#result.issues + 1] = {id=id, severity=severity, text=text} end
     local danger, reason = Danger.read(player)
@@ -181,7 +195,7 @@ function Outlook.read(player, range, state)
             local clause = ""
             if mind and buffer > 0 then
                 clause = string.format("; Meditation holds it off about %d more, without calories",
-                    math.floor(buffer / Outlook.rate(player, "food") + 0.5))
+                    math.floor(food - plain + 0.5))
             elseif mind and mind.capable then clause = "; Meditation can hold it off again, without calories" end
             local fine = string.format("Hunger is fine for about %d hours%s.", math.floor(plain + 0.5), clause)
             if held.unusable then fine = held.unusable .. " " .. fine end

@@ -1,4 +1,5 @@
--- Shared storage access checks. Never opens doors, enters vehicles or wakes bodies.
+-- Shared storage access checks. Never enters vehicles or wakes bodies; a trunk or seat door is opened only by
+-- Outdoors, from beside the car, under its own rules.
 local Storage = {}
 
 -- Safehouse rules allow this survivor here; interactOnly: no taking things.
@@ -53,11 +54,8 @@ function Storage.vehiclePart(part, openable)
     elseif id == "TruckBedOpen" or id == "TrailerTrunk" then
         -- Native open-bed storage has no access door.
     elseif id == "GloveBox" then
-        local glove = vehicle:getPartById("DoorFrontRight")
-        if closed(glove, false) then
-            if not openable then return nil end
-            shut = glove
-        end
+        -- The plan asks for trunks and seats; a glovebox stays as it was, reached only with its door already open.
+        if closed(vehicle:getPartById("DoorFrontRight"), false) then return nil end
     elseif id == "SeatFrontLeft" or id == "SeatFrontRight" or id == "SeatMiddleLeft"
             or id == "SeatMiddleRight" or id == "SeatRearLeft" or id == "SeatRearRight" then
         local seat = part:getContainerSeatNumber()

@@ -600,3 +600,23 @@ do
     assert(report.place.short=="Within 10 tiles" and report.message:find("Known within 10 tiles: ",1,true),report.message)
 end
 print("PASS the Supplies tab names the place it searches indoors, and the radius only outdoors")
+
+-- The column heading names only what is counted: "This building" does not stand for a rain barrel or a shop next door.
+do
+    local Supplies=require "AutoMindful/Supplies"
+    local area={radius=10,scope={mode="building",floors={0,1}},food={},water={},literature={},pain={},waterSources={},unknownTargets={}}
+    assert(Supplies.place(area).short=="This building" and Supplies.place(area).phrase=="in this building, on 2 floors")
+    area.food={{}}
+    assert(Supplies.place(area).short=="This building","indoor stock only: the building")
+    area.food={{outdoor=true}}
+    assert(Supplies.place(area).short=="This building + outside","stock in the yard or a car is outside it")
+    area.food={{outdoor=true,building="a"},{outdoor=true,building="b"},{outdoor=true,building="a"}}
+    local both=Supplies.place(area)
+    assert(both.short=="This building + 2" and both.phrase:find("and 2 nearby buildings",1,true),both.short)
+    area.water={{outdoor=true}}
+    assert(Supplies.place(area).short=="This building + outside + 2")
+    area.food,area.water={},{}
+    area.neighbours={{},{}}
+    assert(Supplies.place(area).short=="This building","buildings searched but nothing of theirs counted are not named")
+end
+print("PASS the Supplies heading names the yard, cars and other buildings only when they are in the numbers")

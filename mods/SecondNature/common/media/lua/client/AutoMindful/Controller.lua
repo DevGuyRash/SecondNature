@@ -979,7 +979,7 @@ local function excursionMotion(player, state)
     if current and current.autoMindfulOwner == state and fixtureCare[state.phase] then return true end
     -- The kitchen walks to the stove and back without a trip of its own, and
     -- first aid to a first aid kit and back to its shelf.
-    if not (state.excursion or state.phase == "kitchen" or state.phase == "firstaid" or state.shelter and state.shelter.walked) then return false end
+    if not (state.excursion or state.phase == "kitchen" or state.phase == "firstaid" or state.closing or state.shelter and state.shelter.walked) then return false end
     -- A stop on the way out is part of the walk: the door shut behind the survivor, a car's door opened
     -- or put back. The survivor may still be moving for a frame as it arrives.
     if current then return current.autoMindfulOwner == state and (routeAction(current) or Outdoors.stopAction(current)) end
@@ -1882,10 +1882,12 @@ end
 -- watch a radius-bound walk against its limit. Stands up again (only a crouch it set) when the trip ends.
 function Controller.outdoorTick(player,state)
     local now=getTimestampMs()
-    Outdoors.observe(player,now)
+    -- Watching starts and stops with the job: what is not watched is not known to be quiet (Outdoors.observe).
+    if state.active then Outdoors.observe(player,now) end
     Outdoors.quietly(player,state,now)
     local trip=state.active and state.excursion
-    if trip and trip.radiusBound and trip.stage=="outbound" and not trip.egressPlan then
+    if trip and trip.outdoor then Outdoors.watchDoors(player,trip) end
+    if trip and trip.routeLimit and trip.stage=="outbound" and not trip.egressPlan then
         local over,walked,limit=Outdoors.overBudget(player,trip)
         if over then Controller.abandonLongRoute(player,state,now,walked,limit) end
     end
@@ -1900,6 +1902,7 @@ function Controller.shelter(player,state,now)
     if now<shelter.at or now-shelter.at>=shelterHoldMs or Needs.critical(player,"food") or Needs.critical(player,"water")
             or player:isAsleep() then
         state.shelter=nil
+        Alerts.clear(player,"followed")
         return false
     end
     if state.pending or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return false end
@@ -1908,12 +1911,8 @@ function Controller.shelter(player,state,now)
         local actions={}
         -- From outside: first in by the door the trip left by, shut behind, then to the room.
         local here=player:getSquare()
-        if shelter.exit and here and not (here.getRoom and here:getRoom()) then
-            local leg=Outdoors.returnLeg(shelter.exit)
-            if leg then
-                actions[#actions+1]=ISWalkToTimedAction:new(player,leg.inside)
-                actions[#actions+1]=Outdoors.closeDoor(player,leg.door)
-            end
+        if here and not (here.getRoom and here:getRoom()) then
+            for _,action in ipairs((Outdoors.closeLegs(player,false))) do actions[#actions+1]=action end
         end
         local plan=Outdoors.shelterPlan(player,shelter.origin)
         for _,action in ipairs(plan and Outdoors.shelterActions(player,plan) or {}) do actions[#actions+1]=action end
@@ -1924,8 +1923,47 @@ function Controller.shelter(player,state,now)
             end) then return true end
         end
     end
+    -- A survivor that was followed may well be hurt: a wound is still seen to while it keeps still.
+    if Recovery.firstAid(player,state,now) then return true end
     setPhase(state,"recovery-paused","Keeping still: something followed the survivor in. Outdoor trips are paused for a while.","recovery-danger")
     return true
+end
+
+-- The doors of a trip outside are shut behind it: did anything follow it in? Then it shelters here rather than lead
+-- it on to its resting spot.
+function Controller.doorsShut(player,state,trip,now)
+    Outdoors.settle(player)
+    if Recovery.followed(player,state,now,trip) then
+        Controller.restoreSpeed(trip)
+        state.excursion,state.travelScan,state.parkedTrip=nil,nil,nil
+        Nearby.invalidate(player)
+    end
+end
+
+-- What a trip left open that nothing is shutting now (a Stop, a danger that parked the walk home, a load in the
+-- middle): once nothing else is going on and it is safe, shut it. Doors from the inside, a car only where going
+-- out is allowed (or when the survivor is already beside it). Tried at most every half minute.
+function Controller.closeLeftOpen(player,state,now)
+    if state.closing and not state.pending then state.closing=nil end
+    if not state.recovery or state.pending or state.excursion or state.shelter or state.guard or #queueFor(player)>0
+            or player:isAsleep() or Danger.read(player)~="clear" then return false end
+    if state.leftOpenAt and now<state.leftOpenAt then return false end
+    state.leftOpenAt=now+30000
+    local ledger=Outdoors.ledger(player)
+    if #ledger.doors+#ledger.cars==0 then return false end
+    local here=player:getSquare()
+    local actions,count=Outdoors.closeLegs(player,Outdoors.gate(player,now,"vehicle"))
+    if count==0 or not here then return false end
+    local x,y,z=here:getX(),here:getY(),here:getZ()
+    state.closing=true
+    local queued=ownBatch(player,state,"travelling","Shutting what the last trip outside left open.",function()
+        for _,action in ipairs(actions) do ISTimedActionQueue.add(action) end
+        -- and back to where it was
+        local back=getCell():getGridSquare(x,y,z)
+        if back then ISTimedActionQueue.add(ISWalkToTimedAction:new(player,back)) end
+    end)
+    if not queued then state.closing=nil end
+    return queued
 end
 
 function Controller.abandonStalledSupply(player,state,now)
@@ -1946,6 +1984,14 @@ local function learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
     return ScoutMemory.choose(state.scoutMemory,kind,square,radius,now,function(_,object,sourceSquare,container,suffix)
         local key=kind..":"..Grid.key(sourceSquare)..(suffix or "")
         local target={kind=kind,object=object,square=sourceSquare,key=key,container=container,remembered=true,storageScoped=suffix~=nil}
+        -- What is remembered outside the building still waits on the outdoor rules, as what is found by looking does.
+        local purpose=Outdoors.classify(square,sourceSquare)
+        if purpose=="forbidden" then return end
+        if purpose then
+            local urgent=purpose=="yard" and (kind=="food" or kind=="water") and Needs.critical(player,kind)
+            if not Outdoors.gate(player,now,purpose,urgent) then return end
+            target.outdoor,target.radiusBound,target.building=true,true,purpose=="building" or nil
+        end
         if SurvivalRoute.roomBlocked(state.travelRejected,sourceSquare,square,nil,now) then return end
         if state.travelRejected[key] then
             local layout=SurvivalRoute.known(target,kind) and Nearby.routeEvidence
@@ -1997,7 +2043,10 @@ local function arrivedHome(player,state,trip,now)
     Controller.scoutTrace(player,state,trip,"home","original-training-tile-reached")
     -- Back in from outside: did anything follow? (Recovery.followed pauses outdoor trips, warns and
     -- shelters or holds.)
-    if trip.outdoor then Recovery.followed(player,state,now,trip) end
+    if trip.outdoor then
+        Outdoors.settle(player)
+        Recovery.followed(player,state,now,trip)
+    end
     Controller.restoreSpeed(trip)
     state.parkedTrip=nil
     if trip.outing then
@@ -2214,12 +2263,17 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     -- watched against the radius the target was chosen by (up to twice it, through the building's own doors).
     local outing=state.excursion
     outing.outdoor=(prior and prior.outdoor) or target.outdoor or nil
-    outing.radiusBound=target.radiusBound or nil
     outing.radius=outing.outing.radius
-    outing.exit=prior and prior.exit or nil
     outing.opened=prior and prior.opened or nil
     local exitLeg=target.outdoor and not (prior and prior.outdoor) and Outdoors.exitLeg(player,target) or nil
-    if exitLeg then outing.exit={x=exitLeg.x,y=exitLeg.y,z=exitLeg.z,ox=exitLeg.ox,oy=exitLeg.oy} end
+    -- The longest way it may walk to this target: twice the radius for what the radius chose, and for a car or another
+    -- building, the walk to the door plus twice its own distance setting.
+    if target.radiusBound then outing.routeLimit=2*outing.radius
+    elseif target.reachBound then
+        local s=Outdoors.settings()
+        local lead=exitLeg and math.sqrt((exitLeg.x-here:getX())^2+(exitLeg.y-here:getY())^2) or 0
+        outing.routeLimit=lead+2*(target.reachBound=="vehicle" and s.vehicles or s.buildingDistance)
+    end
     if outing.outdoor then Outdoors.sneak(player,true) end
     state.travelScan = nil
     if target.unknown and not target.explore and ((target.part and Storage.vehicleAccessible(player, target.part))
@@ -2259,6 +2313,7 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
                     for _, action in ipairs(Outdoors.openActions(player, vehicle, target.opening)) do ISTimedActionQueue.add(action) end
                     state.excursion.opened = state.excursion.opened or {}
                     state.excursion.opened[#state.excursion.opened + 1] = target.opening.door
+                    Outdoors.noteCar(player, vehicle, target.opening.door)
                 end
                 route = true
             end
@@ -2387,7 +2442,9 @@ local function returnToOrigin(player, state, now)
         unloaded, origin = true, {getX=function() return o.x end, getY=function() return o.y end, getZ=function() return o.z end}
     end
     -- Another floor of the same place is a walk by its stairs, not a refusal.
-    if not origin or not here or (not unloaded and not (origin:getZ() == here:getZ() or Places.together(origin, here)))
+    -- (A trip that went outside comes back through its doors and up its stairs, whatever floor the car or the next
+    -- building's loft was on.)
+    if not origin or not here or (not unloaded and not trip.outdoor and not (origin:getZ() == here:getZ() or Places.together(origin, here)))
             or (not unloaded and not Storage.permitted(player, origin)) then
         Controller.giveUp(player, "The original training spot is no longer accessible. Stopped without forcing movement.")
         return true
@@ -2405,22 +2462,19 @@ local function returnToOrigin(player, state, now)
     end
     trip.stage, trip.homeRetrySince, trip.homeFailedWalk, trip.homeStopRecorded = "homebound", nil, nil, nil
     Controller.scoutTrace(player,state,trip,"return","walk-attempt-"..((trip.homeFailures or 0)+1))
-    -- From outside: first to the tile just inside the door the trip left by and shut it behind, then home.
+    -- From outside: back through every door the trip opened, each shut behind it (each reads the door when it begins),
+    -- then home. The ledger is what it saw opened; a car's door is shut from beside the car first.
     trip.doorLeg=nil
-    local doorLeg=trip.outdoor and trip.exit and not trip.exitClosed and not trip.homeFailures
-        and not unloaded and not Places.together(origin,here) and Outdoors.returnLeg(trip.exit) or nil
+    local legs,legCount={},0
+    if trip.outdoor and not trip.legFailed and not trip.homeFailures then legs,legCount=Outdoors.closeLegs(player,false) end
     local queued = ownBatch(player, state, "travelling", "Returning to the original training spot.", function()
         prepareScoutWalk(state)
         if player:isSitOnGround() then ISTimedActionQueue.add(ISWaitWhileGettingUp:new(player)) end
-        -- Doors of a car this trip opened are shut again from beside it.
         for _, action in ipairs(Outdoors.closeActions(player, trip.opened)) do ISTimedActionQueue.add(action) end
         trip.opened = nil
-        if doorLeg then
+        if legCount>0 then
             trip.doorLeg = true
-            trip.homeWalk = homeWalk(player, doorLeg.inside, trip)
-            ISTimedActionQueue.add(trip.homeWalk)
-            local close = Outdoors.closeDoor(player, doorLeg.door)
-            if close then ISTimedActionQueue.add(close) end
+            for _, action in ipairs(legs) do ISTimedActionQueue.add(action) end
         else
             trip.homeWalk = homeWalk(player, origin, trip)
             ISTimedActionQueue.add(trip.homeWalk)
@@ -5630,8 +5684,12 @@ function Controller.update(player)
                     if trip.egressPlan then state.excursion = nil end
                     return
                 end
-                if (trip.stage == "homebound" and trip.homeFailedWalk == action)
-                        or (trip.stage ~= "homebound" and nativeFailure and not player:pressedMovement(false)
+                if action.autoMindfulLeg and trip.stage == "homebound" and not player:pressedMovement(false)
+                        and not player:pressedCancelAction() then
+                    -- A walk to a door to shut did not finish: leave the doors, go home by the plain walk.
+                    failedPath, trip.legFailed = true, true
+                elseif (trip.stage == "homebound" and trip.homeFailedWalk == action)
+                        or (trip.stage ~= "homebound" and (nativeFailure or action.autoMindfulVetoed) and not player:pressedMovement(false)
                             and not player:pressedCancelAction()) then
                     failedPath = true
                 else
@@ -5648,9 +5706,10 @@ function Controller.update(player)
             if atOrigin(player:getSquare(), trip.origin) then
                 arrivedHome(player,state,trip,now)
             elseif trip.doorLeg and not failedPath then
-                -- Inside, the door shut behind: now the rest of the way home.
+                -- Inside, the doors shut behind: did anything follow it in? Then it shelters rather than lead it home.
                 trip.doorLeg, trip.exitClosed, trip.stage = nil, true, "resume-home"
-            elseif failedPath and trip.homeRetrySince then
+                Controller.doorsShut(player,state,trip,now)
+            elseif failedPath and (trip.homeRetrySince or trip.legFailed) then
                 trip.stage = "resume-home"
                 -- Wait below after loan settlement, even if stock has already
                 -- drained the failed walk from both queues in the same frame.
@@ -5769,16 +5828,25 @@ function Controller.update(player)
         state.cycleUntil = now + ActionYield.cooperativeWindowMs
     end
     if state.active and state.shelter and Controller.shelter(player,state,now) then return end
-    if state.active and state.guard and not state.pending then
+    -- Out in the open with a zombie only in view, the way home goes on at once (the way back in is not optional work);
+    -- any other trip waits until it is safe.
+    if state.parkedTrip and not state.excursion and (not state.guard or state.parkedTrip.outdoor and state.guard.level=="wary") then
+        Recovery.unparkTrip(player,state)
+    end
+    -- The way back in from outside is never held for a zombie in view (it is not optional work): on from one batch of
+    -- it to the next, not parked in the yard.
+    local comingIn=state.excursion and state.excursion.outdoor and (state.excursion.stage=="resume-home" or state.excursion.stage=="homebound")
+    if state.active and state.guard and not state.pending and not comingIn then
         if state.mode=="treat" then Controller.advanceTreat(player,state,now) else Recovery.guarded(player,state,now) end
         return
     end
-    if state.parkedTrip and not state.excursion and not state.guard then Recovery.unparkTrip(player,state) end
+
     local careFirst = state.active and state.lowHealth and not state.excursion
         and (Needs.due(player,"water") or Needs.due(player,"food"))
     if not careFirst and returnBorrowed(player, state) then return end
     if state.active and Controller.continueErrands(player,state,now) then return end
     if state.active and returnToOrigin(player, state, now) then return end
+    if state.active and Controller.closeLeftOpen(player,state,now) then return end
     if state.pausedReload and Controller.handBackReload(player,state,now) then return end
     if not state.active then
         if state.endPhase then setPhase(state, state.endPhase, state.endMessage, state.endCause, state.endNativeReason) end
@@ -5892,7 +5960,7 @@ local function begin(player, mode, collectNearby, tier, switching)
     states[player] = state
     state.startProgress=Progress.snapshot(player)
     local med,yogaRank=levels(player)
-    state.shelter=nil -- a new job is not held in a room by the last one's follower
+    state.shelter,state.leftOpenAt=nil,nil -- a new job is not held in a room by the last one's follower
     Log.beginJob(player)
     Log.headline(player,"job.start","mode",mode,"tier",tier,"collect",collectNearby==true,"scout",Options.searchNearby(),
         "radius",Options.searchRadius(),"outdoor",Outdoors.settings().trips,"quietly",Outdoors.settings().quietly,
@@ -6064,7 +6132,8 @@ function Controller.prepare(player, collectNearby, showNearby, force)
         local trip = state and state.excursion
         local origin = trip and resolveOrigin(trip.origin) or player:getSquare()
         if force then Supplies.refreshNearby(player) end
-        area = Nearby.scan(player, origin, Options.searchRadius(), force)
+        -- What the survivor would actually fetch under the settings and the outdoor rules, not the raw scan.
+        area = Nearby.fetchable(player, Nearby.scan(player, origin, Options.searchRadius(), force))
     end
     local walking = Options.searchNearby()
     local report = Supplies.report(player, showNearby == true or collectNearby == true,

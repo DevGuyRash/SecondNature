@@ -302,8 +302,8 @@ vehicle.speed=0; part.id="UnverifiedModStorage"; refresh(); assert(not find("lit
 part.id="TruckBedOpen"; door.open=false; refresh(); assert(find("literature"), "open bed needs no door")
 part.id="TrailerTrunk"; refresh(); assert(find("literature"))
 part.id="GloveBox"; vehicle.doors.DoorFrontRight=door; door.open=false; refresh()
-assert(find("literature").opening, "a closed glovebox is opened first")
-door.missing=true; refresh(); assert(find("literature").opening, "native glovebox still requires its door open")
+assert(not find("literature"), "the plan asks for trunks and seats: a closed glovebox is left alone")
+door.missing=true; refresh(); assert(not find("literature"), "native glovebox still requires its door open")
 door.open=true; refresh(); assert(find("literature") and not find("literature").opening)
 part.id="SeatFrontRight"; vehicle.doors.passenger=door; door.open=false; door.missing=false
 refresh(); assert(find("literature").opening, "a closed passenger door is opened to reach the seat")

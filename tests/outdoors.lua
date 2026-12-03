@@ -83,7 +83,14 @@ end
 local function find(p, kind, radius, memory)
     return Nearby.find(p, kind, p:getSquare(), radius or 10, {}, nil, nil, memory)
 end
-local function quiet(p, seconds) now = now + seconds * 1000; Outdoors.observe(p, now) end
+-- Quiet seconds pass the way they do in the game: watched every few seconds, not in one jump.
+local function quiet(p, seconds)
+    local left = seconds
+    while left > 0 do
+        local step = math.min(left, 10)
+        now = now + step * 1000; Outdoors.observe(p, now); left = left - step
+    end
+end
 
 -- ---------------------------------------------------------------------- quiet or not
 do
@@ -177,7 +184,7 @@ do
     near = Places.neighbours(scope, 15, {mode = "building", up = 0, down = 0})[1].scope
     assert(#near.floors == 1, "no floors up or down")
     near = Places.neighbours(scope, 15, {mode = "room"})[1].scope
-    assert(near.mode == "floor", "a room scope has no room to stand in next door: the floor")
+    assert(near.mode == "room" and #near.floors == 1 and near.home.name == "shop", "this room: the room it is entered by, and what is open to it")
 end
 print("PASS other buildings near the doors are found by distance, scoped by the same settings")
 
@@ -268,7 +275,7 @@ do
     quiet(p, 40)
     local target = find(p, "food")
     assert(target and target.vehicle and target.outdoor and target.part == part, "a car within 10 tiles of the door, when it is quiet")
-    assert(target.radiusBound, "the radius bounds where it is, not the way")
+    assert(target.reachBound == "vehicle" and not target.radiusBound, "a car's way is bounded by the vehicle distance, not by the radius")
     -- Within the distance setting of the doors, not of the survivor.
     local out = person(7, 7)
     vehicle.center, vehicle.area = W.square(24, 7, 0), W.square(25, 7, 0); c.square = vehicle.area
@@ -284,7 +291,13 @@ do
     Nearby.invalidate(p)
     assert(find(p, "food"), "whole rooms and vehicles: a car counts when any tile of it is within")
     setting.area = "tiles"; Nearby.invalidate(p)
-    assert(not find(p, "food"), "exact tiles: only the car's own square counts")
+    assert(find(p, "food"), "exact tiles: its trunk is within the distance, so it is read")
+    -- With the trunk past the distance (11 tiles) the car's other tiles do not bring it in, in either mode.
+    vehicle.center, vehicle.area = W.square(18, 7, 0), W.square(21, 7, 0); c.square = vehicle.area
+    Nearby.invalidate(p)
+    assert(not find(p, "food"), "exact tiles: a trunk outside the limit does not count because the car's middle is inside")
+    setting.area = "rooms"; Nearby.invalidate(p)
+    assert(find(p, "food"), "whole vehicles: any tile of the car within, and all of it is read")
     setting.area = "rooms"
     -- Away and not quiet because something was seen: the car waits. The player here: the shorter quiet.
     zombie(15, 7); quiet(p, 1)
@@ -363,22 +376,23 @@ print("PASS search area: whole rooms and vehicles reach across the building; exa
 
 -- ---------------------------------------------------------- the walk, up to twice the radius
 do
-    local trip = {radius = 10}
+    local trip = {routeLimit = 2 * 10}      -- twice a radius of 10, exactly
     local p = person(0, 0)
     local over = false
     local function walk(x, y) p.sq = W.square(x, y, 0); return Outdoors.overBudget(p, trip) end
     assert(not walk(0, 0))
     for x = 5, 20, 5 do over = walk(x, 0) end
-    assert(not over, "20 tiles of walking is within twice a radius of 10")
-    over = walk(21, 0); assert(not over, "22 is the limit: 2 x 10, and a little for the doorway")
-    over = walk(23, 0); assert(over, "past it the target is out of reach")
-    -- A floor is 12 tiles of walking, as the walk's sections are ranked.
-    trip = {radius = 10}
+    assert(not over, "20 tiles of walking is twice a radius of 10, and no more")
+    over = walk(21, 0); assert(over, "21 is past it: the target is out of reach")
+    -- A floor is climbed, not walked: only the ground covered counts.
+    trip = {routeLimit = 20}
     local q = person(0, 0, 0)
     Outdoors.overBudget(q, trip)
     q.sq = W.square(0, 0, 1)
     local _, walked = Outdoors.overBudget(q, trip)
-    assert(walked == 12, tostring(walked))
+    assert(walked == 0, tostring(walked))
+    -- A trip with no limit (what is inside the building) is never cut short.
+    assert(not Outdoors.overBudget(person(0, 0), {}))
 end
 print("PASS a walk may run to twice the radius, then the target is out of reach")
 
@@ -418,3 +432,186 @@ do
     setting.quietly = true
 end
 print("PASS crouch while a zombie is in view or close, always outside, and stand up only from a crouch it set")
+
+-- ======================================================================= after the reviews
+MoodleType = {THIRST = "thirst", HUNGRY = "hungry"}
+local function dying(p, level)
+    p.hunger = level
+    function p:getMoodles() return {getMoodleLevel = function(_, kind) return kind == "hungry" and self.hunger or 0 end} end
+end
+
+-- A car is not found again as a piece of the yard: with the vehicle distance off it is not a target, and with it
+-- on it keeps the cars' own, longer quiet, however the tile scan reads the square it stands on.
+do
+    world()
+    local p = person(7, 7)
+    local vehicle = car(12, 7)
+    vehicle.center.getVehicleContainer = function() return vehicle end
+    vehicle.area.getVehicleContainer = function() return vehicle end
+    setting.vehicles = 0
+    quiet(p, 125)
+    assert(not find(p, "food"), "vehicle distance off: the car five tiles away is not rediscovered as yard stock")
+    setting.vehicles = 10; Nearby.invalidate(p)
+    assert(not find(p, "food"), "125 quiet seconds are enough for the yard, not for a car")
+    quiet(p, 60); Nearby.invalidate(p)
+    local t = find(p, "food")
+    assert(t and t.vehicle and t.outdoor, "three minutes: the car, as a car")
+end
+print("PASS a car is never rediscovered as yard stock")
+
+-- A car in a garage of the building is an indoor target: no quiet spell, no outdoor setting, no way out.
+do
+    world()
+    local p = person(7, 7)
+    local garage = W.room(W.houseData().rec, "garage", 10, 0, 4, 4, 0)       -- on the yard's ground, part of the record
+    W.edge("door", 9, 2, 10, 2, 0)
+    local vehicle = car(11, 1)
+    vehicle.center.def, vehicle.area.def = garage, garage
+    vehicle.center.getVehicleContainer = function() return vehicle end
+    vehicle.area.getVehicleContainer = function() return vehicle end
+    Places.forget()
+    setting.trips = "never"
+    local scope = Places.scope(W.square(7, 7, 0))
+    assert(Places.contains(scope, vehicle.center), "the garage is a room of this place")
+    local t = find(p, "food")
+    assert(t and t.part and not t.outdoor and not t.vehicle, "a car inside the building is an indoor target even with outdoor trips never")
+end
+print("PASS a car inside the building is an indoor target")
+
+-- Dying: the yard may not wait; nothing else about the rules gives.
+do
+    world()
+    local p = person(7, 7)
+    dying(p, 4)
+    W.furniture(12, 7, 0, {W.item({food = true})})
+    assert(find(p, "food").outdoor, "dying of hunger, nothing in view: the crate, with no quiet spell")
+    daylight = 0.05
+    Nearby.invalidate(p)
+    assert(find(p, "food"), "and no light either")
+    p.zombiesSeen = 1; Nearby.invalidate(p)
+    assert(not find(p, "food"), "never with a zombie in view")
+    p.zombiesSeen = 0
+    setting.trips = "never"; Nearby.invalidate(p)
+    assert(not find(p, "food"), "never means never, even then")
+    setting.trips = "quiet"; dying(p, 3); Nearby.invalidate(p)
+    assert(not find(p, "food"), "merely very hungry still waits for a quiet spell")
+    -- Cars and other buildings are not part of that.
+    dying(p, 4); W.vehicles = {}
+    local vehicle = car(14, 7)
+    Nearby.invalidate(p)
+    local t = find(p, "food")
+    assert(t and not t.vehicle, "the crate, not the car")
+    Outdoors.pause(p, now, nil, "test")
+    assert(find(p, "food"), "the yard is open to a dying survivor even while outdoor trips are paused")
+end
+print("PASS a survivor dying of hunger may step into the yard when nothing is in view, and only the yard")
+
+-- Indoor unopened containers come before outdoor known stock, unless the need is critical.
+do
+    world()
+    local p = person(7, 7)
+    W.furniture(12, 7, 0, {W.item({food = true})})                  -- known food in the yard
+    local cupboard = W.furniture(6, 1, 0, {}, false)                 -- an unopened cupboard indoors
+    quiet(p, 130)
+    local t = find(p, "food")
+    assert(t and t.unknown and t.container == cupboard and not t.outdoor, "the cupboard first, though the crate is known")
+    dying(p, 4); Nearby.invalidate(p)
+    t = find(p, "food")
+    assert(t and t.outdoor and not t.unknown, "dying: the known food outside before opening cupboards")
+end
+print("PASS indoor unopened containers come before known stock outside unless the need is critical")
+
+-- What the survivor would fetch is what the forecast and the Supplies tab count.
+do
+    world()
+    local p = person(7, 7)
+    local vehicle, part, c = car(12, 7)
+    local leaf = {open = false, locked = true}
+    function leaf:isOpen() return self.open end
+    function leaf:isLocked() return self.locked end
+    local door = {}
+    function door:getDoor() return leaf end
+    function door:getId() return "TrunkDoor" end
+    function door:getInventoryItem() return {} end
+    function door:getVehicle() return vehicle end
+    vehicle.doors.TrunkDoor = door
+    local yard = W.furniture(13, 8, 0, {W.item({food = true})})
+    quiet(p, 200)
+    local scan = Nearby.scan(p, p:getSquare(), 10)
+    assert(#scan.food == 2, "the raw scan sees both: " .. #scan.food)
+    local seen = Nearby.fetchable(p, scan)
+    assert(#seen.food == 1 and not seen.food[1].vehicle, "the locked car without its key is not fetched; the yard crate is")
+    setting.trips = "never"
+    seen = Nearby.fetchable(p, scan)
+    assert(#seen.food == 0, "never: nothing outside counts")
+    setting.trips = "quiet"; zombie(15, 7); quiet(p, 1)
+    seen = Nearby.fetchable(p, scan)
+    assert(#seen.food == 0, "not quiet: nothing outside counts for now")
+    -- Another building the survivor will not walk to is no part of what is searched.
+    setting.buildings = true
+    local rec = W.record(15, 4, 5, 5); W.room(rec, "shop", 15, 4, 5, 5, 0); W.furniture(17, 7, 0, {W.item({food = true})})
+    Places.forget(); Nearby.invalidate(p)
+    zombies[1].x = 70; quiet(p, 200)
+    scan = Nearby.scan(p, p:getSquare(), 10)
+    assert(#scan.neighbours == 1 and #Nearby.fetchable(p, scan).neighbours == 1)
+    setting.trips = "never"
+    assert(#Nearby.fetchable(p, scan).neighbours == 0, "going out is never: the next building is not searched")
+    local label = require("AutoMindful/Supplies").place
+    setting.trips = "quiet"
+    local named = label and label(Nearby.fetchable(p, scan))
+    setting.buildings = false
+end
+print("PASS the forecast and the Supplies tab count only what the survivor would fetch")
+
+-- A building next door too big to read in one scan: exploring it reads the rest by sections, without error.
+do
+    world()
+    setting.buildings = true
+    local p = person(7, 7)
+    local rec = W.record(15, 0, 130, 125)
+    W.room(rec, "warehouse", 15, 0, 130, 125, 0)               -- 16,250 tiles: past the 16,000 the scan reads
+    W.furniture(16, 1, 0, {}, true)                            -- an opened, empty container in its first section
+    quiet(p, 200)
+    local ok, result = pcall(find, p, "food")
+    assert(ok, tostring(result))
+    -- (A few sections are read per look, nearest first; nothing to eat there yet, so nothing is chosen yet.)
+    assert(result == nil or result.building, "and nothing outside the next building is chosen")
+    setting.buildings = false
+end
+print("PASS a warehouse next door past the scan budget is explored by sections")
+
+-- A gap with no wall is a way out of the building, with no door to shut.
+do
+    world()
+    W.edge("open", 9, 3, 10, 3, 0)
+    local scope = Places.scope(W.square(7, 7, 0))
+    local gap
+    for _, d in ipairs(Places.doors(scope.place)) do if d.gap then gap = d end end
+    assert(gap and gap.y == 3, "the open frame is a way out")
+end
+print("PASS an opening with no wall counts as a way out")
+
+-- Door actions read the door: a shut door is left shut, an open one is shut.
+do
+    world()
+    local p = person(7, 7)
+    local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
+    local toggles = 0
+    ISOpenCloseDoor = {new = function(_, pl, item)
+        local a = {item = item, character = pl, Type = "ISOpenCloseDoor"}
+        function a:start() end
+        function a:complete() toggles = toggles + 1; self.item:ToggleDoor(self.character); return true end
+        function a:forceComplete() self:complete() end
+        return a
+    end}
+    local a = Outdoors.closeDoor(p, door)
+    a:start()
+    assert(not door:IsOpen() and a.autoMindfulShut, "a door already shut is not opened by the action meant to shut it")
+    door.open = true
+    a = Outdoors.closeDoor(p, door); a:start()
+    a:complete()
+    assert(not door:IsOpen(), "an open door is shut")
+    a:complete()
+    assert(not door:IsOpen(), "and completing again does not reopen it")
+end
+print("PASS the door action reads the door's state before acting")

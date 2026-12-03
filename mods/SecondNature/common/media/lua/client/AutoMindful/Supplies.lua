@@ -944,7 +944,18 @@ function Supplies.place(area)
         return {short = "Within " .. tostring(area.radius) .. " tiles", phrase = text}
     end
     local floors = scope.floors and #scope.floors or 1
-    local others = area.neighbours and #area.neighbours or 0
+    -- Only what is counted is named: the yard and cars (outside) and other buildings, when something there is in the
+    -- numbers. "This building" must not stand for a rain barrel or a shop next door.
+    local yard, buildings = false, {}
+    for _, name in ipairs({"food", "water", "literature", "pain", "waterSources", "unknownTargets"}) do
+        for _, entry in ipairs(area[name] or {}) do
+            if entry.outdoor then
+                if entry.building then buildings[entry.building] = true else yard = true end
+            end
+        end
+    end
+    local others = 0
+    for _ in pairs(buildings) do others = others + 1 end
     local short, phrase
     if scope.mode == "room" then
         short, phrase = "This room", "in this room"
@@ -954,6 +965,7 @@ function Supplies.place(area)
         short, phrase = "This building", "in this building"
         if floors > 1 then phrase = phrase .. ", on " .. floors .. " floors" end
     end
+    if yard then short, phrase = short .. " + outside", phrase .. " and outside it" end
     if others > 0 then
         local word = others == 1 and "1 nearby building" or (others .. " nearby buildings")
         short, phrase = short .. " + " .. others, phrase .. " and " .. word

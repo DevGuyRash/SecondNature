@@ -689,7 +689,9 @@ test("noticed, final review: a preview's origin goes in with its legs; a leg off
     local rev = MapLayer.runsRev
     Game.known = function() return true end
     getTimestampMs = function() return 5000 + 4000 + 350 + 1 end
+    -- The refresh is asked for by this drawing and worked out in the next frame's tick (MapLayer's background job).
     MapLayer.drawRoute(map, to, 1, false, "view")
+    require("KnoxAtlas/Work").tick(3, 3)
     eq(MapLayer.runsRev > rev, true, "what is known of it changed")
     widths = {}
     MapLayer.drawRoute(map, to, 1, false, "view")
@@ -733,6 +735,8 @@ test("noticed, last review: widening honours every condition on the field; a ref
     Game.known = function() return true end
     leg.runsAt = 5000 - 4000 - 350 - 1
     MapLayer.drawRoute(mini, to, 1, true, "mini")
+    -- The refresh the minimap asked for, worked out in the next frame's tick (MapLayer's background job).
+    require("KnoxAtlas/Work").tick(3, 3)
     MapLayer.drawRoute(big, to, 1, false, "big")
     eq(big.kaRouteKey == keyBefore, false, "the big map did not replay its old drawing")
     Game.position, Route.legs, getTimestampMs, Game.known = sp, sl, sc, sk

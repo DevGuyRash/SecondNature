@@ -133,9 +133,14 @@ local function counted(list, budgetMs, quiet)
     if depth == 0 then used = used + (getTimestampMs() - outerFrom) end
 end
 
+-- Frames begun so far (`Work.frame`): what draws more than one panel a frame (the route on the map and the minimaps)
+-- shares its budget by it.
+Work.frame = 0
+
 -- The frame is over (OnPostUIDraw): the next begins.
 function Work.endFrame()
     used, ended = 0, true
+    Work.frame = Work.frame + 1
 end
 
 function Work.now(key, step, done, failed)
@@ -150,7 +155,7 @@ function Work.tick(frontMs, backMs)
     -- Never inside a run: an error that got out of one (outside the guard of a job) left `depth` raised, and it is not kept.
     depth = 0
     cap = frontMs
-    if not ended then used = 0 end
+    if not ended then used = 0 Work.frame = Work.frame + 1 end
     ended = false
     if Work.front[1] then
         counted(Work.front, math.max(0, frontMs - used), true)

@@ -51,7 +51,7 @@ local Controller = {}
 AutoMindful.Controller = Controller
 -- Bounds of the care added for starvation, in one table (the file is near Lua's limit of locals).
 local Tune = {careBagsQuietMs=15000, bridgeSessions=6, bridgeProgress=1, severeLevel=3, severeWaitMs=60000, asideMs=300000,
-    takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=45000, takeOverHoldMs=10000, takeOverHoldClears=4, takeOverQuietMs=5000}
+    takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=5000, takeOverHoldMs=10000, takeOverHoldClears=4, takeOverQuietMs=5000}
 local states = {}
 -- A mode's name for cards and notices; the registry holds the wording.
 -- The code a skill's Lifestyle gate is recorded under; the entry declares it.
@@ -666,6 +666,9 @@ local function ownAction(player, state, action)
                 local pending, queue = state.pending, queueFor(player)
                 if method == "stop" then
                     self.autoMindfulStopped = true
+                    if state.supplyBaseline and state.supplyBaseline.action==self then
+                        state.supplyBaseline.started=self:isStarted()
+                    end
                     local yogaStarted=self.autoMindfulYogaStartedAt
                     if pending and state.active and queue[1]==self and yogaStarted
                             and getTimestampMs()-yogaStarted<1000 and self:isStarted()
@@ -1063,7 +1066,10 @@ function Controller.recoveryInterruption(player,state,queue)
     if player:isDead() then return "Stopped because the survivor died.","stop" end
     local priorContext=state.contextVisible
     state.contextVisible=ActionYield.contextOpen(player)
-    if (state.contextVisible or state.inspectingUI) and Recovery.unattended(player,state,getTimestampMs()) then
+    local now=getTimestampMs()
+    local unattended=state.mode=="recovery" and Presence.away(player,now) and Presence.quietMs(player,now)>=Tune.takeOverQuietMs
+    if unattended or (state.mode=="treat" and (state.contextVisible or state.inspectingUI) and Presence.away(player,now)
+            and (Needs.level(player,"water")>=3 or Needs.level(player,"food")>=3 or state.guard and state.guard.level=="bleeding")) then
         state.contextVisible,state.inspectingUI=false,nil
     end
     if player:pressedCancelAction() then
@@ -1077,8 +1083,9 @@ function Controller.recoveryInterruption(player,state,queue)
     local walking
     if square then
         local ownWalk=excursionMotion(player,state)
-        walking=player:pressedMovement(true) or state.walkTakenOver or ActionYield.foreignMoving(player,queue,state)
-            or (player:isPlayerMoving() and not ownWalk) or ActionYield.leftArea(state,player,ownWalk)
+        local queuedWalk=unattended and ActionYield.foreignMoving(player,queue,state)
+        walking=player:pressedMovement(true) or state.walkTakenOver or (player:isPlayerMoving() and not ownWalk and not queuedWalk)
+            or ActionYield.leftArea(state,player,ownWalk or queuedWalk)
         if walking then
             ActionYield.rememberPosition(state,player)
             state.excursion,state.walkTakenOver,state.parkedTrip=nil,nil,nil
@@ -1673,19 +1680,24 @@ local function useSupply(player, state, kind, item, loan)
             Consumables.prepare(player, item, descriptor)
         end)
     else
-        state.supplyBaseline = {hunger = stat(player, "HUNGER"), calories = player:getNutrition():getCalories(),
+        local baseline = {hunger = stat(player, "HUNGER"), calories = player:getNutrition():getCalories(),
             thirst = stat(player, "THIRST"), boredom = stat(player, "BOREDOM")}
+        state.supplyBaseline = baseline
         Supplies.watchLoan(player, loan, item)
         if kind == "literature" then
             queued = ownBatch(player, state, "reading", "Reading " .. item:getDisplayName() .. " to relieve boredom.", function()
-                ISTimedActionQueue.add(ISReadABook:new(player, item))
+                local action=ISReadABook:new(player, item)
+                baseline.action=action
+                ISTimedActionQueue.add(action)
             end)
         else
             Controller.scoutIntakeTrace(player,state,"intake-requested","native-action",
                 Supplies.scoutIntakeDetails(item).." thirstBefore="..state.supplyBaseline.thirst.." hungerBefore="..state.supplyBaseline.hunger)
             queued = ownBatch(player, state, kind == "food" and "eating" or "drinking", "Using " .. item:getDisplayName() .. ".", function()
-                local _, goal = Consumables.consume(player, item, kind)
-                if type(goal) == "table" then state.supplyGoal = goal end
+                local _, goal, action = Consumables.consume(player, item, kind)
+                if state.supplyBaseline==baseline and type(goal) == "table" then
+                    state.supplyGoal, baseline.action = goal, action
+                end
             end)
         end
     end
@@ -1894,7 +1906,8 @@ function Controller.scoutRelief(state,kind,partial)
     local trip=state.excursion
     if trip and trip.stage=="care" then
         if trip.intake and trip.intake.kind==kind then trip.intake=nil end
-        if partial then state.careNeeds[kind]=true else trip.outing.served[kind]=true end
+        if not partial then trip.outing.served[kind]=true
+        elseif kind=="food" or kind=="water" then state.careNeeds[kind]=true end
         trip.outing.turns=trip.outing.turns+1
         trip.stage,trip.openedWindow="errands",nil
     end
@@ -1972,9 +1985,10 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
         state.travelScan[kind] = {square=square, radius=radius, onlyWorldWater=onlyWorldWater,
             critical=critical, time=now, target=target}
     end
+    local continuingSearch=trip and trip.kind==kind and trip.target and trip.target.unknown
     if target and target.unknown and (not Recovery.mayExplore(player,state,kind,now) or Controller.scoutCooling(player,state,kind,now)
             -- A walk already admitted keeps its admission for every waypoint after the first.
-            or not (trip and trip.exploring) and (critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind))) then return nil end
+            or not continuingSearch and (critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind))) then return nil end
     return target
 end
 
@@ -2101,17 +2115,18 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     if not here then return false end
     local prior=state.excursion
     if Controller.scoutEgress(player,state,kind,target,here) then return true end
-    -- A walk through the place's rooms may go on to the next stop, on any floor of the place.
-    if prior and not prior.exploring then
+    -- Supply stops come from Nearby.find inside the original building or outdoor radius.
+    -- Lifestyle fixtures have their own search and a separate square to stand on.
+    if prior and selectedCare then
         local origin,radius=prior.origin,math.min(prior.outing.radius,Options.searchRadius())
         local dx,dy=target.square:getX()-origin.x,target.square:getY()-origin.y
-        if target.unknown or target.square:getZ()~=origin.z or dx*dx+dy*dy>radius*radius
+        if target.square:getZ()~=origin.z or dx*dx+dy*dy>radius*radius
                 or not LifestyleCare.frontInRange(selectedCare,origin.x,origin.y,origin.z,radius) then return false end
     end
     state.excursion = {origin = prior and prior.origin or state.parkedTrip and state.parkedTrip.origin or rememberOrigin(player, here), target = target, kind = kind,
         resumeSpeed = prior and prior.resumeSpeed, outing = prior and prior.outing or {served={},learned={},turns=0,radius=Options.searchRadius()}, indirect=prior~=nil,
         onlyWorldWater = onlyWorldWater, waterObject = waterObject, careTarget = selectedCare, exactStorage = exact, stage = "outbound",
-        exploring = prior and prior.exploring or target.explore~=nil or nil}
+        desperate = prior and prior.kind==kind and prior.desperate or nil}
     state.travelScan = nil
     if target.unknown and not target.explore and ((target.part and Storage.vehicleAccessible(player, target.part))
             or (not target.part and here and here:getZ()==target.square:getZ() and here:canReachTo(target.square))) then
@@ -2180,10 +2195,8 @@ local function beginExcursion(player,state,kind,onlyWorldWater,selectedCare,skip
     if not trip and not state.travelPeek and not Recovery.mayTravel(player,state,kind,getTimestampMs()) then return false end
     state.travelRejected=state.travelRejected or {}
     if trip then
-        -- A follow-up may only use a known stop. Never start the speculative
-        -- inspection/retry loop from another stop.
         local target=selectedCare or nearbyTarget(player,state,kind,onlyWorldWater,true)
-        return target and not target.unknown and tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target) or false
+        return target and (not confirmedOnly or not target.unknown) and tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target) or false
     end
     -- Bound native admissions per update. A single rejected ordinary source
     -- must not be reported as “no water” while another known source exists.
@@ -2615,6 +2628,15 @@ local function train(player, state, kind, bridge, course)
     end
 end
 
+function Controller.trainForCare(player,state,course)
+    local previous=state.pending
+    local queued=train(player,state,course.kind,false,course)
+    if state.pending and state.pending~=previous then
+        state.pending.reliefNeed=course.hungerPrerequisite and "hunger" or course.target or course.need
+    end
+    return queued
+end
+
 local criticalNeed=Needs.critical
 
 local function comfortSupplyAvailable(player, state, kind, confirmedOnly, localOnly)
@@ -2803,7 +2825,7 @@ function Controller.hungerPrerequisite(player,state)
     local readings={BOREDOM=stat(player,"BOREDOM")}
     local course={kind="yoga",need="boredom",rank=yoga,startedAt=now,before=readings,
         hungerPrerequisite=true,maxMs=math.min(450000,240000+math.floor(yoga/4)*90000)}
-    if train(player,state,"yoga",false,course) then return true end
+    if Controller.trainForCare(player,state,course) then return true end
     if state.pending and #state.pending>0 or state.phase=="standing" or state.phase=="between" and state.cycleUntil then return true end
     if state.practiceCare==course then state.practiceCare,state.pending=nil,nil end
     state.prerequisiteYogaAttempted=true
@@ -3163,7 +3185,7 @@ function Controller.observeMindfulness(player,state,head,now)
     end
 end
 
-local function practiceCare(player,state,now,m,y,meditation,yoga,training,reading,pain,hungerOnly,healthOnly)
+local function practiceCare(player,state,now,m,y,meditation,yoga,training,reading,pain,hungerOnly,healthOnly,preview)
     local retry=state.utilityTierRetry
     if retry and (now<retry.startedAt or now>=retry.expires) then state.utilityTierRetry=nil; retry=nil end
     local cooling=state.practiceCareNext and now<state.practiceCareNext
@@ -3204,6 +3226,7 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
         hungerOnly=hungerOnly,healthOnly=healthOnly,renewHunger=not state.hungerAid or state.hungerAid.helped,
         hungerBridge=not healthOnly and state.noConfirmedFood and Controller.bridgeWanted(player,state) or nil,
         acquireHunger=not (state.hungerAid and state.hungerAid.tried and not state.hungerAid.helped)})
+    if preview then return course end
     -- What chooses is the combined readiness: Lifestyle's own gate and the gear
     -- (hands, bags) the practice needs; the raw gates are kept beside it.
     Log.change(player,"relief",(course and course.kind.."|"..course.need or "none")..(passive and "|passive" or "")
@@ -3245,7 +3268,7 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
         return Controller.runRecoveryTierCourse(player,state,course,now)
     end
     state.postureSettling=nil
-    if train(player,state,course.kind,false,course) then state.utilityTierRetry=nil; return true end
+    if Controller.trainForCare(player,state,course) then state.utilityTierRetry=nil; return true end
     -- Posture changes are their own native batches and must settle before
     -- choosing again. Failed admission is not a successful care attempt.
     if state.pending and #state.pending>0 then return true end
@@ -3440,13 +3463,18 @@ function Controller.exploreSettle(player,state,trip,now)
             "sections",summary.sections,"visited",summary.visited,"legs",summary.legs,"unreached",#summary.unreached,
             "reasons",#list>0 and table.concat(list," | ") or nil)
     end
-    trip.stage="care"
-    state.careNotice="Looked through the rooms of this building. Returning before trying anything else."
+    if why=="nothing-left-to-look-at" then
+        trip.stage,trip.openedWindow="errands",true
+        outing.turns=outing.turns+1
+    else
+        trip.stage="care"
+    end
+    state.careNotice="Finished looking through the rooms for this supply."
     return false
 end
 
 -- At a witnessed stop, share the same owned supply/fixture admission as
--- normal care. No sleep, speculative loot, practice, or waiting in the field.
+-- normal care. Choose known supplies before looking into another container.
 -- Reopen a need only for measurably incomplete portions. Eight witnessed turns
 -- bound a pantry of tiny snacks or needs fluctuating in multiplayer.
 function Controller.continueErrands(player,state,now)
@@ -3464,23 +3492,31 @@ function Controller.continueErrands(player,state,now)
         end
         return queued and (state.phase~="seated" or state.pending~=nil)
     end
-    local function stock(kind,urgent)
+    local function stock(kind,urgent,localOnly)
         local renewed=urgent and Needs.due(player,kind)
         return (not served[kind] or renewed) and (kind~="food" or not full)
-            and admitted(supply(player,state,kind,kind=="water" and full,nil,nil,true,trip.stage=="urgent"))
+            and admitted(supply(player,state,kind,kind=="water" and full,nil,nil,true,localOnly or trip.stage=="urgent"))
     end
     local function needs(kind)
         local value=stat(player,kind=="water" and "THIRST" or "HUNGER")
         return Needs.due(player,kind) or (state.careNeeds[kind] and value>(state.recovery and recoveryPolicy.remainder or Needs.residualThreshold))
     end
+    local function intake(water,food,urgent)
+        if water and food and (stock("water",urgent,true) or stock("food",urgent,true)) then return true end
+        return water and stock("water",urgent) or food and stock("food",urgent) or false
+    end
     local urgentWater,urgentFood=criticalNeed(player,"water"),criticalNeed(player,"food")
     if urgentWater or urgentFood then
-        if urgentWater and stock("water",true) then return true end
-        if urgentFood and stock("food",true) then return true end
-        return false -- home has the normal missing-resource/wait/fallback policy
+        if intake(urgentWater,urgentFood,true) then return true end
+        -- Only continue a blind search already admitted for the critical need.
+        if trip.stage=="errands" and trip.target and trip.target.unknown and Danger.read(player)=="clear"
+                and ((trip.kind=="food" and urgentFood and not full) or (trip.kind=="water" and urgentWater)) then
+            return beginExcursion(player,state,trip.kind,trip.kind=="water" and full)
+        end
+        return false
     end
     if state.lowHealth then
-        return needs("water") and stock("water") or needs("food") and stock("food") or false
+        return intake(needs("water"),needs("food"))
     end
     if trip.stage=="urgent" then return false end
     if (state.recovery or state.backgroundPractice) and not trip.openedWindow then
@@ -3491,7 +3527,7 @@ function Controller.continueErrands(player,state,now)
     local bedtime=sleepReadiness(player,state)
     if sleepAdmitted(bedtime) or bedtime=="dialog"
             or state.cycle and atSkillGoal(player,state) then return false end
-    if needs("water") and stock("water") or needs("food") and stock("food") then return true end
+    if intake(needs("water"),needs("food")) then return true end
     if Recovery.refill(player,state,now) then
         trip.stage,trip.localErrand="care",true
         if trip.walkTiming then trip.walkTiming.invalid=true end
@@ -3510,26 +3546,28 @@ function Controller.continueErrands(player,state,now)
     local meditation=state.tierGoal and state.tierGoal.kind=="meditation"
         or state.cycle and state.mode~="yoga" and (state.backgroundPractice or levels(player)<10)
         and not (state.cycle.owed=="yoga" and yogaAdmission(player).ready and meditationGate(player).kind~="boredom")
-    return (state.recovery or meditation or bedtime) and stat(player,"BOREDOM")>=(state.recovery and recoveryPolicy.readAt or 20)
-        and not player:tooDarkToRead() and stock("literature") or false
+    local boredom=(state.recovery or meditation or bedtime) and not served.literature and not player:tooDarkToRead()
+        and stat(player,"BOREDOM") or 0
+    if boredom>=(state.recovery and recoveryPolicy.readAt or 20) and stock("literature") then return true end
+    return Danger.read(player)=="clear" and Controller.lookInside(player,state,boredom)
 end
 
--- Recovery has no owed XP turn. Only consider blind inspection (and the walk through the rooms) after
--- known care and optional native relief have both had their opportunity.
+-- Use an unopened container or an unvisited room only for an outstanding need.
 function Controller.lookInside(player,state,boredom)
     if not Options.searchNearby()
             or state.noConfirmedFood and Controller.hungerOpportunity(player,state) then return false end
     state.recoveryUnknown=true
     local started=false
+    local served=state.excursion and state.excursion.outing.served
     for _,kind in ipairs({"water","food","literature"}) do
         local wanted=kind=="literature" and boredom>=20
             or kind=="water" and Needs.due(player,"water")
             or kind=="food" and Needs.due(player,"food")
                 and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)<3
         local worldOnly=kind=="water" and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
-        if wanted then
+        if wanted and not (served and served[kind]) then
             local target=nearbyTarget(player,state,kind,worldOnly)
-            if target and target.unknown then started=beginExcursion(player,state,kind,worldOnly); if started then break end end
+            if target and target.unknown then started=tryExcursion(player,state,kind,worldOnly,nil,target); if started then break end end
         end
     end
     state.recoveryUnknown=nil
@@ -3694,7 +3732,7 @@ function Controller.missRecoveryTier(state,goal,now,finished)
 end
 
 function Controller.runRecoveryTierCourse(player,state,course,now)
-    if train(player,state,course.kind,false,course) then return true end
+    if Controller.trainForCare(player,state,course) then return true end
     if state.practiceCare==course then
         -- A native menu call with no admitted timed action is not a practice.
         state.practiceCare,state.pending=nil,nil
@@ -4382,7 +4420,29 @@ local function finishPending(player, state, now)
                 or player:getNutrition():getCalories() > before.calories))
             or (state.supplyKind == "water" and stat(player, "THIRST") < before.thirst)
             or (state.supplyKind == "literature" and stat(player, "BOREDOM") < before.boredom)
-        if improved then
+        local kind,item=state.supplyKind,state.supplyItem
+        local stopped=failed and before.started and item and state.excursion
+        local received=nativeCompleted
+        if stopped and improved then
+            if kind=="literature" then
+                local data=item:hasModData() and item:getModData()
+                received=data and ((data.literatureTitle and player:isLiteratureRead(data.literatureTitle))
+                    or (data.printMedia and player:getReadPrintMedia():contains(data.printMedia.id)))
+            else
+                local current=Supplies.inventoryItem(player,item)
+                local needFell=(kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
+                    or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold)
+                received=needFell and (current==item or not current and not item:getContainer() and not item:getWorldItem())
+                    and Consumables.portionUsed(item,state.supplyGoal)
+            end
+        end
+        -- B42 may stop the client action before the server's item and stat changes both arrive.
+        if (stopped and not received) or (nativeCompleted and not improved) then
+            state.awaitSupplyUntil = state.awaitSupplyUntil or now + 2000
+            if now < state.awaitSupplyUntil then return true end
+            failed = true
+        end
+        if improved and (not stopped or received) then
             if state.supplySource then state.rejected[state.supplySource.object]=nil end
             local completed = not failed
             local verifiedGoal = state.supplyKind~="literature" and Consumables.goalSatisfied(
@@ -4399,10 +4459,10 @@ local function finishPending(player, state, now)
                 learnFacility(state,state.supplyStop,now)
                 state.supplyStop=nil
             end
-            if completed then
-                local kind=state.supplyKind
-                local partial=not verifiedGoal and ((kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
-                    or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold))
+            if received then
+                local partial=kind=="literature" and (state.recovery or meditationGate(player).kind=="boredom")
+                    or not verifiedGoal and ((kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
+                        or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold))
                 Controller.scoutRelief(state,kind,partial)
                 -- Read as it completes, before the game adds any back: drunk
                 -- or eaten down to (next to) nothing is the need met, whatever
@@ -4416,10 +4476,6 @@ local function finishPending(player, state, now)
             elseif verifiedGoal then
                 state.careNeeds[state.supplyKind] = nil
             end
-        elseif not failed then
-            state.awaitSupplyUntil = state.awaitSupplyUntil or now + 2000
-            if now < state.awaitSupplyUntil then return true end
-            failed = true
         end
         if not before.traceSettled and (state.supplyKind=="water" or state.supplyKind=="food") then
             before.traceSettled=true
@@ -4738,7 +4794,8 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
     local priority=(urgent and (not hungerCare or criticalNeed(player,"water") and (not state.noEmergencyDrink
             or comfortSupplyAvailable(player,state,"water",true)))) and "critical-food-or-water"
         -- Another automation took the survivor: a relief practice gives way, or its queue never empties.
-        or (state.recovery and not urgent and not hungerCare and Coexist.owner(player)) and "other-automation"
+        or (state.recovery and not urgent and not hungerCare and Coexist.owner(player)
+            and not Recovery.awayMoodCare(player,now)) and "other-automation"
         or (not urgent and (sleepAdmitted(bedtime) and (not state.recovery or Recovery.permit(player,state,"sleep",now)))) and "sleep"
         or (not hungerCare and Controller.firstHungerCourse(player,state)) and "hunger-care"
         or (((hungerCare or state.recovery) and Needs.due(player,"food") or Needs.pressing(player,"food")) and comfortSupplyAvailable(player,state,"food",true)) and "food"
@@ -4870,27 +4927,10 @@ function Controller.traceWalkStop(player,trip,action,nativeFailure)
         "to",trip.target and Snap.square(trip.target.square) or nil,"approaches",action.autoMindfulApproaches or "stock")
 end
 
--- Autopilot's answer to a severe need while somebody else's actions keep the queue
--- busy, with "Take over for severe needs" on (Interject has already tried a bite or
--- sip from what is carried, bags included, right after the running action):
---   away (no input for the away period, or "I am going AFK") from the third food
---   or thirst moodle: the foreign queue is cleared, and ordinary care, trips
---   included, runs.
--- Never with the player present: what is queued then may be the player's own work, and
--- nothing in a queued action says who queued it. Never while the player is moving or
--- aiming, or with a menu, window or map open. Intake being eaten or drunk (or a pill
--- being taken) is never cancelled, whoever queued it: a meal still waiting behind work
--- that has not ended after a bounded time is cleared with that work, and Autopilot
--- fetches the food itself. True when it took over. A read is stopped like any other head: with
--- the player away and a need severe, nothing says the book matters more than the meal.
--- What Autopilot would do instead, concretely: a confirmed reachable supply, a route
--- to known food or water, the Yoga/Meditation bridge for hunger (asked the same way
--- the practice itself is), or, with nothing else possible, a look into a container
--- nobody has opened. Never just "the need is severe".
 local function takeOverPlan(player,state,now)
     for _,kind in ipairs({"food","water"}) do
         local level=Needs.level(player,kind)
-        if level>=Tune.severeLevel then
+        if Needs.due(player,kind) then
             local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
             if not (kind=="food" and full) then
                 if comfortSupplyAvailable(player,state,kind,true) then return kind end
@@ -4905,20 +4945,18 @@ local function takeOverPlan(player,state,now)
             end
         end
     end
+    if not Needs.critical(player,"food") and not Needs.critical(player,"water") and Recovery.moodDue(player) then
+        if stat(player,"BOREDOM")>=recoveryPolicy.readAt and comfortSupplyAvailable(player,state,"literature",true) then return "literature" end
+        local med,yoga=levels(player)
+        if practiceCare(player,state,now,meditationGate(player),yogaAdmission(player),med,yoga,nil,nil,nil,nil,nil,true) then return "relief" end
+    end
 end
 
--- Whether the player's own doing rules a takeover out: moving, aiming, fighting, a
--- menu, window or map open, or deliberate input in the last few seconds (a key, a click,
--- a step, a pad; after I am going AFK the pointer alone does not count): somebody at the
--- controls may be queuing work right now. Read
--- live: the unattended path forgets a menu or window that is open, and an open map,
--- window or menu is never cleared away, however long the player has been gone.
 function Controller.takeOverBlocked(player,state,now)
-    if Presence.quietMs(player,now)<Tune.takeOverQuietMs then return true end
-    if player:pressedMovement(false) or player:isPlayerMoving() or state.walkTakenOver or state.aimStarted or player:isAiming()
-            or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse() or Danger.read(player)=="engaged"
-            or state.contextVisible or state.inspectingUI then return true end
-    return ActionYield.contextOpen(player) or ActionYield.inspecting(player,state,now)
+    return Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
+        or (player:isPlayerMoving() and not ActionYield.foreignMoving(player,queueFor(player),state)) or state.walkTakenOver
+        or state.aimStarted or player:isAiming() or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse()
+        or Danger.read(player)=="engaged"
 end
 
 -- After a takeover that freed the queue: a mod that queues its next action whenever the
@@ -4935,14 +4973,15 @@ function Controller.holdQueue(player,state,queue,now)
     -- Over once our action is at the head, or on any deliberate input since it began.
     if (head and head.autoMindfulOwner==state) or Presence.quietMs(player,now)<now-hold.at
             or now<hold.at or now-hold.at>=Tune.takeOverHoldMs
-            or hold.clears>=Tune.takeOverHoldClears or state.guard or not Interject.severe(player,state)
+            or hold.clears>=Tune.takeOverHoldClears or state.guard or not state.takeOver
             or not Presence.away(player,now) or Controller.takeOverBlocked(player,state,now)
             or not takeOverPlan(player,state,now) then
         state.takeOverHold=nil
         return false
     end
     -- Intake, whoever queued it, is never cleared; nor a handoff still draining.
-    if not head or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
+    if not head or ActionYield.caring(player,head)
+            or not ActionYield.canClearHead(player,head) or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
             or ISTimedActionQueue.getTimedActionQueue(player).autoMindfulHandoff then return false end
     hold.clears=hold.clears+1
     local cleared=#queue
@@ -4954,54 +4993,52 @@ end
 
 -- Care while somebody else's actions keep the queue busy: a carried bite or sip
 -- after the running action (always, with Eat and drink between actions on; for
--- severe needs only, with that off), and then, for a severe need, taking over.
+-- severe needs only, with that off), then taking over for actionable needs while away.
 -- True when it took the queue over.
 function Controller.betweenActions(player,state,queue,now)
     state.takeOver=Options.takeOver and Options.takeOver() or false
     if Controller.holdQueue(player,state,queue,now) then return true end
     local between=Options.careBetween()
     local severe=Interject.severe(player,state)
-    if not between and not severe then return false end
-    local placed=Recovery.between(player,state,queue,now,not between and 3 or nil)
+    local placed=(between or severe) and Recovery.between(player,state,queue,now,not between and 3 or nil)
     return Controller.takeOver(player,state,queue,now,placed)
 end
 
 function Controller.takeOver(player,state,queue,now,placed)
-    if not Interject.severe(player,state) or state.guard then return false end
+    if not state.takeOver or state.guard then return false end
     local watch=state.takeOverWatch
     if watch and now>=watch.at and now<watch.at+watch.waitMs then return false end
     if Controller.takeOverBlocked(player,state,now) then return false end
     local head=queue[1]
     -- Only somebody else's work: never our own bite or sip.
-    if not head or head.autoMindfulOwner==state or not ActionYield.hasForeign(queue,state) then return false end
+    if not head or head.autoMindfulOwner==state or ActionYield.caring(player,head)
+            or ISTimedActionQueue.getTimedActionQueue(player).autoMindfulHandoff then return false end
     -- A bite or sip placed this very tick is on its way.
     if placed then return false end
     if not Presence.away(player,now) then state.takeOverStall=nil; return false end
+    if not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
     local food,water=Needs.level(player,"food"),Needs.level(player,"water")
     local intake,at=ActionYield.firstIntake(queue)
     -- Being eaten or drunk right now: left to finish.
-    if player.isEating and player:isEating() then return false end
     if intake and (at==1 or intake:isStarted()) then state.takeOverStall=nil; return false end
     for _,action in ipairs(state.interject and state.interject.actions or {}) do
         if action:isStarted() and not action.autoMindfulFinished then state.takeOverStall=nil; return false end
     end
-    local carried=false
-    for _,kind in ipairs({"food","water"}) do
-        if Needs.level(player,kind)>=Tune.severeLevel and Interject.supply(player,kind,state.rejected) then carried=true end
-    end
-    if intake or carried or state.interject then
+    if intake or state.interject then
         -- A bite, sip or meal is on its way, behind the running action: it gets a bounded
         -- time to be reached. Past it the head counts as stalled, whatever it is (a
         -- transfer, a book): a head that has not changed for that long has not progressed.
-        local key=intake or "carried"
+        local key=intake or state.interject
         local stall=state.takeOverStall
         if not stall or stall.key~=key or stall.head~=head or now<stall.since then state.takeOverStall={key=key,head=head,since=now}; return false end
         if now-stall.since<Tune.biteStallMs then return false end
     else state.takeOverStall=nil end
     -- Only with something to do instead.
+    if state.takeOverPlanAt and now>=state.takeOverPlanAt and now-state.takeOverPlanAt<1000 then return false end
+    state.takeOverPlanAt=now
     local plan=takeOverPlan(player,state,now)
-    if not plan then return false end
-    local reason=(food>=4 or water>=4) and "away-critical" or "away-severe"
+    if not plan or not ActionYield.canClearHead(player,head) then return false end
+    local reason=(food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
     -- Our own bite right behind the stalled head: only the head goes, and the bite is next.
     local cleared=intake and intake.autoMindfulInterject and at==2 and ActionYield.stopHeadForBite(player,state) or 0
     if cleared==0 then
@@ -5026,8 +5063,24 @@ function Controller.takeOver(player,state,queue,now,placed)
     Controller.count(state,"takeovers")
     Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
         "intakeCleared",intake~=nil and not intake.autoMindfulInterject,"nextWaitS",waitMs/1000)
-    Decisions.note(state,"takeover","Autopilot took over: you are away and a need is severe. "..(plan=="inspect" and "Looking into a container for food or drink now."
-        or plan=="practice" and "Easing hunger with Yoga and Meditation now." or "Looking for food or drink now."))
+    Decisions.note(state,"takeover","Autopilot interrupted work to address a need while you are away.")
+    return true
+end
+
+function Controller.finishAwayCare(player,state,queue,now)
+    local head=queue[1]
+    if state.mode~="recovery" or not queue[2] or head.autoMindfulOwner~=state or not Presence.away(player,now) then return false end
+    if ActionYield.caring(player,head) then return true end
+    if not (Options.takeOver and Options.takeOver()) or Presence.quietMs(player,now)<Tune.takeOverQuietMs then return false end
+    local trip=state.excursion
+    local need=(state.pending and state.pending.reliefNeed) or state.supplyKind or (trip and trip.stage=="outbound" and trip.kind)
+    if need=="hunger" then need="food" elseif need=="literature" then need="boredom" end
+    if not ((need=="food" or need=="water") and Needs.due(player,need)
+            or (need=="boredom" or need=="unhappiness") and Recovery.moodDue(player,need)) then return false end
+    for index=2,#queue do
+        local waiter=queue[index]
+        if waiter.autoMindfulOwner~=state and ActionYield.caring(player,waiter) then return false end
+    end
     return true
 end
 
@@ -5088,7 +5141,8 @@ function Controller.update(player)
         end
         state.restroomDrain=nil
     end
-    local occupied = ActionYield.occupied(player, queue, state) or state.inspectingUI
+    local finishCare=Controller.finishAwayCare(player,state,queue,now)
+    local occupied = ActionYield.occupied(player, queue, state, finishCare) or state.inspectingUI
     local lost = observeTrainingBatch(player, state, queue, now)
     if state.stalledSkill then
         Controller.giveUp(player,stalledMessage(state.stalledSkill))
@@ -5520,9 +5574,13 @@ function Controller.update(player)
             and "no-usable-stock-confirmed-before-timeout" or "selected-supply-unusable"))
             .." retry="..retry)
         state.travelScan = nil
-        state.careNotice = trip.waterObject and "The selected water source was not usable. Returning before trying another source."
-            or "This container did not confirm a usable supply. Returning before trying another source."
+        state.careNotice = trip.waterObject and "The selected water source was not usable."
+            or "This container did not confirm a usable supply."
         trip.stage = "care"
+        if trip.target.unknown and not inspectReason then
+            trip.stage,trip.openedWindow="errands",true
+            trip.outing.turns=trip.outing.turns+1
+        end
         Nearby.invalidate(player)
     end
     local endedTraining = state.pending and trainingPhase(state.phase)

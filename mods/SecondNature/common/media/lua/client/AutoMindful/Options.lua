@@ -197,10 +197,12 @@ Options.windowText.searchFloorsDown = {"Floors down", "How many floors below you
 
 -- Recovery's own switches. Every one is safe to leave on; each is here because
 -- someone will want the survivor to behave differently.
-Options.awayMinutes = {1, 3, 5, 10}
+-- Mod Options saves the index. Slot 2 was the old default; keep the other saved delays.
+Options.awayMinutes = {1, 0.25, 5, 10, 3}
 local awayEntries = {}
 for index, minutes in ipairs(Options.awayMinutes) do
-    awayEntries[index] = {label = minutes == 1 and "1 minute" or minutes .. " minutes", short = minutes .. " min"}
+    awayEntries[index] = {label = minutes < 1 and "15 seconds" or minutes == 1 and "1 minute" or minutes .. " minutes",
+        short = minutes < 1 and "15 sec" or minutes .. " min"}
 end
 local away = settings:getOption("recoveryAway")
 if not away then
@@ -215,6 +217,7 @@ function Options.awayIndex()
     return index and Options.awayMinutes[index] and index or 2
 end
 
+function Options.awayLabel() return awayEntries[Options.awayIndex()].label end
 function Options.awayMs() return Options.awayMinutes[Options.awayIndex()] * 60000 end
 choices("recoveryAway", awayEntries, Options.awayIndex)
 
@@ -227,8 +230,8 @@ for _, row in ipairs({
         "Eat and drink between actions", "While you or another mod keep the queue busy, a carried bite or sip goes between two actions."},
     {"recoveryRefill", "Autopilot: keep carried bottles full", "Refills the bottles, canteens and water bags you carry, wear or hang on a belt (not ones inside a bag) at clean water. The game drinks from them by itself.",
         "Keep carried bottles full", "The game drinks from carried bottles by itself, so a full one keeps the survivor going when nothing else works."},
-    {"recoveryTakeover", "Autopilot: take over for severe needs", "From the third moodle of hunger or thirst, a bite or sip from what is carried goes right after your current action. Only once you are away (no input for the away period, or after I am going AFK), and only with something better to do (food or drink within reach, or Yoga and Meditation to ease hunger when there is nothing to eat), Autopilot stops what is queued, work and book you left behind included, and sees to the need; a mod that keeps refilling the queue does not win, and nothing is stopped while a bite or sip is being eaten or drunk or a menu, window or map is open (a meal stuck behind stalled work is cleared with it, and Autopilot eats instead). It never cuts into what you queue while you are here, and never interrupts while you move or aim.",
-        "Take over for severe needs", "From the third hunger or thirst moodle: eats or drinks what is carried after your action; only once you are away, it stops what is queued (even work you left running) for food, drink, or Yoga and Meditation, but never eating or drinking. Never while you are here, move or aim, or have a menu or map open."},
+    {"recoveryTakeover", "Autopilot: interrupt work for needs while away", "After you step away, Autopilot can stop queued work for food, drink or relief it can actually start. An open map or menu does not hold up care while the world is running. It yields to your input and lets eating, drinking and treatment in progress finish.",
+        "Interrupt work for needs while away", "Autopilot can interrupt queued work for food, drink or relief while you are away, even with a menu or map open."},
     {"recoveryBeds", "Autopilot: sleep in a bed when one is near", "Walks to a bed within the search radius and back afterwards. Off: sleeps on the spot.",
         "Sleep in a nearby bed", "Walks there and back. Off: sleeps on the spot."},
     {"recoveryLastResort", "Autopilot: drink unsafe water rather than die", "Only after a minute of Dying of Thirst with nothing clean left. It will make the survivor ill.",

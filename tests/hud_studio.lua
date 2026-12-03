@@ -105,6 +105,53 @@ do
 end
 
 do
+    D.values.Hunger = 0.25
+    local function needsRow()
+        return item(function(it) return it.entry and it.entry.key == "needs" end)
+    end
+    local function selectNeeds(label)
+        frame()
+        studio.scroll = needsRow().y - 20
+        frame()
+        for _, button in ipairs(needsRow().buttons) do
+            if button.choice[2] == label then click(button.x + 3, button.y + 3); return end
+        end
+        error("No Needs count choice " .. label)
+    end
+    local function hunger(text, fraction)
+        local panel = Hud.panels[0].vitals
+        panel.nextRefresh = 0
+        panel:update()
+        for _, row in ipairs(panel.rows) do
+            if row.metric and row.metric.id == "HUNGER" then
+                assert(row.text == text and close(row.fraction, fraction), row.text)
+                return
+            end
+        end
+        error("Missing Hunger row")
+    end
+    hunger("75%", 0.75)
+    selectNeeds("Up (empty is fine)")
+    hunger("25%", 0.25)
+    assert(D.files["AutoMindful/hud-0.txt"]:find("needs=need\n", 1, true))
+    HudSettings.forget()
+    hunger("25%", 0.25)
+    selectNeeds("Down (full is fine)")
+    hunger("75%", 0.75)
+    assert(D.files["AutoMindful/hud-0.txt"]:find("needs=left\n", 1, true))
+    selectNeeds("Per stat")
+    hunger("75%", 0.75)
+    assert(not D.files["AutoMindful/hud-0.txt"]:find("needs=", 1, true))
+    selectNeeds("Up (empty is fine)")
+    frame()
+    studio:onRightMouseUp(100, screenY(needsRow(), 6))
+    HudSettings.forget()
+    hunger("75%", 0.75)
+    assert(not D.files["AutoMindful/hud-0.txt"]:find("needs=", 1, true))
+    studio.scroll, D.values.Hunger = 0, 0.3
+end
+
+do
     -- Tabs: Stats 14 to 69, Warnings 73 to 149 (text + 20, 4 apart), along y 32 to 60.
     frame()
     click(80, 45)
@@ -134,21 +181,27 @@ do
     frame()
     click(hunger.mode[1] + 4, hunger.mode[2] + 4)
     assert(HudSettings.mode(0, all.HUNGER) == "auto")
-    -- Which way its bar runs: up as the game counts (by default) turned down, and back.
+    -- A quarter hungry reads 75% remaining, then 25% hungry, then 75% again.
+    D.values.Hunger = 0.25
+    D.now = D.now + 1000
     frame()
+    assert(studio:tipText(statItem("HUNGER")):find("75%", 1, true))
     click(hunger.dir[1] + 4, hunger.dir[2] + 4)
-    assert(HudSettings.flipped(0, all.HUNGER))
+    assert(not HudSettings.flipped(0, all.HUNGER))
     -- Its tooltip: its name (the game's, whichever way it runs), what it is, how it shows.
     frame()
     local tip = studio:tipText(statItem("HUNGER"))
-    assert(tip:find("Hunger", 1, true) and not tip:find("Food", 1, true) and tip:find("How hungry", 1, true) and tip:find("Auto", 1, true), tip)
+    assert(tip:find("Hunger", 1, true) and not tip:find("Food", 1, true) and tip:find("How hungry", 1, true) and tip:find("Auto", 1, true) and tip:find("25%", 1, true), tip)
     click(hunger.dir[1] + 4, hunger.dir[2] + 4)
-    assert(not HudSettings.flipped(0, all.HUNGER) and HudSettings.store(0)["dir.HUNGER"] == nil)
+    frame()
+    assert(studio:tipText(statItem("HUNGER")):find("75%", 1, true))
+    assert(HudSettings.flipped(0, all.HUNGER) and HudSettings.store(0)["dir.HUNGER"] == nil)
+    D.values.Hunger = 0.3
     -- Right-click: every choice for it back to the defaults.
-    HudSettings.setMode(0, all.HUNGER, "always"); HudSettings.setDirection(0, all.HUNGER, "left")
+    HudSettings.setMode(0, all.HUNGER, "always"); HudSettings.setDirection(0, all.HUNGER, "need")
     frame()
     studio:onRightMouseUp(100, screenY(hunger, 6))
-    assert(HudSettings.mode(0, all.HUNGER) == "auto" and not HudSettings.flipped(0, all.HUNGER))
+    assert(HudSettings.mode(0, all.HUNGER) == "auto" and HudSettings.flipped(0, all.HUNGER))
     -- Held a moment (Hold to move: 0.4 s), Endurance is dragged before Health,
     -- the first of Survival: a line shows where; Survival's order changes, and
     -- so does the panel's.
@@ -215,9 +268,8 @@ do
 end
 
 do
-    -- Warnings: in the game's numbers, Hunger's line reads "above 15%"; with
-    -- its bar counting down, still "above 15%", and the slider runs the way
-    -- the bar does: 70% along is 0.3.
+    -- Raw hunger above 15% and food remaining below 85% describe the same warning.
+    HudSettings.set(0, "needs", "need")
     frame()
     click(80, 45)
     frame()
@@ -231,7 +283,7 @@ do
     hunger = item(function(it) return it.kind == "warning" and it.metric.id == "HUNGER" end)
     D.drawn = {}
     studio:render()
-    assert(table.concat(D.drawn, "|"):find("above 15%", 1, true))
+    assert(table.concat(D.drawn, "|"):find("below 85%", 1, true))
     local track = hunger.track
     studio:slide(hunger, track[1] + track[2] * 0.7)
     assert(close(HudSettings.warn(0, all.HUNGER), 0.3), tostring(HudSettings.warn(0, all.HUNGER)))
@@ -254,7 +306,17 @@ do
     D.drawn = {}
     frame()
     local text = table.concat(D.drawn, "|")
-    assert(text:find("below 75%", 1, true), text)
+    assert(text:find("Overall Body Health|below 75%|", 1, true) and text:find("Endurance|at or below 75%|", 1, true), text)
+    HudSettings.setDirection(0, all.health, "need")
+    HudSettings.setDirection(0, all.ENDURANCE, "need")
+    D.drawn = {}
+    frame()
+    text = table.concat(D.drawn, "|")
+    assert(text:find("Overall Body Health|above 25%|", 1, true) and text:find("Endurance|at or above 25%|", 1, true), text)
+    HudSettings.setDirection(0, all.ENDURANCE, "left")
+    local health = item(function(it) return it.kind == "warning" and it.metric.id == "health" end)
+    assert(not studio:tipText(health):find("counts down", 1, true))
+    HudSettings.setDirection(0, all.health, "left")
     -- Temperature in the game's degrees: a degree either side reads "more than
     -- 1 C off", or with Fahrenheit shown, "more than 1.8 F off".
     D.drawn = {}

@@ -236,7 +236,7 @@ function Views.now(window)
                 value=status.away and "I am back" or "I am going AFK", valueColor=status.away and colors.warn or colors.recovery,
                 onClick=function() Controller.setAway(player, not status.away); window:invalidate() end,
                 tip="Away: it also walks for small needs, practises for relief, sleeps in bed, fills bottles and warns you out loud. "
-                    .. "It starts by itself after " .. Options.awayMinutes[Options.awayIndex()] .. " minutes without input; moving or a key ends it."}
+                    .. "It starts by itself after " .. Options.awayLabel() .. " without input; moving or a key ends it."}
         end
         gap(rows, 4)
         rows[#rows + 1] = {kind="buttons", buttons={

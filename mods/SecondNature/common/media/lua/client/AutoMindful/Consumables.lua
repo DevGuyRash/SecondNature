@@ -302,7 +302,21 @@ function Consumables.consume(player, item, kind)
     if mask then ISTimedActionQueue.add(ISWearClothing:new(player, mask, 50)) end
     if tool and toolSource ~= inventory then ISCraftingUI.ReturnItemToContainer(player, tool, toolSource) end
     if source and source ~= inventory then ISCraftingUI.ReturnItemToContainer(player, item, source) end
-    return portion, reason
+    return portion, reason, action
+end
+
+function Consumables.portionUsed(item, goal)
+    if not item or not goal or not goal.expectedRemaining then return false end
+    local remaining
+    if not item:getContainer() then remaining = 0
+    elseif goal.fluid then
+        local fluid = Fluids.container(item)
+        remaining = fluid and fluid:getAmount() or 0
+    else
+        local hunger = item:getHungChange()
+        remaining = hunger < 0 and -hunger or math.max(0,-item:getThirstChange())
+    end
+    return remaining <= goal.expectedRemaining + Consumables.restoredThreshold
 end
 
 -- A completed portion may be followed by natural need growth during the action
@@ -332,15 +346,8 @@ function Consumables.goalSatisfied(player, item, kind, goal, completed)
         local reservoir = world:getFluidContainer()
         if reservoir and reservoir:getAmount() == remaining then return false end
         return true
-    elseif not item or not item:getContainer() then remaining = 0
-    elseif goal.fluid then
-        local fluid = Fluids.container(item)
-        remaining = fluid and fluid:getAmount() or 0
-    else
-        local hunger = item:getHungChange()
-        remaining = hunger < 0 and -hunger or math.max(0,-item:getThirstChange())
     end
-    return remaining <= goal.expectedRemaining + Consumables.restoredThreshold
+    return Consumables.portionUsed(item,goal)
 end
 
 return Consumables

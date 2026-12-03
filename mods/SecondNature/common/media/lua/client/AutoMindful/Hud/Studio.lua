@@ -618,8 +618,7 @@ function Studio:drawWarning(item, y, look)
         words = "more than " .. string.format("%g", math.floor(degrees * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and (celsius and " C" or " F") or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
     else
-        -- In the game's numbers: a need is a problem above its line, the rest below.
-        words = (metric.good == "high" and "below " or "above ") .. Metrics.text(metric, warn, flipped, self.player)
+        words = Metrics.warningSide(metric, down) .. " " .. Metrics.text(metric, warn, flipped, self.player)
     end
     item.words, item.wordsRevision = words, HudSettings.revision
     local ww = Theme.width(words, font)
@@ -980,7 +979,6 @@ function Studio:tipText(item)
         local metric = item.metric
         local flipped = HudSettings.flipped(num, metric)
         lines = {{{Metrics.labelFor(metric, flipped), c.text}}}
-        if flipped then lines[#lines + 1] = {{"(its bar counts down: full when all is well)", c.faint}} end
         lines[#lines + 1] = {{metric.about or "", c.muted}}
         local value = self:valueOf(metric)
         if value then lines[#lines + 1] = {{"Now ", c.muted}, {Metrics.text(metric, value, flipped, self.player), c.text}} end

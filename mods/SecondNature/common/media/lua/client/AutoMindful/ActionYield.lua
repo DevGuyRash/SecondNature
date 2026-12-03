@@ -121,6 +121,10 @@ function ActionYield.intake(action)
     return false
 end
 
+function ActionYield.caring(player, head)
+    return (player.isEating and player:isEating()) or ActionYield.intake(head) or (head and head.bodyPart and head.otherPlayer)
+end
+
 -- Whether any intake waits in the queue, and where.
 function ActionYield.firstIntake(queue)
     for index, action in ipairs(queue) do
@@ -202,6 +206,14 @@ function ActionYield.nativeStop(player, owner, head, original, ...)
     return result
 end
 
+-- Stock clear stops the entire native stack, even when the Lua head is stale.
+function ActionYield.canClearHead(player, head)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    if not head or timed.current ~= head or timed.queue[1] ~= head or timed:isCurrentActionAddingOtherActions() then return false end
+    local native = player:getCharacterActions()
+    return native:isEmpty() or (native:size() == 1 and head.action and native:contains(head.action))
+end
+
 function ActionYield.release(player, owner)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     if not ActionYield.finishHandoff(player) then return false end
@@ -212,10 +224,7 @@ function ActionYield.release(player, owner)
         return true
     end
     if head.autoMindfulNativeHandoffExpired then return true end
-    local native = player:getCharacterActions()
-    -- Never stop an unidentified native action, even if Lua still lists our old head.
-    if timed.current ~= head or timed:isCurrentActionAddingOtherActions() or (not native:isEmpty() and
-            (native:size() ~= 1 or not head.action or not native:contains(head.action))) then return false end
+    if not ActionYield.canClearHead(player, head) then return false end
     local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
     if not ok then error(reason) end
     if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return true end
@@ -241,8 +250,8 @@ function ActionYield.foreignMoving(player,queue,owner)
     return native:size()==1 and native:contains(head.action)
 end
 
-function ActionYield.occupied(player, queue, owner)
-    if ActionYield.hasForeign(queue, owner) then return true end
+function ActionYield.occupied(player, queue, owner, finishCare)
+    if not finishCare and ActionYield.hasForeign(queue, owner) then return true end
     if not queue[1] then return ActionYield.nativeBusy(player) end
     local native = player:getCharacterActions()
     return not native:isEmpty() and (native:size() ~= 1 or not queue[1].action or not native:contains(queue[1].action))

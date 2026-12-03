@@ -196,6 +196,22 @@ test("nothing starts while someone is at the controls, and input lets go at once
     C.stop(p)
 end)
 
+test("an unrelated job can take the queue from preventive Meditation even when unattended",function()
+    local p=survivor(6)
+    local oldTakeOver=Options.takeOver
+    Options.takeOver=function() return true end
+    start(p)
+    local meditation=await(p,"Meditation")
+    step(p,Options.awayMs()+1)
+    assert(head(p)==meditation and not meditation.stopped,"preventive Meditation is still running")
+    local waiter=T.action(p,"chop")
+    Q.add(waiter)
+    step(p)
+    assert(C.status(p).away and meditation.stopped and head(p)==waiter and not waiter.cancelled)
+    C.stop(p)
+    Options.takeOver=oldTakeOver
+end)
+
 test("a need that comes during the meditation ends it, with nothing at hand for it",function()
     local p=survivor(6)
     start(p)

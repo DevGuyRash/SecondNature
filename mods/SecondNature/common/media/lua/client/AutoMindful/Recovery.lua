@@ -742,10 +742,13 @@ function Recovery.allowTainted(state)
     Fluids.allowTainted = state.active == true and state.lastResort == true and Needs.critical(state.player, "water")
 end
 
--- Nobody is there to close a menu or a map, and the survivor is going under.
-function Recovery.unattended(player, state, now)
-    if not Presence.away(player, now) then return false end
-    return Needs.level(player, "water") >= 3 or Needs.level(player, "food") >= 3 or state.guard ~= nil and state.guard.level == "bleeding"
+function Recovery.moodDue(player, need)
+    return (not need or need == "boredom") and P.stat(player, "BOREDOM") >= P.policy.readAt
+        or (not need or need == "unhappiness") and P.stat(player, "UNHAPPINESS") >= 20
+end
+
+function Recovery.awayMoodCare(player, now)
+    return Options.takeOver and Options.takeOver() and Presence.away(player, now) and Recovery.moodDue(player)
 end
 
 -- Lifestyle is gone or still loading: nothing here works without it.
@@ -1133,6 +1136,11 @@ function Recovery.advance(player, state, now)
         if Kitchen.store(player, state, now) or not state.active then return end
         if Kitchen.thaw(player, state, now) or not state.active then return end
         if P.painAvailable(player, state, now) and P.supply(player, state, "pain") then return end
+        if Recovery.awayMoodCare(player, now) then
+            if P.stat(player, "BOREDOM") >= policy.readAt and P.supply(player, state, "literature", false, nil, nil, true) then return end
+            local med, yoga = P.levels(player)
+            if P.practiceCare(player, state, now, P.meditationGate(player), P.yogaAdmission(player), med, yoga) then return end
+        end
         if P.waitForSleep(player, state) then return end
         P.setPhase(state, "recovery-idle", other .. " is running. Autopilot steps in only for urgent needs.")
         return

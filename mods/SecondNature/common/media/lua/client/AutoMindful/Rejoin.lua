@@ -11,6 +11,7 @@
 -- Joining and leaving a server both reload all Lua, so what must outlast that
 -- (the server, the join under way, tries in a row, a dead character) is in the
 -- file; the countdown is not.
+local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
 local Theme = require "AutoMindful/Theme"
 local colors = Theme.colors
@@ -308,7 +309,7 @@ end
 
 -- True when LuaBuddy took the request; false withdraws one still waiting.
 function Rejoin.skipClickToStart(want)
-    local skip = LuaBuddy and LuaBuddy.skipClickToStart
+    local skip = LuaBuddy and (LuaBuddy.skipClickToStartForExistingPlayer or LuaBuddy.skipClickToStart)
     if not skip then return false end
     local seconds = 600
     if want == false then seconds = false end
@@ -664,6 +665,7 @@ end
 -- (ServerDisconnectState: Lua events are cleared there, the UI still updates):
 -- the same countdown, then its own "Quit to menu", so the menu can rejoin.
 function Rejoin.disconnectScreen(ui, reason)
+    Log.flush()
     if not ui or not Options.autoRejoin() then return end
     local kind = Rejoin.refusal(reason)
     if kind then
@@ -732,6 +734,16 @@ function Rejoin.install()
             if not ok and not Rejoin.logged then
                 Rejoin.logged = true
                 print("[AutoMindful] Rejoin skipped: " .. tostring(failure))
+            end
+        end)
+    end
+    if Events.OnConnectionStateChanged then
+        Events.OnConnectionStateChanged.Add(function(state)
+            -- The server resets Lua after Connected and may not load this mod for OnConnected.
+            if state ~= "Connected" or not LuaBuddy or not LuaBuddy.skipClickToStartForExistingPlayer then return end
+            local pending = Rejoin.load()
+            if pending.pip and pending.pauto == "1" and not pending.held and Rejoin.wantsStart() then
+                pcall(LuaBuddy.skipClickToStartForExistingPlayer, 600)
             end
         end)
     end

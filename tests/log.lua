@@ -4,7 +4,7 @@ if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts
 AutoMindfulContractHarnessOnly=nil
 local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
 local Log=require "AutoMindful/Log"
-local files,console={},{}
+local files,console,writes={},{},{}
 function getFileReader(name)
     if not files[name] then return nil end
     local text=files[name]
@@ -12,7 +12,10 @@ function getFileReader(name)
 end
 function getFileWriter(name,_,append)
     if not append then files[name]="" end
-    return {write=function(_,text) files[name]=(files[name] or "")..text end,close=function() end}
+    return {write=function(_,text)
+        files[name]=(files[name] or "")..text
+        writes[name]=(writes[name] or 0)+1
+    end,close=function() end}
 end
 local realPrint=print
 print=function(line) console[#console+1]=tostring(line) end
@@ -119,7 +122,33 @@ local _,blocked=body:gsub(" loan%.blocked ","")
 assert(blocked==1,blocked)
 passed("a loan that cannot be returned is reported once")
 
--- Files rotate through a fixed set and a new session never overwrites the last.
+-- Both job headlines and ordinary decisions in a quiet minute reach disk together.
+Log.start("9.9","x")
+local batchFile=Log.fileName()
+local beforeWrites=writes[batchFile] or 0
+local at=T.now
+for i=1,10 do
+    T.now=at+i*1000
+    Log.headline(nil,"batch.test","i",i)
+    Log.flushDue()
+end
+assert((writes[batchFile] or 0)==beforeWrites,"headlines wrote separately")
+T.now=at+16000
+Log.flushDue()
+assert(writes[batchFile]==beforeWrites+1,"one write including the session header")
+local i=0
+for n in files[batchFile]:gmatch("batch%.test i=(%d+)") do i=i+1; assert(tonumber(n)==i) end
+assert(i==10)
+Log.flush(); Log.flushDue()
+assert(writes[batchFile]==beforeWrites+1,"empty flush wrote again")
+for n=1,200 do Log.detail(nil,"burst."..(n%4),"n",n) end
+assert(writes[batchFile]==beforeWrites+2 and files[batchFile]:find("burst.0 n=200",1,true))
+Log.detail(nil,"save.test")
+Log.flush()
+assert(writes[batchFile]==beforeWrites+3 and files[batchFile]:find("save.test",1,true))
+passed("quiet minutes, bursts and saves write complete batches; empty flushes do no I/O")
+
+-- Each new session uses the fixed five slots. A long session rolls on size as well.
 local first=Log.fileName()
 for session=1,7 do Log.start("9.9","x"); Log.event(p,"session.test","s",session); Log.flush() end
 local names=0
@@ -127,15 +156,55 @@ for name in pairs(files) do if name:find("log%-%d") then names=names+1 end end
 assert(names==5 and Log.fileName()~=first,names)
 local full=Log.fileName()
 local chunk=("z"):rep(2500)
-for _=1,36 do
-    for _=1,60 do Log.event(p,"big.test","x",chunk) end
+for batch=1,40 do
+    for n=1,60 do Log.detail(nil,"big.test","n",(batch-1)*60+n,"x",chunk) end
     T.now=T.now+11000
-    if Log.fileName()~=full then break end
 end
-Log.event(p,"after.test"); Log.flush()
-assert(#files[full]>4*1024*1024 and #files[full]<5*1024*1024)
-assert(Log.fileName()~=full and files[Log.fileName()]:find("after.test",1,true))
-passed("five files, rotated by session and by size")
+Log.flush()
+local nextFile=Log.fileName()
+assert(nextFile~=full)
+local n=0
+for _,file in ipairs({full,nextFile}) do
+    assert(#files[file]<=4*1024*1024 and files[file]:find("^Second Nature 9%.9"))
+    for id in files[file]:gmatch("big%.test n=(%d+)") do n=n+1; assert(tonumber(id)==n) end
+end
+assert(n==2400)
+local previous=files[nextFile]
+package.loaded["AutoMindful/Log"]=nil
+local restarted=require "AutoMindful/Log"
+restarted.start("fresh","none")
+restarted.event(nil,"fresh.test")
+restarted.flush()
+assert(restarted.fileName()~=nextFile and files[nextFile]==previous)
+assert(files[restarted.fileName()]:find("^Second Nature fresh") and files[restarted.fileName()]:find("fresh.test",1,true))
+files["AutoMindful/log-index.txt"]="2.5\n"
+restarted.start("fresh","none")
+restarted.event(nil,"bad.index"); restarted.flush()
+assert(restarted.fileName()=="AutoMindful/log-1.txt" and not files["AutoMindful/log-3.5.txt"])
+passed("five bounded files keep whole ordered events across rollover and use the saved slot on restart")
+
+-- A partial append leaves the file's size uncertain. Retry the batch in a new slot.
+local goodWriter=getFileWriter
+local attempts,closed=0,false
+getFileWriter=function(name,create,append)
+    assert(name==nextFile and append)
+    local out=goodWriter(name,create,append)
+    return {write=function(_,line)
+        attempts=attempts+1
+        out:write(line:sub(1,8))
+        error("short write")
+    end,close=function() closed=true; out:close() end}
+end
+Log.detail(nil,"retry.test")
+Log.flush()
+for n=1,200 do Log.detail(nil,"retry."..(n%4),"n",n); Log.flushDue() end
+assert(attempts==1 and closed,"a failed writer must close and back off during the burst")
+getFileWriter=goodWriter
+T.now=T.now+15000
+Log.flushDue()
+assert(Log.fileName()~=nextFile and files[Log.fileName()]:find("retry.test",1,true))
+assert(files[Log.fileName()]:find("retry.0 n=200",1,true))
+passed("after a short write, new events wait for one retry in a fresh slot")
 
 -- Off means off, and a missing file system never breaks a decision.
 Log.setLevelSource(function() return Log.levels.off end)

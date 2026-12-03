@@ -252,7 +252,7 @@ local function event()
     function e.Remove(f) for i = #e.handlers, 1, -1 do if e.handlers[i] == f then table.remove(e.handlers, i) end end end
     return e
 end
-Events = {OnFillWorldObjectContextMenu=event(), OnKeyPressed=event(), OnGameStart=event(), OnCreatePlayer=event(), OnSave=event(), EveryOneMinute=event()}
+Events = {OnFillWorldObjectContextMenu=event(), OnKeyPressed=event(), OnMouseWheel=event(), OnGameStart=event(), OnCreatePlayer=event(), OnSave=event(), EveryOneMinute=event()}
 package.loaded["AutoMindful/SkillsPane"] = {install=function() end}
 local zenWatched = false
 package.loaded["AutoMindful/ZenMoodle"] = {install=function() end, watch=function() zenWatched = true end, onPlayerReady=function() end}
@@ -268,6 +268,14 @@ assert(zenWatched, "The Zen hover watch starts when the file loads, not only whe
 if not AutoMindful.UI then error("window did not load") end
 local Window, WorldMenu, Options = AutoMindful.UI, AutoMindful.WorldMenu, require "AutoMindful/Options"
 local Preferences = require "AutoMindful/Preferences"
+
+do
+    local presence=require "AutoMindful/Presence"
+    presence.touch(player,now-15000)
+    assert(presence.away(player,now),"the normal away delay elapsed")
+    for _,handle in ipairs(Events.OnMouseWheel.handlers) do handle(1) end
+    assert(not presence.away(player,now),"scrolling an open panel hands control back")
+end
 
 local function rows(window, kind)
     local out = {}
@@ -411,6 +419,11 @@ local cells = {}
 for _, row in ipairs(rows(window, "columns")) do cells[row.label] = row.cells[1].text .. "/" .. row.cells[2].text end
 assert(cells.Food == "30 min/4 h" and cells.Drink == "1 h/Running tap", cells.Drink)
 assert(text(window):find("It will be bandaged", 1, true))
+assert(setting(window, "Helping while you play").tip:find("after 15 seconds without input; moving or a key ends it.", 1, true))
+Options.set("recoveryAway", 1)
+window:invalidate(true)
+assert(setting(window, "Helping while you play").tip:find("after 1 minute without input", 1, true))
+Options.set("recoveryAway", 2)
 click(window, setting(window, "Helping while you play"))
 assert(awayCalls[1] == true and setting(window, "Looking after everything"))
 click(window, setting(window, "Looking after everything")); assert(awayCalls[2] == false)
@@ -518,11 +531,11 @@ window:show("settings")
 local relief = setting(window, "Practise for relief"); assert(relief.toggle == true)
 click(window, relief); assert(Options.practiceCare() == false and setting(window, "Practise for relief").toggle == false)
 click(window, setting(window, "Training both")); choose(named(lastMenu, "Lowest progress first")); assert(Options.cyclePolicy() == "lowest")
--- Autopilot's switch for severe needs: a row in Settings, on by default, changed in place.
-local takeover = setting(window, "Take over for severe needs")
+-- The saved takeover switch still controls the Settings row.
+local takeover = setting(window, "Interrupt work for needs while away")
 assert(takeover and takeover.toggle == true and Options.takeOver() == true, "on by default")
-click(window, takeover); assert(Options.takeOver() == false and setting(window, "Take over for severe needs").toggle == false)
-click(window, setting(window, "Take over for severe needs")); assert(Options.takeOver() == true)
+click(window, takeover); assert(Options.takeOver() == false and setting(window, "Interrupt work for needs while away").toggle == false)
+click(window, setting(window, "Interrupt work for needs while away")); assert(Options.takeOver() == true)
 click(window, setting(window, "Relief tier"))
 local mind = lastMenu:getSubMenu(lastMenu.options[1].subOption)
 choose(mind.options[1]); assert(Options.minimumTier("recovery", "meditation") == 0)

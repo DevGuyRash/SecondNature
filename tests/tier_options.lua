@@ -48,6 +48,13 @@ end
 package.loaded["PZAPI/ModOptions"]=true
 local Options=require "AutoMindful/Options"
 local modes=PZAPI.ModOptions:getOptions("AutoMindful")
+local away=modes:getOption("recoveryAway")
+assert(away:getValue()==2 and Options.awayMs()==15000 and Options.awayLabel()=="15 seconds")
+for index,seconds in ipairs({60,15,300,600,180}) do
+    away:setValue(index)
+    assert(Options.awayMs()==seconds*1000 and away.values[index]==Options.awayLabel())
+end
+away:setValue(2)
 local groups={
     {"recovery","Autopilot / relief"},
     {"capped","Capped practice"},

@@ -675,6 +675,9 @@ local function rankOf(keys)
     return rank
 end
 
+local survival = {"health", "ENDURANCE", "HUNGER", "THIRST", "FATIGUE"}
+local survivalOrder = rankOf(survival)
+
 -- Every metric the running game offers, ordered by group then as listed (or
 -- as the player ordered them: rank is id -> position; groupOrder and
 -- skillOrder are lists of group and skill-category keys, see Metrics.order).
@@ -698,10 +701,12 @@ function Metrics.all(rank, groupOrder, skillOrder)
     end
     local groupRank, subRank = rankOf(Metrics.order("groups", groupOrder)), rankOf(Metrics.order("skills", skillOrder))
     local order = {}
-    for index, metric in ipairs(list) do order[metric] = (rank and rank[metric.id]) or (1000 + index) end
+    for index, metric in ipairs(list) do order[metric] = survivalOrder[metric.id] or (#survival + index) end
     table.sort(list, function(a, b)
         if a.group ~= b.group then return (groupRank[a.group] or 99) < (groupRank[b.group] or 99) end
         if a.subKey ~= b.subKey then return (subRank[a.subKey] or 99) < (subRank[b.subKey] or 99) end
+        local savedA, savedB = rank and rank[a.id], rank and rank[b.id]
+        if savedA ~= savedB then return (savedA or math.huge) < (savedB or math.huge) end
         return order[a] < order[b]
     end)
     return list
@@ -721,6 +726,11 @@ end
 local function past(metric, value, line)
     if metric.falling then return value <= line end
     return value > line
+end
+
+function Metrics.warningSide(metric, down)
+    local side = down and "below" or "above"
+    return metric.falling and ("at or " .. side) or side
 end
 
 -- How far into its moodle a value is: 0 none, 1..4 the tier, from the lines.
@@ -836,11 +846,12 @@ function Metrics.fraction(metric, value, flipped)
     return flipped and 1 - f or f
 end
 
--- A stat's name and number are always the game's, whichever way its bar runs
--- (counting down turns the bar round, nothing else): the one place both are made.
 function Metrics.labelFor(metric) return metric.label end
 
-function Metrics.text(metric, value, _, player) return metric.format(value, player) end
+function Metrics.text(metric, value, flipped, player)
+    if metric.percent then return math.floor(Metrics.fraction(metric, value, flipped) * 100 + 0.5) .. "%" end
+    return metric.format(value, player)
+end
 
 -- Which way it is moving: 1 up, -1 down, 0 still or not known (moodle stats only).
 function Metrics.trend(metric, player)

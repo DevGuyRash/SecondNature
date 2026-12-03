@@ -14,6 +14,7 @@ local Log = require "AutoMindful/Log"
 local Options = require "AutoMindful/Options"
 local Facts = require "AutoMindful/WellnessFacts"
 local Theme = require "AutoMindful/Theme"
+local Icons = require "AutoMindful/MenuIcons"
 local Window = require "AutoMindful/Window"
 
 AutoMindful = AutoMindful or {}
@@ -40,7 +41,7 @@ local function fillJobs(menu, player, status)
         if not job.running then
             local option = menu:addOption(job.title, player, choose, job)
             if option then
-                option.iconTexture = Theme.icon(job.icon)
+                Icons.give(menu, option, Theme.icon(job.icon))
                 if job.id == "tier" then
                     option.onSelect, option.target, option.param1 = nil, nil, nil
                     Jobs.fillTiers(submenu(menu, option), player, job.tiers)
@@ -54,7 +55,7 @@ local function fillJobs(menu, player, status)
     end
     if unavailable then
         local option = menu:addOption(unavailable, nil, nil)
-        if option then option.notAvailable = true end
+        if option then option.notAvailable = true; Icons.give(menu, option, "info") end
     end
     return table.concat(offered, ", ")
 end
@@ -62,15 +63,16 @@ end
 local function stop(player) Jobs.stop(player, "menu") end
 
 local function fillRunning(menu, player, status)
-    local option = menu:addOption("Stop", player, stop)
+    local option = Icons.give(menu, menu:addOption("Stop", player, stop), "stop")
     if option then tip(menu, option, "Stop Second Nature", "Your own actions and other mods' actions keep going.") end
     if status.mode == "recovery" then
-        local away = menu:addOption(status.away and "I am back" or "I am going AFK", player, Controller.setAway, not status.away)
+        local away = Icons.give(menu, menu:addOption(status.away and "I am back" or "I am going AFK", player, Controller.setAway, not status.away),
+            status.away and "back" or "away")
         if away then tip(menu, away, "Autopilot", status.away and "Back to small help only." or "Full care from now on, and a warning if something would go wrong.") end
     end
-    local switch = menu:addOption("Switch to", nil, nil)
+    local switch = Icons.give(menu, menu:addOption("Switch to", nil, nil), "switch")
     local offered = switch and fillJobs(submenu(menu, switch), player, status) or ""
-    menu:addOption("Show window", player, Window.open)
+    Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
     return offered
 end
 
@@ -80,7 +82,7 @@ local function root(context, player, status)
     local option = context:addOption(label, nil, nil)
     if not option then return nil end
     option.autoMindful = true
-    option.iconTexture = Theme.icon(status.active and Registry.icon(Registry.shown(status)) or Theme.defaultIcon)
+    Icons.give(context, option, Theme.icon(status.active and Registry.icon(Registry.shown(status)) or Theme.defaultIcon))
     return submenu(context, option)
 end
 
@@ -114,10 +116,10 @@ function Menu.attach(context, player)
     local option = wellness:addOption(Theme.brand, nil, nil)
     if not option then return end
     option.autoMindful = true
-    option.iconTexture = Theme.icon(Theme.defaultIcon)
+    Icons.give(wellness, option, Theme.icon(Theme.defaultIcon))
     local menu = submenu(wellness, option)
     local offered = fillJobs(menu, player, status)
-    menu:addOption("Show window", player, Window.open)
+    Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
     Log.detail(player, "ui.menu", "place", "wellness", "offered", offered)
 end
 
@@ -204,11 +206,11 @@ function Menu.fill(playerIndex, context, worldobjects, test)
             local label = "Train " .. Registry.title("yoga") .. " here"
             local option = menu:addOption(label, player, practiseHere, "yoga", mat)
             if option then
-                option.iconTexture = Theme.icon(Registry.icon("yoga"))
+                Icons.give(menu, option, Theme.icon(Registry.icon("yoga")))
                 option.notAvailable = not ok
                 tip(menu, option, label, not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
             end
-            menu:addOption("Show window", player, Window.open)
+            Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
             Log.detail(player, "ui.menu", "place", "mat", "offered", "yoga", "blocked", not ok and reason or nil)
         end
         return
@@ -218,7 +220,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
     local menu = root(context, player, status)
     if menu then
         Log.detail(player, "ui.menu", "place", "general", "offered", fillJobs(menu, player, status))
-        menu:addOption("Show window", player, Window.open)
+        Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
     end
 end
 

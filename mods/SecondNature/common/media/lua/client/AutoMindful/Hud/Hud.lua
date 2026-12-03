@@ -3,6 +3,7 @@
 -- by the settings or the HUD key.
 local HudSettings = require "AutoMindful/Hud/HudSettings"
 local Theme = require "AutoMindful/Theme"
+local Icons = require "AutoMindful/MenuIcons"
 
 AutoMindful = AutoMindful or {}
 local Hud = AutoMindful.Hud or {}
@@ -116,11 +117,11 @@ function Hud.orderOptions(player, menu, panel)
                 if not passed then before = other elseif not after then after = other end
             end
         end
-        if before then menu:addOption("Move up", player, function() HudSettings.reorder(num, scope, row.group, before.group) end) end
-        if after then menu:addOption("Move down", player, function() HudSettings.reorder(num, scope, row.group, after.group, true) end) end
+        if before then Icons.give(menu, menu:addOption("Move up", player, function() HudSettings.reorder(num, scope, row.group, before.group) end), "up") end
+        if after then Icons.give(menu, menu:addOption("Move down", player, function() HudSettings.reorder(num, scope, row.group, after.group, true) end), "down") end
     end
     if not HudSettings.groupOrderIsDefault(num) then
-        menu:addOption("Reset group order", player, function() HudSettings.resetGroupOrder(num) end)
+        Icons.give(menu, menu:addOption("Reset group order", player, function() HudSettings.resetGroupOrder(num) end), "order")
     end
 end
 
@@ -133,6 +134,7 @@ function Hud.quickMenu(player, panel, into)
     local menu
     if into then
         local parent = into:addOption(Theme.brand .. " HUD")
+        Icons.give(into, parent, Theme.icon(Theme.defaultIcon))
         menu = ISContextMenu:getNew(into)
         into:addSubMenu(parent, menu)
     else
@@ -141,14 +143,14 @@ function Hud.quickMenu(player, panel, into)
     local key = panel and panel.key or "vitals"
     -- The figure's own menu leads with Treat all (a part's menu has it already).
     if key == "body" and not into then require("AutoMindful/CareMenu").treatAll(menu, player) end
-    menu:addOption("HUD settings...", player, function() Hud.openSettings(player, key == "body" and "body" or "stats") end)
-    menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end)
+    Icons.give(menu, menu:addOption("HUD settings...", player, function() Hud.openSettings(player, key == "body" and "body" or "stats") end), "settings")
+    Icons.give(menu, menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end), "hide")
     if key == "body" then
         -- When the figure shows: the choices other than Hidden (that is Hide above).
         local mode = HudSettings.get(num, "body")
         for _, choice in ipairs(HudSettings.byKey.body.choices) do
             if choice[1] ~= "off" then
-                local option = menu:addOption("Show " .. choice[2]:lower(), player, function() Hud.set(player, "body", choice[1]) end)
+                local option = Icons.give(menu, menu:addOption("Show " .. choice[2]:lower(), player, function() Hud.set(player, "body", choice[1]) end))
                 if option and mode == choice[1] then menu:setOptionChecked(option, true) end
             end
         end
@@ -157,7 +159,8 @@ function Hud.quickMenu(player, panel, into)
         -- Quick toggles for this panel: only problems is the Vitals panel's.
         if entry.quick and entry.kind == "toggle" and entry.key ~= "vitals" and not (key == "body" and entry.key == "onlyProblems") then
             local value = HudSettings.get(num, entry.key) == true
-            local option = menu:addOption(entry.label, player, function() Hud.set(player, entry.key, not value) end)
+            local option = Icons.give(menu, menu:addOption(entry.label, player, function() Hud.set(player, entry.key, not value) end),
+                entry.key == "lock" and "lock" or entry.key == "onlyProblems" and "problems" or nil)
             if option and value then menu:setOptionChecked(option, true) end
         end
     end
@@ -169,17 +172,17 @@ function Hud.quickMenu(player, panel, into)
             for _, category in ipairs(Metrics.skillGroups()) do list[#list + 1] = {"fold." .. category.key, folded or nil} end
             HudSettings.setMany(num, list)
         end
-        menu:addOption("Fold all groups", player, function() foldAll(true) end)
-        menu:addOption("Open all groups", player, function() foldAll(false) end)
+        Icons.give(menu, menu:addOption("Fold all groups", player, function() foldAll(true) end), "fold")
+        Icons.give(menu, menu:addOption("Open all groups", player, function() foldAll(false) end), "unfold")
         Hud.orderOptions(player, menu, panel)
     end
     if panel and panel:docked() and panel:partner() then
-        menu:addOption("Separate the panels", player, function() Hud.set(player, "dock", false) end)
+        Icons.give(menu, menu:addOption("Separate the panels", player, function() Hud.set(player, "dock", false) end), "separate")
     end
     if panel then
-        menu:addOption("Reset position", player, function() panel:resetPosition() end)
+        Icons.give(menu, menu:addOption("Reset position", player, function() panel:resetPosition() end), "position")
         if panel.sizeKey and not HudSettings.isDefault(num, panel.sizeKey) then
-            menu:addOption("Reset size", player, function() panel:resetSize() end)
+            Icons.give(menu, menu:addOption("Reset size", player, function() panel:resetSize() end), "size")
         end
     end
     if into then return menu end

@@ -5,6 +5,7 @@
 require "ISUI/ISToolTip"
 local FirstAid = require "AutoMindful/FirstAid"
 local Theme = require "AutoMindful/Theme"
+local Icons = require "AutoMindful/MenuIcons"
 local Treat = require "AutoMindful/Treat"
 local Wounds = require "AutoMindful/Wounds"
 
@@ -24,17 +25,20 @@ end
 -- (or swap for it), the best first. Says so when there is none.
 function CareMenu.dressings(menu, player, part, choices)
     local current = Treat.dressingName(part)
-    if current then menu:addOption("On it now: " .. current .. (part:isBandageDirty() and ", dirty" or "")) end
+    if current then Icons.give(menu, menu:addOption("On it now: " .. current .. (part:isBandageDirty() and ", dirty" or "")), "info") end
     choices = choices or Treat.dressings(player)
     if #choices == 0 then
         local option = menu:addOption("No clean dressing within reach")
-        if option then option.notAvailable = true end
+        if option then option.notAvailable = true; Icons.give(menu, option, "none") end
         return
     end
     local covered = part:bandaged()
     for index, choice in ipairs(choices) do
-        menu:addOption((covered and "Replace with " or "Dress with ") .. choice.name .. ", " .. choice.where .. (index == 1 and ", best" or ""),
+        local option = menu:addOption((covered and "Replace with " or "Dress with ") .. choice.name .. ", " .. choice.where .. (index == 1 and ", best" or ""),
             player, function() Treat.request(player, part, {change = true, prefer = choice.item}) end)
+        -- The dressing's own picture; a second of the same picture takes a step of the ladder.
+        local ok, texture = pcall(function() return choice.item:getTex() end)
+        Icons.give(menu, option, ok and texture or nil)
     end
 end
 
@@ -47,6 +51,7 @@ function CareMenu.fill(context, player, part)
     local name = FirstAid.partName(part)
     local option = context:addOption(Theme.brand .. ": treat the " .. name:lower(), player, function() Treat.request(player, part) end)
     if option then
+        Icons.give(context, option, "treat")
         local cost = Treat.cost(plan)
         local bleeder = Treat.bleedingElsewhere(player, part)
         if plan.count == 0 or not allowed then option.notAvailable = true end
@@ -57,7 +62,7 @@ function CareMenu.fill(context, player, part)
     end
     local choices = Treat.dressings(player)
     if (part:bandaged() or plan.count > 0) and #choices > 0 and allowed then
-        local parent = context:addOption(Theme.brand .. ": " .. (part:bandaged() and "fresh dressing" or "dress with"))
+        local parent = Icons.give(context, context:addOption(Theme.brand .. ": " .. (part:bandaged() and "fresh dressing" or "dress with")), "dress")
         local sub = ISContextMenu:getNew(context)
         context:addSubMenu(parent, sub)
         CareMenu.dressings(sub, player, part, choices)
@@ -97,6 +102,7 @@ function CareMenu.treatAll(context, player)
     local allowed, why = Treat.allowed(player)
     local option = context:addOption(prefix .. " " .. count .. (count == 1 and " wound" or " wounds"), player, function() Treat.request(player, nil) end)
     if option then
+        Icons.give(context, option, "treatAll")
         if not allowed then option.notAvailable = true end
         option.toolTip = CareMenu.tooltip((allowed and "" or (why .. " <LINE> ")) .. "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> "))
     end

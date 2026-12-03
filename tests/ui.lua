@@ -320,7 +320,7 @@ end
 files["AutoMindful/window-0.txt"] = "1 62 25 538 828 1\n"
 local before
 local window = Window.open(player)
-assert(window:getX() == 62 and window:getY() == 25 and window.width < 500 and window.height < 420, "The old position carries over, the old size does not")
+assert(window:getX() == 62 and window:getY() == 25 and window.width < 500 and window.height < 480, "The old position carries over, the old size does not")
 assert(job(window, "Yoga") and job(window, "Meditation") and job(window, "Yoga and Meditation") and job(window, "Autopilot"))
 assert(job(window, "Yoga").sub == "Level 5, 40 of 100 XP" and #rows(window, "title") == 0 and not button(window, "Stop"))
 assert(job(window, "Autopilot").sub:find("while you play or are away", 1, true) and #rows(window, "chips") == 0, "No need, no chips")
@@ -366,11 +366,11 @@ assert(#launches == 0, "A refused job cannot be started")
 refuse.yoga = nil
 gates, refuse.recovery = nil, "Enable Lifestyle: Hobbies with yoga support before starting Second Nature."
 window:invalidate()
-assert(#rows(window, "job") == 1 and job(window, "Reloading") and text(window):find("Enable Lifestyle", 1, true),
-    "One clear sentence instead of a wall of dead buttons; Reloading needs no Lifestyle, so it stays")
+assert(#rows(window, "job") == 2 and job(window, "Reloading") and job(window, "Cooking") and text(window):find("Enable Lifestyle", 1, true),
+    "One clear sentence instead of a wall of dead buttons; Reloading and Cooking need no Lifestyle, so they stay")
 refuse.recovery, refuse.both = nil, "Lifestyle Wellness is disabled in this world."
 window:invalidate()
-assert(#rows(window, "job") == 2 and job(window, "Autopilot") and job(window, "Reloading") and text(window):find("Wellness is disabled", 1, true), "Autopilot and Reloading need no Wellness")
+assert(#rows(window, "job") == 3 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and text(window):find("Wellness is disabled", 1, true), "Autopilot, Reloading and Cooking need no Wellness")
 gates, refuse.both = {meditation={ready=true}, yoga={ready=true}}, nil
 window:invalidate()
 passed("blocked, finished and unreachable jobs explain themselves or disappear")
@@ -996,7 +996,7 @@ local native = wellness.options[1]
 assert(native.onSelect == nativeYoga.onAction and native.param1 == nativeYoga and native.toolTip == "native tip" and not native.subOption,
     "Lifestyle's own action is untouched and still one click")
 local ours = wellness:getSubMenu(wellness.options[2].subOption)
-assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Reloading|Reach a moodle tier|Autopilot|Show window", names(ours))
+assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Reach a moodle tier|Autopilot|Show window", names(ours))
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
@@ -1059,4 +1059,71 @@ assert(Window.open(replacement) ~= window and not window:getIsVisible(), "A new 
 replacement.dead = true; now = now + 5000; Window.windows[0]:update()
 assert(not Window.windows[0]:getIsVisible())
 passed("windows belong to one local survivor")
+-- Every menu Second Nature builds carries an icon on every option, none twice in one menu -----
+do
+    local checked, optionsChecked = 0, 0
+    local function walk(menu, where)
+        local used = {}
+        for _, option in ipairs(menu.options) do
+            assert(option.iconTexture, where .. ": '" .. tostring(option.name) .. "' has no icon")
+            local icon = option.iconTexture.getName()
+            assert(not used[icon], where .. ": '" .. tostring(option.name) .. "' repeats the icon of '" .. tostring(used[icon]) .. "'")
+            used[icon] = option.name
+            optionsChecked = optionsChecked + 1
+            if option.subOption then walk(menus[option.subOption], where .. " > " .. option.name) end
+        end
+        checked = checked + 1
+    end
+    -- The game's own entries (Lifestyle's Wellness, the object menu) are not ours to give icons.
+    local function only(menu, where)
+        for _, option in ipairs(menu.options) do
+            if option.name == "Second Nature" or tostring(option.name):find("^Second Nature:") then
+                assert(option.iconTexture, where .. ": " .. option.name .. " has no icon")
+                if option.subOption then walk(menus[option.subOption], where .. " > " .. option.name) end
+            elseif option.subOption then only(menus[option.subOption], where .. " > " .. option.name) end
+        end
+    end
+    state.mode, state.away = "yoga", nil
+    local here, far = at(10, 11), at(40, 40)
+    -- Idle (beside Lifestyle's Wellness, and always at the bottom), running, Autopilot, cooking, on a mat.
+    state.active = false
+    Options.set("generalContextMenu", true)
+    only(worldMenu({far}), "idle")
+    Options.set("generalContextMenu", false)
+    player.busy, state.active = true, true
+    for _, mode in ipairs({"yoga", "recovery"}) do state.mode = mode; only(worldMenu({here}), "running " .. mode) end
+    state.cooking = true; only(worldMenu({here}), "running cooking"); state.cooking = nil
+    player.busy, state.active = false, false
+    only(worldMenu({at(30, 30, "floors_rugs_01_52", "floors_rugs_01_53")}), "mat")
+    -- The window's own menus.
+    state.active, state.mode = true, "recovery"
+    local w = Window.open(player)
+    w:invalidate()
+    local function opened(open, where) ISContextMenu.get(); open(); walk(lastMenu, where) end
+    opened(function() w.strip:onRightMouseUp() end, "window")
+    w.geometry.width = 400
+    opened(function() w.strip:onRightMouseUp() end, "window resized")
+    state.active = false
+    opened(function() w:openSwitchMenu() end, "switch")
+    opened(function() w:openRangeMenu() end, "range")
+    opened(function() w:openRadiusMenu() end, "radius")
+    opened(function() w:openTilesMenu("vehicleDistance", {0, 5, 10, 15, 20, 30}) end, "tiles")
+    for _, id in ipairs({"searchScope", "searchArea", "outdoorTrips", "recoveryAway", "dangerAway", "cookTraining", "dietGoal",
+            "foodHover", "foodTooltip", "rejoinDelay", "rejoinInterval", "rejoinFor", "cyclePolicy", "logLevel"}) do
+        opened(function() w:openChoiceMenu(id) end, "choice " .. id)
+    end
+    for _, group in ipairs({"rotation", "capped", "recovery"}) do opened(function() w:openMinimumMenu(group) end, "minimum " .. group) end
+    -- The care entries and the HUD's right-click.
+    local CareMenu, Hud = require "AutoMindful/CareMenu", require "AutoMindful/Hud/Hud"
+    local part = {bandaged=function() return true end, getBandageType=function() return "Base.Bandage" end, isBandageDirty=function() return true end}
+    local function dressing(name, tex) return {name=name, where="carried", item={getTex=function() return tex end}} end
+    local sameTex = {getName=function() return "Item_Rag" end}
+    opened(function()
+        CareMenu.dressings(lastMenu, player, part, {dressing("Rag", sameTex), dressing("Sheet", sameTex), dressing("Bandage", nil)})
+    end, "dressings")
+    opened(function() CareMenu.dressings(lastMenu, player, part, {}) end, "no dressings")
+    opened(function() Hud.quickMenu(player, nil) end, "hud")
+    assert(checked > 25 and optionsChecked > 100, "walked " .. checked .. " menus, " .. optionsChecked .. " options")
+    passed("every menu Second Nature builds gives each option an icon, none twice in one menu (" .. checked .. " menus)")
+end
 print("UI PASS")

@@ -11,6 +11,7 @@ local Preferences = require "AutoMindful/Preferences"
 local Registry = require "AutoMindful/Registry"
 local Rows = require "AutoMindful/Rows"
 local Theme = require "AutoMindful/Theme"
+local Icons = require "AutoMindful/MenuIcons"
 local Tiers = require "AutoMindful/TierTargets"
 local Views = require "AutoMindful/Views"
 
@@ -285,9 +286,9 @@ end
 function Window:onRightMouseUp()
     if not self.status then return false end
     local menu = self:menu()
-    if self.status.active then menu:addOption("Stop", self, Window.stopFromMenu) end
-    if self.geometry.height or self.geometry.width then menu:addOption("Fit window to contents", self, Window.resetSize) end
-    menu:addOption("Close", self, Window.close)
+    if self.status.active then Icons.give(menu, menu:addOption("Stop", self, Window.stopFromMenu), "stop") end
+    if self.geometry.height or self.geometry.width then Icons.give(menu, menu:addOption("Fit window to contents", self, Window.resetSize), "fit") end
+    Icons.give(menu, menu:addOption("Close", self, Window.close), "close")
     return true
 end
 
@@ -313,8 +314,10 @@ function Window:menu()
     return ISContextMenu.get(self.player:getPlayerNum(), getMouseX(), getMouseY())
 end
 
-local function pick(menu, label, checked, target, callback, ...)
+local function pick(menu, want, label, checked, target, callback, ...)
     local option = menu:addOption(label, target, callback, ...)
+    -- The game draws its tick over the icon: both show, the tick on top.
+    Icons.give(menu, option, want)
     if option and checked then menu:setOptionChecked(option, true) end
     return option
 end
@@ -335,7 +338,7 @@ function Window:openSwitchMenu()
             offered = offered + 1
             local option = menu:addOption(job.title, self, Window.chooseJob, job)
             if option then
-                option.iconTexture = Theme.icon(job.icon)
+                Icons.give(menu, option, Theme.icon(job.icon))
                 option.notAvailable = job.disabled
                 -- As in the world menu: what it does, or why it cannot start now.
                 if job.id ~= "tier" then Jobs.tip(menu, option, job.title, job.disabled and job.reason or job.sub, job.disabled) end
@@ -350,7 +353,7 @@ function Window:openSwitchMenu()
     end
     if offered == 0 then
         local option = menu:addOption("Nothing else is available now")
-        if option then option.notAvailable = true end
+        if option then option.notAvailable = true; Icons.give(menu, option, "info") end
     end
 end
 
@@ -363,7 +366,7 @@ end
 
 function Window:openRangeMenu()
     local menu, current = self:menu(), Preferences.range(self.player)
-    for _, entry in ipairs(Preferences.ranges) do pick(menu, entry.label, entry.id == current, self, Window.setRange, entry.id) end
+    for _, entry in ipairs(Preferences.ranges) do pick(menu, entry.id, entry.label, entry.id == current, self, Window.setRange, entry.id) end
 end
 
 function Window:setOption(id, value)
@@ -375,7 +378,7 @@ end
 function Window:openRadiusMenu()
     local menu, current = self:menu(), Options.searchRadius()
     for _, tiles in ipairs({3, 5, 8, 10, 15, 20, 25, 30}) do
-        pick(menu, tiles .. " tiles", tiles == current, self, Window.setOption, "searchRadius", tiles)
+        pick(menu, nil, tiles .. " tiles", tiles == current, self, Window.setOption, "searchRadius", tiles)
     end
 end
 
@@ -383,7 +386,7 @@ end
 function Window:openTilesMenu(id, list)
     local menu, current = self:menu(), tonumber(Options.option(id):getValue())
     for _, tiles in ipairs(list) do
-        pick(menu, tiles == 0 and "Off" or (tiles .. " tiles"), tiles == current, self, Window.setOption, id, tiles)
+        pick(menu, nil, tiles == 0 and "Off" or (tiles .. " tiles"), tiles == current, self, Window.setOption, id, tiles)
     end
 end
 
@@ -391,7 +394,7 @@ end
 function Window:openChoiceMenu(id)
     local menu, current = self:menu(), Options.choiceIndex(id)
     for index, entry in ipairs(Options.choiceEntries(id)) do
-        pick(menu, entry.label, index == current, self, Window.setOption, id, index)
+        pick(menu, nil, entry.label, index == current, self, Window.setOption, id, index)
     end
 end
 
@@ -399,14 +402,14 @@ function Window:openMinimumMenu(group)
     local menu = self:menu()
     for _, item in ipairs(Options.minimumItems(group)) do
         local parent = menu:addOption(item.label .. ": " .. item.choices[item.index].label, nil, nil)
+        Icons.give(menu, parent, Theme.icon(Registry.icon(item.kind)))
         local sub = ISContextMenu:getNew(menu)
         menu:addSubMenu(parent, sub)
         for index, choice in ipairs(item.choices) do
-            local option = pick(sub, choice.label, index == item.index, self, Window.setOption, item.id, index)
-            if option and choice.tier > 0 then
-                option.iconTexture, option.color = Tiers.texture(item.kind, choice.tier)
-                if not option.iconTexture then option.color = nil end
-            end
+            -- A tier shows its own moodle picture; "None" and anything unpictured take a step of the ladder.
+            local texture, color = Tiers.texture(item.kind, choice.tier)
+            local option = pick(sub, choice.tier > 0 and texture or nil, choice.label, index == item.index, self, Window.setOption, item.id, index)
+            if option then option.color = choice.tier > 0 and option.iconTexture == texture and color or nil end
         end
     end
 end

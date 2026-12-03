@@ -72,7 +72,7 @@ end
 
 return {
     id = "reloading", kind = "training", skills = {"Reloading"},
-    color = {r = 0.85, g = 0.52, b = 0.40, a = 1},
+    color = {r = 0.85, g = 0.52, b = 0.40, a = 1}, icon = "Reloading", iconStock = "Item_BerettaClip",
     exposure = "still", unattended = true, restful = true,
     summary = "Fills and empties magazines, or loads and unloads a gun, and puts everything back.",
     describe = describe,

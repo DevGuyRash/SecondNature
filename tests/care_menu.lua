@@ -32,7 +32,7 @@ package.loaded["AutoMindful/FirstAid"] = {
     partName = function() return "Left Forearm" end,
     danger = function(_, part) return part.danger or 0 end,
 }
-package.loaded["AutoMindful/Theme"] = {brand = "Second Nature"}
+package.loaded["AutoMindful/Theme"] = {brand = "Second Nature", game = function() end}
 
 local CareMenu = require "AutoMindful/CareMenu"
 

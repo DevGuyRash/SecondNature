@@ -7,6 +7,7 @@ local Jobs = require "AutoMindful/Jobs"
 local Registry = require "AutoMindful/Registry"
 local Log = require "AutoMindful/Log"
 local Theme = require "AutoMindful/Theme"
+local Icons = require "AutoMindful/MenuIcons"
 
 AutoMindful = AutoMindful or {}
 local ItemMenu = AutoMindful.ItemMenu or {}
@@ -36,7 +37,7 @@ function ItemMenu.fill(playerIndex, context, items)
                 local allowed, reason = Controller.check(player, entry.id)
                 local option = context:addOption(offer.title, player, choose, entry.id, offer)
                 if option then
-                    option.iconTexture = Theme.icon(entry.icon)
+                    Icons.give(context, option, Theme.icon(entry.icon))
                     option.notAvailable = not allowed
                     Jobs.tip(context, option, offer.title, allowed and "Autopilot looks after the survivor meanwhile, and the item goes back as it was."
                         or Theme.plain(reason), not allowed)

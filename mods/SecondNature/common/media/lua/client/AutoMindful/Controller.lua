@@ -4521,7 +4521,11 @@ local function advance(player, state)
     if state.mode=="treat" then Controller.advanceTreat(player,state,now); return end
     if Recovery.firstAid(player,state,now) then return end
     if state.lowHealth then Controller.lowHealthCare(player,state,now); return end
-    if state.recovery then Recovery.advance(player,state,now); return end
+    if state.recovery then
+        Recovery.advance(player,state,now)
+        if state.cooking and state.active and state.cookingEnd then Controller.cookingDone(player,state) end
+        return
+    end
     if state.tierGoal then advanceTierGoal(player,state); return end
     local cycle=state.cycle
     local meditation,yoga=levels(player)
@@ -6260,6 +6264,13 @@ local function admission(player, mode, tier, asking)
         return true
     end
     if not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
+    -- Cooking is Autopilot with its cooking practice asked for: it needs what Autopilot needs, and cooking on.
+    if mode=="cooking" then
+        if not Options.cookMeals() then return false, "Turn on Autopilot: cook raw food on a stove in Settings first." end
+        local skill=Progress.perk(player, Perks and Perks.Cooking)
+        if skill and skill.capped then return false, "Cooking is already level 10." end
+        mode="recovery"
+    end
     local ready, message = available(player, mode)
     if not ready then return false, message end
     local tierKind=Registry.tierKind(mode)
@@ -6312,6 +6323,9 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     -- A plan is Autopilot looking after the survivor with chosen activities in its idle slot.
     local plan = planIds and Runner.new(planIds, planPolicy, {pin = options and options.pin or planPin})
     if plan then mode, tier = "recovery", nil end
+    -- Cooking runs as Autopilot, so every care step stays ahead of it; the flag asks for the practice.
+    local cooking, remembered = mode == "cooking", mode
+    if cooking then mode = "recovery" end
     local tierKind=Registry.tierKind(mode)
     local recovery=mode=="recovery" or mode=="treat"
     local medLevel, yogaLevel = levels(player)
@@ -6323,7 +6337,7 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     -- training it replaced is not running any more.
     if Controller.keepJob then -- (Autopilot standing in: the job left running stays the one to carry on with)
     elseif plan then Recovery.rememberJob(player,"plan",Runner.spec(plan))
-    elseif mode~="treat" then Recovery.rememberJob(player,mode,tier)
+    elseif mode~="treat" then Recovery.rememberJob(player,remembered,tier)
     elseif Recovery.rememberedJob(player)~="recovery" then Recovery.rememberJob(player,nil) end
     -- A job the player starts settles what was waiting to carry on after loading.
     if not Controller.resuming and Controller.settleResume then Controller.settleResume(player) end
@@ -6352,6 +6366,7 @@ local function begin(player, mode, collectNearby, tier, switching, options)
         state.session = {startedAt=getTimestampMs(), progress=Progress.snapshot(player)}
     end
     state.plan = plan
+    state.cooking = cooking or nil
     state.loanActivities, state.restoreNotes, state.waitingLoans = old.loanActivities, old.restoreNotes, old.waitingLoans
     state.resumedReceipts, state.planReturned, state.restoreDone, state.planStays = old.resumedReceipts, old.planReturned, old.restoreDone, old.planStays
     state.loans, state.returnNotice = old.loans or {}, old.returnNotice
@@ -6395,7 +6410,8 @@ function Controller.launch(player, mode, collectNearby, tier, options)
         end
         return false, "That is already running."
     end
-    if not ids and state.mode==mode and not tier and not (mode=="recovery" and state.plan) then return false, "That is already running." end
+    if mode=="cooking" and state.cooking then return false, "That is already running." end
+    if not ids and state.mode==mode and not tier and not (mode=="recovery" and (state.plan or state.cooking)) then return false, "That is already running." end
     local ready,reason=admission(player,mode,tier,true)
     if not ready then
         Log.headline(player,"job.refused","mode",mode,"tier",tier,"reason",reason,"running",state.mode)
@@ -6441,6 +6457,14 @@ function Controller.planDone(player,state)
     state.plan, state.session = nil, nil
     Recovery.remember(player,true)
     setPhase(state,"recovering","Selected skills reached their targets. Autopilot stays on.")
+end
+
+-- The Cooking job has nothing left to cook: Autopilot carries on, as after a plan.
+function Controller.cookingDone(player,state)
+    local why=state.cookingEnd
+    state.cooking,state.cookingEnd=nil,nil
+    Recovery.remember(player,true)
+    setPhase(state,"recovering",why.." Autopilot stays on.")
 end
 
 -- The one-off First aid job: only the wounds asked for (and any that bleeds),
@@ -6516,7 +6540,7 @@ function Controller.status(player)
         progress = Progress.snapshot(player), mode = state.mode, backgroundPractice=state.backgroundPractice, collectNearby = state.collectNearby,
         endurance = state.recovery and Endurance.read(player) or nil,
         elapsed = state.active and state.startedAt and getTimestampMs()-state.startedAt or nil, startProgress=state.startProgress,
-        switching = state.switchTo ~= nil, plan = state.active and Runner.status(player, state) or nil,
+        switching = state.switchTo ~= nil, cooking = state.active and state.cooking or nil, plan = state.active and Runner.status(player, state) or nil,
         away = state.active and state.recovery and Recovery.away(player,getTimestampMs()) or false, guard = state.active and state.guard or nil,
         alerts = state.active and state.recovery and Recovery.alerts(player) or nil, aidNotice = state.active and state.aidNotice or nil, aidFocus = state.active and state.aidFocus or nil, kitchen = state.active and Recovery.kitchen(player, state) or nil, boxedIn = state.active and state.boxedIn or nil,
         restoreWaiting = state.restoreWaiting, returnNotice = state.maskNotice or state.bagNotice or state.returnNotice or state.fluidNotice, careNotice = (state.practiceCareNoticeUntil and getTimestampMs()<state.practiceCareNoticeUntil and state.practiceCareNotice) or tierNotice or state.careNotice or state.lifestyleNotice, painNotice = state.painNotice, pendingReturns = #state.loans}

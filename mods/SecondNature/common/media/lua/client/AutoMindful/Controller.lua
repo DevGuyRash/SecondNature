@@ -953,7 +953,8 @@ local function returnBorrowed(player, state)
         local action, notice, complete, more
         if not loan.defer and not (loan.plan and paused) then action, notice, complete, more = Supplies.returnAction(player, loan) end
         if complete then
-            if loan.plan then
+            -- (A book read outside a plan is no part of its card.)
+            if loan.plan and not loan.quiet then
                 state.planReturned = state.planReturned or {}
                 local fullType = loan.fullType or (loan.original and loan.original:getFullType()) or "item"
                 state.planReturned[fullType] = (state.planReturned[fullType] or 0) + (loan.returnedTotal or (loan.fungible and 0 or 1))
@@ -4043,63 +4044,64 @@ end
 
 -- ------------------------------------------------------------- idle study
 
--- The survivor's own count, as the game reads it (ISReadABook:getDuration).
-local function pagesRead(player,item)
-    return player:getAlreadyReadPages(item:getFullType()) or 0
-end
-
--- Idle time: read a skill book for a skill at its levels. One out of reach of
--- the hands is borrowed and goes back once the reading ends, however it ends.
-function Controller.study(player,state,now)
+-- Read a skill book Supplies.skillBook chose (or Runner.supply found on the shelf a trip came to).
+-- One out of reach of the hands is borrowed and goes back once the reading ends, however it ends;
+-- the loan is saved with the survivor's other plan loans, so a quit in the middle puts it back too.
+-- opts.source says what it is for: "plan" (training waits for it, or has nothing else to do) or "idle".
+function Controller.readBook(player,state,now,book,opts)
+    opts=opts or {}
     if player:tooDarkToRead() then return false,"too-dark" end
-    -- Looking through every bag and shelf in reach is not free: when it found
-    -- nothing, look again in a while, unless the survivor has moved.
-    local here=player:getSquare()
-    local last=state.studyScan
-    if last and last.square==here and now>=last.at and now-last.at<30000 then return false,last.why end
-    local book,counts,why=Supplies.skillBook(player)
-    if not book then
-        local passed={}
-        for key,value in pairs(counts or {}) do if key~="seen" then passed[#passed+1]=key.."="..value end end
-        table.sort(passed)
-        why=why or (counts and counts.seen>0 and "none-useful("..table.concat(passed,",")..")" or "no-skill-books")
-        state.studyScan={at=now,square=here,why=why}
-        return false,why
-    end
-    state.studyScan=nil
     local item=book.item
     local loan=not book.inHand and loanFor(player,state,item) or nil
-    if loan then loan.defer=true end
-    state.study={item=item,loan=loan,read=book.read,pages=book.pages,skill=book.skill,startedAt=now}
-    local queued=ownBatch(player,state,"studying","Reading "..item:getDisplayName().." for "..book.skill.." while nothing needs doing.",function()
+    if loan then
+        loan.defer,loan.plan,loan.activity,loan.held=true,true,"books",true
+        -- Idle reading is not part of any plan's card.
+        loan.quiet=opts.source~="plan"
+        state.loanActivities=state.loanActivities or {}
+        state.loanActivities.books=true
+        Runner.saveLoans(player,state)
+    end
+    state.study={item=item,loan=loan,read=book.read,pages=book.pages,skill=book.skill,startedAt=now,source=opts.source or "idle",
+        perk=book.perk,perkId=book.perkId,fullType=book.fullType,multiplier=book.current}
+    local purpose=opts.source=="plan" and (opts.waiting and " while training waits." or " before training it.") or " while nothing needs doing."
+    local queued=ownBatch(player,state,"studying","Reading "..item:getDisplayName().." for "..book.skill..purpose,function()
         if item:getContainer()~=player:getInventory() then ISInventoryPaneContextMenu.transferIfNeeded(player,item) end
         ISTimedActionQueue.add(ISReadABook:new(player,item))
     end)
     Log.event(player,"idle.study","book",Snap.item(item),"skill",book.skill,"level",book.level,"levels",book.from.."-"..book.to,
-        "pagesRead",book.read,"pages",book.pages,"borrowed",loan~=nil,"queued",queued)
+        "pagesRead",book.read,"pages",book.pages,"multiplier",book.current,"sets",book.multiplier,"for",state.study.source,
+        "borrowed",loan~=nil,"queued",queued)
     if not queued then
-        if loan then loan.defer=nil end
+        if loan then loan.defer,loan.held=nil,nil end
         state.study=nil
         return false,"not-queued"
     end
     return true
 end
 
--- However the reading ended: the book may go back, and what it gave is logged.
+-- However the reading ended: the book may go back, and what it gave is logged, by pages and by the multiplier.
 function Controller.closeStudy(player,state,now,cause)
     local study=state.study
     if not study then return end
     state.study=nil
-    if study.loan then study.loan.defer=nil end
-    local read=pagesRead(player,study.item)
+    if study.loan then study.loan.defer,study.loan.held=nil,nil end
+    local Books=require "AutoMindful/Books"
+    local result=Books.receipt(player,study)
     Log.event(player,"idle.study.end","book",Snap.item(study.item),"skill",study.skill,"cause",cause,
-        "pagesBefore",study.read,"pagesAfter",read,"pages",study.pages,"ranMs",now-study.startedAt)
-    state.idleStudyEnd={at=now,cause=cause,progressed=read>study.read}
+        "pagesBefore",study.read,"pagesAfter",result.pagesAfter,"pages",study.pages,"multBefore",result.multBefore,
+        "multAfter",result.multAfter,"finished",result.finished,"progressed",result.progressed,"ranMs",now-study.startedAt)
+    state.idleStudyEnd={at=now,cause=cause,progressed=result.progressed}
+    Books.noted(player,state,study,result,cause,now)
 end
 
--- What puts the book down, checked on every tick while reading: the same
--- needs that keep idle work from starting, so it never starts again at once.
+-- What puts the book down, checked on every tick while reading. Idle reading gives way to the same
+-- needs that keep idle work from starting, so it never starts again at once; reading for the plan, to
+-- what the plan's own work gives way to.
 function Controller.studyBreak(player,state,now,urgent,bedtime)
+    if state.study and state.study.source=="plan" then
+        if state.contextVisible then return urgent and "critical-food-or-water" or nil end
+        return Controller.planNeed(player,state,now,urgent,bedtime) or Coexist.owner(player) and "other-automation" or nil
+    end
     local held=Controller.idleHeld(player,state,now)
     return urgent and "critical-food-or-water"
         or held~="tired" and held
@@ -5385,6 +5387,12 @@ function Controller.watchPlan(player,state,queue,now,urgent,bedtime)
         return nil
     end
     if state.contextVisible then return nil end
+    return Controller.planNeed(player,state,now,urgent,bedtime)
+end
+
+-- What the plan's work gives way to: a critical need, a pressing one with a confirmed answer, pain,
+-- Lifestyle's care, sleep. Reading for the plan gives way to the same.
+function Controller.planNeed(player,state,now,urgent,bedtime)
     return urgent and "critical-food-or-water"
         or Needs.pressing(player,"water") and Controller.polled(player,state,"water") and "water"
         or Needs.pressing(player,"food") and Controller.polled(player,state,"food") and "food"
@@ -6742,14 +6750,15 @@ local function adopt(player, state, action)
     return true
 end
 
-Runner.bind({ownBatch=ownBatch, loanFor=loanFor, supply=supply, beginExcursion=beginExcursion, planDone=Controller.planDone, adopt=adopt})
+Runner.bind({ownBatch=ownBatch, loanFor=loanFor, supply=supply, beginExcursion=beginExcursion, planDone=Controller.planDone, adopt=adopt,
+    readBook=Controller.readBook})
 
 Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFor, setPhase=setPhase, ownBatch=ownBatch, supply=supply, loanFor=loanFor,
     care=care, lifestyleCare=lifestyleCare, lifestyleReady=lifestyleReady, painAvailable=painAvailable, earlySupply=earlyRecoverySupply,
     practiceCare=practiceCare, meditationGate=meditationGate, yogaAdmission=yogaAdmission, waitForSleep=waitForSleep,
     restNaturally=restNaturally, sampleIdle=sampleRecoveryIdle, rememberOrigin=rememberOrigin, endurance=Endurance.read,
     resumeTier=Controller.resumeRecoveryTier, lookInside=Controller.lookInside, fetchWater=Controller.fetchWater,
-    prepareTier=Controller.prepareTier, study=Controller.study,
+    prepareTier=Controller.prepareTier,
     idleHeld=Controller.idleHeld, bagsHold=Controller.bagsHold,
     painReady=function(player,state,now) return wantsPainCare(player,state,now) end,
     prepareWalk=prepareScoutWalk,

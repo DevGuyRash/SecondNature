@@ -586,7 +586,8 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if not best and critical() then best = stock(outside) end
     if best then return best end
     -- Pain care only scouts known medicine; never rummage blind for a dose.
-    if kind == "pain" or onlyWorldWater then return stock(outside) end
+    -- Nor for a book: a known one, indoors or out, but no opening cupboards to find one.
+    if kind == "pain" or onlyWorldWater or (want and want.base == "book") then return stock(outside) end
     local unknown = blindIn(snapshot.unknownTargets)
     if unknown then return unknown end
     -- A container that looked empty once is looked into once more, later (ScoutMemory).

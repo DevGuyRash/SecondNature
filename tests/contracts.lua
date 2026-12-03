@@ -186,6 +186,8 @@ function T.add(container, item)
     item.container = container
     if container.floor then
         item.world = item.world or T.world(container.square)
+        local owner = item
+        item.world.getItem = item.world.getItem or function() return owner end
         item.world:getSquare().floorContainer = container
     else
         if item.world and item.world:getFluidContainer() then item.fluid=item.world:getFluidContainer() end

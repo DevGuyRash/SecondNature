@@ -14,6 +14,7 @@ local ScoutMemory = require "AutoMindful/ScoutMemory"
 local SurvivalRoute = require "AutoMindful/SurvivalRoute"
 local Places = require "AutoMindful/Places"
 local Outdoors = require "AutoMindful/Outdoors"
+local Wants = require "AutoMindful/Wants"
 local Nearby = {}
 local Needs = require "AutoMindful/SurvivalNeeds"
 local snapshots, offFloor, neighbourCache = {}, {}, {}
@@ -68,9 +69,10 @@ local MAX_TILES, MAX_OFF_FLOOR_TILES, offFloorMs = 8000, 16000, 10000
 local LISTS = {"food", "water", "literature", "pain", "waterSources", "unknownTargets", "emptyTargets", "unusables"}
 local COUNTS = {"unloadedSquares", "unloadedOutside", "containerCount", "cooldownLiterature", "potentialBulk"}
 
-local function emptyResult()
-    local result = {unloadedSquares = 0, unloadedOutside = 0, containerCount = 0, cooldownLiterature = 0, potentialBulk = 0}
+local function emptyResult(wants)
+    local result = {unloadedSquares = 0, unloadedOutside = 0, containerCount = 0, cooldownLiterature = 0, potentialBulk = 0, wanted = {}}
     for _, name in ipairs(LISTS) do result[name] = {} end
+    for _, want in ipairs(wants or {}) do result.wanted[want.id] = {} end
     return result
 end
 
@@ -79,12 +81,17 @@ local function absorb(result, partial)
         local into = result[name]
         for _, entry in ipairs(partial[name]) do into[#into + 1] = entry end
     end
+    for id, entries in pairs(partial.wanted) do
+        local into = result.wanted[id]
+        if into then for _, entry in ipairs(entries) do into[#into + 1] = entry end end
+    end
     for _, name in ipairs(COUNTS) do result[name] = result[name] + partial[name] end
     result.unusable = result.unusable or partial.unusable
 end
 
 -- Reads squares into a result: what each holds, deduplicated across the squares it is given.
-local function collector(player, result)
+-- wants: the registered wants (Wants.resolve) whose matches are listed under result.wanted.
+local function collector(player, result, wants)
     local seenContainers, seenItems, seenWater, seenVehicles = {}, {}, {}, {}
     -- What the entries read next have in common: outside the building (outdoor), a vehicle, a
     -- nearby building, chosen by the radius (radiusBound, so the way to it is bounded by it too).
@@ -98,6 +105,10 @@ local function collector(player, result)
         seenItems[item] = true
         local entry = stamp({square=square,key=scopedKey or key(square),item=item,container=container,
             owned=false,part=part,storageScoped=storageScoped,shut=shut})
+        for _, id in ipairs(wants and #wants > 0 and Wants.matching(player, item, wants) or {}) do
+            local listed = result.wanted[id]
+            listed[#listed + 1] = entry
+        end
         if PainCare.eligible(item) then
             result.pain[#result.pain + 1] = entry
             return
@@ -220,21 +231,21 @@ end
 
 -- The place's rooms on floors other than the origin's, kept offFloorMs. Their tiles go through
 -- one collector, so a container seen twice counts once.
-local function offFloorPart(player, scope, z, force, from, filter)
+local function offFloorPart(player, scope, z, force, from, filter, wants, wantKey)
     local floors, any = {}, false
     for _, level in ipairs(scope.floors) do
         if level ~= z then floors[level] = true; any = true end
     end
     if not any then return nil end
     local now = getTimestampMs()
-    local id = scope.key .. "|" .. z .. (filter and "|tiles:" .. filter.x .. ":" .. filter.y .. ":" .. filter.reach or "")
+    local id = scope.key .. "|" .. z .. (filter and "|tiles:" .. filter.x .. ":" .. filter.y .. ":" .. filter.reach or "") .. "|" .. wantKey
     local cached = offFloor[player]
     if not force and cached and cached.id == id and cached.client == isClient() and now >= cached.time
             and now - cached.time < offFloorMs then
         return cached.result
     end
-    local part = emptyResult()
-    local visit, mark = collector(player, part)
+    local part = emptyResult(wants)
+    local visit, mark = collector(player, part, wants)
     if filter then mark({radiusBound = true}) end
     local cell = getCell()
     -- The layout of these floors (doors, walls, what can be stood on) is route evidence too: a door
@@ -254,11 +265,11 @@ end
 -- The other buildings within reach of the doors (or of the survivor, outdoors), each scoped by the same
 -- rules, read like the place's own rooms and marked as outside it: reaching them means going out.
 -- Kept offFloorMs, like another floor.
-local function neighbourPart(player, scope, origin, force)
+local function neighbourPart(player, scope, origin, force, wants, wantKey)
     local settings = Outdoors.settings()
     if not settings.buildings then return nil end
     local now = getTimestampMs()
-    local id = (scope and scope.key or key(origin)) .. "|" .. settings.buildingDistance .. "|" .. settings.area
+    local id = (scope and scope.key or key(origin)) .. "|" .. settings.buildingDistance .. "|" .. settings.area .. "|" .. wantKey
     local cached = neighbourCache[player]
     if not force and cached and cached.id == id and cached.client == isClient() and now >= cached.time
             and now - cached.time < offFloorMs then
@@ -279,9 +290,9 @@ local function neighbourPart(player, scope, origin, force)
         end
         return (x - origin:getX()) ^ 2 + (y - origin:getY()) ^ 2 <= reach * reach
     end
-    local part = emptyResult()
+    local part = emptyResult(wants)
     part.scopes = {}
-    local visit, mark = collector(player, part)
+    local visit, mark = collector(player, part, wants)
     local cell = getCell()
     local budget = MAX_OFF_FLOOR_TILES
     for _, near in ipairs(list) do
@@ -326,8 +337,10 @@ local function neighbourPart(player, scope, origin, force)
     return part
 end
 
-local function scanNearby(player, originSquare, radius, force)
-    local result = emptyResult()
+-- wanted: ids of registered wants to list too (result.wanted[id]); the cache is per set of them.
+local function scanNearby(player, originSquare, radius, force, wanted)
+    local wants, wantKey = Wants.resolve(wanted)
+    local result = emptyResult(wants)
     local here = player:getSquare()
     if not here or not originSquare then return result end
     local scope = Places.scope(originSquare)
@@ -340,11 +353,11 @@ local function scanNearby(player, originSquare, radius, force)
     result.radius, result.scannedAt, result.scope, result.scopeKey = radius, now, scope, scopeKey
     local cached = snapshots[player]
     if not force and cached and cached.originKey == originKey and cached.radius == radius and cached.scopeKey == scopeKey
-            and cached.client == isClient() and now >= cached.time and now - cached.time < snapshotMs then
+            and cached.wantKey == wantKey and cached.client == isClient() and now >= cached.time and now - cached.time < snapshotMs then
         return cached.result
     end
     local started = getTimestampMs()
-    local visit, mark, visitVehicle = collector(player, result)
+    local visit, mark, visitVehicle = collector(player, result, wants)
     local settings = Outdoors.settings()
     -- Whole rooms and vehicles that touch the radius, or only the exact tiles inside it.
     local exact = settings.area == "tiles"
@@ -425,8 +438,8 @@ local function scanNearby(player, originSquare, radius, force)
         end, {x = ox, y = oy, z = z})
         result.truncated, result.tiles, result.scannedRooms = truncated, tiles, done
     end
-    local part = scope and offFloorPart(player, scope, z, force, {x = ox, y = oy, z = z}, filter)
-    local others = neighbourPart(player, scope, originSquare, force)
+    local part = scope and offFloorPart(player, scope, z, force, {x = ox, y = oy, z = z}, filter, wants, wantKey)
+    local others = neighbourPart(player, scope, originSquare, force, wants, wantKey)
     result.exact = exact
     result.routeLayout=table.concat(layout)..(part and part.layout and "|"..part.layout or "")
     if others then
@@ -448,7 +461,7 @@ local function scanNearby(player, originSquare, radius, force)
     -- What a scan of a tall building cost, for the Log (Nearby.onScan is set by the controller).
     result.scanMs = getTimestampMs() - started
     if scope and Nearby.onScan then pcall(Nearby.onScan, result, player) end
-    snapshots[player] = {originKey = originKey, radius = radius, scopeKey = scopeKey, client = isClient(), time = now, result = result}
+    snapshots[player] = {originKey = originKey, radius = radius, scopeKey = scopeKey, wantKey = wantKey, client = isClient(), time = now, result = result}
     return result
 end
 
@@ -464,10 +477,13 @@ end
 
 -- memory: the survivor's ScoutMemory table, for looked-empty verdicts and the walk's progress.
 function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems, memory)
-    if kind ~= "food" and kind ~= "water" and kind ~= "literature" and kind ~= "pain" then return nil end
+    local want = Wants.get(kind)
+    if kind ~= "food" and kind ~= "water" and kind ~= "literature" and kind ~= "pain" and not want then return nil end
     local here = player:getSquare()
     if not here or not originSquare then return nil end
-    local snapshot = Nearby.scan(player, originSquare, radius)
+    local snapshot = Nearby.scan(player, originSquare, radius, nil, want and {kind} or nil)
+    -- What this need is read from: its own list, or what a want matched.
+    local function listed() return want and snapshot.wanted[kind] or snapshot[kind] end
     -- Another floor of the same place is fine; anywhere else the origin's floor is the pin.
     if here:getZ() ~= originSquare:getZ() and not (snapshot.scope and Places.contains(snapshot.scope, here)) then return nil end
     rejectedTargets = rejectedTargets or {}
@@ -560,7 +576,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     local function blindOut(entries) return choose(entries, true, nil, outside) end
     local function blind(entries) return blindIn(entries) or blindOut(entries) end
     local function stock(accept)
-        local nearest = not onlyWorldWater and choose(snapshot[kind], false, nil, accept) or nil
+        local nearest = not onlyWorldWater and choose(listed(), false, nil, accept) or nil
         if kind == "water" then nearest = choose(snapshot.waterSources, false, nearest, accept) end
         return nearest
     end
@@ -588,7 +604,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if out then return out end
     -- Nothing in the loaded place has what is needed: walk its rooms (Places.nextExplore), then, if the
     -- option is on and going out is allowed, the other buildings near its doors.
-    local function found() return known(snapshot[kind]) or blind(snapshot.unknownTargets) end
+    local function found() return known(listed()) or blind(snapshot.unknownTargets) end
     local function explore(scope, outsideTag)
         local progress = Places.progress(memory, scope)
         local scanned = (outsideTag and snapshot.neighbourRooms or snapshot.scannedRooms) or {}
@@ -619,7 +635,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
             scan = function(section)
                 local reader = snapshot.sectionVisits[scope.key]
                 if not reader then
-                    local visit, mark = collector(player, snapshot)
+                    local visit, mark = collector(player, snapshot, want and Wants.resolve({kind}) or nil)
                     reader = {visit = visit, mark = mark}
                     snapshot.sectionVisits[scope.key] = reader
                 end

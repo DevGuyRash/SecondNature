@@ -25,6 +25,9 @@ local Options = require "AutoMindful/Options"
 local Tiers = require "AutoMindful/TierTargets"
 local ActionYield = require "AutoMindful/ActionYield"
 local MaskRestore = require "AutoMindful/MaskRestore"
+local Wants = require "AutoMindful/Wants"
+local Receipt = require "AutoMindful/Receipt"
+local Runner = require "AutoMindful/Runner"
 local BagPark = require "AutoMindful/BagPark"
 -- A bag set down is walked back to only as far as supplies are looked for.
 BagPark.reach = function() return Options.searchRadius() end
@@ -360,7 +363,14 @@ local function showSessionEnd(player, state)
     end
     local progress = Progress.snapshot(player)
     local mode = Registry.get(state.mode)
-    for _, skill in ipairs(mode and mode.cardXP ~= false and Registry.skillsOf(state.mode) or {}) do
+    -- A plan is Autopilot running chosen activities: the card is theirs, and what could not be put back.
+    local plan = state.plan or state.endPlan
+    local cardSkills = {}
+    for _, id in ipairs(plan and Runner.ids(plan) or {}) do
+        for _, owner in ipairs(Registry.skillsOf(id)) do cardSkills[#cardSkills + 1] = owner end
+    end
+    if not plan then cardSkills = mode and mode.cardXP ~= false and Registry.skillsOf(state.mode) or {} end
+    for _, skill in ipairs(cardSkills) do
         local kind = skill.id
         local before, after = session.progress[kind], progress[kind]
         local change = Progress.change(before, after)
@@ -372,9 +382,17 @@ local function showSessionEnd(player, state)
         end
     end
     local stopped = state.endPhase == "stopped"
+    for _, text in ipairs(state.restoreNotes or {}) do detail[#detail + 1] = text end
+    state.restoreNotes = nil
+    local planTitle
+    if plan then
+        local names = {}
+        for _, id in ipairs(Runner.ids(plan)) do names[#names + 1] = modeTitle(id) end
+        planTitle = table.concat(names, " and ")
+    end
     hud.show(player:getPlayerNum(), {
         brand=Theme.brandMark, theme="mindful",
-        title=modeTitle(state.mode) .. (stopped and " session stopped" or " session complete"),
+        title=(planTitle or modeTitle(state.mode)) .. (stopped and " session stopped" or " session complete"),
         detail=table.concat(detail, " | "),
         status=state.endPhase, note=stopped and state.endMessage or nil,
     })
@@ -451,6 +469,8 @@ function Controller.stop(player, reason, cause, nativeReason)
         for _, loan in ipairs(state.loans) do loan.interference = true end
     end
     Controller.closeStudy(player,state,getTimestampMs(),"stop")
+    -- What a plan was collecting is counted as it stands now, so a loan names what really moved.
+    if state.wantFetch then Runner.collected(player, state, getTimestampMs()) end
     clearOwned(player, state)
     Recovery.kitchenStopped(player)
     Supplies.finishLoan(player, state.supplyLoan)
@@ -460,8 +480,13 @@ function Controller.stop(player, reason, cause, nativeReason)
     state.supplyBaseline, state.preparation, state.collectingItem, state.fluidSupply = nil, nil, nil, nil
     state.endPhase, state.endMessage = "stopped", reason or "Stopped. Start again when you are ready."
     state.endCause, state.endNativeReason = cause, nativeReason
+    state.wantFetch, state.restoreStep = nil, nil
+    -- A plan's card is read from the plan; its loans and receipt stay, and are put back by update.
+    state.endPlan = state.plan
+    Runner.drop(player, state, reason)
     setPhase(state, state.endPhase, state.endMessage, cause, nativeReason)
     showSessionEnd(player, state)
+    state.endPlan = nil
 end
 
 -- The job cannot go on by itself. Training says so and ends. Recovery was left in
@@ -921,17 +946,26 @@ end
 
 local function returnBorrowed(player, state)
     state.returnNotice = nil
+    -- What a plan borrowed goes back after Auto All's job, not during it (it holds the survivor between its own batches).
+    local paused = Coexist.owner(player)
     for index = #state.loans, 1, -1 do
         local loan = state.loans[index]
-        local action, notice, complete
-        if not loan.defer then action, notice, complete = Supplies.returnAction(player, loan) end
+        local action, notice, complete, more
+        if not loan.defer and not (loan.plan and paused) then action, notice, complete, more = Supplies.returnAction(player, loan) end
         if complete then
+            if loan.plan then
+                state.planReturned = state.planReturned or {}
+                local fullType = loan.fullType or (loan.original and loan.original:getFullType()) or "item"
+                state.planReturned[fullType] = (state.planReturned[fullType] or 0) + (loan.returnedTotal or (loan.fungible and 0 or 1))
+                if (state.planReturned[fullType] or 0) == 0 then state.planReturned[fullType] = nil end
+            end
             Log.event(player,"loan.settled","item",Snap.item(loan.original),"notice",loan.notice,"left",#state.loans-1)
             state.returnNotice = state.returnNotice or loan.notice
             table.remove(state.loans, index)
         elseif action then
             return ownBatch(player, state, "returning", "Returning borrowed supplies to their original source.", function()
                 ISTimedActionQueue.add(action)
+                for _, further in ipairs(more or {}) do ISTimedActionQueue.add(further) end
             end)
         else
             if notice and loan.loggedNotice~=notice then
@@ -2761,6 +2795,8 @@ local function checkHomeRecovery(player, state, queue, now)
 end
 
 local function supply(player, state, kind, onlyWorldWater, waterObject, exactContainer, confirmedOnly, localOnly)
+    -- Something a plan asked for (a want's id is its kind): its own collecting, the trips are ours.
+    if Wants.get(kind) then return Runner.supply(player, state, kind, exactContainer, confirmedOnly, localOnly) end
     if kind == "pain" and not wantsPainCare(player, state, getTimestampMs()) then return false end
     -- Nothing worth a sip or a bite left: never queue one (it would only be
     -- the game's own creep since the last, and the next would follow it).
@@ -4613,6 +4649,24 @@ local function advance(player, state)
 end
 
 local function finishPending(player, state, now)
+    -- What the plan collected, worked at or put back is read from the world, never from how the queue ended.
+    if state.wantFetch then return Runner.collected(player, state, now) end
+    if state.phase=="reloading" and state.plan then
+        -- Only the real actions say how it ended. The terminal link of a chain adds nothing and is stopped by the game
+        -- (ISQueueActionsAction:start): that is the end of the chain, not a cut. One taken off the queue without being
+        -- performed (the game drains a stalled head that way) is a skip, a failure; one stopped is a cut from outside.
+        -- A stopped head leaves its unstarted siblings unperformed too: any real action stopped makes it a cut.
+        local cut, undone=false,false
+        for _, action in ipairs(state.pending) do
+            if action.Type~="ISQueueActionsAction" then
+                if action.autoMindfulStopped then cut=true
+                elseif not action.autoMindfulFinished then undone=true end
+            end
+        end
+        local skipped=undone and not cut
+        return Runner.settle(player, state, now, cut, skipped)
+    end
+    if state.phase=="reloading-restore" or state.phase=="reloading-reseat" then return Runner.restored(player, state, now) end
     if state.phase=="studying" then
         local cut=false
         for _, action in ipairs(state.pending) do
@@ -5289,6 +5343,50 @@ end
 -- A wall timestamp cannot tell a paused game from a failed operation. Count
 -- only neighboring observations of the same native head. A new batch step,
 -- meaningful walking displacement, or forward job progress resets its stall.
+-- Whether a plan's receipt or loans are still owed (an activity changed something, or borrowed it).
+function Controller.planOwes(player,state) return Runner.owes(player,state) end
+function Controller.planPoll(player,state) if state.loans and #state.loans>0 then Runner.keep(player,state) end end
+
+-- Every update: loans the plan holds are saved as they change, and what a stopped or loaded
+-- survivor is owed is put back, one step at a time. True while a step is under way.
+function Controller.planTick(player,state,now,careFirst)
+    Runner.retryLoans(player,state)
+    Runner.keep(player,state)
+    Runner.settleNotice(player,state)
+    if careFirst or not Receipt.owed(player) then return false end
+    -- Autopilot's plan slot puts things back after its care; any other job (Yoga after a switch) or none (stopped, loaded) here.
+    if state.active and state.recovery and state.mode~="treat" then return false end
+    -- True when it acted; "wait" when it is only waiting (Auto All holds the survivor, or the rounds set down are out of reach).
+    local acted,waiting=Runner.restore(player,state,now)
+    if not acted then return false end
+    return waiting and "wait" or true
+end
+
+-- While one of the plan's actions runs: its progress, how long it has stood still, and the
+-- needs that break it off. Returns the care reason, or nil. A stall ends the batch here and is
+-- judged by Runner.settle when the plan next looks.
+function Controller.watchPlan(player,state,queue,now,urgent,bedtime)
+    local work=state.plan and state.plan.current
+    if not work then return nil end
+    local head=queue[1]
+    Runner.sample(player,state,head,now)
+    local ms=head and head.autoMindfulOwner==state and Controller.stallTime(player,state,work,head,now,false) or 0
+    if ms>=Runner.stallBudget(work) then
+        work.stalled=true
+        Log.event(player,"plan.stalled","method",work.method,"stillMs",ms,"budgetMs",Runner.stallBudget(work),"progress",work.last)
+        clearOwned(player,state)
+        return nil
+    end
+    if state.contextVisible then return nil end
+    return urgent and "critical-food-or-water"
+        or Needs.pressing(player,"water") and Controller.polled(player,state,"water") and "water"
+        or Needs.pressing(player,"food") and Controller.polled(player,state,"food") and "food"
+        or painAvailable(player,state,now) and "painkillers-available"
+        or lifestyleReady(player,state,now) and "lifestyle-care"
+        or sleepAdmitted(bedtime) and Recovery.permit(player,state,"sleep",now) and "sleep"
+        or nil
+end
+
 function Controller.stallTime(player,state,operation,head,now,walking)
     local w=operation.stallWatch
     if not w or w.head~=head then
@@ -5546,7 +5644,8 @@ function Controller.update(player)
     Controller.outdoorTick(player,state)
     ActionYield.finishHandoff(player)
     if state.switchTo and Controller.continueSwitch(player,state) then return end
-    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark and not state.pausedReload then return end
+    if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark and not state.pausedReload
+            and not Controller.planOwes(player, state) then return end
     local now = getTimestampMs()
     local queue = queueFor(player)
     Controller.observeMaskRestore(player,state,queue)
@@ -5683,7 +5782,8 @@ function Controller.update(player)
         end
         return
     end
-    if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark and not state.pausedReload then return end
+    if not state.active and #state.loans == 0 and not state.maskRestore and not state.bagPark and not state.pausedReload
+            and not Controller.planOwes(player, state) then return end
     if state.aimStarted then state.idleSince = nil; return end
     -- A takeover that left nothing queued and nothing running goes straight on into care in
     -- this update: the queue stays empty only until the foreign work puts something back.
@@ -5777,6 +5877,8 @@ function Controller.update(player)
         end
     end
     if #queue > 0 then
+        -- A batch the plan queued moves what is owed one transfer at a time: the saved count follows each.
+        Controller.planPoll(player, state)
         if state.bagPark then state.bagPark.careAt = now end
         if state.lifestyleCourse then
             local course=state.lifestyleCourse
@@ -5870,6 +5972,9 @@ function Controller.update(player)
             elseif not state.contextVisible then Controller.observeTierHead(player,state,queue[1],now) end
         elseif state.phase == "standing" and now - state.actionStarted > 15000 then
             Controller.giveUp(player, "Could not stand up here. Move to clear ground and start again.")
+        elseif state.phase == "reloading" and state.plan then
+            local reason = Controller.watchPlan(player, state, queue, now, urgent, bedtime)
+            if reason then breakForCare(player, state, "Taking a care break before resuming training.", reason) end
         end
         return
     end
@@ -6083,7 +6188,12 @@ function Controller.update(player)
 
     local careFirst = state.active and state.lowHealth and not state.excursion
         and (Needs.due(player,"water") or Needs.due(player,"food"))
+    -- Stopped, or loaded: what was changed goes back first (rounds leave the magazine before they go back to the shelf).
+    local tick = Controller.planTick(player, state, now, careFirst)
+    if tick == true then return end
+    -- Waiting holds what the plan owes, not the other returns: a care loan still goes back meanwhile.
     if not careFirst and returnBorrowed(player, state) then return end
+    if tick then return end
     if state.active and Controller.continueErrands(player,state,now) then return end
     if state.active and returnToOrigin(player, state, now) then return end
     if state.active and Controller.closeLeftOpen(player,state,now) then return end
@@ -6099,8 +6209,26 @@ end
 
 -- Whether this survivor could start a mode now, and why not. Reads only, so a
 -- menu or window can ask before offering it.
+-- The activities a start would run as a plan (Autopilot with chosen activities), or nil: an
+-- entry that declares methods, or the remembered "plan" with its list.
+local function plannedIds(mode, tier)
+    if mode == "plan" then return Runner.parse(tier) end
+    if Registry.isPlanned(mode) then return {mode} end
+end
+Controller.plannedIds = plannedIds
+
 local function admission(player, mode, tier, asking)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
+    local ids = plannedIds(mode, tier)
+    if ids then
+        for _, id in ipairs(ids) do
+            local ok, why = Runner.admit(player, id)
+            if not ok then return false, why end
+        end
+        if player:isDead() then return false, "Stopped because the survivor died." end
+        if player:isAsleep() then return false, "Wait until the survivor wakes up." end
+        return true
+    end
     if not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local ready, message = available(player, mode)
     if not ready then return false, message end
@@ -6137,9 +6265,10 @@ function Controller.gates(player)
     return {meditation=meditationGate(player), yoga=yogaAdmission(player)}
 end
 
-local function begin(player, mode, collectNearby, tier, switching)
+local function begin(player, mode, collectNearby, tier, switching, options)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    if not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
+    local planIds, planPolicy, planPin = plannedIds(mode, tier)
+    if not planIds and not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local old = stateFor(player)
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
     if old.active then return false, "Training is already active. Stop before changing the mode." end
@@ -6150,6 +6279,9 @@ local function begin(player, mode, collectNearby, tier, switching)
     -- or an action under way is the job's own to wait out, as when switching.
     local ready, message = admission(player, mode, tier, switching or Controller.resuming)
     if not ready then return false, message end
+    -- A plan is Autopilot looking after the survivor with chosen activities in its idle slot.
+    local plan = planIds and Runner.new(planIds, planPolicy, {pin = options and options.pin or planPin})
+    if plan then mode, tier = "recovery", nil end
     local tierKind=Registry.tierKind(mode)
     local recovery=mode=="recovery" or mode=="treat"
     local medLevel, yogaLevel = levels(player)
@@ -6160,6 +6292,7 @@ local function begin(player, mode, collectNearby, tier, switching)
     -- First aid leaves a remembered Autopilot to resume, nothing else: a
     -- training it replaced is not running any more.
     if Controller.keepJob then -- (Autopilot standing in: the job left running stays the one to carry on with)
+    elseif plan then Recovery.rememberJob(player,"plan",Runner.spec(plan))
     elseif mode~="treat" then Recovery.rememberJob(player,mode,tier)
     elseif Recovery.rememberedJob(player)~="recovery" then Recovery.rememberJob(player,nil) end
     -- A job the player starts settles what was waiting to carry on after loading.
@@ -6184,10 +6317,13 @@ local function begin(player, mode, collectNearby, tier, switching)
             state.message="Practicing at max rank when idle. Other actions take priority."
         end
     end
-    if state.tierGoal or (not state.recovery
+    if state.tierGoal or plan or (not state.recovery
             and ((mode ~= "yoga" and medLevel < 10) or (mode ~= "meditation" and yogaLevel < 10))) then
         state.session = {startedAt=getTimestampMs(), progress=Progress.snapshot(player)}
     end
+    state.plan = plan
+    state.loanActivities, state.restoreNotes, state.waitingLoans = old.loanActivities, old.restoreNotes, old.waitingLoans
+    state.resumedReceipts, state.planReturned, state.restoreDone = old.resumedReceipts, old.planReturned, old.restoreDone
     state.loans, state.returnNotice = old.loans or {}, old.returnNotice
     state.maskRestore, state.maskNotice = old.maskRestore, old.maskNotice
     state.pausedReload = old.pausedReload
@@ -6214,11 +6350,22 @@ end
 -- Change jobs without a separate Stop. The previous job is only given up once
 -- the new one is admissible; its own action may still need a moment to drain.
 local switchTimeout = 10000
-function Controller.launch(player, mode, collectNearby, tier)
+function Controller.launch(player, mode, collectNearby, tier, options)
     if not player then return false, "Choose a local survivor." end
     local state=stateFor(player)
-    if not state.active then return Controller.start(player,mode,collectNearby,tier) end
-    if state.mode==mode and not tier then return false, "That is already running." end
+    if not state.active then return Controller.start(player,mode,collectNearby,tier,options) end
+    local ids=plannedIds(mode,tier)
+    local running=state.plan and table.concat(Runner.ids(state.plan),",")
+    if ids and running==table.concat(ids,",") then
+        -- Already on it: "Train with this" only changes which gun or magazine.
+        if options and options.pin then
+            state.plan.pin=options.pin
+            Recovery.rememberJob(player,"plan",Runner.spec(state.plan))
+            return true,"Training with that."
+        end
+        return false, "That is already running."
+    end
+    if not ids and state.mode==mode and not tier and not (mode=="recovery" and state.plan) then return false, "That is already running." end
     local ready,reason=admission(player,mode,tier,true)
     if not ready then
         Log.headline(player,"job.refused","mode",mode,"tier",tier,"reason",reason,"running",state.mode)
@@ -6227,9 +6374,10 @@ function Controller.launch(player, mode, collectNearby, tier)
     state.session=nil -- one continuous sitting, not a completed session card
     -- The job to carry on with is the one being switched to, even if the
     -- connection drops before it has started.
-    Recovery.rememberJob(player,mode,tier)
+    if ids then Recovery.rememberJob(player,"plan",Runner.spec(Runner.new(ids,nil,{pin=options and options.pin})))
+    else Recovery.rememberJob(player,mode,tier) end
     Controller.stop(player,"Switching to "..modeTitle(mode)..".","switch")
-    state.switchTo={mode=mode,collect=collectNearby,tier=tier,expires=getTimestampMs()+switchTimeout}
+    state.switchTo={mode=mode,collect=collectNearby,tier=tier,options=options,expires=getTimestampMs()+switchTimeout}
     local started,message=Controller.continueSwitch(player,state)
     return started~=false,message
 end
@@ -6238,7 +6386,7 @@ end
 function Controller.continueSwitch(player,state)
     local want=state.switchTo
     if not want then return end
-    local started,message=begin(player,want.mode,want.collect,want.tier,true)
+    local started,message=begin(player,want.mode,want.collect,want.tier,true,want.options)
     if started then return true,message end
     if getTimestampMs()<want.expires then return nil,"Finishing the current action before switching." end
     state.switchTo=nil
@@ -6248,11 +6396,21 @@ function Controller.continueSwitch(player,state)
     return false,message
 end
 
-function Controller.start(player, mode, collectNearby, tier)
+function Controller.start(player, mode, collectNearby, tier, options)
     stateFor(player).switchTo=nil
-    local started,message=begin(player,mode,collectNearby,tier)
+    local started,message=begin(player,mode,collectNearby,tier,nil,options)
     if not started then Log.headline(player,"job.refused","mode",mode,"tier",tier,"reason",message) end
     return started,message
+end
+
+-- Every entry of the plan reached its goal and everything is back: the card, then Autopilot carries on.
+function Controller.planDone(player,state)
+    state.endPhase, state.endMessage = "complete", "Selected skills reached their targets."
+    showSessionEnd(player,state)
+    state.endPhase, state.endMessage = nil, nil
+    state.plan, state.session = nil, nil
+    Recovery.remember(player,true)
+    setPhase(state,"recovering","Selected skills reached their targets. Autopilot stays on.")
 end
 
 -- The one-off First aid job: only the wounds asked for (and any that bleeds),
@@ -6328,10 +6486,10 @@ function Controller.status(player)
         progress = Progress.snapshot(player), mode = state.mode, backgroundPractice=state.backgroundPractice, collectNearby = state.collectNearby,
         endurance = state.recovery and Endurance.read(player) or nil,
         elapsed = state.active and state.startedAt and getTimestampMs()-state.startedAt or nil, startProgress=state.startProgress,
-        switching = state.switchTo ~= nil,
+        switching = state.switchTo ~= nil, plan = state.active and Runner.status(player, state) or nil,
         away = state.active and state.recovery and Recovery.away(player,getTimestampMs()) or false, guard = state.active and state.guard or nil,
         alerts = state.active and state.recovery and Recovery.alerts(player) or nil, aidNotice = state.active and state.aidNotice or nil, aidFocus = state.active and state.aidFocus or nil, kitchen = state.active and Recovery.kitchen(player, state) or nil, boxedIn = state.active and state.boxedIn or nil,
-        returnNotice = state.maskNotice or state.bagNotice or state.returnNotice or state.fluidNotice, careNotice = (state.practiceCareNoticeUntil and getTimestampMs()<state.practiceCareNoticeUntil and state.practiceCareNotice) or tierNotice or state.careNotice or state.lifestyleNotice, painNotice = state.painNotice, pendingReturns = #state.loans}
+        restoreWaiting = state.restoreWaiting, returnNotice = state.maskNotice or state.bagNotice or state.returnNotice or state.fluidNotice, careNotice = (state.practiceCareNoticeUntil and getTimestampMs()<state.practiceCareNoticeUntil and state.practiceCareNotice) or tierNotice or state.careNotice or state.lifestyleNotice, painNotice = state.painNotice, pendingReturns = #state.loans}
 end
 
 -- "I am going AFK": full care from now, not after the waiting time.
@@ -6354,7 +6512,9 @@ function Controller.loans(player)
     local result,state={},states[player]
     for _,loan in ipairs(state and state.loans or {}) do
         local item=loan.original
-        result[#result+1]={name=item and item.getDisplayName and item:getDisplayName() or "item",
+        local name=item and item.getDisplayName and item:getDisplayName()
+        if loan.fungible then name=tostring(loan.count).." "..(type(getItemDisplayName)=="function" and getItemDisplayName(loan.fullType) or tostring(loan.fullType)) end
+        result[#result+1]={name=name or "item",
             from=loan.floor and "the ground" or loan.origin and loan.origin.getType and loan.origin:getType() or "its container"}
     end
     return result
@@ -6453,7 +6613,7 @@ function Controller.resumeAfterLoad(player)
     if fallback then
         at.from, at.fromTier, at.fromReason = at.mode, at.tier, message
         -- A job this version no longer knows is not carried on again.
-        if not Registry.isMode(at.from) then Recovery.rememberJob(player,nil); at.from=nil end
+        if not Registry.isMode(at.from) and at.from~="plan" then Recovery.rememberJob(player,nil); at.from=nil end
         -- At once, not after another wait; Autopilot does not become the job to carry on with.
         at.mode, at.tier, at.why, at.at, at.tries, at.keep = "recovery", nil, "fallback", now-resumeAfterMs, 0, at.from~=nil
         return
@@ -6484,7 +6644,7 @@ function Controller.handBack(player,state,now)
     Log.headline(player,"job.handback","mode",back.mode,"tier",back.tier,"started",ok and started,"message",ok and message or tostring(started))
 end
 
-local bagsLoaded = {}
+local bagsLoaded, receiptsLoaded = {}, {}
 
 local function onPlayerUpdate(player)
     -- Bags set down before a reload still go back on, and stay safe meanwhile.
@@ -6493,12 +6653,17 @@ local function onPlayerUpdate(player)
         local receipt = not (states[player] and states[player].bagPark) and BagPark.load(player)
         if receipt then stateFor(player).bagPark = receipt end
     end
+    -- What an activity changed before a load is owed first, before any job resumes.
+    if not receiptsLoaded[player] and player:isLocalPlayer() then
+        receiptsLoaded[player] = true
+        if Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
+    end
     local state = states[player]
     if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
     -- (Read again: carrying on may have just made the state.)
     if handBacks[player] then Controller.handBack(player,states[player],getTimestampMs()) end
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
-            and not state.bagPark and not state.switchTo and not state.pausedReload) then return end
+            and not state.bagPark and not state.switchTo and not state.pausedReload and not Runner.owes(player, state)) then return end
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end
     local ok, message, trace = pcall(Controller.update, player)
     if not ok then
@@ -6541,6 +6706,8 @@ if Events.OnTickEvenPaused then
 end
 Events.OnPlayerUpdate.Add(onPlayerUpdate)
 Events.OnPlayerDeath.Add(function(player)
+    -- What was borrowed or changed cannot be put back for the dead.
+    Receipt.forget(player)
     if states[player] then
         states[player].scoutMemory=nil
         states[player].maskRestore=nil
@@ -6558,8 +6725,17 @@ if Events.OnDisconnect then Events.OnDisconnect.Add(releasePausedReloads) end
 if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(releasePausedReloads) end
 Events.OnGameStart.Add(function()
     releasePausedReloads()
-    states, resumed, bagsLoaded = {}, {}, {}
+    states, resumed, bagsLoaded, receiptsLoaded = {}, {}, {}, {}
 end)
+
+-- An action a running action made (the insert set) becomes this session's own, as if it had been queued with the batch.
+local function adopt(player, state, action)
+    if not state.active or not state.pending then return false end
+    ownAction(player, state, action)
+    return true
+end
+
+Runner.bind({ownBatch=ownBatch, loanFor=loanFor, supply=supply, beginExcursion=beginExcursion, planDone=Controller.planDone, adopt=adopt})
 
 Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFor, setPhase=setPhase, ownBatch=ownBatch, supply=supply, loanFor=loanFor,
     care=care, lifestyleCare=lifestyleCare, lifestyleReady=lifestyleReady, painAvailable=painAvailable, earlySupply=earlyRecoverySupply,
@@ -6570,6 +6746,9 @@ Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFo
     idleHeld=Controller.idleHeld, bagsHold=Controller.bagsHold,
     painReady=function(player,state,now) return wantsPainCare(player,state,now) end,
     prepareWalk=prepareScoutWalk,
+    plan=function(player,state,now) return Runner.advance(player,state,now) end,
+    planNotice=function(player,state) return Runner.stateNotice(player,state) end,
+    planGuard=function(player,state,now) return Runner.reseat(player,state,now) end,
     -- Borrow a tool for the kitchen: it goes back where it came from once lent=false.
     lend=function(player,state,item,lent)
         local loan=loanFor(player,state,item)

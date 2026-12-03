@@ -17,6 +17,11 @@ function Jobs.title(status)
         return "Reach " .. (goal and Tiers.label(goal.kind, goal.target) or "a moodle tier")
     end
     local name = Registry.title(status.mode) or Theme.brand
+    if status.plan and status.plan.ids then
+        local names = {}
+        for _, id in ipairs(status.plan.ids) do names[#names + 1] = Registry.title(id) or id end
+        name = table.concat(names, " and ")
+    end
     return status.backgroundPractice and (name .. " practice") or name
 end
 
@@ -89,7 +94,10 @@ local function add(list, player, status, job, ok, reason)
     if not ok and job.id ~= "tier" then job.disabled, job.reason = true, Theme.plain(reason) end
     job.color = job.color or Registry.color(job.id)
     job.icon = job.icon or Registry.icon(job.id)
-    job.running = status.active and status.mode == job.id or nil
+    -- A plan is Autopilot with chosen activities: they are what is running, and Autopilot alone stays a way to switch to.
+    local planned = false
+    for _, id in ipairs(status.plan and status.plan.ids or {}) do if id == job.id then planned = true end end
+    job.running = status.active and (planned or status.mode == job.id and not status.plan) or nil
     list[#list + 1] = job
 end
 
@@ -176,8 +184,8 @@ function Jobs.list(player, status)
 end
 
 -- Returns whether it started; the reason is shown where the player clicked.
-function Jobs.launch(player, mode, tier)
-    local started, message = Controller.launch(player, mode, Preferences.collectNearby(player), tier)
+function Jobs.launch(player, mode, tier, options)
+    local started, message = Controller.launch(player, mode, Preferences.collectNearby(player), tier, options)
     local window = AutoMindful.UI and AutoMindful.UI.windows[player:getPlayerNum()]
     if not started and AutoMindful.UI then window = AutoMindful.UI.open(player) end
     if window then

@@ -1,0 +1,867 @@
+-- The plan: what the registry's activities do when Autopilot has nothing more pressing. It
+-- chooses the entry and the method that earns most, fetches what is missing through the same
+-- trips and loans everything else uses, writes down how things were before changing them,
+-- queues the work as owned actions, and judges it by what the world shows: progress and XP, not
+-- timers. Whatever it changed is put back on every stop (Runner.restore), after a load too.
+--
+-- Nothing here owns the queue, the trips or the loans: the Controller does, through the parts
+-- it binds (Runner.bind). The activities say what is wanted and how, in Activities/<Name>.lua.
+local Registry = require "AutoMindful/Registry"
+local Receipt = require "AutoMindful/Receipt"
+local Wants = require "AutoMindful/Wants"
+local Supplies = require "AutoMindful/Supplies"
+local Options = require "AutoMindful/Options"
+local Log = require "AutoMindful/Log"
+local Coexist = require "AutoMindful/Coexist"
+local Alerts = require "AutoMindful/Alerts"
+
+local Runner = {}
+local P -- the Controller's parts, bound once it has loaded
+
+function Runner.bind(parts) P = parts end
+
+-- A method set aside stays aside this long; a step that failed three times in a row is set aside.
+local blockMs, strikeLimit, retryFetchMs = 600000, 3, 15000
+local minMeasureMs = 60000
+
+local function now() return getTimestampMs() end
+
+-- Units in a row without XP that chance alone would produce less than once in a thousand:
+-- the XP watch's threshold. A method that always pays is set aside after one miss.
+function Runner.watchLimit(chance)
+    if chance >= 1 then return 1 end
+    if chance <= 0 then return math.huge end
+    return math.floor(math.log(0.001) / math.log(1 - chance)) + 1
+end
+
+-- A step is stalled after max(15 s, 4 x the time a progress change usually takes) without one:
+-- a 100-round drum changes every round, so it never stalls; a false stall is what stops large
+-- magazines in other mods.
+function Runner.stallBudgetFor(gapMs) return math.max(15000, 4 * (gapMs or 0)) end
+
+-- Method code is the activity's, not ours: an error in it is an unavailable method, not a stopped Autopilot.
+local function guarded(player, name, fn, ...)
+    local ok, a, b, c = pcall(fn, ...)
+    if ok then return a, b, c end
+    Log.error(player, "Runner." .. name, tostring(a), "")
+    return nil, "an error was logged"
+end
+
+-- ------------------------------------------------------------------ plans
+
+-- "reloading,meditation|alternate": entries then policy. Entries that cannot run in a plan are dropped.
+local policies = {alternate = true, lowest = true, closest = true, sequential = true}
+
+function Runner.parse(spec)
+    if type(spec) ~= "string" or spec == "" then return nil end
+    local list, policy, pin = spec:match("^([^|]*)|?([^|]*)|?(.*)$")
+    local ids = {}
+    for id in (list or ""):gmatch("[^,]+") do
+        if Registry.isPlanned(id) then ids[#ids + 1] = id end
+    end
+    if #ids == 0 then return nil end
+    -- What it chose to train with is kept by type: an item id is not promised to last a load.
+    local kind, rest = (pin or ""):match("^(%a+)=(.+)$")
+    local fullType, id = (rest or ""):match("^(.-):(%d+)$")
+    fullType = fullType or rest
+    local chosen = kind and fullType and ((kind == "gun" and {gunType = fullType, gunId = tonumber(id)})
+        or (kind == "magazine" and {magazineType = fullType, magazineId = tonumber(id)})) or nil
+    return ids, policies[policy] and policy or "alternate", chosen
+end
+
+function Runner.new(ids, policy, options)
+    options = options or {}
+    local plan = {entries = {}, policy = policy or "alternate", rates = {}, blocked = {}, strikes = {}, zero = {},
+        explicit = options.explicit ~= false, pin = options.pin or {}, stage = "run", notes = {}}
+    for _, id in ipairs(ids) do plan.entries[#plan.entries + 1] = {id = id, goal = 10, status = "ready"} end
+    return plan
+end
+
+-- What is remembered across a load: "plan:reloading|alternate".
+function Runner.spec(plan)
+    local ids = {}
+    for _, entry in ipairs(plan.entries) do ids[#ids + 1] = entry.id end
+    local pin = plan.pin or {}
+    local chosen = pin.gunType and ("|gun=" .. pin.gunType .. (pin.gunId and (":" .. pin.gunId) or ""))
+        or pin.magazineType and ("|magazine=" .. pin.magazineType .. (pin.magazineId and (":" .. pin.magazineId) or "")) or ""
+    return table.concat(ids, ",") .. "|" .. (plan.policy or "alternate") .. chosen
+end
+
+function Runner.ids(plan)
+    local ids = {}
+    for _, entry in ipairs(plan and plan.entries or {}) do ids[#ids + 1] = entry.id end
+    return ids
+end
+
+-- Whether it could be started now and why not: the skill has to exist and have levels left.
+function Runner.admit(player, id)
+    local def = Registry.get(id)
+    if not def or not Registry.isPlanned(id) then return false, "This activity cannot be started yet." end
+    local perk = def.skills and Perks and Perks[def.skills[1]]
+    if def.skills and not perk then return false, "This skill is not in this version of the game." end
+    if perk and player:getPerkLevel(perk) >= 10 and not def.idleAtMax then
+        return false, Registry.skillName(id) .. " is already at level 10."
+    end
+    return true
+end
+
+local function perkOf(def) return def.skills and Perks and Perks[def.skills[1]] or nil end
+
+local function xpOf(player, perk) return perk and player:getXp():getXP(perk) or 0 end
+
+local function multiplier(player, perk)
+    local ok, value = pcall(function() return player:getXp():getMultiplier(perk) end)
+    value = ok and tonumber(tostring(value)) or 1
+    return value > 0 and value or 1
+end
+
+local function context(player, state, plan, def, at)
+    local perk = perkOf(def)
+    local panic = 0
+    pcall(function() panic = player:getMoodles():getMoodleLevel(MoodleType.PANIC) end)
+    return {player = player, state = state, plan = plan, entry = def, now = at, perk = perk,
+        level = perk and player:getPerkLevel(perk) or 0, panic = panic, cache = {},
+        -- An action made inside a running action (the insert set) is made the plan's own, so Stop reaches it.
+        adopt = function(action) return P.adopt(player, state, action) end,
+        -- A chain of actions that makes its next link inside the game's queue asks first: Auto All's own job may have
+        -- taken the survivor in the meantime, and this plan then queues nothing beside it.
+        mayContinue = function() return not Coexist.owner(player) end}
+end
+
+-- ------------------------------------------------------------------ choosing
+
+local function rankOf(plan, def, method, ctx, setup)
+    local seed = method.rate and guarded(ctx.player, "rate", method.rate, ctx, setup) or {xp = 1, ms = 1000}
+    local factor = ctx.perk and multiplier(ctx.player, ctx.perk) or 1
+    local rate = seed.xp * factor / math.max(1, seed.ms)
+    local measured = plan.rates[def.id .. ":" .. method.id .. ":" .. ctx.level]
+    if measured and measured.ms >= minMeasureMs then rate = measured.xp / measured.ms end
+    return rate
+end
+
+-- The method that earns most among those that can run now: its setup, or nil with the reason
+-- and, when something could be fetched that would let one run, its want id.
+local function chooseMethod(ctx, plan, def)
+    local best, bestRank, why
+    local at = ctx.now
+    for _, method in ipairs(def.methods or {}) do
+        local levels = method.levels
+        local blocked = plan.blocked[def.id .. ":" .. method.id]
+        if levels and (ctx.level < levels[1] or ctx.level > levels[2]) then
+            why = why or (method.label .. " does not suit this level")
+        elseif blocked and at < blocked.untilMs then
+            why = why or blocked.reason
+        else
+            local setup, reason = guarded(ctx.player, "choose", method.choose, ctx)
+            if setup then
+                local safe, unsafe = true, nil
+                if method.safe then safe, unsafe = guarded(ctx.player, "safe", method.safe, ctx, setup) end
+                if safe == false then why = why or unsafe
+                else
+                    local rank = rankOf(plan, def, method, ctx, setup)
+                    -- A tie goes to the method that touches no ammunition.
+                    local better = not best or rank > bestRank * 1.01 or (rank >= bestRank * 0.99 and method.ammo == false and best.method.ammo ~= false)
+                    if better then best, bestRank = {method = method, setup = setup}, rank end
+                end
+            else
+                why = why or reason
+            end
+        end
+    end
+    if best then return best end
+    return nil, why
+end
+
+local function setStatus(entry, status, reason)
+    if entry.status ~= status or entry.reason ~= reason then
+        entry.status, entry.reason = status, reason
+    end
+end
+
+local function note(player, plan, text)
+    if not text then return end
+    for _, existing in ipairs(plan.notes) do if existing == text then return end end
+    plan.notes[#plan.notes + 1] = text
+    Log.event(player, "plan.note", "text", text)
+end
+
+-- ------------------------------------------------------------------ fetching
+
+-- The loans of every activity that has any, with the records not yet turned into loans (their shelf is not in
+-- the world): all of it, every time, so nothing written earlier is lost by what is written later.
+local function saveLoans(player, state)
+    state.loanActivities = state.loanActivities or {}
+    for _, held in ipairs(state.waitingLoans or {}) do state.loanActivities[held.record.activity or "reloading"] = true end
+    for activity in pairs(state.loanActivities) do Receipt.syncLoans(player, activity, state.loans, state.waitingLoans) end
+end
+Runner.saveLoans = saveLoans
+
+-- Queues the moves that bring entries (carried bags, a shelf in reach) into the main inventory,
+-- each with a loan that goes back where it came from. Entries are what Supplies.chooseWant
+-- returns: {item, items, count, container, owned, want}.
+function Runner.collect(player, state, entries, message, activity)
+    local fetch = {loans = {}, items = {}, before = {}}
+    for _, entry in ipairs(entries) do
+        local want = Wants.get(entry.want)
+        local loan
+        -- A magazine is stock whichever way it was asked for (the game makes a new one when it is ejected).
+        local single = entry.item
+        local magazine = single and type(single.getMaxAmmo) == "function" and (tonumber(tostring(single:getMaxAmmo())) or 0) > 0
+            and not instanceof(single, "HandWeapon")
+        if want and (want.bulk or want.stock or magazine) then
+            -- Rounds an earlier loan of the type still holds are not the survivor's own.
+            local held = 0
+            for _, existing in ipairs(state.loans) do
+                if existing.fungible and existing.fullType == entry.items[1]:getFullType() then held = held + (existing.count or 0) end
+            end
+            loan = Supplies.loanStock(player, entry.items, entry.container, held)
+            loan.fetching = loan.ids
+        else
+            loan = P.loanFor(player, state, entry.item)
+            if loan and entry.item:getContainer() == player:getInventory() then loan = nil end
+        end
+        if loan then
+            loan.want, loan.plan, loan.activity, loan.held, loan.defer = entry.want, true, activity or "plan", true, true
+            state.loanActivities = state.loanActivities or {}
+            state.loanActivities[loan.activity] = true
+            if loan.fungible then state.loans[#state.loans + 1] = loan end
+            fetch.loans[#fetch.loans + 1] = {loan = loan, entry = entry}
+        end
+        for _, item in ipairs(entry.items) do fetch.items[#fetch.items + 1] = item end
+        fetch.before[entry.want] = 0
+    end
+    state.wantFetch = fetch
+    -- Written down before anything moves: a save in the middle returns only what came on top of the survivor's own.
+    saveLoans(player, state)
+    local queued = P.ownBatch(player, state, "collecting", message or "Collecting what the plan needs.", function()
+        Supplies.transferMany(player, fetch.items)
+    end)
+    if not queued then
+        state.wantFetch = nil
+        for _, held in ipairs(fetch.loans) do held.loan.held, held.loan.defer = nil, nil end
+        for _, item in ipairs(fetch.items) do state.rejected[item:getID()] = now() + 60000 end
+        return false
+    end
+    return true
+end
+
+-- The batch is over: loans are trimmed to what actually arrived, and what did not is not asked
+-- for again for a while.
+function Runner.collected(player, state, at)
+    local fetch = state.wantFetch
+    state.wantFetch, state.pending = nil, nil
+    if not fetch then return false end
+    local inventory = player:getInventory()
+    for _, held in ipairs(fetch.loans) do
+        local loan, entry = held.loan, held.entry
+        if loan.fungible then
+            local arrived = 0
+            for _, item in ipairs(entry.items) do
+                local current = Supplies.inventoryItem(player, item)
+                if current and current:getContainer() == inventory then arrived = arrived + 1 end
+            end
+            loan.count, loan.fetching = arrived, nil
+            if arrived == 0 then
+                for index = #state.loans, 1, -1 do if state.loans[index] == loan then table.remove(state.loans, index) end end
+                for _, item in ipairs(entry.items) do state.rejected[item:getID()] = at + 60000 end
+            end
+        else
+            local current = Supplies.inventoryItem(player, entry.item)
+            if not current or current:getContainer() ~= inventory then
+                loan.held, loan.defer = nil, nil
+                state.rejected[entry.item:getID()] = at + 60000
+            end
+        end
+    end
+    saveLoans(player, state)
+    Log.event(player, "plan.collected", "loans", #fetch.loans)
+    return false
+end
+
+-- Collecting a want for the plan: from a bag or shelf in reach now, else a trip to where one is
+-- known or may be (the trip, its permission, its back-off and its walk home are the Controller's).
+function Runner.supply(player, state, kind, exactContainer, confirmedOnly, localOnly)
+    local want = Wants.get(kind)
+    if not want then return false end
+    local collect = state.collectNearby or Options.searchNearby() or state.excursion ~= nil
+    local entry = Supplies.chooseWant(player, kind, collect, state.rejected, exactContainer, state.plan and state.plan.fetchLimit or 100)
+    if not entry then
+        if exactContainer or localOnly then return false end
+        return P.beginExcursion(player, state, kind, false, nil, nil, confirmedOnly) == true
+    end
+    local activity = state.plan and state.plan.focus or "reloading"
+    return Runner.collect(player, state, {entry}, "Collecting " .. want.label .. ".", activity)
+end
+
+-- ------------------------------------------------------------------ the unit of work
+
+local function startWork(player, state, plan, ctx, def, choice, at)
+    local method, setup = choice.method, choice.setup
+    local receipt = def.capture and def.capture(ctx, setup, Receipt.get(player, def.id))
+    if receipt then
+        receipt.stage = "work"
+        Receipt.save(player, def.id, receipt)
+        saveLoans(player, state)
+    end
+    local step = method.step(ctx, setup)
+    local before = step.progress and step.progress() or 0
+    local queued = P.ownBatch(player, state, step.phase, step.message, step.queue)
+    plan.current = {id = def.id, activity = def.id, method = method.id, label = setup.label, step = step, startedAt = at,
+        xpBefore = xpOf(player, ctx.perk), last = before, changedAt = at, gap = step.unitMs or 1000, stalls = 0, level = ctx.level,
+        queued = queued, active = 0, mark = at}
+    if step.sample then step.sample(before) end
+    if not queued then
+        plan.current.refused = true
+        return false
+    end
+    Log.event(player, "plan.step", "activity", def.id, "method", method.id, "label", setup.label, "level", ctx.level,
+        "progress", before, "unitMs", step.unitMs)
+    return true
+end
+
+-- Called every tick while one of our actions is the head of the queue: reads the progress
+-- signal and says how long it has stood still, in time that counts (not paused, not while
+-- something else holds the queue). The Controller supplies the clock.
+function Runner.sample(player, state, head, at)
+    local plan = state.plan
+    local work = plan and plan.current
+    if not work or not work.step then return 0 end
+    local value = work.step.progress and work.step.progress() or 0
+    -- Time the head of the queue was ours and running (capped per look, so a pause adds nothing).
+    if work.mark and at >= work.mark then work.active = work.active + math.min(2000, at - work.mark) end
+    work.mark = at
+    if value ~= work.last then
+        local gap = at - work.changedAt
+        -- How long a change usually takes, smoothed, so that the budget follows the survivor's speed.
+        if gap > 0 and gap < 120000 then work.gap = work.gap * 0.7 + gap * 0.3 end
+        work.last, work.changedAt = value, at
+        if work.step.sample then work.step.sample(value) end
+        -- Standing still starts over (the Controller's clock for it lives on the work).
+        work.stallWatch = nil
+    end
+    return value
+end
+
+function Runner.stallBudget(work) return Runner.stallBudgetFor(work and work.gap) end
+
+-- What the batch did, judged by the world: rounds loaded, XP gained, whether the step's own
+-- check held. Feeds the rates and the zero-XP watch. cut: the batch was stopped from outside
+-- (a need, danger, the player), which is not a failure of the method.
+function Runner.settle(player, state, at, cut, skipped)
+    local plan = state.plan
+    local work = plan and plan.current
+    state.pending = nil
+    if not work or not work.step then return false end
+    plan.current = nil
+    local def = Registry.get(work.id)
+    local ctx = def and context(player, state, plan, def, at)
+    local method
+    for _, candidate in ipairs(def and def.methods or {}) do if candidate.id == work.method then method = candidate end end
+    local step = work.step
+    if step.sample and step.progress then step.sample(step.progress()) end
+    local units = step.units and step.units() or 0
+    local gained = xpOf(player, ctx and ctx.perk) - work.xpBefore
+    local ranMs = math.max(0, (work.active or 0))
+    local key = work.id .. ":" .. work.method .. ":" .. work.level
+    local rate = plan.rates[key] or {xp = 0, ms = 0, units = 0}
+    rate.xp, rate.ms, rate.units = rate.xp + math.max(0, gained), rate.ms + ranMs, rate.units + units
+    plan.rates[key] = rate
+    local blockKey = work.id .. ":" .. work.method
+    local ok, reason = true, nil
+    if step.settled then ok, reason = step.settled(work) end
+    if skipped then work.skipped = true end
+    if work.refused or work.stalled or work.skipped then
+        ok, reason = false, work.refused and "the game would not start it" or work.skipped and "the game skipped part of the work" or "it stopped making progress"
+    end
+    -- The XP watch: a run of units with no XP that chance alone would give less than once in a thousand.
+    if method and method.odds and units > 0 and ctx then
+        local chance = method.odds(ctx)
+        if gained > 0.0001 then plan.zero[blockKey] = 0
+        else
+            plan.zero[blockKey] = (plan.zero[blockKey] or 0) + units
+            -- On a client the XP comes from the server a moment after the action ends: a few misses before it counts.
+            local limit = Runner.watchLimit(chance)
+            if isClient() then limit = math.max(limit, 3) end
+            if plan.zero[blockKey] >= limit then
+                plan.blocked[blockKey] = {untilMs = at + blockMs * 6, reason = "this gun never awards " .. (Registry.skillName(work.id) or "skill") .. " XP"}
+                note(player, plan, "Set aside " .. (method.label or method.id) .. ": " .. plan.blocked[blockKey].reason .. ".")
+                plan.zero[blockKey] = 0
+            end
+        end
+    end
+    if cut and not work.stalled and not work.refused and not work.skipped then
+        -- Stopped from outside: neither a strike nor a success.
+    elseif ok then
+        plan.strikes[blockKey] = 0
+    else
+        plan.strikes[blockKey] = (plan.strikes[blockKey] or 0) + 1
+        Log.event(player, "plan.strike", "method", work.method, "count", plan.strikes[blockKey], "reason", reason)
+        if plan.strikes[blockKey] >= strikeLimit then
+            plan.blocked[blockKey] = {untilMs = at + blockMs, reason = reason or "it did not work three times in a row"}
+            note(player, plan, "Set aside " .. (method and method.label or work.method) .. ": " .. plan.blocked[blockKey].reason .. ".")
+            plan.strikes[blockKey] = 0
+        end
+    end
+    Log.event(player, "plan.settled", "method", work.method, "units", units, "xp", gained, "ms", ranMs, "ok", ok, "cut", cut,
+        "reason", reason)
+    return false
+end
+
+-- ------------------------------------------------------------------ restoring
+
+local restoreLimit = {rack = 5, park = 6, unpark = 6}
+-- Steps that only put counts right (rounds in a magazine or a gun, set aside and carried back). When one cannot be
+-- done, the rest of the restore (the magazine seated, the hands, the hotbar) still is, and the card says what differs.
+local countWork = {park = true, unpark = true, ["load-mag"] = true, ["unload-mag"] = true, ["load-gun"] = true, short = true}
+
+-- Everything an activity changed goes back, one owned and verified step at a time, until its
+-- restore has nothing left to do; then loans may return. True while it is acting or waiting.
+function Runner.restore(player, state, at)
+    -- Another automation holds the survivor (Auto All's trainer between two batches): put things back after it.
+    -- That is waiting, not having nothing to do: the caller holds everything else meanwhile.
+    local receipts = Receipt.read(player).receipts
+    if Coexist.owner(player) then
+        local owed = false
+        for _ in pairs(receipts) do owed = true end
+        for _, loan in ipairs(state.loans) do if loan.plan and loan.held then owed = true end end
+        state.restoreWaiting = owed and "Auto All's own job has the survivor: what was changed goes back when it lets go." or nil
+        return owed, owed or nil
+    end
+    local ids = {}
+    for id in pairs(receipts) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local def, record = Registry.get(id), receipts[id]
+        local ctx = def and context(player, state, state.plan, def, at)
+        local step
+        if def and def.restore then step = def.restore(ctx, record, {done = record.done, skipCounts = record.skipCounts}) end
+        local tries = state.restoreTries or {}
+        state.restoreTries = tries
+        if not step then
+            state.restoreWaitSince, state.restoreWaiting = nil, nil
+            Runner.finishRestore(player, state, id, def, record, ctx)
+            return false
+        end
+        -- Out of reach of what was set down: wait for it, with the receipt kept, up to ten minutes.
+        if step.wait then
+            state.restoreWaitSince = state.restoreWaitSince or at
+            state.restoreWaiting = (step.message or "waiting") .. " (it waits up to ten minutes; the receipt is kept)."
+            if at - state.restoreWaitSince > 600000 then
+                state.restoreWaitSince, state.restoreWaiting = nil, nil
+                Runner.giveUpRestore(player, state, id, def, record, ctx, step.message)
+                return false
+            end
+            return true, true
+        end
+        state.restoreWaitSince, state.restoreWaiting = nil, nil
+        -- Every step is counted for the whole restore, not only while it repeats: one that comes back after another
+        -- (a magazine seated, ejected, seated) is the same loop. The whole restore is capped as well.
+        state.restoreLast = step.key
+        state.restoreSteps = (state.restoreSteps or 0) + 1
+        if state.restoreSteps > 150 then
+            Runner.giveUpRestore(player, state, id, def, record, ctx, "it kept going without finishing")
+            return false
+        end
+        local limit = restoreLimit[step.kind] or strikeLimit
+        if step.blocked or not step.queue or (tries[step.key] or 0) >= limit then
+            local why = step.blocked or ("the step to " .. tostring(step.message or step.kind) .. " did not work")
+            if countWork[step.kind] and not record.skipCounts then
+                record.skipCounts = true
+                state.restoreLast = nil
+                state.restoreNotes = state.restoreNotes or {}
+                state.restoreNotes[#state.restoreNotes + 1] = "The rounds could not be put back exactly (" .. tostring(why) .. "); the rest was."
+                if state.plan then note(player, state.plan, state.restoreNotes[#state.restoreNotes]) end
+                Receipt.save(player, id, record)
+                return true
+            end
+            Runner.giveUpRestore(player, state, id, def, record, ctx, why)
+            return false
+        end
+        tries[step.key] = (tries[step.key] or 0) + 1
+        state.restoreStep = {id = id, step = step}
+        local queued = P.ownBatch(player, state, step.phase, step.message, step.queue)
+        if step.once and queued then
+            record.done = record.done or {}
+            record.done[step.key] = true
+        end
+        -- Written before the batch runs: a step that records what it is about to do (rounds set down) is on disk.
+        if queued then Receipt.save(player, id, record) end
+        if not queued then
+            -- The game refused the action now; the same step is asked for again next time, up to its limit.
+            state.restoreStep = nil
+        end
+        return true
+    end
+    -- Nothing changed that needs putting back: what was only borrowed may go back now.
+    for _, loan in ipairs(state.loans) do
+        if loan.plan and loan.held then loan.held, loan.defer = nil, nil end
+    end
+    return false
+end
+
+function Runner.finishRestore(player, state, id, def, record, ctx)
+    local notes = def and def.differences and def.differences(record, def.liveState and def.liveState(ctx, record) or nil) or {}
+    state.restoreTries, state.restoreStep, state.restoreSteps = nil, nil, nil
+    Receipt.clear(player, id)
+    for _, loan in ipairs(state.loans) do
+        if loan.activity == id then loan.held, loan.defer = nil, nil end
+    end
+    local plan = state.plan
+    for _, text in ipairs(notes) do
+        state.restoreNotes = state.restoreNotes or {}
+        state.restoreNotes[#state.restoreNotes + 1] = text
+        if plan then note(player, plan, text) end
+    end
+    Log.headline(player, "plan.restored", "activity", id, "notes", table.concat(notes, " "))
+    state.restoreLast = nil
+    -- Said when the loans are back too (Runner.settleNotice): after a Stop the card came first, so the result is its own notice.
+    state.restoreDone = {title = def and def.title or "Reloading", notes = notes}
+end
+
+-- What came back, in words: the rounds and magazines returned, and what is still borrowed.
+function Runner.returnedText(state)
+    local parts = {}
+    local names = {}
+    for fullType in pairs(state.planReturned or {}) do names[#names + 1] = fullType end
+    table.sort(names)
+    for _, fullType in ipairs(names) do
+        local name = type(getItemDisplayName) == "function" and getItemDisplayName(fullType) or fullType
+        parts[#parts + 1] = state.planReturned[fullType] .. " " .. name
+    end
+    return #parts > 0 and ("Returned: " .. table.concat(parts, ", ") .. ".") or nil
+end
+
+local function pendingLoans(state)
+    local count, blocked = 0, 0
+    for _, loan in ipairs(state.loans or {}) do
+        if loan.plan then
+            count = count + 1
+            if loan.loggedNotice then blocked = blocked + 1 end
+        end
+    end
+    -- A record whose shelf is not in the world yet is unresolved too: not waited for, but never called done.
+    return count, blocked, #(state.waitingLoans or {})
+end
+
+-- Once the receipt is cleared and every loan is back (or stays, with its reason), the one honest sentence about it.
+function Runner.settleNotice(player, state)
+    local done = state.restoreDone
+    if not done or state.plan then return end
+    local count, blocked, waiting = pendingLoans(state)
+    if count > blocked then return end
+    state.restoreDone = nil
+    local text = {}
+    for _, line in ipairs(done.notes) do text[#text + 1] = line end
+    local returned = Runner.returnedText(state)
+    if returned then text[#text + 1] = returned end
+    if blocked > 0 then text[#text + 1] = "Still borrowed: " .. blocked .. " (their shelf is out of reach)." end
+    if waiting > 0 then text[#text + 1] = "Still borrowed: " .. waiting .. " could not be found yet; they go back when their shelf is in reach." end
+    if #text == 0 then text[1] = "Everything is back as it was." end
+    state.planReturned = nil
+    pcall(Alerts.notice, player, done.title .. ": put back", table.concat(text, " "))
+end
+
+function Runner.giveUpRestore(player, state, id, def, record, ctx, why)
+    state.restoreTries, state.restoreStep, state.restoreWaiting, state.restoreSteps = nil, nil, nil, nil
+    local text = "Could not put everything back (" .. tostring(why) .. ")."
+    state.restoreNotes = state.restoreNotes or {}
+    state.restoreNotes[#state.restoreNotes + 1] = text
+    if state.plan then note(player, state.plan, text) end
+    Receipt.clear(player, id)
+    for _, loan in ipairs(state.loans) do
+        if loan.activity == id then loan.held, loan.defer = nil, nil end
+    end
+    Log.headline(player, "plan.restore-failed", "activity", id, "reason", why)
+    state.restoreLast = nil
+    if not state.plan then pcall(Alerts.notice, player, (def and def.title or "Reloading") .. ": not all put back", text) end
+end
+
+-- A batch of restore steps ended: let the activity update its receipt from what the world shows.
+function Runner.restored(player, state, at)
+    state.pending = nil
+    local last = state.restoreStep
+    state.restoreStep = nil
+    if not last then return false end
+    local def = Registry.get(last.id)
+    local record = Receipt.get(player, last.id)
+    if def and def.settleRestore and record then
+        def.settleRestore(context(player, state, state.plan, def, at), record, last.step)
+        Receipt.save(player, last.id, record)
+    end
+    return false
+end
+
+-- Whether anything is still owed (a receipt, or loans the plan keeps).
+function Runner.owes(player, state)
+    if Receipt.owed(player) then return true end
+    -- A restore that finished with nothing borrowed still has its notice to say (Runner.settleNotice).
+    if state and state.restoreDone then return true end
+    for _, loan in ipairs(state and state.loans or {}) do if loan.plan then return true end end
+    return false
+end
+
+-- In place and quiet: only what makes a gun ready again in a second or two (the original
+-- magazine back in), for when a zombie comes into view. True when it queued something.
+function Runner.reseat(player, state, at)
+    if Coexist.owner(player) then return false end
+    local receipts = Receipt.read(player).receipts
+    for id, record in pairs(receipts) do
+        local def = Registry.get(id)
+        if def and def.restore then
+            local step = def.restore(context(player, state, state.plan, def, at), record, {quick = true, done = record.done})
+            if step and step.queue and not step.blocked then
+                local queued = P.ownBatch(player, state, "reloading-reseat", "Putting the magazine back in the gun.", step.queue)
+                Log.event(player, "plan.reseat", "activity", id, "queued", queued)
+                return queued
+            end
+        end
+    end
+    return false
+end
+
+-- Danger has gone past keeping still: what the practice has left out of place, in a sentence for the alert.
+function Runner.stateNotice(player, state)
+    for id, record in pairs(Receipt.read(player).receipts) do
+        local def = Registry.get(id)
+        if def and def.differences and def.liveState then
+            local ctx = context(player, state, state.plan, def, now())
+            local ok, notes = pcall(function() return def.differences(record, def.liveState(ctx, record)) end)
+            if ok and notes and #notes > 0 then return "Mid-practice: " .. notes[1] end
+        end
+    end
+end
+
+-- After a load: what the receipts and loans saved are put back into the Controller's lists, so
+-- the restore runs before any job resumes. Returns whether anything is owed.
+function Runner.resume(player, state)
+    if not Receipt.owed(player) then return false end
+    local receipts, live, waiting = Receipt.resume(player, Supplies)
+    for _, loan in ipairs(live) do
+        loan.held, loan.defer = true, true
+        state.loans[#state.loans + 1] = loan
+        state.loanActivities = state.loanActivities or {}
+        state.loanActivities[loan.activity or "reloading"] = true
+    end
+    state.waitingLoans = waiting
+    for _, held in ipairs(waiting) do
+        state.loanActivities = state.loanActivities or {}
+        state.loanActivities[held.record.activity or "reloading"] = true
+    end
+    state.resumedReceipts = true
+    Log.event(player, "plan.resume", "loans", #live, "waiting", #waiting)
+    return true
+end
+
+-- Records of loans that were not found yet (their shelf was not in the world) are tried again.
+function Runner.retryLoans(player, state)
+    local waiting = state.waitingLoans
+    if not waiting or #waiting == 0 then return end
+    local left = {}
+    for _, held in ipairs(waiting) do
+        local loan, why = Receipt.liveLoan(player, held.record, Supplies)
+        if loan then
+            loan.held, loan.defer = nil, nil
+            if not Receipt.owed(player, held.record.activity) then loan.held, loan.defer = nil, nil else loan.held, loan.defer = true, true end
+            state.loans[#state.loans + 1] = loan
+        elseif why == "missing" then
+            state.restoreNotes = state.restoreNotes or {}
+            state.restoreNotes[#state.restoreNotes + 1] = "Borrowed items stay with you: their shelf could not be found."
+            -- Said once; it is not owed any more, so it is no longer kept.
+            state.loansSaved = nil
+            state.loanActivities = state.loanActivities or {}
+            state.loanActivities[held.record.activity or "reloading"] = true
+        else
+            left[#left + 1] = held
+        end
+    end
+    state.waitingLoans = left
+end
+
+-- Loans the plan made are saved as they change.
+function Runner.keep(player, state)
+    local signature = 0
+    for _, loan in ipairs(state.loans) do
+        if loan.plan then
+            Supplies.pollStock(player, loan)
+            signature = signature + 1 + (loan.count or 0) * 1000
+        end
+    end
+    signature = signature + #(state.waitingLoans or {}) * 1000000
+    if signature ~= state.loansSaved then
+        state.loansSaved = signature
+        for activity in pairs(state.loanActivities or {}) do Receipt.syncLoans(player, activity, state.loans, state.waitingLoans) end
+    end
+end
+
+-- ------------------------------------------------------------------ the plan slot
+
+-- The next entry that still has levels to gain.
+local function nextEntry(player, plan)
+    for _, entry in ipairs(plan.entries) do
+        local def = Registry.get(entry.id)
+        local perk = def and perkOf(def)
+        if def and entry.status ~= "done" then
+            if perk and player:getPerkLevel(perk) >= entry.goal and not def.idleAtMax then
+                setStatus(entry, "done")
+            else
+                return entry, def
+            end
+        end
+    end
+end
+
+-- Where the plan stands for the window: one line per entry.
+function Runner.status(player, state)
+    local plan = state.plan
+    if not plan then return nil end
+    local result = {ids = Runner.ids(plan), entries = {}, notes = plan.notes, stage = plan.stage, pin = plan.pin}
+    for _, entry in ipairs(plan.entries) do
+        result.entries[#result.entries + 1] = {id = entry.id, status = entry.status, reason = entry.reason, goal = entry.goal}
+    end
+    local current = plan.current
+    if current then
+        result.current = {id = current.id, method = current.method, label = current.label}
+        local key = current.id .. ":" .. current.method .. ":" .. (current.level or 0)
+        local rate = plan.rates[key]
+        local elapsed = (now() - current.startedAt)
+        if rate and rate.ms >= minMeasureMs and rate.xp > 0 then result.current.perMinute = rate.xp / rate.ms * 60000 end
+        result.current.elapsed = elapsed
+    end
+    result.restoring = state.restoreStep ~= nil
+    return result
+end
+
+-- The slot Recovery gives the plan, after every care step: a pending restore first, then one
+-- more unit of work. True when it acted or is waiting on something it asked for.
+function Runner.advance(player, state, at)
+    local plan = state.plan
+    -- Loaded with something still owed: it goes back before anything new starts.
+    if state.resumedReceipts then
+        if Runner.restore(player, state, at) then return true end
+        -- The borrowed rounds come back too before practice starts: it would train on what is not yet returned.
+        local count, blocked = pendingLoans(state)
+        state.resumedGate = state.resumedGate or at
+        if count > blocked and at - state.resumedGate < 120000 then return true end
+        state.resumedReceipts, state.resumedGate = nil, nil
+    end
+    if not plan then
+        -- A plan that is gone leaves what it changed; it goes back all the same.
+        if Receipt.owed(player) then return Runner.restore(player, state, at) end
+        return false
+    end
+    Runner.keep(player, state)
+    -- (The end of a plan is below: its card waits for what it borrowed to come back.)
+    if plan.stage == "restore" and not plan.ending then plan.stage = "run" end
+    -- A batch that was cleared from outside (a stall, a care break, danger) has no end of its own: read it now.
+    if plan.current and plan.current.step then Runner.settle(player, state, at, not plan.current.stalled) end
+    local entry, def = nextEntry(player, plan)
+    if not entry then
+        if not plan.ending then
+            plan.ending = true
+            plan.stage = "restore"
+            plan.endingAt = at
+            Log.event(player, "plan.ending", "reason", "targets reached")
+        end
+        if Runner.restore(player, state, at) then return true end
+        -- The card says what came back, so it waits for the loans to come back (or to be said to stay).
+        local count, blocked, waiting = pendingLoans(state)
+        -- The time given to the loans starts when the restore is over, not when the plan ended: a wait for rounds set
+        -- down is not spent from it.
+        plan.loanWaitSince = plan.loanWaitSince or at
+        if count > blocked and at - plan.loanWaitSince < 120000 then return true end
+        plan.loanWaitSince = nil
+        plan.stage, plan.ending = "run", nil
+        state.restoreDone = nil
+        local notes = state.restoreNotes or {}
+        local returned = Runner.returnedText(state)
+        if returned then notes[#notes + 1] = returned end
+        if blocked > 0 then notes[#notes + 1] = "Still borrowed: " .. blocked .. " (their shelf is out of reach)." end
+        if waiting > 0 then notes[#notes + 1] = "Still borrowed: " .. waiting .. " could not be found yet; they go back when their shelf is in reach." end
+        if count > blocked then
+            -- Still owed after the time given: said by name, never as everything being back.
+            local names = {}
+            for _, loan in ipairs(state.loans or {}) do
+                if loan.plan and not loan.loggedNotice then
+                    local kind = loan.fullType or (loan.original and loan.original:getFullType())
+                    local name = type(getItemDisplayName) == "function" and kind and getItemDisplayName(kind) or kind or "an item"
+                    names[#names + 1] = name
+                end
+            end
+            notes[#notes + 1] = "Still to be returned: " .. table.concat(names, ", ") .. "."
+        end
+        if #notes == 0 then notes[1] = "Everything is back as it was." end
+        state.restoreNotes = notes
+        state.planReturned = nil
+        P.planDone(player, state)
+        return true
+    end
+    plan.focus = def.id
+    local ctx = context(player, state, plan, def, at)
+    if def.ready then
+        local ok, reason = def.ready(ctx)
+        if not ok then
+            setStatus(entry, "waiting", reason)
+            return false
+        end
+    end
+    local choice, why = chooseMethod(ctx, plan, def)
+    if not choice then
+        -- Nothing carried will do: ask for what is missing, from a bag, a shelf, a trip.
+        local need, reason = nil, why
+        if def.need then
+            local wanted, why2, limit = guarded(player, "need", def.need, ctx)
+            -- A want says what to fetch; with nothing to fetch, the reason a method refused is the better one.
+            if wanted then need, reason, plan.fetchLimit = wanted, why2, limit else reason = why or why2 end
+        end
+        setStatus(entry, "waiting", reason or why)
+        if need and (not plan.fetchAt or at < plan.fetchAt or at - plan.fetchAt >= retryFetchMs) then
+            plan.fetchAt = at
+            if P.supply(player, state, need) then
+                setStatus(entry, "running", "Fetching " .. (Wants.get(need) and Wants.get(need).label or need))
+                return true
+            end
+            -- The item the player chose, asked for twice and not found: another of its type may stand in for it.
+            if need:find("^item:") then
+                plan.pinMisses = (plan.pinMisses or 0) + 1
+                if plan.pinMisses >= 2 then
+                    plan.pin.lost = true
+                    note(player, plan, "The item you chose could not be found; training with another of its kind.")
+                end
+            end
+        end
+        return false
+    end
+    local setup = choice.setup
+    if setup.gather and #setup.gather > 0 then
+        local activity = def.id
+        plan.current = nil
+        setStatus(entry, "running", "Bringing what it needs into the main inventory")
+        if Runner.collect(player, state, setup.gather, "Bringing what the " .. (def.title or "plan") .. " needs into the main inventory.", activity) then
+            return true
+        end
+        setStatus(entry, "waiting", "Could not bring " .. tostring(setup.label) .. " into the main inventory")
+        return false
+    end
+    setStatus(entry, "running", setup.label)
+    local started = startWork(player, state, plan, ctx, def, choice, at)
+    if not started then
+        plan.refusals = (plan.refusals or 0) + 1
+        local key = def.id .. ":" .. choice.method.id
+        plan.strikes[key] = (plan.strikes[key] or 0) + 1
+        if plan.strikes[key] >= strikeLimit then
+            plan.blocked[key] = {untilMs = at + blockMs, reason = "the game would not start it"}
+            plan.strikes[key] = 0
+        end
+        plan.current = nil
+        return false
+    end
+    return true
+end
+
+-- Stop or Switch: the plan is over; what it changed goes back (the Controller keeps ticking for it).
+function Runner.drop(player, state, why)
+    if state.plan then Log.headline(player, "plan.drop", "reason", why, "entries", Runner.spec(state.plan)) end
+    state.plan = nil
+end
+
+return Runner

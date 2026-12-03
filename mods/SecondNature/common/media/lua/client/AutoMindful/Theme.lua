@@ -25,12 +25,11 @@ Theme.colors = {
 
 -- A job's accent is declared with the job: colors[<job id>] (and Autopilot's
 -- blue, colors.recovery, which other panels use as their plain accent) reads
--- its registry entry. Required on use, because the registry reads this file.
-local registry
+-- its registry entry. Required on use, because the registry reads this file, and
+-- every time, so a reloaded registry is the one it reads.
 setmetatable(Theme.colors, {__index = function(_, id)
     if type(id) ~= "string" then return nil end
-    registry = registry or require("AutoMindful/Registry")
-    return registry.color(id)
+    return require("AutoMindful/Registry").color(id)
 end})
 
 -- Log levels as colour (DecisionHistory.level): errors red, warnings amber,

@@ -192,7 +192,7 @@ end
 do
     local ids = {}
     for _, entry in ipairs(Registry.all()) do ids[#ids + 1] = entry.id end
-    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking", table.concat(ids, ","))
+    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading", table.concat(ids, ","))
     for id, rgb in pairs(oldColors) do
         assert(same(Registry.color(id), rgb[1], rgb[2], rgb[3], 1), "colour of " .. id)
         assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
@@ -364,7 +364,7 @@ end
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,reloading,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end
@@ -392,7 +392,7 @@ do
     end
     assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true), table.concat(names, "|"))
     assert(other and other.notAvailable, "the menu shows the unavailable one as unavailable")
-    assert(table.concat(names, "|"):find("Yoga and Meditation|Declared only|Stub practice|Counted|Autopilot", 1, true), table.concat(names, "|"))
+    assert(table.concat(names, "|"):find("Yoga and Meditation|Reloading|Declared only|Stub practice|Counted|Autopilot", 1, true), table.concat(names, "|"))
     passed("the right-click menu offers them with their icons")
 end
 
@@ -420,15 +420,18 @@ do
     passed("the Log tab words a declared phase and keeps native text only for a declared gate")
 end
 
--- The Now tab, the strip and the card, while a job that trains it runs --------------
+-- The Now tab, the strip and the card, while a plan that trains it runs ---------------
 local window
 do
-    -- Stand in for R2's runner: let the Controller admit the stub, but only start and stop it.
-    Registry.get("stub").dispatch = "controller"
-    assert(C.start(p, "stub", false), "the Controller starts a dispatched mode")
+    -- A declaration with methods is run by the plan (Autopilot with chosen activities): it starts and
+    -- stops, and nothing it can do here is ready, which is all these surfaces need.
+    Perks.Stubbing = {}
+    assert(Registry.define({id="stubplan", kind="training", title="Stub practice", skills={"Stubbing"}, color=stubColor, icon="Stub",
+        iconStock="Item_Stub", listed=false, methods={{id="noop", choose=function() return nil, "nothing to practise" end}}}))
+    assert(C.start(p, "stubplan", false), "the Controller starts a planned activity")
     local status = C.status(p)
-    assert(status.mode == "stub" and status.progress.stub.level == 2 and status.progress.stub.current == 20,
-        "the snapshot reads the entry's progress")
+    assert(status.mode == "recovery" and status.plan.ids[1] == "stubplan" and status.progress.stub.level == 2
+        and status.progress.stub.current == 20, "the snapshot reads the entry's progress")
     window = Window.open(p)
     window:invalidate()
     local title = rows(window, "title")[1]
@@ -442,7 +445,6 @@ do
     assert(bars[1].gain == "+25 XP", tostring(bars[1].gain))
     window:toggleMini()
     C.stop(p, "That is enough.", "player")
-    Registry.get("stub").dispatch = nil
     local card = p.cards[1]
     assert(#p.cards == 1 and card.title == "Stub practice session stopped" and card.detail:find("+25 Stub practice XP", 1, true), card and card.detail)
     passed("the Now bar and title and the completion card follow the entry")
@@ -591,5 +593,56 @@ do
         "a variant takes its parent's name, skill, colour and icon")
     assert(Registry.define({id="titled", kind="training", parent="parent", title="Own", listed=false}) and Registry.title("titled") == "Own")
     passed("defaults, parents and the plan's fields behave")
+end
+-- Hardening left from the first release's review ----------------------------------------------------
+do
+    -- A table that contains itself is refused, not walked until the stack overflows.
+    local loop = {}
+    loop.again = loop
+    local ok, accepted = pcall(Registry.define, {id="loopy", kind="job", title="Loopy", settings=loop})
+    assert(ok and accepted == false and Registry.rejected[#Registry.rejected].problem:find("contains itself", 1, true)
+        and Registry.get("loopy") == nil, "a self-referencing declaration is refused")
+    local shared = {1}
+    assert(Registry.define({id="diamond", kind="job", title="Diamond", listed=false, settings={a=shared, b=shared}}), "a table shared by two fields is not a loop")
+    -- What a stored entry says about dispatch decides nothing.
+    assert(Registry.define({id="forged", kind="training", title="Forged", skills={"Forging"}, listed=false, run=function() end}))
+    Registry.get("forged").dispatch = "controller"
+    assert(not Registry.isMode("forged"), "editing a stored entry cannot make it a mode the Controller dispatches")
+    assert(Registry.isMode("recovery") and Registry.isMode("yoga"), "the built-in ones still are")
+    passed("define refuses a loop, and a stored entry cannot be edited into a dispatched mode")
+end
+
+do
+    -- The registry loaded again on its own: the Log tab's codes are still reserved, for the built-in
+    -- declarations too, and what reads the registry follows the new one.
+    local keep = {}
+    for _, name in ipairs({"AutoMindful/Registry", "AutoMindful/Activities/Yoga"}) do keep[name] = package.loaded[name] end
+    package.loaded["AutoMindful/Registry"] = nil
+    package.loaded["AutoMindful/Activities/Yoga"] = nil
+    package.preload["AutoMindful/Activities/Yoga"] = function()
+        return {id="yoga", kind="training", title="Yoga", skills={"Yoga"}, phases={sleeping="Napping"}}
+    end
+    local printed = print
+    print = function() end
+    local fresh = require "AutoMindful/Registry"
+    print = printed
+    package.preload["AutoMindful/Activities/Yoga"] = nil
+    local problem
+    for _, refusal in ipairs(fresh.rejected) do if refusal.id == "yoga" then problem = refusal.problem end end
+    assert(fresh.get("yoga") == nil and problem == "phase code sleeping is already worded", "a built-in declaration is held to the Log tab's codes: " .. tostring(problem))
+    assert(fresh.get("recovery") and fresh.isMode("recovery"), "the rest still load")
+    assert(Theme.colors.recovery == fresh.color("recovery") and fresh.color("yoga") == nil and Theme.colors.yoga == nil,
+        "Theme reads the registry that is loaded now, not the first one")
+    package.loaded["AutoMindful/Registry"] = keep["AutoMindful/Registry"]
+    package.loaded["AutoMindful/Activities/Yoga"] = keep["AutoMindful/Activities/Yoga"]
+    assert(Theme.colors.yoga ~= nil, "and follows it back")
+    passed("a Registry-only reload keeps the reserved codes for built-ins and Theme follows the reload")
+end
+do
+    -- What the plan runs is decided when the entry is defined: methods added to the stored table afterwards run nothing.
+    assert(Registry.define({id="hollow", kind="training", title="Hollow", skills={"Hollowing"}, listed=false}))
+    Registry.get("hollow").methods = {{id="x", choose=function() end}}
+    assert(not Registry.isPlanned("hollow") and select(1, C.check(p, "hollow")) == false, "an entry given methods after the fact is not a plan")
+    passed("the plan's entries cannot be made by editing a stored table")
 end
 print("REGISTRY PASS")

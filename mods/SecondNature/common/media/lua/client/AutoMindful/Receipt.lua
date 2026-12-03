@@ -1,0 +1,239 @@
+-- What an activity changed, written down before it changed it, so that everything can be
+-- put back after a stop, a quit, a load or a rejoin. Kept with the survivor (Saved.set),
+-- under one key:
+--
+--   {v = 1,
+--    receipts = {reloading = {startedAt = n, stage = "work", ...whatever the activity records}},
+--    loans = {{fungible = true, fullType = "Base.Bullets9mm", count = 30, activity = "reloading", want = "rounds:Base.Bullets9mm",
+--              origin = {x = n, y = n, z = n, suffix = "..."}},
+--             {id = itemId, activity = "reloading", want = "gun", origin = {bag = itemId}}}}
+--
+-- Only numbers, strings and booleans are kept: containers as {x, y, z, suffix} (the
+-- identity ScoutMemory.storageSuffix gives a shelf), carried bags as {bag = itemId},
+-- an item lying on the ground as {floor = {x, y, z, offX, offY, offZ}}.
+local Saved = require "AutoMindful/Saved"
+local ScoutMemory = require "AutoMindful/ScoutMemory"
+
+local Receipt = {}
+Receipt.key = "AutoMindfulReceipt"
+Receipt.version = 1
+
+local function empty() return {v = Receipt.version, receipts = {}, loans = {}} end
+
+-- A copy holding only what can be saved (numbers, strings, booleans, and tables of those).
+local function plain(value, depth)
+    local kind = type(value)
+    if kind == "number" then
+        if value ~= value or value == math.huge or value == -math.huge then return nil end
+        return value
+    end
+    if kind == "string" or kind == "boolean" then return value end
+    if kind ~= "table" or (depth or 0) > 6 then return nil end
+    local result = {}
+    for key, item in pairs(value) do
+        local keyKind = type(key)
+        if keyKind == "string" or keyKind == "number" then
+            local kept = plain(item, (depth or 0) + 1)
+            if kept ~= nil then result[key] = kept end
+        end
+    end
+    return result
+end
+Receipt.plain = plain
+
+-- Everything saved, or a fresh table. Never nil, never another version's layout.
+function Receipt.read(player)
+    local data = player:getModData()[Receipt.key]
+    if type(data) ~= "table" or data.v ~= Receipt.version then return empty() end
+    if type(data.receipts) ~= "table" then data.receipts = {} end
+    if type(data.loans) ~= "table" then data.loans = {} end
+    return data
+end
+
+local function write(player, data)
+    local nothing = true
+    for _ in pairs(data.receipts) do nothing = false; break end
+    if nothing and #data.loans == 0 then data = nil end
+    -- A table changed in place is still news: Saved.set sends it.
+    Saved.set(player, Receipt.key, data)
+end
+
+-- Records what an activity has changed so far. Called before the first change and after
+-- every step that changes what a restore must do.
+function Receipt.save(player, activity, record)
+    local data = Receipt.read(player)
+    data.receipts[activity] = plain(record) or {}
+    write(player, data)
+    return true
+end
+
+function Receipt.get(player, activity)
+    return Receipt.read(player).receipts[activity]
+end
+
+-- The receipt is kept until the final check passes; then it is cleared.
+function Receipt.clear(player, activity)
+    local data = Receipt.read(player)
+    data.receipts[activity] = nil
+    write(player, data)
+end
+
+-- Whether anything is owed: a receipt of an activity (or this one), or a loan.
+function Receipt.owed(player, activity)
+    local data = player:getModData()[Receipt.key]
+    if type(data) ~= "table" or data.v ~= Receipt.version then return false end
+    if activity then return type(data.receipts) == "table" and data.receipts[activity] ~= nil end
+    if type(data.receipts) == "table" then
+        for _ in pairs(data.receipts) do return true end
+    end
+    return type(data.loans) == "table" and #data.loans > 0
+end
+
+-- The survivor died: nothing of this can be put back.
+function Receipt.forget(player)
+    Saved.set(player, Receipt.key, nil)
+end
+
+-- ------------------------------------------------------------------ loans
+
+local function square(container)
+    local grid = container.getSourceGrid and container:getSourceGrid()
+    if grid then return grid end
+    local holder = container.getContainingItem and container:getContainingItem()
+    local world = holder and holder.getWorldItem and holder:getWorldItem()
+    return world and world:getSquare()
+end
+
+-- Where a loan came from, as saveable numbers and text; nil when that cannot be said
+-- (then the loan is not saved, and says so).
+function Receipt.origin(player, loan)
+    if loan.floor then
+        local floor = loan.floor
+        local at = floor.square
+        if not at then return nil end
+        return {floor = {x = at:getX(), y = at:getY(), z = at:getZ(), offX = floor.x, offY = floor.y, offZ = floor.z}}
+    end
+    local origin = loan.origin
+    if not origin then return nil end
+    local inventory = player:getInventory()
+    if origin:getOutermostContainer() == inventory then
+        local bag = origin.getContainingItem and origin:getContainingItem()
+        return bag and {bag = bag:getID()} or nil
+    end
+    local at = square(origin)
+    local suffix = at and ScoutMemory.storageSuffix(origin, at)
+    if not suffix then return nil end
+    return {x = at:getX(), y = at:getY(), z = at:getZ(), suffix = suffix}
+end
+
+-- The saveable record of a plan loan.
+function Receipt.loanRecord(player, loan, activity)
+    local origin = Receipt.origin(player, loan)
+    if not origin then return nil end
+    local record = {activity = activity, want = loan.want, origin = origin}
+    if loan.fungible then
+        record.fungible, record.fullType, record.count, record.ammo, record.keep = true, loan.fullType, loan.count, loan.ammo, loan.keep
+        record.ownIds = loan.ownIds
+    else
+        local item = loan.original
+        if not item then return nil end
+        record.id, record.fullType = item:getID(), item:getFullType()
+    end
+    return record
+end
+
+-- Writes the open plan loans of an activity (replacing the ones saved for it). Returns how
+-- many could not be saved because their origin cannot be identified after a load.
+function Receipt.syncLoans(player, activity, loans, waiting)
+    local data = Receipt.read(player)
+    local kept = {}
+    -- Records that could not be turned into loans yet (their shelf is not loaded) are still owed: kept as they are.
+    for _, held in ipairs(waiting or {}) do
+        if held.record.activity == activity then kept[#kept + 1] = held.record end
+    end
+    for _, record in ipairs(data.loans) do
+        if record.activity ~= activity then kept[#kept + 1] = record end
+    end
+    local unsaved = 0
+    for _, loan in ipairs(loans) do
+        if loan.plan and loan.activity == activity then
+            local record = Receipt.loanRecord(player, loan, activity)
+            if record then kept[#kept + 1] = record else unsaved = unsaved + 1 end
+        end
+    end
+    data.loans = kept
+    write(player, data)
+    return unsaved
+end
+
+-- The container a saved origin names right now, or nil and why ("unloaded", "missing").
+function Receipt.resolveOrigin(player, origin)
+    if type(origin) ~= "table" then return nil, "missing" end
+    if origin.bag then
+        local bag = player:getInventory():getItemById(origin.bag)
+        local inner = bag and bag.getInventory and bag:getInventory()
+        if inner then return inner end
+        return nil, "missing"
+    end
+    if origin.suffix then return ScoutMemory.resolveStorage(origin.x, origin.y, origin.z, origin.suffix) end
+    return nil, "missing"
+end
+
+-- A live loan from a saved record, ready for the Controller's list; nil and why when its
+-- origin cannot be found yet. Open loans from before a load are never deferred: they go
+-- back as soon as the restore has run.
+function Receipt.liveLoan(player, record, supplies)
+    if record.origin and record.origin.floor then
+        local at = record.origin.floor
+        local cell = getCell()
+        local where = cell and cell:getGridSquare(at.x, at.y, at.z)
+        if not where then return nil, "unloaded" end
+        local inventory, loan = player:getInventory(), nil
+        if record.fungible then
+            local here = record.count
+            return {fungible = true, fullType = record.fullType, count = here, ammo = record.ammo, keep = record.keep, ownIds = record.ownIds, items = {},
+                before = supplies.inventoryIDs(player), expected = {}, plan = true, activity = record.activity, want = record.want,
+                floor = {square = where, x = at.offX, y = at.offY, z = at.offZ}}
+        end
+        local item = inventory:getItemById(record.id)
+        if not item then return nil, "missing" end
+        loan = {origin = nil, items = {item}, original = item, before = supplies.inventoryIDs(player), expected = {},
+            defer = nil, plan = true, activity = record.activity, want = record.want,
+            floor = {square = where, x = at.offX, y = at.offY, z = at.offZ}}
+        return loan
+    end
+    local container, why = Receipt.resolveOrigin(player, record.origin)
+    if not container then return nil, why end
+    local inventory = player:getInventory()
+    local loan = {origin = container, before = supplies.inventoryIDs(player), expected = {}, defer = nil,
+        plan = true, activity = record.activity, want = record.want}
+    if record.fungible then
+        loan.fungible, loan.fullType, loan.count, loan.ammo, loan.keep = true, record.fullType, record.count, record.ammo, record.keep
+        -- What is owed is the saved count, as it was after the last transfer that finished (Supplies.pollStock saves it
+        -- after each): never worked out from items, which the game replaces.
+        loan.ownIds = record.ownIds
+        -- Rounds may all be inside a gun or a magazine just now: a stock loan is a type and a count,
+        -- and needs no item of its own.
+        loan.items = {}
+    else
+        local item = inventory:getItemById(record.id)
+        if not item then return nil, "missing" end
+        loan.items, loan.original = {item}, item
+    end
+    return loan
+end
+
+-- After loading, before any job resumes: what is owed is put into a list the Controller's
+-- restore reads. Loans whose shelf is not loaded stay as records and are tried again.
+-- Returns the receipts owed and the loans rebuilt.
+function Receipt.resume(player, supplies)
+    local data = Receipt.read(player)
+    local live, waiting = {}, {}
+    for _, record in ipairs(data.loans) do
+        local loan, why = Receipt.liveLoan(player, record, supplies)
+        if loan then live[#live + 1] = loan else waiting[#waiting + 1] = {record = record, why = why} end
+    end
+    return data.receipts, live, waiting
+end
+
+return Receipt

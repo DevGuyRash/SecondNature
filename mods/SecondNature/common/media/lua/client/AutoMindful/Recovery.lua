@@ -25,6 +25,7 @@ local Outlook = require "AutoMindful/Outlook"
 local Outdoors = require "AutoMindful/Outdoors"
 local Preferences = require "AutoMindful/Preferences"
 local Presence = require "AutoMindful/Presence"
+local Receipt = require "AutoMindful/Receipt"
 local Snap = require "AutoMindful/Snapshot"
 local Supplies = require "AutoMindful/Supplies"
 local WaterSources = require "AutoMindful/WaterSources"
@@ -112,8 +113,10 @@ end
 
 -- ------------------------------------------------------------------ danger
 
+-- "reloading-reseat" is the plan putting a magazine back in a gun when a zombie comes into view:
+-- two quiet seconds that leave the gun ready, which danger must not cut short.
 local essential = {eating=true, drinking=true, preparing=true, transferring=true, firstaid=true, paincare=true,
-    ["restoring-mask"]=true, returning=true, standing=true, kitchen=true}
+    ["restoring-mask"]=true, returning=true, standing=true, kitchen=true, ["reloading-reseat"]=true}
 
 -- Work that can wait until it is safe. A bite, a bandage and the way to water
 -- for someone dying of thirst are not.
@@ -145,7 +148,7 @@ function Recovery.optionalWork(player, state)
         return entry ~= nil and ((entry.reason == "practice" and entry.stage ~= "cooking" and entry.stage ~= "finishing")
             or (entry.kind == "boil" and (entry.stage ~= "boil-off" or entry.after == "fill")))
     end
-    if state.phase == "collecting" then return state.supplyKind == "literature" or state.lifestylePickup ~= nil end
+    if state.phase == "collecting" then return state.supplyKind == "literature" or state.lifestylePickup ~= nil or state.wantFetch ~= nil end
     return not essential[state.phase]
 end
 
@@ -1083,6 +1086,9 @@ function Recovery.watch(player, state, now)
     end
     local level = Danger.read(player)
     report("danger", away and level == "engaged", "Zombies have found the survivor.")
+    -- Hands off: say what state the practice left the gun in.
+    local gunText = level == "engaged" and P.planNotice and P.planNotice(player, state) or nil
+    report("gun", gunText ~= nil, gunText)
     report("bleeding", Danger.bleeding(player) and state.aidNotice ~= nil, "Bleeding, and there is no bandage within reach.")
     state.needSince = state.needSince or {}
     for _, kind in ipairs(waterFirst) do
@@ -1154,6 +1160,8 @@ function Recovery.guarded(player, state, now)
     if not (guard.window and state.excursion and not state.excursion.outdoor) then Recovery.parkTrip(state) end
     if Recovery.firstAid(player, state, now) then return end
     if Kitchen.urgent(player) and Kitchen.duty(player, state, now, false) then return end
+    -- A zombie in view with a gun mid-practice: the original magazine goes back in, quietly, first.
+    if guard.level == "wary" and not state.pending and P.planGuard(player, state, now) then return end
     if state.guardAt and now >= state.guardAt and now - state.guardAt < guardMs then return end
     state.guardAt = now
     Recovery.prepareCare(player, state, now)
@@ -1246,6 +1254,8 @@ function Recovery.advance(player, state, now)
     if Recovery.permit(player, state, "explore", now) and P.lookInside(player, state, boredom) then return end
     if calm and Recovery.refill(player, state, now) then return end
     if away and Recovery.fetchWater(player, state, now) then return end
+    -- What the player chose to train (Reloading, for one): after every care step above, so it can never take their place.
+    if (state.plan or Receipt.owed(player)) and P.plan(player, state, now) then return end
     -- Practice walks to the cupboards: the same permission as any other look around.
     if Options.searchNearby() and Recovery.permit(player, state, "explore", now) and Kitchen.practice(player, state, now) then return end
     -- Every need met and nobody at the controls for a while: something useful.

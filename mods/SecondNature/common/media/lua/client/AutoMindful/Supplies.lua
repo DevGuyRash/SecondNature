@@ -8,6 +8,7 @@ local Fluids = require "AutoMindful/Fluids"
 local Storage = require "AutoMindful/Storage"
 local Grid = require "AutoMindful/Grid"
 local PainCare = require "AutoMindful/PainCare"
+local Wants = require "AutoMindful/Wants"
 
 AutoMindful = AutoMindful or {}
 local Supplies = {}
@@ -201,10 +202,14 @@ local function transferCompatible(player, source, vessel)
     return true
 end
 
-local function scanSupplies(player, includeNearby, useNearbyTools)
+-- wanted: ids of registered wants (Wants.lua). Every item that satisfies one is listed
+-- under result.wanted[id], with where it lies, beside what the rest of the scan reads.
+local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
     if useNearbyTools == nil then useNearbyTools = includeNearby end
-    local result = {food = {}, water = {}, literature = {}, pain = {}, vessels = {}, waterSources = {},
+    local wants = Wants.resolve(wanted)
+    local result = {food = {}, water = {}, literature = {}, pain = {}, vessels = {}, waterSources = {}, wanted = {},
         cooldownLiterature = 0, nearbyCooldownLiterature = 0, worldFluidSourceCount = 0}
+    for _, want in ipairs(wants) do result.wanted[want.id] = {} end
     local worldSources = includeNearby and WaterSources.scan(player) or {}
     result.waterSources.reason = worldSources.reason
     result.fluidReason = worldSources.reason
@@ -229,6 +234,11 @@ local function scanSupplies(player, includeNearby, useNearbyTools)
             local world = floor and item:getWorldItem()
             if not floor or (world and reachable(player, world:getSquare())) then
                 local entry = {item = item, owned = owned}
+                local hits = #wants > 0 and Wants.matching(player, item, wants)
+                for _, id in ipairs(hits or {}) do
+                    local listed = result.wanted[id]
+                    listed[#listed + 1] = {item = item, owned = owned, container = container, floor = floor or nil}
+                end
                 if PainCare.eligible(item) then
                     if owned or Storage.permitted(player, world and world:getSquare() or sourceSquare(container)) then
                         result.pain[#result.pain + 1] = entry
@@ -579,6 +589,11 @@ function Supplies.scoutProbe(player,kind,rejected)
         if not canCollect(player,source) then return false end
         if kind=="literature" then return Supplies.eligibleLiterature(player,item) end
         if kind=="pain" then return PainCare.eligible(item) end
+        local want=Wants.get(kind)
+        if want then
+            local ok,hit=pcall(want.match,player,item)
+            return ok and hit==true and not Grid.favorite(item)
+        end
         local d=Consumables.inspect(player,item,false,holder)
         if not d[kind] then return false end
         if not d.needsVessel then return Consumables.plan(player,d,kind)~=nil end
@@ -705,6 +720,94 @@ function Supplies.choose(player, kind, includeNearby, rejected, worldOnly, exact
     return best
 end
 
+-- The best place to fetch a want from, among what the scan sees: one entry
+-- {item, items, count, container, owned, want}. A bulk want (rounds) is gathered from
+-- one holder, up to limit items; anything else is a single item. Never a favourite,
+-- never an item already rejected, never without room, never from where taking is not
+-- allowed. exactContainer: only what that container holds (the trip's inspected one).
+function Supplies.chooseWant(player, kind, includeNearby, rejected, exactContainer, limit)
+    local want = Wants.get(kind)
+    if not want then return nil end
+    if exactContainer and not includeNearby then return nil end
+    local scan = Supplies.scan(player, includeNearby, nil, {kind})
+    local inventory = player:getInventory()
+    local holders, order = {}, {}
+    for _, entry in ipairs(scan.wanted and scan.wanted[kind] or {}) do
+        local item = entry.item
+        local holder = entry.container or item:getContainer()
+        local legal = (not exactContainer or holder == exactContainer)
+            and holder ~= inventory and not rejectedItem(rejected, item:getID()) and not Grid.favorite(item)
+            and (entry.owned or Storage.permitted(player, entry.floor and item:getWorldItem() and item:getWorldItem():getSquare()
+                or sourceSquare(holder)))
+        if legal and (entry.owned or canCollect(player, entry)) then
+            -- The loot window folds the floor of several squares into one container: each square is its own place,
+            -- because what is taken from it goes back on it.
+            local world = entry.floor and item:getWorldItem()
+            local where = world and world:getSquare() or holder
+            local group = holders[where]
+            if not group then
+                group = {container = holder, owned = entry.owned, items = {}, floor = entry.floor}
+                holders[where], order[#order + 1] = group, group
+            end
+            if want.bulk then
+                if #group.items < (limit or math.huge) then group.items[#group.items + 1] = item end
+            elseif #group.items == 0 then group.items[1] = item end
+        end
+    end
+    local best
+    for _, group in ipairs(order) do
+        -- What is carried needs no walk: first. Then the most that is in one place.
+        if not best or (group.owned and not best.owned) or (group.owned == best.owned and #group.items > #best.items) then
+            best = group
+        end
+    end
+    if not best or #best.items == 0 then return nil end
+    return {item = best.items[1], items = best.items, count = #best.items, container = best.container,
+        owned = best.owned, floor = best.floor, want = kind}
+end
+
+-- A stock loan: so many of one full type taken from one container, to go back there as
+-- the same type and count (any items of it), never as the same items. For what the game
+-- recreates (rounds out of a magazine are new items), never for items whose condition matters.
+function Supplies.loanStock(player, items, origin, held)
+    local first = items[1]
+    local loan = {fungible = true, fullType = first:getFullType(), count = #items, origin = origin, items = {first},
+        original = first, before = Supplies.inventoryIDs(player), expected = {}, defer = true}
+    -- The survivor's own loose ones of the type are not the loan's: a return never sends them.
+    local keep, list = 0, player:getInventory():getItems()
+    for index = 0, list:size() - 1 do
+        local item = list:get(index)
+        if item:getFullType() == loan.fullType and not Grid.favorite(item) and item:getContainer() == player:getInventory() then keep = keep + 1 end
+    end
+    for _, item in ipairs(items) do
+        if item:getContainer() == player:getInventory() then keep = keep - 1 end
+    end
+    -- Rounds an earlier loan of the type still holds are not the survivor's own either.
+    loan.keep = math.max(0, keep - (held or 0))
+    -- The very items taken: only for noticing, as they arrive, how many have (Supplies.pollStock). What is owed is
+    -- loan.count, which starts at none and follows the transfers; it is never worked out from items again, because
+    -- the game replaces the item when it loads, unloads or ejects.
+    loan.ids = {}
+    for _, item in ipairs(items) do loan.ids[#loan.ids + 1] = item:getID() end
+    loan.fetching, loan.count = loan.ids, 0
+    -- Lying on the ground: it goes back by being set down on that square.
+    local world = first:getWorldItem()
+    if world then loan.floor = {square = world:getSquare(), x = world:getOffX(), y = world:getOffY(), z = world:getOffZ()} end
+    -- A magazine goes back as the one that holds what it held (the practice put its rounds back).
+    local ammo = first.getMaxAmmo and first:getMaxAmmo()
+    if type(ammo) == "number" and ammo > 0 and first.getCurrentAmmoCount then
+        loan.ammo = first:getCurrentAmmoCount()
+        -- The survivor's own magazines of the type: the practice may swap the borrowed one for a new item, and
+        -- what goes back is never one of these.
+        loan.ownIds = {}
+        for index = 0, list:size() - 1 do
+            local item = list:get(index)
+            if item:getFullType() == loan.fullType and item:getID() ~= first:getID() then loan.ownIds[#loan.ownIds + 1] = item:getID() end
+        end
+    end
+    return loan
+end
+
 function Supplies.markRead(player, item)
     local data = item:hasModData() and item:getModData()
     if data and data.literatureTitle then return end
@@ -797,6 +900,28 @@ function Supplies.transfer(player, item, careLoan, beforeQueue)
     return true
 end
 
+-- Moves these items into the main inventory, in one run of stock transfers (the game folds
+-- the neighbouring ones into a single bulk move). Returns how many were queued.
+function Supplies.transferMany(player, items)
+    local inventory, queued = player:getInventory(), 0
+    for _, item in ipairs(items) do
+        local source = item:getContainer()
+        local world = item:getWorldItem()
+        if world and inventory:hasRoomFor(player, item) then
+            -- Lying on the ground: the game's own pick-up (the item's container is not set once it is dropped).
+            ISTimedActionQueue.add(Grid.grabAction(player, item, world))
+            queued = queued + 1
+        elseif source and source ~= inventory and inventory:hasRoomFor(player, item) then
+            local action = ISInventoryTransferUtil.newInventoryTransferAction(player, item, source, inventory)
+            if not action.ignoreAction and guardStorageAction(player, action, source) then
+                ISTimedActionQueue.add(action)
+                queued = queued + 1
+            end
+        end
+    end
+    return queued
+end
+
 function Supplies.inventoryItem(player, item)
     return player:getInventory():getItemById(item:getID())
 end
@@ -863,6 +988,144 @@ function Supplies.finishLoan(player, loan, now)
     return true
 end
 
+-- Moves the owed count with the world, one completed transfer at a time: while collecting, each of the very items
+-- taken that is loose in the main inventory is one more owed; while returning, each one sent that has left it is one
+-- fewer. Returns whether the count changed (so it is saved).
+function Supplies.pollStock(player, loan)
+    if not loan.fungible then return false end
+    local inventory, changed = player:getInventory(), false
+    if loan.fetching then
+        local arrived = 0
+        for _, id in ipairs(loan.fetching) do
+            local item = inventory:getItemById(id)
+            if item and item:getContainer() == inventory then arrived = arrived + 1 end
+        end
+        if arrived ~= loan.count then loan.count, changed = arrived, true end
+    end
+    if loan.sent then
+        loan.sentGone = loan.sentGone or {}
+        for _, id in ipairs(loan.sent) do
+            if not loan.sentGone[id] then
+                local item = inventory:getItemById(id)
+                if not item or item:getContainer() ~= inventory then
+                    loan.sentGone[id] = true
+                    loan.count = math.max(0, loan.count - 1)
+                    loan.returnedTotal = (loan.returnedTotal or 0) + 1
+                    changed = true
+                end
+            end
+        end
+    end
+    return changed
+end
+
+-- The loose items of a type in the main inventory, never a favourite.
+local function looseOfType(player, fullType)
+    local found, list = {}, player:getInventory():getItems()
+    for index = 0, list:size() - 1 do
+        local item = list:get(index)
+        if item:getFullType() == fullType and not Grid.favorite(item) then found[#found + 1] = item end
+    end
+    return found
+end
+
+-- Gives a stock loan back: as many of its items as are loose in the main inventory move
+-- to its origin, one batch. What went last time is counted off first, by the items that
+-- have left the main inventory. nil and a notice when it cannot go yet; complete when
+-- nothing is owed.
+local returnLimit, returnTries = 100, 3
+local function returnStock(player, loan)
+    local inventory = player:getInventory()
+    Supplies.pollStock(player, loan)
+    if loan.sent then
+        -- The batch is over: how many of it got there, counted by the poll as each left.
+        local gone = 0
+        for _ in pairs(loan.sentGone or {}) do gone = gone + 1 end
+        loan.tries = gone > 0 and 0 or (loan.tries or 0) + 1
+        loan.sent, loan.sentGone = nil, nil
+    end
+    local loose = looseOfType(player, loan.fullType)
+    -- What goes first: the very items that were lent, then (for a magazine, which the game recreates) one that is
+    -- not among the survivor's own, then the one holding the count it held; the lowest id last of all.
+    local mine, own = {}, {}
+    for _, id in ipairs(loan.ids or {}) do mine[id] = true end
+    for _, id in ipairs(loan.ownIds or {}) do own[id] = true end
+    local function rank(item)
+        if mine[item:getID()] then return 0 end
+        if loan.ownIds and own[item:getID()] then return 3 end
+        if loan.ammo and item:getCurrentAmmoCount() == loan.ammo then return 1 end
+        return 2
+    end
+    table.sort(loose, function(a, b)
+        local ra, rb = rank(a), rank(b)
+        if ra ~= rb then return ra < rb end
+        return a:getID() < b:getID()
+    end)
+    -- A magazine of the survivor's own is never sent in the place of the borrowed one.
+    if loan.ownIds then
+        local kept = {}
+        for _, item in ipairs(loose) do if not own[item:getID()] then kept[#kept + 1] = item end end
+        loose = kept
+    end
+    -- Only what came on top of the survivor's own: decided after the own are set aside.
+    local owed = loan.ownIds and #loose or #loose - (loan.keep or 0)
+    if loan.count <= 0 then return nil, nil, true end
+    if #loose == 0 or owed <= 0 then
+        loan.notice = loan.count > 0 and "The borrowed rounds are not in your inventory any more; nothing was left to return." or nil
+        return nil, nil, true
+    end
+    if (loan.tries or 0) >= returnTries then
+        loan.notice = "Borrowed supplies stay with you because their original container did not take them back."
+        return nil, nil, true
+    end
+    local origin = loan.origin
+    if loan.floor then
+        if not reachable(player, loan.floor.square) then
+            return nil, "Borrowed supplies stay with you because their original floor square is out of reach."
+        end
+        local actions, sent = {}, {}
+        for index = 1, math.min(loan.count, owed, returnLimit) do
+            local item = loose[index]
+            local action = ISDropWorldItemAction:new(player, item, loan.floor.square, loan.floor.x, loan.floor.y, loan.floor.z, 0, false)
+            action.isPlaceItem = true
+            if action:isValid() then actions[#actions + 1], sent[#sent + 1] = action, item:getID() end
+        end
+        if #actions == 0 then return nil, "Borrowed supplies stay with you because the original floor square cannot accept them." end
+        loan.sent = sent
+        local rest = {}
+        for index = 2, #actions do rest[#rest + 1] = actions[index] end
+        return actions[1], nil, nil, rest
+    end
+    local owned = origin:getOutermostContainer() == inventory
+    if not owned then
+        local nearby = containers(player)
+        if not nearby or not nearby:contains(origin)
+                or not Storage.containerReachable(player, origin, reachable(player, containerSquare(origin))) then
+            return nil, "Borrowed supplies stay with you because their original container is no longer reachable."
+        end
+    end
+    if not origin:hasRoomFor(player, loose[1]) then
+        return nil, "Borrowed supplies stay with you because their original container is full."
+    end
+    local actions, sent = {}, {}
+    for index = 1, math.min(loan.count, owed, returnLimit) do
+        local item = loose[index]
+        local action = ISInventoryTransferUtil.newInventoryTransferAction(player, item, inventory, origin)
+        if action.ignoreAction then break end
+        if not owned and not guardStorageAction(player, action, origin) then
+            return nil, "Borrowed supplies stay with you because the original container cannot currently accept them."
+        end
+        actions[#actions + 1] = action
+        sent[#sent + 1] = item:getID()
+    end
+    if #actions == 0 then return nil, "Borrowed supplies stay with you because the original container cannot currently accept them." end
+    loan.sent = sent
+    local rest = {}
+    for index = 2, #actions do rest[#rest + 1] = actions[index] end
+    return actions[1], nil, nil, rest
+end
+Supplies.returnStock = returnStock
+
 local favoriteReturnNotice = "Borrowed supplies marked as favorites stay in your inventory. Unfavorite them to allow their return."
 
 local favorite = Grid.favorite
@@ -875,6 +1138,7 @@ local function protectFavoriteReturn(action, item)
 end
 
 function Supplies.returnAction(player, loan)
+    if loan.fungible then return returnStock(player, loan) end
     local inventory = player:getInventory()
     local origin = loan.origin
     local item, protected

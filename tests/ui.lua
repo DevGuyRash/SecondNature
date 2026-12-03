@@ -366,10 +366,11 @@ assert(#launches == 0, "A refused job cannot be started")
 refuse.yoga = nil
 gates, refuse.recovery = nil, "Enable Lifestyle: Hobbies with yoga support before starting Second Nature."
 window:invalidate()
-assert(#rows(window, "job") == 0 and text(window):find("Enable Lifestyle", 1, true), "One clear sentence instead of a wall of dead buttons")
+assert(#rows(window, "job") == 1 and job(window, "Reloading") and text(window):find("Enable Lifestyle", 1, true),
+    "One clear sentence instead of a wall of dead buttons; Reloading needs no Lifestyle, so it stays")
 refuse.recovery, refuse.both = nil, "Lifestyle Wellness is disabled in this world."
 window:invalidate()
-assert(#rows(window, "job") == 1 and job(window, "Autopilot") and text(window):find("Wellness is disabled", 1, true), "Autopilot needs no Wellness")
+assert(#rows(window, "job") == 2 and job(window, "Autopilot") and job(window, "Reloading") and text(window):find("Wellness is disabled", 1, true), "Autopilot and Reloading need no Wellness")
 gates, refuse.both = {meditation={ready=true}, yoga={ready=true}}, nil
 window:invalidate()
 passed("blocked, finished and unreachable jobs explain themselves or disappear")
@@ -995,7 +996,7 @@ local native = wellness.options[1]
 assert(native.onSelect == nativeYoga.onAction and native.param1 == nativeYoga and native.toolTip == "native tip" and not native.subOption,
     "Lifestyle's own action is untouched and still one click")
 local ours = wellness:getSubMenu(wellness.options[2].subOption)
-assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Reach a moodle tier|Autopilot|Show window", names(ours))
+assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Reloading|Reach a moodle tier|Autopilot|Show window", names(ours))
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)

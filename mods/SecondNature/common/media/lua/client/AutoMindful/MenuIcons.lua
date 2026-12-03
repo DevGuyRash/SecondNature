@@ -8,11 +8,10 @@ local MenuIcons = {}
 
 MenuIcons.names = {
     stop = "Quest_Failed", close = "Panel_Icon_Close", fit = "Resize_Up", away = "mouseSleep", back = "Radial_Button_Back_White",
-    switch = "Furniture_Rotate", window = "Item_WallWindow", info = "Panel_info_button", none = "Quest_Failed",
+    switch = "Furniture_Rotate", window = "Item_WallWindow", info = "Panel_info_button",
     tier = "QualityStar_5", walk = "Radial_Button_Follow_Yellow", reach = "Inventory_Off", carried = "Item_Backpack",
-    settings = "Item_Screwdriver", hide = "Panel_Icon_Close", lock = "Padlock_Locked", problems = "Radial_Button_Alert_Red",
-    fold = "TreeCollapseAll", unfold = "TreeExpandAll", up = "UpArrow_Up", down = "DownArrow_Up", order = "Furniture_Rotate",
-    position = "icon_movable_place", size = "Resize_Up", separate = "Furniture_Disassemble",
+    settings = "Item_Screwdriver", lock = "Padlock_Locked", problems = "Radial_Button_Alert_Red",
+    fold = "TreeCollapseAll", unfold = "TreeExpandAll", up = "UpArrow_Up", down = "DownArrow_Up", position = "icon_movable_place", separate = "Furniture_Disassemble",
     treat = "Item_Bandage", dress = "Item_Rag", treatAll = "Item_Backpack_MedicalBlue", autocook = "Item_BakingTray",
 }
 
@@ -34,12 +33,12 @@ local function taken(menu, option, texture)
     return false
 end
 
--- The option's icon: `want` (a key of names, a game texture name or a texture)
+-- The option's icon: `want` (a key of names or a texture)
 -- unless another option of this menu has it, else the next free ladder step.
 function MenuIcons.give(menu, option, want)
     if not option then return option end
     local texture
-    if type(want) == "string" then texture = Theme.game(MenuIcons.names[want] or want)
+    if type(want) == "string" then texture = Theme.game(MenuIcons.names[want])
     else texture = want end
     if texture and not taken(menu, option, texture) then option.iconTexture = texture; return option end
     for _, name in ipairs(MenuIcons.ladder) do

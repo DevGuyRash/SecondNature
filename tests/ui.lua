@@ -1066,7 +1066,9 @@ do
         local used = {}
         for _, option in ipairs(menu.options) do
             assert(option.iconTexture, where .. ": '" .. tostring(option.name) .. "' has no icon")
-            local icon = option.iconTexture.getName()
+            -- A tier's picture is one moodle in a tint per tier: the tint is what differs.
+            local tint = option.color and (option.color.r .. "," .. option.color.g .. "," .. option.color.b) or ""
+            local icon = option.iconTexture.getName() .. tint
             assert(not used[icon], where .. ": '" .. tostring(option.name) .. "' repeats the icon of '" .. tostring(used[icon]) .. "'")
             used[icon] = option.name
             optionsChecked = optionsChecked + 1

@@ -41,7 +41,7 @@ local function fillJobs(menu, player, status)
         if not job.running then
             local option = menu:addOption(job.title, player, choose, job)
             if option then
-                Icons.give(menu, option, Theme.icon(job.icon))
+                Icons.give(menu, option, job.id == "tier" and "tier" or Theme.icon(job.icon))
                 if job.id == "tier" then
                     option.onSelect, option.target, option.param1 = nil, nil, nil
                     Jobs.fillTiers(submenu(menu, option), player, job.tiers)

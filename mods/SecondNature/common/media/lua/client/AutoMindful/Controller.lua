@@ -6464,7 +6464,8 @@ function Controller.cookingDone(player,state)
     local why=state.cookingEnd
     state.cooking,state.cookingEnd=nil,nil
     Recovery.remember(player,true)
-    setPhase(state,"recovering",why.." Autopilot stays on.")
+    -- A notice, not a phase: Autopilot may have started a book or other care this very update.
+    Alerts.notice(player,"Cooking is done",why.." Autopilot stays on.")
 end
 
 -- The one-off First aid job: only the wounds asked for (and any that bleeds),

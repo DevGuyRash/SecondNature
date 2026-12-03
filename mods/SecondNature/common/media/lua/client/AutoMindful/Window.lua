@@ -338,7 +338,7 @@ function Window:openSwitchMenu()
             offered = offered + 1
             local option = menu:addOption(job.title, self, Window.chooseJob, job)
             if option then
-                Icons.give(menu, option, Theme.icon(job.icon))
+                Icons.give(menu, option, job.id == "tier" and "tier" or Theme.icon(job.icon))
                 option.notAvailable = job.disabled
                 -- As in the world menu: what it does, or why it cannot start now.
                 if job.id ~= "tier" then Jobs.tip(menu, option, job.title, job.disabled and job.reason or job.sub, job.disabled) end
@@ -406,10 +406,12 @@ function Window:openMinimumMenu(group)
         local sub = ISContextMenu:getNew(menu)
         menu:addSubMenu(parent, sub)
         for index, choice in ipairs(item.choices) do
-            -- A tier shows its own moodle picture; "None" and anything unpictured take a step of the ladder.
-            local texture, color = Tiers.texture(item.kind, choice.tier)
-            local option = pick(sub, choice.tier > 0 and texture or nil, choice.label, index == item.index, self, Window.setOption, item.id, index)
-            if option then option.color = choice.tier > 0 and option.iconTexture == texture and color or nil end
+            -- A tier shows the moodle's picture in its tint; "None" has none of its own.
+            local option = pick(sub, "stop", choice.label, index == item.index, self, Window.setOption, item.id, index)
+            if option and choice.tier > 0 then
+                local texture, color = Tiers.texture(item.kind, choice.tier)
+                if texture then option.iconTexture, option.color = texture, color end
+            end
         end
     end
 end

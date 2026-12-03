@@ -908,6 +908,14 @@ function Kitchen.meal(player, state, now, preferring)
     return Kitchen.cook(player, state, now, entry, stove, found.food, "meal", found)
 end
 
+-- Whether any powered fridge found has room for this item or weight (not only the nearest).
+local function coldRoom(found, player, what)
+    for _, fridge in ipairs(found.fridges) do
+        if fridge.container:hasRoomFor(player, what) then return true end
+    end
+    return false
+end
+
 -- Cooking practice: when nobody is hungry, raw food from the cupboards is cooked
 -- for Cooking XP and put back cold. "spoiling" takes only what would spoil
 -- within three days; "all" any spare raw food. What is carried stays carried.
@@ -934,7 +942,7 @@ function Kitchen.practice(player, state, now, forced)
     local found = Kitchen.scan(player, skip(state), now)
     -- A dish from spare ingredients first, when there is a fridge for it afterwards.
     local plan, why
-    if Options.makeSoup() and found.fridges[1] then plan, why = Dish.plan(player, found, "practice", dishHeat(found), skip(state), now) end
+    if Options.makeSoup() and coldRoom(found, player, 1) then plan, why = Dish.plan(player, found, "practice", dishHeat(found), skip(state), now) end
     if why and not plan then
         Log.event(player, "dish.none", "reason", "practice", "bases", why.bases, "ingredients", why.ingredients,
             "noWater", why.dry, "noHeat", why.cold, "cooked", why.cooked, "tooFew", why.few)
@@ -947,8 +955,7 @@ function Kitchen.practice(player, state, now, forced)
     local entry = Kitchen.choose(pool, player)
     local stove = entry and Kitchen.heatFor(found.stoves, entry.item) or nil
     -- The cooked food needs somewhere cold to go back to.
-    local fridge = found.fridges[1]
-    local cold = fridge and entry and fridge.container:hasRoomFor(player, entry.item)
+    local cold = entry and coldRoom(found, player, entry.item)
     Log.event(player, "kitchen.practice", "mode", mode, "raw", #pool, "stoves", #found.stoves, "fridge", cold == true,
         "chosen", entry and Snap.item(entry.item))
     if not entry or not stove or not cold then

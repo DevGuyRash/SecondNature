@@ -169,7 +169,8 @@ function Jobs.list(player, status)
             if row.entry.needs == "lifestyle" then
                 if wellness == nil then wellness = row.reason end
             elseif row.ok then addEntry(list, player, status, row)
-            elseif not missing then missing = row.reason end
+            -- Cooking's own refusal (its setting, level 10) is not the missing-Lifestyle sentence.
+            elseif not missing and row.entry.id ~= "cooking" then missing = row.reason end
         end
         local notice = wellness and missing and missing ~= wellness and (wellness .. " " .. missing) or wellness or missing
         return list, Theme.plain(notice)
@@ -187,7 +188,7 @@ function Jobs.list(player, status)
     end
     if #reachable > 0 then
         add(list, player, status, {id="tier", mode="recovery", title="Reach a moodle tier", tiers=tiers, menu=true,
-            color=Theme.colors.tier, icon=Icons.names.tier,
+            color=Theme.colors.tier, icon=Theme.defaultIcon,
             sub="Practise, then stop. Up to " .. table.concat(reachable, " or ")})
     end
     for _, row in ipairs(rows) do
@@ -220,9 +221,9 @@ function Jobs.fillTiers(menu, player, tiers)
     local function leaf(parent, entry)
         local option = parent:addOption(entry.label, player, Jobs.launch, entry.mode, entry.tier)
         if option then
-            local texture, color = Tiers.texture(entry.kind, entry.tier)
-            Icons.give(parent, option, texture)
-            option.color = option.iconTexture == texture and color or nil
+            -- The moodle's picture, tinted by tier: Lifestyle has one picture, so the tint tells the tiers apart.
+            option.iconTexture, option.color = Tiers.texture(entry.kind, entry.tier)
+            if not option.iconTexture then option.color = nil; Icons.give(parent, option) end
         end
     end
     local groups = {}

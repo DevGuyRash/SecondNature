@@ -29,7 +29,7 @@ function CareMenu.dressings(menu, player, part, choices)
     choices = choices or Treat.dressings(player)
     if #choices == 0 then
         local option = menu:addOption("No clean dressing within reach")
-        if option then option.notAvailable = true; Icons.give(menu, option, "none") end
+        if option then option.notAvailable = true; Icons.give(menu, option, "stop") end
         return
     end
     local covered = part:bandaged()

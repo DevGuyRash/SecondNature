@@ -449,6 +449,11 @@ test("Cooking starts as Autopilot asked to cook, ends into plain Autopilot, and 
     local Kitchen=require "AutoMindful/Kitchen"
     local Jobs=require "AutoMindful/Jobs"
     local Registry=require "AutoMindful/Registry"
+    local Alerts=require "AutoMindful/Alerts"
+    local realNotice,notice=Alerts.notice,nil
+    Alerts.notice=function(_,title,detail) notice=title..": "..detail end
+    local keepGate=Presence.policy.explore
+    Presence.policy.explore=10^9 -- the 30-second wait for a quiet player: the Cooking job does not wait for it
     local real,realScan=Kitchen.practice,Kitchen.scan
     Kitchen.scan=function() return {stoves={},food={},frozen={},fridges={},bases={},ingredients={},vessels={},taps={},ready=0,dishes=0,heats=0,containers={},fuel={},tinder={},starters={},freezers={},heatList={}} end -- the outlook looks too; there is no kitchen in this harness
     local asked={}
@@ -481,7 +486,8 @@ test("Cooking starts as Autopilot asked to cook, ends into plain Autopilot, and 
     step(p)
     status=C.status(p)
     assert(status.active and status.mode=="recovery" and not status.cooking,"back to plain Autopilot")
-    assert(status.message:find("No spare raw food",1,true) and status.message:find("Autopilot stays on",1,true),status.message)
+    assert(notice and notice:find("No spare raw food",1,true) and notice:find("Autopilot stays on",1,true),tostring(notice))
+    assert(status.phase~="recovering" or status.message~=notice,"the reason is a notice, not a phase that Autopilot's care could be hiding")
     asked={}; reply=nil
     steps(p,6)
     for _,forced in ipairs(asked) do assert(forced==false,"plain Autopilot never asks for the cooking job") end
@@ -493,6 +499,7 @@ test("Cooking starts as Autopilot asked to cook, ends into plain Autopilot, and 
     assert(C.launch(p,"cooking",false)); steps(p,6)
     C.stop(p,"You stopped Second Nature.","player")
     assert(not C.status(p).active and not C.status(p).cooking)
+    Alerts.notice,Presence.policy.explore=realNotice,keepGate
     Kitchen.practice,Kitchen.scan=real,realScan; Options.cookMeals=realMeals
 end)
 

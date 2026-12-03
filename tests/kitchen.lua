@@ -479,6 +479,16 @@ do
     Kitchen.ended(p)
     assert(not Kitchen.practice(p,s2,5000,true) and s2.cookingEnd=="There is no powered fridge with room to put the cooked food in.",
         tostring(s2.cookingEnd))
+    -- Any fridge with room will do, not only the nearest.
+    function fridge:isPowered() return true end
+    function fridge:hasRoomFor() return false end -- the nearest is full
+    local roomy=T.container(-3,0); roomy.square=square(-3,0)
+    function roomy:getType() return "fridge" end
+    function roomy:isPowered() return true end
+    roomy.square.objects={{getContainerCount=function() return 1 end,getContainerByIndex=function() return roomy end}}
+    local s3=state()
+    Kitchen.ended(p)
+    assert(Kitchen.practice(p,s3,9000,true) and s3.cookingEnd==nil,"a full fridge beside a roomy one does not stop the cooking")
     passed("the Cooking job practises whatever the setting, at once, and says why when it has nothing to do")
 end
 do

@@ -97,7 +97,7 @@ end
 function Theme.game(name) return lookup(name) end
 
 function Theme.icon(name)
-    return Theme.file("media/ui/AutoMindful/" .. name .. ".png") or lookup(Theme.stock[name]) or lookup("media/ui/Perks/" .. name .. ".png") or lookup(name)
+    return Theme.file("media/ui/AutoMindful/" .. name .. ".png") or lookup(Theme.stock[name]) or lookup("media/ui/Perks/" .. name .. ".png")
 end
 
 function Theme.preload()

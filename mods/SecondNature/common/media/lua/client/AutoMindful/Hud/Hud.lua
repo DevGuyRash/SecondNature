@@ -121,7 +121,7 @@ function Hud.orderOptions(player, menu, panel)
         if after then Icons.give(menu, menu:addOption("Move down", player, function() HudSettings.reorder(num, scope, row.group, after.group, true) end), "down") end
     end
     if not HudSettings.groupOrderIsDefault(num) then
-        Icons.give(menu, menu:addOption("Reset group order", player, function() HudSettings.resetGroupOrder(num) end), "order")
+        Icons.give(menu, menu:addOption("Reset group order", player, function() HudSettings.resetGroupOrder(num) end), "switch")
     end
 end
 
@@ -144,7 +144,7 @@ function Hud.quickMenu(player, panel, into)
     -- The figure's own menu leads with Treat all (a part's menu has it already).
     if key == "body" and not into then require("AutoMindful/CareMenu").treatAll(menu, player) end
     Icons.give(menu, menu:addOption("HUD settings...", player, function() Hud.openSettings(player, key == "body" and "body" or "stats") end), "settings")
-    Icons.give(menu, menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end), "hide")
+    Icons.give(menu, menu:addOption("Hide this panel", player, function() Hud.set(player, key, key == "body" and "off" or false) end), "close")
     if key == "body" then
         -- When the figure shows: the choices other than Hidden (that is Hide above).
         local mode = HudSettings.get(num, "body")
@@ -182,7 +182,7 @@ function Hud.quickMenu(player, panel, into)
     if panel then
         Icons.give(menu, menu:addOption("Reset position", player, function() panel:resetPosition() end), "position")
         if panel.sizeKey and not HudSettings.isDefault(num, panel.sizeKey) then
-            Icons.give(menu, menu:addOption("Reset size", player, function() panel:resetSize() end), "size")
+            Icons.give(menu, menu:addOption("Reset size", player, function() panel:resetSize() end), "fit")
         end
     end
     if into then return menu end

@@ -12,13 +12,14 @@ Log.levels = {off=OFF, decisions=DECISIONS, everything=EVERYTHING}
 
 local slots, slotLimit = 5, 4*1024*1024
 local windowMs, windowLines = 10000, 60
-local flushMs, flushLines = 1000, 200
+local flushMs, flushLines, flushChars = 15000, 200, 128*1024
 local heartbeatMs, valueLimit = 30000, 2000
 
 local level = function() return EVERYTHING end
-local buffer, sequence = {}, 0
+local buffer, bufferedChars, bufferedAt, failed = {}, 0, nil, false
+local sequence = 0
 local ring, ringLimit = {}, 200
-local slot, written, opened, lastFlush, header
+local slot, written, header = nil, 0, ""
 local rates, contexts = {}, {}
 
 function Log.setLevelSource(source) level = source end
@@ -37,7 +38,9 @@ local function readSlot()
         if not reader then return 0 end
         local line = reader:readLine()
         reader:close()
-        return tonumber(line) or 0
+        local number = tonumber(line)
+        if number and number >= 1 and number <= slots and number == math.floor(number) then return number end
+        return 0
     end)
     return ok and value or 0
 end
@@ -47,20 +50,35 @@ local function write(name, text, append)
     local ok, done = pcall(function()
         local writer = getFileWriter(name, true, append)
         if not writer then return false end
-        writer:write(text)
+        local wrote = pcall(writer.write, writer, text)
         writer:close()
-        return true
+        return wrote
     end)
     return ok and done == true
 end
 
--- A new game session, or a full file, takes the oldest slot. Nothing grows
--- without a bound and a crash never loses the previous session's evidence.
-local function rotate()
-    slot = readSlot() % slots + 1
-    written = 0
-    write(indexFile(), tostring(slot) .. "\n", false)
-    opened = write(Log.fileName(), (header or "") .. "\n", false)
+-- Kahlua counts UTF-16 code units. The game writes UTF-8, at most three bytes per unit.
+local function byteBudget(text)
+    local nonAscii = text:gsub("[%z\1-\127]+", "")
+    return #text + 2 * #nonAscii
+end
+
+local function bounded(text)
+    if #text > flushChars then return text:sub(1, flushChars - 3) .. "..." end
+    return text
+end
+
+local function enqueue(text, now)
+    text = bounded(text)
+    if #buffer == 0 then bufferedAt = now end
+    buffer[#buffer + 1] = text
+    bufferedChars = bufferedChars + #text + 1
+    -- On a persistent write failure keep the most recent evidence.
+    while #buffer > flushLines * 2 or bufferedChars > flushChars * 3 do
+        bufferedChars = bufferedChars - #buffer[1] - 1
+        table.remove(buffer, 1)
+    end
+    return text
 end
 
 local function clock()
@@ -120,18 +138,33 @@ function Log.endJob(player) context(player).job = nil end
 
 function Log.flush()
     if #buffer == 0 then return end
-    if not slot or written > slotLimit then rotate() end
-    lastFlush = getTimestampMs()
-    opened = opened or write(Log.fileName(), (header or "") .. "\n", false)
     local text = table.concat(buffer, "\n") .. "\n"
-    if opened and write(Log.fileName(), text, true) then
-        buffer = {}
-        written = written + #text
-        return
+    local bytes = byteBudget(text)
+    if not slot then slot = readSlot() % slots + 1 end
+    if written + bytes > slotLimit then
+        slot, written = slot % slots + 1, 0
     end
-    -- Keep what a passing failure would lose, within reason.
-    while #buffer > flushLines * 2 do table.remove(buffer, 1) end
+    local append = written > 0
+    if not append then
+        text = header .. "\n" .. text
+        bytes = bytes + byteBudget(header) + 1
+    end
+    if write(Log.fileName(), text, append) and (append or write(indexFile(), tostring(slot) .. "\n", false)) then
+        written = written + bytes
+        buffer, bufferedChars, bufferedAt, failed = {}, 0, nil, false
+    else
+        -- An append can fail after writing part of the batch. Retry in a fresh slot.
+        if append then slot, written = slot % slots + 1, 0 end
+        bufferedAt, failed = getTimestampMs(), true
+    end
 end
+
+local function flushDue(now)
+    if bufferedAt and (now < bufferedAt or now - bufferedAt >= flushMs
+        or (not failed and (#buffer >= flushLines or bufferedChars >= flushChars))) then Log.flush() end
+end
+
+function Log.flushDue() flushDue(getTimestampMs()) end
 
 -- A runaway loop must be visible without becoming the log. Past the budget,
 -- lines are counted and the count is reported when the window closes.
@@ -140,8 +173,8 @@ local function admitted(name, now)
     if not rate or now < rate.at or now - rate.at >= windowMs then
         if rate and rate.dropped > 0 then
             sequence = sequence + 1
-            buffer[#buffer + 1] = string.format("%s %s #%d log.suppressed event=%s lines=%d windowMs=%d",
-                clock(), world(), sequence, name, rate.dropped, windowMs)
+            enqueue(string.format("%s %s #%d log.suppressed event=%s lines=%d windowMs=%d",
+                clock(), world(), sequence, name, rate.dropped, windowMs), now)
         end
         rate = {at=now, lines=0, dropped=0}
         rates[name] = rate
@@ -173,13 +206,11 @@ local function emit(player, name, options, fields, count)
     end
     local line = string.format("%s %s #%d %sjob%s %s", clock(), world(), sequence, entry.slot > 0 and ("p" .. entry.slot .. " ") or "",
         tostring(entry.job or "-"), body)
-    buffer[#buffer + 1] = line
+    line = enqueue(line, now)
     ring[#ring + 1] = {slot=entry.slot, line=line}
     if #ring > ringLimit then table.remove(ring, 1) end
     if options.console then print("[AutoMindful] " .. name .. (encoded ~= "" and (" " .. encoded) or "")) end
-    if options.urgent or #buffer >= flushLines or not lastFlush or now < lastFlush or now - lastFlush >= flushMs then
-        Log.flush()
-    end
+    flushDue(now)
 end
 
 -- The four severities callers use. `me` means "attach the full survivor
@@ -187,7 +218,7 @@ end
 function Log.event(player, name, ...) emit(player, name, {me=true}, {...}, select("#", ...)) end
 function Log.detail(player, name, ...) emit(player, name, {minimum=EVERYTHING}, {...}, select("#", ...)) end
 function Log.state(player, name, ...) emit(player, name, {minimum=EVERYTHING, me=true}, {...}, select("#", ...)) end
-function Log.headline(player, name, ...) emit(player, name, {me=true, console=true, urgent=true}, {...}, select("#", ...)) end
+function Log.headline(player, name, ...) emit(player, name, {me=true, console=true}, {...}, select("#", ...)) end
 
 -- Repeating the same decision is not news. Only a changed signature is
 -- logged; the previous one reports how long it held and how often it recurred.
@@ -228,7 +259,7 @@ end
 
 function Log.error(player, where, message, trace)
     print("[AutoMindful] ERROR in " .. tostring(where) .. ": " .. tostring(message))
-    emit(player, "error", {me=true, urgent=true}, {"where", where, "message", message, "trace", trace}, 6)
+    emit(player, "error", {me=true}, {"where", where, "message", message, "trace", trace}, 6)
 end
 
 -- This survivor's lines from this session, oldest first.
@@ -246,7 +277,10 @@ function Log.start(version, lifestyle)
     header = string.format("Second Nature %s | Lifestyle %s | game %s | %s", tostring(version or "?"), tostring(lifestyle or "none"),
         getCore and getCore().getVersionNumber and tostring(getCore():getVersionNumber()) or "?",
         isClient and isClient() and "multiplayer client" or "singleplayer")
-    contexts, rates, ring, slot = {}, {}, {}, nil
+    header = bounded(header)
+    contexts, rates, ring = {}, {}, {}
+    buffer, bufferedChars, bufferedAt, failed = {}, 0, nil, false
+    slot, written = readSlot() % slots + 1, 0
 end
 
 return Log

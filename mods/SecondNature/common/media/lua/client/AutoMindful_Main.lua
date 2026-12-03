@@ -55,12 +55,12 @@ if old then
     if old.playerReady then Events.OnCreatePlayer.Remove(old.playerReady) end
     if old.save then
         Events.OnSave.Remove(old.save)
-        Events.EveryOneMinute.Remove(old.save)
+        Events.EveryOneMinute.Remove(old.flushDue or old.save)
     end
     if old.autocookMenu then Events.OnFillWorldObjectContextMenu.Remove(old.autocookMenu) end
     if old.autocookTick and Events.OnPlayerUpdate then Events.OnPlayerUpdate.Remove(old.autocookTick) end
 end
-AutoMindful.uiEvents = {context=WorldMenu.fill, key=keyPressed, start=onGameStart, playerReady=ZenMoodle.onPlayerReady, save=Log.flush,
+AutoMindful.uiEvents = {context=WorldMenu.fill, key=keyPressed, start=onGameStart, playerReady=ZenMoodle.onPlayerReady, save=Log.flush, flushDue=Log.flushDue,
     autocookMenu=Autocook.fill, autocookTick=Autocook.onPlayerUpdate}
 Events.OnFillWorldObjectContextMenu.Add(Autocook.fill)
 if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(Autocook.onPlayerUpdate) end
@@ -70,4 +70,4 @@ Events.OnKeyPressed.Add(keyPressed)
 Events.OnGameStart.Add(onGameStart)
 Events.OnCreatePlayer.Add(ZenMoodle.onPlayerReady)
 Events.OnSave.Add(Log.flush)
-Events.EveryOneMinute.Add(Log.flush) -- the last lines of a quiet spell
+Events.EveryOneMinute.Add(Log.flushDue)

@@ -1,4 +1,4 @@
-# Second Nature: the safety ladder
+# Second Nature 0.18.0
 
 - **Zombies while you are away now end with a safe log-off.** With Autopilot running and you away, if zombies are close for three seconds the survivor leaves the game by the game's own Exit. In single player it saves and quits to the main menu. On a server it disconnects, which takes the character out of the world. A sound and a card come first.
 - **What it does depends on how close the zombies are and whether you are there.**

@@ -322,9 +322,19 @@ do
     vitals:render()
     local text = table.concat(D.drawn, "|")
     assert(text:find("VITALS", 1, true) and text:find("Hunger", 1, true) and text:find("70%", 1, true) and text:find("6.0 / 12", 1, true), text)
+    local all = D.byId(Metrics.all())
+    D.values.Endurance = 0.75
+    tick(vitals)
+    local endurance = vitals.rows[3]
+    assert(endurance.problem and endurance.text == "75%" and vitals:tipFor(endurance):find("Counts as a problem at or below 75%.", 1, true))
+    HudSettings.setDirection(0, all.ENDURANCE, "need")
+    tick(vitals)
+    endurance = vitals.rows[3]
+    assert(endurance.problem and endurance.text == "25%" and vitals:tipFor(endurance):find("Counts as a problem at or above 25%.", 1, true))
+    HudSettings.setDirection(0, all.ENDURANCE, "left")
+    D.values.Endurance = 0.9
     -- Losing 20 of 100 health fills an up-counting bar to 20%. Below 75 health
     -- becomes a warning above 25% lost; carried weight stays in native units.
-    local all = D.byId(Metrics.all())
     HudSettings.setDirection(0, all.health, "need")
     D.health = 80
     tick(vitals)

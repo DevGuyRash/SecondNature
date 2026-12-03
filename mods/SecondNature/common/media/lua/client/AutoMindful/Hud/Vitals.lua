@@ -661,8 +661,8 @@ function Vitals:tipFor(row)
         local shown = metric.ideal and (metric.format(metric.ideal + row.warn, player) .. " or " .. metric.format(metric.ideal - row.warn, player))
             or (row.flipped and metric.percent and Metrics.text(metric, row.warn, true, player)) or metric.format(row.warn, player)
         local down = HudSettings.direction(self.playerNum, metric) == "left"
-        local words = metric.ideal and "Counts as a problem past " or (down and "Counts as a problem below " or "Counts as a problem above ")
-        lines[#lines + 1] = {{words .. shown .. ".", c.faint}}
+        local side = metric.ideal and "past" or Metrics.warningSide(metric, down)
+        lines[#lines + 1] = {{"Counts as a problem " .. side .. " " .. shown .. ".", c.faint}}
     end
     lines[#lines + 1] = {{"Right-click for options. Hold to move.", c.faint}}
     return Theme.rich(lines)

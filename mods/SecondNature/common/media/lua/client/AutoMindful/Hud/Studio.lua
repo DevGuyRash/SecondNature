@@ -618,8 +618,7 @@ function Studio:drawWarning(item, y, look)
         words = "more than " .. string.format("%g", math.floor(degrees * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and (celsius and " C" or " F") or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
     else
-        -- As the panel reads it: a bar full when fine is a problem below the line.
-        words = (down and "below " or "above ") .. Metrics.text(metric, warn, flipped, self.player)
+        words = Metrics.warningSide(metric, down) .. " " .. Metrics.text(metric, warn, flipped, self.player)
     end
     item.words, item.wordsRevision = words, HudSettings.revision
     local ww = Theme.width(words, font)

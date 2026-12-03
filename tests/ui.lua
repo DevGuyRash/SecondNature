@@ -419,6 +419,11 @@ local cells = {}
 for _, row in ipairs(rows(window, "columns")) do cells[row.label] = row.cells[1].text .. "/" .. row.cells[2].text end
 assert(cells.Food == "30 min/4 h" and cells.Drink == "1 h/Running tap", cells.Drink)
 assert(text(window):find("It will be bandaged", 1, true))
+assert(setting(window, "Helping while you play").tip:find("after 15 seconds without input; moving or a key ends it.", 1, true))
+Options.set("recoveryAway", 1)
+window:invalidate(true)
+assert(setting(window, "Helping while you play").tip:find("after 1 minute without input", 1, true))
+Options.set("recoveryAway", 2)
 click(window, setting(window, "Helping while you play"))
 assert(awayCalls[1] == true and setting(window, "Looking after everything"))
 click(window, setting(window, "Looking after everything")); assert(awayCalls[2] == false)

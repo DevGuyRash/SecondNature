@@ -728,6 +728,11 @@ local function past(metric, value, line)
     return value > line
 end
 
+function Metrics.warningSide(metric, down)
+    local side = down and "below" or "above"
+    return metric.falling and ("at or " .. side) or side
+end
+
 -- How far into its moodle a value is: 0 none, 1..4 the tier, from the lines.
 function Metrics.tier(metric, value)
     if not metric.lines or not value then return 0 end

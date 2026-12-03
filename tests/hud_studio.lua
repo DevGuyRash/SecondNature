@@ -306,11 +306,14 @@ do
     D.drawn = {}
     frame()
     local text = table.concat(D.drawn, "|")
-    assert(text:find("below 75%", 1, true), text)
+    assert(text:find("Overall Body Health|below 75%|", 1, true) and text:find("Endurance|at or below 75%|", 1, true), text)
     HudSettings.setDirection(0, all.health, "need")
+    HudSettings.setDirection(0, all.ENDURANCE, "need")
     D.drawn = {}
     frame()
-    assert(table.concat(D.drawn, "|"):find("above 25%", 1, true))
+    text = table.concat(D.drawn, "|")
+    assert(text:find("Overall Body Health|above 25%|", 1, true) and text:find("Endurance|at or above 25%|", 1, true), text)
+    HudSettings.setDirection(0, all.ENDURANCE, "left")
     local health = item(function(it) return it.kind == "warning" and it.metric.id == "health" end)
     assert(not studio:tipText(health):find("counts down", 1, true))
     HudSettings.setDirection(0, all.health, "left")

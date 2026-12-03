@@ -773,7 +773,7 @@ local function exactTransfer(player, item, source, target)
     return action
 end
 
-function Supplies.transfer(player, item, careLoan)
+function Supplies.transfer(player, item, careLoan, beforeQueue)
     local source = item:getContainer()
     if source == player:getInventory() then return true end
     if not player:getInventory():hasRoomFor(player, item) then return false end
@@ -789,6 +789,10 @@ function Supplies.transfer(player, item, careLoan)
             return Supplies.careLoanAllowed(player, careLoan, true)
         end) then return false end
     elseif not guardStorageAction(player, action, source) then return false end
+    if beforeQueue then
+        if not action:isValid() or action.dontAdd then return false end
+        beforeQueue()
+    end
     ISTimedActionQueue.add(action)
     return true
 end

@@ -40,15 +40,26 @@ function Fetch.present(entry)
 end
 
 -- Queues the pickup; the survivor must already be beside it.
-function Fetch.queue(player, entry)
+function Fetch.queue(player, entry, beforeQueue)
     local inventory = player:getInventory()
     if entry.world and not isClient() then
         local menu = ISWorldObjectContextMenu
         local time = menu and menu.grabItemTime and menu.grabItemTime(player, entry.world) or 50
+        if beforeQueue then
+            local square = onSquare(entry.world)
+            if not square or square:isBlockedTo(player:getSquare()) or not inventory:hasRoomFor(player, entry.item) then return false end
+            -- The stock constructor merges into the last pickup as soon as it runs.
+            beforeQueue()
+        end
         return ISTimedActionQueue.add(ISGrabItemAction:new(player, entry.world, time))
     end
     local from = entry.world and entry.item:getContainer() or entry.container
-    return ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, entry.item, from, inventory))
+    local action = ISInventoryTransferUtil.newInventoryTransferAction(player, entry.item, from, inventory)
+    if beforeQueue then
+        if action.ignoreAction or not action:isValid() or action.dontAdd then return false end
+        beforeQueue()
+    end
+    return ISTimedActionQueue.add(action)
 end
 
 -- Every item lying on a square, the items inside bags lying there, and what

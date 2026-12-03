@@ -196,6 +196,57 @@ local function wounded(p,list)
     end
 end
 do
+    local option=O.takeOver
+    O.takeOver=function() return true end
+    for _,case in ipairs({"bleeding","bag","no room","refused transfer","no dressing","present","being treated","combat","asleep","first aid off"}) do
+        local p=survivor()
+        local wound=part({blood=true,open=true})
+        wounded(p,{wound})
+        local dressing=case~="no dressing" and bandage(p,"Bandage")
+        if case=="bag" or case=="no room" or case=="refused transfer" then
+            local bag=T.container()
+            bag.root=p.inventory
+            T.add(p.inventory,T.item("InventoryContainer",{inventory=bag}))
+            T.remove(p.inventory,dressing)
+            T.add(bag,dressing)
+            p.inventory.full=case=="no room"
+            p.inventory.reject=case=="refused transfer"
+        end
+        local work=T.action(p,"ISReadABook")
+        if case=="being treated" then
+            work=T.action(p,"ISApplyBandage")
+            work.otherPlayer,work.bodyPart=p,wound
+        end
+        if case=="combat" then p.zombies,p.chasing=1,1 end
+        local setting=O.firstAid
+        if case=="first aid off" then O.firstAid=function() return false end end
+        Q.add(work)
+        begin(p)
+        p.asleep=case=="asleep"
+        if case~="present" then C.setAway(p,true) end
+        seconds(p,12)
+        if case=="bleeding" or case=="bag" then
+            if case=="bag" then
+                local transfer=queue(p)[1]
+                assert(transfer and transfer.Type=="ISInventoryTransferAction" and transfer:isValid(),"A bagged dressing is transferred first")
+                transfer:perform()
+                assert(dressing:getContainer()==p.inventory)
+                seconds(p,3)
+            end
+            local aid=queue(p)[1]
+            assert(work.stopped and aid and aid.Type=="bandage" and aid.item==dressing,"The foreign job yields to a real dressing")
+            aid:perform()
+            assert(wound.cover and not wound.blood,"The dressing stops the bleeding")
+        else
+            assert(queue(p)[1]==work and not work.stopped and not wound.cover,case..": leave the running job alone")
+        end
+        C.stop(p)
+        O.firstAid=setting
+    end
+    O.takeOver=option
+end
+passed("away and bleeding, a runnable dressing interrupts work while unavailable care, active care, combat and the player keep the queue")
+do
     local p=survivor()
     local arm,leg=part({open=true,scratch=true}),part({blood=true,open=true})
     wounded(p,{arm,leg})

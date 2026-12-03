@@ -420,7 +420,7 @@ end
 -- done (state[list] holds the loans). Lying on the floor: picked up as the
 -- game does, which needs no loot window to have listed it. No room, or the
 -- game will not move it: held back a while, so something else may serve.
-local function takeAll(player, state, now, entries, message, list)
+local function takeAll(player, state, now, entries, message, list, interrupt)
     local queued = P.ownBatch(player, state, "firstaid", message, function()
         for _, entry in ipairs(entries) do
             local loan = P.loanFor(player, state, entry.item)
@@ -435,9 +435,8 @@ local function takeAll(player, state, now, entries, message, list)
             if entry.entry.world and player:getInventory():hasRoomFor(player, entry.item) then
                 -- Several grabs merge into one action: whether each was
                 -- taken is read afterwards, from the inventory.
-                Fetch.queue(player, entry.entry)
-                taken = true
-            else taken = Supplies.transfer(player, entry.item, loan) end
+                taken = Fetch.queue(player, entry.entry, interrupt) ~= false
+            else taken = Supplies.transfer(player, entry.item, loan, interrupt) end
             if not taken then
                 state.rejected[entry.item:getID()] = now + 60000
                 if loan then loan.defer = nil end
@@ -449,11 +448,20 @@ local function takeAll(player, state, now, entries, message, list)
 end
 
 -- Walks beside what a job takes; first aid's walk back starts from here.
-local function walkFor(player, state, now, step, message)
+local function walkFor(player, state, now, step, message, interrupt)
     local from = player:getSquare()
     -- Bags set down for a practice go back on before any walk away from them.
     if P.bagsHold(state) then return false end
-    local queued = P.ownBatch(player, state, "firstaid", message, function() luautils.walkAdj(player, step.square, true) end)
+    local queued = P.ownBatch(player, state, "firstaid", message, function()
+        if not interrupt then luautils.walkAdj(player, step.square, true); return end
+        local square = luautils.getCorrectSquareForWall(player, step.square)
+        local adjacent = AdjacentFreeTileFinder.Find(square, player)
+        if adjacent then
+            local walk = ISWalkToTimedAction:new(player, adjacent)
+            interrupt()
+            ISTimedActionQueue.add(walk)
+        end
+    end)
     -- Nothing to walk: a wall between, or no free square beside it.
     if not queued then state.rejected[step.entry.item:getID()] = now + 60000; FirstAid.forget(player)
     elseif not state.aidOrigin and not state.excursion and from then state.aidOrigin = {x = from:getX(), y = from:getY(), z = from:getZ()} end
@@ -484,7 +492,7 @@ function Recovery.aidOutcome(player, state, focus, missing, now)
     return {message = message, at = now, parts = #names > 0 and table.concat(names, ",") or "all", left = #left}
 end
 
-function Recovery.firstAid(player, state, now)
+function Recovery.firstAid(player, state, now, interrupt)
     -- Dressing work nobody carries on (Autopilot switched off, Auto All in
     -- charge, or no calm moment for a while): its borrowed things go home.
     if state.dressBusy and (not state.recovery or Coexist.owner(player) or (not state.dressTry and (not state.dressSeen
@@ -514,13 +522,14 @@ function Recovery.firstAid(player, state, now)
     local medical = other and medicalJobs[other:match("%(([%w_]+)%)")]
     local step, missing = FirstAid.plan(player, {radius = reach(state) and Options.searchRadius() or 0,
         rejected = state.rejected, now = now, hurry = guarded or medical, only = focus and focus.parts,
-        onlyBleeding = treat and not focus, keep = state.aidUncovered,
+        onlyBleeding = interrupt ~= nil or treat and not focus, keep = state.aidUncovered,
         choice = function(part) return focus and focus.choices and focus.choices[part] end,
         blocked = function(part)
             if state.aidUncovered and state.aidUncovered[part] then return false end
             local held = state.aidHeld and state.aidHeld[part]
             return held ~= nil and now < held.at and held.at - now <= setbackLimitMs
         end})
+    if interrupt and not (step and step.urgent) then return false end
     releaseAid(state, step and step.uses)
     state.aidIdle = step == nil or nil
     if not step then
@@ -577,15 +586,18 @@ function Recovery.firstAid(player, state, now)
     local message = FirstAid.describe(step)
     local queued
     if step.kind == "take" then
-        queued = takeAll(player, state, now, step.entries, message, "aidLoans")
+        queued = takeAll(player, state, now, step.entries, message, "aidLoans", interrupt)
         if not queued then state.aidNext = now + aidRetryMs end
     elseif step.kind == "walk" then
-        queued = walkFor(player, state, now, step, message)
+        queued = walkFor(player, state, now, step, message, interrupt)
         if not queued then state.aidNext = now + aidRetryMs end
     else
         queued = P.ownBatch(player, state, "firstaid", message, function()
             local action = FirstAid.action(player, step)
-            if action then ISTimedActionQueue.add(action) end
+            if action and (not interrupt or action:isValid()) then
+                if interrupt then interrupt() end
+                ISTimedActionQueue.add(action)
+            end
         end)
     end
     local item = step.item or step.tool or step.thread or step.plank or step.alcohol or step.rag or step.herb

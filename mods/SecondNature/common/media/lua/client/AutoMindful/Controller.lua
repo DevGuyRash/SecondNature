@@ -89,6 +89,10 @@ end
 -- Called both by normal polling and at the native stop boundary. A real
 -- Escape in the world is a stop; Escape dismissing an inspection is not.
 local function sampleInspection(player, state, queue, now)
+    if state.pausedReload and not (state.active and state.recovery) then
+        Presence.observe(player,now)
+        state.contextVisible=ActionYield.contextOpen(player)
+    end
     if state.uiQueueHead ~= queue[1] or (state.paperMapOpen and player:pressedCancelAction()) then
         state.windowChecked = nil
     end
@@ -4954,7 +4958,7 @@ local function takeOverPlan(player,state,now)
 end
 
 function Controller.takeOverBlocked(player,state,now)
-    return Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
+    return player:isAsleep() or Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
         or (player:isPlayerMoving() and not ActionYield.foreignMoving(player,queueFor(player),state)) or state.walkTakenOver
         or state.aimStarted or player:isAiming() or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse()
         or Danger.read(player)=="engaged"
@@ -4999,6 +5003,7 @@ end
 function Controller.betweenActions(player,state,queue,now)
     state.takeOver=Options.takeOver and Options.takeOver() or false
     if Controller.holdQueue(player,state,queue,now) then return true end
+    if state.takeOver and Coexist.reloading(player,queue) and Controller.takeOver(player,state,queue,now) then return true end
     local between=Options.careBetween()
     local severe=Interject.severe(player,state)
     local placed=(between or severe) and Recovery.between(player,state,queue,now,not between and 3 or nil)
@@ -5006,7 +5011,8 @@ function Controller.betweenActions(player,state,queue,now)
 end
 
 function Controller.takeOver(player,state,queue,now,placed)
-    if not state.takeOver or state.guard then return false end
+    local bleeding=state.guard and state.guard.level=="bleeding"
+    if not state.takeOver or (state.guard and not bleeding) then return false end
     local watch=state.takeOverWatch
     if watch and now>=watch.at and now<watch.at+watch.waitMs then return false end
     if Controller.takeOverBlocked(player,state,now) then return false end
@@ -5017,7 +5023,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     -- A bite or sip placed this very tick is on its way.
     if placed then return false end
     if not Presence.away(player,now) then state.takeOverStall=nil; return false end
-    if not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
+    if not bleeding and not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodDue(player) then return false end
     local food,water=Needs.level(player,"food"),Needs.level(player,"water")
     local intake,at=ActionYield.firstIntake(queue)
     -- Being eaten or drunk right now: left to finish.
@@ -5026,34 +5032,40 @@ function Controller.takeOver(player,state,queue,now,placed)
         if action:isStarted() and not action.autoMindfulFinished then state.takeOverStall=nil; return false end
     end
     if intake or state.interject then
-        -- A bite, sip or meal is on its way, behind the running action: it gets a bounded
-        -- time to be reached. Past it the head counts as stalled, whatever it is (a
-        -- transfer, a book): a head that has not changed for that long has not progressed.
+        -- A prerequisite finishing brings the meal closer. A producer inserting its
+        -- successor ahead of the same meal has made no progress toward feeding the survivor.
         local key=intake or state.interject
         local stall=state.takeOverStall
-        if not stall or stall.key~=key or stall.head~=head or now<stall.since then state.takeOverStall={key=key,head=head,since=now}; return false end
+        if not stall or stall.key~=key or (at and stall.at and at<stall.at) or now<stall.since then
+            state.takeOverStall={key=key,at=at,since=now}
+            return false
+        end
         if now-stall.since<Tune.biteStallMs then return false end
     else state.takeOverStall=nil end
     -- Only with something to do instead.
     if state.takeOverPlanAt and now>=state.takeOverPlanAt and now-state.takeOverPlanAt<1000 then return false end
     state.takeOverPlanAt=now
-    local plan=takeOverPlan(player,state,now)
-    if not plan or not ActionYield.canClearHead(player,head) then return false end
-    local reason=(food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
-    -- Our own bite right behind the stalled head: only the head goes, and the bite is next.
-    local cleared=intake and intake.autoMindfulInterject and at==2 and ActionYield.stopHeadForBite(player,state) or 0
-    if cleared==0 then
-        -- Everything queued goes. Somebody else's meal or dose waiting behind the stalled
-        -- head has not started, and what it leans on (a transfer, a drop that makes room, a
-        -- merged move) cannot be told apart reliably from the outside: Autopilot fetches the
-        -- food itself instead, so nothing is left half done. What is being eaten is never
-        -- reached here.
+    if not ActionYield.canClearHead(player,head) then return false end
+    local plan=bleeding and "firstaid" or takeOverPlan(player,state,now)
+    if not plan then return false end
+    local reason=bleeding and "away-bleeding" or (food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
+    local cleared=0
+    local function clearWork()
+        if cleared>0 then return end
         cleared=#queue
-        ISTimedActionQueue.clear(player)
+        if not Coexist.pauseReload(player,state,queue,plan) then ISTimedActionQueue.clear(player) end
+        state.interject,state.interjectNext=nil,nil
+    end
+    if bleeding then
+        -- Interrupt only once first aid can enqueue treatment or obtain its supplies.
+        if not Recovery.firstAid(player,state,now,clearWork) then return false end
+    elseif intake and intake.autoMindfulInterject and at==2 and not Coexist.reloading(player,queue) then
+        cleared=ActionYield.stopHeadForBite(player,state)
+    end
+    if cleared==0 then
+        clearWork()
         state.pending=nil
         state.takeOverHold={at=now,clears=0}
-        -- Our own bite cleared with the rest is no failed bite: no blocked wait before the next.
-        state.interject,state.interjectNext=nil,nil
     end
     state.takeOverStall=nil
     -- A takeover that led to no care at all waits longer the next time.
@@ -5076,7 +5088,7 @@ function Controller.finishAwayCare(player,state,queue,now)
     local trip=state.excursion
     local need=(state.pending and state.pending.reliefNeed) or state.supplyKind or (trip and trip.stage=="outbound" and trip.kind)
     if need=="hunger" then need="food" elseif need=="literature" then need="boredom" end
-    if not ((need=="food" or need=="water") and Needs.due(player,need)
+    if not (state.aidTry and state.aidTry.step.urgent or (need=="food" or need=="water") and Needs.due(player,need)
             or (need=="boredom" or need=="unhappiness") and Recovery.moodDue(player,need)) then return false end
     for index=2,#queue do
         local waiter=queue[index]

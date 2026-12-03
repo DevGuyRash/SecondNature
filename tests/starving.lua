@@ -1502,6 +1502,27 @@ test("a stalled head of any type ahead of a carried bite or an Open and Eat is c
         C.stop(p)
     end
 end)
+test("a producer inserting each successor ahead of a starving survivor's meal yields until the meal is eaten",function()
+    queueMocks()
+    local p=busy(4,0,{crate=false,head="crafting"})
+    local snack=T.add(p.inventory,T.item("Food"))
+    present(p); away(p)
+    local finished=0
+    for second=1,30 do
+        step(p,1000)
+        local a=head(p)
+        if a and a.Type=="crafting" and second%2==0 then
+            Q.addAfter(a,T.action(p,"crafting"))
+            a:perform()
+            finished=finished+1
+        elseif a and a.Type~="crafting" and a:isValid() then a:perform() end
+    end
+    assert(finished>=2,"Multiple foreign actions finished ahead of the same meal")
+    assert(not snack.container and count(p,"eat")==1 and p.values.HUNGER<.5,"The meal finishes despite the repeated insertion")
+    C.stop(p)
+    Q.addAfter=nil
+end)
+
 test("a head that keeps changing is progressing: a chain of short actions is not a stall, and the bite is eaten between them",function()
     queueMocks()
     local p,foreign=busy(4,0,{crate=false,head="chop"})

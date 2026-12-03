@@ -15,6 +15,7 @@ local real=require "AutoMindful/Nearby"
 for key,value in pairs(real) do stub[key]=value end
 package.loaded["AutoMindful/Nearby"]=stub
 local Options=require "AutoMindful/Options"
+local Recovery=require "AutoMindful/Recovery"
 local Places=require "AutoMindful/Places"
 local ScoutMemory=require "AutoMindful/ScoutMemory"
 Options.searchNearby=function() return true end
@@ -107,6 +108,101 @@ do
 end
 print("PASS food only in a pantry a floor down: a trip downstairs and back")
 
+local function firstReturn(p,mode,afterTick)
+    local origin=p:getSquare()
+    assert(C.start(p,mode,true))
+    if mode=="recovery" then Recovery.setAway(p,C.stateFor(p),true) end
+    local downstairs=false
+    for _=1,100 do
+        T.tick(p)
+        if afterTick then afterTick() end
+        if p:getSquare():getZ()==0 then downstairs=true end
+        if downstairs and p:getSquare()==origin then return end
+    end
+    error("the survivor did not go downstairs and return to the original upstairs tile")
+end
+
+-- An upstairs survivor eats three small eggs downstairs, checks the unopened
+-- cupboards for reading, and returns the borrowed book before going home once.
+for _,client in ipairs({false,true}) do
+    T.client=client
+    newHouse()
+    local p=survivor(1,1,1)
+    p.values.HUNGER,p.values.BOREDOM=.28125,40
+    local fridge,empty,books=shelf(8,1,0),shelf(5,1,0,false),shelf(2,1,0,false)
+    p.available={fridge,empty,books}
+    for _=1,3 do T.add(fridge,T.item("Food",{fullType="Base.Egg",hunger=-.09375,baseHunger=-.09375,calories=70})) end
+    local book
+    local refresh=p.lootPage.refreshBackpacks
+    function p.lootPage.refreshBackpacks()
+        refresh()
+        for _,c in ipairs(p.nearby or {}) do
+            if not c.explored then
+                c.explored=true
+                if c==books then book=T.add(books,T.item("Literature",{boredom=-40})) end
+            end
+        end
+    end
+    firstReturn(p,"recovery")
+    assert(#fridge.items==0 and math.abs(p.values.HUNGER)<.000001,"all three eggs eaten on the first trip")
+    assert(empty.explored and book and books:contains(book) and hasHistory(p,"read"),"scouted both cabinets, read and returned the book before the first trip home")
+    assert(walkCount(p)==4,"three downstairs stops and one return")
+    C.stop(p)
+    T.client=false
+end
+print("PASS three eggs from the downstairs fridge, two cupboard inspections and a borrowed book on a single trip")
+
+-- Finishing the first fridge does not end the trip when the next food is
+-- across the kitchen. The book's smaller effect leaves a second book useful.
+do
+    newHouse()
+    local p=survivor(1,1,1)
+    p.values.HUNGER,p.values.BOREDOM=.375,55
+    local fridge,pantry=shelf(2,1,0),shelf(8,1,0)
+    p.available={fridge,pantry}
+    for _,c in ipairs({fridge,pantry,pantry}) do T.add(c,T.item("Food",{hunger=-.125,baseHunger=-.125})) end
+    local first=T.add(pantry,T.item("Literature",{boredom=-20,data={literatureTitle="One"}}))
+    local second=T.add(pantry,T.item("Literature",{boredom=-20,data={literatureTitle="Two"}}))
+    firstReturn(p,"meditation")
+    assert(walkCount(p)==3,"two downstairs stops and one return")
+    assert(p.values.HUNGER==0 and p.values.BOREDOM==15,"three portions eaten and two different books read")
+    assert(pantry:contains(first) and pantry:contains(second) and #pantry.items==2,"both books returned to their shelf")
+    C.stop(p)
+end
+print("PASS food from two downstairs stops and two books read and returned before the first trip home")
+
+do
+    newHouse()
+    local p=survivor(1,1,1)
+    p.values.HUNGER=.375
+    local fridge,drinks=shelf(8,1,0),shelf(2,1,0)
+    p.available={fridge,drinks}
+    for _=1,3 do T.add(fridge,T.item("Food",{hunger=-.125,baseHunger=-.125})) end
+    T.add(drinks,T.water({thirst=-.5}))
+    local thirsty=false
+    firstReturn(p,"recovery",function()
+        if not thirsty and hasHistory(p,"eat") then p.values.THIRST=.25; thirsty=true end
+    end)
+    assert(thirsty and p.values.HUNGER==0 and p.values.THIRST==0)
+    assert(walkCount(p)==3,"finish the eggs in reach before walking to the drink, then go home once")
+    C.stop(p)
+end
+print("PASS thirst developing at the fridge adds a stop after the remaining eggs without retracing the route")
+
+do
+    newHouse()
+    local p=survivor(1,1,1)
+    p.values.HUNGER=.75
+    local fridge=shelf(6,1,0)
+    p.available={fridge}
+    for _=1,10 do T.add(fridge,T.item("Food",{hunger=-.0625,baseHunger=-.0625})) end
+    firstReturn(p,"recovery")
+    assert(walkCount(p)==2 and #fridge.items==2 and p.values.HUNGER==.25,
+        "after eight helpful small servings, finish this outing even though more food remains")
+    C.stop(p)
+end
+print("PASS an ample fridge still has a bounded outing and exact return")
+
 -- ----------------------------------- empty containers are decided, not looped on (MP client)
 do
     newHouse()
@@ -180,7 +276,6 @@ end
 print("PASS nothing known in the loaded rooms: the survivor walks to the place's unloaded ground, looks, comes home and says so")
 
 -- ================================================================ review findings
-local Recovery=require "AutoMindful/Recovery"
 
 -- 1. A search for a supply (an unopened container, a walk through the rooms) is never essential, even
 -- at Critical hunger; the way to known food for someone dying is.

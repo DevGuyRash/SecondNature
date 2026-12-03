@@ -1894,7 +1894,8 @@ function Controller.scoutRelief(state,kind,partial)
     local trip=state.excursion
     if trip and trip.stage=="care" then
         if trip.intake and trip.intake.kind==kind then trip.intake=nil end
-        if partial then state.careNeeds[kind]=true else trip.outing.served[kind]=true end
+        if not partial then trip.outing.served[kind]=true
+        elseif kind=="food" or kind=="water" then state.careNeeds[kind]=true end
         trip.outing.turns=trip.outing.turns+1
         trip.stage,trip.openedWindow="errands",nil
     end
@@ -1972,9 +1973,10 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
         state.travelScan[kind] = {square=square, radius=radius, onlyWorldWater=onlyWorldWater,
             critical=critical, time=now, target=target}
     end
+    local continuingSearch=trip and trip.kind==kind and trip.target and trip.target.unknown
     if target and target.unknown and (not Recovery.mayExplore(player,state,kind,now) or Controller.scoutCooling(player,state,kind,now)
             -- A walk already admitted keeps its admission for every waypoint after the first.
-            or not (trip and trip.exploring) and (critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind))) then return nil end
+            or not continuingSearch and (critical and not state.desperate or Controller.yieldUnknownScout(player,state,target,kind))) then return nil end
     return target
 end
 
@@ -2101,17 +2103,18 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     if not here then return false end
     local prior=state.excursion
     if Controller.scoutEgress(player,state,kind,target,here) then return true end
-    -- A walk through the place's rooms may go on to the next stop, on any floor of the place.
-    if prior and not prior.exploring then
+    -- Supply stops come from Nearby.find inside the original building or outdoor radius.
+    -- Lifestyle fixtures have their own search and a separate square to stand on.
+    if prior and selectedCare then
         local origin,radius=prior.origin,math.min(prior.outing.radius,Options.searchRadius())
         local dx,dy=target.square:getX()-origin.x,target.square:getY()-origin.y
-        if target.unknown or target.square:getZ()~=origin.z or dx*dx+dy*dy>radius*radius
+        if target.square:getZ()~=origin.z or dx*dx+dy*dy>radius*radius
                 or not LifestyleCare.frontInRange(selectedCare,origin.x,origin.y,origin.z,radius) then return false end
     end
     state.excursion = {origin = prior and prior.origin or state.parkedTrip and state.parkedTrip.origin or rememberOrigin(player, here), target = target, kind = kind,
         resumeSpeed = prior and prior.resumeSpeed, outing = prior and prior.outing or {served={},learned={},turns=0,radius=Options.searchRadius()}, indirect=prior~=nil,
         onlyWorldWater = onlyWorldWater, waterObject = waterObject, careTarget = selectedCare, exactStorage = exact, stage = "outbound",
-        exploring = prior and prior.exploring or target.explore~=nil or nil}
+        desperate = prior and prior.kind==kind and prior.desperate or nil}
     state.travelScan = nil
     if target.unknown and not target.explore and ((target.part and Storage.vehicleAccessible(player, target.part))
             or (not target.part and here and here:getZ()==target.square:getZ() and here:canReachTo(target.square))) then
@@ -2180,10 +2183,8 @@ local function beginExcursion(player,state,kind,onlyWorldWater,selectedCare,skip
     if not trip and not state.travelPeek and not Recovery.mayTravel(player,state,kind,getTimestampMs()) then return false end
     state.travelRejected=state.travelRejected or {}
     if trip then
-        -- A follow-up may only use a known stop. Never start the speculative
-        -- inspection/retry loop from another stop.
         local target=selectedCare or nearbyTarget(player,state,kind,onlyWorldWater,true)
-        return target and not target.unknown and tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target) or false
+        return target and (not confirmedOnly or not target.unknown) and tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target) or false
     end
     -- Bound native admissions per update. A single rejected ordinary source
     -- must not be reported as “no water” while another known source exists.
@@ -3446,7 +3447,7 @@ function Controller.exploreSettle(player,state,trip,now)
 end
 
 -- At a witnessed stop, share the same owned supply/fixture admission as
--- normal care. No sleep, speculative loot, practice, or waiting in the field.
+-- normal care. Choose known supplies before looking into another container.
 -- Reopen a need only for measurably incomplete portions. Eight witnessed turns
 -- bound a pantry of tiny snacks or needs fluctuating in multiplayer.
 function Controller.continueErrands(player,state,now)
@@ -3464,23 +3465,31 @@ function Controller.continueErrands(player,state,now)
         end
         return queued and (state.phase~="seated" or state.pending~=nil)
     end
-    local function stock(kind,urgent)
+    local function stock(kind,urgent,localOnly)
         local renewed=urgent and Needs.due(player,kind)
         return (not served[kind] or renewed) and (kind~="food" or not full)
-            and admitted(supply(player,state,kind,kind=="water" and full,nil,nil,true,trip.stage=="urgent"))
+            and admitted(supply(player,state,kind,kind=="water" and full,nil,nil,true,localOnly or trip.stage=="urgent"))
     end
     local function needs(kind)
         local value=stat(player,kind=="water" and "THIRST" or "HUNGER")
         return Needs.due(player,kind) or (state.careNeeds[kind] and value>(state.recovery and recoveryPolicy.remainder or Needs.residualThreshold))
     end
+    local function intake(water,food,urgent)
+        if water and food and (stock("water",urgent,true) or stock("food",urgent,true)) then return true end
+        return water and stock("water",urgent) or food and stock("food",urgent) or false
+    end
     local urgentWater,urgentFood=criticalNeed(player,"water"),criticalNeed(player,"food")
     if urgentWater or urgentFood then
-        if urgentWater and stock("water",true) then return true end
-        if urgentFood and stock("food",true) then return true end
-        return false -- home has the normal missing-resource/wait/fallback policy
+        if intake(urgentWater,urgentFood,true) then return true end
+        -- Only continue a blind search already admitted for the critical need.
+        if trip.stage=="errands" and trip.target and trip.target.unknown and Danger.read(player)=="clear"
+                and ((trip.kind=="food" and urgentFood and not full) or (trip.kind=="water" and urgentWater)) then
+            return beginExcursion(player,state,trip.kind,trip.kind=="water" and full)
+        end
+        return false
     end
     if state.lowHealth then
-        return needs("water") and stock("water") or needs("food") and stock("food") or false
+        return intake(needs("water"),needs("food"))
     end
     if trip.stage=="urgent" then return false end
     if (state.recovery or state.backgroundPractice) and not trip.openedWindow then
@@ -3491,7 +3500,7 @@ function Controller.continueErrands(player,state,now)
     local bedtime=sleepReadiness(player,state)
     if sleepAdmitted(bedtime) or bedtime=="dialog"
             or state.cycle and atSkillGoal(player,state) then return false end
-    if needs("water") and stock("water") or needs("food") and stock("food") then return true end
+    if intake(needs("water"),needs("food")) then return true end
     if Recovery.refill(player,state,now) then
         trip.stage,trip.localErrand="care",true
         if trip.walkTiming then trip.walkTiming.invalid=true end
@@ -3510,26 +3519,28 @@ function Controller.continueErrands(player,state,now)
     local meditation=state.tierGoal and state.tierGoal.kind=="meditation"
         or state.cycle and state.mode~="yoga" and (state.backgroundPractice or levels(player)<10)
         and not (state.cycle.owed=="yoga" and yogaAdmission(player).ready and meditationGate(player).kind~="boredom")
-    return (state.recovery or meditation or bedtime) and stat(player,"BOREDOM")>=(state.recovery and recoveryPolicy.readAt or 20)
-        and not player:tooDarkToRead() and stock("literature") or false
+    local boredom=(state.recovery or meditation or bedtime) and not served.literature and not player:tooDarkToRead()
+        and stat(player,"BOREDOM") or 0
+    if boredom>=(state.recovery and recoveryPolicy.readAt or 20) and stock("literature") then return true end
+    return Danger.read(player)=="clear" and Controller.lookInside(player,state,boredom)
 end
 
--- Recovery has no owed XP turn. Only consider blind inspection (and the walk through the rooms) after
--- known care and optional native relief have both had their opportunity.
+-- Use an unopened container or an unvisited room only for an outstanding need.
 function Controller.lookInside(player,state,boredom)
     if not Options.searchNearby()
             or state.noConfirmedFood and Controller.hungerOpportunity(player,state) then return false end
     state.recoveryUnknown=true
     local started=false
+    local served=state.excursion and state.excursion.outing.served
     for _,kind in ipairs({"water","food","literature"}) do
         local wanted=kind=="literature" and boredom>=20
             or kind=="water" and Needs.due(player,"water")
             or kind=="food" and Needs.due(player,"food")
                 and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)<3
         local worldOnly=kind=="water" and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
-        if wanted then
+        if wanted and not (served and served[kind]) then
             local target=nearbyTarget(player,state,kind,worldOnly)
-            if target and target.unknown then started=beginExcursion(player,state,kind,worldOnly); if started then break end end
+            if target and target.unknown then started=tryExcursion(player,state,kind,worldOnly,nil,target); if started then break end end
         end
     end
     state.recoveryUnknown=nil
@@ -4401,8 +4412,9 @@ local function finishPending(player, state, now)
             end
             if completed then
                 local kind=state.supplyKind
-                local partial=not verifiedGoal and ((kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
-                    or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold))
+                local partial=kind=="literature" and (state.recovery or meditationGate(player).kind=="boredom")
+                    or not verifiedGoal and ((kind=="food" and stat(player,"HUNGER")<before.hunger-Consumables.restoredThreshold)
+                        or (kind=="water" and stat(player,"THIRST")<before.thirst-Consumables.restoredThreshold))
                 Controller.scoutRelief(state,kind,partial)
                 -- Read as it completes, before the game adds any back: drunk
                 -- or eaten down to (next to) nothing is the need met, whatever
@@ -5520,9 +5532,13 @@ function Controller.update(player)
             and "no-usable-stock-confirmed-before-timeout" or "selected-supply-unusable"))
             .." retry="..retry)
         state.travelScan = nil
-        state.careNotice = trip.waterObject and "The selected water source was not usable. Returning before trying another source."
-            or "This container did not confirm a usable supply. Returning before trying another source."
+        state.careNotice = trip.waterObject and "The selected water source was not usable."
+            or "This container did not confirm a usable supply."
         trip.stage = "care"
+        if trip.target.unknown and not inspectReason then
+            trip.stage,trip.openedWindow="errands",true
+            trip.outing.turns=trip.outing.turns+1
+        end
         Nearby.invalidate(player)
     end
     local endedTraining = state.pending and trainingPhase(state.phase)

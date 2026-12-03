@@ -630,7 +630,8 @@ function Firearms.insertStep(ctx, setup)
     local player, gun = ctx.player, setup.gun
     local unitMs = seedMs("insert", ctx)
     local tally = {n = 0}
-    local sets = isClient() and 1 or math.max(1, math.min(40, math.ceil(15000 / unitMs)))
+    -- On a client a batch is five turns, not one: the 1.35 s opening after every batch is 46% of a single 1.6 s turn.
+    local sets = isClient() and 5 or math.max(1, math.min(40, math.ceil(15000 / unitMs)))
     local function clip() return try(gun, "isContainsClip") == true and 1 or 0 end
     return {phase = "reloading", message = setup.label .. ".", unitMs = unitMs,
         queue = function()

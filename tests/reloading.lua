@@ -218,7 +218,7 @@ local function survivor(level)
     local perk = p.getPerkLevel
     function p:getPerkLevel(which) if which == Perks.Reloading then return self.reload end return perk(self, which) end
     function p:getXp() return {getXP = function(_, which) return which == Perks.Reloading and p.rxp or p.xp end,
-        getMultiplier = function() return 0.25 end} end
+        getMultiplier = function() return p.mult or 0.25 end, getPerkBoost = p.boost and function() return p.boost end or nil} end
     function p:getPrimaryHandItem() return self.primary end
     function p:getSecondaryHandItem() return self.secondary end
     function p:getAlreadyReadPages() return 0 end
@@ -1897,4 +1897,59 @@ test("the completion card is made after the borrowed things are back, and says w
     assert(loose(pack, M9) == 20 and #C.loans(p) == 0, "everything was back before the card: " .. loose(pack, M9))
     assert(at.detail:find("Returned: ", 1, true) and at.detail:find("15", 1, true), "the card says what came back: " .. tostring(at.detail))
     C.stop(p)
+end)
+
+-- The user's multiplayer log (Reloading 9, an M9 and its magazine): fill batches earned 2.8 XP an award, and at the first
+-- choice after fill had been measured for 60 s the plan switched to insert and stayed there.
+test("a measured fill is not outranked by an unmeasured insert: no points in the skill (x0.25) and a multiplier of 11.2 make every award 2.8", function()
+    local p = survivor(9)
+    p.mult, p.boost = 11.2, 0
+    local gun = makeGun(p, {type = PISTOL, key = M9, magType = CLIP, max = 15, count = 0, clip = false, chambered = false})
+    makeMag(p, {type = CLIP, max = 15, count = 0, key = M9})
+    addRounds(p.inventory, M9, 15)
+    -- At level 5 and up a round awards 1 raw XP at 1 in 5, so a round is worth 0.2 x 2.8 = 0.56 XP on average.
+    W.xpPerRound = 0.56
+    start(p)
+    local seen, held, since = {}, nil, 0
+    for _ = 1, 600 do
+        step(p, 1000)
+        local a = head(p)
+        if a ~= held then held, since = a, T.now end
+        -- As in the log, the load and the unload each take 4.6 s, so a batch is 9.2 s of work.
+        if a and T.now - since >= 4600 then act(a) end
+        local rate = plan(p).rates["reloading:fill:9"]
+        if plan(p).current then seen[plan(p).current.method] = true end
+        -- Fill is measured after 60 s of work; four more batches after that must still be fill.
+        if rate and rate.ms >= 60000 + 4 * 9200 then break end
+    end
+    W.xpPerRound = 0.5
+    local rate = plan(p).rates["reloading:fill:9"]
+    assert(rate and rate.ms >= 96800, "fill ran past its first measurement")
+    -- Game's odds: a batch of 15 rounds is 8.4 XP in 9.2 s, 0.91 XP a second, and insert is 1/3 x 2.8 / 1588.2 ms = 0.59 XP a second.
+    assert(seen.fill and not seen.insert and not plan(p).rates["reloading:insert:9"], "it never switched to insert")
+    assert(math.abs(rate.xp / rate.units - 0.56) < 0.001, "each round paid 0.56 XP: " .. rate.xp / rate.units)
+    stop(p)
+    until_(p, function() return not Receipt.owed(p) end, 60)
+    assert(not gun.clip and countOf(p.inventory, CLIP) == 1 and loose(p.inventory, M9) == 15, "everything back")
+end)
+
+test("on a multiplayer client one insert batch is five inserts, so the 1.35 s opening between batches is not 46% of the work", function()
+    T.client = true
+    local p = survivor(9)
+    local gun = makeGun(p, {type = PISTOL, key = M9, magType = CLIP, max = 15, count = 0, clip = false, chambered = false})
+    makeMag(p, {type = CLIP, max = 15, count = 0, key = M9})
+    start(p)
+    local units
+    for _ = 1, 100 do
+        step(p, 1000)
+        local a = head(p)
+        if a then act(a) end
+        local rate = plan(p).rates["reloading:insert:9"]
+        if rate and rate.units > 0 then units = rate.units; break end
+    end
+    T.client = nil
+    assert(units == 5, "the first insert batch seated the magazine five times: " .. tostring(units))
+    stop(p)
+    until_(p, function() return not Receipt.owed(p) end, 60)
+    assert(not gun.clip and countOf(p.inventory, CLIP) == 1, "the gun and its magazine as they were")
 end)

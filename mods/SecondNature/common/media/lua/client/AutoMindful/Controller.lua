@@ -958,11 +958,18 @@ local function returnBorrowed(player, state)
                 local fullType = loan.fullType or (loan.original and loan.original:getFullType()) or "item"
                 state.planReturned[fullType] = (state.planReturned[fullType] or 0) + (loan.returnedTotal or (loan.fungible and 0 or 1))
                 if (state.planReturned[fullType] or 0) == 0 then state.planReturned[fullType] = nil end
+                -- Given up on after its tries: it stays with the survivor, and the card says so by name.
+                if loan.notice and (loan.count or 0) > 0 then
+                    state.planStays = state.planStays or {}
+                    state.planStays[fullType] = (state.planStays[fullType] or 0) + loan.count
+                end
             end
             Log.event(player,"loan.settled","item",Snap.item(loan.original),"notice",loan.notice,"left",#state.loans-1)
             state.returnNotice = state.returnNotice or loan.notice
             table.remove(state.loans, index)
         elseif action then
+            -- What is about to move is written down first: a save at any instant of the transfer is read from the world.
+            if loan.plan then Controller.planPoll(player, state) end
             return ownBatch(player, state, "returning", "Returning borrowed supplies to their original source.", function()
                 ISTimedActionQueue.add(action)
                 for _, further in ipairs(more or {}) do ISTimedActionQueue.add(further) end
@@ -6323,7 +6330,7 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     end
     state.plan = plan
     state.loanActivities, state.restoreNotes, state.waitingLoans = old.loanActivities, old.restoreNotes, old.waitingLoans
-    state.resumedReceipts, state.planReturned, state.restoreDone = old.resumedReceipts, old.planReturned, old.restoreDone
+    state.resumedReceipts, state.planReturned, state.restoreDone, state.planStays = old.resumedReceipts, old.planReturned, old.restoreDone, old.planStays
     state.loans, state.returnNotice = old.loans or {}, old.returnNotice
     state.maskRestore, state.maskNotice = old.maskRestore, old.maskNotice
     state.pausedReload = old.pausedReload

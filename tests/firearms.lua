@@ -277,7 +277,19 @@ test("the counts could not be put right: the magazine is still seated, the spare
     r.parks = {["Base.Bullets9mm"] = {where = "floor", piles = {{x = 0, y = 0, z = 0}}, ids = {1, 2, 3}}}
     l = live({liveGun(g)}, {mag(10, 0)}, 0, {parkedHere = {["Base.Bullets9mm"] = {{ref = "a"}, {ref = "b"}, {ref = "c"}}},
         floor = {["Base.Bullets9mm"] = {reachable = true}}})
-    assert(kinds(r, l, {skipCounts = true}) == nil, "nothing that is only a count is planned")
+    local k2, s2 = kinds(r, l, {skipCounts = true})
+    assert(k2 == "unpark" and s2.count == 3, "rounds set down still come back with the counts given up: " .. tostring(k2))
+end)
+
+test("with the counts given up a loose-round gun is still loaded back from the rounds at hand, never left emptier than it started", function()
+    local g = gun(1, {fed = false, clip = false, clipType = nil, key = "Base.Bullets38", type = "Base.Revolver", count = 3, max = 6, hasChamber = false})
+    local r = record({g}, {}, {keys = {["Base.Bullets38"] = true}})
+    local l = live({liveGun(g, {count = 0})}, {}, 0)
+    l.rounds = {["Base.Bullets38"] = {main = 22, total = 22, items = {}}}
+    local k = kinds(r, l, {skipCounts = true})
+    assert(k == "load-gun", "loaded from the 22 carried: " .. tostring(k))
+    l.rounds["Base.Bullets38"].main = 0
+    assert(kinds(r, l, {skipCounts = true}) == nil, "with no rounds at hand there is nothing to load")
 end)
 
 test("several calibres are set aside as separate records, each with its own place, and come back each from its own", function()

@@ -126,6 +126,41 @@ function Receipt.origin(player, loan)
     return {x = at:getX(), y = at:getY(), z = at:getZ(), suffix = suffix}
 end
 
+-- The items a transfer is moving right now, and which way: the ids of a collection not yet seen arrived, or of a
+-- return not yet seen gone. Saved with the loan, so a save in the instant between a finished transfer and the next
+-- update loses or doubles nothing: on load they are read from where they actually are.
+function Receipt.inflight(player, loan)
+    local inventory = player:getInventory()
+    local ids = {}
+    if loan.sent and #loan.sent > 0 then
+        for _, id in ipairs(loan.sent) do
+            if not (loan.sentGone and loan.sentGone[id]) then ids[#ids + 1] = id end
+        end
+        if #ids > 0 then return {dir = "out", ids = ids} end
+    elseif loan.fetching then
+        for _, id in ipairs(loan.fetching) do
+            local item = inventory:getItemById(id)
+            if not (item and item:getContainer() == inventory) then ids[#ids + 1] = id end
+        end
+        if #ids > 0 then return {dir = "in", ids = ids} end
+    end
+end
+
+-- What is owed after a load: the saved count, moved by the items that were in flight when it was saved.
+local function settled(player, record)
+    local count = record.count
+    local flight = record.inflight
+    if not flight then return count end
+    local inventory = player:getInventory()
+    for _, id in ipairs(flight.ids or {}) do
+        local item = inventory:getItemById(id)
+        local inMain = item ~= nil and item:getContainer() == inventory
+        if flight.dir == "in" and inMain then count = count + 1 end
+        if flight.dir == "out" and not inMain then count = math.max(0, count - 1) end
+    end
+    return count
+end
+
 -- The saveable record of a plan loan.
 function Receipt.loanRecord(player, loan, activity)
     local origin = Receipt.origin(player, loan)
@@ -134,6 +169,7 @@ function Receipt.loanRecord(player, loan, activity)
     if loan.fungible then
         record.fungible, record.fullType, record.count, record.ammo, record.keep = true, loan.fullType, loan.count, loan.ammo, loan.keep
         record.ownIds = loan.ownIds
+        record.inflight = Receipt.inflight(player, loan)
     else
         local item = loan.original
         if not item then return nil end
@@ -190,7 +226,7 @@ function Receipt.liveLoan(player, record, supplies)
         if not where then return nil, "unloaded" end
         local inventory, loan = player:getInventory(), nil
         if record.fungible then
-            local here = record.count
+            local here = settled(player, record)
             return {fungible = true, fullType = record.fullType, count = here, ammo = record.ammo, keep = record.keep, ownIds = record.ownIds, items = {},
                 before = supplies.inventoryIDs(player), expected = {}, plan = true, activity = record.activity, want = record.want,
                 floor = {square = where, x = at.offX, y = at.offY, z = at.offZ}}
@@ -208,7 +244,7 @@ function Receipt.liveLoan(player, record, supplies)
     local loan = {origin = container, before = supplies.inventoryIDs(player), expected = {}, defer = nil,
         plan = true, activity = record.activity, want = record.want}
     if record.fungible then
-        loan.fungible, loan.fullType, loan.count, loan.ammo, loan.keep = true, record.fullType, record.count, record.ammo, record.keep
+        loan.fungible, loan.fullType, loan.count, loan.ammo, loan.keep = true, record.fullType, settled(player, record), record.ammo, record.keep
         -- What is owed is the saved count, as it was after the last transfer that finished (Supplies.pollStock saves it
         -- after each): never worked out from items, which the game replaces.
         loan.ownIds = record.ownIds

@@ -456,6 +456,7 @@ function Runner.restore(player, state, at)
         state.restoreWaitSince, state.restoreWaiting = nil, nil
         -- Every step is counted for the whole restore, not only while it repeats: one that comes back after another
         -- (a magazine seated, ejected, seated) is the same loop. The whole restore is capped as well.
+        local tryKey = tostring(step.kind) .. "|" .. tostring(step.key)
         state.restoreLast = step.key
         state.restoreSteps = (state.restoreSteps or 0) + 1
         if state.restoreSteps > 150 then
@@ -463,7 +464,7 @@ function Runner.restore(player, state, at)
             return false
         end
         local limit = restoreLimit[step.kind] or strikeLimit
-        if step.blocked or not step.queue or (tries[step.key] or 0) >= limit then
+        if step.blocked or not step.queue or (tries[tryKey] or 0) >= limit then
             local why = step.blocked or ("the step to " .. tostring(step.message or step.kind) .. " did not work")
             if countWork[step.kind] and not record.skipCounts then
                 record.skipCounts = true
@@ -477,7 +478,7 @@ function Runner.restore(player, state, at)
             Runner.giveUpRestore(player, state, id, def, record, ctx, why)
             return false
         end
-        tries[step.key] = (tries[step.key] or 0) + 1
+        tries[tryKey] = (tries[tryKey] or 0) + 1
         state.restoreStep = {id = id, step = step}
         local queued = P.ownBatch(player, state, step.phase, step.message, step.queue)
         if step.once and queued then
@@ -528,7 +529,17 @@ function Runner.returnedText(state)
         local name = type(getItemDisplayName) == "function" and getItemDisplayName(fullType) or fullType
         parts[#parts + 1] = state.planReturned[fullType] .. " " .. name
     end
-    return #parts > 0 and ("Returned: " .. table.concat(parts, ", ") .. ".") or nil
+    local text = #parts > 0 and ("Returned: " .. table.concat(parts, ", ") .. ".") or nil
+    local stays = {}
+    for fullType, n in pairs(state.planStays or {}) do
+        local name = type(getItemDisplayName) == "function" and getItemDisplayName(fullType) or fullType
+        stays[#stays + 1] = n .. " " .. name
+    end
+    table.sort(stays)
+    if #stays > 0 then
+        text = (text and (text .. " ") or "") .. "Still with you, not taken back by their source: " .. table.concat(stays, ", ") .. "."
+    end
+    return text
 end
 
 local function pendingLoans(state)
@@ -557,7 +568,7 @@ function Runner.settleNotice(player, state)
     if blocked > 0 then text[#text + 1] = "Still borrowed: " .. blocked .. " (their shelf is out of reach)." end
     if waiting > 0 then text[#text + 1] = "Still borrowed: " .. waiting .. " could not be found yet; they go back when their shelf is in reach." end
     if #text == 0 then text[1] = "Everything is back as it was." end
-    state.planReturned = nil
+    state.planReturned, state.planStays = nil, nil
     pcall(Alerts.notice, player, done.title .. ": put back", table.concat(text, " "))
 end
 
@@ -679,14 +690,16 @@ end
 
 -- Loans the plan made are saved as they change.
 function Runner.keep(player, state)
-    local signature = 0
+    local signature = ""
     for _, loan in ipairs(state.loans) do
         if loan.plan then
             Supplies.pollStock(player, loan)
-            signature = signature + 1 + (loan.count or 0) * 1000
+            local gone = 0
+            for _ in pairs(loan.sentGone or {}) do gone = gone + 1 end
+            signature = signature .. (loan.count or 0) .. "/" .. #(loan.sent or {}) .. "/" .. gone .. "/" .. #(loan.fetching or {}) .. ";"
         end
     end
-    signature = signature + #(state.waitingLoans or {}) * 1000000
+    signature = signature .. #(state.waitingLoans or {})
     if signature ~= state.loansSaved then
         state.loansSaved = signature
         for activity in pairs(state.loanActivities or {}) do Receipt.syncLoans(player, activity, state.loans, state.waitingLoans) end
@@ -791,7 +804,7 @@ function Runner.advance(player, state, at)
         end
         if #notes == 0 then notes[1] = "Everything is back as it was." end
         state.restoreNotes = notes
-        state.planReturned = nil
+        state.planReturned, state.planStays = nil, nil
         P.planDone(player, state)
         return true
     end

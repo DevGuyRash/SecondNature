@@ -1101,7 +1101,6 @@ test("two bags of the same ammunition: a save after one round has moved returns 
         if a then act(a) end
     end
     assert(moved and (loose(bagA, "Base.Bullets38") + loose(bagB, "Base.Bullets38")) == 5, "one round has moved")
-    step(p, 1000) -- the next update notices the finished transfer and saves the new count
     local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
     local after = survivor(0)
     after.inventory = p.inventory
@@ -1677,7 +1676,6 @@ test("a save after each return transfer, 0 to 6 of them, ends with each bag's ow
             elseif a then act(a) end
             if not Receipt.owed(p) and #C.loans(p) == 0 then break end
         end
-        step(p, 1000)
         local raw = p:getModData().AutoMindfulReceipt
         local saved = raw and copy(primitive(raw, "receipt"))
         local after = survivor(0)
@@ -1718,6 +1716,125 @@ test("a care loan goes back while Auto All holds the survivor and a firearm rest
     assert(Receipt.owed(p) and not gun.clip, "the firearm restore is held while Auto All has the survivor")
     assert(item:getContainer() == shelf, "but the care loan went back to its shelf meanwhile")
     until_(p, function() return not Receipt.owed(p) end, 120)
+end)
+
+test("a floor that takes only some of the rounds: every reachable round set down is picked up and the gun is not left empty", function()
+    local p = survivor(0)
+    local revolver = makeGun(p, {type = "Base.Revolver", key = "Base.Bullets38", max = 6, count = 3, chamber = false})
+    addRounds(p.inventory, "Base.Bullets38", 20)
+    local floor = floorOf(p)
+    local ctx = {player = p, now = 0, cache = {}, level = 0}
+    Receipt.save(p, "reloading", Firearms.capture(ctx, {gun = revolver, key = "Base.Bullets38"}, nil))
+    while revolver.count > 0 do revolver.count = revolver.count - 1; addRounds(p.inventory, "Base.Bullets38", 1) end
+    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local after = survivor(0)
+    after.inventory = p.inventory
+    T.player = after
+    T.loadSquare(after, floor.square)
+    after.data.AutoMindfulReceipt = saved
+    Options.resumeRecovery = function() return false end
+    -- The tile takes one round and then refuses (the game's 50-weight limit on each drop).
+    local drop = ISDropWorldItemAction.new
+    ISDropWorldItemAction.new = function(self, pl, item, square, ...)
+        local action = drop(self, pl, item, square, ...)
+        function action:isValid() return #floor.items < 1 end
+        return action
+    end
+    for _ = 1, 600 do
+        T.now = T.now + 250
+        Events.OnPlayerUpdate.callback(after)
+        local a = head(after)
+        if a then act(a) end
+        if not Receipt.owed(after) and #C.loans(after) == 0 and not C.status(after).active then break end
+    end
+    ISDropWorldItemAction.new = drop
+    Options.resumeRecovery = function() return true end
+    assert(not Receipt.owed(after), "the restore ended")
+    assert(revolver.count >= 3, "the gun is not left emptier than it started: " .. revolver.count)
+    assert(#floor.items == 0, "nothing set down is left on the floor: " .. #floor.items)
+    assert(revolver.count + loose(p.inventory, "Base.Bullets38") == 23, "no round lost")
+end)
+
+test("a magazine the player picked up and pinned with Train Reloading with this mid-plan goes back with its own count", function()
+    local p = survivor(0)
+    local carried = makeMag(p, {type = CLIP, max = 15, count = 0, key = M9})
+    addRounds(p.inventory, M9, 20)
+    floorOf(p)
+    assert(C.start(p, "reloading", true))
+    assert(until_(p, function() return p.rxp > 0 end, 100), "training the first")
+    local second = makeMag(p, {type = CLIP, max = 15, count = 7, key = M9})
+    assert(C.launch(p, "reloading", true, nil, {pin = {magazineId = second.id, magazineType = CLIP}}))
+    assert(until_(p, function() return second.loads and second.loads > 0 end, 300), "the pinned one was used")
+    stop(p)
+    assert(until_(p, function() return not Receipt.owed(p) and #C.loans(p) == 0 end, 400), "restored: " .. tostring(C.status(p).message))
+    assert(second.count == 7, "with its own seven: " .. second.count)
+    assert(loose(p.inventory, M9) == 20 and carried.count == 0, "and the rest as it was: " .. loose(p.inventory, M9))
+end)
+
+test("a return that gives up after its tries is named on the completion card", function()
+    local p = survivor(0)
+    local pack = bag(p, "pack")
+    makeMag(p, {type = CLIP, max = 15, count = 0, key = M9, holder = pack})
+    addRounds(pack, M9, 20)
+    start(p)
+    assert(until_(p, function() return p.rxp >= 7 end, 160))
+    local make = ISInventoryTransferUtil.newInventoryTransferAction
+    ISInventoryTransferUtil.newInventoryTransferAction = function(pl, item, from, to)
+        local action = make(pl, item, from, to)
+        if to == pack then function action:isValid() return false end end
+        return action
+    end
+    p.reload = 10
+    local at
+    for _ = 1, 600 do
+        step(p, 1000)
+        local a = head(p)
+        if a then act(a) end
+        for _, card in ipairs(p.cards) do if card.title:find("session complete", 1, true) then at = card end end
+        if at then break end
+    end
+    ISInventoryTransferUtil.newInventoryTransferAction = make
+    assert(at, "the plan ended with a card")
+    assert(at.detail:find("Still with you", 1, true), "the card names what the bag did not take back: " .. tostring(at.detail))
+    C.stop(p)
+end)
+
+test("the card waits for the loans after a long wait for rounds set down: the two minutes start when the restore is over", function()
+    local p = survivor(0)
+    local shelf = T.container(1, 0)
+    p.available, p.nearby = {shelf}, {shelf}
+    local borrowed = makeMag(p, {type = CLIP, max = 15, count = 7, key = M9, holder = shelf})
+    addRounds(p.inventory, M9, 20)
+    local floor = floorOf(p)
+    local home = p:getSquare()
+    assert(C.start(p, "reloading", true))
+    assert(until_(p, function() return p.rxp >= 3 end, 200), "trained")
+    p.reload = 10
+    local far = T.square(50, 50)
+    local farFloor = T.container(50, 50)
+    farFloor.floor, farFloor.square, far.floorContainer = true, far, farFloor
+    local away, back, at = false, false, nil
+    for _ = 1, 900 do
+        step(p, 1000)
+        local a = head(p)
+        if a then act(a) end
+        if not away and #floor.items >= 20 then
+            p.getSquare = function() return far end
+            away = true
+            -- away for two and a half minutes
+            for _ = 1, 150 do step(p, 1000); local b = head(p); if b then act(b) end end
+            p.getSquare = function() return home end
+            back = true
+        end
+        for _, card in ipairs(p.cards) do if card.title:find("session complete", 1, true) then at = card end end
+        if at then break end
+    end
+    assert(away and back, "it was away and came back")
+    assert(at, "the plan ended with a card")
+    assert(at.detail:find("Returned", 1, true) and not at.detail:find("Still to be returned", 1, true),
+        "the magazine came back before the card, not named as still owed: " .. tostring(at.detail))
+    assert(#C.loans(p) == 0 and countOf(shelf, CLIP) == 1 and borrowed.count == 7, "it is back on the shelf with its seven: " .. borrowed.count)
+    C.stop(p)
 end)
 
 test("only as many rounds are fetched as the magazines can take", function()

@@ -686,16 +686,19 @@ function Firearms.capture(ctx, setup, previous)
         for _, mag in ipairs(record.mags) do known[mag.id] = true end
         for _, mag in ipairs(s.mags) do
             if mag.key == setup.key and not mag.favorite and not known[mag.id] then
+                -- Joined: borrowed for the plan, or the one the player picked and pinned with "Train Reloading with this".
+                local joined = ctx.plan and ctx.plan.pin and ctx.plan.pin.magazineId == mag.id
                 for _, loan in ipairs(ctx.state.loans or {}) do
                     for _, id in ipairs(loan.ids or {}) do
-                        if id == mag.id then
-                            record.mags[#record.mags + 1] = {id = mag.id, type = mag.type, count = mag.count, max = mag.max, key = mag.key}
-                            if record.totals and record.totals[setup.key] then
-                                record.totals[setup.key].sum = record.totals[setup.key].sum + mag.count
-                            end
-                            known[mag.id] = true
-                        end
+                        if id == mag.id then joined = true end
                     end
+                end
+                if joined then
+                    record.mags[#record.mags + 1] = {id = mag.id, type = mag.type, count = mag.count, max = mag.max, key = mag.key}
+                    if record.totals and record.totals[setup.key] then
+                        record.totals[setup.key].sum = record.totals[setup.key].sum + mag.count
+                    end
+                    known[mag.id] = true
                 end
             end
         end
@@ -1000,7 +1003,9 @@ function Firearms.plan(record, live, options)
     for _, start in ipairs(record.guns) do
         local now = gunLive(start.id)
         if now and not start.fed then
-            if now.count > start.count or (now.chambered and not start.chambered and now.count > 0) then
+            -- (With the counts given up on, a gun holding more than it started with is left: unloading it only to load it
+            -- again would never end.)
+            if (now.count > start.count and not skipCounts) or (now.chambered and not start.chambered and now.count > 0) then
                 return {kind = "unload-gun", gun = now.ref, key = "unload-gun:" .. start.id}
             end
             if now.chambered and not start.chambered then return {kind = "rack", gun = now.ref, why = "clear", key = "clear:" .. start.id} end
@@ -1009,6 +1014,12 @@ function Firearms.plan(record, live, options)
             elseif now.count < start.count and now.hasChamber and not start.chambered then
                 -- The game's load racks a gun with a chamber when the rounds run out: this start state cannot be made again.
                 return {kind = "short", why = "the " .. typeName(start.type) .. " cannot be loaded to its old count without chambering a round"}
+            end
+            if now.count < start.count and skipCounts and not (now.hasChamber and not start.chambered)
+                    and rounds(start.key).main > 0 then
+                -- Counts given up on, but never leave the gun emptier than it started when its rounds are at hand: the
+                -- game's load takes what there is, up to the gun's own capacity.
+                return {kind = "load-gun", gun = now.ref, amount = start.count - now.count, key = "load-gun:" .. start.id .. ":" .. start.count}
             end
             if now.count < start.count and not skipCounts then
                 local need = start.count - now.count
@@ -1030,7 +1041,7 @@ function Firearms.plan(record, live, options)
         end
     end
     -- 7. Rounds set aside are carried back.
-    for key, count in pairs(skipCounts and {} or record.parked or {}) do
+    for key, count in pairs(record.parked or {}) do
         if count > 0 then
             local back = unparkOrWait(key)
             if back then return back end

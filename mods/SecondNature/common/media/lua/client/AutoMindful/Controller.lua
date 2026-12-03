@@ -4730,7 +4730,7 @@ end
 local function finishPending(player, state, now)
     -- What the plan collected, worked at or put back is read from the world, never from how the queue ended.
     if state.wantFetch then return Runner.collected(player, state, now) end
-    if state.phase=="reloading" and state.plan then
+    if Registry.isPlanned(state.phase) and state.plan then
         -- Only the real actions say how it ended. The terminal link of a chain adds nothing and is stopped by the game
         -- (ISQueueActionsAction:start): that is the end of the chain, not a cut. One taken off the queue without being
         -- performed (the game drains a stalled head that way) is a skip, a failure; one stopped is a cut from outside.
@@ -4745,7 +4745,7 @@ local function finishPending(player, state, now)
         local skipped=undone and not cut
         return Runner.settle(player, state, now, cut, skipped)
     end
-    if state.phase=="reloading-restore" or state.phase=="reloading-reseat" then return Runner.restored(player, state, now) end
+    if Registry.isRestorePhase(state.phase) or state.phase=="reloading-reseat" then return Runner.restored(player, state, now) end
     if state.phase=="studying" then
         local cut=false
         for _, action in ipairs(state.pending) do
@@ -5458,6 +5458,9 @@ function Controller.planTick(player,state,now,careFirst)
     return waiting and "wait" or true
 end
 
+-- Whether a plan's own work (an entry's phase, "reloading", "fitness") is what the queue is doing.
+function Controller.planWorking(state) return state.plan ~= nil and Registry.isPlanned(state.phase) end
+
 -- While one of the plan's actions runs: its progress, how long it has stood still, and the
 -- needs that break it off. Returns the care reason, or nil. A stall ends the batch here and is
 -- judged by Runner.settle when the plan next looks.
@@ -6080,7 +6083,7 @@ function Controller.update(player)
             elseif not state.contextVisible then Controller.observeTierHead(player,state,queue[1],now) end
         elseif state.phase == "standing" and now - state.actionStarted > 15000 then
             Controller.giveUp(player, "Could not stand up here. Move to clear ground and start again.")
-        elseif state.phase == "reloading" and state.plan then
+        elseif Controller.planWorking(state) then
             local reason = Controller.watchPlan(player, state, queue, now, urgent, bedtime)
             if reason then breakForCare(player, state, "Taking a care break before resuming training.", reason) end
         end

@@ -1,0 +1,9 @@
+# Second Nature 0.22.0
+
+- **Fitness and Strength join the Start list.** Both are plan activities like Reloading, so you can start one alone, tick them in **Plan several activities**, or choose them for idle training. Fitness does squats and Strength does push-ups, the most XP for the endurance they cost. They use the game's own exercise, with nothing to set up and no panel to open.
+- **Exercise until tired, then something else.** A set starts once Endurance is at moodle level 1 or less and ends by itself when the game says tired (level 3). In a plan another activity (Reloading, Meditation, Yoga) runs while Endurance recovers, and the exercise comes back when it has. Alone, Autopilot rests until it can start again.
+- **It waits, and says why,** while pain is at level 4 or more, you carry too much (Heavy Load level 3), or you are in a vehicle. Fitness is refused, with the reason, while your weight stops Fitness XP (a plan with Fitness in it will not start then).
+- **Hands go back as they were.** As the Fitness panel does, whatever you hold is put away for the set and held again afterwards. Something another activity changed (a gun being loaded) is put back first.
+- **Weights.** Push-ups earn more per endurance than a dumbbell or barbell, so Strength uses them. If they are ever set aside, a dumbbell or barbell you carry, bag included, is borrowed, used, and put back in its bag.
+- **Lost levels.** The game adds no XP at level 10, so exercise cannot hold decay off there. When decay takes a level, idle training with a goal of 10 trains it back.
+- **Limits.** Muscle soreness still arrives about twelve game hours after a long set; Autopilot's pain care treats it. Worn bags stay on during a set (the panel takes them off). Weights are only used from what you carry, never fetched from shelves. Going from Reloading to an exercise puts the guns and magazines back first each time.

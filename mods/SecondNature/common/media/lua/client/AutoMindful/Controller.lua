@@ -4559,7 +4559,7 @@ function Controller.lowHealthTransition(player,state)
     local tripSafe=trip and (trip.kind=="food" or trip.kind=="water") and trip.target and (not trip.target.unknown or trip.desperate)
     -- Name what is optional. Returning a loan, putting a mask back on or
     -- standing up for a drink is part of care; cancelling those repeats them.
-    local optional=state.pending and (trainingPhase(state.phase) or course and not useful
+    local optional=state.pending and (trainingPhase(state.phase) or Controller.planWorking(state) or course and not useful
         or kind=="literature" and not state.prerequisiteReadAttempted)
     if not (trip and not tripSafe or optional) then return false end
     state.excursion=nil
@@ -5477,6 +5477,10 @@ function Controller.watchPlan(player,state,queue,now,urgent,bedtime)
         return nil
     end
     if state.contextVisible then return nil end
+    -- An exercise in progress ends on pain, and idle training ends the moment the player is back at the controls.
+    local def=Registry.get(work.id)
+    if def and def.holds and def.holds(player) then return "work-held" end
+    if state.plan.explicit==false and not Recovery.permit(player,state,"idle",now) then return "player-present" end
     return Controller.planNeed(player,state,now,urgent,bedtime)
 end
 
@@ -6792,6 +6796,8 @@ end
 local bagsLoaded, receiptsLoaded = {}, {}
 
 local function onPlayerUpdate(player)
+    -- What was kept in the client file comes back first, before anything reads it.
+    if not receiptsLoaded[player] and player:isLocalPlayer() then require("AutoMindful/Saved").restore(player) end
     -- Bags set down before a reload still go back on, and stay safe meanwhile.
     if not bagsLoaded[player] and player:isLocalPlayer() then
         bagsLoaded[player] = true

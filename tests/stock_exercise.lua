@@ -7,7 +7,6 @@ next = nil
 local media = assert(arg and arg[1], "Pass the installed game media directory")
 local G = assert(loadfile("tests/exercise_game.lua"))()
 local Exercise = require "AutoMindful/Exercise"
-local Wants = require "AutoMindful/Wants"
 
 local function read(path)
     local file = assert(io.open(media .. "/lua/" .. path, "rb"), path)
@@ -123,17 +122,13 @@ test("the exercises, rep periods and endurance rules the tests and the mod use a
     local periods = {}
     for kind, period in actionText:gmatch('exeDataType == "(%w+)" then%s*period = (%d+)') do periods[kind] = tonumber(period) end
     for kind, period in pairs(G.period) do assert(periods[kind] == period, kind .. " period " .. tostring(periods[kind])) end
-    for kind, period in pairs(periods) do assert(Exercise.period[kind] == period, "the mod knows " .. kind) end
     -- What the mod computes from the installed definitions is the hand-worked XP and endurance of a rep.
     for kind, perks in pairs(G.xpPerRep) do
         local def = FitnessExercises.exercisesType[kind]
         for perk, xp in pairs(perks) do assert(math.abs(Exercise.xpPerRep(def, perk) - xp) < 1e-9, kind .. " " .. perk) end
-        assert(math.abs(Exercise.costPerRep(def) - G.enduranceCost(kind)) < 1e-12, kind .. " endurance")
+        assert(math.abs(Exercise.costPerRep() - G.enduranceCost(kind)) < 1e-12, kind .. " endurance")
     end
     assert(Exercise.xpPerRep(FitnessExercises.exercisesType.squats, "Strength") == 0, "squats give no Strength")
-    -- Weights are found by the type the game's exercise names.
-    assert(Wants.get("dumbbell").match(nil, {getFullType = function() return FitnessExercises.exercisesType.dumbbellpress.item end})
-        and Wants.get("barbell").match(nil, {getFullType = function() return FitnessExercises.exercisesType.barbellcurl.item end}))
 end)
 
 -- The installed action, made and run by the mod's own queue ---------------------------------------------------------------------
@@ -209,33 +204,12 @@ test("without Fitness:init() the game has no exercise to run: the double fails a
     assert(not pcall(function() action:animEvent("ActiveAnimLooped", "") end), "no current exercise without init()")
 end)
 
-test("a weight exercise equips the weight as the panel does, and the unarmed ones put the hands away first", function()
+test("the exercise empties the hands first, once for a two-handed item", function()
     local ch = fresh(1)
-    local bell = {fullType = "Base.DumbBell", getFullType = function() return "Base.DumbBell" end, getID = function() return 7 end}
-    ch.inventory.items[1] = bell
-    function bell:getContainer() return ch.inventory end
-    local method = Exercise.method{entry = "strength", perk = "Strength", kind = "dumbbellpress", label = "Dumbbell press", weight = "dumbbell"}
-    local ctx = {player = ch, level = 0, cache = {}}
-    local setup = method.choose(ctx)
-    assert(setup and setup.item == bell and #setup.gather == 0, "the dumbbell in the main inventory is used as it lies")
-    method.step(ctx, setup).queue()
-    assert(world.queued[1].Type == "equip" and world.queued[1].item == bell and world.queued[1].primary and not world.queued[1].twoHands,
-        "a dumbbell goes in the primary hand (prop switch)")
-    assert(world.queued[#world.queued].Type == "ISFitnessAction" and world.queued[#world.queued].exercise == "dumbbellpress")
-    local barbell = Exercise.method{entry = "strength", perk = "Strength", kind = "barbellcurl", label = "Barbell curl", weight = "barbell"}
-    world.queued = {}
-    ch.inventory.items[1] = {fullType = "Base.BarBell", getFullType = function() return "Base.BarBell" end, getID = function() return 8 end}
-    ch.inventory.items[1].getContainer = function() return ch.inventory end
-    local barSetup = barbell.choose(ctx)
-    barbell.step(ctx, barSetup).queue()
-    assert(world.queued[1].Type == "equip" and world.queued[1].twoHands == true, "a barbell is held in both hands (prop twohands)")
-    -- Empty hands for push-ups: what is held is unequipped, once for a two-handed item.
-    world.queued = {}
     local axe = {getID = function() return 9 end}
     ch.primary, ch.secondary = axe, axe
-    local pushups = Exercise.method{entry = "strength", perk = "Strength", kind = "pushups", label = "Push-ups"}
-    pushups.step(ctx, pushups.choose(ctx)).queue()
-    assert(world.queued[1].Type == "ISUnequipAction" and world.queued[2].Type == "ISFitnessAction", "the axe is put away once, then the set")
+    squatsSet(ch)
+    assert(world.queued[1].Type == "ISUnequipAction" and world.queued[2].Type == "ISFitnessAction" and #world.queued == 2, "the axe is put away once, then the set")
 end)
 
 print("PASS " .. passes .. " stock exercise cases")

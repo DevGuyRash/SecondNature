@@ -3,7 +3,8 @@
 --   * A rep is one ActiveAnimLooped event (ISFitnessAction:exeLooped -> Fitness.exerciseRepeat). Each rep gives XP by the
 --     body parts the exercise works (FitnessExercises stiffness list): arms 4 and chest 2 Strength, legs 4 and abs 2
 --     Fitness, times the exercise's xpMod. The level bonus 1 + (level - 5) / 10 is integer division, so it is x1 below level 15.
---   * A rep costs 0.015 endurance, x1.3 for the FitnessHeavy exercises (weights, burpees) (Fitness.reduceEndurance).
+--   * A rep costs 0.015 endurance (Fitness.reduceEndurance; x1.3 for the weight exercises, which Strength does not use:
+--     push-ups give 6 XP at 0.015, a dumbbell press 7.2 at 0.0195, so push-ups give more per endurance).
 --   * Endurance moodle levels: above 0.75 none, above 0.5 one, above 0.25 two, above 0.1 three (MoodleStat.ENDURANCE).
 --     The game starts an exercise at moodle 2 or less and ends it above 2 (ISFitnessUI.enduranceLevelThreshold); a plan starts
 --     at 1 or less so that a set is long, and lets the game end it.
@@ -12,31 +13,19 @@
 --   * Rep periods are the ones ISFitnessAction:serverStart emulates; Fitness:init() fills the game's exercise table, which the
 --     panel does on opening, so it is called here before the action is made.
 local Endurance = require "AutoMindful/Endurance"
-local Wants = require "AutoMindful/Wants"
 
 local Exercise = {}
 
-Exercise.period = {squats = 3000, pushups = 1300, situp = 1300, burpees = 2400, barbellcurl = 2200, dumbbellpress = 1500, bicepscurl = 1900}
+Exercise.period = {squats = 3000, pushups = 1300}
 Exercise.bodyXp = {arms = {"Strength", 4}, chest = {"Strength", 2}, legs = {"Fitness", 4}, abs = {"Fitness", 2}}
-Exercise.repEndurance, Exercise.heavyFactor = 0.015, 1.3
+Exercise.repEndurance = 0.015
 -- A plan starts a set at this Endurance moodle level or less; the game's own limit is 2.
 Exercise.startMoodle = 1
 -- In-game minutes a set may last (the panel's top choice): the set ends when the game says tired.
 Exercise.setMinutes = 60
--- Every exercise is priced by the endurance it costs, because recovering from a set, not the set, takes the time: the
--- push-up's time per unit of endurance stands for all of them, which ranks them by XP per endurance as the plan does.
-local msPerEndurance = Exercise.period.pushups / Exercise.repEndurance
-
-Wants.define{id = "dumbbell", label = "a dumbbell", match = function(_, item) return item:getFullType() == "Base.DumbBell" end}
-Wants.define{id = "barbell", label = "a barbell", match = function(_, item) return item:getFullType() == "Base.BarBell" end}
-
 local function definition(kind)
     local all = FitnessExercises and FitnessExercises.exercisesType
     return all and all[kind]
-end
-
-function Exercise.heavy(def)
-    return def ~= nil and Metabolics ~= nil and def.metabolics == Metabolics.FitnessHeavy
 end
 
 -- XP one rep gives the perk ("Fitness", "Strength").
@@ -49,9 +38,7 @@ function Exercise.xpPerRep(def, perk)
     return sum * (def.xpMod or 1)
 end
 
-function Exercise.costPerRep(def)
-    return Exercise.repEndurance * (Exercise.heavy(def) and Exercise.heavyFactor or 1)
-end
+function Exercise.costPerRep() return Exercise.repEndurance end
 
 local function moodle(player, kind)
     local ok, value = pcall(function() return player:getMoodles():getMoodleLevel(kind) end)
@@ -72,8 +59,14 @@ function Exercise.blocked(player, perk)
         return "Resting until Endurance has recovered (it starts again at moodle level " .. Exercise.startMoodle .. " or less)."
     end
     if moodle(player, MoodleType.HEAVY_LOAD) > 2 then return "Carrying too much to exercise." end
-    if moodle(player, MoodleType.PAIN) > 3 then return "In too much pain to exercise." end
+    local pain = Exercise.holds(player)
+    if pain then return pain end
     return Exercise.weightBlock(player, perk)
+end
+
+-- What ends a set in progress (the game's own update ends it only at Endurance): pain reaching moodle 4.
+function Exercise.holds(player)
+    if moodle(player, MoodleType.PAIN) > 3 then return "In too much pain to exercise." end
 end
 
 -- Fitness XP does not change while weight is in trouble (Nutrition.canAddFitnessXp, checked by XP.AddXP).
@@ -83,53 +76,24 @@ function Exercise.weightBlock(player, perk)
     if ok and can == false then return "Your weight is holding Fitness XP where it is." end
 end
 
--- The first item of this type, the main inventory's before a carried bag's: {item, holder}.
-local function carried(player, fullType)
-    local inventory, seen, found = player:getInventory(), {}, nil
-    local function walk(container, depth)
-        if not container or seen[container] or depth > 6 then return end
-        seen[container] = true
-        local list = container:getItems()
-        for index = 0, list:size() - 1 do
-            local item = list:get(index)
-            if item then
-                if item:getFullType() == fullType and (not found or container == inventory) then found = {item = item, holder = container} end
-                if instanceof(item, "InventoryContainer") then walk(item:getInventory(), depth + 1) end
-            end
-        end
-    end
-    walk(inventory, 0)
-    return found
-end
-
--- A method of an entry: spec = {entry, perk, kind, label, weight}.
+-- A method of an entry: spec = {entry, perk, kind, label}.
 function Exercise.method(spec)
-    local function seed(ctx)
-        local def = definition(spec.kind)
-        return {xp = def and Exercise.xpPerRep(def, spec.perk) or 0, ms = def and Exercise.costPerRep(def) * msPerEndurance or 1}
-    end
     return {
         id = spec.kind, label = spec.label, noXp = "this exercise",
-        choose = function(ctx)
+        choose = function()
             local def = definition(spec.kind)
             if not def then return nil, spec.label .. " is not in this version of the game." end
-            local setup = {label = spec.label, kind = spec.kind, def = def, gather = {}}
-            if def.item then
-                local found = carried(ctx.player, def.item)
-                if not found then return nil, "Needs " .. (Wants.get(spec.weight).label) .. ": none carried" end
-                setup.item = found.item
-                if found.holder ~= ctx.player:getInventory() then
-                    setup.gather[1] = {item = found.item, items = {found.item}, count = 1, container = found.holder, owned = true, want = spec.weight}
-                end
-            end
-            return setup
+            return {label = spec.label, kind = spec.kind, def = def, gather = {}}
         end,
-        rate = seed,
+        rate = function()
+            local def = definition(spec.kind)
+            return {xp = def and Exercise.xpPerRep(def, spec.perk) or 0, ms = Exercise.period[spec.kind]}
+        end,
         odds = function() return 1 end,
         step = function(ctx, setup)
             local player, def = ctx.player, setup.def
             local start, peak = Endurance.read(player) or 1, 0
-            local cost = Exercise.costPerRep(def)
+            local cost = Exercise.costPerRep()
             -- Endurance spent so far, at most (it recovers once the set is over); what it recovered before the set began is not counted.
             local function used()
                 local now = Endurance.read(player)
@@ -142,19 +106,10 @@ function Exercise.method(spec)
             return {phase = spec.entry, message = setup.label .. ".", unitMs = Exercise.period[spec.kind] or 1500,
                 queue = function()
                     pcall(function() player:getFitness():init() end)
+                    -- As ISFitnessUI:equipItems does for an exercise with no prop: the hands are emptied.
                     local primary, secondary = player:getPrimaryHandItem(), player:getSecondaryHandItem()
-                    if setup.item then
-                        -- As ISFitnessUI:equipItems: the weight in hand, the other hand free for a switching exercise.
-                        if primary ~= setup.item then
-                            ISInventoryPaneContextMenu.equipWeapon(setup.item, true, def.prop == "twohands", player:getPlayerNum())
-                        end
-                        if def.prop == "switch" and secondary and secondary ~= setup.item then
-                            ISTimedActionQueue.add(ISUnequipAction:new(player, secondary, 50))
-                        end
-                    else
-                        if primary then ISTimedActionQueue.add(ISUnequipAction:new(player, primary, 50)) end
-                        if secondary and secondary ~= primary then ISTimedActionQueue.add(ISUnequipAction:new(player, secondary, 50)) end
-                    end
+                    if primary then ISTimedActionQueue.add(ISUnequipAction:new(player, primary, 50)) end
+                    if secondary and secondary ~= primary then ISTimedActionQueue.add(ISUnequipAction:new(player, secondary, 50)) end
                     if player:isSitting() or player:isSittingOnFurniture() then ISTimedActionQueue.add(ISWaitWhileGettingUp:new(player)) end
                     ISTimedActionQueue.add(ISFitnessAction:new(player, spec.kind, Exercise.setMinutes, def, spec.kind))
                 end,
@@ -168,12 +123,12 @@ end
 
 -- ------------------------------------------------------------------ the receipt: what was in hand
 
--- Nil when nothing is in hand and no weight will be: there is then nothing to put back.
-function Exercise.capture(ctx, setup, previous)
+-- Nil when nothing is in hand: there is then nothing to put back.
+function Exercise.capture(ctx, _, previous)
     if previous and previous.hands then return previous end
     local p = ctx.player
     local primary, secondary = p:getPrimaryHandItem(), p:getSecondaryHandItem()
-    if not primary and not secondary and not (setup and setup.item) then return nil end
+    if not primary and not secondary then return nil end
     return {v = 1, startedAt = ctx.now or 0, hands = {primary = idOf(primary), secondary = idOf(secondary)}}
 end
 

@@ -9,25 +9,17 @@ local G = {}
 G.exercises = {
     squats = {type = "squats", stiffness = "legs", metabolics = "Fitness", xpMod = 1},
     pushups = {type = "pushups", stiffness = "arms,chest", metabolics = "Fitness", xpMod = 1},
-    situp = {type = "situp", stiffness = "abs", metabolics = "Fitness", xpMod = 1},
-    burpees = {type = "burpees", stiffness = "legs,arms,chest", metabolics = "FitnessHeavy", xpMod = 0.8},
-    barbellcurl = {type = "barbellcurl", item = "Base.BarBell", prop = "twohands", stiffness = "arms,chest", metabolics = "FitnessHeavy", xpMod = 1.2},
-    dumbbellpress = {type = "dumbbellpress", item = "Base.DumbBell", prop = "switch", stiffness = "arms", metabolics = "FitnessHeavy", xpMod = 1.8},
-    bicepscurl = {type = "bicepscurl", item = "Base.DumbBell", prop = "switch", stiffness = "arms", metabolics = "FitnessHeavy", xpMod = 1.8},
 }
 
 -- ISFitnessAction:serverStart: the milliseconds a rep takes.
-G.period = {squats = 3000, pushups = 1300, situp = 1300, burpees = 2400, barbellcurl = 2200, dumbbellpress = 1500, bicepscurl = 1900}
+G.period = {squats = 3000, pushups = 1300}
 
 -- Fitness.incStats: arms +4 and chest +2 Strength, legs +4 and abs +2 Fitness, times xpMod. Worked by hand, per rep:
-G.xpPerRep = {
-    squats = {Fitness = 4}, situp = {Fitness = 2}, pushups = {Strength = 6},
-    burpees = {Fitness = 3.2, Strength = 4.8}, barbellcurl = {Strength = 7.2}, dumbbellpress = {Strength = 7.2}, bicepscurl = {Strength = 7.2},
-}
+G.xpPerRep = {squats = {Fitness = 4}, pushups = {Strength = 6}}
 
--- Fitness.reduceEndurance: 0.015 a rep, x1.3 for FitnessHeavy.
-G.repEndurance, G.heavyFactor = 0.015, 1.3
-function G.enduranceCost(kind) return G.repEndurance * (G.exercises[kind].metabolics == "FitnessHeavy" and G.heavyFactor or 1) end
+-- Fitness.reduceEndurance: 0.015 a rep (x1.3 for the weight exercises, which are not used).
+G.repEndurance = 0.015
+function G.enduranceCost() return G.repEndurance end
 
 -- MoodleStat.ENDURANCE: above 0.75 level 0, above 0.5 level 1, above 0.25 level 2, above 0.1 level 3, else 4.
 function G.moodle(endurance)

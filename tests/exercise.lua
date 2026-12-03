@@ -400,6 +400,19 @@ test("hunger breaks a set off for a meal, as it breaks off Reloading, and the ex
     stopAll(p)
 end)
 
+test("a zombie coming into view does not queue the hands restore under the magazine's message", function()
+    reset()
+    local p = survivor({sitting = false})
+    local bat = T.item("HandWeapon", {fullType = "Base.BaseballBat"})
+    T.add(p.inventory, bat)
+    p.primary = bat
+    start(p, "fitness")
+    assert(until_(p, function() local a = head(p); return a and a.Type == "ISFitnessAction" and a.action end, 60, 0))
+    assert(Receipt.owed(p, "fitness"))
+    assert(require("AutoMindful/Runner").reseat(p, C.stateFor(p), T.now) == false, "nothing is queued: the hands are not urgent")
+    stopAll(p)
+end)
+
 -- The gates -----------------------------------------------------------------------------------------------------------------
 
 test("it waits with the reason while Endurance, pain or load stop the game from starting it, and starts when they pass", function()
@@ -454,51 +467,79 @@ end)
 
 -- Strength -----------------------------------------------------------------------------------------------------------------
 
-test("Strength does push-ups: 6 XP a rep, and a dumbbell in the pack does not beat them", function()
+test("Strength does push-ups: 6 XP a rep", function()
     reset()
     local p = survivor({sitting = false})
-    local pack = T.container(0, 0)
-    pack.root = p.inventory
-    local item = T.item("InventoryContainer", {fullType = "Base.Bag_pack", inventory = pack})
-    pack.containingItem = item
-    T.add(p.inventory, item)
-    local bell = T.item("InventoryItem", {fullType = "Base.DumbBell"})
-    T.add(pack, bell)
     start(p, "strength")
     local set
     assert(until_(p, function() set = head(p); return set and set.Type == "ISFitnessAction" and set.action end, 80, 0))
-    assert(set.exercise == "pushups" and bell:getContainer() == pack and p.primary == nil, "push-ups, the dumbbell left where it was")
+    assert(set.exercise == "pushups")
     assert(until_(p, function() return set.stopped end, 200, 0))
     assert(p.xpOf.Strength == set.reps * 6, "6 Strength XP a push-up (arms 4, chest 2): " .. p.xpOf.Strength .. " for " .. set.reps)
     assert(p.xpOf.Fitness == 0, "no Fitness XP from push-ups")
     stopAll(p)
 end)
 
-test("when push-ups are set aside Strength borrows the dumbbell from the pack, exercises with it and puts everything back", function()
+test("pain reaching moodle 4 ends a set in progress, and the exercise waits for it", function()
     reset()
     local p = survivor({sitting = false})
-    local pack = T.container(0, 0)
-    pack.root = p.inventory
-    local item = T.item("InventoryContainer", {fullType = "Base.Bag_pack", inventory = pack})
-    pack.containingItem = item
-    T.add(p.inventory, item)
-    local bell = T.item("InventoryItem", {fullType = "Base.DumbBell"})
-    T.add(pack, bell)
+    start(p, "fitness")
+    local set
+    assert(until_(p, function() set = head(p); return set and set.Type == "ISFitnessAction" and set.action end, 60, 0))
+    for _ = 1, 5 do frame(p, 0) end
+    assert(not set.stopped)
+    p.painMoodle = 4
+    assert(until_(p, function() return set.stopped end, 20, 0), "stopped")
+    assert(set.reps < 20, "within a few frames, not at the end of the set: " .. set.reps)
+    for _ = 1, 20 do frame(p, 0) end
+    assert(plan(p).entries[1].reason:find("pain", 1, true), tostring(plan(p).entries[1].reason))
+    stopAll(p)
+end)
+
+test("low health ends a set in progress like other optional work", function()
+    reset()
+    local p = survivor({sitting = false})
+    start(p, "fitness")
+    local set
+    assert(until_(p, function() set = head(p); return set and set.Type == "ISFitnessAction" and set.action end, 60, 0))
+    for _ = 1, 3 do frame(p, 0) end
+    function p:getBodyDamage() return {getOverallBodyHealth = function() return 40 end, getNumPartsBleeding = function() return 0 end} end
+    assert(until_(p, function() return set.stopped end, 20, 0), "stopped for low health: " .. tostring(C.status(p).message))
+    assert(set.reps < 20, "at once: " .. set.reps)
+    stopAll(p)
+end)
+
+test("idle exercise ends at once when the player is back at the controls", function()
+    reset()
+    IdleTraining.set("strength", 10)
+    local p = survivor({sitting = false})
+    assert(C.start(p, "recovery", false))
+    local set
+    assert(until_(p, function() set = head(p); return set and set.Type == "ISFitnessAction" and set.action end, 300, 0), tostring(C.status(p).message))
+    assert(plan(p).explicit == false)
+    for _ = 1, 3 do frame(p, 0) end
+    Presence.policy.idle = 600000
+    Presence.touch(p, T.now)
+    assert(until_(p, function() return set.stopped end, 20, 0), "the set ended")
+    assert(set.reps < 20, "within a few frames: " .. set.reps)
+    Presence.policy.idle = 0
+    C.stop(p)
+end)
+
+test("hands go back after each set, in the rest window, not only when the plan ends", function()
+    reset()
+    local p = survivor({sitting = false})
     local bat = T.item("HandWeapon", {fullType = "Base.BaseballBat"})
     T.add(p.inventory, bat)
     p.primary = bat
-    start(p, "strength")
-    plan(p).blocked["strength:pushups"] = {untilMs = T.now + 10 ^ 9, reason = "set aside for the test"}
+    start(p, "fitness")
     local set
-    assert(until_(p, function() set = head(p); return set and set.Type == "ISFitnessAction" and set.action end, 200, 0), tostring(C.status(p).message))
-    assert(set.exercise == "dumbbellpress" and bell:getContainer() == p.inventory and p.primary == bell and #C.loans(p) == 1,
-        "borrowed and held: " .. tostring(set.exercise) .. " " .. tostring(p.primary and p.primary.fullType) .. " loans " .. #C.loans(p))
+    assert(until_(p, function() set = head(p); return set and set.Type == "ISFitnessAction" and set.action end, 60, 0))
+    assert(p.primary == nil)
     assert(until_(p, function() return set.stopped end, 200, 0))
-    -- 7.2 Strength XP a rep (arms 4, xpMod 1.8), 1.3 times the endurance: 0.0195 a rep.
-    assert(math.abs(p.xpOf.Strength - set.reps * 7.2) < 1e-6, "7.2 a dumbbell press: " .. p.xpOf.Strength .. " for " .. set.reps)
-    assert(set.reps == 38 or set.reps == 39 or set.reps == 40, "0.75 endurance at 0.0195 a rep is about 38 reps: " .. set.reps)
+    assert(until_(p, function() return p.primary == bat and not Receipt.owed(p) end, 60, 0), "the bat is back while Fitness waits for Endurance")
+    assert(exercises(p) == 1)
     stopAll(p)
-    assert(bell:getContainer() == pack and p.primary == bat, "the dumbbell is back in the pack and the bat is in hand")
 end)
 
 -- Idle training, and the level decay takes -----------------------------------------------------------------------------------

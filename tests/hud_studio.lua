@@ -134,21 +134,27 @@ do
     frame()
     click(hunger.mode[1] + 4, hunger.mode[2] + 4)
     assert(HudSettings.mode(0, all.HUNGER) == "auto")
-    -- Which way its bar runs: up as the game counts (by default) turned down, and back.
+    -- A quarter hungry reads 75% remaining, then 25% hungry, then 75% again.
+    D.values.Hunger = 0.25
+    D.now = D.now + 1000
     frame()
+    assert(studio:tipText(statItem("HUNGER")):find("75%", 1, true))
     click(hunger.dir[1] + 4, hunger.dir[2] + 4)
-    assert(HudSettings.flipped(0, all.HUNGER))
+    assert(not HudSettings.flipped(0, all.HUNGER))
     -- Its tooltip: its name (the game's, whichever way it runs), what it is, how it shows.
     frame()
     local tip = studio:tipText(statItem("HUNGER"))
-    assert(tip:find("Hunger", 1, true) and not tip:find("Food", 1, true) and tip:find("How hungry", 1, true) and tip:find("Auto", 1, true), tip)
+    assert(tip:find("Hunger", 1, true) and not tip:find("Food", 1, true) and tip:find("How hungry", 1, true) and tip:find("Auto", 1, true) and tip:find("25%", 1, true), tip)
     click(hunger.dir[1] + 4, hunger.dir[2] + 4)
-    assert(not HudSettings.flipped(0, all.HUNGER) and HudSettings.store(0)["dir.HUNGER"] == nil)
+    frame()
+    assert(studio:tipText(statItem("HUNGER")):find("75%", 1, true))
+    assert(HudSettings.flipped(0, all.HUNGER) and HudSettings.store(0)["dir.HUNGER"] == nil)
+    D.values.Hunger = 0.3
     -- Right-click: every choice for it back to the defaults.
-    HudSettings.setMode(0, all.HUNGER, "always"); HudSettings.setDirection(0, all.HUNGER, "left")
+    HudSettings.setMode(0, all.HUNGER, "always"); HudSettings.setDirection(0, all.HUNGER, "need")
     frame()
     studio:onRightMouseUp(100, screenY(hunger, 6))
-    assert(HudSettings.mode(0, all.HUNGER) == "auto" and not HudSettings.flipped(0, all.HUNGER))
+    assert(HudSettings.mode(0, all.HUNGER) == "auto" and HudSettings.flipped(0, all.HUNGER))
     -- Held a moment (Hold to move: 0.4 s), Endurance is dragged before Health,
     -- the first of Survival: a line shows where; Survival's order changes, and
     -- so does the panel's.
@@ -215,9 +221,8 @@ do
 end
 
 do
-    -- Warnings: in the game's numbers, Hunger's line reads "above 15%"; with
-    -- its bar counting down, still "above 15%", and the slider runs the way
-    -- the bar does: 70% along is 0.3.
+    -- Raw hunger above 15% and food remaining below 85% describe the same warning.
+    HudSettings.set(0, "needs", "need")
     frame()
     click(80, 45)
     frame()
@@ -231,7 +236,7 @@ do
     hunger = item(function(it) return it.kind == "warning" and it.metric.id == "HUNGER" end)
     D.drawn = {}
     studio:render()
-    assert(table.concat(D.drawn, "|"):find("above 15%", 1, true))
+    assert(table.concat(D.drawn, "|"):find("below 85%", 1, true))
     local track = hunger.track
     studio:slide(hunger, track[1] + track[2] * 0.7)
     assert(close(HudSettings.warn(0, all.HUNGER), 0.3), tostring(HudSettings.warn(0, all.HUNGER)))

@@ -155,19 +155,18 @@ do
     assert(Metrics.gameName("FATIGUE") == "Fatigue" and Metrics.gameName("INTOXICATION") == "Intoxication")
     assert(Metrics.gameName("NICOTINE_WITHDRAWAL") == "Stress From Nicotine Withdrawal" and Metrics.gameName("FOOD_SICKNESS") == "Food Sickness")
     assert(Metrics.gameName("OthermodHomesick") == nil)
-    -- Which way a bar runs. By default (Needs count up) as the game counts:
-    -- Hunger fills as you get hungry, 4% hungry is 4% and a bar 4% full.
-    assert(not HudSettings.flipped(0, all.HUNGER) and Metrics.text(all.HUNGER, 0.04, false, player) == "4%")
-    assert(close(Metrics.fraction(all.HUNGER, 0.04, false), 0.04))
+    assert(HudSettings.flipped(0, all.HUNGER) and not HudSettings.flipped(0, all.STRESS))
+    assert(Metrics.text(all.HUNGER, 0.25, true, player) == "75%" and Metrics.fraction(all.HUNGER, 0.25, true) == 0.75)
+    assert(Metrics.text(all.HUNGER, 0, true, player) == "100%" and Metrics.text(all.HUNGER, 1, true, player) == "0%")
+    assert(Metrics.text(all.health, 80, true, player) == "20%")
     -- Health and Morale are good high: full when fine already, not flipped.
     assert(not HudSettings.flipped(0, all.health) and HudSettings.direction(0, all.health) == "left" and not HudSettings.flipped(0, all.MORALE))
-    -- Needs count down: every need's bar is full when fine and empties as it
-    -- worsens; the name and the number stay the game's (Hunger, 4%).
+    -- An explicit global setting includes the other needs.
     HudSettings.set(0, "needs", "left")
     assert(HudSettings.flipped(0, all.HUNGER) and HudSettings.flipped(0, all.STRESS))
     -- Not Infection, Pain and the like: they run up as the game keeps them.
     assert(not HudSettings.flipped(0, all.infection))
-    assert(Metrics.labelFor(all.HUNGER, true) == "Hunger" and Metrics.text(all.HUNGER, 0.04, true, player) == "4%")
+    assert(Metrics.labelFor(all.HUNGER, true) == "Hunger" and Metrics.text(all.HUNGER, 0.04, true, player) == "96%")
     assert(close(Metrics.fraction(all.HUNGER, 0.04, true), 0.96))
     HudSettings.set(0, "needs", nil)
     -- One stat turned its own way, and back (nothing stored).
@@ -179,7 +178,28 @@ do
     HudSettings.setDirection(0, all.carry, "left")
     assert(not HudSettings.flipped(0, all.carry) and not HudSettings.flipped(0, all.TEMPERATURE) and not HudSettings.flipped(0, all.OthermodHomesick))
     HudSettings.set(0, "dir.carry", nil)
-    print("hud: the game's names and numbers; bars run up by default, down when asked, any stat its own way")
+    assert(Metrics.text(all.TEMPERATURE, 37.2, false, player) == "37.2 C")
+    print("hud: reversed bar percentages, global and per-stat directions, native units")
+end
+
+do
+    -- A registry that returns the other survival stats out of order.
+    local registered = CharacterStat.REGISTRY:values().opaque
+    for _, id in ipairs({"FATIGUE", "THIRST"}) do
+        local stat = setmetatable({id = id}, {__index = CharacterStat.HUNGER})
+        CharacterStat[id], registered[#registered + 1] = stat, stat
+    end
+    local function survival(num)
+        local out = {}
+        for _, m in ipairs(HudSettings.metrics(num)) do
+            if m.group == "Survival" then out[#out + 1] = m.id .. "=" .. HudSettings.direction(num, m) end
+        end
+        return table.concat(out, ",")
+    end
+    assert(survival(0) == "health=left,ENDURANCE=left,HUNGER=left,THIRST=left,FATIGUE=need", survival(0))
+    D.files["AutoMindful/hud-2.txt"] = "settings=2\nneeds=need\ndir.THIRST=left\norder=FATIGUE,HUNGER,THIRST,ENDURANCE,health\n"
+    assert(survival(2) == "FATIGUE=need,HUNGER=need,THIRST=left,ENDURANCE=left,health=left", survival(2))
+    for _, id in ipairs({"THIRST", "FATIGUE"}) do CharacterStat[id] = nil; table.remove(registered) end
 end
 
 do
@@ -292,16 +312,16 @@ do
     local vitals = Hud.panels[0].vitals
     assert(vitals and vitals.added)
     vitals:update()
-    -- Shown by default here: Survival (Health, Food for Hunger, Endurance),
+    -- Shown by default here: Survival (Health, Endurance, Hunger),
     -- Mental (Stress), Body (Temperature; Infection and Cold only once
     -- a problem), Nutrition (Carried, Weight); Moodles only as problems.
-    assert(labels(vitals) == "Survival,Overall Body Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight", labels(vitals))
+    assert(labels(vitals) == "Survival,Overall Body Health,Endurance,Hunger,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight", labels(vitals))
     -- One problem (Hunger 0.3, past 0.15): the title says so.
     assert(vitals.problems == 1 and vitals.summary == "1 to watch")
     D.drawn = {}
     vitals:render()
     local text = table.concat(D.drawn, "|")
-    assert(text:find("VITALS", 1, true) and text:find("Hunger", 1, true) and text:find("30%", 1, true) and text:find("6.0 / 12", 1, true), text)
+    assert(text:find("VITALS", 1, true) and text:find("Hunger", 1, true) and text:find("70%", 1, true) and text:find("6.0 / 12", 1, true), text)
     -- Bleeding (tier 2) is a problem now: the Moodles group appears with it.
     D.moodleLevels.BLEEDING = 2
     tick(vitals)
@@ -425,13 +445,13 @@ do
     function getPlayerScreenWidth() return 800 end
     HudSettings.set(0, "columns", nil)
     -- Cut at the screen's edge: 150 px leaves 150 - 25 - 6 = 119, less a line
-    -- for "+N more" (18): 101: Survival, Health, Hunger, Endurance (92) fit,
+    -- for "+N more" (18): 101: Survival, Health, Endurance, Hunger (92) fit,
     -- Mental (115) does not, nor anything after it. Four stats counted.
     function getPlayerScreenHeight() return 150 end
     tick(vitals)
     local shown = {}
     for _, row in ipairs(vitals.rows) do if row.shown then shown[#shown + 1] = row.heading or row.label end end
-    assert(table.concat(shown, ",") == "Survival,Overall Body Health,Hunger,Endurance" and vitals.more == 4 and vitals.moreText == "+4 more (screen edge)",
+    assert(table.concat(shown, ",") == "Survival,Overall Body Health,Endurance,Hunger" and vitals.more == 4 and vitals.moreText == "+4 more (screen edge)",
         table.concat(shown, ",") .. " " .. vitals.more)
     assert(vitals.y == 0 and vitals.height <= 150)
     function getPlayerScreenHeight() return 600 end
@@ -444,25 +464,31 @@ do
     -- Segments: split at the moodle's lines as the bar reads (Hunger counts
     -- up: its lines 0.15, 0.25, 0.45, 0.7 where they are; counting down, the
     -- other way round, at 0.3, 0.55, 0.75, 0.85).
+    local clock = require "AutoMindful/MoodleClock"
+    values.Hunger = 0.2
+    clock.sample(player, 0)
+    values.Hunger = 0.3
+    clock.sample(player, 10)
+    HudSettings.set(0, "needs", "need")
     HudSettings.set(0, "bar", "segments")
     tick(vitals)
-    local food = vitals.rows[3]
+    local food = vitals.rows[4]
     assert(#food.segments == 5 and close(food.segments[1][2], 0.15) and close(food.segments[4][2], 0.7) and food.segments[5][2] == 1)
-    local upTrend = food.trend
+    assert(food.trend == 1 and food.worsening)
     HudSettings.set(0, "needs", "left"); tick(vitals)
-    food = vitals.rows[3]
+    food = vitals.rows[4]
     assert(#food.segments == 5 and close(food.segments[1][2], 0.3) and close(food.segments[4][2], 0.85) and food.segments[5][2] == 1)
-    -- Its hover text, with the bar turned round, still in the game's numbers:
-    -- Hunger (30%) counts as a problem above 15%; its arrow points as it did with the bar up.
+    -- With 70% remaining, the bar falls toward hunger as a problem below 85%.
     local tip = vitals:tipFor(food)
-    assert(tip:find("Hunger", 1, true) and tip:find("30%", 1, true) and tip:find("Counts as a problem above 15%", 1, true), tip)
-    assert(food.trend == upTrend, "the arrow follows the number: " .. tostring(food.trend) .. " vs " .. tostring(upTrend))
+    assert(tip:find("Hunger", 1, true) and tip:find("70%", 1, true) and tip:find("Counts as a problem below 85%", 1, true), tip)
+    assert(food.trend == -1 and food.worsening)
+    clock.forget(player)
     HudSettings.set(0, "needs", nil)
     HudSettings.set(0, "bar", nil)
-    -- Tier notches as the bar reads, at 15%, 25%, 45% and 70% of Hunger's bar.
+    -- The first notch on the default Hunger bar marks 30% remaining.
     tick(vitals)
-    food = vitals.rows[3]
-    assert(#food.ticks == 4 and food.ticks[1] == food.barX + math.floor(food.barW * 0.15 + 0.5))
+    food = vitals.rows[4]
+    assert(#food.ticks == 4 and food.ticks[1] == food.barX + math.floor(food.barW * 0.3 + 0.5))
     -- The horizontal strip: cells side by side in one line on a wide screen,
     -- wrapping on a narrow one; titled and counted as before.
     -- (No pictures in these doubles: each cell is twice 74 wide, 148; seven need a 1600 px screen.)
@@ -1187,10 +1213,10 @@ do
     Hud.sync(player)
     local vitals = Hud.panels[0].vitals
     vitals.nextMetrics = 0; tick(vitals)
-    assert(labels(vitals) == "Survival,Overall Body Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight", labels(vitals))
+    assert(labels(vitals) == "Survival,Overall Body Health,Endurance,Hunger,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight", labels(vitals))
     HudSettings.setMode(0, all["perk:Fitness"], "auto"); HudSettings.setMode(0, all["perk:Strength"], "auto")
     tick(vitals)
-    assert(labels(vitals) == "Survival,Overall Body Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight,Skills,Passive,Fitness,Strength", labels(vitals))
+    assert(labels(vitals) == "Survival,Overall Body Health,Endurance,Hunger,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight,Skills,Passive,Fitness,Strength", labels(vitals))
     local rows = vitals.rows
     assert(rows[12].group == "Skills" and rows[12].depth == 0 and rows[13].group == "Skills/Passiv" and rows[13].depth == 1 and rows[13].heading == "Passive")
     assert(rows[14].text == "Lv 5" and close(rows[14].fraction, 0.5) and rows[15].text == "Lv 0" and rows[15].fraction == 0)
@@ -1256,7 +1282,7 @@ do
     assert(menu["Move down"] and not menu["Move up"] and menu["Reset group order"], names)
     menu["Move down"].fn()
     tick(vitals)
-    assert(labels(vitals):find("^Survival,Overall Body Health,Hunger,Endurance,Skills,Passive,Fitness,Strength,Mental"), labels(vitals))
+    assert(labels(vitals):find("^Survival,Overall Body Health,Endurance,Hunger,Skills,Passive,Fitness,Strength,Mental"), labels(vitals))
     assert(table.concat(HudSettings.groupOrder(0, "groups"), ","):find("^Survival,Skills,Mental"))
     menu = menuAt(vitals.rows[5])
     assert(menu["Move up"] and menu["Move down"])
@@ -1329,7 +1355,7 @@ do
     D.removePerks()
     getTexture = realTexture
     vitals.nextMetrics = 0; tick(vitals)
-    assert(labels(vitals) == "Survival,Overall Body Health,Hunger,Endurance,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight", "no perks, no Skills: " .. labels(vitals))
+    assert(labels(vitals) == "Survival,Overall Body Health,Endurance,Hunger,Mental,Stress,Body,Temperature,Nutrition,Carried,Weight", "no perks, no Skills: " .. labels(vitals))
     print("hud: skills from the game's perk list, a group per category in its order (a modded perk and category too), levels and progress from its XP lines, icons, Fitness only as a skill, groups and categories moved, kept and reset")
 end
 print("HUD PASS")

@@ -337,10 +337,13 @@ end
 function HudSettings.direction(playerNum, metric)
     local own = HudSettings.store(playerNum)["dir." .. metric.id]
     if own == "left" or own == "need" then return own end
-    -- A need (hunger, stress and the like) follows the Needs count setting;
-    -- Pain, Anger and the rest run up as the game keeps them unless set their own way.
     if metric.good == "low" then
-        return (metric.need and metric.percent and HudSettings.get(playerNum, "needs") == "left") and "left" or "need"
+        if metric.need and metric.percent then
+            local needs = HudSettings.store(playerNum).needs
+            if needs == "left" or needs == "need" then return needs end
+            if metric.id == "HUNGER" or metric.id == "THIRST" then return "left" end
+        end
+        return "need"
     end
     return metric.good == "high" and "left" or "need"
 end

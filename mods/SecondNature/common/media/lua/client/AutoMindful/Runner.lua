@@ -135,7 +135,10 @@ end
 local function rankOf(plan, def, method, ctx, setup)
     local seed = method.rate and guarded(ctx.player, "rate", method.rate, ctx, setup) or {xp = 1, ms = 1000}
     local factor = ctx.perk and multiplier(ctx.player, ctx.perk) or 1
-    local rate = seed.xp * factor / math.max(1, seed.ms)
+    -- A measured rate is the XP the game really awarded, which has its points-in-the-skill boost in it (x0.25 with none);
+    -- the seed gets the same factor, or a method with a measured rate ranks 4 times below one with none.
+    local boost = ctx.perk and Books.seedFactor(ctx.player, ctx.perk) or 1
+    local rate = seed.xp * factor * boost / math.max(1, seed.ms)
     local measured = plan.rates[def.id .. ":" .. method.id .. ":" .. ctx.level]
     if measured and measured.ms >= minMeasureMs then return measured.xp / measured.ms, true end
     return rate, false
@@ -771,7 +774,7 @@ local function readBooks(player, state, plan, entry, ctx, choice, at)
     local walks = Options.searchNearby()
     local started
     if choice then
-        local rate = choice.rate and (choice.measured and choice.rate or choice.rate * Books.seedFactor(player, ctx.perk))
+        local rate = choice.rate
         started = Books.advance(player, state, at, {source = "plan", plan = ctx.perk and {ctx.perk} or {}, trips = walks,
             worth = function(info) return Books.worth(player, info, rate, entry.goal) end})
     else

@@ -742,8 +742,9 @@ function Recovery.allowTainted(state)
     Fluids.allowTainted = state.active == true and state.lastResort == true and Needs.critical(state.player, "water")
 end
 
-function Recovery.moodDue(player)
-    return P.stat(player, "BOREDOM") >= P.policy.readAt or P.stat(player, "UNHAPPINESS") >= 20
+function Recovery.moodDue(player, need)
+    return (not need or need == "boredom") and P.stat(player, "BOREDOM") >= P.policy.readAt
+        or (not need or need == "unhappiness") and P.stat(player, "UNHAPPINESS") >= 20
 end
 
 function Recovery.awayMoodCare(player, now)

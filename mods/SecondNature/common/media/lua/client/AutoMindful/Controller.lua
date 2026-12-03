@@ -2620,6 +2620,15 @@ local function train(player, state, kind, bridge, course)
     end
 end
 
+function Controller.trainForCare(player,state,course)
+    local previous=state.pending
+    local queued=train(player,state,course.kind,false,course)
+    if state.pending and state.pending~=previous then
+        state.pending.reliefNeed=course.hungerPrerequisite and "hunger" or course.target or course.need
+    end
+    return queued
+end
+
 local criticalNeed=Needs.critical
 
 local function comfortSupplyAvailable(player, state, kind, confirmedOnly, localOnly)
@@ -2808,7 +2817,7 @@ function Controller.hungerPrerequisite(player,state)
     local readings={BOREDOM=stat(player,"BOREDOM")}
     local course={kind="yoga",need="boredom",rank=yoga,startedAt=now,before=readings,
         hungerPrerequisite=true,maxMs=math.min(450000,240000+math.floor(yoga/4)*90000)}
-    if train(player,state,"yoga",false,course) then return true end
+    if Controller.trainForCare(player,state,course) then return true end
     if state.pending and #state.pending>0 or state.phase=="standing" or state.phase=="between" and state.cycleUntil then return true end
     if state.practiceCare==course then state.practiceCare,state.pending=nil,nil end
     state.prerequisiteYogaAttempted=true
@@ -3251,7 +3260,7 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
         return Controller.runRecoveryTierCourse(player,state,course,now)
     end
     state.postureSettling=nil
-    if train(player,state,course.kind,false,course) then state.utilityTierRetry=nil; return true end
+    if Controller.trainForCare(player,state,course) then state.utilityTierRetry=nil; return true end
     -- Posture changes are their own native batches and must settle before
     -- choosing again. Failed admission is not a successful care attempt.
     if state.pending and #state.pending>0 then return true end
@@ -3715,7 +3724,7 @@ function Controller.missRecoveryTier(state,goal,now,finished)
 end
 
 function Controller.runRecoveryTierCourse(player,state,course,now)
-    if train(player,state,course.kind,false,course) then return true end
+    if Controller.trainForCare(player,state,course) then return true end
     if state.practiceCare==course then
         -- A native menu call with no admitted timed action is not a practice.
         state.practiceCare,state.pending=nil,nil
@@ -4947,7 +4956,7 @@ function Controller.holdQueue(player,state,queue,now)
     end
     -- Intake, whoever queued it, is never cleared; nor a handoff still draining.
     if not head or ActionYield.caring(player,head)
-            or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
+            or not ActionYield.canClearHead(player,head) or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
             or ISTimedActionQueue.getTimedActionQueue(player).autoMindfulHandoff then return false end
     hold.clears=hold.clears+1
     local cleared=#queue
@@ -5003,7 +5012,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     if state.takeOverPlanAt and now>=state.takeOverPlanAt and now-state.takeOverPlanAt<1000 then return false end
     state.takeOverPlanAt=now
     local plan=takeOverPlan(player,state,now)
-    if not plan then return false end
+    if not plan or not ActionYield.canClearHead(player,head) then return false end
     local reason=(food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
     -- Our own bite right behind the stalled head: only the head goes, and the bite is next.
     local cleared=intake and intake.autoMindfulInterject and at==2 and ActionYield.stopHeadForBite(player,state) or 0
@@ -5030,6 +5039,23 @@ function Controller.takeOver(player,state,queue,now,placed)
     Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
         "intakeCleared",intake~=nil and not intake.autoMindfulInterject,"nextWaitS",waitMs/1000)
     Decisions.note(state,"takeover","Autopilot interrupted work to address a need while you are away.")
+    return true
+end
+
+function Controller.finishAwayCare(player,state,queue,now)
+    local head=queue[1]
+    if state.mode~="recovery" or not queue[2] or head.autoMindfulOwner~=state or not Presence.away(player,now) then return false end
+    if ActionYield.caring(player,head) then return true end
+    if not (Options.takeOver and Options.takeOver()) or Presence.quietMs(player,now)<Tune.takeOverQuietMs then return false end
+    local trip=state.excursion
+    local need=(state.pending and state.pending.reliefNeed) or state.supplyKind or (trip and trip.stage=="outbound" and trip.kind)
+    if need=="hunger" then need="food" elseif need=="literature" then need="boredom" end
+    if not ((need=="food" or need=="water") and Needs.due(player,need)
+            or (need=="boredom" or need=="unhappiness") and Recovery.moodDue(player,need)) then return false end
+    for index=2,#queue do
+        local waiter=queue[index]
+        if waiter.autoMindfulOwner~=state and ActionYield.caring(player,waiter) then return false end
+    end
     return true
 end
 
@@ -5090,9 +5116,7 @@ function Controller.update(player)
         end
         state.restroomDrain=nil
     end
-    local head=queue[1]
-    local finishCare=state.mode=="recovery" and head and head.autoMindfulOwner==state
-        and Recovery.away(player,now) and ActionYield.caring(player,head)
+    local finishCare=Controller.finishAwayCare(player,state,queue,now)
     local occupied = ActionYield.occupied(player, queue, state, finishCare) or state.inspectingUI
     local lost = observeTrainingBatch(player, state, queue, now)
     if state.stalledSkill then

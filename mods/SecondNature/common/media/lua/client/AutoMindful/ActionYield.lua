@@ -206,6 +206,14 @@ function ActionYield.nativeStop(player, owner, head, original, ...)
     return result
 end
 
+-- Stock clear stops the entire native stack, even when the Lua head is stale.
+function ActionYield.canClearHead(player, head)
+    local timed = ISTimedActionQueue.getTimedActionQueue(player)
+    if not head or timed.current ~= head or timed.queue[1] ~= head or timed:isCurrentActionAddingOtherActions() then return false end
+    local native = player:getCharacterActions()
+    return native:isEmpty() or (native:size() == 1 and head.action and native:contains(head.action))
+end
+
 function ActionYield.release(player, owner)
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
     if not ActionYield.finishHandoff(player) then return false end
@@ -216,10 +224,7 @@ function ActionYield.release(player, owner)
         return true
     end
     if head.autoMindfulNativeHandoffExpired then return true end
-    local native = player:getCharacterActions()
-    -- Never stop an unidentified native action, even if Lua still lists our old head.
-    if timed.current ~= head or timed:isCurrentActionAddingOtherActions() or (not native:isEmpty() and
-            (native:size() ~= 1 or not head.action or not native:contains(head.action))) then return false end
+    if not ActionYield.canClearHead(player, head) then return false end
     local ok, reason = preserveWaiters(timed, ISTimedActionQueue.clear, player)
     if not ok then error(reason) end
     if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return true end

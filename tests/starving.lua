@@ -25,6 +25,7 @@ SandboxVars.Text={DividerMeditationNew=true}
 SandboxVars.Yoga.KeepBags=nil
 SandboxVars.Meditation.KeepBags=nil
 Perks.Meditation="Meditation"
+CharacterStat.UNHAPPINESS="UNHAPPINESS"
 
 local passed=0
 local function test(name,run) run(); passed=passed+1; print("PASS "..name) end
@@ -988,6 +989,90 @@ test("with the work queue cancelled, ordinary Autopilot starts relief under an i
         Options.awayMs,AutoAll=oldAway,oldAuto
         C.stop(p)
     end)
+end)
+
+test("AFK care finishes each step with a foreign waiter behind it",function()
+    for _,route in ipairs({"Yoga","book","food"}) do
+        local p=busy(route=="food" and 2 or 0,0,{boredom=80,crate=route=="food",meditation=10,bags=route=="Yoga"})
+        p.values.HUNGER,p.values.UNHAPPINESS=route=="food" and .26 or 0,80
+        local expected
+        if route=="book" then
+            local shelf=T.container(1,0)
+            T.add(shelf,T.item("Literature",{boredom=-25,data={literatureTitle="QueueRefill"}}))
+            p.available={shelf}
+            expected={"ISInventoryTransferAction","read"}
+        elseif route=="food" then expected={"ISInventoryTransferAction","eat"}
+        else expected={"stand","unequip","ISDropWorldItemAction","Yoga"} end
+        present(p); away(p)
+        local waiter
+        for _,kind in ipairs(expected) do
+            assert(drive(p,30,function() return head(p) and head(p).Type==kind end,function() return true end),
+                route.." did not reach "..kind)
+            local action=head(p)
+            waiter=T.action(p,"chopB")
+            Q.add(waiter)
+            step(p)
+            assert(head(p)==action and not action.stopped and not waiter.cancelled,kind.." yielded to a waiter")
+            action:perform()
+        end
+        assert(head(p)==waiter,"the waiting job gets the queue after care")
+        if route=="food" then assert(p.values.HUNGER<.26,"the food must actually be eaten")
+        else assert(p.values.BOREDOM==(route=="book" and 55 or 32),"the relief must actually lower boredom") end
+        C.stop(p)
+    end
+end)
+
+test("unhappiness alone keeps its Meditation until Lifestyle reports relief",function()
+    local p,foreign=busy(0,0,{boredom=0,crate=false,meditation=10})
+    p.values.HUNGER,p.values.UNHAPPINESS=0,80
+    present(p); away(p)
+    assert(drive(p,20,function() return head(p) and head(p).Type=="Meditation" end,function(a) return a==foreign end))
+    local meditation=head(p)
+    local waiter=T.action(p,"chopB")
+    Q.add(waiter)
+    step(p)
+    assert(head(p)==meditation and not meditation.stopped)
+    p.values.UNHAPPINESS=79
+    step(p)
+    assert(head(p)==waiter and not waiter.cancelled,"another job gets its turn after the native stat improves")
+    C.stop(p)
+end)
+
+test("movement, fire, a queued meal or switching takeover off still interrupt relief Yoga",function()
+    for _,reason in ipairs({"movement","fire","meal","setting"}) do
+        local p,foreign=busy(0,0,{boredom=80,crate=false,meditation=10})
+        p.values.HUNGER,p.values.UNHAPPINESS=0,80
+        present(p); away(p)
+        assert(drive(p,20,function() return head(p) and head(p).Type=="Yoga" end,function(a) return a==foreign end))
+        local yoga=head(p)
+        local waiter=T.action(p,reason=="meal" and "ISEatFoodAction" or "chopB")
+        Q.add(waiter)
+        if reason=="movement" then p.rawMovementInput=true
+        elseif reason=="fire" then p.isOnFire=function() return true end
+        elseif reason=="setting" then takeOverOn=false end
+        step(p)
+        takeOverOn=true
+        assert(yoga.stopped and head(p)==waiter and not waiter.cancelled,reason.." left Yoga running")
+        C.stop(p)
+    end
+end)
+
+test("an unmatched native action survives both a takeover and its short hold",function()
+    for _,situation in ipairs({"mismatch","extra","hold"}) do
+        local p,foreign=busy(2,0)
+        p.values.HUNGER=.26
+        settleIn(p,3); present(p); away(p)
+        local unknown={forceStop=function() error("stopped an unidentified native action") end}
+        if situation=="extra" then p.nativeAdditional={unknown} else p.nativeHead=unknown end
+        if situation=="hold" then C.stateFor(p).takeOverHold={at=T.now,clears=0} end
+        step(p)
+        assert(head(p)==foreign and not foreign.stopped and p:getCharacterActions():contains(unknown),situation)
+        assert(takeoverLines(p)==p.takeoverBase and care(p)==0,"no takeover until stock identifies its head")
+        p.nativeHead,p.nativeAdditional=foreign.action,nil
+        assert(drive(p,20,function() return p.values.HUNGER<.26 end,function(a) return a==foreign end),
+            "care resumes when only the matching action is running")
+        C.stop(p)
+    end
 end)
 
 test("Autopilot leaves treatment already under way alone even when the player is away",function()

@@ -1,4 +1,4 @@
-# Icons and a Cooking job
+# Second Nature 0.19.0
 
 - **Every Second Nature menu option has an icon.** Stop, I am going AFK, Switch to, Show window, the settings menus, the HUD's right-click, the first-aid entries and Autocook all carry one now, drawn from the game's own pictures. No two options in the same menu share an icon; the same picture can appear in different menus. In the settings menus that pick from a list, the options take steps of a star and clock scale, and the game draws its tick over the chosen one.
 - **Start Cooking yourself.** There is a new **Cooking** entry in the Start list and the right-click menu, with its own icon. It is Autopilot with its cooking practice asked for now: it gathers spare raw food, cooks it on a free stove, microwave or grill, and puts it back cold, for Cooking XP. Autopilot's care (water, food, wounds, sleep) still comes first.

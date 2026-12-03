@@ -575,3 +575,28 @@ do
     T.client=false
 end
 print("PASS a due recheck of a container that looked empty is admitted, with no request the server would ignore")
+
+-- ------------------------------------------------------------------ where the Supplies tab says it looks
+-- The plan's wording: indoors the place ("in this building", its floors, or this floor or room), and
+-- the radius only outdoors. The house's stairs reach the cellar, the ground floor and the first floor
+-- (the attic is ladder-only), so a whole-building search from the bedroom spans 3 floors.
+do
+    newHouse()
+    local scope=Options.searchScope
+    local p=survivor(1,1,1)
+    local report=C.prepare(p,false,true,true)
+    assert(report.place and report.place.short=="This building",tostring(report.place and report.place.short))
+    assert(report.message:find("Known in this building, on 3 floors: ",1,true),report.message)
+    assert(not report.message:find("within 10 tiles",1,true),"no radius indoors")
+    Options.searchScope=function() return "floor" end
+    report=C.prepare(p,false,true,true)
+    assert(report.place.short=="This floor" and report.message:find("Known on this floor: ",1,true),report.message)
+    Options.searchScope=function() return "room" end
+    report=C.prepare(p,false,true,true)
+    assert(report.place.short=="This room" and report.message:find("Known in this room: ",1,true),report.message)
+    Options.searchScope=scope
+    p.square=World.square(11,1,0)
+    report=C.prepare(p,false,true,true)
+    assert(report.place.short=="Within 10 tiles" and report.message:find("Known within 10 tiles: ",1,true),report.message)
+end
+print("PASS the Supplies tab names the place it searches indoors, and the radius only outdoors")

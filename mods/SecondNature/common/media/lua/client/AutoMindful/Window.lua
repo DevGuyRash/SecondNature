@@ -379,6 +379,14 @@ function Window:openRadiusMenu()
     end
 end
 
+-- A distance setting picked from a short list of tiles; 0 reads as Off where the setting allows it.
+function Window:openTilesMenu(id, list)
+    local menu, current = self:menu(), tonumber(Options.option(id):getValue())
+    for _, tiles in ipairs(list) do
+        pick(menu, tiles == 0 and "Off" or (tiles .. " tiles"), tiles == current, self, Window.setOption, id, tiles)
+    end
+end
+
 -- One menu for every setting with a list of choices.
 function Window:openChoiceMenu(id)
     local menu, current = self:menu(), Options.choiceIndex(id)

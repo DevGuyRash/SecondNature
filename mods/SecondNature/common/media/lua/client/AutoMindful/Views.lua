@@ -282,7 +282,7 @@ function Views.supplies(window)
     local range = Preferences.range(player)
     local needed = {}
     for _, need in ipairs(Jobs.needs(player)) do needed[need.id] = true end
-    local nearLabel = range == "carried" and "Nearby (not used)" or (report.radius and ("Within " .. report.radius .. " tiles") or "Nearby")
+    local nearLabel = range == "carried" and "Nearby (not used)" or (report.place and report.place.short) or "Nearby"
     rows[#rows + 1] = {kind="columns", label="Known supplies", color=colors.muted, cells={{text="Carried"}, {text=nearLabel}}}
     for _, row in ipairs(supplyRows) do
         local own, near = report[row.own] or 0, report[row.near] or 0
@@ -488,6 +488,31 @@ function Views.kitchen(window)
     return rows
 end
 
+local function tiles(window, rows, id, list)
+    local value, text = tonumber(Options.option(id):getValue()) or 0, Options.windowText[id]
+    rows[#rows + 1] = {kind="setting", label=text[1], tip=text[2], value=value == 0 and "Off" or (value .. " tiles"), menu=true,
+        onClick=function() window:openTilesMenu(id, list) end}
+end
+
+-- Where a walking search looks: shown only when walking for supplies is on, and each row only when
+-- the rows above it leave it something to decide (floor caps for a whole-building search, the car and
+-- building distances when trips may go outside).
+function Views.searchRows(window, rows)
+    choice(window, rows, "searchScope")
+    if Options.searchScope() == "building" then
+        choice(window, rows, "searchFloorsUp")
+        choice(window, rows, "searchFloorsDown")
+    end
+    choice(window, rows, "searchArea")
+    choice(window, rows, "outdoorTrips")
+    if Options.outdoorTrips() ~= "never" then
+        tiles(window, rows, "vehicleDistance", {0, 5, 10, 15, 20, 30})
+        toggle(window, rows, "searchBuildings")
+        if Options.searchBuildings() then tiles(window, rows, "buildingDistance", {5, 10, 15, 20, 30, 40}) end
+    end
+    toggle(window, rows, "moveQuietly")
+end
+
 function Views.settings(window)
     local player, rows = window.player, {}
     head(rows, "Training")
@@ -503,6 +528,7 @@ function Views.settings(window)
     if range == "walk" then
         rows[#rows + 1] = {kind="setting", label="Search radius", value=Options.searchRadius() .. " tiles", menu=true,
             onClick=function() window:openRadiusMenu() end}
+        Views.searchRows(window, rows)
     end
     toggle(window, rows, "practiceCare")
     head(rows, "Autopilot")

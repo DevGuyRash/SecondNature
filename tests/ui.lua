@@ -293,12 +293,18 @@ end
 local function click(window, wanted)
     local body = window.body
     body:prerender()
-    for _, entry in ipairs(body.layout) do
-        if entry.row == wanted then
-            mouseX, mouseY = body:getAbsoluteX() + entry.x + 5, body:getAbsoluteY() + entry.y + 5
+    -- A row below the fold is scrolled to first, as a player would.
+    local function reach(x, y)
+        local scroll = body:getYScroll()
+        if y + scroll < 0 or y + scroll + 10 > body.height then
+            scroll = -math.max(0, math.min(y - 10, (body.contentHeight or 0) - body.height)); body:setYScroll(scroll)
         end
+        mouseX, mouseY = body:getAbsoluteX() + x, body:getAbsoluteY() + y + scroll
+    end
+    for _, entry in ipairs(body.layout) do
+        if entry.row == wanted then reach(entry.x + 5, entry.y + 5) end
         for _, zone in ipairs(entry.zones or {}) do
-            if zone.target == wanted then mouseX, mouseY = body:getAbsoluteX() + zone.x + 4, body:getAbsoluteY() + zone.y + 4 end
+            if zone.target == wanted then reach(zone.x + 4, zone.y + 4) end
         end
     end
     body:onMouseMove()
@@ -546,13 +552,44 @@ local addTip = ISToolTip.addToUIManager
 ISToolTip.addToUIManager = function(self) shown = shown + 1; return addTip(self) end
 window.body:prerender()
 for _, entry in ipairs(window.body.layout) do
-    if entry.row.label == "Practise for relief" then mouseX, mouseY = window.body:getAbsoluteX() + entry.x + 5, window.body:getAbsoluteY() + entry.y + 5 end
+    if entry.row.label == "Practise for relief" then
+        window.body:setYScroll(0)
+        mouseX, mouseY = window.body:getAbsoluteX() + entry.x + 5, window.body:getAbsoluteY() + entry.y + 5
+    end
 end
 window.body:onMouseMove(); window.body:prerender()
 assert(shown == 1 and window.body.tipUI.description:find("ease a need", 1, true), "Hovering explains a setting")
 window.body:onMouseMoveOutside(); window.body:prerender()
 assert(not window.body.tipUI:getIsVisible())
 passed("every setting is changed in place and saved at once, and explains itself on hover")
+
+-- Where a walking search looks: each row only when the rows above leave it something to decide.
+window:show("settings")
+assert(Preferences.range(player) == "walk")
+assert(setting(window, "Indoors, search").value == "Building" and setting(window, "Floors up") and setting(window, "Floors down"),
+    "a whole-building search offers its floor caps")
+assert(setting(window, "Search area").value == "Whole rooms" and setting(window, "Outdoor trips").value == "When quiet")
+assert(setting(window, "Vehicles outside").value == "10 tiles" and setting(window, "Also search nearby buildings").toggle == false
+    and not setting(window, "Nearby buildings within"), "the plan's defaults: cars within 10 tiles, other buildings off")
+assert(setting(window, "Move quietly near zombies").toggle == true)
+click(window, setting(window, "Indoors, search")); choose(named(lastMenu, "This floor"))
+assert(Options.searchScope() == "floor" and not setting(window, "Floors up"), "no floor caps for a one-floor search")
+click(window, setting(window, "Also search nearby buildings"))
+assert(Options.searchBuildings() == true and setting(window, "Nearby buildings within").value == "15 tiles")
+click(window, setting(window, "Nearby buildings within")); choose(named(lastMenu, "30 tiles"))
+assert(Options.buildingDistance() == 30)
+click(window, setting(window, "Vehicles outside")); choose(named(lastMenu, "Off"))
+assert(Options.vehicleDistance() == 0 and setting(window, "Vehicles outside").value == "Off")
+click(window, setting(window, "Outdoor trips")); choose(named(lastMenu, "Never"))
+assert(not setting(window, "Vehicles outside") and not setting(window, "Also search nearby buildings")
+    and not setting(window, "Nearby buildings within"), "staying inside leaves nothing outdoors to set")
+assert(setting(window, "Move quietly near zombies"), "moving quietly applies indoors too")
+click(window, setting(window, "Look for supplies")); choose(named(lastMenu, "Only what is within reach"))
+assert(not setting(window, "Indoors, search") and not setting(window, "Outdoor trips"), "no search rows when nothing is walked to")
+click(window, setting(window, "Look for supplies")); choose(named(lastMenu, "Walk to nearby supplies"))
+for id, value in pairs({searchScope = 1, outdoorTrips = 1, vehicleDistance = 10, searchBuildings = false, buildingDistance = 15}) do Options.set(id, value) end
+window:invalidate(true)
+passed("the search rows follow what is left to decide: floor caps for a building, cars and buildings only when going out")
 
 click(window, setting(window, "Open and close key"))
 assert(window.capturing and window.wantsKeys and window:isKeyConsumed(50))

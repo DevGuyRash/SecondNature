@@ -3,6 +3,7 @@ require "ISUI/ISPanel"
 require "ISUI/ISButton"
 require "ISUI/ISContextMenu"
 local Controller = require "AutoMindful/Controller"
+local IdleTraining = require "AutoMindful/IdleTraining"
 local Jobs = require "AutoMindful/Jobs"
 local Kitchen = require "AutoMindful/Kitchen"
 local Log = require "AutoMindful/Log"
@@ -329,6 +330,59 @@ function Window:chooseJob(job)
         return
     end
     Jobs.launch(self.player, job.mode)
+end
+
+function Window:openPlanEditor()
+    self.planDraft = {ids = {}, goals = {}, policy = "alternate"}
+    self:invalidate(true)
+end
+
+function Window:closePlanEditor()
+    self.planDraft = nil
+    self:invalidate(true)
+end
+
+function Window:togglePlanned(id)
+    local draft = self.planDraft
+    if not draft then return end
+    for index, planned in ipairs(draft.ids) do
+        if planned == id then table.remove(draft.ids, index); draft.goals[id] = nil; self:invalidate(true); return end
+    end
+    draft.ids[#draft.ids + 1] = id
+    self:invalidate(true)
+end
+
+-- These three are changed by clicking their row, each click going to the next value, so no menu is needed.
+function Window:nextPlanGoal(id)
+    local draft = self.planDraft
+    if not draft then return end
+    local goal = (draft.goals[id] or 10) % 10 + 1
+    draft.goals[id] = goal ~= 10 and goal or nil
+    self:invalidate()
+end
+
+function Window:nextPlanPolicy()
+    local draft = self.planDraft
+    if not draft then return end
+    for index, policy in ipairs(Jobs.policies) do
+        if policy.id == draft.policy then draft.policy = Jobs.policies[index % #Jobs.policies + 1].id; break end
+    end
+    self:invalidate()
+end
+
+function Window:startPlan()
+    if not self.planDraft then return end
+    local started, message = Jobs.startPlan(self.player, self.planDraft)
+    if started then self.planDraft = nil else self.startError = message end
+    self:invalidate(true)
+end
+
+-- Off, then level 1 up to 10, then off again.
+function Window:nextIdleTrain(id)
+    local goal = (IdleTraining.goal(id) + 1) % 11
+    IdleTraining.set(id, goal)
+    Log.event(self.player, "ui.setting", "idleTrain." .. id, goal)
+    self:invalidate()
 end
 
 function Window:openSwitchMenu()

@@ -207,7 +207,13 @@ local tierNow = {meditation=0, yoga=0}
 Controller.realTiers.current = function(_, kind) return tierNow[kind] end
 
 local files = {}
-function getFileReader(name) if files[name] then return {readLine=function() return files[name]:match("^[^\n]*") end, close=function() end} end end
+function getFileReader(name)
+    if not files[name] then return nil end
+    local lines = {}
+    for line in files[name]:gmatch("[^\n]+") do lines[#lines + 1] = line end
+    local at = 0
+    return {readLine=function() at = at + 1; return lines[at] end, close=function() end}
+end
 function getFileWriter(name, _, append)
     if not append then files[name] = "" end
     return {write=function(_, text) files[name] = (files[name] or "") .. text end, close=function() end}
@@ -1049,6 +1055,58 @@ Options.set("generalContextMenu", false)
 player.dead = true; context = worldMenu({here}); assert(names(context) == "Wellness" and #context:getSubMenu(context.options[1].subOption).options == 1)
 player.dead = false
 passed("running: on your survivor only; on a mat: train here; elsewhere: nothing")
+
+-- Plans: the editor and the idle training list ---------------------------------------------------------------
+do
+    state.active, state.mode, state.plan, state.phase = false, nil, nil, "idle"
+    window:show("now"); window:invalidate()
+    local function planRow(prefix)
+        for _, row in ipairs(rows(window, "setting")) do if row.label:sub(1, #prefix) == prefix then return row end end
+    end
+    assert(setting(window, "Plan several activities").icon, "the row has an icon like the other Start rows")
+    click(window, setting(window, "Plan several activities"))
+    assert(#rows(window, "job") == 0 and button(window, "Start plan") and button(window, "Cancel"), "the editor replaces the Start list")
+    assert(planRow("Reloading") and planRow("Meditation") and planRow("Yoga") and not planRow("Reloading").toggle, "every activity, none ticked")
+    assert(not planRow("Choose the next by"), "no choice of order for one entry or none")
+    assert(setting(window, "Plan several activities") == nil, "inside the editor")
+    click(window, button(window, "Start plan"))
+    assert(window.planDraft and text(window):find("Tick at least one activity", 1, true), "Start plan with nothing ticked says why")
+    click(window, planRow("Meditation"))
+    click(window, planRow("Reloading"))
+    assert(planRow("Meditation  (1)").toggle and planRow("Reloading  (2)").toggle, "ticked in the order chosen")
+    click(window, planRow("Choose the next by"))
+    assert(planRow("Choose the next by").value == "Behind first", "a click goes to the next way of choosing")
+    click(window, planRow("Choose the next by")); click(window, planRow("Choose the next by"))
+    assert(planRow("Choose the next by").value == "One after another")
+    for _ = 1, 7 do click(window, setting(window, "    Train to level")) end
+    assert(setting(window, "    Train to level").value == "7", "each click is one level up from 10, which wraps to 1")
+    local before = #launches
+    click(window, button(window, "Start plan"))
+    assert(#launches == before + 1 and launches[#launches].mode == "plan" and launches[#launches].tier == "meditation=7,reloading|sequential",
+        tostring(launches[#launches].tier))
+    assert(window.planDraft == nil, "the editor closes once it has started")
+    state.active, state.mode = false, nil
+    window:invalidate()
+    click(window, setting(window, "Plan several activities"))
+    click(window, button(window, "Cancel"))
+    assert(window.planDraft == nil and job(window, "Yoga"), "Cancel goes back to the Start list")
+    -- Nothing in the editor pauses anything: it holds no state the Controller reads.
+    passed("the plan editor builds a plan in the order ticked, with goals and a policy, and starts it")
+
+    window:show("settings")
+    local idleRow = setting(window, "Reloading")
+    assert(idleRow and idleRow.value == "Off", "nothing is on until it is chosen")
+    for _ = 1, 6 do click(window, setting(window, "Reloading")) end
+    assert(files["AutoMindful/idle-training.txt"] == "reloading=6\n" and setting(window, "Reloading").value == "To level 6")
+    for _ = 1, 5 do click(window, setting(window, "Reloading")) end
+    assert(files["AutoMindful/idle-training.txt"] == "" and setting(window, "Reloading").value == "Off", "after level 10 it is off again")
+    refuse.plan = "Needs Lifestyle."
+    window:invalidate()
+    assert(not setting(window, "Meditation") and not setting(window, "Reloading"), "no row for what cannot start here")
+    refuse.plan = nil
+    window:show("now")
+    passed("the Idle training list in Settings turns a skill on to a level and off again, saved in a client file")
+end
 
 -- Two local players never see each other's window, menu or job.
 local second = Window.open(player2)

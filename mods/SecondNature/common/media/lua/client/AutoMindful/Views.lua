@@ -15,6 +15,7 @@ local Tiers = require "AutoMindful/TierTargets"
 local Wellness = require "AutoMindful/WellnessInfo"
 local Clock = require "AutoMindful/Clock"
 local Dashboard = require "AutoMindful/Dashboard"
+local IdleTraining = require "AutoMindful/IdleTraining"
 Dashboard.register(require "AutoMindful/Cards/Wounds")
 Dashboard.register(require "AutoMindful/Cards/Nutrition")
 Dashboard.register(require "AutoMindful/Cards/Moodles")
@@ -232,6 +233,43 @@ local function outlookRows(rows, player, status)
     return said
 end
 
+-- The plan editor, in place of the Start list: tick the activities in the order they should run, how far each
+-- goes, how the plan chooses between them, then start it. Nothing here pauses anything.
+function Views.planEditor(window, rows)
+    local draft = window.planDraft
+    head(rows, "Plan")
+    rows[#rows + 1] = {kind="text", text="Tick the activities to train, in the order they should run. Autopilot looks after needs first and breaks off any of them.", color=colors.muted}
+    gap(rows, 4)
+    local at = {}
+    for index, id in ipairs(draft.ids) do at[id] = index end
+    for _, row in ipairs(Jobs.plannable(window.player)) do
+        local entry = row.entry
+        if row.ok then
+            rows[#rows + 1] = {kind="setting", label=entry.title .. (at[entry.id] and ("  (" .. at[entry.id] .. ")") or ""), tip=entry.summary,
+                toggle=at[entry.id] ~= nil, onClick=function() window:togglePlanned(entry.id) end}
+            if at[entry.id] then
+                rows[#rows + 1] = {kind="setting", label="    Train to level", value=tostring(draft.goals[entry.id] or 10),
+                    tip="Click to change: each click goes up one level, from 10 back to 1.",
+                    onClick=function() window:nextPlanGoal(entry.id) end}
+            end
+        else
+            rows[#rows + 1] = {kind="setting", label=entry.title, value=row.reason or "Cannot be started now", valueColor=colors.warn,
+                disabled=true, onClick=function() end}
+        end
+    end
+    if #draft.ids > 1 then
+        rows[#rows + 1] = {kind="setting", label="Choose the next by", value=Jobs.policyLabel(draft.policy),
+            tip="Click to change. " .. (function() for _, p in ipairs(Jobs.policies) do if p.id == draft.policy then return p.help end end end)(),
+            onClick=function() window:nextPlanPolicy() end}
+    end
+    gap(rows, 4)
+    rows[#rows + 1] = {kind="buttons", buttons={
+        {text="Start plan", color=#draft.ids > 0 and colors.good or colors.muted, onClick=function() window:startPlan() end,
+            tip="Autopilot looks after the survivor and trains these when nothing needs doing."},
+        {text="Cancel", color=colors.muted, onClick=function() window:closePlanEditor() end},
+    }}
+end
+
 function Views.now(window)
     local player, status, rows = window.player, window.status, {}
     Views.glances(rows, window, true)
@@ -303,6 +341,11 @@ function Views.now(window)
         gap(rows, 2)
     end
     if unavailable then rows[#rows + 1] = {kind="text", text=unavailable, color=colors.warn} end
+    if window.planDraft then
+        Views.planEditor(window, rows)
+        appendNotices(rows, notices(player, status, window.report, window.startError))
+        return rows
+    end
     if #jobs > 0 then
         head(rows, "Start")
         gap(rows, 5)
@@ -312,6 +355,11 @@ function Views.now(window)
                 tone=job.disabled and colors.warn or job.tone and colors[job.tone], disabled=job.disabled, fraction=job.fraction,
                 color=job.color, icon=Theme.icon(job.icon),
                 onClick=function() window:chooseJob(job) end}
+        end
+        if #Jobs.plannable(player) > 1 then
+            rows[#rows + 1] = {kind="setting", label="Plan several activities", value="Choose", menu=true, icon=Theme.icon(Theme.defaultIcon),
+                tip="Choose which to train, how far, and in what order. Autopilot runs them when nothing needs doing.",
+                onClick=function() window:openPlanEditor() end}
         end
     end
     -- Skills trained by hand lately that it has no practice for: all it can do is read their books.
@@ -599,6 +647,23 @@ function Views.settings(window)
     end
     head(rows, "Autopilot when idle")
     for _, id in ipairs(Options.idleToggles) do toggle(window, rows, id) end
+    -- Only skills that could start for this survivor, and any already on so they can be turned off.
+    local offered = {}
+    local startable = {}
+    for _, row in ipairs(Jobs.plannable(player)) do startable[row.entry.id] = row.ok end
+    for _, entry in ipairs(IdleTraining.offered()) do
+        if startable[entry.id] or IdleTraining.goal(entry.id) > 0 then offered[#offered + 1] = entry end
+    end
+    if #offered > 0 then
+        head(rows, "Idle training")
+        rows[#rows + 1] = {kind="text", text="Skills Autopilot trains when everything is looked after and you are away from the controls, up to the level you choose. Everything is put back as it was. Nothing is on until you choose it.", color=colors.muted}
+        for _, entry in ipairs(offered) do
+            local goal = IdleTraining.goal(entry.id)
+            rows[#rows + 1] = {kind="setting", label=entry.title, value=goal == 0 and "Off" or ("To level " .. goal),
+                valueColor=goal > 0 and colors.good or nil, tip="Click to change: off, then level 1 up to 10. " .. (entry.summary or ""),
+                onClick=function() window:nextIdleTrain(entry.id) end}
+        end
+    end
     head(rows, "Body")
     choice(window, rows, "foodTooltip")
     choice(window, rows, "foodHover")

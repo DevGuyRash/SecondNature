@@ -3077,6 +3077,7 @@ local function train(player, state, kind, bridge, course)
             ..(Tiers.label(kind,strict.target) or "the selected tier").."; other actions still take priority.")
             or course and course.target=="hunger" and ("Meditating toward "
                 ..(Tiers.label(kind,course.targetTier) or "Strong Mindfulness").." for hunger relief.")
+            or course and course.need=="training" and ((kind=="yoga" and "Practicing Yoga" or "Meditating").." to train it; other actions can take over.")
             or course and ((kind=="yoga" and "Practicing Yoga" or "Meditating").." for "..course.need..(state.recovery and "; other actions can take over." or "; training resumes afterward."))
             or target and ((kind=="yoga" and "Practicing Yoga" or "Meditating").." toward "
                 ..(Tiers.label(kind,target.target) or "the selected tier")..".")
@@ -3654,6 +3655,38 @@ function Controller.observeMindfulness(player,state,head,now)
             .. " after native Mindfulness became active."
         state.practiceCareNoticeUntil=now+5000
     end
+end
+
+-- A plan entry's native practice (Meditation, Yoga). Without strict, only whether Lifestyle has it at all:
+-- enough to admit a plan. With strict, whether it could start now: Lifestyle's own gate, the seat and the gear.
+function Controller.entryGate(player,kind,strict,handsOwed)
+    if kind~="meditation" and kind~="yoga" then return false,"This activity cannot be started yet." end
+    local ok,reason=available(player,kind)
+    if not ok or not strict then return ok,reason end
+    local gate=kind=="meditation" and meditationGate(player) or yogaAdmission(player)
+    if not gate.ready then return false,gate.reason or "Lifestyle's requirements are not met."end
+    if player:isSittingOnFurniture() or player:getModData().IsSittingOnSeat then return false,"Sitting on furniture." end
+    local med,yoga=levels(player)
+    -- Hands held by another entry's practice are put back first, so they are not a reason to wait.
+    if not handsOwed and not careGearSafe(player,kind,kind=="meditation" and med or yoga) then return false,"Hands or bags need clearing first." end
+    return true
+end
+
+-- Starts one session of a plan entry as a care course, so every need can still break it off (updateCarePractice).
+-- Returns the course once it runs, true while it is still getting ready (standing or sitting), false when it did not start.
+function Controller.trainEntry(player,state,kind,idle)
+    local now=getTimestampMs()
+    local med,yoga=levels(player)
+    local rank=kind=="yoga" and yoga or med
+    -- A session ends on its own; maxMs is only a watchdog, the same cap Autopilot's Yoga bridge has.
+    local course={kind=kind,need="training",idle=idle or nil,maxMs=math.min(450000,240000+math.floor(rank/4)*90000),
+        startedAt=now,rank=rank,before=practiceReadings(player,med),earlierRecovery=true}
+    state.postureSettling=nil
+    if Controller.trainForCare(player,state,course) then return course end
+    if state.pending and #state.pending>0 then return true end
+    if state.postureSettling or state.phase=="sitting" or state.phase=="between" and state.cycleUntil then return true end
+    if state.practiceCare==course then state.pending,state.practiceCare=nil,nil end
+    return false
 end
 
 local function practiceCare(player,state,now,m,y,meditation,yoga,training,reading,pain,hungerOnly,healthOnly,preview)
@@ -4747,6 +4780,12 @@ local function finishPending(player, state, now)
                 realPractice=true
             end
         end
+        if course.need=="training" then
+            -- A plan's session: the plan reads the result from the course.
+            course.finished=realPractice and not failed
+            state.practiceCare,state.pending=nil,nil
+            return false
+        end
         local readings=practiceReadings(player)
         if course.strictTier then
             if realPractice and not failed and PracticeCare.acquired(course,readings) then
@@ -5307,6 +5346,8 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
             or (not hungerCare and stat(player,"BOREDOM")>=interruptBoredom and comfortSupplyAvailable(player,state,"literature",true,true)) and "boredom-reading"
             -- A full bladder or a wash does not wait behind a relief practice.
             or lifestyleReady(player,state,now) and "lifestyle-care"))
+        -- Idle training gives way to whatever keeps idle work from starting, the player's input first.
+        or (course.idle and Controller.idleHeld(player,state,now))
     local relief, drawback, acquired, readings, waitingForTier, careResolved
     if course.kind=="meditation" and head.autoMindfulOwner==state and isPractice(head,course.kind)
             and head:isStarted() and not head.autoMindfulStopped then
@@ -5327,12 +5368,12 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
                     or not readings.healthSafe or readings.HEALTH<course.before.HEALTH-(course.lowHealthHeal and 0.01 or 2)))
                 or (course.target=="panic" and readings.PANIC and readings.PANIC<5)
                 or (course.target=="pain" and readings.painReliefActive)
-        else
+        elseif course.need~="training" then
             relief=PracticeCare.improved(course,readings)
             drawback=(readings.BOREDOM or 0)>10 or (readings.PAIN or 0)>=10
                 or (course.need=="unhappiness" and not PracticeCare.unhappinessContext(readings.BOREDOM,readings.PAIN))
         end
-        if state.recovery and course.need~="mindfulness" and not (priority or relief or drawback or waitingForTier) then
+        if state.recovery and course.need~="mindfulness" and course.need~="training" and not (priority or relief or drawback or waitingForTier) then
             Controller.offerRecoveryHandoff(player,state,head,now)
             if not state.pending then
                 state.practiceCare=nil
@@ -5343,9 +5384,10 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
     end
     if not Tiers.wellnessEnabled() or priority or drawback or careResolved or (relief or acquired) and not waitingForTier
             or now-course.startedAt>=(waitingForTier and course.tierMaxMs or course.maxMs)
-            or (Options.practiceCare and not Options.practiceCare()) then
+            or (course.need~="training" and Options.practiceCare and not Options.practiceCare()) then
         state.practiceCare=nil
         state.practiceCareNext=now+120000
+        if course.need=="training" then course.cut=priority end -- a plan's session: ended by a need, or by its time
         if hungerCare and priority then state.hungerAid=nil end -- a meal, drink or player need interrupted; no failure
         if waitingForTier and not priority and not drawback then
             state.practiceCareNotice="The selected tier was not confirmed before the care practice ended."
@@ -6255,10 +6297,15 @@ local function admission(player, mode, tier, asking)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
     local ids = plannedIds(mode, tier)
     if ids then
+        -- An entry already at its top level does not hold the rest back; a plan of only such entries is refused.
+        local capped, usable
         for _, id in ipairs(ids) do
-            local ok, why = Runner.admit(player, id)
-            if not ok then return false, why end
+            local ok, why, kind = Runner.admit(player, id)
+            if kind == "capped" then capped = capped or why
+            elseif not ok then return false, why
+            else usable = true end
         end
+        if not usable then return false, capped end
         if player:isDead() then return false, "Stopped because the survivor died." end
         if player:isAsleep() then return false, "Wait until the survivor wakes up." end
         return true
@@ -6308,7 +6355,7 @@ end
 
 local function begin(player, mode, collectNearby, tier, switching, options)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    local planIds, planPolicy, planPin = plannedIds(mode, tier)
+    local planIds, planPolicy, planPin, planGoals = plannedIds(mode, tier)
     if not planIds and not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local old = stateFor(player)
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
@@ -6321,7 +6368,7 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     local ready, message = admission(player, mode, tier, switching or Controller.resuming)
     if not ready then return false, message end
     -- A plan is Autopilot looking after the survivor with chosen activities in its idle slot.
-    local plan = planIds and Runner.new(planIds, planPolicy, {pin = options and options.pin or planPin})
+    local plan = planIds and Runner.new(planIds, planPolicy, {pin = options and options.pin or planPin, goals = planGoals})
     if plan then mode, tier = "recovery", nil end
     -- Cooking runs as Autopilot, so every care step stays ahead of it; the flag asks for the practice.
     local cooking, remembered = mode == "cooking", mode
@@ -6399,9 +6446,17 @@ function Controller.launch(player, mode, collectNearby, tier, options)
     if not player then return false, "Choose a local survivor." end
     local state=stateFor(player)
     if not state.active then return Controller.start(player,mode,collectNearby,tier,options) end
-    local ids=plannedIds(mode,tier)
-    local running=state.plan and table.concat(Runner.ids(state.plan),",")
-    if ids and running==table.concat(ids,",") then
+    local ids,policy,_,goals=plannedIds(mode,tier)
+    local running=state.plan and Runner.spec(state.plan,true)
+    if ids and running==Runner.spec(Runner.new(ids,policy,{goals=goals}),true) then
+        -- Idle training the player asks for by name becomes their plan, and is remembered as one.
+        if state.plan.explicit==false then
+            state.plan.explicit=true
+            if options and options.pin then state.plan.pin=options.pin end
+            state.session=state.session or {startedAt=getTimestampMs(),progress=Progress.snapshot(player)}
+            Recovery.rememberJob(player,"plan",Runner.spec(state.plan))
+            return true,"Training with that."
+        end
         -- Already on it: "Train with this" only changes which gun or magazine.
         if options and options.pin then
             state.plan.pin=options.pin
@@ -6420,7 +6475,7 @@ function Controller.launch(player, mode, collectNearby, tier, options)
     state.session=nil -- one continuous sitting, not a completed session card
     -- The job to carry on with is the one being switched to, even if the
     -- connection drops before it has started.
-    if ids then Recovery.rememberJob(player,"plan",Runner.spec(Runner.new(ids,nil,{pin=options and options.pin})))
+    if ids then Recovery.rememberJob(player,"plan",Runner.spec(Runner.new(ids,policy,{pin=options and options.pin,goals=goals})))
     else Recovery.rememberJob(player,mode,tier) end
     Controller.stop(player,"Switching to "..modeTitle(mode)..".","switch")
     state.switchTo={mode=mode,collect=collectNearby,tier=tier,options=options,expires=getTimestampMs()+switchTimeout}
@@ -6791,7 +6846,7 @@ local function adopt(player, state, action)
 end
 
 Runner.bind({ownBatch=ownBatch, loanFor=loanFor, supply=supply, beginExcursion=beginExcursion, planDone=Controller.planDone, adopt=adopt,
-    readBook=Controller.readBook})
+    readBook=Controller.readBook, entryGate=Controller.entryGate, trainEntry=Controller.trainEntry, idleHeld=Controller.idleHeld})
 
 Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFor, setPhase=setPhase, ownBatch=ownBatch, supply=supply, loanFor=loanFor,
     care=care, lifestyleCare=lifestyleCare, lifestyleReady=lifestyleReady, painAvailable=painAvailable, earlySupply=earlyRecoverySupply,

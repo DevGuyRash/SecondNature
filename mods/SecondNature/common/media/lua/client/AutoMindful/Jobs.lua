@@ -13,13 +13,46 @@ local Icons = require "AutoMindful/MenuIcons"
 
 local Jobs = {}
 
+-- How a plan chooses the next activity, in the order the editor offers them.
+Jobs.policies = {
+    {id="alternate", label="Take turns", help="Switches after each turn, in the order you ticked them."},
+    {id="lowest", label="Behind first", help="Trains whichever is at the lowest level, counting progress to the next."},
+    {id="closest", label="Nearest to done first", help="Trains whichever is closest to level 10, counting progress to the next."},
+    {id="sequential", label="One after another", help="Finishes the first before starting the next."},
+}
+
+function Jobs.policyLabel(id)
+    for _, policy in ipairs(Jobs.policies) do if policy.id == id then return policy.label end end
+end
+
+-- The activities a plan can hold, each with whether it could start now and why not.
+function Jobs.plannable(player)
+    local list = {}
+    for _, entry in ipairs(Registry.all("training")) do
+        if Registry.isPlannable(entry.id) then
+            local ok, reason = Controller.check(player, "plan", entry.id)
+            list[#list + 1] = {entry=entry, ok=ok == true, reason=Theme.plain(reason)}
+        end
+    end
+    return list
+end
+
+-- Starts what the editor built: the ticked activities, their goal levels and the policy.
+function Jobs.startPlan(player, draft)
+    if #draft.ids == 0 then return false, "Tick at least one activity." end
+    -- The plan's resume string (Runner.spec): entries, each with =level when it is not 10, then the policy.
+    local items = {}
+    for _, id in ipairs(draft.ids) do items[#items + 1] = id .. (draft.goals[id] and ("=" .. draft.goals[id]) or "") end
+    return Jobs.launch(player, "plan", table.concat(items, ",") .. "|" .. draft.policy)
+end
+
 function Jobs.title(status)
     local goal = status.tierGoal
     if Registry.tierKind(status.mode) then
         return "Reach " .. (goal and Tiers.label(goal.kind, goal.target) or "a moodle tier")
     end
     local name = Registry.title(status.cooking and "cooking" or status.mode) or Theme.brand
-    if status.plan and status.plan.ids then
+    if status.plan and status.plan.ids and status.plan.explicit ~= false then
         local names = {}
         for _, id in ipairs(status.plan.ids) do names[#names + 1] = Registry.title(id) or id end
         name = table.concat(names, " and ")

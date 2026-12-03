@@ -1,4 +1,4 @@
--- Decide a Train Both turn without touching the player or timed action queue.
+-- Decide a training turn without touching the player or timed action queue.
 -- The controller owns eligibility, the in-flight action and native receipts.
 local TrainingCycle = {}
 
@@ -7,7 +7,7 @@ local function skill(kind)
 end
 
 function TrainingCycle.normalizePolicy(policy)
-    if policy == "lowest" or policy == "closest" then return policy end
+    if policy == "lowest" or policy == "closest" or policy == "sequential" then return policy end
     return "alternate"
 end
 
@@ -29,38 +29,87 @@ local function progressRank(entry)
     return level + fraction
 end
 
-local function preference(policy, lastCompleted, meditation, yoga)
-    if policy ~= "alternate" then
-        local m, y = progressRank(meditation), progressRank(yoga)
-        if m and y and m ~= y then
-            if policy == "lowest" then return m < y and "meditation" or "yoga" end
-            return m > y and "meditation" or "yoga"
-        end
+-- The first candidate after `last` in the plan's order, wrapping round; the first one when `last` is not in it.
+local function nextAfter(entries, candidates, last)
+    local from = 0
+    for index, entry in ipairs(entries) do if entry.id == last then from = index end end
+    for step = 1, #entries do
+        local entry = entries[(from + step - 1) % #entries + 1]
+        if candidates[entry] then return entry end
     end
-    return lastCompleted == "meditation" and "yoga" or "meditation"
 end
 
--- Entries are { needed = boolean, eligible = boolean, progress = sample, allowCapped = boolean }.
--- Owed means the policy preferred a skill its native rules did not yet allow.
--- A fallback (even a completed one) cannot spend that skill's turn.
-function TrainingCycle.choose(policy, lastCompleted, owed, meditation, yoga)
-    local mNeeded, yNeeded = needed(meditation), needed(yoga)
-    if not mNeeded and not yNeeded then return {reason = "complete"} end
-    if (owed ~= "meditation" or not mNeeded) and (owed ~= "yoga" or not yNeeded) then owed = nil end
+local function preference(policy, last, entries, list)
+    if policy == "sequential" then return list[1] end
+    local candidates = {}
+    for _, entry in ipairs(list) do candidates[entry] = true end
+    if policy ~= "alternate" then
+        local low, high, comparable, ranks = math.huge, -math.huge, true, {}
+        for _, entry in ipairs(list) do
+            local rank = progressRank(entry)
+            if not rank then comparable = false; break end
+            ranks[entry] = rank
+            low, high = math.min(low, rank), math.max(high, rank)
+        end
+        -- A tie or a missing sample alternates instead.
+        if comparable and low ~= high then
+            local goal = policy == "lowest" and low or high
+            candidates = {}
+            for _, entry in ipairs(list) do if ranks[entry] == goal then candidates[entry] = true end end
+        end
+    end
+    return nextAfter(entries, candidates, last)
+end
 
-    local desired = owed
-    if not desired then
-        if not mNeeded then desired = "yoga"
-        elseif not yNeeded then desired = "meditation"
-        else desired = preference(TrainingCycle.normalizePolicy(policy), lastCompleted, meditation, yoga) end
+-- Entries are {id, needed, eligible, progress, allowCapped}, in the plan's order; eligible may be a function,
+-- asked only when the answer is needed. Returns {id, preferred, owed, reason}: "ready" (the preferred entry runs),
+-- "fallback" (another ready entry runs and the preferred one keeps its turn), "blocked" or "complete".
+-- Owed means the policy preferred an entry its rules did not yet allow; a fallback, even a completed one,
+-- cannot spend that entry's turn.
+function TrainingCycle.pick(policy, lastCompleted, owed, entries)
+    local list, byId, asked = {}, {}, {}
+    for _, entry in ipairs(entries) do
+        if needed(entry) then list[#list + 1] = entry; byId[entry.id] = entry end
     end
-    local mReady = mNeeded and meditation.eligible == true
-    local yReady = yNeeded and yoga.eligible == true
-    if (desired == "meditation" and mReady) or (desired == "yoga" and yReady) then
-        return {kind = desired, preferred = desired, owed = owed, reason = "ready"}
+    if #list == 0 then return {reason = "complete"} end
+    local function ready(entry)
+        if asked[entry] == nil then
+            local value = entry.eligible
+            if type(value) == "function" then value = value() end
+            asked[entry] = value == true
+        end
+        return asked[entry]
     end
-    local fallback = mReady and "meditation" or yReady and "yoga" or nil
-    return {kind = fallback, preferred = desired, owed = desired, reason = fallback and "fallback" or "blocked"}
+    if not byId[owed] then owed = nil end
+    local desired = owed and byId[owed] or #list == 1 and list[1]
+        or preference(TrainingCycle.normalizePolicy(policy), lastCompleted, entries, list)
+    if ready(desired) then return {id = desired.id, preferred = desired.id, owed = owed, reason = "ready"} end
+    local others = {}
+    for _, entry in ipairs(list) do if entry ~= desired then others[entry] = true end end
+    local entry = nextAfter(entries, others, desired.id)
+    while entry do
+        if ready(entry) then return {id = entry.id, preferred = desired.id, owed = desired.id, reason = "fallback"} end
+        others[entry] = nil
+        entry = nextAfter(entries, others, entry.id)
+    end
+    return {preferred = desired.id, owed = desired.id, reason = "blocked"}
+end
+
+-- Call after an entry's turn really ended: it becomes the last completed and settles its own debt.
+function TrainingCycle.settle(lastCompleted, owed, id)
+    if type(id) ~= "string" then return lastCompleted, owed end
+    if id == owed then owed = nil end
+    return id, owed
+end
+
+-- Train Both's two entries through the same chooser.
+function TrainingCycle.choose(policy, lastCompleted, owed, meditation, yoga)
+    local function entry(id, value)
+        if type(value) ~= "table" then return {id = id} end
+        return {id = id, needed = value.needed, eligible = value.eligible, progress = value.progress, allowCapped = value.allowCapped}
+    end
+    local plan = TrainingCycle.pick(policy, lastCompleted, owed, {entry("meditation", meditation), entry("yoga", yoga)})
+    return {kind = plan.id, preferred = plan.preferred, owed = plan.owed, reason = plan.reason}
 end
 
 -- Call only after verified native completion of this skill's practice (not

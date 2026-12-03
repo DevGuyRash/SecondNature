@@ -242,6 +242,16 @@ function Registry.isPlanned(id)
     return entry ~= nil and planned[id] == true and entry.methods ~= nil
 end
 
+-- An entry a plan can hold: one the runner trains with (it declared methods), or a native practice
+-- (Meditation, Yoga) that a plan runs as one session at a time. Starting such a practice by itself
+-- stays the Controller's own job.
+function Registry.isPlannable(id)
+    local entry = Registry.get(id)
+    if entry == nil then return false end
+    if Registry.isPlanned(id) then return true end
+    return entry.work == true and dispatching[id] == true and entry.skills ~= nil and not entry.tierKind
+end
+
 function Registry.title(id)
     local entry = Registry.get(id)
     return entry and entry.title

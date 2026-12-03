@@ -265,7 +265,12 @@ kinds.setting = {
         else
             self:textRight(Theme.fit(right, w * 0.55) .. (row.menu and "  >" or ""), x + w, y + 3, row.valueColor or colors.recovery)
         end
-        self:text(Theme.fit(row.label, w * (row.toggle ~= nil and 0.9 or 0.45)), x, y + 3, row.disabled and colors.faint or colors.text)
+        local shift = 0
+        if row.icon then
+            self:drawTextureScaledAspect(row.icon, x, y + 3, line, line, 1, 1, 1, 1)
+            shift = line + 6
+        end
+        self:text(Theme.fit(row.label, w * (row.toggle ~= nil and 0.9 or 0.45) - shift), x + shift, y + 3, row.disabled and colors.faint or colors.text)
     end,
 }
 

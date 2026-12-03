@@ -6,7 +6,7 @@ next = nil
 package.loaded["AutoMindful/Grid"] = {favorite = function() return false end}
 package.loaded["AutoMindful/Saved"] = {set = function(player, key, value) player.data[key] = value; return true end}
 package.loaded["AutoMindful/ScoutMemory"] = {storageSuffix = function() return nil end}
-package.loaded["AutoMindful/Registry"] = {get = function() return nil end, isPlanned = function(id) return id == "reloading" end}
+package.loaded["AutoMindful/Registry"] = {get = function() return nil end, isPlanned = function(id) return id == "reloading" end, isPlannable = function(id) return id == "reloading" end}
 package.loaded["AutoMindful/Supplies"] = {}
 package.loaded["AutoMindful/Options"] = {}
 package.loaded["AutoMindful/Coexist"] = {owner = function() return nil end}

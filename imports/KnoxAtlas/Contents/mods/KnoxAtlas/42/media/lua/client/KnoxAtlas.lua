@@ -2,7 +2,7 @@
 if isServer() and not isClient() then return end
 if KnoxAtlas and KnoxAtlas.loaded then return KnoxAtlas end
 
-KnoxAtlas = { version = "2.6.1", loaded = true }
+KnoxAtlas = { version = "2.7.0", loaded = true }
 
 function KnoxAtlas.activeMods()
     local list, out = getActivatedMods(), {}

@@ -3,7 +3,8 @@
 -- and a flight of stairs is three HasStairs squares that land beyond their top on the floor above.
 local M = {}
 local function list(values)
-    return {size=function() return #values end, get=function(_, i) return values[i+1] end}
+    return {size=function() return #values end, get=function(_, i) return values[i+1] end,
+        contains=function(_, v) for _, x in ipairs(values) do if x == v then return true end end return false end}
 end
 ArrayList = {new=function()
     local l = {values={}}
@@ -18,7 +19,7 @@ end}
 local W
 local function ekey(a, b) return a.x..":"..a.y..":"..a.z.."|"..b.x..":"..b.y..":"..b.z end
 local function newWorld()
-    W = {cells={}, records={}, edges={}, reads=0}
+    W = {cells={}, records={}, edges={}, reads=0, doorObjs={}}
     local grid = {}
     function grid:getBuildingsIntersecting(x, y, w, h, out)
         for _, r in ipairs(W.records) do
@@ -53,13 +54,25 @@ local function square(x, y, z)
     function s:isDoorTo(to) return doors[kind(self, to)] == true end
     function s:isWallTo(to) return kind(self, to) == "wall" end
     function s:isWindowTo(to) return kind(self, to) == "window" end
+    -- A door is one object with a state, whichever side it is asked from: it stays open until something shuts it.
     function s:getDoorTo(to)
         local k = kind(self, to)
         if not doors[k] then return nil end
-        -- forced: a door whose sprite carries forceLocked (the game never opens it from inside).
-        return {isLocked=function() return k == "locked" or k == "forced" end, isLockedByKey=function() return k == "locked" end,
-            isBarricaded=function() return k == "barricaded" end,
-            getProperties=function() return {has=function(_, name) return k == "forced" and name == "forceLocked" end} end}
+        local a, b = ekey(self, to), ekey(to, self)
+        local id = a < b and a or b
+        W.doorObjs = W.doorObjs or {}
+        local door = W.doorObjs[id]
+        if not door then
+            -- forced: a door whose sprite carries forceLocked (the game never opens it from inside).
+            door = {open = false, kind = k,
+                isLocked = function() return k == "locked" or k == "forced" end, isLockedByKey = function() return k == "locked" end,
+                isBarricaded = function() return k == "barricaded" end,
+                getProperties = function() return {has = function(_, name) return k == "forced" and name == "forceLocked" end} end}
+            function door:IsOpen() return self.open end
+            function door:ToggleDoor() self.open = not self.open end
+            W.doorObjs[id] = door
+        end
+        return door
     end
     function s:HasStairs() return self.stair == true end
     function s:HasStairsNorth() return self.stair == true and self.north == true end
@@ -101,6 +114,7 @@ local function edge(kind, ax, ay, bx, by, z)
     local a, b = {x=ax, y=ay, z=z}, {x=bx, y=by, z=z}
     W.edges[ekey(a, b)] = kind
     W.edges[ekey(b, a)] = kind
+    W.doorObjs = {}       -- a changed edge is a different door
 end
 -- A flight of three squares climbing north from (x, y) on floor z; it lands at (x, y-3, z+1).
 local function stairs(x, y, z)

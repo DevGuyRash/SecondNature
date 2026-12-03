@@ -27,7 +27,7 @@ package.loaded["AutoMindful/Nearby"] = {find=function(_, _, _, _, rejected)
     while target and rejected and rejected[target.key] do target=target.next end
     return target
 end,
-    scan=function() return nearbyArea end, invalidate=function() end,
+    scan=function() return nearbyArea end, fetchable=function(_, area) return area end, invalidate=function() end,
     waterObject=function(_, target) return target.object:getMasterObject() end}
 local T = {now = 0, nights = 50, client = false, sleepNeeded = true, sleepAllowed = true}
 local FluidFixtures = loadTest and loadTest("fluid_fixtures.lua") or assert(loadfile("tests/fluid_fixtures.lua"))()

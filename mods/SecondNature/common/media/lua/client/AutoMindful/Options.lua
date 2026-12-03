@@ -56,7 +56,7 @@ local defaultKey = settings:getOption("defaultWindowKey") or settings:addTickBox
     "Use the number-row 0 as a fallback. Second Nature leaves the key alone if another game or mod binding uses it.")
 
 Options.scoutingLabel = "Scout nearby for supplies"
-Options.scoutingHelp = "When you need supplies, walk to a nearby source or inspect an unknown container on the same floor, then return. Danger, manual movement or Stop cancels the trip."
+Options.scoutingHelp = "When you need supplies, walk to a nearby source or inspect an unknown container in the building you are in (every floor its stairs reach), then return. Going outside has its own setting. Danger, manual movement or Stop cancels the trip."
 local search = settings:getOption("searchNearby") or settings:addTickBox("searchNearby",
     Options.scoutingLabel, true, Options.scoutingHelp)
 local guardOption = settings:getOption("autocookGuard") or settings:addTickBox("autocookGuard",
@@ -148,14 +148,14 @@ local radius = settings:getOption("searchRadius") or settings:addSlider("searchR
 -- defaults: the whole building the survivor stands in, every stair-connected floor.
 Options.scopeEntries = {
     {id = "building", label = "Whole building", short = "Building",
-        help = "Every room joined to this one by doors, openings and stairs, on every floor the stairs reach (a barricaded or sealed inside door is a wall; an ordinary locked one is opened from inside, as the game allows)."},
+        help = "Every room joined to this one by doors, openings and stairs, on every floor the stairs reach (a locked, barricaded or sealed inside door is a wall)."},
     {id = "floor", label = "This floor", short = "Floor", help = "Only the rooms of this place on the floor you are on."},
     {id = "room", label = "This room", short = "Room", help = "Only this room, and the rooms open to it with no wall between."},
 }
 local scope = settings:getOption("searchScope")
 if not scope then
     scope = settings:addComboBox("searchScope", "Indoors, search",
-        "Where a supply trip looks when you are inside a building. Default: the whole building, floor by floor. Outdoors the search radius applies, and other buildings are not searched.")
+        "Where a supply trip looks when you are inside a building. Default: the whole building, floor by floor. Outdoors the search radius applies. Other buildings are searched only with Also search nearby buildings.")
     for _, entry in ipairs(Options.scopeEntries) do scope:addItem(entry.label) end
     scope:setValue(1)
 end
@@ -191,6 +191,74 @@ Options.searchFloorsUp = floorLimit("searchFloorsUp", "Indoors, floors up to sea
     "How many floors above yours a building search reaches. Default: no limit (a research base, all of it).")
 Options.searchFloorsDown = floorLimit("searchFloorsDown", "Indoors, floors down to search",
     "How many floors below yours (basements) a building search reaches. Default: no limit.")
+-- Search area: a room or vehicle that touches the circle counts whole (default), or only the exact
+-- tiles inside it. The radius bounds where targets are, not the route to them.
+Options.areaEntries = {
+    {id = "rooms", label = "Whole rooms and vehicles", short = "Whole rooms",
+        help = "A room or vehicle that has any tile inside the circle counts, and all of it is searched."},
+    {id = "tiles", label = "Exact tiles", short = "Exact tiles", help = "Only containers on tiles inside the circle."},
+}
+local area = settings:getOption("searchArea")
+if not area then
+    area = settings:addComboBox("searchArea", "Search area",
+        "Whole rooms and vehicles: anything that touches the search radius is searched whole. Exact tiles: only what is inside it. The route to a target may run up to twice the radius.")
+    for _, entry in ipairs(Options.areaEntries) do area:addItem(entry.label) end
+    area:setValue(1)
+end
+function Options.areaIndex()
+    local index = tonumber(area:getValue())
+    return index and Options.areaEntries[index] and index or 1
+end
+function Options.searchArea() return Options.areaEntries[Options.areaIndex()].id end
+choices("searchArea", Options.areaEntries, Options.areaIndex)
+
+-- Going outside (Outdoors.lua). Sensible defaults: only when it is quiet, crouched near zombies.
+Options.outdoorEntries = {
+    {id = "quiet", label = "Only when it is quiet", short = "When quiet",
+        help = "No zombie seen or heard nearby for a while, and nothing in view. While you are away: two minutes (three for cars and other buildings), and good light. While you are here: 30 seconds (three minutes for cars and other buildings). A survivor dying of thirst or hunger may step into the yard as soon as nothing is in view."},
+    {id = "never", label = "Never", short = "Never", help = "Stay inside. Only what is in the building is searched, and the yard is left alone."},
+    {id = "always", label = "Always", short = "Always",
+        help = "Go out whenever nothing is in view and it is not too dark (while you are away). Never while zombies are after the survivor."},
+}
+local outdoor = settings:getOption("outdoorTrips")
+if not outdoor then
+    outdoor = settings:addComboBox("outdoorTrips", "Outdoor trips",
+        "Whether a supply trip may go outside: to a car beside the building, a rain collector, a shed or another building. Default: only when it is quiet.")
+    for _, entry in ipairs(Options.outdoorEntries) do outdoor:addItem(entry.label) end
+    outdoor:setValue(1)
+end
+function Options.outdoorIndex()
+    local index = tonumber(outdoor:getValue())
+    return index and Options.outdoorEntries[index] and index or 1
+end
+function Options.outdoorTrips() return Options.outdoorEntries[Options.outdoorIndex()].id end
+choices("outdoorTrips", Options.outdoorEntries, Options.outdoorIndex)
+local quietly = settings:getOption("moveQuietly") or settings:addTickBox("moveQuietly",
+    "Move quietly near zombies", true,
+    "Walk crouched whenever a zombie is in view or close, indoors too. Trips outside always walk crouched.")
+function Options.moveQuietly() return quietly:getValue() == true end
+local vehicleReach = settings:getOption("vehicleDistance") or settings:addSlider("vehicleDistance",
+    "Vehicles outside: tiles from the doors", 0, 30, 1, 10,
+    "From inside a building, cars within this many tiles of its doors are searched, when outdoor trips are allowed and it is quiet. 0 leaves them alone.")
+function Options.vehicleDistance()
+    return math.max(0, math.min(30, math.floor(tonumber(vehicleReach:getValue()) or 10)))
+end
+local buildings = settings:getOption("searchBuildings") or settings:addTickBox("searchBuildings",
+    "Also search nearby buildings", false,
+    "Off: only the building the survivor is in. On: other buildings near its doors are searched too, by the same rules, by going outside (so only when outdoor trips are allowed and it is quiet).")
+function Options.searchBuildings() return buildings:getValue() == true end
+local buildingReach = settings:getOption("buildingDistance") or settings:addSlider("buildingDistance",
+    "Nearby buildings: tiles from the doors", 2, 40, 1, 15,
+    "How far from this building's doors another building may be and still be searched.")
+function Options.buildingDistance()
+    return math.max(2, math.min(40, math.floor(tonumber(buildingReach:getValue()) or 15)))
+end
+Options.windowText.searchArea = {"Search area", "Whole rooms and vehicles that touch the radius, or only the exact tiles inside it."}
+Options.windowText.outdoorTrips = {"Outdoor trips", "Whether a supply trip may go outside: never, only when it is quiet, or always."}
+Options.windowText.moveQuietly = {"Move quietly near zombies", "Walk crouched whenever a zombie is in view or close, indoors too."}
+Options.windowText.vehicleDistance = {"Vehicles outside", "Tiles from the building's doors within which cars are searched."}
+Options.windowText.searchBuildings = {"Also search nearby buildings", "Other buildings near this one's doors, by going outside."}
+Options.windowText.buildingDistance = {"Nearby buildings within", "Tiles from this building's doors."}
 Options.windowText.searchScope = {"Indoors, search", "Whole building, this floor or this room. Outdoors the radius applies."}
 Options.windowText.searchFloorsUp = {"Floors up", "How many floors above yours an indoor search reaches."}
 Options.windowText.searchFloorsDown = {"Floors down", "How many floors below yours an indoor search reaches."}

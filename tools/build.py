@@ -43,7 +43,7 @@ def package_files() -> dict[str, bytes]:
         if not relative.startswith(f"mods/{MOD_ID}/") or any(part.startswith(".") for part in path.relative_to(ROOT).parts):
             raise ValueError(f"Unexpected mod in package: {relative}")
         hud_art = path.suffix == ".png" and relative.startswith(f"mods/{MOD_ID}/common/media/ui/AutoMindful/hud/")
-        if path.name != "mod.info" and relative not in MENU_ICONS and not hud_art and not (path.suffix == ".lua" and "/media/lua/client/" in relative):
+        if path.name != "mod.info" and relative not in MENU_ICONS and not hud_art and not (path.suffix == ".lua" and ("/media/lua/client/" in relative or "/media/lua/shared/" in relative)):
             raise ValueError(f"Unsupported package input: {relative}")
         result["Contents/" + relative] = path.read_bytes()
     if any("Contents/" + icon not in result for icon in MENU_ICONS):
@@ -64,8 +64,8 @@ def build(output: Path, tag: str | None = None) -> Path:
     if not scripts:
         raise RuntimeError("No client Lua found")
     for script in scripts:
-        if "/media/lua/client/" not in script.as_posix():
-            raise RuntimeError(f"Runtime script outside client directory: {script}")
+        if "/media/lua/client/" not in script.as_posix() and "/media/lua/shared/" not in script.as_posix():
+            raise RuntimeError(f"Runtime script outside the client and shared directories: {script}")
         subprocess.run([compiler, "-p", str(script)], check=True, timeout=30)
     output.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".automindful-build-", dir=output))

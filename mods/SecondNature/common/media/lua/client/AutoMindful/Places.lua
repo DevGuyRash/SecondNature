@@ -3,10 +3,10 @@
 -- building records: every room reachable from where the survivor stands through
 -- doors, openings and stairs without stepping outside. Joined stores (an inside
 -- door between them) are one place; two shops that share a record and only open
--- to the street are two. A barricaded or sealed inside door is a wall (breaking
+-- to the street are two. A locked, barricaded or sealed inside door is a wall (breaking
 -- in is never Second Nature's call), and so are windows, ladders and sheet ropes.
--- An ordinary locked inside door is not: the game lets a survivor who is inside
--- open it from the room on either side (IsoDoor.canBeOpenFromInside).
+-- (The game lets a survivor who is inside open a locked door from the room on either side, IsoDoor.canBeOpenFromInside;
+-- the plan still says wall.)
 --
 -- The place model, the 8x8 room sections, the floor penalty and the frontier walk
 -- are ported from the author's own LootBox mod (LootBox/Places.lua, Survey.lua,
@@ -41,6 +41,11 @@ local function integer(value)
 end
 
 local function now() return getTimestampMs() end
+
+local function roomOf(square)
+    local room = call(square, "getRoom")
+    return room and call(room, "getRoomDef") or nil
+end
 
 -- A missing tile is out of sight only where the ground under it is too; over loaded
 -- ground it is open air (a level above a ground floor), or earth below a basement.
@@ -125,15 +130,17 @@ local function contains(room, x, y)
     return false
 end
 
--- A door that is no way through for a survivor already inside. The game opens a locked
--- door from the room on either side of it for anyone who is not outside (IsoDoor
--- couldBeOpen and canBeOpenFromInside, Build 42.22.2), unless the door is barricaded,
--- its sprite says forceLocked, or it carries a mod lock (mod data CustomLock) or a
--- padlock; those stay shut and are walls here.
-local function sealed(from, to)
+-- A door that is no way through for a survivor already inside: the plan counts a locked or barricaded inside door (one
+-- between rooms; a locked way out of the building is still a way out) as a wall (the game itself opens an ordinary locked door from inside, IsoDoor couldBeOpen and canBeOpenFromInside, Build
+-- 42.22.2, but a search that planned on that would be breaking a lock the survivor was not meant to). A locked door,
+-- a barricaded one, one its sprite says is forceLocked, a padlocked one and one with a mod lock (mod data CustomLock)
+-- all stay walls here.
+local function sealed(from, to, between)
     local door = call(from, "getDoorTo", to)
     if not door then return false end
     if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true then return true end
+    -- Between rooms a locked door is a wall; the building's own way out stays one (the game opens it from inside).
+    if between and (call(door, "isLocked") == true or call(door, "isLockedByKey") == true) then return true end
     local props = call(door, "getProperties")
     if props and (call(props, "has", "forceLocked") == true or call(props, "Is", "forceLocked") == true) then return true end
     local data = call(door, "getModData")
@@ -155,7 +162,7 @@ local function between(cell, a, b)
             local to = from and cell:getGridSquare(x2, y2, z)
             if not to then unknown = unknown or unseen(cell, x1, y1, z) or unseen(cell, x2, y2, z)
             elseif call(from, "isDoorTo", to) == true then
-                if sealed(from, to) then blocked = true else walked = true end
+                if sealed(from, to, true) then blocked = true else walked = true end
             elseif not (call(from, "isWallTo", to) == true or call(from, "isWindowTo", to) == true) then
                 walked, open = true, true
                 return
@@ -368,7 +375,7 @@ local function placeOf(graph, mine)
             if graph.find(inside.index) == root and graph.find(outside.index) ~= root and not listed[outside.id] then
                 listed[outside.id] = true
                 place.walled[#place.walled + 1] = {id = outside.id, name = outside.name, z = outside.z,
-                    reason = "behind a barricaded or sealed door"}
+                    reason = "behind a locked, barricaded or sealed door"}
             end
         end
     end
@@ -429,6 +436,11 @@ end
 function Places.scope(square, settings)
     local place, why, mine = Places.at(square)
     if not place then return nil, why end
+    return Places.scopeOf(place, mine, settings)
+end
+
+-- The same rules for any place, from the room it is entered by (`mine`).
+function Places.scopeOf(place, mine, settings)
     settings = settings or Places.settings()
     local mode = settings.mode == "floor" and "floor" or settings.mode == "room" and "room" or "building"
     local up, down = num(settings.up), num(settings.down)
@@ -464,6 +476,218 @@ function Places.scope(square, settings)
     scope.key = place.key .. "/" .. mode .. "/" .. table.concat(scope.floors, ",") .. (mode == "room" and "/" .. mine.id or "")
     place.scopes[memo] = scope
     return scope
+end
+
+-- The tiles of one room (its RoomDef) as {x, y, z}, up to a cap.
+function Places.roomTiles(def, cap)
+    local tiles = {}
+    local z = integer(call(def, "getZ")) or 0
+    for _, rect in ipairs(rectsOf(def)) do
+        for y = rect.y, rect.y2 - 1 do
+            for x = rect.x, rect.x2 - 1 do
+                if #tiles >= (cap or 2500) then return tiles end
+                tiles[#tiles + 1] = {x = x, y = y, z = z}
+            end
+        end
+    end
+    return tiles
+end
+
+-- The ways out of a place to open ground: a door (or a gap with no wall) between a tile of one of its
+-- ground-floor rooms and a loaded outdoor tile, that is no sealed door. Each is {x, y, z, ox, oy} (the
+-- tile inside and the tile just outside). Read once with the place; a tile that is not loaded is not
+-- a door that can be seen yet.
+function Places.doors(place)
+    if place.doors then return place.doors end
+    local doors, seen = {}, {}
+    local cell = getCell()
+    local lowest
+    for _, room in ipairs(place.rooms) do if not lowest or room.z < lowest then lowest = room.z end end
+    local function look(room, x, y, ox, oy)
+        local inside = cell:getGridSquare(x, y, room.z)
+        local outside = inside and cell:getGridSquare(ox, oy, room.z)
+        if not outside or roomOf(outside) then return end
+        local id = x .. ":" .. y .. ":" .. ox .. ":" .. oy .. ":" .. room.z
+        if seen[id] then return end
+        if call(inside, "isDoorTo", outside) == true then
+            if not sealed(inside, outside) then
+                seen[id] = true
+                -- Locked: opened from inside, but from the street only with its key (keyId, for those who carry it).
+                local object = call(inside, "getDoorTo", outside)
+                local locked = object ~= nil and (call(object, "isLocked") == true or call(object, "isLockedByKey") == true)
+                doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, locked = locked or nil,
+                    keyId = locked and num(call(object, "getKeyId")) or nil}
+            end
+        elseif call(inside, "isWallTo", outside) == false and call(inside, "isWindowTo", outside) == false
+                and call(inside, "isHoppableTo", outside) ~= true then
+            -- A gap with no wall at all (a garage, an open frame) is a way out too, with no door to shut.
+            seen[id] = true
+            doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, gap = true}
+        end
+    end
+    if cell then
+        for _, room in ipairs(place.rooms) do
+            -- Doors to the street are on the ground floor (a basement has none worth the name).
+            if room.z == 0 or (room.z == lowest and lowest > 0) then
+                for _, rect in ipairs(room.rects) do
+                    for x = rect.x, rect.x2 - 1 do
+                        look(room, x, rect.y, x, rect.y - 1)
+                        look(room, x, rect.y2 - 1, x, rect.y2)
+                    end
+                    for y = rect.y, rect.y2 - 1 do
+                        look(room, rect.x, y, rect.x - 1, y)
+                        look(room, rect.x2 - 1, y, rect.x2, y)
+                    end
+                end
+            end
+        end
+    end
+    place.doors = doors
+    return doors
+end
+
+-- The doors in a room's walls that can be shut, to another room (interior) or to the outside: each is {x, y, z, ox, oy,
+-- interior}, the room's tile beside it and the tile on the other side. A sealed or barricaded door is no door here.
+function Places.roomDoors(room)
+    local doors, seen = {}, {}
+    local cell = getCell()
+    if not cell then return doors end
+    local function look(x, y, ox, oy)
+        local inside, other = cell:getGridSquare(x, y, room.z), cell:getGridSquare(ox, oy, room.z)
+        if not inside or not other or roomOf(other) == room.def then return end
+        local id = x .. ":" .. y .. ":" .. ox .. ":" .. oy
+        if not seen[id] and call(inside, "isDoorTo", other) == true and not sealed(inside, other, roomOf(other) ~= nil) then
+            seen[id] = true
+            doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, interior = roomOf(other) ~= nil}
+        end
+    end
+    for _, rect in ipairs(room.rects) do
+        for x = rect.x, rect.x2 - 1 do look(x, rect.y, x, rect.y - 1); look(x, rect.y2 - 1, x, rect.y2) end
+        for y = rect.y, rect.y2 - 1 do look(rect.x, y, rect.x - 1, y); look(rect.x2 - 1, y, rect.x2, y) end
+    end
+    return doors
+end
+
+local function roomRectDistance(room, x, y)
+    local best
+    for _, rect in ipairs(room.rects) do
+        local dx, dy = math.max(rect.x - x, 0, x - rect.x2 + 1), math.max(rect.y - y, 0, y - rect.y2 + 1)
+        local value = dx * dx + dy * dy
+        if not best or value < best then best = value end
+    end
+    return best and math.sqrt(best) or nil
+end
+
+-- The nearest of the place's doors to a point, and how far it is.
+function Places.nearestDoor(place, x, y)
+    local best, away
+    for _, door in ipairs(Places.doors(place)) do
+        local d = math.sqrt((door.x - x) ^ 2 + (door.y - y) ^ 2)
+        if not away or d < away then best, away = door, d end
+    end
+    return best, away
+end
+
+-- Other places within `distance` tiles of the points {ox, oy} (a place's doors, or where the survivor
+-- stands): the rest of a joined record that the walk through doors does not connect (two shops that only
+-- open to the street), and other buildings. Each is scoped by the same settings, entered by the
+-- ground-floor room nearest to the points. Nearest first, at most `limit` when one is given. `home` is the place not to
+-- return. Settings carry over: floors up and down, whole building or floor.
+-- Whether the survivor could come in by this door from outside right now: read from the door itself (not from the record
+-- of the place, which can be a few seconds old): not locked, or locked and its key carried (canEnter({keyId})).
+function Places.openFromOutside(door, canEnter)
+    local cell = getCell and getCell()
+    local inside = cell and cell:getGridSquare(door.x, door.y, door.z)
+    local outside = inside and cell:getGridSquare(door.ox, door.oy, door.z)
+    local object = inside and outside and call(inside, "getDoorTo", outside)
+    if not object then return not door.locked or (canEnter ~= nil and canEnter(door)) end
+    if call(object, "isLocked") ~= true and call(object, "isLockedByKey") ~= true then return true end
+    return canEnter ~= nil and canEnter({keyId = num(call(object, "getKeyId"))}) == true
+end
+
+function Places.around(points, home, distance, settings, limit, canEnter)
+    if not points or #points == 0 or not distance or distance <= 0 then return {} end
+    settings = settings or Places.settings()
+    local grid = getWorld and call(getWorld(), "getMetaGrid")
+    local cell = getCell()
+    if not grid or not cell then return {} end
+    local graphs, seenGraph, list = {}, {}, {}
+    local function use(graph)
+        if graph and not seenGraph[graph] then seenGraph[graph] = true; graphs[#graphs + 1] = graph end
+    end
+    if home then use(home.graph) end
+    local minX, minY, maxX, maxY
+    for _, point in ipairs(points) do
+        minX, minY = math.min(minX or point.ox, point.ox), math.min(minY or point.oy, point.oy)
+        maxX, maxY = math.max(maxX or point.ox, point.ox), math.max(maxY or point.oy, point.oy)
+    end
+    local near = ArrayList and ArrayList.new and ArrayList.new()
+    if near then
+        near:clear()
+        call(grid, "getBuildingsIntersecting", minX - distance, minY - distance,
+            maxX - minX + 2 * distance + 1, maxY - minY + 2 * distance + 1, near)
+        for index = 0, math.min(near:size(), MAX_RECORDS) - 1 do
+            local record = near:get(index)
+            if record and not (home and home.graph.records[record]) then
+                local graph = fresh(record)
+                if not graph then
+                    local ok, built = pcall(graphOf, grid, record)
+                    if ok then keep(built); graph = built end
+                end
+                use(graph)
+            end
+        end
+    end
+    local seenPlace = {}
+    if home then seenPlace[home.key] = true end
+    for _, graph in ipairs(graphs) do
+        local roots = {}
+        for _, room in ipairs(graph.rooms) do
+            local root = graph.find(room.index)
+            if not roots[root] then roots[root] = room end
+        end
+        for root, first in pairs(roots) do
+            if not (home and graph == home.graph and root == home.root) then
+                local other = placeOf(graph, first)
+                if not seenPlace[other.key] then
+                    -- Reached by a usable way in: the place's own door (or gap) nearest the points, within the distance,
+                    -- and the room it opens into. A wall that happens to be near is no entrance.
+                    local entrance, away, entranceDoor
+                    for _, door in ipairs(Places.doors(other)) do
+                      if Places.openFromOutside(door, canEnter) then
+                        for _, point in ipairs(points) do
+                            local d = math.sqrt((door.ox - point.ox) ^ 2 + (door.oy - point.oy) ^ 2)
+                            if d <= distance and (not away or d < away) then
+                                for _, room in ipairs(other.rooms) do
+                                    if room.z == door.z and contains(room, door.x, door.y) then entrance, away, entranceDoor = room, d, door end
+                                end
+                            end
+                        end
+                      end
+                    end
+                    if entrance then
+                        seenPlace[other.key] = true
+                        list[#list + 1] = {scope = Places.scopeOf(other, entrance, settings), distance = away, entrance = entrance, door = entranceDoor}
+                    end
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.distance ~= b.distance then return a.distance < b.distance end
+        return a.scope.key < b.scope.key
+    end)
+    while limit and #list > limit do table.remove(list) end
+    return list
+end
+
+-- The other places within `distance` of a scope's place's doors.
+function Places.neighbours(scope, distance, settings, limit, canEnter)
+    local place = scope and scope.place
+    if not place then return {} end
+    local points = {}
+    for _, door in ipairs(Places.doors(place)) do points[#points + 1] = {ox = door.ox, oy = door.oy} end
+    return Places.around(points, place, distance, settings, limit, canEnter)
 end
 
 -- Whether a square lies in the scope's rooms (so the walk to it stays inside the place).
@@ -658,7 +882,11 @@ function Places.nextExplore(scope, here, progress, options)
     options = options or {}
     local order = {}
     for _, section in ipairs(Places.sections(scope)) do
-        if not progress.visited[section.id] then order[#order + 1] = {section = section, away = apart(section, x, y, z)} end
+        if not progress.visited[section.id] then
+            -- Exact tiles: a section the circle does not touch is not looked at.
+            if options.within and not options.within(section) then progress.visited[section.id] = true
+            else order[#order + 1] = {section = section, away = apart(section, x, y, z)} end
+        end
     end
     table.sort(order, function(p, q)
         if p.away ~= q.away then return p.away < q.away end

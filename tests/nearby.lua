@@ -274,18 +274,40 @@ local door={open=false}
 function door:getDoor() return self end
 function door:getInventoryItem() return not self.missing end
 function door:isOpen() return self.open end
-vehicle.doors.TrunkDoor=door; refresh(); assert(not find("literature"), "closed trunk excluded; no opening/unlocking")
-door.open=true; refresh(); assert(find("literature"))
+function door:isLocked() return self.locked == true end
+-- A closed trunk is opened from beside the car (never from inside): the door that has to be opened is named, and
+-- it is unlocked first only with the car's own key. An alarmed car never entered is left alone without it.
+vehicle.doors.TrunkDoor=door; refresh()
+local closedTrunk=find("literature")
+assert(closedTrunk and closedTrunk.part==part and closedTrunk.opening and closedTrunk.opening.door==door
+    and not closedTrunk.opening.unlock, "a closed trunk is opened from beside the car")
+function vehicle:getKeyId() return 77 end
+local held
+player.getInventory=function() return {haveThisKeyId=function(_, id) return held==id and {} or nil end} end
+door.locked=true; refresh(); assert(not find("literature"), "a locked car is left alone without its key")
+held=76; refresh(); assert(not find("literature"), "another car's key does not open it")
+held=77; refresh()
+local keyed=find("literature")
+assert(keyed and keyed.opening.unlock==true, "a locked car with its own key is unlocked, then opened")
+door.locked=false; held=nil
+function vehicle:isAlarmed() return self.alarmed == true end
+function vehicle:isPreviouslyEntered() return self.entered == true end
+vehicle.alarmed=true; refresh(); assert(not find("literature"), "opening an alarmed car that was never entered would sound it")
+held=77; refresh(); assert(find("literature"), "with its key the alarm does not sound")
+held=nil; vehicle.entered=true; refresh(); assert(find("literature"), "a car already entered has had its alarm")
+vehicle.alarmed=false; vehicle.entered=false
+door.open=true; refresh(); assert(find("literature") and not find("literature").opening, "an open trunk needs no opening")
 vehicle.speed=1; refresh(); assert(not find("literature"), "moving vehicles excluded")
 vehicle.speed=0; part.id="UnverifiedModStorage"; refresh(); assert(not find("literature"), "unknown layouts fail closed")
 part.id="TruckBedOpen"; door.open=false; refresh(); assert(find("literature"), "open bed needs no door")
 part.id="TrailerTrunk"; refresh(); assert(find("literature"))
-part.id="GloveBox"; vehicle.doors.DoorFrontRight=door; refresh(); assert(not find("literature"))
-door.missing=true; refresh(); assert(not find("literature"), "native glovebox still requires door open")
-door.open=true; refresh(); assert(find("literature"))
+part.id="GloveBox"; vehicle.doors.DoorFrontRight=door; door.open=false; refresh()
+assert(not find("literature"), "the plan asks for trunks and seats: a closed glovebox is left alone")
+door.missing=true; refresh(); assert(not find("literature"), "native glovebox still requires its door open")
+door.open=true; refresh(); assert(find("literature") and not find("literature").opening)
 part.id="SeatFrontRight"; vehicle.doors.passenger=door; door.open=false; door.missing=false
-refresh(); assert(not find("literature"))
-door.missing=true; refresh(); assert(find("literature"), "missing passenger door allows exterior seat access")
+refresh(); assert(find("literature").opening, "a closed passenger door is opened to reach the seat")
+door.missing=true; refresh(); assert(find("literature") and not find("literature").opening, "missing passenger door allows exterior seat access")
 part.uninstalled=true; refresh(); assert(not find("literature"), "uninstalled seats excluded")
 part.uninstalled=false; vehicle.doors.passenger=nil; vehicle.doors.DoorFrontLeft=door
 refresh(); assert(not find("literature"), "no exterior path into rear two-door seats")

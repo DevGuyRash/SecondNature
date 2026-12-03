@@ -1,0 +1,42 @@
+# Second Nature 0.15.0
+
+- **Scouting can go outside, carefully.** From inside a building, a supply trip can now reach a car beside the door, a rain collector, a shed, and (if you turn it on) other buildings nearby. Everything inside the building comes first, unopened cupboards included.
+- **It only goes out when it is quiet.**
+  - While you are away, that means no zombie seen or heard nearby for two minutes (three for a car or another building) and good light.
+  - While you are here, 30 quiet seconds are enough for the yard; cars and other buildings still want three minutes.
+  - It never goes while a zombie is in view or after the survivor, and it checks again at every step of the way out.
+  - A survivor dying of hunger or thirst may step into the yard straight away when nothing is in view or close. Cars and other buildings still wait, and **Never** still means never.
+- **Trips outside are quiet and quick.**
+  - The survivor walks crouched both ways, takes what it needs in one visit and comes straight back.
+  - It shuts every door it opened, one at a time, standing inside it.
+  - Doors it opened are remembered in a file on your computer, so a Stop, a danger or a reload in the middle does not leave them open. Nothing is added to your survivor's saved data.
+  - A Stop outside stands the survivor up again if Second Nature crouched it.
+- **Cars are searched from beside them.**
+  - Trunks and seats are reached by opening the door next to them, never by getting in: no engine and no lights.
+  - A car whose alarm would sound is left alone unless the survivor carries its key.
+  - A locked car is opened only with its own key.
+  - A car in your own garage is searched like any room, and its trunk is shut again.
+- **If something follows it, it does not lead it home.**
+  - Coming back in, it checks for a zombie after it or close behind, at the door as well as at its resting spot. If one is there, outdoor trips pause for about twenty minutes.
+  - With you here, the survivor shuts itself in a room with a door and warns you.
+  - While you are away, it keeps still and crouched inside and sounds an alert. Logging off safely when the danger does not go away comes in a later release.
+  - A chase in the yard while you are away sends it inside. A chase while you are here pauses the trip, and the survivor stays crouched where it is.
+- **A zombie in the street does not stop the search inside.** One seen only through a window (none in the building, none close) no longer holds back walking to food inside or opening cupboards. Meditation, Yoga and idle work still wait for it as before.
+- **Doors and buildings.**
+  - A locked door between rooms now counts as a wall.
+  - Your own locked front door still works as a way out. The game opens it from inside, and it is shut behind the survivor.
+  - Another building counts only if one of its own entrances is within the distance and the survivor can open it from the street. A locked street door counts only if the survivor carries the key.
+- **The radius says where things are, not how the survivor gets there.** A walk may leave the circle through the building's own doors and stairs, up to twice the radius. A car or another building is bounded by its own distance setting instead. A target too far to reach is skipped, and the Log says why.
+- **New settings** in Mod Options and the window's Settings tab, all shown only when they apply:
+  - **Outdoor trips:** only when it is quiet (default), never, or always.
+  - **Move quietly near zombies** (on): walk crouched whenever a zombie is in view or close, indoors too.
+  - **Vehicles outside** (10 tiles from the doors; Off leaves cars alone).
+  - **Also search nearby buildings** (off), with its distance (15 tiles).
+  - **Search area:** whole rooms and vehicles that touch the radius (default), or only the exact tiles.
+- **The food forecast is plainer.**
+  - It counts only food the survivor would actually fetch: not a locked car it cannot open, and not the yard or another building while trips are set to Never or a zombie is in view.
+  - It counts Mindfulness from Lifestyle, but never past hunger reaching zero.
+  - Starting Autopilot and walking away no longer warns that there is no food just because it has not been quiet for long yet.
+  - With no food known, it says either that it will look when hungry, or how many hours hunger is fine for. The "Before you go" warning sounds only below 24 in-game hours.
+- **Clearer wording.** The Supplies tab now names the place it searches ("This building", "This floor", "This room", or "Within N tiles" outdoors), and says when the yard, cars or other buildings are counted too.
+- **Multiplayer.** The door and car actions now check the door and the key again as they finish, so a door shut in the meantime is not reopened and an alarm does not sound. This uses a small shared file, so it works only on servers that list Second Nature among their mods. Elsewhere, for example when you load the mod with LuaBuddy, the game's own actions are used instead, and a door shut or a key moved in the last moment can still slip through.

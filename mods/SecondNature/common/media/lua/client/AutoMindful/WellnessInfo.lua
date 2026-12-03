@@ -528,6 +528,33 @@ function Info.mindfulnessCountdown(player, into)
         key = "mindful:" .. tier}
 end
 
+-- How much hunger the Mindfulness that is showing will still take off, read live from Lifestyle:
+-- its per-minute hunger relief (0.004 x the rank's effect, from the second tier on) for the minutes this
+-- tier has left, and from the third tier the minutes the tier below it lasts. relief is a stat amount (the
+-- game's hunger runs 0 to 1); perMinute is one minute of it. `capable` says the rank can earn it again
+-- (named, never counted). Nil without Mindfulness enabled or below the hunger rank (6).
+-- into: the fraction of the current in-game minute already gone.
+function Info.mindfulnessHunger(player, into)
+    if not supported() or not settings("Text").DividerMeditationNew then return end
+    local rank = perkLevel(player, "Meditation")
+    local disciplined = hasTrait(player, "DISCIPLINED")
+    if not real(rank) or rank < Facts.meditationUnlocks[2] or type(disciplined) ~= "boolean" then return end
+    local result = {rank = rank, capable = true, tier = 0, minutes = 0, perMinute = 0, relief = 0}
+    local countdown = Info.mindfulnessCountdown(player, into)
+    if not countdown or countdown.tier < 2 then return result end
+    local options = settings("Meditation")
+    local heal = real(options.HealFactor) and options.HealFactor or Facts.mindfulnessHealing[1]
+    local effects = mindfulnessAmounts(rank, countdown.tier, disciplined and 2 or 1,
+        Facts.mindfulnessEffectScale[options.EffectMultiplier] or 1, heal)
+    local duration = durationFor(player, rank)
+    if not effects or not effects.hunger or not duration then return result end
+    result.tier = countdown.tier
+    result.perMinute = effects.hunger / 100
+    result.minutes = countdown.left + (countdown.tier - 2) * duration
+    result.relief = result.perMinute * result.minutes
+    return result
+end
+
 local function mindfulnessRates(lines, heading, rank, tier, traitSlot, settingScale, healFactor)
     local effects = mindfulnessAmounts(rank, tier, traitSlot, settingScale, healFactor)
     if not effects then return end

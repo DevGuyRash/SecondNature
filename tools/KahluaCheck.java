@@ -38,6 +38,8 @@ public final class KahluaCheck {
             }
             return frame.push(loaded.rawget(name));
         });
+        environment.rawset("loadSharedLua", (JavaFunction) (frame, count) -> frame.push(
+                evaluate(thread, environment, within(root.resolve("mods/SecondNature/common/media/lua/shared"), (String) frame.get(0)))));
         environment.rawset("loadTest", (JavaFunction) (frame, count) -> frame.push(
                 evaluate(thread, environment, within(root.resolve("tests"), (String) frame.get(0)))));
         if (references != null) {

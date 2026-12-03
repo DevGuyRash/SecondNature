@@ -22,6 +22,7 @@ local Log = require "AutoMindful/Log"
 local Needs = require "AutoMindful/SurvivalNeeds"
 local Options = require "AutoMindful/Options"
 local Outlook = require "AutoMindful/Outlook"
+local Outdoors = require "AutoMindful/Outdoors"
 local Preferences = require "AutoMindful/Preferences"
 local Presence = require "AutoMindful/Presence"
 local Snap = require "AutoMindful/Snapshot"
@@ -66,9 +67,11 @@ function Recovery.setAway(player, state, away)
     Log.event(player, "presence.pin", "away", away)
 end
 
-function Recovery.permit(player, state, what, now)
+-- scouting: a guard that only says a zombie is in view from a window does not hold back the walk to supplies or the
+-- looking for them (it still holds back everything else).
+function Recovery.permit(player, state, what, now, scouting)
     if not state.recovery then return true end
-    if state.guard then return false end
+    if state.guard and not (scouting and state.guard.window) then return false end
     if Presence.away(player, now) then return true end
     return Recovery.aloneMs(player, state, now) >= Presence.policy[what]
 end
@@ -77,20 +80,21 @@ end
 -- long it waits depends on how badly it is needed.
 function Recovery.mayTravel(player, state, kind, now)
     local vital = kind == "food" or kind == "water"
-    if state.guard then return vital and state.guard.level ~= "vehicle" and Needs.critical(player, kind) end
+    -- A zombie seen only from inside does not hold back scouting for care; everything else about it stays as it was.
+    if state.guard and not state.guard.window then return vital and state.guard.level ~= "vehicle" and Needs.critical(player, kind) end
     if not state.recovery then return true end
     local level = vital and Needs.level(player, kind) or 0
     if Recovery.backingOff(state, now, level >= 4) then return false end
     if vital then
         if level >= 3 or state.lowHealth then return true end
-        if level == 2 then return Recovery.permit(player, state, "pressing", now) end
-        if level == 1 then return Recovery.permit(player, state, "due", now) end
-        if Needs.due(player, kind) then return Recovery.permit(player, state, "early", now) end
+        if level == 2 then return Recovery.permit(player, state, "pressing", now, true) end
+        if level == 1 then return Recovery.permit(player, state, "due", now, true) end
+        if Needs.due(player, kind) then return Recovery.permit(player, state, "early", now, true) end
         return Presence.away(player, now)
     end
-    if kind == "restroom" then return Recovery.permit(player, state, "pressing", now) end
-    if kind == "literature" then return Recovery.permit(player, state, "explore", now) end
-    return Recovery.permit(player, state, "due", now)
+    if kind == "restroom" then return Recovery.permit(player, state, "pressing", now, true) end
+    if kind == "literature" then return Recovery.permit(player, state, "explore", now, true) end
+    return Recovery.permit(player, state, "due", now, true)
 end
 
 -- After a setback nobody is walked anywhere for a while; a dying survivor waits
@@ -103,7 +107,7 @@ end
 function Recovery.mayExplore(player, state, kind, now)
     if not state.recovery or state.lowHealth then return true end
     if (kind == "food" or kind == "water") and Needs.level(player, kind) >= 3 then return true end
-    return Recovery.permit(player, state, "explore", now)
+    return Recovery.permit(player, state, "explore", now, true)
 end
 
 -- ------------------------------------------------------------------ danger
@@ -114,11 +118,22 @@ local essential = {eating=true, drinking=true, preparing=true, transferring=true
 -- Work that can wait until it is safe. A bite, a bandage and the way to water
 -- for someone dying of thirst are not.
 function Recovery.optionalWork(player, state)
+    -- Shutting itself in a room because something followed it is the answer to the danger, not work
+    -- that waits for it to pass.
+    if state.shelter and state.shelter.walked and state.pending and state.phase == "travelling" then return false end
     if state.practiceCare and not (state.practiceCare.lowHealthHeal or state.practiceCare.target == "hunger") then return true end
     local trip = state.excursion
     if trip and state.pending and (trip.stage == "outbound" or trip.stage == "homebound" or trip.stage == "bed") then
         -- The way to known water or food for someone dying is essential. A search for a supply
         -- (an unopened container, or a walk through the rooms) is not: it waits for safety.
+        -- The way back in from outside is never optional: stopping it leaves the survivor in the yard (and the car's
+        -- door open) for as long as a zombie stays in view.
+        if trip.outdoor and trip.stage == "homebound" then return false end
+        -- The way out is optional, whatever the need, unless it is the dying survivor's yard trip and that still passes its
+        -- gate this moment (a zombie in view or close makes it wait, or turn back).
+        if trip.outdoor and trip.stage == "outbound" then
+            return not (trip.urgent and Outdoors.admitted(state.player or player, getTimestampMs(), trip))
+        end
         local speculative = trip.target and (trip.target.unknown or trip.target.explore)
         return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
     end
@@ -246,6 +261,7 @@ function Recovery.ended(player)
     Fluids.allowTainted = false
     Alerts.forget(player)
     Presence.forget(player)
+    Outdoors.forget(player)
 end
 
 -- After Stop has cleared its own actions, so the switch-off is not cleared with them.
@@ -273,8 +289,38 @@ function Recovery.danger(player) return Danger.read(player) end
 function Recovery.parkTrip(state)
     local trip = state.excursion
     if not trip then return end
-    if trip.origin and not trip.egressPlan and not state.parkedTrip then state.parkedTrip = {origin=trip.origin, stage="resume-home"} end
+    -- Danger on a trip outside: were we followed? Outdoor trips pause, and the survivor shelters or holds.
+    if trip.outdoor and state.player then Outdoors.watchDoors(state.player, trip) end
+    -- Only once it is back inside its own building after having been out of it (not still indoors on the way out, not
+    -- in the next building's doorway): a zombie met in the yard or next door is the way home's business, checked where
+    -- it comes in.
+    local here = state.player and state.player:getSquare()
+    if trip.outdoor and trip.wasOut and here and trip.origin and Places.holds(here, trip.origin) then
+        Recovery.followed(state.player, state, getTimestampMs(), trip)
+    end
+    -- A trip outside keeps what it knows: that it went out, and what it opened (the way home shuts it again).
+    if trip.origin and not trip.egressPlan and not state.parkedTrip then
+        state.parkedTrip = {origin=trip.origin, stage="resume-home", outdoor=trip.outdoor, opened=trip.opened, wasOut=trip.wasOut,
+            tag=trip.tag, path=trip.path}
+    end
     state.excursion = nil
+end
+
+-- After an outdoor trip (back in, or stopped by danger): whether something followed or is after the
+-- survivor. If so outdoor trips pause for a long while; with the player present the survivor shuts itself
+-- in a room with a door and warns, away it keeps still and alerts (the log-off ladder is a later release).
+function Recovery.followed(player, state, now, trip)
+    local found = Outdoors.after(player, now)
+    if not found then return false end
+    -- Being chased already is the player's to handle (hands off, as for any chase): no room is walked to.
+    local chased = Danger.read(player) == "engaged"
+    state.shelter = {at = now, present = found.present, reason = found.reason, origin = trip and trip.origin, walked = chased or nil}
+    Alerts.raise(player, "followed", chased and ("Something followed the survivor and is after it (" .. found.reason .. "). It needs you.")
+        or found.present
+        and ("Something followed the survivor back in (" .. found.reason .. "). Shutting itself in a room with a door.")
+        or ("Something may have followed the survivor back in (" .. found.reason .. "). Keeping still, out of sight."),
+        now, chased or not found.present)
+    return true
 end
 
 -- Walked off by someone, or on another floor: home is wherever they are now.
@@ -282,7 +328,7 @@ function Recovery.unparkTrip(player, state)
     local parked, square = state.parkedTrip, player:getSquare()
     state.parkedTrip = nil
     -- Another floor of the same place is still near: the way back goes by its stairs.
-    if parked and square and (square:getZ() == parked.origin.z or Places.holds(square, parked.origin)) then state.excursion = parked end
+    if parked and square and (parked.outdoor or square:getZ() == parked.origin.z or Places.holds(square, parked.origin)) then state.excursion = parked end
 end
 
 -- Sets state.guard: what is wrong, and therefore what is still allowed.
@@ -294,7 +340,7 @@ function Recovery.readGuard(player, state)
     if level == "engaged" then return level, reason end
     if state.recovery and player:getVehicle() then
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
-    elseif level == "wary" then state.guard = {level="wary", reason=reason}
+    elseif level == "wary" then state.guard = {level="wary", reason=reason, window=Outdoors.sightedFromInside(player) or nil}
     elseif Danger.bleeding(player) then state.guard = {level="bleeding", reason="the survivor is bleeding"} end
     return state.guard and state.guard.level or "clear", state.guard and state.guard.reason
 end
@@ -1105,7 +1151,7 @@ end
 function Recovery.guarded(player, state, now)
     local guard = state.guard
     P.sampleIdle(state, now)
-    Recovery.parkTrip(state)
+    if not (guard.window and state.excursion and not state.excursion.outdoor) then Recovery.parkTrip(state) end
     if Recovery.firstAid(player, state, now) then return end
     if Kitchen.urgent(player) and Kitchen.duty(player, state, now, false) then return end
     if state.guardAt and now >= state.guardAt and now - state.guardAt < guardMs then return end
@@ -1116,8 +1162,9 @@ function Recovery.guarded(player, state, now)
     local acted = false
     for _, kind in ipairs(Needs.critical(player, "food") and not Needs.critical(player, "water") and foodFirst or waterFirst) do
         if not acted and (Needs.due(player, kind) or Needs.critical(player, kind)) and (kind == "water" or not full) then
-            local here = not Needs.critical(player, kind) or guard.level == "vehicle"
-            acted = P.supply(player, state, kind, kind == "water" and full, nil, nil, true, here) and true or false
+            local here = (not Needs.critical(player, kind) or guard.level == "vehicle") and not guard.window
+            -- (confirmed stock only, unless the guard is only a zombie seen from a window: then unopened containers are looked into too)
+            acted = P.supply(player, state, kind, kind == "water" and full, nil, nil, not guard.window, here) and true or false
         end
     end
     if not acted and guard.level ~= "vehicle" and P.painReady(player, state, now) then

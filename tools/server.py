@@ -33,9 +33,11 @@ def launch(game: Path, lifestyle: Path, evidence: Path, client_mods: list[Path])
     mod_ids = ["LifestyleHobbies"]
     for mod in client_mods:
         mod = mod.resolve()
-        nonclient = [path for path in mod.rglob("*.lua") if "/media/lua/client/" not in path.as_posix()]
+        # Client Lua, and the shared timed actions that a server must be able to build by class name.
+        nonclient = [path for path in mod.rglob("*.lua")
+                     if "/media/lua/client/" not in path.as_posix() and "/media/lua/shared/" not in path.as_posix()]
         if nonclient:
-            raise ValueError(f"Advertised client mod has non-client Lua: {mod}")
+            raise ValueError(f"Advertised client mod has Lua outside client and shared: {mod}")
         shutil.copytree(mod, mods / mod.name)
         mod_ids.append(next(line[3:].strip() for line in (mod / "42/mod.info").read_text().splitlines() if line.startswith("id=")))
     database = tempfile.TemporaryDirectory(prefix="automindful-server-db-", dir="/dev/shm")

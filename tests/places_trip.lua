@@ -575,3 +575,73 @@ do
     T.client=false
 end
 print("PASS a due recheck of a container that looked empty is admitted, with no request the server would ignore")
+
+-- ------------------------------------------------------------------ where the Supplies tab says it looks
+-- The plan's wording: indoors the place ("in this building", its floors, or this floor or room), and
+-- the radius only outdoors. The house's stairs reach the cellar, the ground floor and the first floor
+-- (the attic is ladder-only), so a whole-building search from the bedroom spans 3 floors.
+do
+    newHouse()
+    local scope=Options.searchScope
+    local p=survivor(1,1,1)
+    local report=C.prepare(p,false,true,true)
+    assert(report.place and report.place.short=="This building",tostring(report.place and report.place.short))
+    assert(report.message:find("Known in this building, on 3 floors: ",1,true),report.message)
+    assert(not report.message:find("within 10 tiles",1,true),"no radius indoors")
+    Options.searchScope=function() return "floor" end
+    report=C.prepare(p,false,true,true)
+    assert(report.place.short=="This floor" and report.message:find("Known on this floor: ",1,true),report.message)
+    Options.searchScope=function() return "room" end
+    report=C.prepare(p,false,true,true)
+    assert(report.place.short=="This room" and report.message:find("Known in this room: ",1,true),report.message)
+    Options.searchScope=scope
+    p.square=World.square(11,1,0)
+    report=C.prepare(p,false,true,true)
+    assert(report.place.short=="Within 10 tiles" and report.message:find("Known within 10 tiles: ",1,true),report.message)
+end
+print("PASS the Supplies tab names the place it searches indoors, and the radius only outdoors")
+
+-- The column heading names only what is counted: "This building" does not stand for a rain barrel or a shop next door.
+do
+    local Supplies=require "AutoMindful/Supplies"
+    local area={radius=10,scope={mode="building",floors={0,1}},food={},water={},literature={},pain={},waterSources={},unknownTargets={}}
+    assert(Supplies.place(area).short=="This building" and Supplies.place(area).phrase=="in this building, on 2 floors")
+    area.food={{}}
+    assert(Supplies.place(area).short=="This building","indoor stock only: the building")
+    area.food={{outdoor=true}}
+    assert(Supplies.place(area).short=="This building +","stock in the yard or a car is more than the building")
+    assert(#Supplies.place(area).short<=16,"the heading fits its column")
+    assert(Supplies.place(area).phrase=="in this building, on 2 floors, and the yard or cars outside","the summary says what")
+    area.scope.mode="floor"
+    assert(Supplies.place(area).phrase=="on this floor, and the yard or cars outside","the yard is not said to be off the floor it may be on")
+    area.scope.mode="building"
+    area.food={{outdoor=true,building="a"},{outdoor=true,building="b"},{outdoor=true,building="a"}}
+    local both=Supplies.place(area)
+    assert(both.short=="This building +" and both.phrase=="in this building, on 2 floors, and 2 nearby buildings","other buildings: "..both.phrase)
+    area.water={{outdoor=true}}
+    assert(Supplies.place(area).short=="This building +" and Supplies.place(area).phrase=="in this building, on 2 floors, and 2 nearby buildings, and the yard or cars outside",
+        Supplies.place(area).phrase)
+    area.food,area.water={},{}
+    area.neighbours={{},{}}
+    assert(Supplies.place(area).short=="This building","buildings searched but nothing of theirs counted are not named")
+end
+print("PASS the Supplies heading names the yard, cars and other buildings only when they are in the numbers")
+
+-- Unloaded ground outside is not warned about when the survivor is indoors and never goes out.
+do
+    newHouse()
+    local Supplies=require "AutoMindful/Supplies"
+    local p=survivor(1,1,0)
+    local area={radius=10,scope={mode="building",floors={0}},food={},water={},literature={},pain={},waterSources={},
+        unknownTargets={},unloadedSquares=3,unloadedOutside=3,potentialBulk=0,cooldownLiterature=0,containerCount=0}
+    local function unloaded(report) for _,w in ipairs(report.warnings) do if w:find("not loaded",1,true) then return true end end return false end
+    local before=Options.outdoorTrips
+    Options.outdoorTrips=function() return "quiet" end
+    assert(unloaded(Supplies.report(p,true,true,area)),"going out is allowed: ground that is not loaded may hold supplies")
+    Options.outdoorTrips=function() return "never" end
+    assert(not unloaded(Supplies.report(p,true,true,area)),"never: the yard is not part of what is searched, so no warning about it")
+    area.unloadedOutside=0        -- the same three squares, inside the building
+    assert(unloaded(Supplies.report(p,true,true,area)),"never hides only what is outside: unloaded indoor ground still warns")
+    Options.outdoorTrips=before
+end
+print("PASS no warning about unloaded ground outside when trips are never")

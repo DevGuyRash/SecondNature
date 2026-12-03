@@ -933,6 +933,47 @@ function Supplies.returnAction(player, loan)
     return action
 end
 
+-- Where a walking search looks, in words: the place's own scope indoors (this building, floor or
+-- room, and any nearby buildings searched too), the radius outdoors. `short` heads the Supplies
+-- column; `phrase` finishes a sentence ("Known in this building, on 3 floors").
+function Supplies.place(area)
+    if not area or not area.radius then return nil end
+    local scope = area.scope
+    if not scope then
+        local text = "within " .. tostring(area.radius) .. " tiles"
+        return {short = "Within " .. tostring(area.radius) .. " tiles", phrase = text}
+    end
+    local floors = scope.floors and #scope.floors or 1
+    -- Only what is counted is named: the yard and cars (outside) and other buildings, when something there is in the
+    -- numbers. "This building" must not stand for a rain barrel or a shop next door.
+    local yard, buildings = false, {}
+    for _, name in ipairs({"food", "water", "literature", "pain", "waterSources", "unknownTargets"}) do
+        for _, entry in ipairs(area[name] or {}) do
+            if entry.outdoor then
+                if entry.building then buildings[entry.building] = true else yard = true end
+            end
+        end
+    end
+    local others = 0
+    for _ in pairs(buildings) do others = others + 1 end
+    -- The heading is short (the column is narrow): the place, and a "+" when more than it is counted. The summary says what.
+    local short, phrase
+    if scope.mode == "room" then
+        short, phrase = "This room", "in this room"
+    elseif scope.mode == "floor" then
+        short, phrase = "This floor", "on this floor"
+    else
+        short, phrase = "This building", "in this building"
+        if floors > 1 then phrase = phrase .. ", on " .. floors .. " floors" end
+    end
+    if others > 0 then
+        phrase = phrase .. ", and " .. (others == 1 and "1 nearby building" or (others .. " nearby buildings"))
+    end
+    if yard then phrase = phrase .. ", and the yard or cars outside" end
+    if yard or others > 0 then short = short .. " +" end
+    return {short = short, phrase = phrase}
+end
+
 function Supplies.report(player, includeNearby, collectNearby, area, collectArea)
     if collectNearby == nil then collectNearby = includeNearby end
     local scan = Supplies.scan(player, includeNearby, collectNearby)
@@ -964,6 +1005,7 @@ function Supplies.report(player, includeNearby, collectNearby, area, collectArea
         nearbyUnreadLiterature = 0, nearbyRereadLiterature = 0, warnings = {}}
     if area then
         report.radius, report.containerCount = area.radius, area.containerCount
+        report.place = Supplies.place(area)
         report.unknownContainers, report.unloadedSquares = #area.unknownTargets, area.unloadedSquares
         if (area.potentialBulk or 0) > 0 then
             report.warnings[#report.warnings + 1] = tostring(area.potentialBulk)
@@ -973,7 +1015,12 @@ function Supplies.report(player, includeNearby, collectNearby, area, collectArea
             report.warnings[#report.warnings + 1] = tostring(report.unknownContainers)
                 .. " container(s) have uninspected or unconfirmed contents. Counts show known supplies, not a guarantee of access."
         end
-        if report.unloadedSquares > 0 then
+        -- Unloaded squares outside count only where the survivor would go: not with outdoor trips never, from inside.
+        local ok, Outdoors = pcall(require, "AutoMindful/Outdoors")
+        local ignoreOutside = ok and type(Outdoors) == "table" and Outdoors.settings().trips == "never"
+            and player:getSquare() and Outdoors.insidePlace(player:getSquare())
+        local unloaded = report.unloadedSquares - (ignoreOutside and (area.unloadedOutside or 0) or 0)
+        if unloaded > 0 then
             report.warnings[#report.warnings + 1] = "Part of the search area is not loaded; those supplies are unknown."
         end
     end
@@ -1026,7 +1073,7 @@ function Supplies.report(player, includeNearby, collectNearby, area, collectArea
     if player:tooDarkToRead() then report.warnings[#report.warnings + 1] = "It is too dark to read here. Use a lit training spot." end
     local lines = {string.format("In your inventory: %d food, %d hydrating drinks, %d useful literature.", report.food, report.water, report.literature)}
     if includeNearby then
-        local scope = area and ("Known within " .. tostring(area.radius) .. " tiles") or "Within adjacent loot range"
+        local scope = report.place and ("Known " .. report.place.phrase) or "Within adjacent loot range"
         lines[#lines + 1] = string.format("%s: %d food, %d drinks, %d literature.", scope, report.nearbyFood, report.nearbyWater, report.nearbyLiterature)
         lines[#lines + 1] = "Borrowed supplies and their empty containers are returned to their original reachable source."
     end

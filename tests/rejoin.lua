@@ -748,7 +748,7 @@ do
     Rejoin.join({server = server, account = alice}, Rejoin.load())
     savedPlayer = false
     Rejoin.connected()
-    assert(#asked == 0, "a new character is the player's to make")
+    assert(#asked == 0 and #scoped == 2, "a new character is the player's to make")
     savedPlayer = true
     ConnectToServer.instance:connect(multiplayer, "Home", "alice", "x", "10.0.0.5", "", "16261")
     Rejoin.connected()
@@ -757,8 +757,8 @@ do
     reload()
     joins, now = {}, now + 600000
     Rejoin.join({server = server, account = alice}, Rejoin.load())
-    Rejoin.connected()
     connectionListener("Connected")
+    Rejoin.connected()
     assert(#asked == 0 and #scoped == 2, "the setting is off")
     startOn = true
     -- Restarted during an earlier automatic attempt; a manual Host connection

@@ -105,6 +105,53 @@ do
 end
 
 do
+    D.values.Hunger = 0.25
+    local function needsRow()
+        return item(function(it) return it.entry and it.entry.key == "needs" end)
+    end
+    local function selectNeeds(label)
+        frame()
+        studio.scroll = needsRow().y - 20
+        frame()
+        for _, button in ipairs(needsRow().buttons) do
+            if button.choice[2] == label then click(button.x + 3, button.y + 3); return end
+        end
+        error("No Needs count choice " .. label)
+    end
+    local function hunger(text, fraction)
+        local panel = Hud.panels[0].vitals
+        panel.nextRefresh = 0
+        panel:update()
+        for _, row in ipairs(panel.rows) do
+            if row.metric and row.metric.id == "HUNGER" then
+                assert(row.text == text and close(row.fraction, fraction), row.text)
+                return
+            end
+        end
+        error("Missing Hunger row")
+    end
+    hunger("75%", 0.75)
+    selectNeeds("Up (empty is fine)")
+    hunger("25%", 0.25)
+    assert(D.files["AutoMindful/hud-0.txt"]:find("needs=need\n", 1, true))
+    HudSettings.forget()
+    hunger("25%", 0.25)
+    selectNeeds("Down (full is fine)")
+    hunger("75%", 0.75)
+    assert(D.files["AutoMindful/hud-0.txt"]:find("needs=left\n", 1, true))
+    selectNeeds("Per stat")
+    hunger("75%", 0.75)
+    assert(not D.files["AutoMindful/hud-0.txt"]:find("needs=", 1, true))
+    selectNeeds("Up (empty is fine)")
+    frame()
+    studio:onRightMouseUp(100, screenY(needsRow(), 6))
+    HudSettings.forget()
+    hunger("75%", 0.75)
+    assert(not D.files["AutoMindful/hud-0.txt"]:find("needs=", 1, true))
+    studio.scroll, D.values.Hunger = 0, 0.3
+end
+
+do
     -- Tabs: Stats 14 to 69, Warnings 73 to 149 (text + 20, 4 apart), along y 32 to 60.
     frame()
     click(80, 45)
@@ -260,6 +307,13 @@ do
     frame()
     local text = table.concat(D.drawn, "|")
     assert(text:find("below 75%", 1, true), text)
+    HudSettings.setDirection(0, all.health, "need")
+    D.drawn = {}
+    frame()
+    assert(table.concat(D.drawn, "|"):find("above 25%", 1, true))
+    local health = item(function(it) return it.kind == "warning" and it.metric.id == "health" end)
+    assert(not studio:tipText(health):find("counts down", 1, true))
+    HudSettings.setDirection(0, all.health, "left")
     -- Temperature in the game's degrees: a degree either side reads "more than
     -- 1 C off", or with Fahrenheit shown, "more than 1.8 F off".
     D.drawn = {}

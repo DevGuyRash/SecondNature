@@ -322,6 +322,24 @@ do
     vitals:render()
     local text = table.concat(D.drawn, "|")
     assert(text:find("VITALS", 1, true) and text:find("Hunger", 1, true) and text:find("70%", 1, true) and text:find("6.0 / 12", 1, true), text)
+    -- Losing 20 of 100 health fills an up-counting bar to 20%. Below 75 health
+    -- becomes a warning above 25% lost; carried weight stays in native units.
+    local all = D.byId(Metrics.all())
+    HudSettings.setDirection(0, all.health, "need")
+    D.health = 80
+    tick(vitals)
+    local health = vitals.rows[2]
+    local tip = vitals:tipFor(health)
+    assert(health.text == "20%" and close(health.fraction, 0.2) and tip:find("Counts as a problem above 25%", 1, true), tip)
+    assert(not tip:find("counts down", 1, true), tip)
+    HudSettings.setDirection(0, all.health, "left")
+    D.health = 100
+    HudSettings.set(0, "dir.carry", "left")
+    tick(vitals)
+    local carry = vitals.rows[10]
+    local loadTip = vitals:tipFor(carry)
+    assert(carry.text == "6.0 / 12" and loadTip:find("Counts as a problem above 12.0 / 12", 1, true), loadTip)
+    HudSettings.set(0, "dir.carry", nil)
     -- Bleeding (tier 2) is a problem now: the Moodles group appears with it.
     D.moodleLevels.BLEEDING = 2
     tick(vitals)

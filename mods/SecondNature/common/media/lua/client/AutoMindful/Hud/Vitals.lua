@@ -117,7 +117,7 @@ function Vitals:collect(now)
                     local direction = trend and Metrics.trend(metric, player) or 0
                     rows[#rows + 1] = {metric = metric, value = value, warn = warn, problem = problem, severity = s, flipped = flipped,
                         label = Metrics.labelFor(metric, flipped), text = Metrics.text(metric, value, flipped, player),
-                        fraction = Metrics.fraction(metric, value, flipped), trend = direction,
+                        fraction = Metrics.fraction(metric, value, flipped), trend = flipped and -direction or direction,
                         worsening = Metrics.worsening(metric, direction), color = colourInto({}, look, s)}
                 end
             end
@@ -636,7 +636,6 @@ function Vitals:tipFor(row)
     local c = Theme.colors
     local valueColor = row.severity >= 0.25 and row.color or c.text
     local lines = {{{row.label, c.text}, {"  " .. row.text, valueColor}}}
-    if row.flipped then lines[#lines + 1] = {{"Its bar counts down: full when all is well.", c.faint}} end
     if metric.about then lines[#lines + 1] = {{metric.about, c.muted}} end
     if metric.moodle then
         local moodles = read(function() return player:getMoodles() end, nil)
@@ -660,9 +659,9 @@ function Vitals:tipFor(row)
     end
     if row.warn and not metric.band and not metric.calories and not metric.level and not metric.fatal then
         local shown = metric.ideal and (metric.format(metric.ideal + row.warn, player) .. " or " .. metric.format(metric.ideal - row.warn, player))
-            or metric.format(row.warn, player)
-        -- In the game's numbers, whichever way the bar runs: a need is a problem above its line, the rest below.
-        local words = metric.ideal and "Counts as a problem past " or (metric.good == "high" and "Counts as a problem below " or "Counts as a problem above ")
+            or (row.flipped and metric.percent and Metrics.text(metric, row.warn, true, player)) or metric.format(row.warn, player)
+        local down = HudSettings.direction(self.playerNum, metric) == "left"
+        local words = metric.ideal and "Counts as a problem past " or (down and "Counts as a problem below " or "Counts as a problem above ")
         lines[#lines + 1] = {{words .. shown .. ".", c.faint}}
     end
     lines[#lines + 1] = {{"Right-click for options. Hold to move.", c.faint}}

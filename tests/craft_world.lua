@@ -192,7 +192,8 @@ function W.install(T, defs, items)
             if recipe.def.surface and not self.object then return false end
             return self.containers ~= nil and resolve(recipe.def, self.containers, nil) ~= nil
         end
-        function logic:setRecipeFromContextClick(recipe, anchor) self.recipe, self.anchor = recipe, anchor end
+        -- A craft started from an item: the logic then holds chosen inputs (setManualSelectInputs(true) in the game).
+        function logic:setRecipeFromContextClick(recipe, anchor) self.recipe, self.anchor, self.manual = recipe, anchor, true end
         function logic:resolve()
             local def = self.recipe.def
             if def.surface and not self.object then return nil end
@@ -211,6 +212,8 @@ function W.install(T, defs, items)
         return logic
     end}
     ISEntityUI = {HandcraftStart = function(player, logic)
+        -- ISHandcraftAction.FromLogic hands its chosen inputs to convertToPZNetTable; with none chosen it hands it false.
+        if not logic.manual then error("expected argument of type KahluaTable, got Boolean") end
         local def = logic.recipe.def
         local inputs, reads = logic:resolve()
         local action = T.action(player, "ISHandcraftAction", function()

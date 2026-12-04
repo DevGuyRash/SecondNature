@@ -178,6 +178,14 @@ function Chores.logic(player, recipe, anchor, containers, surface, station)
     local inputs = {}
     local all = read(function() return logic:getRecipeData():getAllInputItems() end, nil)
     for index = 0, all and all:size() - 1 or -1 do inputs[#inputs + 1] = all:get(index) end
+    -- The game's craft action is built from the logic's chosen inputs (ISHandcraftAction.FromLogic passes them on as a table; with none
+    -- chosen it passes false, which fails): a craft that names no item of its own (a pour from a crucible, sharpening) starts from the
+    -- first item the game picked, as the inventory menu starts a craft from the item clicked.
+    if not anchor and inputs[1] then
+        logic:setRecipeFromContextClick(recipe, inputs[1])
+        if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+        inputs = Chores.inputsOf(logic)
+    end
     return logic, inputs
 end
 

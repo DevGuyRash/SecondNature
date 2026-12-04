@@ -868,10 +868,11 @@ function CraftKit.choose(ctx, perk, options)
     local stamp = #s.carried.items .. "|" .. ctx.level .. "|" .. math.floor(number(try(ctx.player, "getX"))) .. ","
         .. math.floor(number(try(ctx.player, "getY")))
     if row and row.player == ctx.player and row.plan == ctx.plan and row.stamp == stamp and at >= row.at and at - row.at < 1500 then
+        s.fireWait = row.fireWait
         return row.setup, row.why
     end
     local setup, why = CraftKit.pick(ctx, perk, options)
-    recent[key] = {at = at, player = ctx.player, plan = ctx.plan, stamp = stamp, setup = setup, why = why}
+    recent[key] = {at = at, player = ctx.player, plan = ctx.plan, stamp = stamp, setup = setup, why = why, fireWait = s.fireWait}
     return setup, why
 end
 
@@ -981,6 +982,8 @@ end
 -- fetching for. (id, reason, how many to fetch)
 function CraftKit.need(ctx, perk, options)
     local s = survey(ctx)
+    -- What is missing is made by a melt that waits for the player: nothing to fetch, and the wait is the reason.
+    if s.fireWait then return nil end
     local kit = CraftKit.catalog()
     local follow = followOf(ctx, s, kit)
     local list = {}

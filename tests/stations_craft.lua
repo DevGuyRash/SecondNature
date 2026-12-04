@@ -349,7 +349,10 @@ test("away from the controls the melt waits (it lights a fire) and says why, whi
     install({meltGlass, glassPanel})
     station(106, 100, "Primitive Furnace", {"MeltGlass"})
     local p = glazier()
-    local setup, why = CraftKit.choose(context(p, 0), "Glassmaking")
+    local ctx = context(p, 0)
+    local setup, why = CraftKit.choose(ctx, "Glassmaking")
+    -- Nothing to fetch either: the crucible it lacks is made by the melt, which waits for the player, and that is the reason shown.
+    assert(CraftKit.need(ctx, "Glassmaking") == nil, "no fetch for a charge the melt makes")
     assert(setup == nil and why:find("at the controls", 1, true), "away: " .. tostring(why))
     add(p.inventory, "Base.CeramicCrucibleWithGlass", 1, {uses = 4})
     CraftKit.forgetChoice()

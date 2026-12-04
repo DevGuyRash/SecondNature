@@ -144,6 +144,28 @@ local radius = settings:getOption("searchRadius") or settings:addSlider("searchR
     "Nearby search radius (tiles)", 2, 30, 1, 10,
     "Search distance from the original training spot for each care trip. Default: 10 tiles. The route itself may be longer.")
 
+-- How far work that roams (hauling logs, nets, trap rounds) may go from its origin, horizontally: 30 by default, which lets
+-- Foraging space its spots the 20 tiles that pay most (plan 4.9).
+Options.roamDistances = {10, 20, 30, 50, 75}
+Options.roamEntries = {}
+for index, tiles in ipairs(Options.roamDistances) do
+    Options.roamEntries[index] = {label = tiles .. " tiles", short = tiles .. " tiles"}
+end
+local roam = settings:getOption("roamDistance")
+if not roam then
+    roam = settings:addComboBox("roamDistance", "Roaming: wander distance",
+        "How far work that roams (hauling logs, fishing nets, trap rounds) may go from its origin: where the plan starts, or the square you chose with Set roaming origin here. Default: 30 tiles.")
+    for _, entry in ipairs(Options.roamEntries) do roam:addItem(entry.label) end
+    roam:setValue(3)
+end
+function Options.roamIndex()
+    local index = tonumber(roam:getValue())
+    return index and Options.roamDistances[index] and index or 3
+end
+function Options.roamDistance() return Options.roamDistances[Options.roamIndex()] end
+choices("roamDistance", Options.roamEntries, Options.roamIndex)
+Options.windowText.roamDistance = {"Wander distance", "How far hauling logs, fishing nets and trap rounds may go from the roaming origin."}
+
 -- Where indoors a trip may look (Places.lua). Outdoors the radius above applies. Sensible
 -- defaults: the whole building the survivor stands in, every stair-connected floor.
 Options.scopeEntries = {

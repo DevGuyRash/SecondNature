@@ -155,10 +155,11 @@ local function zombieNear(x, y, tiles)
     return false
 end
 
--- Where the work started from: a trip's origin, or the activity's own.
+-- Where the work started from: a trip's origin, or the plan's roaming origin (plan 4.9).
 function Shelter.origin(state)
     local trip = state.excursion or state.parkedTrip
-    return trip and trip.origin or state.planOrigin
+    local roam = state.plan and state.plan.roam
+    return trip and trip.origin or roam and roam.origin or nil
 end
 
 -- A room with a door that can be reached, with no zombie within six tiles of the first leg (the survivor, the

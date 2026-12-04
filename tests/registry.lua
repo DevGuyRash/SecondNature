@@ -192,7 +192,7 @@ end
 do
     local ids = {}
     for _, entry in ipairs(Registry.all()) do ids[#ids + 1] = entry.id end
-    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,sprinting,nimble,aimwalk,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,mechanics,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator", table.concat(ids, ","))
+    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,sprinting,nimble,aimwalk,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,mechanics,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator,haul,nets,traps", table.concat(ids, ","))
     for id, rgb in pairs(oldColors) do
         assert(same(Registry.color(id), rgb[1], rgb[2], rgb[3], 1), "colour of " .. id)
         assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
@@ -364,15 +364,15 @@ end
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,sprinting,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,mechanics,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,sprinting,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,mechanics,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator,haul,nets,traps,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end
     local position = {}
     for index, id in ipairs(order) do position[id] = index end
-    -- The eight chores follow Autopilot, under their own heading.
+    -- The eleven chores follow Autopilot, under their own heading.
     assert(position.both < position.norun and position.norun < position.stub and position.stub < position.recovery
-        and position.recovery == #order - 8 and position.mend == #order - 7 and position.generator == #order and position["read-magazines"] == #order - 1, table.concat(order, ","))
+        and position.recovery == #order - 11 and position.mend == #order - 10 and position.traps == #order and position.generator == #order - 3 and position["read-magazines"] == #order - 4, table.concat(order, ","))
     local row = job(list, "stub")
     assert(row.title == "Stub practice" and row.mode == "stub" and same(row.color, 0.2, 0.4, 0.6, 1) and row.icon == "Stub"
         and row.sub == "Level 2, 20 of 100 XP" and row.fraction == 0.2,

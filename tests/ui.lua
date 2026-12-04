@@ -201,6 +201,11 @@ function Controller.outlook() return outlook end
 function Controller.setAway(_, away) awayCalls[#awayCalls + 1] = away; state.away = away end
 local decisions = {}
 function Controller.recentDecisions() return decisions end
+-- The roaming origin the world menu sets and puts back (the Controller's own, through Roam.lua).
+local roamCalls = {}
+function Controller.setRoamOrigin(_, square) roamCalls[#roamCalls + 1] = {set = square}; state.roamChosen = true end
+function Controller.resetRoamOrigin() roamCalls[#roamCalls + 1] = {reset = true}; state.roamChosen = false end
+function Controller.roamChosen() return state.roamChosen == true end
 package.loaded["AutoMindful/Controller"] = Controller
 Controller.realTiers = require "AutoMindful/TierTargets"
 local tierNow = {meditation=0, yoga=0}
@@ -372,12 +377,12 @@ assert(#launches == 0, "A refused job cannot be started")
 refuse.yoga = nil
 gates, refuse.recovery = nil, "Enable Lifestyle: Hobbies with yoga support before starting Second Nature."
 window:invalidate()
-assert(#rows(window, "job") == 24 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+assert(#rows(window, "job") == 27 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
     and job(window, "Body and mind") and job(window, "Tailoring") and text(window):find("Enable Lifestyle", 1, true),
     "One clear sentence instead of a wall of dead buttons; Reloading, Cooking, Fitness, Strength and Body and mind need no Lifestyle, so they stay")
 refuse.recovery, refuse.both = nil, "Lifestyle Wellness is disabled in this world."
 window:invalidate()
-assert(#rows(window, "job") == 25 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+assert(#rows(window, "job") == 28 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
     and job(window, "Body and mind") and text(window):find("Wellness is disabled", 1, true), "Autopilot, Reloading, Cooking, Fitness, Strength and Body and mind need no Wellness")
 gates, refuse.both = {meditation={ready=true}, yoga={ready=true}}, nil
 window:invalidate()
@@ -1007,7 +1012,7 @@ local native = wellness.options[1]
 assert(native.onSelect == nativeYoga.onAction and native.param1 == nativeYoga and native.toolTip == "native tip" and not native.subOption,
     "Lifestyle's own action is untouched and still one click")
 local ours = wellness:getSubMenu(wellness.options[2].subOption)
-assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Sprinting|Body and mind|Tailoring|Carving|Knapping|Masonry|Carpentry|Maintenance|Electrical|Butchering|Metalworking|Mechanics|Reach a moodle tier|Autopilot|Chores|Show window", names(ours))
+assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Sprinting|Body and mind|Tailoring|Carving|Knapping|Masonry|Carpentry|Maintenance|Electrical|Butchering|Metalworking|Mechanics|Reach a moodle tier|Autopilot|Chores|Set roaming origin here|Show window", names(ours))
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
@@ -1028,10 +1033,25 @@ assert(#context.options == 0, "Running, and you clicked somewhere else: nothing 
 context = worldMenu({here})
 assert(names(context) == "Second Nature: Yoga", names(context))
 ours = context:getSubMenu(context.options[1].subOption)
-assert(names(ours) == "Stop|Switch to|Show window", names(ours))
+assert(names(ours) == "Stop|Switch to|Set roaming origin here|Show window", names(ours))
+-- The roaming origin: set on the clicked square, then offered back to where the plan starts; every option has its own icon.
+choose(named(ours, "Set roaming origin here"))
+assert(roamCalls[#roamCalls].set == here:getSquare(), "the origin is the square that was clicked")
+ours = worldMenu({here}); ours = ours:getSubMenu(ours.options[1].subOption)
+assert(names(ours) == "Stop|Switch to|Set roaming origin here|Roam from where the plan starts|Show window", names(ours))
+do
+    local icons = {}
+    for _, option in ipairs(ours.options) do
+        assert(option.iconTexture, option.name .. " has an icon")
+        assert(not icons[option.iconTexture], option.name .. " shares its icon")
+        icons[option.iconTexture] = true
+    end
+end
+choose(named(ours, "Roam from where the plan starts"))
+assert(roamCalls[#roamCalls].reset and not state.roamChosen)
 state.mode = "recovery"
 local helping = worldMenu({here}); helping = helping:getSubMenu(helping.options[1].subOption)
-assert(names(helping) == "Stop|I am going AFK|Switch to|Show window", names(helping))
+assert(names(helping) == "Stop|I am going AFK|Switch to|Set roaming origin here|Show window", names(helping))
 choose(named(helping, "I am going AFK")); assert(awayCalls[#awayCalls] == true)
 state.away, state.mode = nil, "yoga"
 local switch = ours:getSubMenu(named(ours, "Switch to").subOption)

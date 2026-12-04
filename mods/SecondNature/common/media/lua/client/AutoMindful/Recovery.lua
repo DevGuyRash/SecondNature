@@ -309,7 +309,7 @@ function Recovery.parkTrip(state)
     -- A trip outside keeps what it knows: that it went out, and what it opened (the way home shuts it again).
     if trip.origin and not trip.egressPlan and not state.parkedTrip then
         state.parkedTrip = {origin=trip.origin, stage="resume-home", outdoor=trip.outdoor, opened=trip.opened, wasOut=trip.wasOut,
-            tag=trip.tag, path=trip.path}
+            tag=trip.tag, path=trip.path, roaming=trip.roaming}
     end
     state.excursion = nil
 end
@@ -1168,6 +1168,8 @@ function Recovery.guarded(player, state, now)
     local guard = state.guard
     P.sampleIdle(state, now)
     if not (guard.window and state.excursion and not state.excursion.outdoor) then Recovery.parkTrip(state) end
+    -- A round out in the roaming area is over: once it is safe, the survivor comes back to the origin first (Roam.home).
+    if state.plan then state.plan.out = nil end
     if Recovery.firstAid(player, state, now) then return end
     if Kitchen.urgent(player) and Kitchen.duty(player, state, now, false) then return end
     -- A zombie in view with a gun mid-practice: the original magazine goes back in, quietly, first.

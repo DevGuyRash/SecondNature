@@ -28,6 +28,7 @@ local MaskRestore = require "AutoMindful/MaskRestore"
 local Wants = require "AutoMindful/Wants"
 local Receipt = require "AutoMindful/Receipt"
 local Runner = require "AutoMindful/Runner"
+local Roam = require "AutoMindful/Roam"
 local BagPark = require "AutoMindful/BagPark"
 -- A bag set down is walked back to only as far as supplies are looked for.
 BagPark.reach = function() return Options.searchRadius() end
@@ -2004,6 +2005,9 @@ function Controller.outdoorTick(player,state)
     if state.active then Outdoors.observe(player,now) end
     Outdoors.quietly(player,state,now)
     local trip=state.active and state.excursion
+    -- A round out in the roaming area notes the doors it opens as a trip does, so the walk home shuts them.
+    local round=state.active and not trip and Roam.walk(state)
+    if round then Outdoors.watchDoors(player,round) end
     if trip and trip.outdoor then
         Outdoors.watchDoors(player,trip)
         -- Where there is no door to shut (a gap in the wall), the check is made at the first step inside.
@@ -2537,10 +2541,12 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
         if target.square:getZ()~=origin.z or dx*dx+dy*dy>radius*radius
                 or not LifestyleCare.frontInRange(selectedCare,origin.x,origin.y,origin.z,radius) then return false end
     end
-    state.excursion = {origin = prior and prior.origin or state.parkedTrip and state.parkedTrip.origin or rememberOrigin(player, here), target = target, kind = kind,
+    -- While a plan roams, a care trip comes back to the roaming origin, wherever its round left the survivor.
+    local roaming = state.plan and state.plan.roam and state.plan.roam.origin
+    state.excursion = {origin = prior and prior.origin or state.parkedTrip and state.parkedTrip.origin or roaming or rememberOrigin(player, here), target = target, kind = kind,
         resumeSpeed = prior and prior.resumeSpeed, outing = prior and prior.outing or {served={},learned={},turns=0,radius=Options.searchRadius()}, indirect=prior~=nil,
         onlyWorldWater = onlyWorldWater, waterObject = waterObject, careTarget = selectedCare, exactStorage = exact, stage = "outbound",
-        desperate = prior and prior.kind==kind and prior.desperate or nil}
+        desperate = prior and prior.kind==kind and prior.desperate or nil, roaming = prior and prior.roaming or (not prior and roaming ~= nil) or nil}
     -- Going outside: crouched both ways, the door shut behind it, the way back remembered, and the walk
     -- watched against the radius the target was chosen by (up to twice it, through the building's own doors).
     local outing=state.excursion
@@ -2741,9 +2747,10 @@ local function returnToOrigin(player, state, now)
     -- XYZ, but current loading, permissions, and floor still need validation.
     local origin = resolveOrigin(trip.origin)
     -- Ground that has streamed out is not ground that is gone: while it lies in a room of the
-    -- building the survivor is in, walk toward its coordinates (the path loads it).
+    -- building the survivor is in, walk toward its coordinates (the path loads it). So does the
+    -- roaming origin, which a wide circle leaves out of the loaded ground at its far edge.
     local unloaded = false
-    if not origin and here and Places.holds(here, trip.origin) then
+    if not origin and here and (Places.holds(here, trip.origin) or trip.roaming) then
         local o = trip.origin
         unloaded, origin = true, {getX=function() return o.x end, getY=function() return o.y end, getZ=function() return o.z end}
     end
@@ -2778,6 +2785,30 @@ local function returnToOrigin(player, state, now)
     if not queued then Controller.giveUp(player, "Could not start the walk back to the original training spot.") end
     return true
 end
+
+-- Work that roams comes back to its origin between turns, for care, at the end of the plan and after danger (plan 4.9): when
+-- Roam.home says so, the way back is a trip home from here, walked by returnToOrigin like any other (its retries, blocked tile,
+-- permission and stairs), shutting on the way in the doors the round went out through. True when it acted.
+function Controller.roamHome(player,state,now)
+    local plan=state.plan
+    if state.excursion or state.pending or not (plan and plan.roam) then return false end
+    local square=player:getSquare()
+    if not square or Roam.at(square,plan.roam.origin) then return false end
+    local need=Controller.planNeed(player,state,now,Needs.critical(player,"water") or Needs.critical(player,"food"),sleepReadiness(player,state))
+    local origin,walk=Roam.home(player,state,now,need)
+    if not origin then return false end
+    local ok,outside=pcall(function() return square:isOutside() end)
+    walk=walk or {}
+    state.excursion={origin={x=origin.x,y=origin.y,z=origin.z,pointX=origin.pointX,pointY=origin.pointY},stage="resume-home",kind="roam",roaming=true,
+        outdoor=(ok and outside==true) or walk.wasOut or nil,tag=walk.tag,path=walk.path,wasOut=walk.wasOut,doorSeen=walk.doorSeen}
+    Log.event(player,"roam.home","need",need,"x",origin.x,"y",origin.y,"z",origin.z)
+    return returnToOrigin(player,state,now)
+end
+
+-- The world menu's roaming origin: here, or back to where the plan starts.
+function Controller.setRoamOrigin(player,square) Roam.set(player,states[player],square) end
+function Controller.resetRoamOrigin(player) Roam.reset(player,states[player]) end
+function Controller.roamChosen(player) return Roam.chosen(player,states[player]) end
 
 local function checkHomeRecovery(player, state, queue, now)
     local trip = state.excursion
@@ -6313,6 +6344,7 @@ function Controller.update(player)
     if not careFirst and returnBorrowed(player, state) then return end
     if tick then return end
     if state.active and Controller.continueErrands(player,state,now) then return end
+    if state.active and Controller.roamHome(player,state,now) then return end
     if state.active and returnToOrigin(player, state, now) then return end
     if state.active and Controller.closeLeftOpen(player,state,now) then return end
     if state.pausedReload and Controller.handBackReload(player,state,now) then return end
@@ -6424,6 +6456,8 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     local state = {player = player, active = true, startedAt = getTimestampMs(), mode = mode, collectNearby = collectNearby == true, phase = "starting",
         message = "Checking supplies and training requirements.", rejected = {}, careNeeds = {}, failures = 0}
     if player:getSquare() then ActionYield.rememberPosition(state, player) end
+    -- Work that roams does so around where the plan starts (or the origin the player chose).
+    if plan and player:getSquare() then Roam.begin(player, plan, rememberOrigin(player, player:getSquare()), Controller.resuming) end
     -- A one-off First aid job leaves a remembered Autopilot to resume.
     -- First aid leaves a remembered Autopilot to resume, nothing else: a
     -- training it replaced is not running any more.

@@ -639,6 +639,7 @@ function Views.settings(window)
     local player, rows = window.player, {}
     head(rows, "Training")
     choice(window, rows, "cyclePolicy")
+    choice(window, rows, "roamDistance")
     for _, group in ipairs(Options.minimumGroups()) do
         rows[#rows + 1] = {kind="setting", label=group.label, value=group.summary, menu=true, tip=group.help,
             onClick=function() window:openMinimumMenu(group.id) end}

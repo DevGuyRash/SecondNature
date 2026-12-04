@@ -97,6 +97,7 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   wants, ready, capture, restore, menu   the runner's hooks (R2)
 --   restoreAfter      true: what it changed goes back after each unit of work, not only at the end
 --   walks             true: its work moves the survivor (and may aim it): the Controller does not take that for the player
+--   roams             true: it works inside the plan's roaming circle and comes back to its origin (plan 4.9); exposure moving or outdoor
 --   holds             function(player) -> reason: ends the work in progress (pain during a set)
 --   recovers          function(player) -> true while its only wait is Endurance coming back (the plan rests meanwhile)
 --   via               the native practice a plan entry is trained through: Nimble is only trained by Yoga
@@ -114,7 +115,7 @@ local fields = {id=text, kind=function(v) return kinds[v] == true end, title=tex
     run=func, dispatch=function(v) return v == "controller" end, needs=text, readsFirst=flag, work=flag, practiceClass=text, phases=labels, gatePhase=text, tierKind=text, family=text,
     cardXP=flag, progress=func, progressKind=func, practising=func,
     exposure=function(v) return exposures[v] == true end, unattended=flag, restful=flag, idleAtMax=flag, minTurnMs=number,
-    wants=func, ready=func, admit=func, holds=func, recovers=func, via=text, preset=func, restoreAfter=flag, walks=flag, capture=func, restore=func, menu=func, methods=list(method),
+    wants=func, ready=func, admit=func, holds=func, recovers=func, via=text, preset=func, restoreAfter=flag, walks=flag, roams=flag, capture=func, restore=func, menu=func, methods=list(method),
     need=func, differences=func, liveState=func, settleRestore=func, remaining=func, tally=func,
     settings=function(v) return type(v) == "table" end}
 
@@ -162,6 +163,7 @@ local function check(e)
     if e.tierKind and not e.family then return "tierKind needs family" end
     if e.family and not e.tierKind then return "family needs tierKind" end
     if e.work and not e.practiceClass then return "work needs practiceClass" end
+    if e.roams and e.exposure ~= "moving" and e.exposure ~= "outdoor" then return "roams needs exposure moving or outdoor" end
     if e.listed == true and e.idle == true then return "listed and idle together" end
     if e.dispatch and not loading then return "dispatch is reserved to the built-in entries" end
     if e.gatePhase and not (e.phases and rawget(e.phases, e.gatePhase)) then return "gatePhase is not one of its phases" end
@@ -429,7 +431,7 @@ end
 -- Kahlua cannot list a directory, so every declaration is named here.
 for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking", "Reloading", "Fitness", "Strength", "Sprinting", "Nimble", "AimWalk", "BodyMind", "Tailoring",
         "Carving", "Knapping", "Masonry", "Carpentry", "Maintenance", "Electrical", "Butchering", "Metalworking", "Mechanics",
-        "Mend", "Rip", "Open", "Repack", "Sterilise", "FillMagazines", "ReadMagazines", "Generator"}) do
+        "Mend", "Rip", "Open", "Repack", "Sterilise", "FillMagazines", "ReadMagazines", "Generator", "HaulLogs", "FishingNets", "TrapRounds"}) do
     Registry.define(require("AutoMindful/Activities/" .. name))
 end
 loading = false

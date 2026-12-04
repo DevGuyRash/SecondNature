@@ -960,9 +960,9 @@ function Outdoors.shelterPlan(player, origin)
             for _, door in ipairs(Places.roomDoors(room)) do
                 local away = (door.x - hx) ^ 2 + (door.y - hy) ^ 2
                 -- An inner door shuts a room in; the front door only keeps the street out. The room it
-                -- already stands in is the last choice.
+                -- already stands in is the last choice; from outside, the origin's own room is the first.
                 if not door.interior then away = away + 400 end
-                if home and room == home then away = away + 10000 end
+                if home and room == home then away = away + (inside and 10000 or -10000) end
                 if not bestAway or away < bestAway then
                     best, bestAway = {door = door, room = room, crosses = not (inside and room == home)}, away
                 end

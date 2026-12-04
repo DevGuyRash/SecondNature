@@ -428,8 +428,8 @@ end
 
 -- Kahlua cannot list a directory, so every declaration is named here.
 for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking", "Reloading", "Fitness", "Strength", "Sprinting", "Nimble", "AimWalk", "BodyMind", "Tailoring",
-        "Carving", "Knapping", "Masonry", "Carpentry", "Maintenance", "Electrical", "Butchering", "Metalworking",
-        "Mend", "Rip", "Open", "Repack", "Sterilise", "FillMagazines", "ReadMagazines"}) do
+        "Carving", "Knapping", "Masonry", "Carpentry", "Maintenance", "Electrical", "Butchering", "Metalworking", "Mechanics",
+        "Mend", "Rip", "Open", "Repack", "Sterilise", "FillMagazines", "ReadMagazines", "Generator"}) do
     Registry.define(require("AutoMindful/Activities/" .. name))
 end
 loading = false

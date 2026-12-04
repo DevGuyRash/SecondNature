@@ -16,6 +16,7 @@ require "ISUI/ISToolTipInv"
 require "XpSystem/ISUI/ISHealthPanel"
 local FoodHover = require "AutoMindful/FoodHover"
 local Autocook = require "AutoMindful/Autocook"
+local VehicleWork = require "AutoMindful/VehicleWork"
 local HealthPanel = require "AutoMindful/HealthPanel"
 require("AutoMindful/Rejoin").install()
 require("AutoMindful/MoodleClock").install()
@@ -63,11 +64,13 @@ if old then
     end
     if old.itemMenu and Events.OnFillInventoryObjectContextMenu then Events.OnFillInventoryObjectContextMenu.Remove(old.itemMenu) end
     if old.autocookMenu then Events.OnFillWorldObjectContextMenu.Remove(old.autocookMenu) end
+    if old.vehicleMenu then Events.OnFillWorldObjectContextMenu.Remove(old.vehicleMenu) end
     if old.autocookTick and Events.OnPlayerUpdate then Events.OnPlayerUpdate.Remove(old.autocookTick) end
 end
 AutoMindful.uiEvents = {context=WorldMenu.fill, key=keyPressed, start=onGameStart, playerReady=ZenMoodle.onPlayerReady, save=Log.flush, flushDue=Log.flushDue,
-    wheel=input, autocookMenu=Autocook.fill, autocookTick=Autocook.onPlayerUpdate, itemMenu=ItemMenu.fill}
+    wheel=input, autocookMenu=Autocook.fill, vehicleMenu=VehicleWork.fill, autocookTick=Autocook.onPlayerUpdate, itemMenu=ItemMenu.fill}
 Events.OnFillWorldObjectContextMenu.Add(Autocook.fill)
+Events.OnFillWorldObjectContextMenu.Add(VehicleWork.fill)
 if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(Autocook.onPlayerUpdate) end
 Autocook.hookManual()
 Events.OnFillWorldObjectContextMenu.Add(WorldMenu.fill)

@@ -782,7 +782,7 @@ test("chores are listed after everything else, each with an icon of its own", fu
     local p = survivor()
     local ids = {}
     for _, entry in ipairs(Registry.all("chore")) do ids[#ids + 1] = entry.id end
-    assert(table.concat(ids, ",") == "mend,rip,open,repack,sterilise,fill-magazines,read-magazines", table.concat(ids, ","))
+    assert(table.concat(ids, ",") == "mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator", table.concat(ids, ","))
     local seen = {}
     for _, entry in ipairs(Registry.all()) do
         if entry.kind ~= "job" and not entry.tierKind then

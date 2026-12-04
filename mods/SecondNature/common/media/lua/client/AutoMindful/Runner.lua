@@ -113,7 +113,10 @@ local function nativeOf(def) return def.via or def.id end
 -- the Controller does not take that for the player walking off or aiming.
 function Runner.ownWalk(state)
     local work = state and state.plan and state.plan.current
-    local def = work and Registry.get(work.id)
+    local id = work and work.id
+    -- Putting back what such an entry changed walks too (a part goes back on the far side of the car).
+    if not id and state and Registry.isRestorePhase(state.phase) then id = state.phase:sub(1, -9) end
+    local def = id and Registry.get(id)
     return def ~= nil and def.walks == true
 end
 

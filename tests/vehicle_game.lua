@@ -351,7 +351,31 @@ function G.install(T, world, media)
         getCalender = function() return {getTimeInMillis = function() return world.clock end} end} end
     -- The game's own clock of work: queue stand-ins for what the mod and the game queue beside the part actions.
     ISPathFindAction = {pathToVehicleArea = function(_, p, vehicle, area)
-        return T.action(p, "ISPathFindAction", function() p.square = vehicle.square; world.at = area end)
+        local a = T.action(p, "ISPathFindAction", function() p.square = vehicle.square; world.at = area end)
+        -- A route the path finder cannot find: the action fails when it starts (ISPathFindAction:update stops it).
+        function a:isValid() return not (world.unreachable and world.unreachable[area]) end
+        return a
+    end}
+    -- Items lying on the ground (a part dropped when the pack was full), seen from any square, and picking one up.
+    world.floor = {}
+    local square = T.square
+    function T.square(x, y, z)
+        local sq = square(x, y, z)
+        function sq:getWorldObjects()
+            local list = {}
+            for _, item in ipairs(world.floor) do list[#list + 1] = {item = item, getItem = function(self) return self.item end} end
+            return T.list(list)
+        end
+        function sq:AddWorldInventoryItem(item) world.floor[#world.floor + 1] = item end
+        return sq
+    end
+    ISInventoryPage = {}
+    ISGrabItemAction = {new = function(_, p, object)
+        return T.action(p, "ISGrabItemAction", function()
+            for index, item in ipairs(world.floor) do
+                if item == object:getItem() then table.remove(world.floor, index); T.add(p.inventory, item); break end
+            end
+        end)
     end}
     ISOpenVehicleDoor = {new = function(_, p, vehicle, part)
         local a = T.action(p, "ISOpenVehicleDoor", function() part.opened = true end)
@@ -750,7 +774,7 @@ function G.transcribe(T, world)
             local tbl = self.part:getTable("uninstall")
             if tbl and tbl.complete then VehicleUtils.callLua(tbl.complete, self.vehicle, self.part, item) end
             if self.character:getInventory():hasRoomFor(self.character, item) then self.character:getInventory():AddItem(item)
-            else world.dropped = (world.dropped or 0) + 1 end
+            else world.dropped = (world.dropped or 0) + 1; self.character:getCurrentSquare():AddWorldInventoryItem(item) end
             self.character:addMechanicsItem(item:getID() .. self.vehicle:getMechanicalID() .. "0", self.part, getGameTime():getCalender():getTimeInMillis())
         elseif ZombRand(failure) < 100 then
             self.part:setCondition(self.part:getCondition() - 5)

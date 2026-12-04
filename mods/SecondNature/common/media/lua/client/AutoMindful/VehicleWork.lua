@@ -99,7 +99,9 @@ end
 
 function VehicleWork.designate(player, vehicle)
     local saved = data(player)
-    saved.car = {id = number(try(vehicle, "getMechanicalID")), name = nameOf(vehicle)}
+    -- The mechanical id is one of 100,000: the key id and the script say it is this car.
+    saved.car = {id = number(try(vehicle, "getMechanicalID")), key = number(try(vehicle, "getKeyId")), script = tostring(try(try(vehicle, "getScript"), "getName") or ""),
+        name = nameOf(vehicle)}
     write(player, saved)
     VehicleWork.seen = nil
 end
@@ -111,17 +113,20 @@ function VehicleWork.forget(player)
     VehicleWork.seen = nil
 end
 
--- The designated car if it is loaded (the game's own list of loaded cars).
-local function byId(id)
-    local found = Outdoors.vehicles(nil, function(vehicle) return number(try(vehicle, "getMechanicalID")) == id end)
+-- The car a record names (id, key id and script) if it is loaded (the game's own list of loaded cars); nil and why when it is
+-- not, or when two loaded cars both fit.
+local function byCar(car)
+    if type(car) ~= "table" then return nil end
+    local found = Outdoors.vehicles(nil, function(vehicle)
+        return number(try(vehicle, "getMechanicalID")) == number(car.id) and number(try(vehicle, "getKeyId")) == number(car.key)
+            and tostring(try(try(vehicle, "getScript"), "getName") or "") == tostring(car.script)
+    end)
+    if #found > 1 then return nil, "More than one loaded car fits the one chosen: choose it again from a spot where only it is loaded." end
     return found[1] and found[1].vehicle or nil
 end
-VehicleWork.byId = byId
+VehicleWork.byCar = byCar
 
-function VehicleWork.find(player)
-    local car = VehicleWork.designated(player)
-    return car and byId(car.id) or nil
-end
+function VehicleWork.find(player) return byCar(VehicleWork.designated(player)) end
 
 -- ------------------------------------------------------------------ refusals
 
@@ -131,10 +136,12 @@ local function hasKey(player, vehicle)
     return id ~= nil and inventory ~= nil and try(inventory, "haveThisKeyId", id) ~= nil
 end
 
-local function othersNear(player, vehicle)
+local function othersNear(player, vehicle) return VehicleWork.near(player, number(try(vehicle, "getX")), number(try(vehicle, "getY"))) end
+
+-- Another player within the near distance of a point (the game lists those loaded on a client).
+function VehicleWork.near(player, x, y)
     local ok, list = pcall(function() return getOnlinePlayers and getOnlinePlayers() or nil end)
     if not ok or not list then return false end
-    local x, y = number(try(vehicle, "getX")), number(try(vehicle, "getY"))
     for index = 0, number(try(list, "size")) - 1 do
         local other = try(list, "get", index)
         if other and other ~= player and try(other, "isDead") ~= true then
@@ -147,6 +154,7 @@ end
 
 -- Why the survivor may not work on this car now, or nil.
 function VehicleWork.refusal(player, vehicle)
+    if wreck(vehicle) then return "That car is a wreck." end
     if othersNear(player, vehicle) then return "Another player is near the car." end
     local key = hasKey(player, vehicle)
     if try(vehicle, "isAlarmed") == true and not key then return "The car is alarmed and the survivor has no key to it." end
@@ -282,6 +290,9 @@ local function chainFor(player, vehicle, part, carried)
     local item = try(part, "getInventoryItem")
     local uninstall, install = try(part, "getTable", "uninstall"), try(part, "getTable", "install")
     if not (item and uninstall and install) or not sure(player, part, "install") or not sure(player, part, "uninstall") then return nil end
+    -- The game unlocks a door when it is fitted again (Vehicles.InstallComplete.Door): a locked one, hood and trunk too, is left alone.
+    local door = try(part, "getDoor")
+    if door and try(door, "isLocked") == true then return nil end
     local dep = installed(vehicle, uninstall.requireUninstalled)
     local chain = {part}
     if dep then
@@ -338,7 +349,7 @@ local function surveyNow(player, level, vehicle)
             local limit = number(try(player, "getMaxWeight"))
             local roomy = try(try(player, "getInventory"), "hasRoomFor", player, weight) == true
                 and (limit <= 0 or number(try(player, "getInventoryWeight")) + weight <= limit)
-            units[#units + 1] = {chain = chain, xp = xp, ms = ms, name = table.concat(names, " and "), soonest = soonest, items = items, roomy = roomy}
+            units[#units + 1] = {sig = signature, chain = chain, xp = xp, ms = ms, name = table.concat(names, " and "), soonest = soonest, items = items, roomy = roomy}
         end
     end
     table.sort(units, function(a, b) return a.xp / a.ms > b.xp / b.ms end)
@@ -382,13 +393,17 @@ end
 -- let one run (a tool).
 function VehicleWork.choose(ctx)
     local player = ctx.player
-    local vehicle = VehicleWork.find(player)
-    if not vehicle then return nil, "The designated car is not loaded here: go near it." end
+    local vehicle, why = VehicleWork.find(player)
+    if not vehicle then return nil, why or "The designated car is not loaded here: go near it." end
     local refused = VehicleWork.refusal(player, vehicle)
     if refused then return nil, refused end
     local lacking, stale, blocked
+    -- A part that came off no better twice this plan (a tyre beside a wall) is left out, so the rest of the car is still worked.
+    local fails = ctx.plan and ctx.plan.mechanicsFails or {}
     for _, unit in ipairs(VehicleWork.survey(player, ctx.level or 0, vehicle)) do
-        if unit.xp <= 0 then
+        if (fails[unit.sig] or 0) >= 2 then
+            -- skipped
+        elseif unit.xp <= 0 then
             if unit.soonest and (not stale or unit.soonest < stale) then stale = unit.soonest end
         elseif not unit.roomy then
             blocked = "The survivor cannot carry the part: no room for it, or it would overload them."
@@ -434,12 +449,28 @@ function VehicleWork.step(ctx, setup)
     local player, chain, vehicle = ctx.player, setup.chain, setup.vehicle
     return {phase = "mechanics", message = setup.label .. ".", unitMs = setup.ms,
         queue = function()
+            -- Nobody came near the car since it was chosen; and nobody does before the part comes off (the stock action asks nothing).
+            if VehicleWork.refusal(player, vehicle) then return end
+            local queue = ISTimedActionQueue.getTimedActionQueue(player).queue
+            local before = #queue
             for _, part in ipairs(chain) do ISVehiclePartMenu.onUninstallPart(player, part) end
+            for index = before + 1, #queue do
+                local action = queue[index]
+                if action.Type == "ISUninstallVehiclePart" then
+                    local valid = action.isValid
+                    action.isValid = function(self) return not VehicleWork.refusal(player, vehicle) and valid(self) end
+                end
+            end
         end,
         progress = function() return removedCount(chain) end,
         units = function() return removedCount(chain) end,
         -- What came off is written down as worked, whether or not it paid.
         done = function()
+            if removedCount(chain) < #chain and ctx.plan then
+                ctx.plan.mechanicsFails = ctx.plan.mechanicsFails or {}
+                local sig = partId(chain[1]) .. ">" .. partId(chain[#chain])
+                ctx.plan.mechanicsFails[sig] = (ctx.plan.mechanicsFails[sig] or 0) + 1
+            end
             for index, part in ipairs(chain) do
                 if not try(part, "getInventoryItem") then VehicleWork.remember(player, setup.items[index], vehicle, "0") end
             end
@@ -461,24 +492,38 @@ function VehicleWork.capture(ctx, setup, previous)
     VehicleWork.seen = nil
     -- The tools the game takes in hand change the hands: what was there is written down too (Exercise's receipt of the hands).
     local hands = previous and previous.hands or {primary = Chores.idOf(try(ctx.player, "getPrimaryHandItem")), secondary = Chores.idOf(try(ctx.player, "getSecondaryHandItem"))}
-    return {v = 1, startedAt = ctx.now or 0, car = number(try(setup.vehicle, "getMechanicalID")), parts = parts, hands = hands}
+    return {v = 1, startedAt = ctx.now or 0, car = number(try(setup.vehicle, "getMechanicalID")), key = number(try(setup.vehicle, "getKeyId")),
+        script = tostring(try(try(setup.vehicle, "getScript"), "getName") or ""), parts = parts, hands = hands}
 end
 
 -- ------------------------------------------------------------------ putting back
 
--- The part item a receipt row names, in what is carried: by id, else one of the same kind.
+local function carOf(record) return {id = record.car, key = record.key, script = record.script} end
+
+-- The original part item a receipt row names: carried, else lying on the survivor's square or one beside it (where the game
+-- drops it when the pack is full). Never another item of its kind. Also the world object to pick it up by, when it lies down.
 local function itemFor(player, row)
-    local carried, kind = Chores.carried(player), nil
-    for _, entry in ipairs(carried.items) do
+    for _, entry in ipairs(Chores.carried(player).items) do
         if Chores.idOf(entry.item) == row.item then return entry.item end
-        if not kind and row.kind ~= "" and try(entry.item, "getFullType") == row.kind and number(try(entry.item, "getCondition")) > 0 then kind = entry.item end
     end
-    return kind
+    local square = try(player, "getSquare")
+    local cell = getCell and getCell()
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local near = square and cell and try(cell, "getGridSquare", number(try(square, "getX")) + dx, number(try(square, "getY")) + dy, number(try(square, "getZ")))
+            local list = near and try(near, "getWorldObjects")
+            for index = 0, list and number(try(list, "size")) - 1 or -1 do
+                local object = try(list, "get", index)
+                local item = object and try(object, "getItem")
+                if item and Chores.idOf(item) == row.item then return item, object end
+            end
+        end
+    end
 end
 
 -- The last part taken off that is still off, {row, part}, and the car (nil while it is not loaded).
 local function owed(player, record)
-    local vehicle = byId(number(record.car))
+    local vehicle = byCar(carOf(record))
     if not vehicle then return nil, nil end
     for index = #(record.parts or {}), 1, -1 do
         local row = record.parts[index]
@@ -496,12 +541,15 @@ function VehicleWork.restore(ctx, record, options)
     -- Every part is back: the hands are next.
     if not next then return Exercise.restore(ctx, record) end
     local row, part = next.row, next.part
-    local item = itemFor(player, row)
+    local item, lying = itemFor(player, row)
     local name = (type(getText) == "function" and getText("IGUI_VehiclePart" .. row.part)) or row.part
-    if not item then return {phase = "mechanics-restore", key = "lost:" .. row.part, kind = "install", blocked = "the " .. name .. " is no longer carried"} end
+    if not item then return {phase = "mechanics-restore", key = "lost:" .. row.part, kind = "install", blocked = "the " .. name .. " is no longer carried or beside the survivor"} end
     return {phase = "mechanics-restore", key = "install:" .. row.part, kind = "install", message = "Putting the " .. name .. " back on the car.",
         row = row, part = part, vehicle = vehicle,
-        queue = function() ISVehiclePartMenu.onInstallPart(player, part, item) end}
+        queue = function()
+            if lying then ISTimedActionQueue.add(ISGrabItemAction:new(player, lying, 50)) end
+            ISVehiclePartMenu.onInstallPart(player, part, item)
+        end}
 end
 
 -- A part is back: worked, for the game's 24 hours.
@@ -514,7 +562,7 @@ function VehicleWork.settleRestore(ctx, record, step)
 end
 
 function VehicleWork.liveState(ctx, record)
-    local vehicle, off = byId(number(record.car)), 0
+    local vehicle, off = byCar(carOf(record)), 0
     for _, row in ipairs(record.parts or {}) do
         local part = vehicle and try(vehicle, "getPartById", row.part)
         if part and not try(part, "getInventoryItem") then off = off + 1 end

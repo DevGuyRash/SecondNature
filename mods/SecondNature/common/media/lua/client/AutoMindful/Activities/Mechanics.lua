@@ -43,8 +43,8 @@ return {
     ready = function(ctx)
         local car = VehicleWork.designated(ctx.player)
         if not car then return false, "Right-click a car and choose to use it for Mechanics first." end
-        local vehicle = VehicleWork.find(ctx.player)
-        if not vehicle then return false, "The " .. tostring(car.name) .. " is not loaded here: go near it." end
+        local vehicle, why = VehicleWork.find(ctx.player)
+        if not vehicle then return false, why or ("The " .. tostring(car.name) .. " is not loaded here: go near it.") end
         local refused = VehicleWork.refusal(ctx.player, vehicle)
         return refused == nil, refused
     end,

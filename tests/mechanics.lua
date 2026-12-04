@@ -116,10 +116,11 @@ end
 local function fixture(spec)
     spec = spec or {}
     local p = survivor(spec)
-    W.cars, W.others, W.dropped, W.attempted, W.awards = {}, nil, nil, {}, nil
+    W.cars, W.others, W.dropped, W.attempted, W.awards, W.floor = {}, nil, nil, {}, nil, {}
     local car = G.car(T, W, spec.car or {})
     W.cars[1] = car
     p.square = T.square(car.x - 1, car.y, 0)
+    T.loadSquare(p, p.square)
     local w = {car = car}
     if spec.bag then w.bag, w.inner = nil, nil end
     w.kit = kit(p.inventory)
@@ -846,6 +847,194 @@ test("the survivor walking to the car or to the generator under its own path is 
     assert(repaired and letGo == 0, "the generator was repaired while the survivor walked to it, its walk never let go: " .. tostring(C.status(q).message) .. " " .. letGo)
     stopAll(q)
     assert(generator.activated == true)
+end)
+
+-- Review fixes ---------------------------------------------------------------------------------------------------------------------
+
+test("Stop stops a generator repair: no follow-up repair stays queued to spend more scrap", function()
+    local p, generator = generatorFixture({condition = 80, on = true})
+    scrap(p.inventory, 12)
+    start(p, "generator")
+    local used = false
+    for _ = 1, 200 do
+        step(p)
+        local a = head(p)
+        if a and a.Type ~= "ISQueueActionsAction" then act(a) end
+        if generator.condition > 80 then used = true; break end
+    end
+    assert(used, "a piece went in")
+    C.stop(p)
+    for _, a in ipairs(Q.getTimedActionQueue(p).queue) do assert(a.Type ~= "ISFixGenerator", "a repair is still queued after Stop") end
+    local left = count(p.inventory, "Base.ElectronicsScrap")
+    ISTimedActionQueue.clear(p)
+    stopAll(p)
+    assert(count(p.inventory, "Base.ElectronicsScrap") == left and generator.activated == true, "nothing more was spent, and it is running again")
+end)
+
+test("a favourite piece of scrap is never spent: the chore says so instead", function()
+    local p, generator = generatorFixture({condition = 90, on = true})
+    local pieces = scrap(p.inventory, 8)
+    pieces[1].favorite = true
+    local first = pieces[1]
+    function first:isFavorite() return true end
+    start(p, "generator")
+    assert(until_(p, function() return not C.stateFor(p).plan end, 100), "the chore gave up")
+    local card = p.cards[#p.cards]
+    assert(card and card.detail:find("favourite piece of Electronics Scrap", 1, true) and generator.condition == 90, tostring(card and card.detail))
+    stopAll(p)
+end)
+
+test("each piece asks again before it goes in: if the spare piece is gone, the last five stay", function()
+    local p, generator = generatorFixture({condition = 96, on = true})
+    scrap(p.inventory, 6)
+    assert(require("AutoMindful/Wants").get("scrap").bulk, "scrap is fetched a batch at a time")
+    start(p, "generator")
+    assert(until_(p, function() return generator.activated == false end, 100), "switched off")
+    -- The one spare piece goes elsewhere (the player uses it) after the work was chosen.
+    local spare = p.inventory.items[#p.inventory.items]
+    T.remove(p.inventory, spare)
+    for _ = 1, 60 do
+        step(p)
+        local a = head(p)
+        if a and a.Type ~= "ISQueueActionsAction" then act(a) end
+    end
+    stopAll(p)
+    assert(count(p.inventory, "Base.ElectronicsScrap") == 5 and generator.condition == 96 and generator.activated == true, "five kept: " .. count(p.inventory, "Base.ElectronicsScrap"))
+end)
+
+test("the first generator the spare scrap covers is repaired, not just the nearest", function()
+    local p, near = generatorFixture({condition = 50, on = true})
+    local far = G.generator(T, p, {x = 16, y = 10, condition = 96, on = false})
+    scrap(p.inventory, 6)
+    start(p, "generator")
+    assert(until_(p, function() return far.condition == 100 end, 300), "the far one was repaired with the one spare piece")
+    stopAll(p)
+    assert(near.condition == 50 and count(p.inventory, "Base.ElectronicsScrap") == 5, "the near one, needing 13, was left")
+end)
+
+test("a generator with another player near it is left alone", function()
+    local p, generator = generatorFixture({condition = 80, on = true})
+    scrap(p.inventory, 12)
+    local other = {x = 14, y = 10}
+    function other:getX() return self.x end
+    function other:getY() return self.y end
+    function other:isDead() return false end
+    W.others = {other}
+    local ok, why = C.start(p, "plan", false, "generator")
+    assert(not ok and why == "No damaged generator nearby", "it will not start: " .. tostring(why))
+    assert(generator.condition == 80 and generator.activated == true, "untouched")
+    W.others = nil
+end)
+
+test("a generator switched off whose square is out of the world stays owed, and is switched back on when it is back", function()
+    local p, generator = generatorFixture({condition = 60, on = true})
+    scrap(p.inventory, 20)
+    start(p, "generator")
+    assert(until_(p, function() return generator.activated == false and generator.condition > 60 end, 200), "switched off and repair begun")
+    C.stop(p)
+    ISTimedActionQueue.clear(p)
+    local key = generator.square:getX() .. ":" .. generator.square:getY() .. ":" .. generator.square:getZ()
+    local square = p.loadedSquares[key]
+    p.loadedSquares[key] = nil
+    for _ = 1, 30 do step(p) end
+    assert(Receipt.owed(p, "generator") and generator.activated == false, "still owed while the square is out of the world")
+    p.loadedSquares[key] = square
+    until_(p, function() return not Receipt.owed(p) and #C.loans(p) == 0 end, 300)
+    assert(generator.activated == true, "back on once it could be reached")
+end)
+
+-- Mechanics, the car it is ----------------------------------------------------------------------------------------------------
+
+test("a car with the same mechanical id but another key is not the designated car, and two that fit are refused", function()
+    reset()
+    local p, w = fixture({level = 1, car = {mech = 55, keyId = 1}})
+    local other = G.car(T, W, {mech = 55, keyId = 2})
+    W.cars = {other}
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(#W.attempted == 0 and allOn(other) and waiting(p):find("not loaded", 1, true), "the other car was not touched: " .. tostring(waiting(p)))
+    stopAll(p)
+    local twin = G.car(T, W, {mech = 55, keyId = 1})
+    W.cars = {w.car, twin}
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(#W.attempted == 0 and waiting(p):find("More than one loaded car", 1, true), tostring(waiting(p)))
+    stopAll(p)
+end)
+
+test("a wreck is refused, and a locked door is never taken off (the game unlocks it when it is fitted)", function()
+    reset()
+    local p, w = fixture({level = 4, car = {script = "Base.CarNormalBurnt"}})
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(#W.attempted == 0 and waiting(p) == "That car is a wreck.", tostring(waiting(p)))
+    stopAll(p)
+    reset()
+    p, w = fixture({level = 4, car = {locked = true}})
+    G.key(T, p.inventory, 4242)
+    start(p, "mechanics")
+    worked(p)
+    assert(joined(attempted("ISUninstallVehiclePart")):find("DoorFrontLeft", 1, true) == nil and #W.attempted > 0, joined(attempted("ISUninstallVehiclePart")))
+    assert(w.car.parts.DoorFrontLeft.door:isLocked(), "still locked")
+    stopAll(p)
+end)
+
+test("another player coming near after the work was chosen keeps the part on the car", function()
+    reset()
+    local p, w = fixture({level = 1})
+    start(p, "mechanics")
+    for _ = 1, 3 do step(p) end
+    local other = {x = 12, y = 10}
+    function other:getX() return self.x end
+    function other:getY() return self.y end
+    function other:isDead() return false end
+    W.others = {other}
+    for _ = 1, 40 do
+        step(p)
+        local a = head(p)
+        if a and a.Type ~= "ISQueueActionsAction" then act(a) end
+    end
+    assert(allOn(w.car) and p.xpOf.Mechanics == 0, "nothing came off")
+    stopAll(p)
+    W.others = nil
+end)
+
+test("a part dropped when the pack filled is picked up from the ground and fitted again, never a spare of its kind", function()
+    reset()
+    local p, w = fixture({level = 0, car = {parts = {"Battery"}}})
+    local original = w.car.parts.Battery:getInventoryItem()
+    local spare = T.item("InventoryItem", {fullType = original:getFullType(), name = "Spare battery", conditionNow = 80, weight = 1})
+    function spare:getCondition() return self.conditionNow end
+    function spare:getActualWeight() return self.weight end
+    function spare:getTags() return {toArray = function() return {} end} end
+    T.add(p.inventory, spare)
+    G.key(T, p.inventory, 4242)
+    start(p, "mechanics")
+    for _ = 1, 100 do
+        step(p)
+        local a = head(p)
+        if a and a.Type == "ISUninstallVehiclePart" then p.inventory.full = true end
+        if a and a.Type ~= "ISQueueActionsAction" then act(a) end
+        p.inventory.full = false
+        if not allOn(w.car) or #W.floor > 0 then break end
+    end
+    assert(#W.floor == 1, "the battery fell to the ground")
+    assert(until_(p, function() return allOn(w.car) and not Receipt.owed(p) end, 300), "it was fitted again")
+    stopAll(p)
+    assert(w.car.parts.Battery:getInventoryItem() == original and spare:getContainer() == p.inventory and #W.floor == 0, "the original is back and the spare was never used")
+end)
+
+test("a part that keeps coming to nothing is left out, and the rest of the car is still worked", function()
+    reset()
+    -- By hand: a door pays 6 off and 6 on at level 4 and takes the least time per XP, so it is chosen first; the walk to it fails.
+    local p, w = fixture({level = 4})
+    W.unreachable = {SeatFrontLeft = true}
+    start(p, "mechanics")
+    worked(p)
+    W.unreachable = nil
+    assert(w.car.parts.DoorFrontLeft:getInventoryItem() ~= nil and joined(attempted("ISUninstallVehiclePart")):find("Battery", 1, true), "the door stayed, the battery was worked: " .. joined(attempted("ISUninstallVehiclePart")))
+    stopAll(p)
 end)
 
 print("PASS " .. passes .. " mechanics cases")

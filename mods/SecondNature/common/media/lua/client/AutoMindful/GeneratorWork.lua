@@ -1,9 +1,11 @@
 -- Generator repair, for Electrical: Electronics Scrap into a damaged generator, 5 XP a piece (ISFixGenerator.complete), through
 -- the game's own menu functions. The game repairs only a generator that is off, so a running one is switched off first and
 -- back on after (the receipt keeps which, across a stop or a load). Only spare scrap is used: the last five stay with the
--- survivor (Chores.keep), so a generator is repaired only when the spare scrap covers all it needs: the game's repair goes on by
--- itself while scrap is carried and the generator is below 100.
+-- survivor (Chores.keep), so a generator is repaired only when the spare scrap covers all it needs. The game's repair would go on by
+-- itself while scrap is carried (and take whichever piece it finds first), so every piece is queued here, one action each, and each
+-- asks again before it runs: the last five are still there and the piece it takes is in the main inventory. Stop cancels them all.
 local Chores = require "AutoMindful/Chores"
+local VehicleWork = require "AutoMindful/VehicleWork"
 local Wants = require "AutoMindful/Wants"
 
 local GeneratorWork = {}
@@ -20,7 +22,7 @@ local function electrical(player)
     return Perks and Perks.Electricity and number(try(player, "getPerkLevel", Perks.Electricity)) or 0
 end
 
-Wants.define{id = "scrap", label = "Electronics Scrap", stock = true, match = function(_, item) return try(item, "getFullType") == GeneratorWork.scrap end}
+Wants.define{id = "scrap", label = "Electronics Scrap", stock = true, bulk = true, match = function(_, item) return try(item, "getFullType") == GeneratorWork.scrap end}
 
 -- Condition a piece of scrap gives: 4 plus half the Electrical level, as the game's integer.
 function GeneratorWork.gain(level) return math.floor(4 + level / 2) end
@@ -41,7 +43,7 @@ function GeneratorWork.scan(player)
         for y = py - reach, py + reach do
             local square = cell and try(cell, "getGridSquare", x, y, pz)
             local generator = square and try(square, "getGenerator")
-            if generator and number(try(generator, "getCondition")) < 100 then
+            if generator and number(try(generator, "getCondition")) < 100 and not VehicleWork.near(player, x + 0.5, y + 0.5) then
                 list[#list + 1] = {generator = generator, square = square, x = x, y = y, z = pz, condition = number(try(generator, "getCondition")),
                     on = try(generator, "isActivated") == true, away = (x - px) ^ 2 + (y - py) ^ 2}
             end
@@ -64,19 +66,28 @@ local function carriedScrap(player)
     return rows
 end
 
--- The next generator to repair, if the spare scrap covers all it needs; else why not, and a want for more scrap. The game's repair
--- takes the scrap in the main inventory first and stops at 100, so what is kept is kept by count: the main inventory is brought up
--- to the pieces the repair takes, from the bags.
+-- The first generator, nearest first, the spare scrap covers all of; else why not, and a want for more scrap for the nearest. The
+-- game's repair takes the scrap in the main inventory first, so what is kept is kept by count: the main inventory is brought up to the
+-- pieces the repair takes, from the bags.
 function GeneratorWork.choose(ctx)
     local player = ctx.player
     local level = electrical(player)
     local list = GeneratorWork.scan(player)
     if #list == 0 then return nil, "No damaged generator within " .. GeneratorWork.reach .. " tiles" end
+    for _, entry in ipairs(Chores.carried(player).items) do
+        if try(entry.item, "getFullType") == GeneratorWork.scrap and Chores.inUse(entry.item) then
+            return nil, "A favourite piece of Electronics Scrap is carried, and the game might use it: unfavourite it or put it down"
+        end
+    end
     local rows = carriedScrap(player)
-    local target = list[1]
-    local needs = GeneratorWork.uses(target.condition, level)
     local spare = #rows - Chores.keep
-    if spare < needs then
+    local target, needs
+    for _, candidate in ipairs(list) do
+        local uses = GeneratorWork.uses(candidate.condition, level)
+        if uses <= spare then target, needs = candidate, uses; break end
+    end
+    if not target then
+        needs = GeneratorWork.uses(list[1].condition, level)
         local why = "Needs " .. (needs - math.max(0, spare)) .. " more Electronics Scrap (the last " .. Chores.keep .. " are kept)"
         return nil, why, "scrap", why, needs + Chores.keep
     end
@@ -98,6 +109,19 @@ local function scrapCarried(player)
     return count
 end
 
+-- One piece into the generator: the game's action, which does not queue another after itself, and which is valid only while more
+-- than the last five pieces are carried and the piece it would take is in the main inventory (it removes from there only).
+local function fix(player, generator)
+    local action = ISFixGenerator:new(player, generator)
+    local valid = action.isValid
+    action.continueFixing = function() end
+    action.isValid = function(self)
+        local first = player:getInventory():getFirstTypeRecurse("ElectronicsScrap")
+        return valid(self) and first ~= nil and first:getContainer() == player:getInventory() and scrapCarried(player) > Chores.keep
+    end
+    return action
+end
+
 function GeneratorWork.step(ctx, setup)
     local player, generator = ctx.player, setup.generator
     local before = scrapCarried(player)
@@ -107,9 +131,9 @@ function GeneratorWork.step(ctx, setup)
             -- The game's own actions, beside the generator, keeping what is queued (the menu's walk clears the queue).
             if not luautils.walkAdj(player, generator:getSquare(), true) then return end
             if try(generator, "isActivated") == true then ISTimedActionQueue.add(ISActivateGenerator:new(player, generator, false)) end
-            local first = player:getInventory():getFirstTypeRecurse("ElectronicsScrap")
-            if first then ISInventoryPaneContextMenu.transferIfNeeded(player, first) end
-            ISTimedActionQueue.add(ISFixGenerator:new(player, generator))
+            for _ = 1, GeneratorWork.uses(number(try(generator, "getCondition")), electrical(player)) do
+                ISTimedActionQueue.add(fix(player, generator))
+            end
         end,
         progress = function() return number(try(generator, "getCondition")) + (try(generator, "isActivated") == true and 1000 or 0) end,
         units = used,
@@ -133,24 +157,29 @@ function GeneratorWork.capture(ctx, setup, previous)
     return {v = 1, startedAt = ctx.now or 0, generators = rows}
 end
 
+-- The generator on a receipt row, and whether its square is loaded (a square that is not says nothing about the generator).
 local function generatorAt(row)
     local cell = getCell and getCell()
     local square = cell and try(cell, "getGridSquare", row.x, row.y, row.z)
-    return square and try(square, "getGenerator") or nil
+    return square and try(square, "getGenerator") or nil, square ~= nil
 end
 
--- A generator that was on and is off now: {row, generator}.
+-- A generator that was on and is off now: {row, generator}; or {unloaded = true} while one such is out of the loaded world.
 local function owed(record)
+    local unloaded
     for _, row in ipairs(record.generators or {}) do
-        local generator = generatorAt(row)
+        local generator, loaded = generatorAt(row)
         if row.on and generator and try(generator, "isActivated") ~= true then return {row = row, generator = generator} end
+        if row.on and not loaded then unloaded = true end
     end
+    return unloaded and {unloaded = true} or nil
 end
 
 function GeneratorWork.restore(ctx, record, options)
     if options and options.quick then return nil end
     local found = owed(record)
     if not found then return nil end
+    if found.unloaded then return {wait = true, message = "The generator is out of the loaded world: it is switched back on when it is in reach"} end
     local generator, row = found.generator, found.row
     local at = "the generator at " .. row.x .. ", " .. row.y
     -- The game's own conditions for switching it on (ISActivateGenerator.isValid).

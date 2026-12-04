@@ -154,6 +154,15 @@ local function planRows(rows, status)
                     .. "The multiplier ends at the top of the volume's levels. Books are read where they lie and put back."}}}
         end
     end
+    -- A rider is a line under the plan only while it works: what it uses is what a craft of the plan made.
+    for _, rider in ipairs(plan.riders or {}) do
+        local current = plan.current and plan.current.id == rider.id and plan.current
+        if current then
+            local spans = {{(Registry.skillName(rider.id) or rider.id) .. " with what " .. (Registry.skillName(rider.producer) or rider.producer)
+                .. " made: ", colors.muted}, {tostring(current.label), colors.text}}
+            rows[#rows + 1] = {kind="text", spans=spans, text=Theme.joinSpans(spans), color=colors.muted}
+        end
+    end
     if plan.restoring then
         rows[#rows + 1] = {kind="text", text="Putting everything back as it was.", color=colors.muted}
     end

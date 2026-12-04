@@ -155,10 +155,16 @@ function Chores.recipe(name)
 end
 
 -- The game's logic for this recipe started from this item, with the survivor's own containers, or nil when it cannot be
--- made: not known, not skilled, something missing. Also the items it would use up and the tools it keeps.
-function Chores.logic(player, recipe, anchor, containers)
+-- made: not known, not skilled, something missing. Also the items it would use up and the tools it keeps. surface: the
+-- recipe is an any-surface craft, which the game starts beside a table or counter within two tiles (nil when there is none).
+function Chores.logic(player, recipe, anchor, containers, surface)
     local logic = read(function() return HandcraftLogic.new(player, nil, nil) end, nil)
     if not logic then return nil end
+    if surface then
+        local object = read(function() return logic:findCraftSurface(player, 2) end, nil)
+        if not object then return nil end
+        logic:setIsoObject(object)
+    end
     local list = ArrayList.new()
     for _, container in ipairs(containers) do list:add(container) end
     logic:setContainers(list)
@@ -224,10 +230,16 @@ function Chores.reset() typeSets = {} end
 
 -- Crafts a chore has chosen: {recipe, anchor, make = function(player) -> logic}. The first `limit` that the game's logic
 -- accepts, and none that would use up an item of the anchor's kind that must be left alone.
+-- A candidate may name `consumed`, the full types its recipe uses up: the last five are then kept of each of those kinds
+-- (not only the anchor's), and none of them are tools. A context may carry `stock` (full type -> how many lie at the source
+-- of what was borrowed, which counts toward the five) and `made` (full type -> how many this plan made, which are its own
+-- to use up whatever else is carried).
 function Chores.probe(ctx, candidates, limit)
     local player = ctx.player
     local containers = Chores.carried(player).containers
     local crafts, totals, used = {}, Chores.totals(player), {}
+    for kind, count in pairs(ctx.stock or {}) do totals[kind] = (totals[kind] or 0) + count end
+    local made = ctx.made or {}
     for _, candidate in ipairs(candidates) do
         if #crafts >= limit then break end
         local logic, inputs
@@ -236,14 +248,24 @@ function Chores.probe(ctx, candidates, limit)
         if logic then
             -- Nothing the game picked may be protected (a favourite, a worn or held knife), and what the craft uses up of the
             -- anchor's kind must leave the last five.
-            local kind, ok, taken = try(candidate.anchor, "getFullType"), true, 0
+            local kind, ok = try(candidate.anchor, "getFullType"), true
+            local takes = {}
+            if not candidate.consumed and kind then takes[kind] = 0 end
             for _, input in ipairs(inputs or {}) do
                 if Chores.inUse(input) then ok = false end
-                if try(input, "getFullType") == kind then taken = taken + 1 end
+                local full = try(input, "getFullType")
+                if candidate.consumed then
+                    if candidate.consumed[full] then takes[full] = (takes[full] or 0) + 1 end
+                elseif full == kind then
+                    takes[full] = (takes[full] or 0) + 1
+                end
             end
-            if ok and (totals[kind] or 0) - (used[kind] or 0) - taken < Chores.keep then ok = false end
+            for full, taken in pairs(takes) do
+                local spare = (totals[full] or 0) - (used[full] or 0) - taken >= Chores.keep
+                if not spare and (used[full] or 0) + taken > (made[full] or 0) then ok = false end
+            end
             if ok then
-                used[kind] = (used[kind] or 0) + taken
+                for full, taken in pairs(takes) do used[full] = (used[full] or 0) + taken end
                 crafts[#crafts + 1] = candidate
             end
         end

@@ -17,6 +17,7 @@ local Alerts = require "AutoMindful/Alerts"
 local Books = require "AutoMindful/Books"
 local Shelter = require "AutoMindful/Shelter"
 local TrainingCycle = require "AutoMindful/TrainingCycle"
+local Chain = require "AutoMindful/Chain"
 
 local Runner = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -84,6 +85,13 @@ function Runner.new(ids, policy, options)
     local plan = {entries = {}, policy = policy or "alternate", rates = {}, blocked = {}, strikes = {}, zero = {},
         explicit = options.explicit ~= false, pin = options.pin or {}, stage = "run", notes = {}}
     for _, id in ipairs(ids) do plan.entries[#plan.entries + 1] = {id = id, goal = options.goals and options.goals[id] or 10, status = "ready"} end
+    -- Crafting skills that could use what the plan's crafts make ride in its gaps (Chain.riders); not part of its spec.
+    plan.riders = {}
+    if plan.explicit and type(Options.chainedTraining) == "function" and Options.chainedTraining() then
+        for _, rider in ipairs(Chain.riders(ids)) do
+            plan.riders[#plan.riders + 1] = {id = rider.id, producer = rider.producer, goal = 10, status = "ready", rider = true}
+        end
+    end
     return plan
 end
 
@@ -419,6 +427,12 @@ function Runner.settle(player, state, at, cut, skipped)
     if step.done then guarded(player, "done", step.done) end
     for _, entry in ipairs(plan.entries) do if entry.id == work.id then entry.lookedAt = nil end end
     local gained = xpOf(player, ctx and ctx.perk) - work.xpBefore
+    for _, rider in ipairs(plan.riders or {}) do
+        if rider.id == work.id and gained > 0 then
+            plan.riderGain = plan.riderGain or {}
+            plan.riderGain[rider.id] = (plan.riderGain[rider.id] or 0) + gained
+        end
+    end
     local ranMs = math.max(0, (work.active or 0))
     local key = work.id .. ":" .. work.method .. ":" .. work.level
     local rate = plan.rates[key] or {xp = 0, ms = 0, units = 0}
@@ -847,6 +861,13 @@ local function results(plan)
             lines[#lines + 1] = (def.title or entry.id) .. ": " .. entry.reason .. "."
         end
     end
+    for _, rider in ipairs(plan.riders or {}) do
+        local gain = plan.riderGain and plan.riderGain[rider.id]
+        if gain and gain > 0 then
+            lines[#lines + 1] = "Also trained: " .. (Registry.skillName(rider.id) or rider.id) .. " +" .. math.floor(gain + 0.5)
+                .. " XP, from what " .. (Registry.skillName(rider.producer) or rider.producer) .. " made."
+        end
+    end
     return lines
 end
 
@@ -869,6 +890,10 @@ function Runner.status(player, state)
         local elapsed = (now() - current.startedAt)
         if rate and rate.ms >= minMeasureMs and rate.xp > 0 then result.current.perMinute = rate.xp / rate.ms * 60000 end
         result.current.elapsed = elapsed
+    end
+    result.riders = {}
+    for _, rider in ipairs(plan.riders or {}) do
+        result.riders[#result.riders + 1] = {id = rider.id, producer = rider.producer, status = rider.status, reason = rider.reason}
     end
     result.restoring = state.restoreStep ~= nil
     return result
@@ -906,7 +931,8 @@ end
 -- with reading, because another entry runs instead.
 local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
     -- Idle training uses only what is at hand: it never fetches, walks or reads for a wait.
-    local idle = plan.explicit == false
+    -- A rider, like idle training, uses only what is at hand: it never fetches, walks or reads.
+    local idle = plan.explicit == false or entry.rider == true
     fetchOnly = fetchOnly or idle
     local ctx = context(player, state, plan, def, at)
     if def.ready then
@@ -1282,6 +1308,17 @@ function Runner.advance(player, state, at)
         if plan.turn and plan.turn.id == target then plan.turn = nil end
         if not id then break end
     end
+    -- Nothing in the plan could run: a rider takes the gap, from what the plan made and what can be spared.
+    if plan.explicit ~= false and not plan.ending then
+        for _, rider in ipairs(plan.riders or {}) do
+            local def = Registry.get(rider.id)
+            local level = def and Runner.levelOf(player, def)
+            if def and level and level < rider.goal and not Shelter.entryHeld(player, def, at) then
+                plan.focus = rider.id
+                if runMethodEntry(player, state, plan, rider, def, at, false) then return true end
+            end
+        end
+    end
     -- Nothing could run. Idle training does not wait for something to turn up: it ends and rests.
     if plan.explicit == false then
         state.idleTrainNext = at + idleRestMs
@@ -1292,6 +1329,9 @@ end
 
 -- Stop or Switch: the plan is over; what it changed goes back (the Controller keeps ticking for it).
 function Runner.drop(player, state, why)
+    -- A batch with its own hook is read before the plan goes, so what it made is counted (and goes back with the rest).
+    local current = state.plan and state.plan.current
+    if current and current.step and current.step.done then guarded(player, "settle", Runner.settle, player, state, now(), true) end
     if state.plan then Log.headline(player, "plan.drop", "reason", why, "entries", Runner.spec(state.plan)) end
     state.plan = nil
 end

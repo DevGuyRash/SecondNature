@@ -346,8 +346,19 @@ local function describer(spec, peek)
             local text = spec.ready(found)
             return {sub = text, subSpans = {{"Ready: ", colors.good}, {text, colors.muted}}}
         end
-        return {sub = spec.nothing, subSpans = {{spec.nothing, colors.muted}}, tone = "warn"}
+        local text = Chores.nothing(spec, player)
+        return {sub = text, subSpans = {{text, colors.muted}}, tone = "warn"}
     end
+end
+
+-- Why a chore has nothing to do: its own sentence, or (a function) one about what it found (state: the running job's, if any).
+function Chores.nothing(spec, player, state)
+    if type(spec.nothing) == "function" then
+        local ok, text = pcall(spec.nothing, player, state)
+        if ok and type(text) == "string" and text ~= "" then return text end
+        return "Nothing to do"
+    end
+    return spec.nothing
 end
 
 function Chores.entry(spec)
@@ -368,10 +379,15 @@ function Chores.entry(spec)
     local entry = {
         id = spec.id, kind = "chore", title = spec.title, color = spec.color, icon = spec.icon, iconStock = spec.iconStock,
         exposure = "still", summary = spec.summary, describe = describer(spec, peek),
-        remaining = count,
+        -- Nothing left: 0, and (spec.explain) why, for the card: a chore that roams says what lies outside its circle.
+        remaining = function(ctx)
+            local n = count(ctx)
+            if n > 0 or not spec.explain then return n end
+            return 0, Chores.nothing(spec, ctx.player, ctx.state)
+        end,
         admit = function(player, fresh)
             if peek(player, fresh) > 0 then return true end
-            return false, spec.nothing
+            return false, Chores.nothing(spec, player)
         end,
         need = function(ctx)
             local _, _, need, why, limit = spec.choose(ctx)

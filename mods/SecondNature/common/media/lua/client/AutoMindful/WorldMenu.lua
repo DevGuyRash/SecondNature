@@ -16,6 +16,7 @@ local Facts = require "AutoMindful/WellnessFacts"
 local Theme = require "AutoMindful/Theme"
 local Icons = require "AutoMindful/MenuIcons"
 local Window = require "AutoMindful/Window"
+local Roam = require "AutoMindful/Roam"
 
 AutoMindful = AutoMindful or {}
 local Menu = AutoMindful.WorldMenu or {}
@@ -83,7 +84,45 @@ end
 
 local function stop(player) Jobs.stop(player, "menu") end
 
-local function fillRunning(menu, player, status)
+local function clickedSquare(worldobjects)
+    for _, object in ipairs(worldobjects or {}) do
+        local square = object.getSquare and object:getSquare()
+        if square then return square end
+    end
+end
+
+local function roamHere(player, square)
+    Log.event(player, "ui.choose", "job", "roam-origin", "source", "menu")
+    Controller.setRoamOrigin(player, square)
+end
+
+local function roamFromStart(player)
+    Log.event(player, "ui.choose", "job", "roam-start", "source", "menu")
+    Controller.resetRoamOrigin(player)
+end
+
+-- The roaming origin (plan 4.9): where work that roams goes out from and comes back to.
+local function fillRoam(menu, player, worldobjects)
+    local square = clickedSquare(worldobjects)
+    if not square then return end
+    local tiles = Options.roamDistance and Options.roamDistance() or 30
+    -- A crate, a tree or the water's edge gives the ground beside it (logs then go into that crate).
+    local ground = Roam.standable(square)
+    local here = Icons.give(menu, menu:addOption("Set roaming origin here", player, roamHere, square), "roamHere")
+    if here and ground then
+        tip(menu, here, "Set roaming origin here", "Hauling logs, fishing nets and trap rounds go out from here, up to " .. tiles
+            .. " tiles, and come back. For the plan running now, and for later plans that start within " .. tiles .. " tiles of it.")
+    elseif here then
+        here.notAvailable = true
+        tip(menu, here, "Set roaming origin here", "There is no ground to stand on here or beside it.", true)
+    end
+    if Controller.roamChosen(player) then
+        local back = Icons.give(menu, menu:addOption("Roam from where the plan starts", player, roamFromStart), "roamStart")
+        if back then tip(menu, back, "Roam from where the plan starts", "Work that roams goes out from where its plan starts again.") end
+    end
+end
+
+local function fillRunning(menu, player, status, worldobjects)
     local option = Icons.give(menu, menu:addOption("Stop", player, stop), "stop")
     if option then tip(menu, option, "Stop Second Nature", "Your own actions and other mods' actions keep going.") end
     if status.mode == "recovery" then
@@ -93,6 +132,7 @@ local function fillRunning(menu, player, status)
     end
     local switch = Icons.give(menu, menu:addOption("Switch to", nil, nil), "switch")
     local offered = switch and fillJobs(submenu(menu, switch), player, status) or ""
+    fillRoam(menu, player, worldobjects)
     Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
     return offered
 end
@@ -108,7 +148,7 @@ local function root(context, player, status)
 end
 
 -- Idle: one entry inside Wellness. Lifestyle's own actions stay one click away.
-function Menu.attach(context, player)
+function Menu.attach(context, player, worldobjects)
     if not player or player:isDead() then return end
     -- Recovery is often idle, and Wellness with it. The running entry has Stop.
     local status = Controller.status(player)
@@ -140,6 +180,7 @@ function Menu.attach(context, player)
     Icons.give(wellness, option, Theme.icon(Theme.defaultIcon))
     local menu = submenu(wellness, option)
     local offered = fillJobs(menu, player, status)
+    fillRoam(menu, player, worldobjects)
     Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
     Log.detail(player, "ui.menu", "place", "wellness", "offered", offered)
 end
@@ -149,8 +190,9 @@ function Menu.install()
     if ZenWellnessContextMenu.doBuildMenu == Menu.wrapper then return end
     local original = ZenWellnessContextMenu.doBuildMenu
     Menu.wrapper = function(playerIndex, menu, ...)
+        local worldobjects = ...
         local function finish(...)
-            Menu.attach(menu, getSpecificPlayer(playerIndex))
+            Menu.attach(menu, getSpecificPlayer(playerIndex), type(worldobjects) == "table" and worldobjects or nil)
             return ...
         end
         return finish(original(playerIndex, menu, ...))
@@ -216,7 +258,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
     if status.active then
         if not Options.generalMenu() and not onSurvivor(player, worldobjects) then return end
         local menu = root(context, player, status)
-        if menu then Log.detail(player, "ui.menu", "place", "running", "offered", fillRunning(menu, player, status)) end
+        if menu then Log.detail(player, "ui.menu", "place", "running", "offered", fillRunning(menu, player, status, worldobjects)) end
         return
     end
     local mat = matUnder(worldobjects)
@@ -231,6 +273,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
                 option.notAvailable = not ok
                 tip(menu, option, label, not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
             end
+            fillRoam(menu, player, worldobjects)
             Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
             Log.detail(player, "ui.menu", "place", "mat", "offered", "yoga", "blocked", not ok and reason or nil)
         end
@@ -241,6 +284,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
     local menu = root(context, player, status)
     if menu then
         Log.detail(player, "ui.menu", "place", "general", "offered", fillJobs(menu, player, status))
+        fillRoam(menu, player, worldobjects)
         Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
     end
 end

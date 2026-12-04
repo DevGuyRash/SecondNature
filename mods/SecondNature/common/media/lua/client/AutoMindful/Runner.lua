@@ -18,6 +18,7 @@ local Books = require "AutoMindful/Books"
 local Shelter = require "AutoMindful/Shelter"
 local TrainingCycle = require "AutoMindful/TrainingCycle"
 local Chain = require "AutoMindful/Chain"
+local Roam = require "AutoMindful/Roam"
 
 local Runner = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -366,6 +367,8 @@ local function startWork(player, state, plan, ctx, def, choice, at)
     end
     local step = method.step(ctx, setup)
     local before = step.progress and step.progress() or 0
+    -- Work that roams goes on from where each batch leaves the survivor until its round is over (Roam.home).
+    Roam.going(plan, def)
     local queued = P.ownBatch(player, state, step.phase, step.message, step.queue)
     plan.current = {id = def.id, activity = def.id, method = method.id, label = setup.label, step = step, startedAt = at,
         xpBefore = xpOf(player, ctx.perk), last = before, changedAt = at, gap = step.unitMs or 1000, stalls = 0, level = ctx.level,
@@ -422,7 +425,8 @@ function Runner.settle(player, state, at, cut, skipped)
     local step = work.step
     if step.sample and step.progress then step.sample(step.progress()) end
     local units = step.units and step.units() or 0
-    if step.done then guarded(player, "done", step.done) end
+    if step.done then guarded(player, "done", step.done, cut) end
+    Roam.left(player, plan, def)
     for _, entry in ipairs(plan.entries) do if entry.id == work.id then entry.lookedAt = nil end end
     local gained = xpOf(player, ctx and ctx.perk) - work.xpBefore
     for _, rider in ipairs(plan.riders or {}) do
@@ -835,8 +839,8 @@ local function refreshEntries(player, state, plan, at)
                     left = true
                 else
                     entry.lookedAt = at
-                    local ok, remaining = pcall(def.remaining, context(player, state, plan, def, at))
-                    if ok and tonumber(remaining) == 0 then setStatus(entry, "done") else left = true end
+                    local ok, remaining, why = pcall(def.remaining, context(player, state, plan, def, at))
+                    if ok and tonumber(remaining) == 0 then setStatus(entry, "done", type(why) == "string" and why or nil) else left = true end
                 end
             else
                 local level = Runner.levelOf(player, def)
@@ -1248,6 +1252,11 @@ function Runner.advance(player, state, at)
         plan.loanWaitSince = plan.loanWaitSince or at
         if count > blocked and at - plan.loanWaitSince < 120000 then return true end
         plan.loanWaitSince = nil
+        -- Work that roamed ends at its origin: the Controller's walk home comes first (once; a walk that cannot be made is not waited for).
+        if Roam.away(player, plan) and not plan.endHome then
+            plan.endHome, plan.out = true, nil
+            return true
+        end
         -- Idle training leaves no card: what it put back is told by Runner.settleNotice once the plan is gone.
         if plan.explicit == false then
             state.plan = nil
@@ -1294,6 +1303,11 @@ function Runner.advance(player, state, at)
         local entry = entryOf(plan, target)
         if not id and skip[target] then break end
         plan.focus = target
+        -- A round out in the roaming area is over when something else runs: that runs at the origin, so the walk home comes first.
+        if plan.out and plan.out ~= target and Roam.away(player, plan) then
+            plan.out = nil
+            return true
+        end
         if restFill(player, state, plan, target, at) then return true end
         if runEntry(player, state, plan, entry, at, false) then
             if id and (not plan.turn or plan.turn.id ~= id) then
@@ -1307,7 +1321,12 @@ function Runner.advance(player, state, at)
         if plan.turn and plan.turn.id == target then plan.turn = nil end
         if not id then break end
     end
-    -- Nothing in the plan could run: a rider takes the gap, from what the plan made and what can be spared.
+    -- Nothing in the plan could run: a round out in the roaming area is over, and the survivor walks home (Roam.home).
+    if plan.out then
+        plan.out = nil
+        if Roam.away(player, plan) then return true end
+    end
+    -- A rider takes the gap, from what the plan made and what can be spared (at the origin, where the tools are).
     if plan.explicit ~= false and not plan.ending and type(Options.chainedTraining) == "function" and Options.chainedTraining() then
         for _, found in ipairs(Chain.riders(plan)) do
             local known

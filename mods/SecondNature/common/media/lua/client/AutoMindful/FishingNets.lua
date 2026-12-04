@@ -89,49 +89,57 @@ local function shoreFor(cell, origin, x, y, z, range)
     return found
 end
 
--- What lies by the roaming area at ground level: the nets with a shore inside the circle ({net, square, shores}), the water
--- squares a new net could go on (beside a shore square inside the circle, no net, fishing allowed there), and how far the
--- nearest water is when none is reachable from inside the circle.
+-- Whether open water at (x, y) borders the land: only such water can have a shore square beside it.
+local function edge(cell, x, y)
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local other = (dx ~= 0 or dy ~= 0) and cell:getGridSquare(x + dx, y + dy, 0)
+            if other and not waterFloor(other) then return true end
+        end
+    end
+    return false
+end
+
+-- What lies by the roaming area at ground level: the nets with a shore inside the circle ({net, square, shores, key}) and the
+-- water squares a new net could go on (beside a shore square inside the circle, no net, fishing allowed there). Kept a few
+-- seconds by origin (Roam.cached); water away from the land is passed over at once.
 function FishingNets.scan(player, origin)
-    local at = getTimestampMs()
-    local seen = FishingNets.seen
-    local key = origin.x .. ":" .. origin.y .. ":" .. Roam.distance()
-    if seen and seen.player == player and seen.key == key and at >= seen.at and at - seen.at < FishingNets.lookMs then return seen.result end
-    local cell = getCell and getCell()
-    local result = {nets = {}, water = {}, outside = nil}
-    if cell then
+    return Roam.cached("nets", player, origin, FishingNets.lookMs, function()
+        local cell = getCell and getCell()
+        local result = {nets = {}, water = {}}
+        if not cell then return result end
         local ground = {x = origin.x, y = origin.y, z = 0}
-        local limit = Roam.distance() + FishingNets.shore
         Roam.squares(ground, function(square, x, y, z)
             if z ~= 0 or not waterFloor(square) then return end
             local net = netOn(square)
+            if not net and not edge(cell, x, y) then return end
             local shores = shoreFor(cell, origin, x, y, 0, net and FishingNets.shore or 1)
+            if #shores == 0 then return end
+            local key = "net:" .. x .. ":" .. y
             if net then
-                if #shores > 0 and not VehicleWork.near(player, x + 0.5, y + 0.5) then
-                    result.nets[#result.nets + 1] = {net = net, square = square, x = x, y = y, shores = shores}
+                if not VehicleWork.near(player, x + 0.5, y + 0.5) then
+                    result.nets[#result.nets + 1] = {net = net, square = square, x = x, y = y, shores = shores, key = key}
                 end
-            elseif #shores > 0 then
+            else
                 local noFish = false
                 if Fishing and Fishing.isNoFishZone then
                     local ok, value = pcall(Fishing.isNoFishZone, x, y)
                     noFish = ok and value == true
                 end
-                if not noFish then result.water[#result.water + 1] = {square = square, x = x, y = y, shores = shores} end
+                if not noFish then result.water[#result.water + 1] = {square = square, x = x, y = y, shores = shores, key = key} end
             end
-        end, limit)
-        -- Nothing to work from inside the circle: how far the nearest water outside it is, for the row.
-        if #result.nets == 0 and #result.water == 0 then
-            Roam.squares(ground, function(square, x, y, z, inside)
-                if z == 0 and not inside and waterFloor(square) then
-                    local _, tiles = Roam.reach(origin, x, y)
-                    if not result.outside or tiles < result.outside then result.outside = tiles end
-                end
-            end, math.min(100, 2 * Roam.distance()))
-        end
+        end, Roam.distance() + FishingNets.shore)
         table.sort(result.water, function(a, b) return (a.x - origin.x) ^ 2 + (a.y - origin.y) ^ 2 < (b.x - origin.x) ^ 2 + (b.y - origin.y) ^ 2 end)
-    end
-    FishingNets.seen = {player = player, key = key, at = at, result = result}
-    return result
+        return result
+    end)
+end
+
+-- The nets and water this plan has not had to leave (one it could not reach is left for the rest of the plan).
+local function open(plan, rows)
+    if not (plan and plan.roamFailed) then return rows end
+    local out = {}
+    for _, row in ipairs(rows) do if not Roam.failed(plan, row.key) then out[#out + 1] = row end end
+    return out
 end
 
 -- What is carried for the nets: chum and nets that are not favourites (or held), and the nets beyond the last five.
@@ -165,20 +173,25 @@ function FishingNets.count(ctx)
     local found = FishingNets.scan(ctx.player, origin)
     local chum, spare = carried(ctx.player)
     local n = 0
-    for _, row in ipairs(found.nets) do
+    for _, row in ipairs(open(ctx.plan, found.nets)) do
         local check, bait = work(row, chum)
         if check or bait then n = n + 1 end
     end
-    return n + math.min(#spare, #found.water)
+    return n + math.min(#spare, #open(ctx.plan, found.water))
 end
 
 function FishingNets.nothing(player, state)
     local origin = Roam.origin(player, state)
     local found = origin and FishingNets.scan(player, origin)
     if found and #found.nets == 0 and #found.water == 0 then
-        if found.outside then return "No water inside the roaming area: the nearest " .. Roam.outside("water", found.outside) end
+        -- How far the nearest water outside the circle is: looked for on loaded ground only when asked (kept 10 s).
+        local tiles = Roam.cached("nets-outside", player, origin, 10000, function()
+            return Roam.nearestOutside({x = origin.x, y = origin.y, z = 0}, function(square, _, _, z) return z == 0 and waterFloor(square) end) or false
+        end)
+        if tiles then return "No water inside the roaming area: the nearest " .. Roam.outside("water", tiles) end
         return "No water inside the roaming area"
     end
+    if found and state and state.plan and state.plan.roamFailed then return "The nets left by the roaming area could not be reached" end
     if found and #found.nets == 0 then return "No fishing net in the water inside the roaming area, and none to spare (the last 5 are kept)" end
     return "Every net inside the roaming area was checked within the hour and is baited, or there is no chum"
 end
@@ -191,13 +204,13 @@ function FishingNets.choose(ctx)
     local chum, spare = carried(player)
     local px, py = number(player:getX()), number(player:getY())
     local best, bestAway
-    for _, row in ipairs(found.nets) do
+    for _, row in ipairs(open(ctx.plan, found.nets)) do
         local check, bait, hours = work(row, chum)
         if check or bait then
             local away = (row.x - px) ^ 2 + (row.y - py) ^ 2
             if not bestAway or away < bestAway then
                 best, bestAway = {kind = "net", net = row.net, square = row.square, shores = row.shores, hours = check and hours or nil,
-                    chum = bait and chum[1] or nil, x = row.x, y = row.y}, away
+                    chum = bait and chum[1] or nil, x = row.x, y = row.y, key = row.key}, away
             end
         end
     end
@@ -209,9 +222,9 @@ function FishingNets.choose(ctx)
             .. (best.hours and best.chum and " and bait it" or "")
         return best
     end
-    if #spare > 0 and #found.water > 0 then
-        local water = found.water[1]
-        return {kind = "place", item = spare[1].item, square = water.square, shores = water.shores, x = water.x, y = water.y,
+    local water = open(ctx.plan, found.water)[1]
+    if #spare > 0 and water then
+        return {kind = "place", item = spare[1].item, square = water.square, shores = water.shores, x = water.x, y = water.y, key = water.key,
             gather = Chores.gather(player, {spare[1]}, "fishing-net"),
             label = "Place a fishing net in the water at " .. water.x .. ", " .. water.y}
     end
@@ -249,9 +262,12 @@ function FishingNets.step(ctx, setup)
             end,
             progress = function() return Roam.motion(player) + (placed() and 1e11 or 0) end,
             units = function() return placed() and 1 or 0 end,
-            done = function() FishingNets.seen = nil end,
+            done = function(cut)
+                Roam.forget("nets")
+                if not placed() then setup.left = Roam.miss(ctx.plan, setup.key, cut) end
+            end,
             settled = function()
-                if not placed() then return false, "the net was not placed" end
+                if not placed() and not setup.left then return false, "the net was not placed" end
                 return true
             end}
     end
@@ -264,13 +280,22 @@ function FishingNets.step(ctx, setup)
         queue = function()
             if not walk(player, setup.shores) then return end
             if setup.hours then add("check", ISCheckFishingNetAction:new(player, net, setup.hours)) end
-            if setup.chum then add("bait", ISAddBaitToFishNetAction:new(player, net, setup.chum)) end
+            if setup.chum then
+                -- Not into the water where the check broke the net: the chum stays carried.
+                local bait = ISAddBaitToFishNetAction:new(player, net, setup.chum)
+                local valid = bait.isValid
+                bait.isValid = function(self) return netOn(setup.square) ~= nil and valid(self) end
+                add("bait", bait)
+            end
         end,
         progress = function() return Roam.motion(player) + (checked() and 1e11 or 0) + (fed() and 2e11 or 0) end,
         units = function() return (checked() or fed()) and 1 or 0 end,
-        done = function() FishingNets.seen = nil end,
+        done = function(cut)
+            Roam.forget("nets")
+            if not (checked() or fed()) then setup.left = Roam.miss(ctx.plan, setup.key, cut) end
+        end,
         settled = function()
-            if not (checked() or fed()) then return false, "the net was not checked" end
+            if not (checked() or fed()) and not setup.left then return false, "the net was not checked" end
             return true
         end}
 end

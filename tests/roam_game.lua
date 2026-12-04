@@ -34,6 +34,7 @@ function G.install(T, W, media)
     function sendAddItemToContainer() end
     function sendRemoveItemFromContainer() end
     function addSound() end
+    function sendPlaySound() end
     function getGameTime()
         return {getNightsSurvived = function() return T.nights end, getWorldAgeHours = function() return W.hours end,
             getHour = function() return 12 end, getCalender = function() return {getTimeInMillis = function() return W.clock end} end}
@@ -56,7 +57,7 @@ function G.install(T, W, media)
         function square:getFloor() return {hasProperty = function(_, flag) return flag == "water" and square.water == true end} end
         function square:getProperties() return {has = function(_, flag) return flag == "water" and square.water == true end} end
         function square:isSolid() return false end
-        function square:isSolidTrans() return false end
+        function square:isSolidTrans() return square.solidTrans == true end
         function square:canStand() return not square.water end
         function square:isOutside() return true end
         function square:isBlockedTo() return false end
@@ -104,7 +105,9 @@ function G.install(T, W, media)
             local candidate = W.square(square:getX() + d[1], square:getY() + d[2], square:getZ())
             if not candidate.water and (not beside or (candidate.x - here.x) ^ 2 + (candidate.y - here.y) ^ 2 < (beside.x - here.x) ^ 2 + (beside.y - here.y) ^ 2) then beside = candidate end
         end
-        ISTimedActionQueue.add(T.action(p, "ISWalkToTimedAction", function() p.square = beside; W.walked = (W.walked or 0) + 1 end))
+        local walk = T.action(p, "ISWalkToTimedAction", function() p.square = beside; W.walked = (W.walked or 0) + 1 end)
+        function walk:isValid() return not (W.unreachable and W.unreachable[square:getX() .. ":" .. square:getY()]) end
+        ISTimedActionQueue.add(walk)
         return true
     end
     ISWalkToTimedAction = {new = function(_, p, square)
@@ -119,7 +122,9 @@ function G.install(T, W, media)
                 local x, y, z = math.floor(locations[index]), math.floor(locations[index + 1]), locations[index + 2]
                 if not best or (x - here.x) ^ 2 + (y - here.y) ^ 2 < (best[1] - here.x) ^ 2 + (best[2] - here.y) ^ 2 then best = {x, y, z} end
             end
-            return T.action(p, "ISPathFindAction", function() p.square = W.square(best[1], best[2], best[3]); W.walked = (W.walked or 0) + 1 end)
+            local walk = T.action(p, "ISPathFindAction", function() p.square = W.square(best[1], best[2], best[3]); W.walked = (W.walked or 0) + 1 end)
+            function walk:isValid() return not (W.unreachable and W.unreachable[best[1] .. ":" .. best[2]]) end
+            return walk
         end,
         pathToLocationF = function(_, p, x, y, z)
             return T.action(p, "ISPathFindAction", function() p.square = W.square(math.floor(x), math.floor(y), z); W.walked = (W.walked or 0) + 1 end)
@@ -199,7 +204,7 @@ function G.install(T, W, media)
     function trapSystem:getLuaObjectCount() return #W.traps end
     function trapSystem:getLuaObjectByIndex(index) return W.traps[index] end
     function trapSystem:getLuaObjectAt(x, y, z)
-        for _, trap in ipairs(W.traps) do if trap.x == x and trap.y == y and trap.z == z then return trap end end
+        for _, trap in ipairs(W.traps) do if trap.x == x and trap.y == y and trap.z == z then trap:updateFromIsoObject(); return trap end end
     end
     function trapSystem:sendCommand(p, command, args) self.sent[#self.sent + 1] = {command = command, x = args.x, y = args.y} end
     CTrapSystem = {instance = trapSystem}
@@ -278,6 +283,7 @@ function G.crate(T, W, x, y, capacity)
     local square = W.square(x, y, 0)
     local container = T.container(x, y)
     container.square = square
+    square.solidTrans = true
     container.capacity = capacity or 50
     function container:getContentsWeight()
         local total = 0
@@ -324,11 +330,11 @@ function G.trap(T, W, spec)
     function iso:getName() return "Trap" end
     function iso:getSquare() return self.square end
     square.objects[#square.objects + 1] = iso
-    local trap = {x = spec.x, y = spec.y, z = 0, player = spec.player, trapType = spec.trapType or "Base.TrapBox", animal = spec.animal or {},
-        bait = spec.bait, iso = iso}
+    local trap = {x = spec.x, y = spec.y, z = 0, player = not spec.hidden and spec.player or nil, owner = spec.player,
+        trapType = spec.trapType or "Base.TrapBox", animal = spec.animal or {}, bait = spec.bait, iso = iso}
     function trap:getIsoObject() return W.loadedAt(self.x, self.y, self.z) and self.iso or nil end
     function trap:getSquare() return W.loadedAt(self.x, self.y, self.z) end
-    function trap:updateFromIsoObject() end
+    function trap:updateFromIsoObject() if self:getIsoObject() then self.player = self.owner end end
     -- STrapGlobalObject's removeAnimal (an item, not alive) and addBait, as transcribed from the server's code.
     function trap:removeAnimal(character)
         if self.animal.canBeAlive then

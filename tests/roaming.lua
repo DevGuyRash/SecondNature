@@ -99,6 +99,7 @@ local function reset()
     W.distance, W.roll, W.size = nil, function() return 1 end, nil
     W.squares, W.traps, W.sent, W.maxCarried, W.walked, W.droppedHeavy = {}, {}, {}, 0, 0, 0
     W.clock, W.hours = 1000000000, 100
+    W.unreachable, G.loaded = nil, 48
     T.client = false
     for index = #CTrapSystem.instance.sent, 1, -1 do CTrapSystem.instance.sent[index] = nil end
     W.sent = CTrapSystem.instance.sent
@@ -419,7 +420,7 @@ test("traps: the survivor's own traps give up their catch and are baited with th
     assert(count(p.inventory, "Base.DeadSquirrel") == 1 and count(p.inventory, "Base.Carrots") == 6, "the catch is carried; the carrot is only bitten into")
     assert(W.droppedHeavy == 1, "the hands were cleared before the check, as the stock menu does")
     -- Every trap is within 48 tiles of the origin: the game rolls no catch while the survivor waits there, and the card says so.
-    assert(card(p):find("stays loaded while the survivor waits at its origin", 1, true), card(p))
+    assert(card(p):find("stays in the ground the game keeps loaded while the survivor waits at its origin", 1, true), card(p))
 end)
 
 test("traps: on a client the server is asked to clear the hands, as the stock menu does", function()
@@ -465,6 +466,146 @@ test("traps: with no trap of the survivor's inside the circle the row says how f
     G.trap(T, W, {x = 145, y = 100, player = p:getUsername(), bait = "Base.Carrots"})
     local ok, why = C.check(p, "traps")
     assert(not ok and why == "No trap of yours inside the roaming area: the nearest trap is 45 tiles from the roaming origin; the wander distance is 30", tostring(why))
+end)
+
+-- The review round's cases ----------------------------------------------------------------------------------------------------
+
+test("an unreachable log is left after its walk fails twice, and the reachable ones are still hauled", function()
+    reset()
+    -- The nearer square cannot be walked to (the stock walk stops itself when it starts); the farther one can.
+    local p = survivor({maxWeight = 50})
+    W.unreachable = {["105:100"] = true}
+    G.log(T, W, 105, 100)
+    G.log(T, W, 112, 100)
+    start(p, "haul")
+    assert(until_(p, function() return not C.status(p).plan end, 600), tostring(C.status(p).message))
+    assert(lying(112, 100, "Base.Log") == 0 and lying(105, 100, "Base.Log") == 1, "the reachable log came home, the other stayed")
+    assert(card(p):find("Hauled 1 log to the roaming origin.", 1, true) and card(p):find("could not be reached", 1, true), card(p))
+end)
+
+test("an unreachable net is left after its path fails twice, and the reachable one is checked", function()
+    reset()
+    local p = survivor()
+    G.water(W, 105, 99, 101)
+    G.water(W, 115, 99, 101)
+    G.net(W, 105, 100, 3, 50)
+    G.net(W, 115, 100, 3, 50)
+    -- The near net's shore (west of the water) cannot be reached.
+    for y = 95, 105 do W.unreachable = W.unreachable or {}; W.unreachable["104:" .. y] = true end
+    start(p, "nets")
+    assert(until_(p, function() return not C.status(p).plan end, 600), tostring(C.status(p).message))
+    assert(W.square(115, 100, 0).data.fishingNetTS == W.clock, "the reachable net was checked")
+    assert(W.square(105, 100, 0).data.fishingNetTS ~= W.clock, "the other was left")
+end)
+
+test("a breaking net keeps the chum: the bait is not put into the water where the net was", function()
+    reset()
+    -- Every roll lands on 0: a net left 16 hours breaks when it is checked (FishingNet.lua: hours > 15 and ZombRand(5) == 0).
+    W.roll = function() return 0 end
+    local p = survivor()
+    G.water(W, 110, 98, 102)
+    G.net(W, 110, 100, 16, nil)
+    T.add(p.inventory, G.food(T, "Base.Chum", -0.1))
+    start(p, "nets")
+    assert(until_(p, function() return not C.status(p).plan end, 400), tostring(C.status(p).message))
+    assert(count(p.inventory, "Base.BrokenFishingNet") == 1 and count(p.inventory, "Base.Chum") == 1, "the net broke, the chum is still carried")
+    assert(W.square(110, 100, 0).data.fishingNetBait == nil)
+end)
+
+test("after a fresh login a far trap with no owner sent yet is walked to, and emptied once it shows as the survivor's", function()
+    reset()
+    W.distance = 75
+    local p = survivor()
+    local rabbit = {type = "rabbit", item = "Base.DeadRabbit", minSize = 30}
+    local mine = G.trap(T, W, {x = 165, y = 100, player = p:getUsername(), animal = rabbit, hidden = true})
+    local theirs = G.trap(T, W, {x = 100, y = 165, player = "someone else", animal = {type = "rabbit", item = "Base.DeadRabbit", minSize = 30}, hidden = true})
+    assert(C.check(p, "traps"), "a far trap with no owner yet is a trap to see to")
+    start(p, "traps")
+    assert(until_(p, function() return mine.animal.type == nil end, 600), "its own trap was emptied")
+    assert(until_(p, function() return entryOf(p) and entryOf(p).status == "waiting" and at(p, 100, 100) end, 600), "and it waits at home")
+    assert(theirs.animal.type == "rabbit", "someone else's trap, once its owner showed, was left as it was")
+    assert(p.data.AutoMindfulTraps["165:100:0"] == true and p.data.AutoMindfulTraps["100:165:0"] == false, "both owners are remembered")
+    stopAll(p)
+end)
+
+test("a trap that stays loaded from the origin (a larger screen keeps more loaded) ends the chore with the reason, with no promise of a round", function()
+    reset()
+    W.distance, G.loaded = 75, 76
+    local p = survivor()
+    G.trap(T, W, {x = 160, y = 100, player = p:getUsername(), bait = "Base.Carrots"})
+    local ok, why = C.check(p, "traps")
+    G.loaded = 48
+    assert(not ok and why:find("stays in the ground the game keeps loaded", 1, true), tostring(why))
+end)
+
+test("a plan that starts far from the chosen origin leaves the choice for the next plan that starts near it", function()
+    reset()
+    W.distance = 10
+    local p = survivor()
+    C.setRoamOrigin(p, W.square(105, 100, 0))
+    p.square = W.square(160, 100, 0)
+    G.log(T, W, 165, 100)
+    start(p, "haul")
+    assert(until_(p, function() return not C.status(p).plan end, 400))
+    assert(lying(160, 100, "Base.Log") == 1, "the far plan hauled to its own start")
+    C.stop(p)
+    p.square = W.square(101, 100, 0)
+    G.log(T, W, 112, 100)
+    T.now = T.now + 5000
+    start(p, "haul")
+    assert(until_(p, function() return not C.status(p).plan end, 400))
+    assert(lying(105, 100, "Base.Log") == 1, "the next plan near the choice used it")
+end)
+
+test("moving the origin while a log is carried home takes the log to the new origin", function()
+    reset()
+    W.distance = 30
+    local p = survivor({maxWeight = 50})
+    G.log(T, W, 110, 100)
+    start(p, "haul")
+    assert(until_(p, function() return count(p.inventory, "Base.Log") == 1 end, 200), "carrying it")
+    C.setRoamOrigin(p, W.square(120, 100, 0))
+    assert(until_(p, function() return not C.status(p).plan end, 400), tostring(C.status(p).message))
+    assert(lying(120, 100, "Base.Log") == 1 and lying(100, 100, "Base.Log") == 0, "the log went to the new origin")
+end)
+
+test("logs and water 25 tiles out with a 10-tile circle are reported with their distance", function()
+    reset()
+    W.distance = 10
+    local p = survivor()
+    G.log(T, W, 125, 100)
+    G.water(W, 100, 125, 126)
+    local ok, why = C.check(p, "haul")
+    assert(not ok and why:find("the nearest log is 25 tiles from the roaming origin; the wander distance is 10", 1, true), tostring(why))
+    ok, why = C.check(p, "nets")
+    assert(not ok and why:find("the nearest water is 25 tiles from the roaming origin; the wander distance is 10", 1, true), tostring(why))
+end)
+
+test("Set roaming origin here on a crate puts the origin beside it, and the logs go into that crate", function()
+    reset()
+    local p = survivor({maxWeight = 50})
+    local crate = G.crate(T, W, 103, 100, 50)
+    G.log(T, W, 112, 100)
+    start(p, "haul")
+    assert(C.setRoamOrigin(p, W.square(103, 100, 0)), "the click on the crate was taken")
+    assert(until_(p, function() return not C.status(p).plan end, 400), tostring(C.status(p).message))
+    assert(count(crate, "Base.Log") == 1, "the log is in the crate")
+    local here = p:getSquare()
+    assert(not (here:getX() == 103 and here:getY() == 100), "the survivor stands beside the crate, not on it")
+end)
+
+test("logs in someone else's safehouse are left alone", function()
+    reset()
+    T.client = true
+    SafeHouse = {isSafehouseAllowInteract = function(square) return not square.safe end, isSafehouseAllowLoot = function(square) return not square.safe end}
+    local p = survivor({maxWeight = 50})
+    W.square(110, 100, 0).safe = true
+    G.log(T, W, 110, 100)
+    G.log(T, W, 112, 100)
+    start(p, "haul")
+    assert(until_(p, function() return not C.status(p).plan end, 400), tostring(C.status(p).message))
+    assert(lying(110, 100, "Base.Log") == 1 and lying(112, 100, "Base.Log") == 0, "only the log outside the safehouse came home")
+    T.client, SafeHouse = false, nil
 end)
 
 print("PASS " .. passes .. " roaming cases")

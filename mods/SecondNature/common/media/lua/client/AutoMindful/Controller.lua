@@ -2806,8 +2806,21 @@ function Controller.roamHome(player,state,now)
 end
 
 -- The world menu's roaming origin: here, or back to where the plan starts.
-function Controller.setRoamOrigin(player,square) Roam.set(player,states[player],square) end
-function Controller.resetRoamOrigin(player) Roam.reset(player,states[player]) end
+-- The square is snapped to ground a survivor can stand on beside it (a crate's or a tree's square gives the one next to it).
+-- A batch of roaming work under way is cut, so the next one (a load being carried home) goes to the new origin.
+function Controller.roamMoved(player,state)
+    local work=state and state.active and state.plan and state.plan.current
+    local def=work and Registry.get(work.id)
+    if def and def.roams and state.pending then clearOwned(player,state) end
+end
+function Controller.setRoamOrigin(player,square)
+    local ground=Roam.standable(square)
+    if not ground then return false end
+    Roam.set(player,states[player],ground)
+    Controller.roamMoved(player,states[player])
+    return true
+end
+function Controller.resetRoamOrigin(player) Roam.reset(player,states[player]); Controller.roamMoved(player,states[player]) end
 function Controller.roamChosen(player) return Roam.chosen(player,states[player]) end
 
 local function checkHomeRecovery(player, state, queue, now)

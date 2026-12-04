@@ -14,10 +14,11 @@
 local Chores = require "AutoMindful/Chores"
 local Roam = require "AutoMindful/Roam"
 local Wants = require "AutoMindful/Wants"
+local Saved = require "AutoMindful/Saved"
 
 local Trapping = {}
--- Tiles each way from where the survivor waits within which ground stays loaded; hours between visits to traps beyond them.
-Trapping.loadedTiles, Trapping.waitHours = 48, 6
+-- Game hours between visits to traps out of the ground the game keeps loaded around the origin.
+Trapping.waitHours = 6
 
 local number, try = Chores.number, Chores.try
 
@@ -47,26 +48,40 @@ function Trapping.baits(trapType)
     return out
 end
 
--- Whether a trap stays loaded while the survivor waits at the origin.
-function Trapping.loaded(origin, x, y)
-    return math.abs(x - origin.x) <= Trapping.loadedTiles and math.abs(y - origin.y) <= Trapping.loadedTiles
+-- The traps the survivor has seen with an owner, by place: true for its own, false for someone else's (Saved, so a trap out of
+-- the loaded ground, whose owner the game does not send at login, is still known as the survivor's after a load).
+Trapping.key = "AutoMindfulTraps"
+
+local function remember(player, key, own)
+    local data = player:getModData()
+    local known = data[Trapping.key] or {}
+    if known[key] == own then return end
+    known[key] = own
+    Saved.set(player, Trapping.key, known)
 end
 
--- The survivor's own traps the game knows of: {object, x, y, z, loaded (its square is there), catch, baited, trapType, key}.
+-- The survivor's traps the game knows of: {object, x, y, z, loaded (its square is there), catch, baited, trapType, key}. A
+-- trap out of the loaded ground with no owner known yet counts too unless it was seen to be someone else's: the round walks
+-- to it, and leaves it once its owner shows.
 function Trapping.traps(player)
     local sys, out = system(), {}
     if not sys then return out end
     local name = try(player, "getUsername")
+    local known = player:getModData()[Trapping.key] or {}
     for index = 1, number(try(sys, "getLuaObjectCount")) do
         local ok, listed = pcall(function() return sys:getLuaObjectByIndex(index) end)
         local x, y, z = ok and listed and number(listed.x), ok and listed and number(listed.y), ok and listed and number(listed.z)
         if x then
             -- Asked again by place: the game refreshes it from the trap object when its square is loaded.
             local trap = try(sys, "getLuaObjectAt", x, y, z) or listed
-            if trap.player == name then
+            local key = x .. ":" .. y .. ":" .. z
+            local loaded = try(trap, "getIsoObject") ~= nil
+            local owner = type(trap.player) == "string" and trap.player ~= "" and trap.player or nil
+            if owner and loaded then remember(player, key, owner == name) end
+            if owner == name or (not owner and not loaded and known[key] ~= false) then
                 local animal = type(trap.animal) == "table" and trap.animal.type or nil
-                out[#out + 1] = {object = trap, x = x, y = y, z = z, loaded = try(trap, "getIsoObject") ~= nil, catch = animal ~= nil,
-                    baited = trap.bait ~= nil and trap.bait ~= "", trapType = trap.trapType, key = x .. ":" .. y .. ":" .. z}
+                out[#out + 1] = {object = trap, x = x, y = y, z = z, loaded = loaded, catch = animal ~= nil,
+                    baited = trap.bait ~= nil and trap.bait ~= "", trapType = trap.trapType, key = key}
             end
         end
     end
@@ -110,11 +125,19 @@ function Trapping.look(ctx)
     if not origin then ctx.cache.traps = result; return result end
     local visits = ctx.plan and ctx.plan.trapVisits or {}
     local now = hours()
+    -- Whether a trap's ground stays loaded while the survivor waits at the origin: as last seen from the origin itself (how much
+    -- ground the game keeps loaded depends on the screen), else whether it is loaded now.
+    local here = Roam.at(player:getSquare(), origin)
+    local plan = ctx.plan
+    if plan then plan.trapLoaded = plan.trapLoaded or {} end
     for _, trap in ipairs(Trapping.traps(player)) do
         local inside, tiles = Roam.reach(origin, trap.x, trap.y)
-        if inside then
+        if inside and not Roam.failed(plan, trap.key) then
             result.inside[#result.inside + 1] = trap
-            trap.far = not Trapping.loaded(origin, trap.x, trap.y)
+            local stays = trap.loaded
+            if plan and here then plan.trapLoaded[trap.key] = trap.loaded
+            elseif plan and plan.trapLoaded[trap.key] ~= nil then stays = plan.trapLoaded[trap.key] end
+            trap.far = not stays
             if trap.far then result.far = result.far + 1 end
             local needsBait = not trap.baited and baitFor(player, trap.trapType, ctx.cache) or nil
             if trap.loaded and (trap.catch or needsBait) then
@@ -129,7 +152,7 @@ function Trapping.look(ctx)
             elseif trap.far and (not visits[trap.key] or now - visits[trap.key] >= Trapping.waitHours) then
                 result.due[#result.due + 1] = trap
             end
-        elseif not result.outside or tiles < result.outside then
+        elseif not inside and (not result.outside or tiles < result.outside) then
             result.outside = tiles
         end
     end
@@ -147,11 +170,12 @@ end
 function Trapping.nothing(player, state)
     local found = Trapping.look({player = player, state = state, cache = {}})
     if #found.inside == 0 then
+        if state and state.plan and state.plan.roamFailed then return "The traps left inside the roaming area could not be reached" end
         if found.outside then return "No trap of yours inside the roaming area: the nearest " .. Roam.outside("trap", found.outside) end
         return "No trap of yours inside the roaming area"
     end
-    return "Every trap inside the roaming area stays loaded while the survivor waits at its origin (within about "
-        .. Trapping.loadedTiles .. " tiles), and the game rolls no catch in loaded ground: they catch while the survivor is away from here"
+    return "Every trap inside the roaming area stays in the ground the game keeps loaded while the survivor waits at its origin, "
+        .. "and the game rolls no catch there: they catch while the survivor is away from here"
 end
 
 local function holdingCatch(player)
@@ -216,8 +240,9 @@ function Trapping.step(ctx, setup)
             end,
             progress = function() return Roam.motion(player) end,
             units = function() return 0 end,
+            done = function(cut) if not near() then setup.left = Roam.miss(plan, trap.key, cut) end end,
             settled = function()
-                if not near() then return false, "the trap's ground did not come into reach" end
+                if not near() and not setup.left then return false, "the trap's ground did not come into reach" end
                 return true
             end}
     end
@@ -238,14 +263,15 @@ function Trapping.step(ctx, setup)
         end,
         progress = function() return Roam.motion(player) + (emptied() and 1e11 or 0) + (baited() and 2e11 or 0) end,
         units = function() return (emptied() or baited()) and 1 or 0 end,
-        done = function()
+        done = function(cut)
             if trap.far and plan then
                 plan.trapVisits = plan.trapVisits or {}
                 plan.trapVisits[trap.key] = hours()
             end
+            if (setup.catch or setup.bait) and not (emptied() or baited()) then setup.left = Roam.miss(plan, trap.key, cut) end
         end,
         settled = function()
-            if (setup.catch or setup.bait) and not (emptied() or baited()) then return false, "the trap was not emptied or baited" end
+            if (setup.catch or setup.bait) and not (emptied() or baited()) and not setup.left then return false, "the trap was not emptied or baited" end
             return true
         end}
 end

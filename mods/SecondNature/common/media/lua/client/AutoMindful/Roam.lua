@@ -92,6 +92,38 @@ function Roam.motion(player)
     return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2)
 end
 
+-- Looks at the circle, kept a few seconds by what was looked for and the origin (not where the survivor stands), so the
+-- Start list, the menu and the plan share them.
+local looks, lookCount = {}, 0
+function Roam.cached(kind, player, origin, ms, fn)
+    local key = kind .. ":" .. origin.x .. ":" .. origin.y .. ":" .. origin.z .. ":" .. Roam.distance()
+    local at = getTimestampMs()
+    local row = looks[key]
+    if row and row.player == player and at >= row.at and at - row.at < ms then return row.value end
+    if lookCount > 16 then looks, lookCount = {}, 0 end
+    local value = fn()
+    if not row then lookCount = lookCount + 1 end
+    looks[key] = {player = player, at = at, value = value}
+    return value
+end
+
+-- What changed the world (a log picked up, a net placed): looks of that kind are made again.
+function Roam.forget(kind)
+    for key in pairs(looks) do if key:sub(1, #kind + 1) == kind .. ":" then looks[key] = nil end end
+end
+
+-- On demand, for the row's reason: how far from the origin the nearest loaded square outside the circle that `test` accepts lies.
+function Roam.nearestOutside(origin, test)
+    local best
+    Roam.squares(origin, function(square, x, y, z, inside)
+        if not inside and test(square, x, y, z) then
+            local _, tiles = Roam.reach(origin, x, y)
+            if not best or tiles < best then best = tiles end
+        end
+    end, 100)
+    return best
+end
+
 function Roam.at(square, origin)
     return square ~= nil and origin ~= nil and square:getX() == origin.x and square:getY() == origin.y and square:getZ() == origin.z
 end
@@ -101,18 +133,22 @@ local function record(player)
     return data and data[Roam.key]
 end
 
-local function save(player, origin, set, start)
-    local value = copy(origin) or {}
-    value.set, value.start = set, copy(start)
+-- The saved record: the origin the player chose (if any), where the last roaming plan started, and which of the two that plan
+-- uses (so a load or a rejoin roams from the same place). A plan that starts too far from the choice uses its own start and
+-- leaves the choice for later plans.
+local function save(player, chosenOrigin, start, using)
+    local value = {chosen = copy(chosenOrigin), start = copy(start), using = using}
     Saved.set(player, Roam.key, value)
 end
 
--- A roaming origin the player chose, when a plan starting here would use it: within the wander distance of here.
+-- The origin the player chose, when a plan starting here would use it: within the wander distance of here (any distance
+-- when here is not given).
 local function chosen(player, here)
     local saved = record(player)
-    if not (saved and saved.set == "player" and saved.x) then return nil end
-    if here and not Roam.inside(saved, here.x, here.y) then return nil end
-    return copy(saved)
+    local mine = saved and copy(saved.chosen)
+    if not mine then return nil end
+    if here and not Roam.inside(mine, here.x, here.y) then return nil end
+    return mine
 end
 
 -- The origin roaming work would go out from now: the plan's, else the one a plan starting here would take.
@@ -130,35 +166,63 @@ function Roam.begin(player, plan, here, resuming)
     if not plan or not here or not Roam.planRoams(plan) then return end
     local saved = record(player)
     local start = resuming and saved and copy(saved.start) or copy(here)
-    local origin, set = start, "start"
-    local mine = chosen(player, resuming and nil or here)
-    if mine then origin, set = mine, "player" end
+    local mine
+    if resuming then mine = saved and saved.using == "player" and chosen(player, nil) or nil else mine = chosen(player, here) end
+    local origin, set = mine or start, mine and "player" or "start"
     plan.roam = {origin = origin, start = start, set = set}
-    save(player, origin, set, start)
+    save(player, saved and saved.chosen, start, set)
     Log.event(player, "roam.begin", "x", origin.x, "y", origin.y, "z", origin.z, "set", set, "tiles", Roam.distance())
 end
 
+-- A square a survivor can stand on: ground that is not water, nothing solid, no furniture taking it up.
+local function standable(square)
+    if not square then return false end
+    local floor = square.getFloor and square:getFloor()
+    if not floor or (IsoFlagType and floor:hasProperty(IsoFlagType.water)) then return false end
+    if (square.isSolid and square:isSolid()) or (square.isSolidTrans and square:isSolidTrans()) then return false end
+    if square.canStand and not square:canStand() then return false end
+    if square.isFree and not square:isFree(false) then return false end
+    return true
+end
+
+-- Where the origin goes for a square the player clicked: that square, or the nearest one beside it (up to two tiles, the same
+-- floor) a survivor can stand on, so a crate, a tree or the water's edge gives the ground next to it. Nil when there is none.
+function Roam.standable(square)
+    if not square or standable(square) then return square end
+    local cell = getCell and getCell()
+    local x, y, z = square:getX(), square:getY(), square:getZ()
+    for ring = 1, 2 do
+        local best, bestAway
+        for dx = -ring, ring do
+            for dy = -ring, ring do
+                if math.max(math.abs(dx), math.abs(dy)) == ring then
+                    local other = cell and cell:getGridSquare(x + dx, y + dy, z)
+                    if standable(other) and (not bestAway or dx * dx + dy * dy < bestAway) then best, bestAway = other, dx * dx + dy * dy end
+                end
+            end
+        end
+        if best then return best end
+    end
+    return nil
+end
+
 -- The world menu's "Set roaming origin here": for the plan running now, and for later plans that start within the distance.
+-- The square is one Roam.standable gave.
 function Roam.set(player, state, square)
     local origin = {x = square:getX(), y = square:getY(), z = square:getZ()}
     local roam = state and state.plan and state.plan.roam
     local saved = record(player)
-    local start = roam and roam.start or saved and saved.start
     if roam then roam.origin, roam.set, roam.homeFrom = origin, "player", nil end
-    save(player, origin, "player", start)
+    save(player, origin, roam and roam.start or saved and saved.start, roam and "player" or saved and saved.using)
     Log.event(player, "roam.set", "x", origin.x, "y", origin.y, "z", origin.z, "running", roam ~= nil)
 end
 
--- "Roam from where the plan starts": the running plan goes back to its start, later plans to theirs.
+-- "Roam from where the plan starts": the choice is forgotten; the running plan goes back to its start.
 function Roam.reset(player, state)
     local roam = state and state.plan and state.plan.roam
     local saved = record(player)
-    if roam then
-        roam.origin, roam.set, roam.homeFrom = copy(roam.start), "start", nil
-        save(player, roam.origin, "start", roam.start)
-    elseif saved then
-        save(player, saved.start, "start", saved.start)
-    end
+    if roam then roam.origin, roam.set, roam.homeFrom = copy(roam.start), "start", nil end
+    save(player, nil, roam and roam.start or saved and saved.start, "start")
     Log.event(player, "roam.reset", "running", roam ~= nil)
 end
 
@@ -167,7 +231,20 @@ function Roam.chosen(player, state)
     local roam = state and state.plan and state.plan.roam
     if roam then return roam.set == "player" end
     local saved = record(player)
-    return saved ~= nil and saved.set == "player"
+    return saved ~= nil and saved.chosen ~= nil
+end
+
+-- Targets (a log's square, a net, a trap) that a roaming chore could not get done are left for the rest of the plan, so one
+-- that cannot be reached never stops the others: at once when the work itself failed, after a second try when the batch was
+-- cut short (a path that fails stops itself, as a need or danger stops it).
+function Roam.failed(plan, key) return plan ~= nil and plan.roamFailed ~= nil and plan.roamFailed[key] == true end
+
+function Roam.miss(plan, key, cut)
+    if not plan or not key then return false end
+    plan.roamMisses, plan.roamFailed = plan.roamMisses or {}, plan.roamFailed or {}
+    plan.roamMisses[key] = (plan.roamMisses[key] or 0) + 1
+    if not cut or plan.roamMisses[key] >= 2 then plan.roamFailed[key] = true end
+    return plan.roamFailed[key] == true
 end
 
 -- A roaming batch starts: its round is under way, and the doors it passes are watched as a trip's are.

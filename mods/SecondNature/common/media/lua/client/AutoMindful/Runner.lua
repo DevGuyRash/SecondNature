@@ -425,7 +425,7 @@ function Runner.settle(player, state, at, cut, skipped)
     local step = work.step
     if step.sample and step.progress then step.sample(step.progress()) end
     local units = step.units and step.units() or 0
-    if step.done then guarded(player, "done", step.done) end
+    if step.done then guarded(player, "done", step.done, cut) end
     Roam.left(player, plan, def)
     for _, entry in ipairs(plan.entries) do if entry.id == work.id then entry.lookedAt = nil end end
     local gained = xpOf(player, ctx and ctx.perk) - work.xpBefore

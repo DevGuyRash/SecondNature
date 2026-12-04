@@ -31,32 +31,30 @@ local function list(value)
     return out
 end
 
--- The logs lying in the circle and away from the origin, as {item, world, square, x, y, z}; and the distance of the nearest one
--- outside the circle (looked for only when there is none inside, up to twice the wander distance).
+local function isLog(item) return item ~= nil and Hauling.types[try(item, "getFullType")] == true end
+
+-- The logs lying in the circle, away from the origin and not in someone else's safehouse, as {item, world, square, x, y, z}.
 function Hauling.scan(player, origin)
-    local at = getTimestampMs()
-    local seen = Hauling.seen
-    local key = origin.x .. ":" .. origin.y .. ":" .. origin.z .. ":" .. Roam.distance()
-    if seen and seen.player == player and seen.key == key and at >= seen.at and at - seen.at < Hauling.lookMs then return seen.logs, seen.outside end
-    local logs, outside = {}, nil
-    local function look(square, x, y, z, inside)
-        if z == origin.z and math.abs(x - origin.x) <= Hauling.home and math.abs(y - origin.y) <= Hauling.home then return end
-        for _, world in ipairs(list(try(square, "getWorldObjects"))) do
-            local item = try(world, "getItem")
-            if item and Hauling.types[try(item, "getFullType")] then
-                if inside then
-                    logs[#logs + 1] = {item = item, world = world, square = square, x = x, y = y, z = z, weight = weightOf(item)}
-                else
-                    local _, tiles = Roam.reach(origin, x, y)
-                    if not outside or tiles < outside then outside = tiles end
-                end
+    return Roam.cached("logs", player, origin, Hauling.lookMs, function()
+        local logs = {}
+        Roam.squares(origin, function(square, x, y, z)
+            if z == origin.z and math.abs(x - origin.x) <= Hauling.home and math.abs(y - origin.y) <= Hauling.home then return end
+            if not Storage.permitted(player, square) then return end
+            for _, world in ipairs(list(try(square, "getWorldObjects"))) do
+                local item = try(world, "getItem")
+                if isLog(item) then logs[#logs + 1] = {item = item, world = world, square = square, x = x, y = y, z = z, weight = weightOf(item), key = x .. ":" .. y .. ":" .. z} end
             end
-        end
-    end
-    Roam.squares(origin, look)
-    if #logs == 0 then Roam.squares(origin, function(square, x, y, z, inside) if not inside then look(square, x, y, z, false) end end, math.min(100, 2 * Roam.distance())) end
-    Hauling.seen = {player = player, key = key, at = at, logs = logs, outside = outside}
-    return logs, outside
+        end)
+        return logs
+    end)
+end
+
+-- The logs this plan has not had to leave (a square it could not get to is left for the rest of the plan).
+local function open(plan, logs)
+    if not (plan and plan.roamFailed) then return logs end
+    local out = {}
+    for _, row in ipairs(logs) do if not Roam.failed(plan, row.key) then out[#out + 1] = row end end
+    return out
 end
 
 -- The logs this chore picked up that the survivor still carries (by the ids on its receipt).
@@ -75,16 +73,27 @@ end
 function Hauling.count(ctx)
     local origin = Roam.origin(ctx.player, ctx.state)
     if not origin then return 0 end
-    local logs = Hauling.scan(ctx.player, origin)
+    local logs = open(ctx.plan, Hauling.scan(ctx.player, origin))
     return #logs + (#Hauling.carried(ctx.player) > 0 and 1 or 0)
+end
+
+-- No logs inside the circle: how far the nearest one outside is, looked for on loaded ground only when asked (kept 10 s).
+local function outsideText(player, origin)
+    local tiles = Roam.cached("logs-outside", player, origin, 10000, function()
+        return Roam.nearestOutside(origin, function(square)
+            for _, world in ipairs(list(try(square, "getWorldObjects"))) do if isLog(try(world, "getItem")) then return true end end
+            return false
+        end) or false
+    end)
+    if tiles then return "No logs inside the roaming area: the nearest " .. Roam.outside("log", tiles) end
+    return "No logs lying inside the roaming area"
 end
 
 function Hauling.nothing(player, state)
     local origin = Roam.origin(player, state)
     if not origin then return "No logs lying inside the roaming area" end
-    local _, outside = Hauling.scan(player, origin)
-    if outside then return "No logs inside the roaming area: the nearest " .. Roam.outside("log", outside) end
-    return "No logs lying inside the roaming area"
+    if state and state.plan and #Hauling.scan(player, origin) > 0 then return "The logs left inside the roaming area could not be reached" end
+    return outsideText(player, origin)
 end
 
 -- Whether this much more weight keeps the survivor within what it can carry, and has room in the main inventory.
@@ -159,7 +168,7 @@ function Hauling.choose(ctx)
     local origin = Roam.origin(player, ctx.state)
     if not origin then return nil, "No roaming origin" end
     local carried = Hauling.carried(player)
-    local logs, outside = Hauling.scan(player, origin)
+    local logs = open(ctx.plan, Hauling.scan(player, origin))
     local px, py = number(player:getX()), number(player:getY())
     table.sort(logs, function(a, b) return (a.x - px) ^ 2 + (a.y - py) ^ 2 < (b.x - px) ^ 2 + (b.y - py) ^ 2 end)
     -- The nearest square with a log that still fits: every log there that fits, one after another.
@@ -173,7 +182,7 @@ function Hauling.choose(ctx)
                     extra = extra + other.weight
                 end
             end
-            return {kind = "fetch", square = row.square, logs = load,
+            return {kind = "fetch", square = row.square, logs = load, key = row.key,
                 label = "Fetch " .. #load .. (#load == 1 and " log" or " logs") .. " from " .. row.x .. ", " .. row.y}
         end
         heaviest = heaviest or row
@@ -189,8 +198,7 @@ function Hauling.choose(ctx)
         return nil, "A log (" .. heaviest.weight .. ") would take the survivor past what it can carry ("
             .. string.format("%.1f", number(try(player, "getInventoryWeight"))) .. " of " .. number(try(player, "getMaxWeight")) .. ")"
     end
-    if outside then return nil, "No logs inside the roaming area: the nearest " .. Roam.outside("log", outside) end
-    return nil, "No logs lying inside the roaming area"
+    return nil, Hauling.nothing(player, ctx.state)
 end
 
 -- Putting carried logs down where they were chosen to go (the drop step), or at the survivor's feet (the restore).
@@ -245,9 +253,14 @@ function Hauling.step(ctx, setup)
             progress = function() return Roam.motion(player) + picked() * 1e11 end,
             -- What it picked up is not hauled until it is put down at the origin: the card counts deliveries.
             units = function() return 0 end,
-            done = function() Hauling.seen = nil; prune(player) end,
+            -- A square it could not get a log from is left for the rest of the plan (Roam.miss), and the others are still worked.
+            done = function(cut)
+                Roam.forget("logs")
+                if picked() < 1 then setup.left = Roam.miss(plan, setup.key, cut) end
+                prune(player)
+            end,
             settled = function()
-                if picked() < 1 then return false, "no log was picked up" end
+                if picked() < 1 and not setup.left then return false, "no log was picked up" end
                 return true
             end}
     end
@@ -272,7 +285,7 @@ function Hauling.step(ctx, setup)
         progress = function() return Roam.motion(player) + delivered() * 1e11 end,
         units = delivered,
         done = function()
-            Hauling.seen = nil
+            Roam.forget("logs")
             -- What a hauled log feeds (Carpentry's sawing) may ride on it: what the plan brought is the plan's own (Chain).
             if plan then
                 plan.made, plan.madeBy = plan.made or {}, plan.madeBy or {}

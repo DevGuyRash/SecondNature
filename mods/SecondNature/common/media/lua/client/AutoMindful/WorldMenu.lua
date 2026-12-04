@@ -16,6 +16,7 @@ local Facts = require "AutoMindful/WellnessFacts"
 local Theme = require "AutoMindful/Theme"
 local Icons = require "AutoMindful/MenuIcons"
 local Window = require "AutoMindful/Window"
+local Roam = require "AutoMindful/Roam"
 
 AutoMindful = AutoMindful or {}
 local Menu = AutoMindful.WorldMenu or {}
@@ -105,10 +106,15 @@ local function fillRoam(menu, player, worldobjects)
     local square = clickedSquare(worldobjects)
     if not square then return end
     local tiles = Options.roamDistance and Options.roamDistance() or 30
+    -- A crate, a tree or the water's edge gives the ground beside it (logs then go into that crate).
+    local ground = Roam.standable(square)
     local here = Icons.give(menu, menu:addOption("Set roaming origin here", player, roamHere, square), "roamHere")
-    if here then
-        tip(menu, here, "Set roaming origin here", "Hauling logs, fishing nets and trap rounds go out from this square, up to " .. tiles
-            .. " tiles, and come back to it. For the plan running now, and for later plans that start within " .. tiles .. " tiles of it.")
+    if here and ground then
+        tip(menu, here, "Set roaming origin here", "Hauling logs, fishing nets and trap rounds go out from here, up to " .. tiles
+            .. " tiles, and come back. For the plan running now, and for later plans that start within " .. tiles .. " tiles of it.")
+    elseif here then
+        here.notAvailable = true
+        tip(menu, here, "Set roaming origin here", "There is no ground to stand on here or beside it.", true)
     end
     if Controller.roamChosen(player) then
         local back = Icons.give(menu, menu:addOption("Roam from where the plan starts", player, roamFromStart), "roamStart")
@@ -267,6 +273,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
                 option.notAvailable = not ok
                 tip(menu, option, label, not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
             end
+            fillRoam(menu, player, worldobjects)
             Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")
             Log.detail(player, "ui.menu", "place", "mat", "offered", "yoga", "blocked", not ok and reason or nil)
         end

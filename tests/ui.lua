@@ -1061,7 +1061,7 @@ player.busy = false
 context = worldMenu({at(30, 30, "floors_rugs_01_52")}); assert(names(context) == "Wellness", "Half a mat is no place to train")
 context = worldMenu({at(30, 30, "floors_rugs_01_52", "floors_rugs_01_53")})
 ours = context:getSubMenu(named(context, "Second Nature").subOption)
-assert(names(ours) == "Train Yoga here|Show window", names(ours))
+assert(names(ours) == "Train Yoga here|Set roaming origin here|Show window", names(ours))
 choose(ours.options[1])
 local walk = ISTimedActionQueue.queued[1]
 assert(walk and walk.square:getX() == 30, "Walk onto that mat first")
@@ -1071,7 +1071,7 @@ context = worldMenu({at(30, 30, "floors_rugs_01_10")}); assert(names(context) ==
 -- Lifestyle lays the 48/49 mat east to west (getMat: 48 -> 49 on getE), as it
 -- does 52/53: read from Lifestyle, not copied, so that mat counts too.
 context = worldMenu({at(31, 30, "floors_rugs_01_48", "floors_rugs_01_49")})
-assert(named(context, "Second Nature") and names(context:getSubMenu(named(context, "Second Nature").subOption)) == "Train Yoga here|Show window",
+assert(named(context, "Second Nature") and names(context:getSubMenu(named(context, "Second Nature").subOption)) == "Train Yoga here|Set roaming origin here|Show window",
     "the 48/49 mat is a whole mat")
 state.active, state.mode = false, nil
 Options.set("generalContextMenu", true)

@@ -1,22 +1,23 @@
--- Movement training: sprinting (Sprinting) and walking while aiming (Nimble). Each is a walk back and forth along one straight,
+-- Movement training: running (Sprinting) and walking while aiming (Nimble). Each is a walk back and forth along one straight,
 -- open line of squares indoors, run by an auto-walk action of ours (see "the walk" below for why). Nothing is tuned: the numbers
 -- are read from the game. (This file requires only Endurance at load: the Registry loads it with every activity, in suites that
 -- have no settings.)
 --   * Sprinting, Fitness (while running or sprinting with Endurance above the warning) and Nimble (while aiming and having moved)
 --     come from XpUpdate.onPlayerMove, which the game fires from IsoPlayer's update only where there is no network (single player);
 --     a loopback client earned no Sprinting XP in 4.5 minutes of sprinting, and a single player survivor earned Sprinting XP
---     sprinting and Nimble XP walking aimed. Each check is IsoPlayer.isRandXp(1000, 0.05): at most one roll a real second, 1 in 20,
---     so about 3 raw XP a real minute a skill.
+--     running and Nimble XP walking aimed. Each check is IsoPlayer.isRandXp(1000, 0.05): at most one roll a real second, 1 in 20,
+--     so about 3 raw XP a real minute a skill, the same running as sprinting, and running costs far less Endurance.
 --   * Sneaking and Lightfooted are not trained here: see docs/research/plan.md (the spotting check reaches only zombies in the
 --     player's line of sight).
 local Endurance = require "AutoMindful/Endurance"
 
 local Movement = {}
 
--- A leg is between 6 and 10 tiles when sprinting (the plan's rule), 4 to 8 when walking aimed.
+-- A leg is between 6 and 10 tiles when running (the plan's rule), 4 to 8 when walking aimed.
 Movement.legs = {jog = {6, 10}, aim = {4, 8}}
--- Jogging stops at this Endurance and starts again at the higher one (the plan's rule: jog above 0.6, rest to 0.9).
-Movement.tired, Movement.rested = 0.6, 0.9
+-- Running stops at this Endurance and starts again at the higher one: the game's Endurance warning (0.5, Stats.getEnduranceWarning;
+-- XpUpdate pays only above it) and a little above it.
+Movement.tired, Movement.rested = 0.5, 0.6
 -- Wander from where the plan began no further than this (the roaming area's default, plan section 4.9).
 Movement.radius = 30
 -- Whether a client earns movement XP (the loopback check says no).
@@ -125,16 +126,18 @@ end
 
 -- Measured in the game (Build 42.22.2, stagehand): the pathfinder moves an ISPathFindAction survivor at walking speed whatever the
 -- run, sprint or aim flags say (IsoPlayer resets them every frame from its input state), so a leg that must run or aim is not a
--- path. IsoPlayer's auto-walk takes a direction as an input does, and with `setForceSprint` (or `setForceAim`) set every frame the
--- survivor really sprints (about 4.5 tiles a second against 1.9 walking) or aims.
+-- path. IsoPlayer's auto-walk takes a direction as an input does, and with `setForceRun` (or `setForceSprint`, `setForceAim`) set
+-- every frame the survivor really runs (IsRunning() true on every frame for three minutes, about 3.3 tiles a second including the
+-- turns, Endurance down about 0.15 a minute) or sprints (about 4.3 tiles a second, Endurance down about 1.1 a minute) or aims.
+-- Running pays the same XP a minute as sprinting (the game rolls on the real clock), so it runs.
 
--- How close to the end of a leg the survivor turns: a sprint cannot stop on a point.
-Movement.turn = {sprint = 1.5, aim = 0.7}
+-- How close to the end of a leg the survivor turns: a run cannot stop on a point (it carries on about 1.4 tiles past the turn).
+Movement.turn = {run = 1.5, aim = 0.7}
 
 -- Survivors whose aim our own walk is forcing: Presence does not take that for the player at the controls.
 Movement.forcedAim = {}
 
--- The auto-walk action: `legs` legs between the two squares of the line, then done. `want` is "sprint" or "aim".
+-- The auto-walk action: `legs` legs between the two squares of the line, then done. `want` is "run" or "aim".
 local function moveClass()
     if Movement.Action then return Movement.Action end
     if not (ISBaseTimedAction and ISBaseTimedAction.derive and Vector2 and Vector2.new) then return nil end
@@ -152,7 +155,7 @@ local function moveClass()
         local player = self.character
         Movement.forcedAim[player] = nil
         pcall(function() player:setAutoWalk(false) end)
-        pcall(function() player:setForceSprint(false) end)
+        pcall(function() player:setForceRun(false) end)
         pcall(function() player:setForceAim(false) end)
     end
     function class:update()
@@ -177,8 +180,8 @@ local function moveClass()
         player:setAutoWalk(true)
         -- Walking home is a plain walk, so that it stops on the square.
         if homing then
-            player:setForceSprint(false); player:setForceAim(false); Movement.forcedAim[player] = nil
-        elseif self.want == "sprint" then player:setForceSprint(true)
+            player:setForceRun(false); player:setForceAim(false); Movement.forcedAim[player] = nil
+        elseif self.want == "run" then player:setForceRun(true)
         else player:setForceAim(true); Movement.forcedAim[player] = true end
     end
     function class:stop() self:clear(); ISBaseTimedAction.stop(self) end
@@ -187,7 +190,7 @@ local function moveClass()
     return class
 end
 
--- The Runner's step for a walk back and forth along the line, ending where it began. spec: {phase, want = "sprint" | "aim"}. Progress is tiles walked (what a stall is judged by); a unit of work is one leg.
+-- The Runner's step for a walk back and forth along the line, ending where it began. spec: {phase, want = "run" | "aim"}. Progress is tiles walked (what a stall is judged by); a unit of work is one leg.
 function Movement.step(ctx, setup, spec)
     local player, line = ctx.player, setup.line
     local walked, last = 0, nil
@@ -210,16 +213,16 @@ function Movement.step(ctx, setup, spec)
         settled = function() return tiles() >= line.length * 0.5, "the survivor did not walk" end}
 end
 
--- ------------------------------------------------------------------ jogging: Endurance up and down
+-- ------------------------------------------------------------------ running: Endurance up and down
 
--- A sprint starts at 0.9 or more and is held at 0.6 or less (the plan's rule), so the rest between is read from Endurance
--- itself and survives a save and a load. True while Endurance is below the level a sprint starts at.
+-- A run starts at Movement.rested or more and is held until Movement.tired, so the rest between is read from Endurance
+-- itself and survives a save and a load. True while Endurance is below the level a run starts at.
 function Movement.resting(player)
     local endurance = Endurance.read(player)
     return endurance ~= nil and endurance < Movement.rested
 end
 
--- True once Endurance has fallen to where a sprint stops.
+-- True once Endurance has fallen to where a run stops.
 function Movement.tiredNow(player)
     local endurance = Endurance.read(player)
     return endurance ~= nil and endurance <= Movement.tired
@@ -232,7 +235,7 @@ function Movement.legChance(length, tilesPerSecond, share)
 end
 
 -- Measured speeds (tiles a real second) of the walks above, and the share of frames the game keeps an auto-walking survivor aimed.
-Movement.speed = {sprint = 4.5, aim = 1.1}
+Movement.speed = {run = 3.3, aim = 1.1}
 Movement.aimShare = 0.17
 
 return Movement

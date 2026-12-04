@@ -1,10 +1,11 @@
 -- Sprinting and the aimed walk (Nimble) as plan entries, end to end: the real Controller, Runner, Movement and Registry over the
 -- contract doubles. The game's side is a double that behaves as the real game measured (Build 42.22.2, stagehand loopback and
--- single player, and the bytecode of IsoPlayer and XpUpdate): an auto-walking survivor moves at 1.9 tiles a second, sprints at 4.5
--- with `setForceSprint` and is aimed on one frame in six with `setForceAim`; sprinting costs Endurance at 0.0167 a second (1.0 to
--- 0.75 in 15 s); XP rolls once a real second at 1 in 20 (XpUpdate, IsoPlayer.isRandXp). The double pays the expected XP, not a dice
--- roll. Every expectation below is worked out from those numbers or from the plan's section 5.2 (legs of 6 to 10 tiles, sprint
--- above 0.6, rest to 0.9), never read back from the code under test.
+-- single player, and the bytecode of IsoPlayer and XpUpdate): an auto-walking survivor moves at 1.9 tiles a second, runs at 3.3
+-- with `setForceRun` (IsRunning() true on every frame for three minutes) and is aimed on one frame in six with `setForceAim`;
+-- running costs Endurance at 0.0025 a second (1.0 to 0.57 in 183 s); XP rolls once a real second at 1 in 20 while Endurance is above
+-- the game's warning of 0.5 (XpUpdate, IsoPlayer.isRandXp). The double pays the expected XP, not a dice roll. Every expectation
+-- below is worked out from those numbers or from the plan's section 5.2 (legs of 6 to 10 tiles), never read back from the code
+-- under test.
 AutoMindfulContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 AutoMindfulContractHarnessOnly = nil
@@ -47,8 +48,8 @@ function getFileWriter(name)
 end
 
 -- The game's measured numbers.
-local SPRINT, WALK, AIMED = 4.5, 1.9, 1 / 6
-local DRAIN = 0.25 / 15
+local RUN, WALK, AIMED = 3.3, 1.9, 1 / 6
+local DRAIN = 0.0025
 local XP_PER_SECOND = 0.05
 
 -- The world: indoor squares at a given set of (x, y) ---------------
@@ -136,7 +137,7 @@ local function survivor(spec)
     function p:getPainDelta() return 0 end
     function p:setAutoWalk(value) self.autoWalk = value end
     function p:setAutoWalkDirection(v) self.autoDirection = v end
-    function p:setForceSprint(value) self.forceSprint = value end
+    function p:setForceRun(value) self.forceRun = value end
     function p:setForceAim(value) self.forceAim = value end
     function p:getStats()
         return {get = function(_, name) return p.values[name] or 0 end,
@@ -158,31 +159,31 @@ local function frame(p, seconds)
     T.now = T.now + math.floor(seconds * 1000 + 0.5)
     C.update(p)
     local a = head(p)
-    p.autoWalkRan, p.sprinting, p.aiming = false, false, false
+    p.autoWalkRan, p.running, p.aiming = false, false, false
     if a and a.Type == "SNMoveAction" and a.action then
         local ok = a.isValid == nil or a:isValid()
         if ok then a:update() end
         if p.autoWalk and p.autoDirection and not a.stopped and head(p) == a then
-            local speed = p.forceSprint and SPRINT or WALK
+            local speed = p.forceRun and RUN or WALK
             if p.forceAim then speed = 1.1 end
             p.x, p.y = p.x + p.autoDirection.x * speed * seconds, p.y + p.autoDirection.y * speed * seconds
-            p.sprinting = p.forceSprint == true
+            p.running = p.forceRun == true
             p.aiming = p.forceAim == true and (a.frames or 0) % 6 == 0
             a.frames = (a.frames or 0) + 1
-            if p.sprinting then p.values.ENDURANCE = math.max(0, p.values.ENDURANCE - DRAIN * seconds) end
+            if p.running then p.values.ENDURANCE = math.max(0, p.values.ENDURANCE - DRAIN * seconds) end
             -- The game's rolls, paid as their expectation: 1 XP at 5% a second to each skill the state earns.
             local function pay(name)
                 p.credit[name] = (p.credit[name] or 0) + XP_PER_SECOND * seconds * (name == "Nimble" and AIMED or 1)
                 while p.credit[name] >= 1 do p.credit[name] = p.credit[name] - 1; p.xpOf[name] = p.xpOf[name] + 1 end
             end
-            if p.sprinting and p.values.ENDURANCE > 0.25 and not p.noXp then pay("Sprinting"); pay("Fitness") end
+            if p.running and p.values.ENDURANCE > 0.5 and not p.noXp then pay("Sprinting"); pay("Fitness") end
             if p.forceAim then pay("Nimble") end
             p.autoWalk = false
         end
     elseif a and a.Type ~= "ISQueueActionsAction" then
         a:perform()
     end
-    if not p.sprinting and a and a.Type ~= "SNMoveAction" then p.values.ENDURANCE = math.min(1, p.values.ENDURANCE + 0.003 * seconds) end
+    if not p.running and a and a.Type ~= "SNMoveAction" then p.values.ENDURANCE = math.min(1, p.values.ENDURANCE + 0.003 * seconds) end
     if not a then p.values.ENDURANCE = math.min(1, p.values.ENDURANCE + 0.003 * seconds) end
     return a
 end
@@ -203,49 +204,48 @@ local hallway = function(x, y) return y == 0 and x >= 0 and x <= 9 end
 
 -- Sprinting --------------------------------------------------------------------------------------------------------------------
 
-test("Sprinting: sprints a 6 to 10 tile line indoors with the game's sprint, stops at Endurance 0.6, rests to 0.9, goes on", function()
+test("Sprinting: runs a 6 to 10 tile line indoors with the game's run, stops at Endurance 0.5, rests to 0.6, goes on", function()
     reset()
     buildWorld(hallway)
     local p = survivor({x = 2.5})
     start(p, "sprinting")
     local first
-    assert(until_(p, function() first = head(p); return first and first.Type == "SNMoveAction" and first.action end, 60), "the sprint began: " .. tostring(C.status(p).message))
+    assert(until_(p, function() first = head(p); return first and first.Type == "SNMoveAction" and first.action end, 60), "the run began: " .. tostring(C.status(p).message))
     -- The line is straight, indoors, open, 6 to 10 tiles, and the survivor stands on it (a hall of 10 squares).
     local line = first.line
     assert(line.length >= 6 and line.length <= 10 and line.a:getY() == 0 and line.b:getY() == 0, "a hallway line of 6 to 10 tiles: " .. line.length)
     assert(line.a:getX() <= 2 and line.b:getX() >= 2, "through the survivor's own square")
-    assert(first.want == "sprint" and first.maxTime == -1 and first.stopOnWalk == false, "the sprint action is made as a path action is")
-    -- Sprinting while Endurance is above 0.6: the game's 4.5 tiles a second, and it never leaves the hall.
-    local x0, t0 = p.x, T.now
-    local lowest, farthest = 1, 0
+    assert(first.want == "run" and first.maxTime == -1 and first.stopOnWalk == false, "the run action is made as a path action is")
+    -- Running while Endurance is above 0.5: the game's 3.3 tiles a second, and it never leaves the hall.
+    -- A batch is about a minute, so it takes several batches of running to reach 0.5.
+    local running, farthest = 0, 0
     assert(until_(p, function()
-        lowest = math.min(lowest, p.values.ENDURANCE)
+        if p.running then running = running + 0.2 end
         farthest = math.max(farthest, p.x)
-        return first.stopped or head(p) ~= first
-    end, 400), "the sprint ended")
-    assert(p.values.ENDURANCE <= 0.6 and p.values.ENDURANCE > 0.55, "ended at Endurance 0.6, not before or long after: " .. p.values.ENDURANCE)
+        return p.values.ENDURANCE <= 0.5
+    end, 3000), "Endurance fell to 0.5")
+    assert(p.values.ENDURANCE > 0.45, "ended at Endurance 0.5, not long after: " .. p.values.ENDURANCE)
+    assert(until_(p, function() return not p.running end, 50), "the run stopped")
     assert(farthest <= 10 and p.x >= -1, "inside the hall: " .. farthest)
-    -- 1.0 to 0.6 at 0.0167 a second takes 24 s of sprinting.
-    assert(math.abs((T.now - t0) / 1000 - 24) < 3, "24 seconds of sprinting: " .. (T.now - t0) / 1000)
+    -- 1.0 to 0.5 at 0.0025 a second takes 200 s of running, and a little more for the Endurance won back between batches.
+    assert(running >= 199 and running < 215, "about 200 seconds of running: " .. running)
     assert(p.xpOf.Sprinting >= 1 and p.xpOf.Fitness >= 1, "Sprinting and Fitness XP came: " .. p.xpOf.Sprinting .. " " .. p.xpOf.Fitness)
-    -- It rests: no new sprint until Endurance is 0.9 (0.3 at 0.003 a second is 100 s), and the row says why.
-    local sprints = 0
-    for _, name in ipairs(p.history) do if name == "SNMoveAction" then sprints = sprints + 1 end end
+    -- It rests: no new run until Endurance is 0.6 (0.1 at 0.003 a second is 33 s), and the row says why.
     local resting = true
     until_(p, function()
         local a = head(p)
         if a and a.Type == "SNMoveAction" and a.action then
-            if p.values.ENDURANCE < 0.9 - 0.01 then resting = false end
+            if p.values.ENDURANCE < 0.6 - 0.01 then resting = false end
             return true
         end
     end, 2000)
-    assert(resting, "no sprint before Endurance is back at 0.9: " .. p.values.ENDURANCE)
-    assert(p.values.ENDURANCE >= 0.88, "and it went on once it was: " .. p.values.ENDURANCE)
+    assert(resting, "no run before Endurance is back at 0.6: " .. p.values.ENDURANCE)
+    assert(p.values.ENDURANCE >= 0.58, "and it went on once it was: " .. p.values.ENDURANCE)
     stopAll(p)
-    assert(p.autoWalk == false and not p.forceSprint, "the survivor is left walking normally")
+    assert(p.autoWalk == false and not p.forceRun, "the survivor is left walking normally")
 end)
 
-test("the player at the controls ends the sprint and the aimed walk, as the stock path action does", function()
+test("the player at the controls ends the run and the aimed walk, as the stock path action does", function()
     reset()
     buildWorld(hallway)
     local p = survivor({x = 4.5})
@@ -285,7 +285,7 @@ test("a batch is about a minute of legs and ends on the square it began on; a wa
     end
 end)
 
-test("the survivor's own forced aim is not the player at the controls, and a sprint rests until 0.9 whatever was saved", function()
+test("the survivor's own forced aim is not the player at the controls, and a run rests until 0.6 whatever was saved", function()
     reset()
     buildWorld(hallway)
     local p = survivor({x = 4.5})
@@ -300,17 +300,17 @@ test("the survivor's own forced aim is not the player at the controls, and a spr
     p.aiming = true
     Presence.observe(p, T.now)
     assert(Presence.aloneMs(p, T.now) == 0, "the player's own aim still counts")
-    -- A new plan (a load) at Endurance 0.8: no sprint until 0.9; at 0.95 it sprints.
+    -- A new plan (a load) at Endurance 0.55: no run until 0.6; at 0.65 it runs.
     reset()
-    local q = survivor({x = 2.5, endurance = 0.8})
+    local q = survivor({x = 2.5, endurance = 0.55})
     start(q, "sprinting")
     for _ = 1, 20 do frame(q, 0.2) end
-    for _, name in ipairs(q.history) do assert(name ~= "SNMoveAction", "no sprint at 0.8 after a load") end
+    for _, name in ipairs(q.history) do assert(name ~= "SNMoveAction", "no run at 0.55 after a load") end
     assert(C.status(q).plan.entries[1].status == "waiting", "waiting for Endurance")
     stopAll(q)
-    local r = survivor({x = 2.5, endurance = 0.95})
+    local r = survivor({x = 2.5, endurance = 0.65})
     start(r, "sprinting")
-    assert(until_(r, function() local a = head(r); return a and a.Type == "SNMoveAction" and a.action end, 60), "it sprints from 0.95")
+    assert(until_(r, function() local a = head(r); return a and a.Type == "SNMoveAction" and a.action end, 60), "it runs from 0.65")
     stopAll(r)
 end)
 
@@ -320,10 +320,10 @@ test("the Endurance stop holds with a menu or map open", function()
     local p = survivor({x = 2.5})
     start(p, "sprinting")
     local walk
-    assert(until_(p, function() walk = head(p); return walk and walk.Type == "SNMoveAction" and walk.action end, 60), "the sprint began")
+    assert(until_(p, function() walk = head(p); return walk and walk.Type == "SNMoveAction" and walk.action end, 60), "the run began")
     p.contextOpen = true
-    p.values.ENDURANCE = 0.55
-    assert(until_(p, function() return head(p) ~= walk end, 20), "stopped at 0.6 although a menu is open")
+    p.values.ENDURANCE = 0.45
+    assert(until_(p, function() return head(p) ~= walk end, 20), "stopped at 0.5 although a menu is open")
     p.contextOpen = false
     stopAll(p)
 end)
@@ -340,7 +340,7 @@ test("Sprinting needs a line: a 3 by 3 room has none, and the row says why; a lo
     stopAll(p)
 end)
 
-test("a sprint is only for single player: on a server the row and the plan refuse it, and Body and mind leaves it out", function()
+test("a run is only for single player: on a server the row and the plan refuse it, and Body and mind leaves it out", function()
     reset()
     buildWorld(hallway)
     T.client = true
@@ -393,21 +393,21 @@ test("Body and mind without Lifestyle holds Fitness, Strength, Sprinting and the
     ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = zen, hidden, meditation
 end)
 
-test("a sprint that never earns XP is set aside once a thousand-to-one run of misses has passed, and the plan says so", function()
+test("a run that never earns XP is set aside once a thousand-to-one run of misses has passed, and the plan says so", function()
     reset()
     buildWorld(hallway)
     local p = survivor()
     p.noXp = true
     start(p, "sprinting")
     local said
-    -- A leg of 6 tiles at 4.5 tiles a second is 1.33 s: 1 - 0.95^1.33 = 6.6% a leg, so a thousand-to-one miss is 101 legs
-    -- (ln 0.001 / ln 0.934), about 4 minutes of sprinting and the rests between.
+    -- A leg of 6 tiles at 3.3 tiles a second is 1.82 s: 1 - 0.95^1.82 = 8.9% a leg, so a thousand-to-one miss is 74 legs
+    -- (ln 0.001 / ln 0.911), about 4 minutes of running and the rests between.
     assert(until_(p, function()
         local status = C.status(p).plan
         for _, line in ipairs(status and status.notes or {}) do if line:find("never awards", 1, true) then said = line end end
         return said ~= nil
-    end, 20000, 0.5), "set aside")
-    assert(said:find("sprinting", 1, true) and said:find("Sprinting", 1, true), said)
+    end, 20000, 0.2), "set aside")
+    assert(said:find("running", 1, true) and said:find("Sprinting", 1, true), said)
     stopAll(p)
 end)
 

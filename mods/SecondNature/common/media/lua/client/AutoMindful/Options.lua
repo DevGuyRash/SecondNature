@@ -334,6 +334,8 @@ for _, row in ipairs({
         "Carry on after loading", "The job you left running (Autopilot, training, practice or a tier) starts again when you are back in."},
     {"trainRest", "Plans: meditate while exercise recovers", "In a plan with Fitness or Strength, when Endurance has run out and nothing else in the plan can run, meditates (it costs no Endurance and sitting recovers it faster). Needs Lifestyle: Hobbies and Meditation below level 10.",
         "Meditate while exercise recovers", "When Fitness or Strength wait for Endurance and nothing else in the plan can run, meditates until it is back. Needs Lifestyle and Meditation below 10."},
+    {"trainChain", "Plans: train other crafts with what a craft makes", "In a plan with a crafting skill, when nothing in the plan can run, another crafting skill uses what the plan made (planks for Carving, handles for Knapping) and the spare things you carry. It never fetches more.",
+        "Train other crafts with what a craft makes", "When nothing in the plan can run, another crafting skill uses what the plan made and what you can spare. It never fetches more."},
     {"recoveryCook", "Autopilot: cook raw food on a stove", "When only raw food is left, cooks it on a powered stove nearby, takes it out once cooked and turns the stove off.",
         "Cook raw food on a stove", "When only raw food is left, cooks it on a powered stove nearby, takes it out once cooked and turns the stove off."},
     {"recoverySoup", "Autopilot: make dishes from recipes", "Soups, stews, stir fries, salads, sandwiches, burgers, pies, pasta and every other recipe the game has, from a base nearby (a pot of water, a pan, a bowl, bread) and the best ingredients for it.",
@@ -346,7 +348,7 @@ for _, row in ipairs({
 end
 -- The window lists Autopilot's switches in this order.
 Options.autopilotToggles = {"recoveryFirstAid", "recoveryBetween", "recoveryRefill", "recoveryCook", "recoverySoup", "recoveryRotten", "recoveryBeds",
-    "recoveryLastResort", "recoverySound", "recoveryResume", "recoveryTakeover", "strictRecoveryTier", "trainRest"}
+    "recoveryLastResort", "recoverySound", "recoveryResume", "recoveryTakeover", "strictRecoveryTier", "trainRest", "trainChain"}
 local function ticked(id) return function() return recoveryTicks[id]:getValue() == true end end
 Options.firstAid = ticked("recoveryFirstAid")
 Options.careBetween, Options.refill, Options.useBeds = ticked("recoveryBetween"), ticked("recoveryRefill"), ticked("recoveryBeds")
@@ -355,6 +357,7 @@ Options.cookMeals, Options.makeSoup = ticked("recoveryCook"), ticked("recoverySo
 Options.takeOver = ticked("recoveryTakeover")
 Options.rottenRecipes = ticked("recoveryRotten")
 Options.restMeditation = ticked("trainRest")
+Options.chainedTraining = ticked("trainChain")
 
 -- What Autopilot does once every need is met and nobody has touched the
 -- controls for a while. Each is on by default and gives way to any need,

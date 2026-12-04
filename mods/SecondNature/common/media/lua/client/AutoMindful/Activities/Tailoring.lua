@@ -1,6 +1,7 @@
 -- Tailoring: patches the parts of a spare garment and unpicks the patches again (see Tailoring.lua in the folder above).
 -- Both halves pay XP, nothing is lost but thread and some strips, and what it sewed is on the receipt until it is unpicked.
 local Tailoring = require "AutoMindful/Tailoring"
+local CraftKit = require "AutoMindful/CraftKit"
 
 return {
     id = "tailoring", kind = "training", skills = {"Tailoring"},
@@ -17,9 +18,12 @@ return {
         -- 2 XP a patch, and 2 more for each unpick that gives the strip back (10 + 5 x level percent).
         rate = function(ctx) return {xp = 2 + 2 * (10 + 5 * (ctx.level or 0)) / 100, ms = 2 * (150 - 6 * (ctx.level or 0)) * 33} end,
         odds = function() return 1 end,
-        step = Tailoring.trainStep}},
+        step = Tailoring.trainStep},
+        -- Sewing and ripping recipes that give back what they use: the game has two sack pairs, and a mod may add more.
+        CraftKit.method("Tailoring", {loopsOnly = true})},
     capture = Tailoring.capture, restore = Tailoring.restore,
     liveState = function(ctx, record) return Tailoring.live(ctx.player, record) end,
     differences = Tailoring.differences,
-    phases = {tailoring = "Patching and unpicking a garment", ["tailoring-restore"] = "Unpicking the patches it sewed"},
+    phases = {tailoring = "Patching and unpicking a garment", ["tailoring-restore"] = "Unpicking the patches it sewed",
+        ["tailoring-craft"] = "Sewing in a loop of recipes"},
 }

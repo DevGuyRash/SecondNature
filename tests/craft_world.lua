@@ -1,0 +1,395 @@
+-- The crafting side of the game as doubles, for the crafting tests: CraftRecipe objects that read out as the game's do
+-- (getXPAward, getInputs, getOutputs, isUsesPartialItem...), HandcraftLogic over them (inputs picked from the survivor's
+-- containers, starting from the clicked item; learned and skilled; a surface for the any-surface crafts), and the craft action
+-- that uses things up and pays XP. Recipes come from hand-built tables or from the installed scripts (W.scripts parses
+-- every media/scripts/generated file with a craftRecipe, and the items, so tests/stock_craft.lua runs over the game's own recipes).
+--
+-- A recipe table: {name, title, time, perks = {Carving = 10}, levels = {Carving = 1}, inHand or surface, learned = false,
+--   slots = {{types = {...}, count, keep, uses}}, outputs = {{type, count}}, vague = true (an output of many kinds)}
+local W = {}
+
+local function listOf(items)
+    return {size = function() return #items end, get = function(_, index) return items[index + 1] end, isEmpty = function() return #items == 0 end}
+end
+local function scriptItem(full) return {getFullName = function() return full end, full = full} end
+W.listOf = listOf
+
+-- A CraftRecipe as Lua sees it.
+function W.recipe(def)
+    local recipe = {def = def}
+    function recipe:getName() return def.name end
+    function recipe:getTranslationName() return def.title or def.name end
+    function recipe:getTime() return def.time or 100 end
+    local perks = {}
+    for id in pairs(def.perks or {}) do perks[#perks + 1] = id end
+    table.sort(perks)
+    function recipe:getXPAwardCount() return #perks end
+    function recipe:getXPAward(index)
+        local id = perks[index + 1]
+        return {getPerk = function() return {getId = function() return id end} end, getAmount = function() return def.perks[id] end}
+    end
+    local levels = {}
+    for id in pairs(def.levels or {}) do levels[#levels + 1] = id end
+    table.sort(levels)
+    function recipe:getRequiredSkillCount() return #levels end
+    function recipe:getRequiredSkill(index)
+        local id = levels[index + 1]
+        return {getPerk = function() return {getId = function() return id end} end, getLevel = function() return def.levels[id] end}
+    end
+    function recipe:getTags()
+        local tags = {}
+        if def.inHand then tags[#tags + 1] = "InHandCraft" end
+        if def.surface then tags[#tags + 1] = "AnySurfaceCraft" end
+        return listOf(tags)
+    end
+    function recipe:isAnySurfaceCraft() return def.surface == true end
+    function recipe:isCanBeDoneFromFloor() return def.floor == true end
+    local inputs = {}
+    for _, slot in ipairs(def.slots or {}) do
+        local scripts = {}
+        for _, kind in ipairs(slot.types) do scripts[#scripts + 1] = scriptItem(kind) end
+        inputs[#inputs + 1] = {getResourceType = function() return "Item" end, getPossibleInputItems = function() return listOf(scripts) end,
+            isKeep = function() return slot.keep == true end, isTool = function() return false end,
+            isUsesPartialItem = function(_, item) if slot.partial then return slot.partial[item.full] == true end return slot.uses == true end, getIntAmount = function() return slot.count or 1 end, slot = slot}
+    end
+    if def.fluid then
+        inputs[#inputs + 1] = {getResourceType = function() return "Fluid" end}
+    end
+    function recipe:getInputs() return listOf(inputs) end
+    local outputs = {}
+    for _, output in ipairs(def.outputs or {}) do
+        local scripts = {scriptItem(output.type)}
+        outputs[#outputs + 1] = {getResourceType = function() return "Item" end, getPossibleResultItems = function() return listOf(scripts) end,
+            getIntAmount = function() return output.count or 1 end, getChance = function() return output.chance or 1 end}
+    end
+    if def.vague then
+        outputs[#outputs + 1] = {getResourceType = function() return "Item" end,
+            getPossibleResultItems = function() return listOf({scriptItem("Base.A1"), scriptItem("Base.A2")}) end,
+            getIntAmount = function() return 1 end, getChance = function() return 1 end}
+    end
+    function recipe:getOutputs() return listOf(outputs) end
+    return recipe
+end
+
+-- An item of a full type; a drainable has uses.
+function W.item(T, fullType, extra)
+    local item = T.item("InventoryItem", extra or {})
+    item.fullType = fullType
+    function item:getFullType() return self.fullType end
+    function item:getType() return self.fullType:match("%.(.+)$") end
+    function item:getDisplayName() return self.name or self.fullType end
+    function item:isFavorite() return self.favorite or false end
+    function item:isEquipped() return self.held or false end
+    function item:getAttachedSlot() return -1 end
+    -- An ordinary item reports one use, as the game's InventoryItem does; only a drainable is one.
+    function item:getCurrentUses() return self.uses or 1 end
+    if item.uses then item.kind = "DrainableComboItem" end
+    if item.condition then function item:getCondition() return self.condition end end
+    return item
+end
+
+-- What a logic picks for a recipe, starting from `anchor`: one item for each unit a slot takes (an item that is not a favourite,
+-- not already picked), the anchor first. A slot that takes uses gets the one drainable with enough. nil when it cannot be made.
+local function resolve(def, containers, anchor)
+    -- A recipe that asks something of the item itself (dull, damaged): def.when says whether it is so now.
+    if def.when and not def.when() then return nil end
+    local carried = {}
+    for _, container in ipairs(containers.items) do
+        for _, item in ipairs(container.items) do carried[#carried + 1] = item end
+    end
+    local picked, inputs, reads = {}, {}, {}
+    local function take(slot, item)
+        picked[item] = true
+        inputs[#inputs + 1] = item
+        reads[#reads + 1] = {item = item, slot = slot}
+    end
+    local first = true
+    for _, slot in ipairs(def.slots) do
+        local set = {}
+        for _, kind in ipairs(slot.types) do set[kind] = true end
+        local function fits(item) return set[item:getFullType()] and not picked[item] and not item:isFavorite() end
+        if slot.uses then
+            local found
+            for _, item in ipairs(carried) do
+                if not found and fits(item) and (item.uses or 0) >= (slot.count or 1) then found = item end
+            end
+            if not found then return nil end
+            take(slot, found)
+        elseif slot.keep then
+            local found
+            for _, item in ipairs(carried) do if not found and fits(item) then found = item end end
+            if not found then return nil end
+            take(slot, found)
+        else
+            local count = 0
+            if first and anchor then
+                if not fits(anchor) then return nil end
+                take(slot, anchor)
+                count = 1
+            end
+            for _, item in ipairs(carried) do
+                if count < (slot.count or 1) and fits(item) then take(slot, item); count = count + 1 end
+            end
+            if count < (slot.count or 1) then return nil end
+            first = false
+        end
+    end
+    return inputs, reads
+end
+
+-- Installs the game globals the crafting code reads. world: {defs, objects, surface (a table: a counter is within reach),
+-- crafts (how many were made), made = {recipe name -> count}}.
+function W.install(T, defs)
+    local world = {defs = defs, objects = {}, list = {}, crafts = 0, made = {}}
+    ResourceType = {Item = "Item", Fluid = "Fluid"}
+    -- The game's floor container: what the loot window shows of the squares around the survivor.
+    world.floor = T.container(0, 0)
+    ISInventoryPage = {GetFloorContainer = function() return world.floor end}
+    ArrayList = {new = function()
+        local list = {items = {}}
+        function list:add(item) self.items[#self.items + 1] = item end
+        return list
+    end}
+    for _, def in ipairs(defs) do
+        local recipe = W.recipe(def)
+        world.objects[def.name] = recipe
+        world.list[#world.list + 1] = recipe
+    end
+    function getScriptManager()
+        return {getAllCraftRecipes = function() return listOf(world.list) end, getCraftRecipe = function(_, name) return world.objects[name] end}
+    end
+    HandcraftLogic = {new = function(player)
+        local logic = {player = player}
+        function logic:setContainers(list) self.containers = list end
+        function logic:setRecipe(recipe) self.recipe = recipe end
+        function logic:setIsoObject(object) self.object = object end
+        function logic:findCraftSurface() return world.surface end
+        -- Known and skilled (isValidRecipeForCharacter); "available" also wants the inputs at hand, as the game's cached info has it.
+        function logic:isValidRecipeForCharacter(recipe)
+            local def = recipe.def
+            if def.learned == false and not (world.known and world.known[def.name]) then return false end
+            for id, level in pairs(def.levels or {}) do
+                if player:getPerkLevel(Perks[id]) < level then return false end
+            end
+            return true
+        end
+        function logic:isRecipeAvailableForCharacter(recipe)
+            if not self:isValidRecipeForCharacter(recipe) then return false end
+            if recipe.def.surface and not self.object then return false end
+            return self.containers ~= nil and resolve(recipe.def, self.containers, nil) ~= nil
+        end
+        function logic:setRecipeFromContextClick(recipe, anchor) self.recipe, self.anchor = recipe, anchor end
+        function logic:resolve()
+            local def = self.recipe.def
+            if def.surface and not self.object then return nil end
+            return resolve(def, self.containers, self.anchor)
+        end
+        function logic:canPerformCurrentRecipe() return self:resolve() ~= nil end
+        function logic:getRecipeData()
+            local inputs = self:resolve() or {}
+            return {getAllInputItems = function() return listOf(inputs) end}
+        end
+        function logic:startCraftAction(action) ISTimedActionQueue.add(action) end
+        return logic
+    end}
+    ISEntityUI = {HandcraftStart = function(player, logic)
+        local def = logic.recipe.def
+        local inputs, reads = logic:resolve()
+        local action = T.action(player, "ISHandcraftAction", function()
+            for _, read in ipairs(reads) do
+                local item, slot = read.item, read.slot
+                if slot.keep then
+                    -- a tool stays
+                elseif slot.uses then
+                    item.uses = item.uses - (slot.count or 1)
+                    if item.uses <= 0 then T.remove(item:getContainer(), item) end
+                elseif item:getContainer() then
+                    T.remove(item:getContainer(), item)
+                end
+            end
+            for _, output in ipairs(def.outputs or {}) do
+                for _ = 1, output.count or 1 do
+                    -- A craft whose outputs do not fit drops them beside the survivor, into the floor container.
+                    T.add(world.dropOutputs and world.floor or player.inventory, W.item(T, output.type))
+                end
+            end
+            -- A recipe that maps what it takes to what it makes (a rabbit to its meat): def.mapped by the full type used up.
+            if def.mapped then
+                for _, read in ipairs(reads) do
+                    if not read.slot.keep and not read.slot.uses and def.mapped[read.item.fullType] then
+                        T.add(world.dropOutputs and world.floor or player.inventory, W.item(T, def.mapped[read.item.fullType]))
+                        break
+                    end
+                end
+            end
+            for id, amount in pairs(def.perks or {}) do
+                if world.award then world.award(player, id, amount) else player.xpOf[id] = (player.xpOf[id] or 0) + amount end
+            end
+            world.crafts = world.crafts + 1
+            world.made[def.name] = (world.made[def.name] or 0) + 1
+            if world.after then world.after(def) end
+        end)
+        function action:isValid()
+            for _, item in ipairs(inputs) do if not item:getContainer() then return false end end
+            return true
+        end
+        function action:setOnComplete() end
+        return action
+    end}
+    ISInventoryPaneContextMenu = ISInventoryPaneContextMenu or {}
+    ISInventoryPaneContextMenu.OnNewCraftComplete = function() end
+    return world
+end
+
+-- ------------------------------------------------------------------ the installed scripts
+
+local function read(path)
+    local file = io.open(path, "r")
+    if not file then return nil end
+    local text = file:read("*a")
+    file:close()
+    return text
+end
+
+local function files(dir)
+    local list = {}
+    local pipe = io.popen('ls "' .. dir .. '"/*.txt 2>/dev/null')
+    for line in pipe:lines() do list[#list + 1] = line end
+    pipe:close()
+    table.sort(list)
+    return list
+end
+
+local function words(text)
+    local list = {}
+    for part in (text or ""):gmatch("[^;]+") do list[#list + 1] = (part:gsub("^%s+", ""):gsub("%s+$", "")) end
+    return list
+end
+
+-- The item scripts: full name -> {tags = {tag = true}, drainable, useDelta}.
+local function itemScripts(dir)
+    local items = {}
+    for _, path in ipairs(files(dir)) do
+        local current, depth
+        for line in (read(path) or ""):gmatch("[^\r\n]+") do
+            local t = line:gsub("^%s+", ""):gsub("%s+$", "")
+            local name = t:match("^item%s+([%w_]+)$")
+            if name and not current then current, depth = {name = "Base." .. name, tags = {}}, 0
+            elseif current then
+                if t == "{" then depth = depth + 1
+                elseif t == "}" then
+                    depth = depth - 1
+                    if depth == 0 then items[current.name] = current; current = nil end
+                elseif depth == 1 then
+                    local key, value = t:match("^(%w+)%s*=%s*([^,]-),?$")
+                    if key == "Tags" then for _, tag in ipairs(words(value)) do current.tags[tag] = true end end
+                    if key == "ItemType" and value == "base:drainable" then current.drainable = true end
+                    if key == "UseDelta" then current.useDelta = tonumber(value) end
+                end
+            end
+        end
+    end
+    return items
+end
+
+-- Every craftRecipe of the installed scripts as recipe tables. Returns the list and the item scripts.
+function W.scripts(media)
+    local base = media .. "/scripts/generated"
+    local items = itemScripts(base .. "/items")
+    local byTag = {}
+    for name, item in pairs(items) do
+        for tag in pairs(item.tags) do
+            byTag[tag] = byTag[tag] or {}
+            table.insert(byTag[tag], name)
+        end
+    end
+    for _, list in pairs(byTag) do table.sort(list) end
+    local defs = {}
+    -- Every script file that holds a craftRecipe: the hand recipes, and those kept with the stations (stone masonry's hand crafts are
+    -- among them).
+    local recipeFiles = {}
+    local pipe = io.popen('grep -rl "craftRecipe " "' .. base .. '" 2>/dev/null')
+    for line in pipe:lines() do recipeFiles[#recipeFiles + 1] = line end
+    pipe:close()
+    table.sort(recipeFiles)
+    for _, path in ipairs(recipeFiles) do
+        local def, depth, section
+        for line in (read(path) or ""):gmatch("[^\r\n]+") do
+            local t = line:gsub("^%s+", ""):gsub("%s+$", "")
+            local name = t:match("^craftRecipe%s+(%S+)$")
+            if name and not def then
+                def, depth, section = {name = name, slots = {}, outputs = {}, perks = {}, levels = {}, learned = true}, 0, nil
+            elseif def then
+                if t == "{" then
+                    depth = depth + 1
+                    if depth == 2 then section = def.pending end
+                elseif t == "}" then
+                    depth = depth - 1
+                    if depth == 1 then section, def.pending = nil, nil end
+                    if depth == 0 then
+                        if def.time == nil then def.time = 100 end
+                        defs[#defs + 1] = def
+                        def = nil
+                    end
+                elseif depth == 1 then
+                    if t == "inputs" or t == "outputs" or t:match("^itemMapper") then def.pending = t:match("^itemMapper") and "mapper" or t
+                    else
+                        local key, value = t:match("^(%w+)%s*=%s*(.-),?$")
+                        if key == "time" then def.time = tonumber(value) end
+                        if key == "xpAward" then
+                            for _, part in ipairs(words(value)) do
+                                local perk, amount = part:match("^(%w+):(%d+)$")
+                                if perk then def.perks[perk] = (def.perks[perk] or 0) + tonumber(amount) end
+                            end
+                        end
+                        if key == "SkillRequired" then
+                            for _, part in ipairs(words(value)) do
+                                local perk, level = part:match("^(%w+):(%d+)$")
+                                if perk then def.levels[perk] = tonumber(level) end
+                            end
+                        end
+                        if key == "Tags" then
+                            for _, tag in ipairs(words(value)) do
+                                if tag == "InHandCraft" then def.inHand = true end
+                                if tag == "AnySurfaceCraft" then def.surface = true end
+                            end
+                        end
+                        if key == "NeedToBeLearn" and value == "true" then def.learned = false end
+                    end
+                elseif depth == 2 and section == "inputs" then
+                    local count, rest = t:match("^item%s+(%d+)%s+(.*)$")
+                    if count then
+                        local types, list = {}, rest:match("^%[([^%]]*)%]")
+                        if list then types = words(list)
+                        else
+                            for _, tag in ipairs(words(rest:match("^tags%[([^%]]*)%]") or "")) do
+                                for _, full in ipairs(byTag[tag] or {}) do types[#types + 1] = full end
+                            end
+                        end
+                        local keep = rest:find("mode:keep", 1, true) ~= nil
+                        local destroy = rest:find("mode:destroy", 1, true) ~= nil
+                        local counted = rest:find("ItemCount", 1, true) ~= nil
+                        -- Uses of a drainable when every item it may take is one (the game's isUsesPartialItem, asked of each item).
+                        local uses = not keep and not destroy and not counted and #types > 0
+                        for _, full in ipairs(types) do
+                            local script = items[full]
+                            if not (script ~= nil and script.drainable == true and (script.useDelta or 1) < 1) then uses = false end
+                        end
+                        def.slots[#def.slots + 1] = {types = types, count = tonumber(count), keep = keep, uses = uses}
+                    elseif t:sub(1, 1) == "-" or t:sub(1, 1) == "+" then
+                        def.fluid = true
+                    end
+                elseif depth == 2 and section == "outputs" then
+                    local count, rest = t:match("^item%s+(%d+)%s+(.*)$")
+                    if count then
+                        local full = rest:match("^(Base%.[%w_]+)")
+                        if full then def.outputs[#def.outputs + 1] = {type = full, count = tonumber(count)} else def.vague = true end
+                    end
+                end
+            end
+        end
+    end
+    return defs, items
+end
+
+return W

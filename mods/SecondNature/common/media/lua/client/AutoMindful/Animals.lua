@@ -178,13 +178,32 @@ local function shearsOf(player, cache)
     return cache.shears or nil
 end
 
--- A container for the breed's milk the main inventory has room in (the game's own choice), or nil.
+-- A container for the breed's milk the main inventory has room in (the game's own choice), not the watering can, or nil. None while a
+-- favourite of the same kind is in the main inventory: when the first fills, the game's action goes on into another of its kind.
 local function milkContainer(player, animal)
     local breed = try(animal, "getBreed")
     local milk = breed and try(breed, "getMilkType")
-    local found = milk and try(player:getInventory(), "getAvailableFluidContainer", milk)
-    for _, item in ipairs(list(found)) do if not Chores.inUse(item) then return item end end
+    local inventory = player:getInventory()
+    local found = milk and try(inventory, "getAvailableFluidContainer", milk)
+    for _, item in ipairs(list(found)) do
+        local kind = try(item, "getFullType")
+        if kind ~= Tending.can and not Chores.inUse(item) then
+            for _, other in ipairs(list(try(inventory, "getItemsFromFullType", kind))) do
+                if Chores.inUse(other) then return nil end
+            end
+            return item
+        end
+    end
     return nil
+end
+
+-- Something in the hands the game drops to pet an animal (a generator, a corpse): the pet waits.
+local function heavyInHands(player)
+    if not isForceDropHeavyItem then return false end
+    for _, item in ipairs({try(player, "getPrimaryHandItem") or false, try(player, "getSecondaryHandItem") or false}) do
+        if item and isForceDropHeavyItem(item) then return true end
+    end
+    return false
 end
 
 -- What an animal needs that the survivor can give it now, or nil: water, feed, milk, shear or pet; thirsty when only water is
@@ -201,7 +220,10 @@ local function needOf(player, animal, cache)
     end
     local calm = number(try(animal, "getStress")) <= Animals.stress or husbandry(player) >= Animals.calm
     local data = try(animal, "getData")
-    if calm and try(animal, "canBeMilked") == true and number(try(data, "getMilkQuantity")) > 0.1 and try(player, "hasFullInventory") ~= true then
+    -- On a server the milking runs there, where the stress is not asked again between pulls: only from Animal Care 8, which the game's
+    -- check never stops.
+    local milkCalm = calm and (not isClient() or husbandry(player) >= Animals.calm)
+    if milkCalm and try(animal, "canBeMilked") == true and number(try(data, "getMilkQuantity")) > 0.1 and try(player, "hasFullInventory") ~= true then
         local bucket = milkContainer(player, animal)
         if bucket then return {kind = "milk", bucket = bucket} end
     end
@@ -209,7 +231,7 @@ local function needOf(player, animal, cache)
         local shears = shearsOf(player, cache)
         if shears then return {kind = "shear", shears = shears} end
     end
-    if try(animal, "canBePet") == true and try(animal, "petTimerDone") == true then return {kind = "pet"} end
+    if try(animal, "canBePet") == true and try(animal, "petTimerDone") == true and not heavyInHands(player) then return {kind = "pet"} end
     if thirsty then return {kind = "thirsty"} end
     return nil
 end
@@ -367,6 +389,7 @@ function Animals.step(ctx, setup)
         return measure(setup) < before - 0.001
     end
     local function add(action) queued[#queued + 1] = action; ISTimedActionQueue.add(action) end
+    local blocked
     return {phase = "animals", message = setup.label .. ".", unitMs = 20000,
         queue = function()
             if setup.kind == "eggs" then
@@ -381,10 +404,25 @@ function Animals.step(ctx, setup)
             end
             local animal = row.animal
             local square = try(animal, "getSquare")
-            if not square or not luautils.walkAdj(player, square, true) then return end
+            if not square then return end
+            -- As the stock menu does: the animal stays put while the survivor walks to it (let go in done, whatever happened).
+            try(try(animal, "getBehavior"), "setBlockMovement", true)
+            blocked = true
+            if not luautils.walkAdj(player, square, true) then return end
             if setup.kind == "water" then add(ISGiveWaterToAnimal:new(player, animal, setup.can))
             elseif setup.kind == "feed" then add(ISFeedAnimalFromHand:new(player, animal, setup.food))
-            elseif setup.kind == "milk" then add(ISMilkAnimal:new(player, animal, setup.bucket, true, false))
+            elseif setup.kind == "milk" then
+                -- Each pull asks the stress again: a pull can raise it past 40, and the next would make the cow run off and spill it all.
+                local action = ISMilkAnimal:new(player, animal, setup.bucket, true, false)
+                local milk = action.milk
+                action.milk = function(self)
+                    if number(try(self.animal, "getStress")) > Animals.stress and husbandry(player) < Animals.calm then
+                        self:forceStop()
+                        return
+                    end
+                    return milk(self)
+                end
+                add(action)
             elseif setup.kind == "shear" then add(ISShearAnimal:new(player, animal, setup.shears))
             else add(ISPetAnimal:new(player, animal)) end
         end,
@@ -393,6 +431,7 @@ function Animals.step(ctx, setup)
         -- An animal, hutch or square it could not see to is left for the rest of the plan (Roam.miss); the others are still worked.
         done = function(cut)
             Roam.forget("animals")
+            if blocked then try(try(row.animal, "getBehavior"), "setBlockMovement", false) end
             if not did() then setup.left = Roam.miss(plan, row.key, cut) end
         end,
         settled = function()

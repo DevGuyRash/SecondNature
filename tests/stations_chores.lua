@@ -72,7 +72,7 @@ local function survivor(spec)
     function p:getPerkLevel(perk) return perk == Perks.Meditation and self.meditation or self.levels[perk and perk.name] or 0 end
     function p:getMaxWeight() return self.maxWeight end
     function p:getInventoryWeight() return weight(self.inventory) end
-    function p:getPrimaryHandItem() return nil end
+    function p:getPrimaryHandItem() return self.primary end
     function p:getSecondaryHandItem() return nil end
     function p:getCurrentSquare() return self:getSquare() end
     function p:isTimedActionInstant() return false end
@@ -101,7 +101,12 @@ local function survivor(spec)
         for _, item in ipairs(self.items) do if item.fullType == "Base.BucketEmpty" and item.fluid and item.fluid.amount < item.fluid.capacity then found[#found + 1] = item end end
         return G.list(found)
     end
-    p.inventory.getSoapList = function() return G.list({}) end
+    p.inventory.getSoapList = function() return G.list(p.soaps or {}) end
+    p.inventory.getItemsFromFullType = function(self, full)
+        local found = {}
+        for _, item in ipairs(self.items) do if item.fullType == full then found[#found + 1] = item end end
+        return G.list(found)
+    end
     return p
 end
 
@@ -111,7 +116,7 @@ local function reset()
     W.distance, W.roll = nil, function() return 1 end
     W.squares, W.traps, W.walked = {}, {}, 0
     W.plants, W.zones, W.devices, W.buildings, W.others = {}, {}, {}, {}, {}
-    W.clock, W.hours, W.seasons, W.month, W.power, W.produce = 1000000000, 100, false, 5, true, 3
+    W.clock, W.hours, W.seasons, W.month, W.power, W.produce, W.milkStress = 1000000000, 100, false, 5, true, 3, 0
     W.unreachable, G.loaded = nil, 48
     T.client = false
     require("AutoMindful/Washing").seen = nil
@@ -184,13 +189,13 @@ test("crops: ripe crops are harvested (Farming XP for the survivor's own), dry o
     reset()
     -- By hand: a ripe carrot at health 80 sown by this survivor pays 80 / 2 + 25 = 65 and gives the 3 carrots the harvest makes;
     -- a crop at water 40 (wants 70) takes min(10, ceil(60 / 10)) = 6 uses to reach 100, 1.2 litres of the can's 8; mildew 8 takes
-    -- one use of milk spray (10 off at Farming 0); six carrot seeds leave one spare beyond the last five, so one furrow of two is
+    -- one use of milk spray (10 off at Farming 0) from the sixth of six sprays, the last five kept; six carrot seeds leave one spare beyond the last five, so one furrow of two is
     -- sown. A crop 40 tiles east is outside the 30-tile circle.
     local p = survivor()
     local can = CW.can(T, G, 8)
-    local spray = CW.spray(T, G, "Base.GardeningSprayMilk", 3)
+    local sprays = {}
+    for index = 1, 6 do sprays[index] = CW.spray(T, G, "Base.GardeningSprayMilk", 3); T.add(p.inventory, sprays[index]) end
     T.add(p.inventory, can)
-    T.add(p.inventory, spray)
     for _ = 1, 6 do T.add(p.inventory, G.item(T, "Base.CarrotSeed", {weight = 0.01})) end
     local ripe = CW.plant(W, {x = 105, y = 100, ripe = true, health = 80, owner = 0})
     local dry = CW.plant(W, {x = 108, y = 100, water = 40})
@@ -203,7 +208,9 @@ test("crops: ripe crops are harvested (Farming XP for the survivor's own), dry o
     assert(ripe.state == "harvested" and count(p.inventory, "Base.Carrots") == 3, "harvested, the crop kept")
     assert(p.xpOf.Farming == 65, "the harvest paid " .. p.xpOf.Farming)
     assert(dry.waterLvl == 100 and math.abs(can.fluid.amount - 6.8) < 0.001, "watered to 100 with 1.2 litres: " .. dry.waterLvl .. ", " .. can.fluid.amount)
-    assert(sick.mildewLvl == 0 and spray.uses == 2, "sprayed once")
+    local uses = 0
+    for _, spray in ipairs(sprays) do uses = uses + spray.uses end
+    assert(sick.mildewLvl == 0 and uses == 17, "sprayed once, from one spray: " .. uses)
     assert(furrow.state == "seeded" and other.state == "plow" and count(p.inventory, "Base.CarrotSeed") == 5, "one furrow sown, the last five seeds kept")
     assert(at(p, 100, 100), "back on the origin")
     assert(card(p):find("Tended 4 crops.", 1, true), card(p))
@@ -265,6 +272,28 @@ test("crops: a stop on the way loses nothing: the watering can goes back into it
     assert(can.container == inner and not Receipt.owed(p) and #C.loans(p) == 0, "the can is back in the bag")
 end)
 
+test("crops: another player coming within 12 tiles during the walk stops the harvest there", function()
+    reset()
+    local p = survivor()
+    local ripe = CW.plant(W, {x = 112, y = 100, ripe = true, owner = 0})
+    start(p, "crops")
+    assert(before(p, function() return head(p) and head(p).Type == "ISWalkToTimedAction" end, 200), "the walk began")
+    W.others = {{getX = function() return 114.5 end, getY = function() return 100.5 end, isDead = function() return false end}}
+    assert(until_(p, function() return ended(p) end, 400), tostring(C.status(p).message))
+    assert(ripe.hasVegetable and count(p.inventory, "Base.Carrots") == 0, "the crop was left for the other player")
+end)
+
+test("crops: only seed items are sown, and a rotten seed does not count toward the five kept", function()
+    reset()
+    -- By hand: six corn cobs are food, not seed; six barley seeds of which one is rotten are five good ones, none spare.
+    local p = survivor()
+    for _ = 1, 6 do T.add(p.inventory, G.item(T, "Base.Corn", {kind = "Food", weight = 0.2})) end
+    for index = 1, 6 do T.add(p.inventory, G.item(T, "Base.BarleySeed", {kind = "Food", weight = 0.01})).rotten = index == 1 end
+    CW.plant(W, {x = 104, y = 100, state = "plow"})
+    local ok, why = C.check(p, "crops")
+    assert(not ok and tostring(why):find("no spare seeds in season", 1, true), tostring(why))
+end)
+
 -- Animal care ----------------------------------------------------------------------------------------------------------------
 
 test("animals: water, spare feed, milk and wool for the tame animals in the zone; a wild one and a stressed one are left; nothing is killed", function()
@@ -298,6 +327,7 @@ test("animals: water, spare feed, milk and wool for the tame animals in the zone
     assert(wild.thirst == 0.5 and stressed.milk == 1, "the wild cow and the stressed cow were left alone")
     assert(p.xpOf.Husbandry == 32, "Animal Care XP 12, 4, 10 and 6: " .. p.xpOf.Husbandry)
     assert(#zone.animals == 6, "every animal is still there")
+    for _, animal in ipairs({thirsty, hungry, milky, sheep}) do assert(animal.blocks and animal.blocks > 0 and not animal.blocked, "held for the walk, then let go") end
     assert(card(p):find("Saw to the animals 5 times.", 1, true), card(p))
     assert(at(p, 100, 100) and not Receipt.owed(p))
 end)
@@ -312,6 +342,41 @@ test("animals: at Animal Care 8 a stressed cow is milked", function()
     start(p, "animals")
     assert(until_(p, function() return ended(p) end, 400), tostring(C.status(p).message))
     assert(stressed.milk < 0.01 and math.abs(bucket.fluid.amount - 0.3) < 0.001, stressed.milk .. ", " .. bucket.fluid.amount .. ", " .. card(p))
+end)
+
+test("animals: a pull that takes the cow past stress 40 is the last: the bucket and the milk in it are kept", function()
+    reset()
+    -- By hand: at stress 38 a pull is safe and adds 3 (41); the next pull at Animal Care 0 would make the cow run off with the milk.
+    W.milkStress = 3
+    local p = survivor()
+    local bucket = CW.vessel(T, "Base.BucketEmpty", 0, 10, "Water")
+    T.add(p.inventory, bucket)
+    local zone = CW.zone(W, 100, 95, 21, 11)
+    local cow = CW.animal(W, zone, {x = 108, y = 100, milk = 0.5, stress = 38})
+    start(p, "animals")
+    assert(until_(p, function() return ended(p) end, 400), tostring(C.status(p).message))
+    assert(bucket.container == p.inventory and math.abs(bucket.fluid.amount - 0.1) < 0.001 and lying(108, 100, "Base.BucketEmpty") == 0, "one pull, the bucket kept")
+    assert(math.abs(cow.milk - 0.4) < 0.001 and not cow.blocked)
+end)
+
+test("animals: no pet while the hands hold what the game would drop for it, and no milk while a favourite of the container's kind is carried", function()
+    reset()
+    local p = survivor()
+    local generator = G.item(T, "Base.Generator", {weight = 1})
+    generator.heavy = true
+    T.add(p.inventory, generator)
+    p.primary = generator
+    local bucket = CW.vessel(T, "Base.BucketEmpty", 0, 10, "Water")
+    local favourite = CW.vessel(T, "Base.BucketEmpty", 0, 10, "Water")
+    function favourite:isFavorite() return true end
+    T.add(p.inventory, bucket)
+    T.add(p.inventory, favourite)
+    T.add(p.inventory, CW.can(T, G, 0))
+    local zone = CW.zone(W, 100, 95, 21, 11)
+    CW.animal(W, zone, {x = 108, y = 100, milk = 0.5, pet = true})
+    assert(not C.check(p, "animals"), "the pet waits for the hands, the milk for the favourite bucket")
+    p.primary, T.now = nil, T.now + 5000
+    assert(C.check(p, "animals"), "with empty hands the pet is due")
 end)
 
 test("animals: eggs come out of the nest boxes no hen sits in, and eggs on the ground are picked up", function()
@@ -342,7 +407,7 @@ end)
 test("wash: the dirty and bloody clothes carried are washed at the sink in the building; worn clothes are not; they go back in the bag", function()
     reset()
     -- By hand: a shirt with blood 0.5 and dirt 0.2 takes ceil(4 + 1.5 + 0.2) = 6 litres, trousers with dirt 0.6 take ceil(4.6) = 5;
-    -- the sink holds 20, so both are washed and 9 litres are left. A sink in another building is not used.
+    -- the sink holds 40 and 20 stay in it, so both are washed and 29 litres are left. A sink in another building is not used.
     for x = 96, 104 do for y = 96, 104 do W.buildings[x .. ":" .. y] = "house" end end
     local p = survivor()
     local inner = bag(p)
@@ -352,13 +417,19 @@ test("wash: the dirty and bloody clothes carried are washed at the sink in the b
     T.add(inner, shirt)
     T.add(inner, trousers)
     T.add(p.inventory, jacket)
-    local sink = CW.sink(W, 103, 100, 20, "house")
+    local sink = CW.sink(W, 103, 100, 40, "house")
     local next = CW.sink(W, 99, 100, 50, "shop")
+    -- The only soap is a favourite: the wash is given none.
+    local soap = G.item(T, "Base.Soap2", {weight = 0.1})
+    function soap:isFavorite() return true end
+    T.add(p.inventory, soap)
+    p.soaps = {soap}
     start(p, "wash")
     assert(until_(p, function() return ended(p) end, 400), tostring(C.status(p).message))
     assert(shirt.blood == 0 and shirt.dirt == 0 and trousers.dirt == 0 and shirt.wetness == 100, "both washed")
     assert(jacket.blood == 1, "the worn jacket was not washed")
-    assert(sink.liters == 9 and next.liters == 50, "the house sink's water: " .. sink.liters)
+    assert(W.washSoaps == nil, "the favourite soap was not offered to the wash")
+    assert(sink.liters == 29 and next.liters == 50, "the house sink's water: " .. sink.liters)
     assert(shirt.container == inner and trousers.container == inner, "back in the bag")
     assert(card(p):find("Washed 2 pieces of clothing.", 1, true), card(p))
     assert(not Receipt.owed(p))
@@ -366,17 +437,17 @@ end)
 
 test("wash: only what the water covers is washed, and the reason says the rest waits", function()
     reset()
-    -- By hand: 8 litres wash the shirt (6); the trousers (5) do not fit in the 2 left.
+    -- By hand: 28 litres less the 20 kept leave 8, which wash the shirt (6); the trousers (5) do not fit in the 2 left.
     for x = 96, 104 do for y = 96, 104 do W.buildings[x .. ":" .. y] = "house" end end
     local p = survivor()
     local shirt = CW.clothing(T, G, {blood = 0.5, dirt = 0.2})
     local trousers = CW.clothing(T, G, {full = "Base.Trousers", dirt = 0.6})
     T.add(p.inventory, shirt)
     T.add(p.inventory, trousers)
-    local sink = CW.sink(W, 103, 100, 8, "house")
+    local sink = CW.sink(W, 103, 100, 28, "house")
     start(p, "wash")
     assert(until_(p, function() return ended(p) end, 400), tostring(C.status(p).message))
-    assert(shirt.blood == 0 and trousers.dirt == 0.6 and sink.liters == 2)
+    assert(shirt.blood == 0 and trousers.dirt == 0.6 and sink.liters == 22)
     local ok, why = C.check(p, "wash")
     assert(not ok and why == "The water within reach is too little to wash any of the clothes", tostring(why))
 end)
@@ -433,6 +504,47 @@ test("media: a stop while the tape plays takes it out and puts the TV back", fun
     stopAll(p)
     assert(not tv.media and tv.on and tv.channel == 210 and tv.volume == 0.3 and count(p.inventory, "Base.VHS_Retail") == 1, "as it was, the tape carried")
     assert(not Receipt.owed(p))
+end)
+
+local function titleIn(container)
+    local out = {}
+    for _, item in ipairs(container.items) do if item.fullType == "Base.VHS_Retail" then out[#out + 1] = item:getMediaData():getId() end end
+    table.sort(out)
+    return table.concat(out, ",")
+end
+
+test("media: a tape another player puts in the TV first is never played or taken; ours goes back into its bag and the TV is left alone", function()
+    reset()
+    local p = survivor()
+    local inner = bag(p)
+    T.add(inner, CW.tape(T, G, "cook5", {"COO+1", "COO+1"}))
+    local _, tv = CW.device(W, 103, 100, {on = false, channel = 200, volume = 0})
+    start(p, "media")
+    assert(before(p, function() return head(p) and head(p).Type == "ISDeviceMediaAction" end, 200), "the survivor reached the TV")
+    local theirs = CW.tape(T, G, "theirs", {"COO+1"})
+    tv.media = theirs
+    assert(until_(p, function() return ended(p) end, 400), tostring(C.status(p).message))
+    assert(tv.media == theirs and not tv.on and tv.volume == 0 and p.xpOf.Cooking == 0, "their tape is still in, the TV untouched")
+    assert(titleIn(inner) == "cook5" and titleIn(p.inventory) == "", "our tape is back in the bag")
+    assert(not Receipt.owed(p))
+end)
+
+test("media: the tape played goes back into its bag by title, a heard one stays where it was, and a favourite is not played", function()
+    reset()
+    local p = survivor()
+    local inner = bag(p)
+    local old = CW.tape(T, G, "old1", {"COO+1"})
+    p.known["old1-1"] = true
+    T.add(p.inventory, old)
+    local favourite = CW.tape(T, G, "fav1", {"COO+1"})
+    function favourite:isFavorite() return true end
+    T.add(p.inventory, favourite)
+    T.add(inner, CW.tape(T, G, "cook9", {"COO+1", "COO+1"}))
+    CW.device(W, 103, 100, {})
+    start(p, "media")
+    assert(until_(p, function() return ended(p) end, 400), tostring(C.status(p).message))
+    assert(p.known["cook9-1"] and not p.known["fav1-1"], "the bag's tape was played, the favourite not")
+    assert(titleIn(inner) == "cook9" and titleIn(p.inventory) == "fav1,old1", titleIn(inner) .. " | " .. titleIn(p.inventory))
 end)
 
 print("PASS " .. passes .. " station chore cases (" .. W.mediaRules .. " media XP)")

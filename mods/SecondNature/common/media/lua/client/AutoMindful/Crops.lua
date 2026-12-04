@@ -75,42 +75,44 @@ local function goodSeed(item)
     return true
 end
 
--- The seeds that may be sown: good, not a favourite or held, beyond the last five of their kind, of a crop in season.
+-- The seeds that may be sown: seed items only (a kind whose name ends in Seed or Seeds: potatoes, corn, tomatoes and the other crops
+-- that are food are never planted), good, not a favourite or held, beyond the last five good ones of their kind, of a crop in season.
 local function spareSeeds(player, cache)
     if cache.seeds then return cache.seeds end
     local kinds = Crops.seeds()
+    local props = farming_vegetableconf and farming_vegetableconf.props or {}
+    local good, out = {}, {}
+    for _, entry in ipairs(Chores.carried(player).items) do
+        local full = try(entry.item, "getFullType")
+        if kinds[full] and tostring(full):match("Seeds?$") and goodSeed(entry.item) then
+            good[full] = (good[full] or 0) + 1
+            if not Chores.inUse(entry.item) then out[#out + 1] = {item = entry.item, holder = entry.holder, typeOfSeed = kinds[full], full = full} end
+        end
+    end
+    local taken, spare = {}, {}
+    for _, row in ipairs(out) do
+        taken[row.full] = (taken[row.full] or 0) + 1
+        if good[row.full] - taken[row.full] >= Chores.keep and Crops.inSeason(props[row.typeOfSeed]) then spare[#spare + 1] = row end
+    end
+    cache.seeds = spare
+    return spare
+end
+
+-- A carried spray of this kind with a use left, beyond the last five of its kind (a favourite or one in the hands is the player's), as
+-- a carried row.
+local function sprayOf(player, kind, cache)
+    cache.sprays = cache.sprays or {}
+    if cache.sprays[kind] ~= nil then return cache.sprays[kind] or nil end
     local rows, plain = {}, {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        if kinds[try(entry.item, "getFullType")] and not Chores.inUse(entry.item) and goodSeed(entry.item) then
+        if try(entry.item, "getFullType") == kind and not Chores.inUse(entry.item) and number(try(entry.item, "getCurrentUses")) >= 1 then
             rows[#rows + 1] = entry
             plain[#plain + 1] = entry.item
         end
     end
-    local spare = {}
-    for _, item in ipairs(Chores.surplus(player, plain)) do spare[item] = true end
-    local props = farming_vegetableconf and farming_vegetableconf.props or {}
-    local out = {}
-    for _, entry in ipairs(rows) do
-        local typeOfSeed = kinds[try(entry.item, "getFullType")]
-        if spare[entry.item] and Crops.inSeason(props[typeOfSeed]) then
-            out[#out + 1] = {item = entry.item, holder = entry.holder, typeOfSeed = typeOfSeed}
-        end
-    end
-    cache.seeds = out
-    return out
-end
-
--- A carried spray of this kind with a use left (a favourite or one in the hands is the player's), as a carried row.
-local function sprayOf(player, kind, cache)
-    cache.sprays = cache.sprays or {}
-    if cache.sprays[kind] ~= nil then return cache.sprays[kind] or nil end
+    local spare = Chores.surplus(player, plain)[1]
     local found = false
-    for _, entry in ipairs(Chores.carried(player).items) do
-        if try(entry.item, "getFullType") == kind and not Chores.inUse(entry.item) and number(try(entry.item, "getCurrentUses")) >= 1 then
-            found = entry
-            break
-        end
-    end
+    for _, entry in ipairs(rows) do if entry.item == spare then found = entry end end
     cache.sprays[kind] = found
     return found or nil
 end
@@ -301,7 +303,8 @@ function Crops.step(ctx, setup)
         if not plant then return false end
         if setup.kind == "water" then return number(plant.waterLvl) > before.water end
         if setup.kind == "cure" then return number(plant[setup.cure.level]) < before.level end
-        return plant.state ~= "plow"
+        -- Sown when the seed is spent (a furrow another player sowed first is not this survivor's work).
+        return plant.state ~= "plow" and not player:getInventory():contains(setup.seed)
     end
     return {phase = "crops", message = setup.label .. ".", unitMs = 20000,
         queue = function()
@@ -311,6 +314,14 @@ function Crops.step(ctx, setup)
             elseif setup.kind == "water" then queued = ISWaterPlantAction:new(player, setup.can, setup.uses, row.square, 20 + 6 * setup.uses)
             elseif setup.kind == "cure" then queued = ISCurePlantAction:new(player, setup.spray, setup.uses, plant, 10 * (setup.uses * 10), setup.cure.cure)
             else queued = ISSeedActionNew:new(player, setup.seed, setup.typeOfSeed, plant) end
+            -- Asked again as it starts: no other player has come within 12 tiles, and a furrow is still empty (another may have sown it).
+            local valid = queued.isValid
+            queued.isValid = function(self)
+                local now = live(row)
+                if not now or not Tending.mine(player, row.square, row.x, row.y) then return false end
+                if setup.kind == "sow" and now.state ~= "plow" then return false end
+                return valid(self)
+            end
             ISTimedActionQueue.add(queued)
         end,
         progress = function() return Roam.motion(player) + (did() and 1e11 or 0) end,

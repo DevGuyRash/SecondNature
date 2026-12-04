@@ -18,6 +18,8 @@ local Wants = require "AutoMindful/Wants"
 local Washing = {}
 -- How far from the survivor water counts (tiles, its floor), and how long a look is kept (ms).
 Washing.reach, Washing.lookMs = 10, 2000
+-- Litres left in the water it washes at (a rain barrel is drinking water too).
+Washing.reserve = 20
 
 local number, try = Chores.number, Chores.try
 
@@ -106,7 +108,7 @@ function Washing.choose(ctx)
     local clothes = Washing.clothes(player)
     if #clothes == 0 then return nil, Washing.nothing(player) end
     for _, source in ipairs(Washing.sources(player)) do
-        local left, batch = source.liters, {}
+        local left, batch = source.liters - Washing.reserve, {}
         for _, entry in ipairs(clothes) do
             local need = Washing.water(entry.item)
             if need <= left then
@@ -124,6 +126,17 @@ function Washing.choose(ctx)
     return nil, Washing.nothing(player)
 end
 
+-- The soap the wash may use: the game's own list, only when none of it is a favourite or in the hands (the game's wash picks from the
+-- list itself); else none, and the clothes are washed without soap, more slowly.
+function Washing.soaps(player)
+    local soaps = try(player:getInventory(), "getSoapList", nil, true)
+    if not soaps or number(try(soaps, "size")) == 0 then return nil end
+    for index = 0, number(try(soaps, "size")) - 1 do
+        if Chores.inUse(soaps:get(index)) then return nil end
+    end
+    return soaps
+end
+
 function Washing.step(ctx, setup)
     local player = ctx.player
     local function washed()
@@ -133,8 +146,7 @@ function Washing.step(ctx, setup)
     end
     return {phase = "wash", message = setup.label .. ".", unitMs = 15000,
         queue = function()
-            local soaps = try(player:getInventory(), "getSoapList", nil, true)
-            ISWorldObjectContextMenu.onWashClothing(player, setup.object, soaps, setup.items, nil)
+            ISWorldObjectContextMenu.onWashClothing(player, setup.object, Washing.soaps(player), setup.items, nil)
         end,
         progress = function() return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2) + washed() * 1e11 end,
         units = washed,

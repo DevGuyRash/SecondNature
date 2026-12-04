@@ -14,7 +14,6 @@
 --     TogglePlayMedia; a device plays while isPlayingMedia, and stops by itself after the last line.
 local Chores = require "AutoMindful/Chores"
 local Storage = require "AutoMindful/Storage"
-local Wants = require "AutoMindful/Wants"
 
 local Media = {}
 -- How far from the survivor a device counts (tiles, its floor), how long a look is kept (ms), the volume a silent device plays at,
@@ -29,8 +28,8 @@ Media.codes = {SPR = "Sprinting", LFT = "Lightfoot", NIM = "Nimble", SNE = "Snea
 
 local number, try = Chores.number, Chores.try
 
--- Lent by kind and count, not by item: the game makes a new item when it ejects one, and that one goes back to the bag.
-Wants.define{id = "media", label = "a tape or disc", stock = true, bulk = true, match = function(_, item) return try(item, "isRecordedMedia") == true end}
+-- A tape from a bag is taken out by this chore and put back by its restore, by title (the recorded media index): the game makes a new
+-- item when it ejects one, so the tape that comes out is not the item that went in.
 
 -- The server's cutoff: no media XP at or above this level.
 function Media.cutoff()
@@ -66,14 +65,14 @@ end
 
 local function idOf(item) return tostring(try(try(item, "getMediaData"), "getId") or Chores.name(item)) end
 
--- The carried tapes and discs that would still teach something, not held and not played already in this plan: rows of item, holder,
--- id, skills and lines.
+-- The carried tapes and discs that would still teach something, not a favourite, not held and not played already in this plan: rows of
+-- item, holder, id, skills and lines.
 function Media.items(player, plan)
     local rows = {}
     local played = plan and plan.mediaPlayed or {}
     for _, entry in ipairs(Chores.carried(player).items) do
         local item = entry.item
-        if try(item, "isRecordedMedia") == true and try(item, "isEquipped") ~= true and not played[idOf(item)] then
+        if try(item, "isRecordedMedia") == true and not Chores.inUse(item) and not played[idOf(item)] then
             local skills, lines = Media.teaches(player, item)
             if skills then rows[#rows + 1] = {item = item, holder = entry.holder, id = idOf(item), skills = skills, lines = lines} end
         end
@@ -159,7 +158,7 @@ function Media.choose(ctx)
     local media, device = pair.media, pair.device
     local verb = device.tv and "Watch " or "Listen to "
     return {object = device.object, data = device.data, square = device.square, x = device.x, y = device.y, z = device.z,
-        item = media.item, id = media.id, lines = media.lines, gather = Chores.gather(player, {media}, "media"),
+        item = media.item, holder = media.holder, id = media.id, lines = media.lines, index = number(try(media.item, "getRecordedMediaIndex")),
         label = verb .. Chores.name(media.item) .. " on the " .. (device.tv and "TV" or "radio") .. " at " .. device.x .. ", " .. device.y
             .. " (" .. skillText(media.skills) .. ")"}
 end
@@ -196,14 +195,25 @@ function Media.step(ctx, setup)
     local player, data, object, square = ctx.player, setup.data, setup.object, setup.square
     local watch
     local function heard() return watch ~= nil and watch.finished == true end
+    -- What follows the insert asks first that the tape in the device is this one: another player's, put in while the survivor walked
+    -- there, is never played, and the stock insert refuses ours then.
+    local function mine(action)
+        local valid = action.isValid
+        action.isValid = function(self) return Media.holds(data, setup.index) and valid(self) end
+        return action
+    end
     return {phase = "media", message = setup.label .. ".", unitMs = 60000,
         queue = function()
-            if not luautils.walkAdj(player, square, true) then return end
+            if try(data, "hasMedia") == true or not luautils.walkAdj(player, square, true) then return end
+            local inventory = player:getInventory()
+            if setup.holder and setup.holder ~= inventory then
+                ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, setup.item, setup.holder, inventory))
+            end
             ISTimedActionQueue.add(ISDeviceMediaAction:new(player, false, setup.item, square))
-            if try(data, "getIsTurnedOn") ~= true then ISTimedActionQueue.add(ISRadioAction:new("ToggleOnOff", player, object)) end
-            if number(try(data, "getDeviceVolume")) <= 0 then ISTimedActionQueue.add(ISRadioAction:new("SetVolume", player, object, Media.volume)) end
-            ISTimedActionQueue.add(ISRadioAction:new("TogglePlayMedia", player, object))
-            watch = Media.watch(player, data, setup.lines)
+            if try(data, "getIsTurnedOn") ~= true then ISTimedActionQueue.add(mine(ISRadioAction:new("ToggleOnOff", player, object))) end
+            if number(try(data, "getDeviceVolume")) <= 0 then ISTimedActionQueue.add(mine(ISRadioAction:new("SetVolume", player, object, Media.volume))) end
+            ISTimedActionQueue.add(mine(ISRadioAction:new("TogglePlayMedia", player, object)))
+            watch = mine(Media.watch(player, data, setup.lines))
             ISTimedActionQueue.add(watch)
         end,
         -- Where the survivor is until the tape plays, then the ticks it has watched: a long tape never looks stalled.
@@ -228,14 +238,22 @@ end
 -- ------------------------------------------------------------------ putting the device back
 
 -- How the device was, written before anything changes it (an older row still owed is kept: that is how it was).
+-- index: the tape's title (its recorded media index); bag: the id of the bag it came from, which it goes back to.
 function Media.capture(ctx, setup, previous)
+    local holder = setup.holder ~= ctx.player:getInventory() and setup.holder or nil
+    local bag = holder and Chores.idOf(try(holder, "getContainingItem")) or nil
     if previous and previous.x == setup.x and previous.y == setup.y and previous.z == setup.z then
-        previous.media = true
+        previous.index, previous.bag, previous.done = setup.index, bag or nil, nil
         return previous
     end
     local data = setup.data
-    return {v = 1, startedAt = ctx.now or 0, x = setup.x, y = setup.y, z = setup.z, media = true,
+    return {v = 1, startedAt = ctx.now or 0, x = setup.x, y = setup.y, z = setup.z, index = setup.index, bag = bag or nil,
         on = try(data, "getIsTurnedOn") == true, channel = number(try(data, "getChannel")), volume = number(try(data, "getDeviceVolume"))}
+end
+
+-- Whether the device holds the tape of this title.
+function Media.holds(data, index)
+    return index ~= nil and try(data, "hasMedia") == true and number(try(data, "getMediaIndex")) == index
 end
 
 local function deviceAt(record)
@@ -251,10 +269,12 @@ local function deviceAt(record)
     return nil, nil, square
 end
 
--- What still differs from the receipt: the tape in it, the volume, the channel, on or off (in that order: volume and channel need
--- it on). Nil when it is as it was.
+-- What still differs from the receipt: this tape in it, the volume, the channel, on or off (in that order: volume and channel need
+-- it on); the device is touched only once this tape went into it (another player's is never taken out or switched off). Nil when it
+-- is as it was.
 local function owed(record, data)
-    if record.media and try(data, "hasMedia") == true then return "eject" end
+    if Media.holds(data, record.index) then record.inserted = true; return "eject" end
+    if not record.inserted then return nil end
     local on = try(data, "getIsTurnedOn") == true
     if on and math.abs(number(try(data, "getDeviceVolume")) - number(record.volume)) > 0.001 then return "volume" end
     if on and number(try(data, "getChannel")) ~= number(record.channel) then return "channel" end
@@ -262,14 +282,28 @@ local function owed(record, data)
     return nil
 end
 
+-- The tape back into the bag it came from, by title: the carried tape of this index in the main inventory, and the bag by its id.
+local function homeward(player, record)
+    if not record.bag or (record.done and record.done.home) then return nil end
+    local inventory, tape, bag = player:getInventory(), nil, nil
+    for _, entry in ipairs(Chores.carried(player).items) do
+        local item = entry.item
+        if entry.holder == inventory and not tape and try(item, "isRecordedMedia") == true
+                and number(try(item, "getRecordedMediaIndex")) == record.index then tape = item end
+        if Chores.idOf(item) == record.bag and instanceof(item, "InventoryContainer") then bag = try(item, "getInventory") end
+    end
+    if not tape or not bag then return nil end
+    return {phase = "media-restore", key = "home", kind = "home", once = true, message = "Putting the tape back in its bag.",
+        queue = function() ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, tape, inventory, bag)) end}
+end
+
 function Media.restore(ctx, record, options)
     if options and options.quick then return nil end
     local object, data, square = deviceAt(record)
     if not square then return {wait = true, message = "The TV or radio is out of the loaded world: it is put back as it was when it is in reach"} end
-    if not data then return nil end
-    local need = owed(record, data)
-    if not need then return nil end
     local player = ctx.player
+    local need = data and owed(record, data)
+    if not need then return homeward(player, record) end
     local messages = {eject = "Taking the tape out.", volume = "Setting the volume back.", channel = "Setting the channel back.",
         power = record.on and "Switching the TV or radio back on." or "Switching the TV or radio off."}
     return {phase = "media-restore", key = need, kind = need, message = messages[need],
@@ -286,6 +320,7 @@ function Media.liveState(_, record)
     local _, data = deviceAt(record)
     return {owed = data and owed(record, data) or nil}
 end
+
 
 function Media.differences(_, live)
     if live and live.owed then return {"The TV or radio could not be put back exactly as it was (" .. live.owed .. ")."} end

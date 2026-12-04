@@ -49,6 +49,8 @@ function CW.install(T, W, G, media)
     end
     -- Other players (a server): VehicleWork.near reads them.
     function getOnlinePlayers() return list(W.others) end
+    -- What the game drops from the hands before some actions (ISEquipWeaponAction.lua): here, an item marked heavy.
+    function isForceDropHeavyItem(item) return item ~= nil and item.heavy == true end
     function isServer() return false end
 
     -- ------------------------------------------------------------ farming
@@ -65,6 +67,7 @@ function CW.install(T, W, G, media)
     SFarmingSystem = {instance = system}
     farming_vegetableconf = {props = {
         Carrots = {seedName = "Base.CarrotSeed", vegetableName = "Base.Carrots", sowMonth = {3, 4, 5, 6}},
+        Corn = {seedName = "Base.Corn", vegetableName = "Base.Corn", sowMonth = {3, 4, 5, 6}},
         Barley = {seedName = "Base.BarleySheaf", seedTypes = {"Base.BarleySeed"}, vegetableName = "Base.BarleySheaf", sowMonth = {8, 9, 10}},
     }}
     ISFarmingMenu = {getWaterUsesInteger = function(item)
@@ -185,14 +188,27 @@ function CW.install(T, W, G, media)
     function ISPetAnimal:new(p, animal) local o = ISBaseTimedAction.new(self, p); o.animal = animal; return o end
     ISMilkAnimal = action("ISMilkAnimal")
     function ISMilkAnimal:isValid() return math.abs(self.character:getSquare():getX() - self.animal.x) < 3 end
-    function ISMilkAnimal:complete()
+    -- ISMilkAnimal: a pull at a time (milk), each asking the stress first: above 40 at Animal Care 7 or lower the cow runs off, the
+    -- milk is spilled and the bucket goes on the ground; a pull adds W.milkStress to the cow's stress (IsoAnimal.milkAnimal at low
+    -- levels). It stops when the bucket is full or the milk is under 0.1.
+    function ISMilkAnimal:milk()
         local fluid = self.bucket:getFluidContainer()
-        while self.animal.milk >= 0.1 - 1e-6 and fluid:getAmount() < fluid:getCapacity() do
-            self.animal.milk = self.animal.milk - 0.1
-            fluid.kind = "CowMilk"
-            fluid:adjustAmount(fluid:getAmount() + 0.1)
-            addXp(self.character, Perks.Husbandry, W.rand(2, 5))
+        if self.animal.stress > 40 and self.character:getPerkLevel(Perks.Husbandry) <= 7 then
+            fluid:adjustAmount(0)
+            T.remove(self.character:getInventory(), self.bucket)
+            G.lay(W, self.bucket, W.square(self.animal.x, self.animal.y, 0))
+            self:forceStop()
+            return
         end
+        if self.animal.milk < 0.1 - 1e-6 or fluid:getAmount() >= fluid:getCapacity() then self.ended = true; return end
+        self.animal.milk = self.animal.milk - 0.1
+        self.animal.stress = self.animal.stress + (W.milkStress or 0)
+        fluid.kind = "CowMilk"
+        fluid:adjustAmount(fluid:getAmount() + 0.1)
+        addXp(self.character, Perks.Husbandry, W.rand(2, 5))
+    end
+    function ISMilkAnimal:complete()
+        while not self.stopped and not self.ended do self:milk() end
         return true
     end
     function ISMilkAnimal:new(p, animal, bucket, right, all) local o = ISBaseTimedAction.new(self, p); o.animal, o.bucket = animal, bucket; return o end
@@ -243,6 +259,7 @@ function CW.install(T, W, G, media)
     end
     function ISWashClothing:new(p, sink, item) local o = ISBaseTimedAction.new(self, p); o.sink, o.item = sink, item; return o end
     ISWorldObjectContextMenu = {onWashClothing = function(p, sink, soaps, washList, single)
+        W.washSoaps = soaps
         if not luautils.walkAdj(p, sink:getSquare(), true) then return end
         washList = washList or {single}
         for _, item in ipairs(washList) do ISTimedActionQueue.add(ISWashClothing:new(p, sink, item)) end
@@ -422,6 +439,9 @@ function CW.animal(W, zone, spec)
     function animal:canBePet() return true end
     function animal:petTimerDone() return self.petReady end
     function animal:getBreed() return {getMilkType = function() return "CowMilk" end} end
+    function animal:getBehavior()
+        return {setBlockMovement = function(_, value) animal.blocked = value; if value then animal.blocks = (animal.blocks or 0) + 1 end end}
+    end
     zone.animals[#zone.animals + 1] = animal
     return animal
 end
@@ -484,6 +504,7 @@ function CW.device(W, x, y, spec)
     function data:getMediaType() return self.takes end
     function data:getIsTelevision() return self.tv end
     function data:hasMedia() return self.media ~= nil end
+    function data:getMediaIndex() return self.media and self.media:getRecordedMediaIndex() or -1 end
     function data:isPlayingMedia() return self.playing end
     function data:StartPlayMedia() if self.on and self.media and not self.playing then self.playing, self.line, self.counter = true, 0, 0 end end
     function data:StopPlayMedia() self.playing = false end
@@ -502,8 +523,10 @@ function CW.device(W, x, y, spec)
     return object, data
 end
 
--- A recorded tape (VHS, 1) or disc (0) whose lines carry these codes, in order.
+-- A recorded tape (VHS, 1) or disc (0) whose lines carry these codes, in order; each title has its own recorded media index.
+local titles, titleCount = {}, 0
 function CW.tape(T, G, id, codes, takes)
+    if not titles[id] then titleCount = titleCount + 1; titles[id] = titleCount end
     local item = G.item(T, takes == 0 and "Base.Disc_Retail" or "Base.VHS_Retail", {weight = 0.1, name = id})
     local lines = {}
     for index, code in ipairs(codes) do
@@ -516,6 +539,7 @@ function CW.tape(T, G, id, codes, takes)
     function item:isRecordedMedia() return true end
     function item:getMediaData() return data end
     function item:getMediaType() return takes or 1 end
+    function item:getRecordedMediaIndex() return titles[id] end
     item.tapeId, item.tapeCodes, item.takes = id, codes, takes
     return item
 end

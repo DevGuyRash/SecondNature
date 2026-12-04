@@ -2,5 +2,5 @@ name=Second Nature
 id=SecondNature
 loadModAfter=LifestyleHobbies
 description=Second Nature (formerly AutoMindful): Autopilot looks after your survivor while you play or are away, and trains skills for you. Yoga and Meditation with Lifestyle: Hobbies. Client scripts and one small shared file.
-modversion=0.24.0
+modversion=0.25.0
 versionMin=42.22

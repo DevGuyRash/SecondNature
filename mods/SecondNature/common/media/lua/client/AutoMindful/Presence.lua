@@ -77,7 +77,9 @@ function Presence.observe(player, now)
         e.input, e.act, e.pinned = now, now, nil
         return
     end
-    if player:pressedMovement(true) or player:isAiming() or player:isAttacking() or joypadActive(player) then
+    -- Aim that Movement's own walk forces is not the player at the controls.
+    local ownAim = require("AutoMindful/Movement").forcedAim[player] == true
+    if player:pressedMovement(true) or (player:isAiming() and not ownAim) or player:isAttacking() or joypadActive(player) then
         e.input, e.act, e.pinned = now, now, nil
         return
     end

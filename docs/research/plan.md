@@ -422,13 +422,13 @@ Levels are the survivor's current level. For the crafting skills each row is wha
 | Nimble | 0-10 | aim-walk while pathing, if the pathfinder moves an aiming survivor; walking in combat stance without aiming earns nothing | weapon, cleared room | nothing | spike, attended only | 12 |
 | Aiming | | not automated | | | | none |
 | Axe, Long Blunt, Short Blunt, Long Blade, Short Blade, Spear | | not automated | | | | none |
-| Sneaking, Lightfooted | | not automated | | | | none |
+| Sneaking, Lightfooted | | not automated: the XP needs zombies in the player's line of sight that have not noticed the survivor, which cannot be made safe or AFK-proof (see 5.3) | | | | none |
 
 ### 5.3 Infeasible, and the reasonable alternative
 
 - Aiming: XP needs a hit on a living target, every shot uses ammo, and gunfire is heard 120 to 200 tiles away (`rules-physical-combat.md`). The user's idea (stand over a downed zombie and shoot its feet) is valid in the rules, but a downed zombie gets up and shooting is the loudest thing in the game, so it cannot be left alone. Alternative: Aiming books through the Books engine (they multiply XP the player earns in real fights), and Reloading between the player's own shots.
 - Melee skills: XP only per hit on a living character (`XpUpdate.lua:50-107`), with weapon wear and noise. Alternative: Long Blade books, and weapon repair through Maintenance.
-- Sneaking, Lightfooted: XP only inside the zombie spotting test. Nothing offered.
+- Sneaking, Lightfooted: XP only inside the zombie spotting test (`IsoZombie.spottedNew`): each zombie it is called for rolls 1 in 1100 times the game's inverse speed multiplier a frame for Sneaking and again for Lightfooted while the survivor sneaks, has just moved and is neither seen nor could be seen. That is about 1.6 raw XP a real minute a zombie at 30 frames a second and normal speed, each skill, so it scales with the zombies. The test is reached from `IsoPlayer.updateLOS` only for zombies on squares the player's line of sight reaches, so zombies behind walls or on another floor pay nothing (read from the bytecode); the XP is paid by zombies in view that have not noticed the survivor, which is neither safe nor AFK-proof. Nothing offered (0.25.0 built a wall-hiding sneak practice and removed it for this reason).
 - First Aid beyond the bandage latch, Trapping as a loop, Foraging and Tracking unattended: see their rows.
 
 ### 5.4 Where the guide and the game code disagree
@@ -648,7 +648,8 @@ Answered by the user (2026-12-02): the plan is approved, build R1 then R2 in ord
 - Fitness: queuing without the panel; decay timer at 10.
 - CraftKit: reading XP awards and tool flags from `CraftRecipe`; whether loop recipes with Lua callbacks change outputs; condition loss on the user's tire loop when that mod is installed.
 - Mechanics: the success-chance API and the 24-hour record on a client.
-- Sprinting and Nimble: whether forced run moves at run speed and earns XP through the pathfinder; whether a client earns movement XP at all (`OnPlayerMove` fires only in single player in this build).
+- Sprinting and Nimble (answered in 0.25.0, stagehand loopback, Build 42.22.2): the pathfinder moves a survivor at walking speed (1.9 tiles a second) whatever `setForceRun`, `setForceSprint`, `setForceAim`, `setRunning` or `setPathfindRunning` say, because IsoPlayer rebuilds run, sprint and aim from its input state every frame. `setAutoWalk` with `setAutoWalkDirection` takes a direction like an input, and with `setForceSprint` set each frame the survivor really sprints (4.5 tiles a second, Endurance 1.0 to 0.75 in 15 s); `setForceAim` with it aims on about a sixth of the frames. A loopback client earned no Sprinting XP in 4.5 minutes of sprinting (`OnPlayerMove` is fired only where there is no network), so both are single player only; in a single-player session the same walks earned Sprinting XP (2 in 95 s, with Fitness) and Nimble XP (1 in 105 s, the roll's expectation at a sixth of the frames aimed). `setSneaking` is followed by the pathfinder (1.3 tiles a second).
+- Sneaking and Lightfooted (0.25.0, read from the bytecode; single player showed zombies in plain view beside the survivor paying Lightfooted XP, and the run with zombies only behind walls was cut short when the survivor died): `IsoZombie.spottedNew` is reached from `IsoPlayer.updateLOS` through `TestZombieSpotPlayer`, which it calls only for a zombie whose square the player's line of sight reaches (`isCouldSee`, or `canSee`). A zombie a wall hides, or one on another floor, is never tested, so it pays nothing; the XP comes from zombies in view that do not notice the survivor. The XP branch of `spottedNew` runs only in single player or on a server (a client skips it), and the zombies near a loopback client are simulated by that client.
 - Real hunger drift while meditating, so the forecast's buffer is honest.
 
 ### 9.3 Risks

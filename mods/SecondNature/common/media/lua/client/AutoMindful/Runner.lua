@@ -106,6 +106,14 @@ end
 -- The native practice an entry runs: Nimble has none of its own, Yoga trains it.
 local function nativeOf(def) return def.via or def.id end
 
+-- Whether the survivor is moving or aimed because the plan's own walk (Sprinting, Aim-walk) is making it so:
+-- the Controller does not take that for the player walking off or aiming.
+function Runner.ownWalk(state)
+    local work = state and state.plan and state.plan.current
+    local def = work and Registry.get(work.id)
+    return def ~= nil and def.walks == true
+end
+
 -- Whether it could be started now and why not: the skill has to exist and have levels left.
 function Runner.admit(player, id, fresh)
     local def = Registry.get(id)

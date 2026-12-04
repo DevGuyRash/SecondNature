@@ -1028,7 +1028,7 @@ local function excursionMotion(player, state)
     if player:pressedMovement(false) or player:pressedCancelAction() then return false end
     local current = queueFor(player)[1]
     -- Our own care action moving the survivor is not the player walking off.
-    if current and current.autoMindfulOwner == state and fixtureCare[state.phase] then return true end
+    if current and current.autoMindfulOwner == state and (fixtureCare[state.phase] or Runner.ownWalk(state)) then return true end
     -- The kitchen walks to the stove and back without a trip of its own, and
     -- first aid to a first aid kit and back to its shelf.
     if not (state.excursion or state.phase == "kitchen" or state.phase == "firstaid" or state.closing or state.shelter and state.shelter.walked) then return false end
@@ -1097,7 +1097,7 @@ unsafeReason = function(player, state)
     -- whichever of the two the game reports first; holding it is.
     local inspecting = ActionYield.contextOpen(player)
     if state then state.contextVisible = inspecting end
-    if player:isAiming() or (player:pressedAim() and not inspecting and not (state and state.inspectingUI)) then
+    if (player:isAiming() and not Runner.ownWalk(state)) or (player:pressedAim() and not inspecting and not (state and state.inspectingUI)) then
         if not state then return "Stop aiming before starting training." end
         local now = getTimestampMs()
         if not state.aimStarted or now < state.aimStarted then state.aimStarted = now end
@@ -1183,7 +1183,7 @@ function Controller.recoveryInterruption(player,state,queue)
     if held and (not walking or clock>=held.untilMs or clock<held.untilMs-3000) then state.dangerHeld,held=nil,nil end
     if walking and held then return held.text,"recovery-danger" end
     if walking then return "Autopilot is waiting for your movement to settle.","walking" end
-    if player:isAiming() or (player:pressedAim() and not state.contextVisible and not state.inspectingUI) then
+    if (player:isAiming() and not Runner.ownWalk(state)) or (player:pressedAim() and not state.contextVisible and not state.inspectingUI) then
         return "Autopilot is waiting for you to stop aiming.","manual-input"
     end
     if player:isAttacking() then return "Autopilot is waiting for your attacks to finish.","manual-input" end
@@ -5478,10 +5478,11 @@ function Controller.watchPlan(player,state,queue,now,urgent,bedtime)
         clearOwned(player,state)
         return nil
     end
-    if state.contextVisible then return nil end
-    -- An exercise in progress ends on pain, and idle training ends the moment the player is back at the controls.
+    -- A safety stop (pain, Endurance) and urgent care hold even with a menu or map open: it pauses only new work.
     local def=Registry.get(work.id)
-    if def and def.holds and def.holds(player) then return "work-held" end
+    if def and def.holds and def.holds(player,state.plan) then return "work-held" end
+    if state.contextVisible then return urgent and Controller.planNeed(player,state,now,urgent,bedtime) or nil end
+    -- Idle training ends the moment the player is back at the controls.
     if state.plan.explicit==false and not Recovery.permit(player,state,"idle",now) then return "player-present" end
     return Controller.planNeed(player,state,now,urgent,bedtime)
 end

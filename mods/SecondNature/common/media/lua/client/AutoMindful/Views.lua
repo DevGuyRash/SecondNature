@@ -246,7 +246,7 @@ function Views.planEditor(window, rows)
         local entry = row.entry
         if row.ok then
             rows[#rows + 1] = {kind="setting", label=entry.title .. (at[entry.id] and ("  (" .. at[entry.id] .. ")") or ""), tip=entry.summary,
-                toggle=at[entry.id] ~= nil, onClick=function() window:togglePlanned(entry.id) end}
+                icon=Theme.icon(entry.icon), toggle=at[entry.id] ~= nil, onClick=function() window:togglePlanned(entry.id) end}
             if at[entry.id] then
                 rows[#rows + 1] = {kind="setting", label="    Train to level", value=tostring(draft.goals[entry.id] or 10),
                     tip="Click to change: each click goes up one level, from 10 back to 1.",
@@ -254,7 +254,7 @@ function Views.planEditor(window, rows)
             end
         else
             rows[#rows + 1] = {kind="setting", label=entry.title, value=row.reason or "Cannot be started now", valueColor=colors.warn,
-                disabled=true, onClick=function() end}
+                icon=Theme.icon(entry.icon), disabled=true, onClick=function() end}
         end
     end
     if #draft.ids > 1 then

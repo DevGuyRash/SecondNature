@@ -21,8 +21,8 @@ Movement.tired, Movement.rested = 0.6, 0.9
 Movement.radius = 30
 -- Whether a client earns movement XP (the loopback check says no).
 Movement.clientEarns = false
--- Loops queued at once: the walk ends sooner when Endurance says so.
-Movement.loops = 30
+-- A batch is about this long (real seconds): then the plan's scheduler chooses again.
+Movement.batchSeconds = 60
 
 local function number(value) return tonumber(tostring(value)) or 0 end
 
@@ -58,13 +58,19 @@ local function squareAt(x, y, z)
     return cell and cell:getGridSquare(x, y, z)
 end
 
--- Open floor from one square to the next: no wall, door, window, furniture or stairs between.
+-- A square the survivor may cross: a solid floor under it (not a stairwell opening or a missing floor) and no fire on it.
+local function safe(square)
+    local ok, good = pcall(function() return square:TreatAsSolidFloor() and not square:haveFire() end)
+    return ok and good == true
+end
+
+-- Open floor from one square to the next: no wall, door, window, furniture or stairs between, and safe to stand on.
 local function open(from, to)
     if not from or not to then return false end
     local ok, free = pcall(function()
         return to:isFree(false) and not to:HasStairs() and not from:isBlockedTo(to) and not from:isDoorTo(to) and not from:isWindowTo(to)
     end)
-    return ok and free == true
+    return ok and free == true and safe(to)
 end
 
 local function indoors(square)
@@ -125,6 +131,9 @@ end
 -- How close to the end of a leg the survivor turns: a sprint cannot stop on a point.
 Movement.turn = {sprint = 1.5, aim = 0.7}
 
+-- Survivors whose aim our own walk is forcing: Presence does not take that for the player at the controls.
+Movement.forcedAim = {}
+
 -- The auto-walk action: `legs` legs between the two squares of the line, then done. `want` is "sprint" or "aim".
 local function moveClass()
     if Movement.Action then return Movement.Action end
@@ -133,12 +142,15 @@ local function moveClass()
     function class:new(player, line, legs, want)
         local o = ISBaseTimedAction.new(self, player)
         o.line, o.legs, o.want, o.leg, o.maxTime = line, legs, want, 1, -1
+        -- Where it began: a finished batch walks back there.
+        o.home = {x = player:getX(), y = player:getY()}
         o.stopOnAim, o.stopOnWalk, o.stopOnRun = false, false, false
         return o
     end
     function class:isValid() return true end
     function class:clear()
         local player = self.character
+        Movement.forcedAim[player] = nil
         pcall(function() player:setAutoWalk(false) end)
         pcall(function() player:setForceSprint(false) end)
         pcall(function() player:setForceAim(false) end)
@@ -147,16 +159,27 @@ local function moveClass()
         local player, line = self.character, self.line
         -- As the stock path action does: the player at the controls ends it.
         if player:pressedMovement(false) or player:pressedCancelAction() then self:forceStop() return end
+        local homing = self.leg > self.legs
         local goal = self.leg % 2 == 1 and line.b or line.a
-        local dx, dy = goal:getX() + 0.5 - player:getX(), goal:getY() + 0.5 - player:getY()
+        local tx, ty = goal:getX() + 0.5, goal:getY() + 0.5
+        if homing then tx, ty = self.home.x, self.home.y end
+        local dx, dy = tx - player:getX(), ty - player:getY()
         local distance = math.sqrt(dx * dx + dy * dy)
-        if distance < Movement.turn[self.want] then
+        if homing then
+            if distance < 0.4 then self:forceComplete() return end
+        elseif distance < Movement.turn[self.want] then
             self.leg = self.leg + 1
-            if self.leg > self.legs then self:forceComplete() return end
+            -- Each leg looks at the square it goes to: a fire or a missing floor ends the walk where it stands.
+            local nextGoal = self.leg % 2 == 1 and line.b or line.a
+            if not safe(nextGoal) then self:forceComplete() return end
         end
         if distance > 0 then player:setAutoWalkDirection(Vector2.new(dx / distance, dy / distance)) end
         player:setAutoWalk(true)
-        if self.want == "sprint" then player:setForceSprint(true) else player:setForceAim(true) end
+        -- Walking home is a plain walk, so that it stops on the square.
+        if homing then
+            player:setForceSprint(false); player:setForceAim(false); Movement.forcedAim[player] = nil
+        elseif self.want == "sprint" then player:setForceSprint(true)
+        else player:setForceAim(true); Movement.forcedAim[player] = true end
     end
     function class:stop() self:clear(); ISBaseTimedAction.stop(self) end
     function class:perform() self:clear(); ISBaseTimedAction.perform(self) end
@@ -178,7 +201,9 @@ function Movement.step(ctx, setup, spec)
     return {phase = spec.phase, message = setup.label .. ".", unitMs = 600,
         queue = function()
             local class = moveClass()
-            if class then ISTimedActionQueue.add(class:new(player, line, Movement.loops * 2, spec.want)) end
+            -- About a minute of legs, then the plan chooses again; the walk ends back on the square it began on.
+            local legs = math.max(2, math.ceil(Movement.batchSeconds * Movement.speed[spec.want] / math.max(1, line.length)))
+            if class then ISTimedActionQueue.add(class:new(player, line, legs, spec.want)) end
         end,
         progress = function() return math.floor(tiles()) end,
         units = function() return math.floor(tiles() / math.max(1, line.length) + 0.5) end,
@@ -187,13 +212,17 @@ end
 
 -- ------------------------------------------------------------------ jogging: Endurance up and down
 
--- Resting after a jog until Endurance is back (the plan's rule), and true while it is.
-function Movement.resting(player, plan)
+-- A sprint starts at 0.9 or more and is held at 0.6 or less (the plan's rule), so the rest between is read from Endurance
+-- itself and survives a save and a load. True while Endurance is below the level a sprint starts at.
+function Movement.resting(player)
     local endurance = Endurance.read(player)
-    if not endurance or not plan then return false end
-    if endurance <= Movement.tired then plan.jogResting = true
-    elseif endurance >= Movement.rested then plan.jogResting = nil end
-    return plan.jogResting == true
+    return endurance ~= nil and endurance < Movement.rested
+end
+
+-- True once Endurance has fallen to where a sprint stops.
+function Movement.tiredNow(player)
+    local endurance = Endurance.read(player)
+    return endurance ~= nil and endurance <= Movement.tired
 end
 
 -- The chance a leg of `length` tiles pays XP at `tilesPerSecond`: one roll a real second at 1 in 20 (isRandXp), of which only

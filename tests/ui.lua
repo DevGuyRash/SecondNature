@@ -1072,6 +1072,7 @@ do
     click(window, setting(window, "Plan several activities"))
     assert(#rows(window, "job") == 0 and button(window, "Start plan") and button(window, "Cancel"), "the editor replaces the Start list")
     assert(planRow("Reloading") and planRow("Meditation") and planRow("Yoga") and not planRow("Reloading").toggle, "every activity, none ticked")
+    assert(planRow("Reloading").icon and planRow("Meditation").icon, "each activity shows its icon, like the Start rows")
     assert(not planRow("Choose the next by"), "no choice of order for one entry or none")
     assert(setting(window, "Plan several activities") == nil, "inside the editor")
     click(window, button(window, "Start plan"))

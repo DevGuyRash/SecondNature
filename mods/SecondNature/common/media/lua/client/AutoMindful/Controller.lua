@@ -5478,10 +5478,11 @@ function Controller.watchPlan(player,state,queue,now,urgent,bedtime)
         clearOwned(player,state)
         return nil
     end
-    if state.contextVisible then return nil end
-    -- An exercise in progress ends on pain, and idle training ends the moment the player is back at the controls.
+    -- A safety stop (pain, Endurance) and urgent care hold even with a menu or map open: it pauses only new work.
     local def=Registry.get(work.id)
     if def and def.holds and def.holds(player,state.plan) then return "work-held" end
+    if state.contextVisible then return urgent and Controller.planNeed(player,state,now,urgent,bedtime) or nil end
+    -- Idle training ends the moment the player is back at the controls.
     if state.plan.explicit==false and not Recovery.permit(player,state,"idle",now) then return "player-present" end
     return Controller.planNeed(player,state,now,urgent,bedtime)
 end

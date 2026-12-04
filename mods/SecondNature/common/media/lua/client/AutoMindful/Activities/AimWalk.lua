@@ -6,7 +6,7 @@ local Movement = require "AutoMindful/Movement"
 return {
     id = "aimwalk", kind = "training", title = "Aim-walk", skills = {"Nimble"},
     color = {r = 0.55, g = 0.80, b = 0.50, a = 1}, icon = "AimWalk", iconStock = "Item_Dart",
-    listed = false, exposure = "moving", unattended = true, minTurnMs = 1000, walks = true,
+    listed = false, exposure = "moving", unattended = false, minTurnMs = 1000, walks = true,
     summary = "Walks back and forth indoors while aimed, for Nimble. Single player only, and slow: the game aims the survivor on a sixth of its frames.",
     admit = function() local why = Movement.unavailable(); return why == nil, why end,
     ready = function(ctx)

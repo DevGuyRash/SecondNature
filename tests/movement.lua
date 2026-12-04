@@ -62,6 +62,8 @@ local function squareOf(x, y)
         function square:isBlockedTo(other) return world.blocked[self.x .. "," .. self.y .. ">" .. other:getX() .. "," .. other:getY()] == true end
         function square:isDoorTo() return false end
         function square:isWindowTo() return false end
+        function square:TreatAsSolidFloor() return not (world.noFloor and world.noFloor[self.x .. "," .. self.y]) end
+        function square:haveFire() return world.fire ~= nil and world.fire[self.x .. "," .. self.y] == true end
         function square:getRoom() return world.indoor(self.x, self.y) and {} or nil end
         world.squares[key] = square
     end
@@ -258,6 +260,74 @@ test("the player at the controls ends the sprint and the aimed walk, as the stoc
     stopAll(p)
 end)
 
+test("a batch is about a minute of legs and ends on the square it began on; a walk never crosses a missing floor or a fire", function()
+    reset()
+    buildWorld(hallway)
+    local p = survivor({x = 4.5})
+    start(p, "aimwalk")
+    local walk
+    assert(until_(p, function() walk = head(p); return walk and walk.Type == "SNMoveAction" and walk.action end, 60), "the walk began")
+    -- A leg of at most 8 tiles at 1.1 tiles a second: a minute is at most 11 legs, not the 60 of a fixed batch.
+    assert(walk.legs <= 11 and walk.legs >= 8, "about a minute of legs: " .. walk.legs)
+    assert(until_(p, function() return head(p) ~= walk end, 3000), "the batch ended by itself")
+    assert(not walk.stopped and math.abs(p.x - 4.5) < 0.6 and math.abs(p.y - 0.5) < 0.6, "back where it began: " .. p.x .. "," .. p.y)
+    stopAll(p)
+    for _, case in ipairs({{"noFloor", "a stairwell opening"}, {"fire", "a fire"}}) do
+        reset()
+        buildWorld(hallway)
+        world[case[1]] = {["8,0"] = true}
+        local q = survivor({x = 2.5})
+        start(q, "sprinting")
+        local first
+        assert(until_(q, function() first = head(q); return first and first.Type == "SNMoveAction" and first.action end, 60), "it began")
+        assert(first.line.b:getX() <= 7 and first.line.a:getX() <= 7, case[2] .. " at x = 8 ends the line before it: " .. first.line.b:getX())
+        stopAll(q)
+    end
+end)
+
+test("the survivor's own forced aim is not the player at the controls, and a sprint rests until 0.9 whatever was saved", function()
+    reset()
+    buildWorld(hallway)
+    local p = survivor({x = 4.5})
+    start(p, "aimwalk")
+    until_(p, function() local a = head(p); return a and a.Type == "SNMoveAction" and a.action end, 60)
+    local quiet = Presence.aloneMs(p, T.now)
+    p.aiming = true
+    Presence.observe(p, T.now)
+    assert(Presence.aloneMs(p, T.now) >= quiet, "aim forced by the walk leaves the away clock alone")
+    stopAll(p)
+    Presence.touch(p, T.now - 100000)
+    p.aiming = true
+    Presence.observe(p, T.now)
+    assert(Presence.aloneMs(p, T.now) == 0, "the player's own aim still counts")
+    -- A new plan (a load) at Endurance 0.8: no sprint until 0.9; at 0.95 it sprints.
+    reset()
+    local q = survivor({x = 2.5, endurance = 0.8})
+    start(q, "sprinting")
+    for _ = 1, 20 do frame(q, 0.2) end
+    for _, name in ipairs(q.history) do assert(name ~= "SNMoveAction", "no sprint at 0.8 after a load") end
+    assert(C.status(q).plan.entries[1].status == "waiting", "waiting for Endurance")
+    stopAll(q)
+    local r = survivor({x = 2.5, endurance = 0.95})
+    start(r, "sprinting")
+    assert(until_(r, function() local a = head(r); return a and a.Type == "SNMoveAction" and a.action end, 60), "it sprints from 0.95")
+    stopAll(r)
+end)
+
+test("the Endurance stop holds with a menu or map open", function()
+    reset()
+    buildWorld(hallway)
+    local p = survivor({x = 2.5})
+    start(p, "sprinting")
+    local walk
+    assert(until_(p, function() walk = head(p); return walk and walk.Type == "SNMoveAction" and walk.action end, 60), "the sprint began")
+    p.contextOpen = true
+    p.values.ENDURANCE = 0.55
+    assert(until_(p, function() return head(p) ~= walk end, 20), "stopped at 0.6 although a menu is open")
+    p.contextOpen = false
+    stopAll(p)
+end)
+
 test("Sprinting needs a line: a 3 by 3 room has none, and the row says why; a longer hall does", function()
     reset()
     buildWorld(function(x, y) return x >= 0 and x <= 2 and y >= 0 and y <= 2 end)
@@ -302,9 +372,9 @@ test("Aim-walk: walks the line with the game's force-aim and earns Nimble at its
     assert(until_(p, function() walk = head(p); return walk and walk.Type == "SNMoveAction" and walk.action end, 60), "the aimed walk began")
     assert(walk.want == "aim" and walk.line.length >= 4 and walk.line.length <= 8, "a line of 4 to 8 tiles: " .. walk.line.length)
     local t0 = T.now
-    assert(until_(p, function() return (T.now - t0) / 1000 >= 120 end, 2000), "two minutes of walking")
-    -- Aimed one frame in six: 0.05 a second x 1/6 x 120 s = 1 Nimble XP.
-    assert(p.xpOf.Nimble >= 1 and p.xpOf.Nimble <= 2, "Nimble XP at a sixth of the rolls: " .. p.xpOf.Nimble)
+    assert(until_(p, function() return (T.now - t0) / 1000 >= 240 end, 4000), "four minutes of walking")
+    -- Aimed one frame in six: 0.05 a second x 1/6 x 240 s = 2 Nimble XP (a batch's walk home is not aimed).
+    assert(p.xpOf.Nimble >= 1 and p.xpOf.Nimble <= 3, "Nimble XP at a sixth of the rolls: " .. p.xpOf.Nimble)
     assert(p.x >= 0 and p.x <= 10, "inside the hall: " .. p.x)
     stopAll(p)
     assert(not p.forceAim and p.autoWalk == false, "aim and auto-walk are cleared")

@@ -6,17 +6,17 @@ local Movement = require "AutoMindful/Movement"
 return {
     id = "sprinting", kind = "training", skills = {"Sprinting"},
     color = {r = 0.90, g = 0.62, b = 0.38, a = 1}, icon = "Sprinting", iconStock = "Item_ShoesRunningBlue",
-    exposure = "moving", unattended = true, minTurnMs = 1000, walks = true,
+    exposure = "moving", unattended = false, minTurnMs = 1000, walks = true,
     summary = "Sprints back and forth along a hallway indoors until Endurance is at 0.6, then lets the plan rest until it is back at 0.9. Single player only.",
     admit = function() local why = Movement.unavailable(); return why == nil, why end,
     ready = function(ctx)
         local why = Movement.unavailable() or Movement.blocked(ctx.player)
         if why then return false, why end
-        if Movement.resting(ctx.player, ctx.plan) then return false, "Resting until Endurance is back at " .. Movement.rested .. "." end
+        if Movement.resting(ctx.player) then return false, "Resting until Endurance is back at " .. Movement.rested .. "." end
         return true
     end,
-    holds = function(player, plan) return Movement.resting(player, plan) and "tired" or Movement.blocked(player) end,
-    recovers = function(player, plan) return Movement.resting(player, plan) end,
+    holds = function(player) return Movement.tiredNow(player) and "tired" or Movement.blocked(player) end,
+    recovers = function(player) return Movement.resting(player) end,
     methods = {{
         id = "sprint", label = "Sprint back and forth", noXp = "sprinting",
         choose = function(ctx)

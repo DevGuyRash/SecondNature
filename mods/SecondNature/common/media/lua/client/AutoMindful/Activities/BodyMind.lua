@@ -4,25 +4,12 @@
 -- (Exercise.yogaHold); Sprinting while Endurance is above 0.6 (it rests until 0.9); Meditation while Endurance recovers
 -- (Runner.restFill, and a turn of its own in the cycle). The existing plan runner does the choosing: entries take turns in this
 -- order, one that cannot run yet is passed over and keeps its turn (TrainingCycle.pick), so Yoga goes first whenever it can.
--- Without Lifestyle it is Fitness, Strength, Sprinting and Nimble (walked aimed), with Reloading when a gun or magazine is carried,
--- and a book fills the waits as in any plan. Sprinting and the aimed walk are left out where movement XP is not earned (on a
+-- Without Lifestyle it is Fitness, Strength, Sprinting and Nimble (walked aimed), and a book fills the waits as in any plan. Sprinting and the aimed walk are left out where movement XP is not earned (on a
 -- server). Fitness is left out while the weight rule holds Fitness XP, which would refuse the whole plan (Strength then trains
 -- with push-ups).
 local Tiers = require "AutoMindful/TierTargets"
 local Exercise = require "AutoMindful/Exercise"
-local Firearms = require "AutoMindful/Firearms"
 local Movement = require "AutoMindful/Movement"
-
--- Whether something carried can be reloaded for practice (the same three ways the Reloading entry tries).
-local function reloadable(player)
-    local ctx = {player = player, level = 0, cache = {}}
-    local ok, found = pcall(function()
-        for _, method in ipairs({Firearms.looseSetup, Firearms.fillSetup, Firearms.insertSetup}) do
-            if method(ctx) then return true end
-        end
-    end)
-    return ok and found == true
-end
 
 return {
     id = "bodymind", kind = "training", title = "Body and mind",
@@ -37,7 +24,6 @@ return {
             if fitness then ids[#ids + 1] = "fitness" end
             ids[#ids + 1] = "strength"
             if moves then ids[#ids + 1] = "sprinting"; ids[#ids + 1] = "aimwalk" end
-            if reloadable(player) then ids[#ids + 1] = "reloading" end
             return table.concat(ids, ",") .. "|alternate"
         end
         return "yoga,nimble," .. (fitness and "fitness," or "") .. "strength," .. (moves and "sprinting," or "") .. "meditation|alternate"

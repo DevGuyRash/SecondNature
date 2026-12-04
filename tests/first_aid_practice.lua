@@ -76,7 +76,7 @@ local function newPart(name, index)
     function b:isDeepWounded() return self:deepWounded() end
     function b:getDeepWoundTime() return self.deep end
     function b:stitched() return self.stitches == true and not self.cover end
-    function b:getStitchTime() return self.stitches and 5 or 0 end
+    function b:getStitchTime() return self.stitches and (self.stitchTime or 5) or 0 end
     for _, method in ipairs({"getScratchTime", "getCutTime", "getBiteTime", "getBurnTime", "getFractureTime", "getSplintFactor",
             "getWoundInfectionLevel", "getPlantainFactor", "getComfreyFactor", "getGarlicFactor", "getAdditionalPain", "getStiffness"}) do
         b[method] = function() return 0 end
@@ -118,7 +118,10 @@ end
 -- gets one (the game picks a foot at random each update; the first such foot is where a run of picks lands within a few updates).
 local function feet(p)
     local shoes = p.worn.Shoes
-    if shoes then return end
+    if shoes and not shoes.broken then return end
+    -- A server sends the cut a moment later: W.cutDelay updates go by first, W.noCut never cuts.
+    if W.noCut then return end
+    if W.cutDelay and W.cutDelay > 0 then W.cutDelay = W.cutDelay - 1; return end
     local square = p:getSquare()
     if not (square and square.glass) then return end
     for _, name in ipairs({"Foot_L", "Foot_R"}) do
@@ -146,7 +149,7 @@ local function item(full, spec)
     function i:IsDrainable() return spec.drainable == true end
     function i:getAlcoholPower() return spec.alcoholPower or 0 end
     function i:getCurrentUsesFloat() return 1 end
-    function i:isBroken() return false end
+    function i:isBroken() return self.broken == true end
     function i:isEquipped() return false end
     function i:getAttachedSlot() return -1 end
     function i:isWorn() return self.worn == true end
@@ -183,8 +186,8 @@ ISDisinfect = {new = function(_, doctor, patient, it, part)
     return T.action(doctor, "ISDisinfect", function() part.alcohol = (part.alcohol or 0) + it:getAlcoholPower() end)
 end}
 ISStitch = {new = function(_, doctor, patient, it, part, doIt)
-    return T.action(doctor, "ISStitch", function()
-        if part.stitchLatch then addXp(doctor, Perks.Doctor, 15); part.stitchLatch = false end
+    return T.action(doctor, doIt and "ISStitch" or "ISUnstitch", function()
+        if doIt and part.stitchLatch then addXp(doctor, Perks.Doctor, 15); part.stitchLatch = false end
         part.stitches = doIt
         -- BodyPart.setStitched(true): bleeding and the deep wound end.
         if doIt then part.blood, part.deep = false, 0 end
@@ -202,7 +205,11 @@ end}
 ISWearClothing = {new = function(_, p, it)
     local a = T.action(p, "ISWearClothing", function() p.worn[it.slot] = it; it.worn = true end)
     a.item = it
-    function a:isValid() return p:getInventory():contains(it) end
+    -- ISWearClothing:isValid: carried and not broken (W.refuseWear: the game refuses that many tries first).
+    function a:isValid()
+        if W.refuseWear and W.refuseWear > 0 then W.refuseWear = W.refuseWear - 1; return false end
+        return p:getInventory():contains(it) and not it.broken
+    end
     return a
 end}
 
@@ -251,6 +258,8 @@ local function survivor(spec)
     local moodles = p.getMoodles
     function p:getMoodles() local m = moodles(self); m.Update = function() end; return m end
     for _, name in ipairs({"SetVariable", "faceThisObject", "facePosition", "setMetabolicTarget", "playSound", "reportEvent"}) do p[name] = function() end end
+    local stats = p.getStats
+    function p:getStats() local s = stats(self); s.getNumVeryCloseZombies = function() return p.close or 0 end; return s end
     function p:isTurning() return false end
     function p:shouldBeTurning() return false end
     p.inventory.Remove = function(self, it) T.remove(self, it) end
@@ -264,12 +273,12 @@ local function survivor(spec)
     return p
 end
 
--- What the glass loop and its patch-up take: tweezers, two suture needles, alcohol wipes, four bandages.
+-- What the glass loop and its patch-up take: tweezers, two suture needles, alcohol wipes, seven bandages (two beyond the last five).
 local function kit(p)
     T.add(p.inventory, item("Base.Tweezers", {name = "Tweezers"}))
     for _ = 1, 2 do T.add(p.inventory, item("Base.SutureNeedle", {name = "Suture Needle"})) end
     T.add(p.inventory, item("Base.AlcoholWipes", {name = "Alcohol Wipes", drainable = true, alcoholPower = 4}))
-    for _ = 1, 4 do T.add(p.inventory, bandage()) end
+    for _ = 1, 7 do T.add(p.inventory, bandage()) end
 end
 
 -- A schoolbag in the main inventory, its own container inside it.
@@ -289,6 +298,7 @@ local function reset()
     IdleTraining.reload()
     W.squares, W.traps, W.walked, W.cuts, W.onCut = {}, {}, 0, 0, nil
     W.unreachable, G.loaded = nil, 48
+    W.refuseWalk, W.refuseWear, W.noCut, W.cutDelay = nil, nil, nil, nil
     W.roll = function() return 1 end
     options.bandage, options.glass, options.health = false, false, 80
     W.present = true
@@ -412,17 +422,39 @@ end)
 
 -- The glass loop ------------------------------------------------------------------------------------------------------------------
 
-test("the glass loop: socks and shoes off, glass out until health 80, step off, the same socks and shoes on, then patched once", function()
+-- ISWalkToTimedAction:isValid refuses a square it cannot get to (W.unreachable), and every walk while W.refuseWalk is set (as the
+-- stock walk does on fast-forward above speed 2).
+local walkTo = ISWalkToTimedAction.new
+ISWalkToTimedAction.new = function(self, p, square)
+    local a = walkTo(self, p, square)
+    function a:isValid()
+        if W.refuseWalk then return false end
+        return not (W.unreachable and W.unreachable[square:getX() .. ":" .. square:getY()])
+    end
+    return a
+end
+local advance = Books.advance
+local function round(p) return GlassLoop.round(p) end
+local function stopped(p) local r = round(p); return r ~= nil and r.stop ~= nil end
+-- A glass round on (102, 100), the survivor at (100, 100): the clear square beside it is (101, 100).
+local function glassRound(spec)
     reset()
+    Books.advance = advance
     options.glass = true
-    local p = survivor()
+    if spec and spec.health then options.health = spec.health end
+    local p = survivor(spec)
     kit(p)
     glassAt(102, 100)
+    return p
+end
+
+test("the glass loop: walk beside the glass, shoes and socks off there, glass out until health 80, shoes and socks on, step off, patched", function()
+    local p = glassRound()
     start(p, "firstaid|alternate")
     -- By hand: stepping on cuts both feet (100 - 8 = 92); each pull cuts that foot again (88, 84, 80); at 80 the round stops after
     -- three pulls, 45 XP, five cuts.
-    assert(until_(p, function() local round = GlassLoop.round(p); return round ~= nil and round.stop ~= nil end, 400), "the round stops: " .. history(p))
-    assert(GlassLoop.round(p).stop == "health is down to 80", GlassLoop.round(p).stop)
+    assert(until_(p, function() return stopped(p) end, 400), "the round stops: " .. history(p))
+    assert(round(p).stop == "health is down to 80", round(p).stop)
     assert(p.xpOf.Doctor == 45 and W.cuts == 5, "three pulls: " .. p.xpOf.Doctor .. " XP, " .. W.cuts .. " cuts")
     -- Only glass out between pulls, though Autopilot's first aid is on and the feet bleed: no dressing, disinfecting or stitching.
     assert(Options.firstAid() == true)
@@ -430,13 +462,15 @@ test("the glass loop: socks and shoes off, glass out until health 80, step off, 
         assert(kind ~= "ISApplyBandage" and kind ~= "ISDisinfect" and kind ~= "ISStitch", "nothing between pulls: " .. history(p))
     end
     assert(until_(p, function() return patched(p) end, 800), "patched: " .. history(p))
-    -- The order the user asked for: off, glass out, step off, socks then shoes on, and only then the patch-up.
-    local shoesOff, socksOff = index(p, "ISUnequipAction", 1), index(p, "ISUnequipAction", 2)
-    local firstPull, thirdPull = index(p, "ISRemoveGlass", 1), index(p, "ISRemoveGlass", 3)
-    local stepOff, socksOn, shoesOn = index(p, "ISWalkToTimedAction", 2), index(p, "ISWearClothing", 1), index(p, "ISWearClothing", 2)
+    -- The order: to the square beside the glass, shoes then socks off there, onto the glass, glass out; then shoes and socks back on
+    -- where it stands (no new cut once the shoes are on), off the glass, and only then first aid.
+    local approach, shoesOff, socksOff = index(p, "ISWalkToTimedAction", 1), index(p, "ISUnequipAction", 1), index(p, "ISUnequipAction", 2)
+    local stepOn, firstPull, thirdPull = index(p, "ISWalkToTimedAction", 2), index(p, "ISRemoveGlass", 1), index(p, "ISRemoveGlass", 3)
+    local shoesOn, socksOn, stepOff = index(p, "ISWearClothing", 1), index(p, "ISWearClothing", 2), index(p, "ISWalkToTimedAction", 3)
     local care = math.min(index(p, "ISApplyBandage") or 1e9, index(p, "ISDisinfect") or 1e9, index(p, "ISStitch") or 1e9)
-    assert(shoesOff < socksOff and socksOff < firstPull and thirdPull < stepOff and stepOff < socksOn and socksOn < shoesOn and shoesOn < care,
-        history(p))
+    assert(approach < shoesOff and shoesOff < socksOff and socksOff < stepOn and stepOn < firstPull and thirdPull < shoesOn
+        and shoesOn < socksOn and socksOn < stepOff and stepOff < care, history(p))
+    assert(W.cuts == 5, "no cut once the shoes went back on: " .. W.cuts)
     assert(p.worn.Socks == p.socks and p.worn.Shoes == p.shoes, "the same socks and shoes, in their own slots")
     assert(at(p, 101, 100) and not p:getSquare().glass, "off the glass, beside it")
     for _, name in ipairs({"Foot_L", "Foot_R"}) do
@@ -450,105 +484,187 @@ test("the glass loop: socks and shoes off, glass out until health 80, step off, 
     C.stop(p)
 end)
 
+test("round two: healed stitches come out and the dressings come off the healed feet first, then the next round starts", function()
+    local p = glassRound()
+    start(p, "firstaid|alternate")
+    assert(until_(p, function() return patched(p) end, 800), history(p))
+    -- Days later: the stitches are good (stitch time past 40) and every wound timer under the dressings is 0; health is back.
+    for _, name in ipairs({"Foot_L", "Foot_R"}) do p.parts[name].stitchTime = 50 end
+    p.wounds = 0
+    -- The first round used both suture needles: two more for the second.
+    for _ = 1, 2 do T.add(p.inventory, item("Base.SutureNeedle", {name = "Suture Needle"})) end
+    local from = #p.history + 1
+    assert(until_(p, function() return index(p, "ISUnequipAction", 3) ~= nil end, 400), "a second round: " .. history(p, from) .. " / " .. tostring(C.status(p).plan.entries[1].reason) .. " bandages " .. count(p.inventory, "Base.Bandage"))
+    local h = history(p, from)
+    assert(h:find("ISUnstitch,ISUnstitch", 1, true) or h:find("ISUnstitch", 1, true), "the stitches came out: " .. h)
+    for _, name in ipairs({"Foot_L", "Foot_R"}) do assert(not p.parts[name].cover and not p.parts[name].stitches, name .. " bare") end
+    C.stop(p)
+end)
+
 test("the glass loop stops at once on an infected wound and patches up", function()
-    reset()
-    options.glass = true
-    local p = survivor()
-    kit(p)
-    glassAt(102, 100)
+    local p = glassRound()
     -- The third cut (the first after a pull) comes infected.
     W.onCut = function(foot) if W.cuts == 3 then foot.infected = true end end
     start(p, "firstaid|alternate")
     assert(until_(p, function() return patched(p) end, 800), history(p))
-    assert(p.xpOf.Doctor >= 15 and index(p, "ISRemoveGlass", 1) and not (index(p, "ISRemoveGlass", 2) and index(p, "ISRemoveGlass", 2) < index(p, "ISWearClothing", 1)),
-        "one pull, then off: " .. history(p))
+    assert(index(p, "ISRemoveGlass", 1) and not (index(p, "ISRemoveGlass", 2) and index(p, "ISRemoveGlass", 2) < index(p, "ISWearClothing", 1)),
+        "one pull, then the way out: " .. history(p))
     C.stop(p)
 end)
 
-test("the glass loop stops when the next First Aid book is due", function()
-    reset()
-    options.glass = true
-    local p = survivor()
-    kit(p)
-    glassAt(102, 100)
-    -- Volume 1 is due at the start; once 30 XP is in, volume 2 is, with pages to read.
-    Books.volumeFor = function() return p.xpOf.Doctor >= 30 and {volume = 2, info = {}} or {volume = 1} end
+test("when the next First Aid book is due the round stops, and the book waits until first aid has seen to the feet", function()
+    local p = glassRound()
+    -- Volume 1 is due at the start; once 30 XP is in, volume 2 is, with pages to read. A book read is a "read" action here.
+    Books.volumeFor = function() return p.xpOf.Doctor >= 30 and {volume = 2, info = {perk = Perks.Doctor}} or {volume = 1} end
+    Books.advance = function(player)
+        ISTimedActionQueue.add(T.action(player, "read"))
+        return true
+    end
     start(p, "firstaid|alternate")
-    assert(until_(p, function() local round = GlassLoop.round(p); return round ~= nil and round.stop ~= nil end, 400), history(p))
-    assert(GlassLoop.round(p).stop == "the next First Aid book is due" and p.xpOf.Doctor == 30, GlassLoop.round(p).stop .. " " .. p.xpOf.Doctor)
-    assert(until_(p, function() return patched(p) end, 800), history(p))
+    assert(until_(p, function() return stopped(p) end, 400), history(p))
+    assert(round(p).stop == "the next First Aid book is due" and p.xpOf.Doctor == 30, round(p).stop .. " " .. p.xpOf.Doctor)
+    local done
+    assert(until_(p, function()
+        if not done and patched(p) then done = #p.history end
+        return done ~= nil
+    end, 800), history(p))
+    local read = index(p, "read")
+    assert(not read or read > done, "no book before both feet are dressed: " .. history(p))
     C.stop(p)
 end)
 
-test("the glass loop never starts while you are away, and a round stops when you go away", function()
-    reset()
-    options.glass = true
-    local p = survivor()
-    kit(p)
-    glassAt(102, 100)
+test("the glass loop never starts while you are away", function()
+    local p = glassRound()
     W.present = false
     Presence.pin(p, true)
     start(p, "firstaid|alternate")
     run(p, 20)
-    assert(not index(p, "ISUnequipAction") and p.worn.Shoes == p.shoes, history(p))
+    assert(not index(p, "ISWalkToTimedAction") and p.worn.Shoes == p.shoes, history(p))
     local reason = C.status(p).plan.entries[1].reason or ""
     assert(reason:find("only while you are at the controls", 1, true), reason)
     C.stop(p)
-    ISTimedActionQueue.clear(p)
-    run(p, 5)
-    reset()
-    options.glass = true
-    p = survivor()
-    kit(p)
-    glassAt(102, 100)
+end)
+
+test("going away during the walk to the glass ends the round there: the shoes never come off and no foot is cut", function()
+    local p = glassRound()
+    -- The glass farther off, so the walk takes a while: the survivor goes AFK while it is under way.
+    W.squares["102:100:0"].glass = false
+    glassAt(106, 100)
     start(p, "firstaid|alternate")
-    assert(until_(p, function() return p.xpOf.Doctor >= 15 end, 400), history(p))
+    for _ = 1, 100 do
+        step(p)
+        local a = head(p)
+        if a and a.Type == "ISWalkToTimedAction" then break end
+        if a then act(a) end
+    end
+    assert(head(p) and head(p).Type == "ISWalkToTimedAction", "the walk to the glass: " .. history(p))
     W.present = false
     Presence.pin(p, true)
-    assert(until_(p, function() return patched(p) end, 800), history(p))
-    assert(p.worn.Shoes == p.shoes and not p:getSquare().glass, "off the glass with the shoes on")
+    local onGlass = false
+    until_(p, function() onGlass = onGlass or p:getSquare().glass == true; return round(p) == nil end, 200)
+    assert(round(p) == nil and not onGlass and W.cuts == 0, "no glass, no cut: " .. history(p))
+    assert(not index(p, "ISUnequipAction") and p.worn.Shoes == p.shoes and p.worn.Socks == p.socks, "the shoes stayed on: " .. history(p))
     C.stop(p)
 end)
 
-test("Stop in the middle of a round: off the glass, the socks and shoes back on, and first aid sees to the feet", function()
-    reset()
-    options.glass, options.health = true, 60
-    local p = survivor()
-    kit(p)
-    glassAt(102, 100)
+test("glass it cannot get to: the walk fails twice with the shoes on, and the round ends with a reason", function()
+    local p = glassRound()
+    W.unreachable = {["101:100"] = true}
+    start(p, "firstaid|alternate")
+    run(p, 60)
+    local reason = C.status(p).plan.entries[1].reason or ""
+    assert(round(p) == nil and reason:find("No broken glass it can get to", 1, true), reason .. ": " .. history(p))
+    assert(not index(p, "ISWalkToTimedAction", 3), "two walks, then passed over: " .. history(p))
+    assert(not index(p, "ISUnequipAction") and p.worn.Shoes == p.shoes and W.cuts == 0, history(p))
+    C.stop(p)
+end)
+
+test("Stop in the middle of a round, with every walk and the first wear refused: the shoes still go back on and first aid still runs", function()
+    local p = glassRound({health = 60})
     start(p, "firstaid|alternate")
     assert(until_(p, function() return p.xpOf.Doctor >= 15 end, 400), history(p))
+    -- Fast-forward above speed 2: the game refuses every walk; and the game refuses the first three tries to put the shoes on.
+    W.refuseWalk, W.refuseWear = true, 3
     C.stop(p)
     ISTimedActionQueue.clear(p)
     assert(until_(p, function() return patched(p) end, 800), history(p))
-    assert(p.worn.Socks == p.socks and p.worn.Shoes == p.shoes and not p:getSquare().glass, "off the glass, socks and shoes on")
+    assert(p.worn.Socks == p.socks and p.worn.Shoes == p.shoes, "shoes and socks on")
+    local cuts = W.cuts
+    run(p, 20)
+    assert(W.cuts == cuts, "shoes on: no more cuts, though it is still on the glass")
     C.stop(p)
 end)
 
-test("a zombie in view: the survivor steps off the glass at once, and the round ends with the patch-up once it is gone", function()
-    reset()
-    options.glass, options.health = true, 60
-    local p = survivor()
-    kit(p)
-    glassAt(102, 100)
+test("a zombie very close: the round stops at once, shoes on first, off the glass, and it does not go back once the zombie is gone", function()
+    local p = glassRound({health = 60})
     start(p, "firstaid|alternate")
     assert(until_(p, function() return p.xpOf.Doctor >= 15 end, 400), history(p))
-    p.zombies = 1
-    assert(until_(p, function() return not p:getSquare().glass end, 60), "stepped off: " .. history(p))
-    p.zombies = 0
+    p.close = 1
+    local cuts
+    assert(until_(p, function() cuts = W.cuts; return p.worn.Shoes == p.shoes end, 30), "shoes on at once: " .. history(p))
+    p.close = 0
     local back = false
-    assert(until_(p, function() back = back or p:getSquare().glass == true; return patched(p) end, 800), history(p))
-    assert(not back, "the round did not go back onto the glass: " .. history(p))
-    assert(p.worn.Socks == p.socks and p.worn.Shoes == p.shoes, "socks and shoes back on")
+    assert(until_(p, function() back = back or (p:getSquare().glass == true and round(p) == nil); return patched(p) end, 800), history(p))
+    assert(not back and W.cuts == cuts, "no cut after the shoes, and not back onto the glass: " .. history(p))
+    C.stop(p)
+end)
+
+test("health at 50 or below: the round's way out comes before the low-health pause, and the feet are seen to", function()
+    local p = glassRound({health = 60})
+    start(p, "firstaid|alternate")
+    assert(until_(p, function() return p.xpOf.Doctor >= 15 end, 400), history(p))
+    -- A sudden fall to 44 (the test world's rule: 4 off for each wound).
+    p.wounds = 14
+    assert(until_(p, function() return patched(p) end, 800), "patched at low health: " .. history(p))
+    assert(p.worn.Shoes == p.shoes and not p:getSquare().glass, "shoes on and off the glass")
+    C.stop(p)
+end)
+
+test("a server's slow cut: the round keeps the survivor on the glass for it, and ends with the way out when none comes", function()
+    local p = glassRound()
+    W.cutDelay = 4
+    start(p, "firstaid|alternate")
+    assert(until_(p, function() return p.xpOf.Doctor >= 15 end, 400), "the late cut is waited for: " .. history(p))
+    C.stop(p)
+    ISTimedActionQueue.clear(p)
+    until_(p, function() return patched(p) end, 800)
+    p = glassRound()
+    W.noCut = true
+    start(p, "firstaid|alternate")
+    local why
+    until_(p, function() local r = round(p); why = why or (r and r.stop); return why ~= nil and round(p) == nil end, 400)
+    assert(why == "the glass did not cut" and p.worn.Shoes == p.shoes and p.worn.Socks == p.socks, tostring(why) .. ": " .. history(p))
+    C.stop(p)
+end)
+
+test("broken shoes stay on: only the socks come off and go back on", function()
+    local p = glassRound()
+    p.shoes.broken = true
+    start(p, "firstaid|alternate")
+    assert(until_(p, function() return patched(p) end, 800), history(p))
+    assert(index(p, "ISUnequipAction", 1) and not index(p, "ISUnequipAction", 2), "one item off: " .. history(p))
+    assert(p.worn.Shoes == p.shoes and p.worn.Socks == p.socks, "both worn at the end")
+    C.stop(p)
+end)
+
+test("a round starts only with spares for both feet: two dressings beyond the last five and two stitches", function()
+    local p = glassRound()
+    -- Six bandages (one spare) and one suture needle.
+    local list = p.inventory.items
+    for index = #list, 1, -1 do
+        local it = list[index]
+        if it.fullType == "Base.SutureNeedle" and not p.removedSuture then p.removedSuture = true; table.remove(list, index) end
+    end
+    for index = #list, 1, -1 do if list[index].fullType == "Base.Bandage" then table.remove(list, index); break end end
+    start(p, "firstaid|alternate")
+    run(p, 10)
+    local reason = C.status(p).plan.entries[1].reason or ""
+    assert(not index(p, "ISWalkToTimedAction") and reason:find("two spare clean bandages", 1, true) and reason:find("two suture needles", 1, true), reason)
     C.stop(p)
 end)
 
 test("a hungry, bored survivor with food and a book still finishes the round first: no other care while it stands on the glass", function()
-    reset()
-    options.glass = true
-    local p = survivor()
-    kit(p)
-    glassAt(102, 100)
+    local p = glassRound()
     -- After the first pull: bored, and peckish (the first hunger moodle, due, not critical), with a book and a snack carried.
     W.onCut = function()
         if W.cuts ~= 3 then return end
@@ -565,9 +681,23 @@ test("a hungry, bored survivor with food and a book still finishes the round fir
     local ok = until_(p, function() return patched(p) end, 800)
     Options.awayMs = awayMs
     assert(ok, history(p))
-    local firstPull, stepOff = index(p, "ISRemoveGlass", 1), index(p, "ISWalkToTimedAction", 2)
-    for i = firstPull, stepOff do assert(p.history[i] ~= "read" and p.history[i] ~= "eat", "nothing else on the glass: " .. history(p)) end
+    local firstPull, shoesOn = index(p, "ISRemoveGlass", 1), index(p, "ISWearClothing", 1)
+    for i = firstPull, shoesOn do assert(p.history[i] ~= "read" and p.history[i] ~= "eat", "nothing else on the glass: " .. history(p)) end
     assert(p.xpOf.Doctor >= 45, "the round ran to the stop: " .. p.xpOf.Doctor)
+    C.stop(p)
+end)
+
+test("bandage practice takes a dressing off a part whose wound has healed under it, then practises on it", function()
+    reset()
+    options.bandage = true
+    local p = survivor()
+    for _ = 1, 6 do T.add(p.inventory, bandage()) end
+    -- Autopilot dressed the left hand for a wound that has since healed: the game set its latch again.
+    p.parts.Hand_L.cover, p.parts.Hand_L.bandageType, p.parts.Hand_L.life, p.parts.Hand_L.latch = true, "Base.Bandage", 2, true
+    start(p, "firstaid|alternate")
+    assert(until_(p, function() return p.xpOf.Doctor >= 5 end, 200), history(p))
+    -- By hand: the left hand is the first part of the body's list; off (no XP), then on (5 XP, the latch cleared).
+    assert(p.xpOf.Doctor == 5 and p.parts.Hand_L.latch == false and history(p):find("^ISApplyBandage,ISApplyBandage"), "the old dressing came off, then the hand paid: " .. history(p))
     C.stop(p)
 end)
 

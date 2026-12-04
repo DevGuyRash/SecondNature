@@ -567,6 +567,16 @@ function FirstAid.healthy(part)
     end, false) == true
 end
 
+-- Healed under its dressing: the dressing is still on, but no wound timer is left (scratch, cut, deep wound, bite, burn, bleeding),
+-- no glass, no infection. Nothing in the game takes such a dressing off.
+function FirstAid.healedUnder(part)
+    return read(function()
+        return part:bandaged() and not part:haveGlass() and not part:isInfectedWound() and part:getBleedingTime() <= 0
+            and part:getDeepWoundTime() <= 0 and part:getScratchTime() <= 0 and part:getCutTime() <= 0 and part:getBiteTime() <= 0
+            and part:getBurnTime() <= 0
+    end, false) == true
+end
+
 FirstAid.infectionKnown = infectionKnown
 FirstAid.fractured = fractured
 FirstAid.worthChanging = worthChanging

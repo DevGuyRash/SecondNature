@@ -8,7 +8,7 @@ local Saved = {}
 Saved.file = "AutoMindful/saved.txt"
 -- The keys kept in the file; the ones an older version left in the mod data are adopted. (The resume job has a file of its
 -- own with a clock, Recovery.jobFile: it stays in the local mod data only.)
-Saved.keys = {"AutoMindfulReceipt", "AutoMindfulKitchen", "AutoMindfulLeftovers", "AutoMindfulSetAside", "AutoMindfulRecovery", "AutoMindfulLoops", "AutoMindfulMechanics", "AutoMindfulRoam", "AutoMindfulTraps", "AutoMindfulGlass"}
+Saved.keys = {"AutoMindfulReceipt", "AutoMindfulKitchen", "AutoMindfulLeftovers", "AutoMindfulSetAside", "AutoMindfulRecovery", "AutoMindfulLoops", "AutoMindfulMechanics", "AutoMindfulRoam", "AutoMindfulTraps", "AutoMindfulGlass", "AutoMindfulGlassRound"}
 local kept = {}
 for _, key in ipairs(Saved.keys) do kept[key] = true end
 local rows -- owner -> key -> encoded value, every survivor in the file

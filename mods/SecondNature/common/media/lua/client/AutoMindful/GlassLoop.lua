@@ -19,16 +19,19 @@
 --     frame rate: a glass wound is at the floor, about 0.6% a real second. Only an alcoholic dressing with life left stops the roll;
 --     disinfecting does not (BodyPart.DamageUpdate). Hence the stop on any infection and the patch-up straight after.
 --
--- What it does: a round takes the socks and shoes off, walks onto the glass the player chose (right-click it) or the nearest the
--- game left within the search radius, and takes glass out with tweezers, one foot at a time, nothing else between, until a stop:
--- health at the threshold (Options.glassHealth), danger, any infected wound, another wound bleeding, the next First Aid book due,
--- the player away, the setting off or the round broken off. Then it steps off to a clear square beside the glass, puts the socks
--- and shoes back on (same items, same slots) and asks the existing first aid (Controller.treat, all wounds) to patch everything up
--- once. While a round is on, Autopilot's own first aid and the bleeding guard leave the feet to it (GlassLoop.holds), and no book
--- is read in the middle of it (busy).
+-- What it does. A round walks, shoes on, to a clear square beside the glass the player chose (right-click it) or the nearest the game
+-- left within the search radius; only there it takes the socks and shoes off (broken footwear stays on: it protects nothing and the
+-- game will not put it back on), steps onto the glass and takes glass out with tweezers, one foot at a time, nothing else between.
+-- The round is its own record (AutoMindfulGlassRound), not the plan's receipt, and it alone ends it: GlassLoop.tick runs at the top
+-- of every Controller update, before any guard or care break, and on any stop (Stop, a load, health at the threshold, danger of any
+-- level, the player away, an infected wound, another wound bleeding, a critical thirst or hunger, the next First Aid book due, the
+-- glass out of reach, the setting off, the round broken off) it owns the survivor until its one way out is done: the shoes and socks
+-- back on where it stands (shoes on, no new cut), off the glass, and the existing first aid asked to see to every wound once
+-- (Controller.treat). Refused steps are tried again; the shoes and the ask are never given up. While a round exists Autopilot's first
+-- aid and the bleeding guard leave the feet to it, and its care breaks wait for anything short of critical.
 local Chores = require "AutoMindful/Chores"
 local Danger = require "AutoMindful/Danger"
--- Read when first used: the Registry loads this with every activity, and FirstAid brings the game's doctor actions with it.
+-- Read when first used: the Registry loads the activity with every other, and FirstAid brings the game's doctor actions with it.
 local FirstAid = setmetatable({}, {__index = function(_, key) return require("AutoMindful/FirstAid")[key] end})
 local Grid = require "AutoMindful/Grid"
 local Log = require "AutoMindful/Log"
@@ -41,16 +44,19 @@ local Storage = require "AutoMindful/Storage"
 
 local GlassLoop = {}
 GlassLoop.id = "firstaid"
-GlassLoop.key = "AutoMindfulGlass"
--- How long after its last step the round still holds the feet away from other care when the survivor is off the glass (ms).
-GlassLoop.holdMs = 30000
+-- The chosen glass, and the round under way (both kept with the survivor by Saved, never sent).
+GlassLoop.key, GlassLoop.roundKey = "AutoMindfulGlass", "AutoMindfulGlassRound"
 -- A round starts only this far above the stop (capped at 100), so its dressings are not spent on a pull or two.
 GlassLoop.startMargin = 10
--- Tries of one finishing step before it is passed over (a shoe that will not go on).
-GlassLoop.tries = 2
+-- How long the approach may take, how long the first cut may take to arrive (a server sends it), and the wait before a refused
+-- step of the way out is tried again (ms); walks tried before the glass counts as out of reach.
+GlassLoop.approachMs, GlassLoop.cutMs, GlassLoop.retryMs, GlassLoop.walkTries = 60000, 10000, 2000, 2
 
 local number, try = Chores.number, Chores.try
-local live = setmetatable({}, {__mode = "k"})
+local retryAt = setmetatable({}, {__mode = "k"})
+-- Glass it could not get to, by square, until when (ms): passed over for ten minutes.
+local unreachable = {}
+GlassLoop.unreachableMs = 600000
 local function now() return getTimestampMs() end
 
 local function typeName(part) return tostring(try(part, "getType") or "") end
@@ -70,11 +76,16 @@ function GlassLoop.feet(player)
     return list
 end
 
--- The round under way, and the receipt it lives in.
+-- ------------------------------------------------------------------ the round's record
+
 function GlassLoop.round(player)
-    local record = Receipt.get(player, GlassLoop.id)
-    return record and record.glass, record
+    local round = player:getModData()[GlassLoop.roundKey]
+    return type(round) == "table" and round or nil
 end
+local function save(player, round) Saved.set(player, GlassLoop.roundKey, round) end
+
+-- The feet are the round's while it exists: Autopilot's first aid leaves them to it (Recovery.firstAid).
+function GlassLoop.holds(player, part) return isFoot(part) and GlassLoop.round(player) ~= nil end
 
 -- ------------------------------------------------------------------ the glass
 
@@ -86,6 +97,14 @@ local function squareAt(spot)
     return spot and cell and cell:getGridSquare(spot.x, spot.y, spot.z) or nil
 end
 local function spotOf(square) return {x = square:getX(), y = square:getY(), z = square:getZ()} end
+local function blocked(square)
+    local until_ = square and unreachable[square:getX() .. ":" .. square:getY() .. ":" .. square:getZ()]
+    return until_ ~= nil and now() < until_
+end
+local function at(player, spot)
+    local here = player:getSquare()
+    return here ~= nil and spot ~= nil and here:getX() == spot.x and here:getY() == spot.y and here:getZ() == spot.z
+end
 
 -- The square the player chose with the world menu, or nil.
 function GlassLoop.chosen(player)
@@ -115,8 +134,8 @@ local function near(player, square)
         and Storage.permitted(player, square, true)
 end
 
--- A square beside the glass to step off to: one a survivor can stand on, with no glass, reachable from the glass; a side before a
--- corner.
+-- A square beside the glass to stand on with shoes off and to step off to: one a survivor can stand on, with no glass, reachable
+-- from the glass; a side before a corner.
 function GlassLoop.offSquare(glass)
     local cell = getCell and getCell()
     if not (cell and glass) then return nil end
@@ -137,11 +156,11 @@ function GlassLoop.offSquare(glass)
 end
 
 -- The glass a round uses: the chosen square when it still has glass and is in reach, else the nearest the game left within the search
--- radius. Nil and why not. Looked for again at most every two seconds.
+-- radius; and the clear square beside it. Nil and why not. Looked for again at most every two seconds.
 function GlassLoop.spot(player)
-    local at, here = now(), player:getSquare()
+    local stamp, here = now(), player:getSquare()
     local seen = GlassLoop.seen
-    if seen and seen.player == player and seen.here == here and at >= seen.at and at - seen.at < 2000 then return seen.square, seen.why end
+    if seen and seen.player == player and seen.here == here and stamp >= seen.at and stamp - seen.at < 2000 then return seen.square, seen.why end
     local square, why
     local chosen = GlassLoop.chosen(player)
     local reach = Options.searchRadius()
@@ -149,18 +168,19 @@ function GlassLoop.spot(player)
         square = squareAt(chosen)
         if not (square and near(player, square)) then square, why = nil, "The broken glass you chose is out of reach (within " .. reach .. " tiles, on this floor)"
         elseif not GlassLoop.hasGlass(square) then square, why = nil, "The broken glass you chose is gone"
-        elseif not GlassLoop.offSquare(square) then square, why = nil, "There is no clear square beside the broken glass you chose to step off to" end
+        elseif blocked(square) then square, why = nil, "The broken glass you chose cannot be reached"
+        elseif not GlassLoop.offSquare(square) then square, why = nil, "There is no clear square beside the broken glass you chose" end
     else
         local away
         Grid.around(player, reach, function(candidate, dx, dy)
-            if GlassLoop.hasGlass(candidate) and (not away or dx * dx + dy * dy < away) and Storage.permitted(player, candidate, true)
+            if GlassLoop.hasGlass(candidate) and not blocked(candidate) and (not away or dx * dx + dy * dy < away) and Storage.permitted(player, candidate, true)
                     and GlassLoop.offSquare(candidate) then
                 square, away = candidate, dx * dx + dy * dy
             end
         end, true)
-        if not square then why = "No broken glass within " .. reach .. " tiles on this floor (right-click broken glass to choose it)" end
+        if not square then why = "No broken glass it can get to within " .. reach .. " tiles on this floor (right-click broken glass to choose it)" end
     end
-    GlassLoop.seen = {player = player, here = here, at = at, square = square, why = why}
+    GlassLoop.seen = {player = player, here = here, at = stamp, square = square, why = why}
     return square, why
 end
 
@@ -176,9 +196,9 @@ function GlassLoop.infection(player)
     end
 end
 
-local function bleedingElsewhere(player)
+local function bleeding(player, feetToo)
     for _, part in ipairs(bodyParts(player)) do
-        if not isFoot(part) and try(part, "bleeding") == true then return true end
+        if (feetToo or not isFoot(part)) and try(part, "bleeding") == true then return true end
     end
     return false
 end
@@ -189,14 +209,31 @@ function GlassLoop.tweezers(player)
     end
 end
 
--- What the patch-up afterwards would lack, in words: Treat's own picker over what is carried and within its reach.
+-- Stitches the survivor carries: a suture needle is one, a needle with thread is one for each use of thread.
+local function stitches(player)
+    local sutures, needle, thread = 0, false, 0
+    for _, entry in ipairs(Chores.carried(player).items) do
+        local item = entry.item
+        -- First aid passes favourites over, so they do not count.
+        if not Grid.favorite(item) then
+            if FirstAid.roles.suture.match(item) then sutures = sutures + 1
+            elseif FirstAid.roles.needle.match(item) then needle = true
+            elseif FirstAid.roles.thread.match(item) then thread = thread + math.max(1, number(try(item, "getCurrentUses"))) end
+        end
+    end
+    return sutures + (needle and thread or 0)
+end
+
+-- What the patch-up of two deep foot wounds would lack, in words: two spare clean dressings carried (beyond the last five, not
+-- favourites), two stitches, and disinfectant within first aid's reach.
 function GlassLoop.missing(player)
-    local Treat = require "AutoMindful/Treat"
-    local pick = FirstAid.picker(player, Treat.radius(player))
     local missing = {}
-    if not (pick("suture") or (pick("needle") and pick("thread"))) then missing[#missing + 1] = "a suture needle, or a needle and thread" end
-    if not (pick("clean") and pick("clean")) then missing[#missing + 1] = "two clean bandages or rags" end
-    if not pick("alcohol") then missing[#missing + 1] = "disinfectant or strong alcohol" end
+    if #require("AutoMindful/BandagePractice").spares(player) < 2 then
+        missing[#missing + 1] = "two spare clean bandages or rags (beyond the last five of a kind, not favourites)"
+    end
+    if stitches(player) < 2 then missing[#missing + 1] = "two suture needles, or a needle and thread for two stitches" end
+    local Treat = require "AutoMindful/Treat"
+    if not FirstAid.picker(player, Treat.radius(player))("alcohol") then missing[#missing + 1] = "disinfectant or strong alcohol" end
     return missing
 end
 
@@ -210,51 +247,47 @@ function GlassLoop.bookDue(player, round)
     return found ~= nil and found.info ~= nil and found.volume ~= round.volume
 end
 
-local slots = {"SOCKS", "SHOES"}
--- What is worn in the socks and shoes slots now: {item, slot}, socks first.
+local slots = {"SHOES", "SOCKS"}
+local function wornIn(player, slot)
+    local location = ItemBodyLocation and ItemBodyLocation[slot]
+    local worn = try(player, "getWornItems")
+    return location and worn and try(worn, "getItem", location) or nil
+end
+-- What comes off for a round: the shoes and socks worn, shoes first, but not broken ones.
 function GlassLoop.worn(player)
     local list = {}
-    local worn = try(player, "getWornItems")
     for _, slot in ipairs(slots) do
-        local location = ItemBodyLocation and ItemBodyLocation[slot]
-        local item = location and worn and try(worn, "getItem", location)
-        if item then list[#list + 1] = {item = item, slot = slot} end
+        local item = wornIn(player, slot)
+        if item and try(item, "isBroken") ~= true then list[#list + 1] = {item = item, slot = slot} end
     end
     return list
 end
 
--- The round holds the survivor's feet away from other care while it stands on the glass, and shortly after each of its steps.
-function GlassLoop.held(player, at)
-    local mark = live[player]
-    at = at or now()
-    return mark ~= nil and at >= mark and at - mark < GlassLoop.holdMs
+local function footGlass(player)
+    for _, foot in ipairs(GlassLoop.feet(player)) do if try(foot, "haveGlass") == true then return foot end end
 end
 
-function GlassLoop.holds(player, part)
-    if not isFoot(part) then return false end
-    return GlassLoop.round(player) ~= nil and (GlassLoop.onGlass(player) or GlassLoop.held(player))
-end
-
--- The only bleeding is the round's own, on the feet it holds: no reason for the bleeding guard to pause it.
-function GlassLoop.ownBleeding(player)
-    if not GlassLoop.round(player) or not (GlassLoop.onGlass(player) or GlassLoop.held(player)) then return false end
-    local any = false
+-- Any wound first aid would see to now.
+local function wounded(player)
     for _, part in ipairs(bodyParts(player)) do
-        if try(part, "bleeding") == true then
-            if not isFoot(part) then return false end
-            any = true
-        end
+        if FirstAid.danger(player, part) > 0 then return true end
     end
-    return any
+    return false
 end
 
--- A round is under way: nothing breaks it off for a book.
-function GlassLoop.busy(player) return GlassLoop.round(player) ~= nil end
-
--- ------------------------------------------------------------------ a round
+-- Whether the plan running now is the one this round belongs to.
+local function running(state)
+    local plan = state and state.active and state.plan
+    if not plan or plan.ending then return false end
+    for _, entry in ipairs(plan.entries or {}) do
+        if entry.id == GlassLoop.id and entry.status ~= "done" then return true end
+    end
+    return false
+end
 
 -- Why a round under way must stop now, or nil.
-function GlassLoop.stopReason(player, round, at)
+function GlassLoop.stopReason(player, round, state, at)
+    if not running(state) then return "First Aid is not running any more" end
     if not Options.glassLoop() then return "the glass loop was turned off" end
     if Presence.away(player, at) then return "you are away from the controls" end
     local level, why = Danger.read(player)
@@ -263,14 +296,134 @@ function GlassLoop.stopReason(player, round, at)
     if health <= Options.glassHealth() then return "health is down to " .. math.floor(health) end
     local infected = GlassLoop.infection(player)
     if infected then return "a wound is infected (" .. infected .. ")" end
-    if bleedingElsewhere(player) then return "another wound is bleeding" end
+    if bleeding(player, false) then return "another wound is bleeding" end
+    local Needs = require "AutoMindful/SurvivalNeeds"
+    if Needs.critical(player, "water") or Needs.critical(player, "food") then return "thirst or hunger is critical" end
     if GlassLoop.bookDue(player, round) then return "the next First Aid book is due" end
     if not GlassLoop.tweezers(player) then return "no tweezers carried" end
-    if round.arrived and not GlassLoop.onGlass(player) and not GlassLoop.held(player, at) then return "the round was broken off" end
+    if not round.arrived and ((round.walkFails or 0) >= GlassLoop.walkTries
+            or (round.startedAt and at >= round.startedAt and at - round.startedAt >= GlassLoop.approachMs)) then
+        return "the broken glass cannot be reached"
+    end
+    if round.arrived and not GlassLoop.onGlass(player) then return "the round was broken off" end
     return nil
 end
 
--- Whether a new round may start, and why not: the start of its setup, or nil and the reason.
+local function latch(player, round, why)
+    round.stop = why
+    if why == "the broken glass cannot be reached" and round.spot then
+        unreachable[round.spot.x .. ":" .. round.spot.y .. ":" .. round.spot.z] = now() + GlassLoop.unreachableMs
+        GlassLoop.seen = nil
+    end
+    save(player, round)
+    Log.headline(player, "glass.stop", "why", why, "pulls", round.pulls or 0, "health", GlassLoop.health(player), "stage", round.stage)
+end
+
+local function exiting(action) action.glassExit = true; return action end
+
+-- A step of the way out is tried again only after a pause when the last try was the same step (the game refused it, or it did not
+-- take); a new step goes at once.
+local function attempt(player, at, key)
+    local last = retryAt[player]
+    if last and last.key == key and at >= last.at and at - last.at < GlassLoop.retryMs then return false end
+    retryAt[player] = {key = key, at = at}
+    return true
+end
+
+-- The one way out of a round, a step at a time, whatever ended it: shoes and socks back on where the survivor stands, off the glass,
+-- then first aid asked for every wound. True while it has the survivor; false once the round is gone.
+local function exitStep(player, state, queue, at, round)
+    for _, action in ipairs(queue) do if action.glassExit then return true end end
+    local head = queue[1]
+    if head then
+        -- Its own work (a pull, a walk) stops at once; something the player started is waited for.
+        if state and head.autoMindfulOwner == state then ISTimedActionQueue.clear(player) else return true end
+    end
+    local inventory = player:getInventory()
+    for _, worn in ipairs(round.worn or {}) do
+        if not wornIn(player, worn.slot) then
+            local item = Chores.find(player, worn.id)
+            if item then
+                if not attempt(player, at, "wear:" .. worn.slot) then return true end
+                if item:getContainer() ~= inventory then
+                    ISTimedActionQueue.add(exiting(ISInventoryTransferUtil.newInventoryTransferAction(player, item, item:getContainer(), inventory)))
+                end
+                ISTimedActionQueue.add(exiting(ISWearClothing:new(player, item)))
+                Log.event(player, "glass.exit", "step", "wear", "slot", worn.slot)
+                return true
+            end
+        end
+    end
+    if GlassLoop.onGlass(player) and (round.offTries or 0) < 3 then
+        local off = squareAt(round.beside)
+        if not off or GlassLoop.hasGlass(off) then off = GlassLoop.offSquare(player:getSquare()) end
+        if off then
+            if not attempt(player, at, "off") then return true end
+            round.offTries = (round.offTries or 0) + 1
+            save(player, round)
+            ISTimedActionQueue.add(exiting(ISWalkToTimedAction:new(player, off)))
+            Log.event(player, "glass.exit", "step", "off", "try", round.offTries)
+            return true
+        end
+    end
+    if wounded(player) then
+        if not attempt(player, at, "treat") then return true end
+        local ok, started, message = pcall(function() return require("AutoMindful/Controller").treat(player, nil) end)
+        if not (ok and started) then
+            Log.event(player, "glass.exit", "step", "treat", "refused", ok and message or tostring(started))
+            return true
+        end
+    end
+    save(player, nil)
+    retryAt[player] = nil
+    Log.headline(player, "glass.done", "why", round.stop, "pulls", round.pulls or 0, "health", GlassLoop.health(player))
+    return false
+end
+
+-- Every Controller update, before any guard, care break or pause: a round that must stop owns the survivor until its way out is
+-- done, and so does one waiting on the glass for its first cut (a server sends it a moment later). True while it has the survivor.
+function GlassLoop.tick(player, state, queue, at)
+    local round = GlassLoop.round(player)
+    if not round then return false end
+    if not round.stop then
+        local why = GlassLoop.stopReason(player, round, state, at)
+        if why then latch(player, round, why) end
+    end
+    if round.stop then return exitStep(player, state, queue, at, round) end
+    if round.stage == "on" and GlassLoop.onGlass(player) then
+        if not round.arrived then round.arrived = true; save(player, round) end
+        if #queue == 0 and not footGlass(player) then
+            round.cutWait = round.cutWait or at
+            if at - round.cutWait < GlassLoop.cutMs then return true end
+            latch(player, round, "the glass did not cut")
+            return exitStep(player, state, queue, at, round)
+        end
+    end
+    round.cutWait = nil
+    return false
+end
+
+-- ------------------------------------------------------------------ starting a round
+
+-- What the feet need before a round, as a setup (good stitches out, a dressing off a healed foot), or nil and why they must wait.
+local function feetReady(player)
+    for _, foot in ipairs(GlassLoop.feet(player)) do
+        if not FirstAid.healthy(foot) then
+            local stitchTime = number(try(foot, "getStitchTime"))
+            if stitchTime > 0 and stitchTime > FirstAid.policy.goodStitch then
+                return {kind = "unstitch", part = foot, label = "Taking the healed stitches out: " .. FirstAid.partName(foot), gather = {}}
+            elseif stitchTime > 0 then
+                return nil, "Waits for the stitches in the feet to heal"
+            elseif FirstAid.healedUnder(foot) then
+                return {kind = "unbandage", part = foot, label = "Taking the dressing off the healed foot: " .. FirstAid.partName(foot), gather = {}}
+            end
+            return nil, "Waits until both feet have healed"
+        end
+    end
+    return true
+end
+
+-- Whether a new round may start: its start, a setup for the feet first, or nil and why not.
 function GlassLoop.ready(player, at)
     -- Turned off: no reason of its own, so the card tells what the other practice waits for.
     if not Options.glassLoop() then return nil end
@@ -280,73 +433,18 @@ function GlassLoop.ready(player, at)
     if CharacterTrait and CharacterTrait.HEMOPHOBIC and player:hasTrait(CharacterTrait.HEMOPHOBIC) then
         return nil, "Not for a survivor who is afraid of blood (Hemophobic)"
     end
-    if GlassLoop.health(player) < GlassLoop.startHealth() then return nil, "Waits for health to be back at " .. GlassLoop.startHealth() end
     if GlassLoop.infection(player) then return nil, "Waits until the infected wound has healed" end
-    for _, part in ipairs(bodyParts(player)) do
-        if try(part, "bleeding") == true then return nil, "Waits until the bleeding is seen to" end
-    end
-    for _, foot in ipairs(GlassLoop.feet(player)) do
-        if not FirstAid.healthy(foot) then return nil, "Waits until both feet have healed" end
-    end
+    if bleeding(player, true) then return nil, "Waits until the bleeding is seen to" end
+    local feet, wait = feetReady(player)
+    if feet ~= true then return feet, wait end
+    if GlassLoop.health(player) < GlassLoop.startHealth() then return nil, "Waits for health to be back at " .. GlassLoop.startHealth() end
     if not GlassLoop.tweezers(player) then return nil, "Needs tweezers carried" end
     local missing = GlassLoop.missing(player)
     if #missing > 0 then return nil, "Needs for the patch-up afterwards: " .. table.concat(missing, "; ") end
     local glass, where = GlassLoop.spot(player)
     if not glass then return nil, where end
     local found = volume(player)
-    return {glass = glass, volume = found and found.volume or 0}
-end
-
-local function wornNow(player, slot)
-    local location = ItemBodyLocation and ItemBodyLocation[slot]
-    local worn = try(player, "getWornItems")
-    return location and worn and try(worn, "getItem", location) or nil
-end
-
--- The next step of the way back: off the glass, then the socks and shoes back on, socks first. Nil when nothing is left.
--- A step: {key, message, queue} or {key, message, blocked}.
-function GlassLoop.finishStep(player, round)
-    local here = player:getSquare()
-    if GlassLoop.hasGlass(here) then
-        local off = GlassLoop.offSquare(here) or squareAt(round.from)
-        if not off or GlassLoop.hasGlass(off) then return {key = "off", message = "Stepping off the glass", blocked = "there is no clear square beside the glass"} end
-        return {key = "off", message = "Stepping off the glass",
-            queue = function() ISTimedActionQueue.add(ISWalkToTimedAction:new(player, off)) end}
-    end
-    round.tries = round.tries or {}
-    for _, worn in ipairs(round.worn or {}) do
-        local key = "wear:" .. tostring(worn.id)
-        if not wornNow(player, worn.slot) and (round.tries[key] or 0) < GlassLoop.tries then
-            local item = Chores.find(player, worn.id)
-            if item then
-                return {key = key, message = "Putting " .. Chores.name(item) .. " back on",
-                    queue = function()
-                        if item:getContainer() ~= player:getInventory() then ISInventoryPaneContextMenu.transferIfNeeded(player, item) end
-                        ISTimedActionQueue.add(ISWearClothing:new(player, item))
-                    end}
-            end
-        end
-    end
-    return nil
-end
-
--- The round is over: off the receipt (cleared when nothing else is on it, unless the Runner's restore clears it), the feet let go,
--- and the existing first aid asked to see to every wound once.
-function GlassLoop.complete(player, why, record, restoring)
-    record = record or Receipt.get(player, GlassLoop.id)
-    local round = record and record.glass
-    if record then
-        record.glass = nil
-        if not restoring then
-            local left = false
-            for _ in pairs(record.bandage or {}) do left = true end
-            if left then Receipt.save(player, GlassLoop.id, record) else Receipt.clear(player, GlassLoop.id) end
-        end
-    end
-    live[player] = nil
-    local ok, started, message = pcall(function() return require("AutoMindful/Controller").treat(player, nil) end)
-    Log.headline(player, "glass.done", "why", why, "pulls", round and round.pulls or 0, "treat", ok and started or false,
-        "message", ok and message or tostring(started))
+    return {kind = "start", glass = glass, beside = GlassLoop.offSquare(glass), volume = found and found.volume or 0}
 end
 
 -- ------------------------------------------------------------------ the method
@@ -354,174 +452,130 @@ end
 local function xpOf(player) return number(try(try(player, "getXp"), "getXP", Perks.Doctor)) end
 local function position(player) return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2) end
 
--- The next setup of a round under way, or of a new one; nil and why not. A setup: {kind = start, strip, walk, pull or finish, label}.
-function GlassLoop.choose(ctx, record)
-    local player, at = ctx.player, ctx.now or now()
-    local round = record and record.glass
+-- Where the round goes next from here: walk to the square beside the glass, take the shoes off there, or step on.
+local function route(player, round, beside)
+    if not at(player, beside) and round.stage == "approach" then return "approach" end
+    if #GlassLoop.worn(player) > 0 and round.stage ~= "on" then return "strip" end
+    return "on"
+end
+
+-- The next setup of a round under way, or of a new one; nil and why not. Setups of a round read no book first (noBook).
+function GlassLoop.choose(ctx)
+    local player, stamp = ctx.player, ctx.now or now()
+    local round = GlassLoop.round(player)
     if not round then
-        if record and record.bandage then
-            for name in pairs(record.bandage) do
-                local part = require("AutoMindful/BandagePractice").part(player, name)
-                if part and try(part, "bandaged") == true then return nil, "Waits for the practice dressing to come off" end
-            end
+        local record = Receipt.get(player, GlassLoop.id)
+        for name in pairs(record and record.bandage or {}) do
+            local part = require("AutoMindful/BandagePractice").part(player, name)
+            if part and try(part, "bandaged") == true then return nil, "Waits for the practice dressing to come off" end
         end
-        local start, why = GlassLoop.ready(player, at)
-        if not start then return nil, why end
-        local worn = GlassLoop.worn(player)
-        return {kind = "start", glass = start.glass, volume = start.volume, worn = worn,
-            label = #worn > 0 and "Taking off socks and shoes for the glass loop" or "Stepping onto the broken glass", gather = {}}
+        local start, why = GlassLoop.ready(player, stamp)
+        if not start or start.kind ~= "start" then return start, why end
+        local first = route(player, {stage = "approach"}, spotOf(start.beside))
+        return {kind = "start", first = first, glass = start.glass, beside = start.beside, volume = start.volume, noBook = true, gather = {},
+            label = first == "approach" and "Walking to the broken glass" or first == "strip" and "Taking off shoes and socks beside the broken glass"
+                or "Stepping onto the broken glass"}
     end
+    -- (GlassLoop.tick asks this at the top of every update; asked again here, nothing more is queued in the pass that ends the round.)
     if not round.stop then
-        local why = GlassLoop.stopReason(player, round, at)
-        if why then
-            round.stop = why
-            Receipt.save(player, GlassLoop.id, record)
-            Log.event(player, "glass.stop", "why", why, "pulls", round.pulls or 0, "health", GlassLoop.health(player))
-        end
+        local why = GlassLoop.stopReason(player, round, ctx.state, stamp)
+        if why then latch(player, round, why) end
     end
-    if round.stop then
-        local step = GlassLoop.finishStep(player, round)
-        if step and not step.blocked then return {kind = "finish", step = step, label = step.message, gather = {}} end
-        local why = round.stop
-        GlassLoop.complete(player, step and step.blocked or why, record)
-        return nil, "The glass loop round is over (" .. why .. "); the wounds are seen to now"
+    if round.stop then return nil, "The glass loop round is ending (" .. round.stop .. ")" end
+    local glass, beside = squareAt(round.spot), squareAt(round.beside)
+    if not (glass and beside) then return nil, "The glass loop round's ground is not loaded" end
+    if round.stage ~= "on" or not GlassLoop.onGlass(player) then
+        local kind = route(player, round, round.beside)
+        local labels = {approach = "Walking to the broken glass", strip = "Taking off shoes and socks beside the broken glass",
+            on = "Stepping onto the broken glass"}
+        return {kind = kind, glass = glass, beside = beside, noBook = true, gather = {}, label = labels[kind]}
     end
-    local worn = GlassLoop.worn(player)
-    if #worn > 0 then return {kind = "strip", worn = worn, label = "Taking off socks and shoes for the glass loop", gather = {}} end
-    local glass = squareAt(round.spot)
-    if not GlassLoop.hasGlass(glass) then
-        round.stop = "the broken glass is gone"
-        Receipt.save(player, GlassLoop.id, record)
-        return GlassLoop.choose(ctx, record)
-    end
-    if player:getSquare() ~= glass then return {kind = "walk", glass = glass, label = "Stepping onto the broken glass", gather = {}} end
-    for _, foot in ipairs(GlassLoop.feet(player)) do
-        if try(foot, "haveGlass") == true then
-            return {kind = "pull", part = foot, label = "Taking the glass out: " .. FirstAid.partName(foot), gather = {}}
-        end
+    local foot = footGlass(player)
+    if foot then
+        return {kind = "pull", part = foot, noBook = true, gather = {}, label = "Taking the glass out: " .. FirstAid.partName(foot)}
     end
     return nil, "Waiting for the glass to cut"
 end
 
--- The receipt for a new round, written before the socks come off: the glass, where the survivor stood, what was worn.
-function GlassLoop.capture(ctx, record, setup)
-    if setup.kind ~= "start" then return record end
-    record = record or {v = 1}
-    local worn = {}
-    for _, entry in ipairs(setup.worn) do
-        worn[#worn + 1] = {id = Chores.idOf(entry.item), slot = entry.slot, name = Chores.name(entry.item)}
-    end
-    local here = ctx.player:getSquare()
-    record.glass = {spot = spotOf(setup.glass), from = here and spotOf(here) or nil, worn = worn, volume = setup.volume,
-        startedAt = ctx.now or now(), pulls = 0}
-    Log.headline(ctx.player, "glass.start", "x", setup.glass:getX(), "y", setup.glass:getY(), "worn", #worn,
-        "health", GlassLoop.health(ctx.player), "level", ctx.level)
-    return record
-end
-
 function GlassLoop.step(ctx, setup)
     local player = ctx.player
-    local function arm() live[player] = now() end
-    if setup.kind == "start" or setup.kind == "strip" then
-        local items = {}
-        for _, entry in ipairs(setup.worn) do items[#items + 1] = entry.item end
-        if #items == 0 then
-            -- Barefoot already: the round starts with the walk.
-            return GlassLoop.step(ctx, {kind = "walk", glass = setup.glass, label = setup.label})
-        end
-        local function off()
-            local n = 0
-            for _, entry in ipairs(GlassLoop.worn(player)) do for _, item in ipairs(items) do if entry.item == item then n = n + 1 end end end
-            return #items - n
-        end
-        return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 3000,
+    local kind = setup.kind
+    if kind == "unstitch" or kind == "unbandage" then
+        local part = setup.part
+        local function done() return kind == "unstitch" and number(try(part, "getStitchTime")) <= 0 or kind == "unbandage" and try(part, "bandaged") ~= true end
+        return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 6000,
             queue = function()
-                arm()
-                -- Shoes first, then socks.
-                for index = #items, 1, -1 do ISTimedActionQueue.add(ISUnequipAction:new(player, items[index], 50)) end
+                local action = FirstAid.action(player, {kind = kind, part = part})
+                if action then ISTimedActionQueue.add(action) end
             end,
-            progress = function() return off() end, units = function() return 0 end,
-            settled = function() return off() == #items, "the socks and shoes did not come off" end}
+            progress = function() return done() and 1 or 0 end, units = function() return 0 end,
+            settled = function() return done(), "the feet could not be readied" end}
     end
-    if setup.kind == "walk" then
-        local glass = setup.glass
+    if kind == "start" then
+        -- The round is written down before anything moves: from here on it alone ends it (GlassLoop.tick).
+        local here = player:getSquare()
+        local round = {stage = "approach", spot = spotOf(setup.glass), beside = spotOf(setup.beside), from = here and spotOf(here) or nil,
+            worn = {}, volume = setup.volume, startedAt = now(), pulls = 0}
+        save(player, round)
+        Log.headline(player, "glass.start", "x", setup.glass:getX(), "y", setup.glass:getY(), "health", GlassLoop.health(player), "level", ctx.level)
+        kind = setup.first
+    end
+    local round = GlassLoop.round(player)
+    if kind == "approach" then
+        local beside = setup.beside
+        local function there() return at(player, spotOf(beside)) end
         return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 3000,
-            queue = function() arm(); ISTimedActionQueue.add(ISWalkToTimedAction:new(player, glass)) end,
+            queue = function() ISTimedActionQueue.add(ISWalkToTimedAction:new(player, beside)) end,
             progress = function() return position(player) end, units = function() return 0 end,
             done = function()
-                local round, record = GlassLoop.round(player)
-                if round and player:getSquare() == glass and not round.arrived then
-                    round.arrived = true
-                    Receipt.save(player, GlassLoop.id, record)
-                end
+                local now = GlassLoop.round(player)
+                if now and not there() then now.walkFails = (now.walkFails or 0) + 1; save(player, now) end
             end,
-            settled = function() return player:getSquare() == glass, "it could not get onto the broken glass" end}
+            settled = function() return there(), "it could not get to the broken glass" end}
     end
-    if setup.kind == "pull" then
-        local part, before = setup.part, xpOf(player)
-        return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 5000,
-            queue = function()
-                arm()
-                if try(part, "haveGlass") == true then ISTimedActionQueue.add(ISRemoveGlass:new(player, player, part, false)) end
-            end,
-            progress = function() return xpOf(player) end,
-            -- A pull that paid (on a client the XP comes from the server a moment later, so it is not counted there).
-            units = function() return xpOf(player) > before and 1 or 0 end,
-            done = function()
-                local round, record = GlassLoop.round(player)
-                if round and xpOf(player) > before then
-                    round.pulls = (round.pulls or 0) + 1
-                    Receipt.save(player, GlassLoop.id, record)
-                end
-                arm()
-            end}
+    if kind == "strip" then
+        local items = {}
+        for _, entry in ipairs(GlassLoop.worn(player)) do
+            items[#items + 1] = entry.item
+            -- What comes off is written down first, by item and slot, so the way out puts the same back on.
+            local known = false
+            for _, worn in ipairs(round.worn) do if worn.id == Chores.idOf(entry.item) then known = true end end
+            if not known then round.worn[#round.worn + 1] = {id = Chores.idOf(entry.item), slot = entry.slot, name = Chores.name(entry.item)} end
+        end
+        round.stage = "strip"
+        save(player, round)
+        local function off()
+            local n = 0
+            for _, item in ipairs(items) do if try(item, "isWorn") ~= true then n = n + 1 end end
+            return n
+        end
+        return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 3000,
+            queue = function() for _, item in ipairs(items) do ISTimedActionQueue.add(ISUnequipAction:new(player, item, 50)) end end,
+            progress = function() return off() end, units = function() return 0 end,
+            settled = function() return off() == #items, "the shoes and socks did not come off" end}
     end
-    -- finish: one step of the way back.
-    local step = setup.step
-    return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 3000,
+    if kind == "on" then
+        local glass = setup.glass
+        round.stage = "on"
+        save(player, round)
+        return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 3000,
+            queue = function() ISTimedActionQueue.add(ISWalkToTimedAction:new(player, glass)) end,
+            progress = function() return position(player) end, units = function() return 0 end,
+            settled = function() return GlassLoop.onGlass(player), "it could not step onto the broken glass" end}
+    end
+    -- pull
+    local part, before = setup.part, xpOf(player)
+    return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 5000,
         queue = function()
-            arm()
-            local round, record = GlassLoop.round(player)
-            if round then
-                round.tries = round.tries or {}
-                round.tries[step.key] = (round.tries[step.key] or 0) + 1
-                Receipt.save(player, GlassLoop.id, record)
-            end
-            step.queue()
+            if try(part, "haveGlass") == true then ISTimedActionQueue.add(ISRemoveGlass:new(player, player, part, false)) end
         end,
-        progress = function() return position(player) + #GlassLoop.worn(player) * 1e11 end, units = function() return 0 end}
-end
-
--- The Runner's restore after a stop, a load, or another entry: the same way back, then the patch-up. quick (a zombie come into view):
--- only the step off the glass, in place.
-function GlassLoop.restore(ctx, record, opts)
-    local round = record and record.glass
-    if not round then return nil end
-    local player = ctx.player
-    local step = GlassLoop.finishStep(player, round)
-    if opts and opts.quick then
-        if not (step and step.key == "off") then return nil end
-        -- Danger came: the round is over, whatever happens next.
-        if not round.stop then
-            round.stop = "zombies came into view"
-            Receipt.save(player, GlassLoop.id, record)
-        end
-    end
-    if step then
-        local queue
-        if step.queue then
-            queue = function()
-                live[player] = now()
-                round.tries = round.tries or {}
-                round.tries[step.key] = (round.tries[step.key] or 0) + 1
-                step.queue()
-            end
-        end
-        return {phase = "firstaid-restore", key = "glass:" .. step.key, kind = "glass", message = step.message .. ".",
-            blocked = step.blocked, queue = queue}
-    end
-    GlassLoop.complete(player, round.stop or "stopped", record, true)
-    return nil
+        progress = function() return xpOf(player) end,
+        -- A pull that paid (on a client the XP comes from the server a moment later, so it is not counted there).
+        units = function() return xpOf(player) > before and 1 or 0 end,
+        done = function()
+            local now = GlassLoop.round(player)
+            if now and xpOf(player) > before then now.pulls = (now.pulls or 0) + 1; save(player, now) end
+        end}
 end
 
 return GlassLoop

@@ -110,6 +110,13 @@ function BandagePractice.choose(ctx)
         return {kind = "unbandage", part = on, name = partName(on), label = "Taking the practice dressing off: " .. label(on), gather = {}}
     end
     if not Options.bandagePractice() then return nil end
+    -- A dressing left on a part whose wound has healed (the game has set its latch again) comes off first, so the part can pay.
+    for _, part in ipairs(parts(player)) do
+        if FirstAid.healedUnder(part) and number(try(part, "getStitchTime")) <= 0 and try(part, "isGetBandageXp") == true
+                and not (require("AutoMindful/GlassLoop").round(player) and require("AutoMindful/GlassLoop").isFoot(part)) then
+            return {kind = "unbandage", part = part, name = partName(part), label = "Taking the dressing off the healed part: " .. label(part), gather = {}}
+        end
+    end
     local part = BandagePractice.paying(player)[1]
     if not part then return nil, "No healthy body part pays bandage XP now (the game pays once a part, again after a wound there heals)" end
     local spare = BandagePractice.spares(player)[1]

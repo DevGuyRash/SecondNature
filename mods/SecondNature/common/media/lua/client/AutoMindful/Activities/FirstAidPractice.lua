@@ -15,10 +15,9 @@ return {
         if Options.bandagePractice() or Options.glassLoop() then return true end
         return false, "Turn on bandage practice or the glass loop in Settings, under Training."
     end,
-    busy = function(player) return glass().busy(player) end,
     methods = {
         {id = "glass", label = "Glass loop", noXp = "taking glass out",
-            choose = function(ctx) return glass().choose(ctx, require("AutoMindful/Receipt").get(ctx.player, "firstaid")) end,
+            choose = function(ctx) return glass().choose(ctx) end,
             step = function(ctx, setup) return glass().step(ctx, setup) end,
             -- 15 XP a pull: 150 - 4 x level (ISRemoveGlass:getDuration), about 5 seconds.
             rate = function() return {xp = 15, ms = 5000} end,
@@ -30,15 +29,12 @@ return {
             rate = function() return {xp = 5, ms = 8000} end,
             odds = function() return 1 end},
     },
-    capture = function(ctx, setup, previous)
-        if setup.kind == "start" then return glass().capture(ctx, previous, setup) end
-        return bandage().capture(previous, setup)
-    end,
+    -- The plan's receipt holds only the practice dressings: a glass round keeps its own record and ends itself (GlassLoop.tick).
+    capture = function(_, setup, previous) return bandage().capture(previous, setup) end,
     restore = function(ctx, record, opts)
-        local step = glass().restore(ctx, record, opts)
-        if step or (opts and opts.quick) then return step end
+        if opts and opts.quick then return nil end
         return bandage().restore(ctx, record)
     end,
     phases = {["firstaid-bandage"] = "Bandaging for practice", ["firstaid-glass"] = "The glass loop",
-        ["firstaid-restore"] = "Putting socks, shoes and dressings back after First Aid practice"},
+        ["firstaid-restore"] = "Taking the practice dressings off"},
 }

@@ -109,7 +109,6 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   differences       function(receipt, live) -> sentences on how the restore ended against the start
 --   liveState         function(ctx, receipt) -> the live state differences compares with
 --   settleRestore     function(ctx, receipt, step): update the receipt from what a restore step did
---   busy              function(player) -> true while its own round is under way: no skill book is read in the middle of it
 --   methods, settings                      the runner's method list and options (R2)
 local fields = {id=text, kind=function(v) return kinds[v] == true end, title=text, parent=text, sessionTitle=text,
     skills=list(text), color=colour, icon=text, iconStock=text, summary=text, describe=func, offer=func, listed=flag, idle=flag,
@@ -117,7 +116,7 @@ local fields = {id=text, kind=function(v) return kinds[v] == true end, title=tex
     cardXP=flag, progress=func, progressKind=func, practising=func,
     exposure=function(v) return exposures[v] == true end, unattended=flag, restful=flag, idleAtMax=flag, minTurnMs=number,
     wants=func, ready=func, admit=func, holds=func, recovers=func, via=text, preset=func, restoreAfter=flag, walks=flag, roams=flag, capture=func, restore=func, menu=func, methods=list(method),
-    need=func, differences=func, liveState=func, settleRestore=func, remaining=func, tally=func, busy=func,
+    need=func, differences=func, liveState=func, settleRestore=func, remaining=func, tally=func,
     settings=function(v) return type(v) == "table" end}
 
 -- A refused entry is recorded and printed plainly: nothing here can throw,

@@ -906,9 +906,8 @@ end
 -- factor); at any wait, when nothing can train, whatever the plan's perks have. True when it started
 -- reading or walking to a book.
 local function readBooks(player, state, plan, entry, ctx, choice, at)
-    -- A round under way (the glass loop) is not broken off for a book: it is read once the round is over.
-    local def = Registry.get(entry.id)
-    if def and def.busy and guarded(player, "busy", def.busy, player) then return false end
+    -- First aid that was asked for (the player's, or the end of a glass round) comes first: no book is read on an open wound.
+    if state.aidFocus then return false end
     local walks = Options.searchNearby()
     local started
     if choice then
@@ -990,7 +989,8 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
         return readBooks(player, state, plan, entry, ctx, nil, at)
     end
     -- Training can run: first, the volume that would speed it up, if it pays.
-    if not idle and def.kind ~= "chore" and readBooks(player, state, plan, entry, ctx, choice, at) then return true end
+    -- (A setup in the middle of something that must not be broken off, the glass loop's round, says noBook.)
+    if not idle and def.kind ~= "chore" and not choice.setup.noBook and readBooks(player, state, plan, entry, ctx, choice, at) then return true end
     -- What another entry changed goes back first, so that two receipts never overlap (a gun in hand is not exercised with).
     if def.capture then
         for other in pairs(Receipt.read(player).receipts) do

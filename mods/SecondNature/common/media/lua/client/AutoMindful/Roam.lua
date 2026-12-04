@@ -22,7 +22,8 @@ local function number(value) return tonumber(tostring(value)) or 0 end
 -- The wander distance in tiles (the setting; 30 when the setting is not there).
 function Roam.distance()
     -- Required here, not above: the Registry's activity kits load this module before the game's mod options exist in some tests.
-    local Options = require "AutoMindful/Options"
+    local loaded, Options = pcall(require, "AutoMindful/Options")
+    if not loaded or type(Options) ~= "table" then return 30 end
     if type(Options.roamDistance) == "function" then
         local ok, value = pcall(Options.roamDistance)
         if ok and tonumber(value) then return tonumber(value) end

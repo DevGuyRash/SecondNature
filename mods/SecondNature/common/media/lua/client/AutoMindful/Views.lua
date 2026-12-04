@@ -644,6 +644,7 @@ function Views.settings(window)
     toggle(window, rows, "firstAidBandage", Theme.game("Item_Bandage"))
     toggle(window, rows, "firstAidGlass", Theme.game("Item_Glass_Broken"))
     if Options.glassLoop() then choice(window, rows, "firstAidGlassHealth", Theme.moodle("health")) end
+    choice(window, rows, "stationFuel", Theme.game("Item_Charcoal"))
     for _, group in ipairs(Options.minimumGroups()) do
         rows[#rows + 1] = {kind="setting", label=group.label, value=group.summary, menu=true, tip=group.help,
             onClick=function() window:openMinimumMenu(group.id) end}

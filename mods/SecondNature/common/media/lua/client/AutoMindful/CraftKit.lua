@@ -21,6 +21,13 @@
 --     and a loop that came back short is set aside, with the reason, for good.
 --   * What a craft may use up is Chores.probe's surplus rule: never a favourite, something worn or held, never the last five of
 --     a kind (counted with what lies at the source of borrowed stock), except what this plan itself made.
+--   * Station recipes (release 11: the forge, furnace, kilns, pottery wheel, press and bench, Stations.lua) count when a station
+--     that makes them stands in the roaming circle: the survivor walks to it first, then crafts there with the game's own check of
+--     the station. Fuel (charcoal, a fire starter) is an input like any other, kept above the player's fuel allowance (Options
+--     stationFuel: the last five by default, or none burnt at all); a loop may spend it as it spends a torch's uses. A recipe that
+--     lights a fire (the furnace melt) runs only while the player is at the controls. A recipe a station makes that pays no XP
+--     but fills the charge another recipe draws on (glass melted into a crucible for the glass-blowing recipes) is made when that
+--     charge is all that recipe lacks.
 local Chores = require "AutoMindful/Chores"
 local Wants = require "AutoMindful/Wants"
 
@@ -82,6 +89,8 @@ function CraftKit.read(recipe)
     rec.floor = read(function() return recipe:isCanBeDoneFromFloor() end, false) == true
     -- No workbench, furnace or station: a craft in the hands or on any surface.
     rec.free = rec.inHand == true or rec.surface
+    -- Made at a station whose bench lists it (the game's own test of the recipe's tags).
+    rec.station = not rec.free and read(function() return recipe:requiresSpecificWorkstation() end, false) == true
     local inputs = read(function() return recipe:getInputs() end)
     for index = 0, inputs and inputs:size() - 1 or -1 do
         local input = inputs:get(index)
@@ -90,12 +99,23 @@ function CraftKit.read(recipe)
             local keep = read(function() return input:isKeep() or input:isTool() end, false) == true
             -- A slot takes uses of a drainable only when every item it allows is one; a slot that also allows whole items (tape or
             -- a roll, thread or twine) uses those up, which the last-five rule then guards.
-            local uses = not keep and possible ~= nil and possible:size() > 0
-            for k = 0, uses and possible:size() - 1 or -1 do
-                if read(function() return input:isUsesPartialItem(possible:get(k)) end, false) ~= true then uses = false; break end
+            local types = names(possible)
+            local partial, uses = {}, not keep and possible ~= nil and possible:size() > 0
+            for k = 0, (not keep and possible) and possible:size() - 1 or -1 do
+                if read(function() return input:isUsesPartialItem(possible:get(k)) end, false) == true then
+                    if types[k + 1] then partial[types[k + 1]] = true end
+                else
+                    uses = false
+                end
             end
-            rec.slots[#rec.slots + 1] = {types = names(possible), count = math.max(1, number(read(function() return input:getIntAmount() end, 1))),
-                keep = keep, uses = uses or false}
+            -- Fuel, by the line's tags: charcoal or fire fuel burnt, or a fire starter (which also makes the recipe one that lights a
+            -- fire).
+            local line = tostring(read(function() return input:getOriginalLine() end, ""))
+            local fire = line:find("startfire", 1, true) ~= nil
+            local fuel = not keep and (fire or line:find("charcoal", 1, true) ~= nil or line:find("firefuel", 1, true) ~= nil)
+            if fire then rec.fire = true end
+            rec.slots[#rec.slots + 1] = {types = types, count = math.max(1, number(read(function() return input:getIntAmount() end, 1))),
+                keep = keep, uses = uses or false, partial = partial, fuel = fuel or nil}
         else
             rec.skip = true
         end
@@ -113,11 +133,20 @@ function CraftKit.read(recipe)
             end
         end
     end
-    -- What it uses up, by full type, for the surplus rule.
-    rec.consumed, rec.tools = {}, {}
+    -- What it uses up, by full type, for the surplus rule, and the fuel among it. A fire starter that is a drainable (a lighter) gives
+    -- uses, kept in reserve, not itself; other slots that may take a whole item stay guarded by the last five (a roll of tape).
+    rec.consumed, rec.tools, rec.fuel = {}, {}, nil
     for _, slot in ipairs(rec.slots) do
-        if not slot.keep and not slot.uses then for _, kind in ipairs(slot.types) do rec.consumed[kind] = true end end
+        if not slot.keep and not slot.uses then
+            for _, kind in ipairs(slot.types) do
+                if not (slot.fuel and slot.partial and slot.partial[kind]) then
+                    rec.consumed[kind] = true
+                    if slot.fuel then rec.fuel = rec.fuel or {}; rec.fuel[kind] = true end
+                end
+            end
+        end
         if slot.keep then for _, kind in ipairs(slot.types) do rec.tools[kind] = true end end
+        if slot.fuel then rec.burns = true end
     end
     return rec
 end
@@ -126,7 +155,7 @@ local catalog
 -- Every recipe the game has loaded, read once: {list, byName, count}.
 function CraftKit.catalog()
     if catalog then return catalog end
-    local built = {list = {}, byName = {}, takers = {}, count = 0}
+    local built = {list = {}, byName = {}, takers = {}, makers = {}, count = 0}
     local all = read(function() return getScriptManager():getAllCraftRecipes() end)
     for index = 0, all and all:size() - 1 or -1 do
         local rec = CraftKit.read(all:get(index))
@@ -135,10 +164,28 @@ function CraftKit.catalog()
             built.byName[rec.name] = rec
             built.count = built.count + 1
             -- The recipes that use up each kind, for the chains.
-            if rec.free and not rec.skip then
+            if (rec.free or rec.station) and not rec.skip then
                 for kind in pairs(rec.consumed) do
                     built.takers[kind] = built.takers[kind] or {}
                     table.insert(built.takers[kind], rec)
+                end
+            end
+            -- The station recipes that pay no XP and make one known thing: what fills another recipe's charge.
+            if rec.station and not rec.skip and not rec.vague then
+                local pays = false
+                for _, amount in pairs(rec.perks) do if amount > 0 then pays = true end end
+                if not pays then
+                    for _, output in ipairs(rec.outputs) do
+                        built.makers[output.type] = built.makers[output.type] or {}
+                        table.insert(built.makers[output.type], rec)
+                        -- What the charge turns back into when it is used up (a crucible of glass is an empty crucible again) is not
+                        -- used up by making it.
+                        local back = read(function() return getScriptManager():getItem(output.type):getReplaceOnDeplete() end)
+                        if type(back) == "string" and back ~= "" then
+                            if not back:find(".", 1, true) then back = (output.type:match("^(.-)%.") or "Base") .. "." .. back end
+                            rec.consumed[back] = nil
+                        end
+                    end
                 end
             end
         end
@@ -163,7 +210,8 @@ local function balance(recs, repeats)
     local used, uses = {}, 0
     for n, rec in ipairs(recs) do
         for _, slot in ipairs(rec.slots) do
-            if slot.uses then
+            -- Uses of a drainable, and fuel burnt (charcoal, a fire starter), are what a loop costs.
+            if slot.uses or (slot.fuel and not slot.keep) then
                 uses = uses + repeats[n] * slot.count
             elseif not slot.keep then
                 local pick, most = slot.types[1], -1
@@ -213,7 +261,7 @@ function CraftKit.cycles(recs, options)
     for index, rec in ipairs(recs) do
         local seen = {}
         for _, slot in ipairs(rec.slots) do
-            if not slot.keep and not slot.uses then
+            if not slot.keep and not slot.uses and not slot.fuel then
                 for _, kind in ipairs(slot.types) do
                     if not seen[kind] then
                         seen[kind] = true
@@ -264,7 +312,7 @@ function CraftKit.cycles(recs, options)
         local watched = {}
         for _, rec in ipairs(set) do
             for _, slot in ipairs(rec.slots) do
-                if not slot.keep then
+                if not slot.keep and not slot.fuel then
                     for _, kind in ipairs(slot.types) do
                         if not watched[kind] then watched[kind] = true; loop.types[#loop.types + 1] = kind end
                     end
@@ -327,13 +375,13 @@ function CraftKit.cycles(recs, options)
     return found
 end
 
--- The loops of the loaded recipes that run without a station (found once). A recipe that takes fluid or energy, or the
--- game's own conversions that make one of many items, never takes part.
+-- The loops of the loaded recipes, in the hands, on a surface or at a station (found once; a station loop runs only where a
+-- station stands). A recipe that takes fluid or energy, or the game's own conversions that make one of many items, never takes part.
 function CraftKit.loops()
     if CraftKit.loopCache then return CraftKit.loopCache end
     local usable = {}
     for _, rec in ipairs(CraftKit.catalog().list) do
-        if rec.free and not rec.skip and not rec.vague and #rec.outputs > 0 then usable[#usable + 1] = rec end
+        if (rec.free or rec.station) and not rec.skip and not rec.vague and #rec.outputs > 0 then usable[#usable + 1] = rec end
     end
     CraftKit.loopCache = CraftKit.cycles(usable)
     return CraftKit.loopCache
@@ -480,6 +528,53 @@ end
 local function haveFor(s, rec) return rec.floor and s.here or s.have end
 local function freeFor(s, rec) return rec.floor and s.hereFree or s.free end
 
+-- The stations in the roaming circle, looked at once a survey and only when a station recipe is asked about.
+local function stationsOf(ctx, s)
+    if s.stations == nil then
+        local Stations = require "AutoMindful/Stations"
+        s.stations = Stations.near(ctx.player, ctx.state) or {}
+    end
+    return s.stations
+end
+
+-- The station nearest the survivor that makes the recipe, or nil.
+local function stationFor(ctx, s, rec)
+    local Stations = require "AutoMindful/Stations"
+    return Stations.pick(stationsOf(ctx, s), rec.name, ctx.player)
+end
+
+-- How many of a fuel kind a craft leaves (the player's allowance), or nil when no fuel is to be burnt at all.
+function CraftKit.fuelKeep()
+    local ok, Options = pcall(require, "AutoMindful/Options")
+    if not ok or type(Options) ~= "table" or type(Options.fuelKeep) ~= "function" then return Chores.keep end
+    return Options.fuelKeep()
+end
+
+-- The keep floors of a recipe's fuel, for Chores.probe.
+local function keepOf(rec)
+    if not rec.fuel then return nil end
+    local floor, out = CraftKit.fuelKeep() or Chores.keep, {}
+    for kind in pairs(rec.fuel) do out[kind] = floor end
+    return out
+end
+
+-- Whether the player is away from the controls (a recipe that lights a fire waits for them).
+local function away(player)
+    local ok, Presence = pcall(require, "AutoMindful/Presence")
+    return ok and type(Presence) == "table" and Presence.away(player, getTimestampMs()) == true
+end
+
+-- Whether a recipe can be made here at all now: in the hands or on a surface, or at a station in the circle; not one that burns fuel
+-- when the allowance burns none; not one that lights a fire while the player is away.
+local function usable(ctx, s, rec)
+    if rec.skip then return false end
+    if rec.burns and CraftKit.fuelKeep() == nil then return false end
+    if rec.fire and away(ctx.player) then return false end
+    if rec.free then return true end
+    return rec.station == true and stationFor(ctx, s, rec) ~= nil
+end
+CraftKit.usable = usable
+
 -- Whether the game lets this survivor make the recipe (learned, skilled), for a short while after it was asked.
 local function available(ctx, rec)
     local player, at = ctx.player, getTimestampMs()
@@ -513,8 +608,10 @@ local function stockedSpare(s, rec)
             local any = false
             for _, kind in ipairs(slot.types) do
                 local n = have[kind] or 0
-                if slot.keep or slot.uses then any = n > 0
-                else any = n + (s.stock[kind] or 0) - Chores.keep > 0 or (s.made[kind] or 0) > 0 end
+                local floor = rec.fuel and rec.fuel[kind] and (CraftKit.fuelKeep() or Chores.keep) or Chores.keep
+                -- A tool, uses of a drainable, or what comes back (an empty crucible a charge turns back into): one is enough.
+                if slot.keep or slot.uses or not rec.consumed[kind] then any = n > 0
+                else any = n + (s.stock[kind] or 0) - floor >= slot.count or (s.made[kind] or 0) >= slot.count end
                 if any then break end
             end
             if not any then return false, slot end
@@ -525,9 +622,14 @@ end
 
 -- A craft of the recipe started from this anchor, as Chores.probe takes it. `leave`: the uses of a drainable the craft must
 -- leave behind it (a reserve, or the rest of a loop's cycle). `spare`: the surplus rule applies (a loop that has proved itself
--- gives back what it uses, so it does not).
-local function craftOf(s, rec, anchor, leave, loop, spare)
-    local craft = {recipe = rec.recipe, anchor = anchor, rec = rec, loop = loop, consumed = spare and rec.consumed or {}, tools = rec.tools}
+-- gives back what it uses, so it does not; its fuel is still kept above the allowance). station: where a station recipe is made.
+local function craftOf(s, rec, anchor, leave, loop, spare, station)
+    local craft = {recipe = rec.recipe, anchor = anchor, rec = rec, loop = loop, consumed = spare and rec.consumed or rec.fuel or {}, tools = rec.tools,
+        station = station}
+    if station then
+        local Stations = require "AutoMindful/Stations"
+        craft.before = function(player) return Stations.claim(player, station.object) end
+    end
     craft.make = function(player, containers)
         local list = containers
         if rec.floor and s.floor then
@@ -535,15 +637,16 @@ local function craftOf(s, rec, anchor, leave, loop, spare)
             for _, container in ipairs(containers) do list[#list + 1] = container end
             list[#list + 1] = s.floor
         end
-        local logic, inputs = Chores.logic(player, rec.recipe, anchor, list, rec.surface and (s.surface or true))
+        local logic, inputs = Chores.logic(player, rec.recipe, anchor, list, rec.surface and (s.surface or true), station)
         if not logic then return nil end
         for _, input in ipairs(inputs or {}) do
             -- Uses of a drainable: what is left after this craft must stay above what the cycle or the reserve asks. Only a real
             -- drainable has uses to count (an ordinary item reports one).
-            if leave > 0 and drainable(input) then
+            -- A charge a station fills (a crucible of glass) is used to the end: it is made again, not kept in reserve.
+            if leave > 0 and drainable(input) and not CraftKit.catalog().makers[try(input, "getFullType") or ""] then
                 local left, kind = number(try(input, "getCurrentUses")), try(input, "getFullType")
                 for _, slot in ipairs(rec.slots) do
-                    if slot.uses and left - slot.count < leave then
+                    if (slot.uses or (slot.fuel and slot.partial and slot.partial[kind])) and left - slot.count < leave then
                         for _, t in ipairs(slot.types) do if t == kind then return nil end end
                     end
                 end
@@ -560,8 +663,25 @@ local function craftOf(s, rec, anchor, leave, loop, spare)
 end
 
 -- A craft of this recipe the game accepts now and the surplus rule allows, or nil. rider: only what the plan made may be used.
+-- A station recipe with its station out of reach gives {walk = station} instead, when what it needs is at hand to spare.
 local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider)
-    if rec.surface and not s.surface then return nil end
+    if rec.surface and not s.surface then
+        -- Away from the table it worked at before a walk to a station: back to that table, when what it needs is at hand.
+        local at = ctx.plan and ctx.plan.craftSurface
+        local square = at and getCell and read(function() return getCell():getGridSquare(at.x, at.y, at.z) end)
+        if not square or rider or not (spare and stockedSpare(s, rec) or not spare and stocked(rec, haveFor(s, rec))) then return nil end
+        return {walk = {square = square, x = at.x, y = at.y, z = at.z, title = "work surface it used before"}, rec = rec}
+    end
+    local station
+    if rec.station then
+        station = stationFor(ctx, s, rec)
+        if not station then return nil end
+        local Stations = require "AutoMindful/Stations"
+        if not Stations.reach(ctx.player, station) then
+            if rider or not (spare and stockedSpare(s, rec) or not spare and stocked(rec, haveFor(s, rec))) then return nil end
+            return {walk = station, rec = rec}
+        end
+    end
     local have, free = haveFor(s, rec), freeFor(s, rec)
     local anchors, any = {}, false
     for _, slot in ipairs(rec.slots) do
@@ -574,20 +694,20 @@ local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider)
             -- The kind there is most of first: it is the one with something to spare.
             table.sort(kinds, function(a, b) return (have[a] or 0) > (have[b] or 0) end)
             for index = 1, math.min(#kinds, 4) do
-                anchors[#anchors + 1] = craftOf(s, rec, free[kinds[index]][1], leave, loop, spare)
+                anchors[#anchors + 1] = craftOf(s, rec, free[kinds[index]][1], leave, loop, spare, station)
             end
             break
         end
     end
     if not any and not rider then
         -- Nothing is used up (sharpening a blade, mending a saw: both inputs are tools): the game picks them, and the XP shows it.
-        local craft = craftOf(s, rec, nil, leave, loop, spare)
+        local craft = craftOf(s, rec, nil, leave, loop, spare, station)
         local perkObject = Perks and Perks[perk]
         craft.measure = function(player) return -number(try(player:getXp(), "getXP", perkObject)) end
         anchors[1] = craft
     end
     if #anchors == 0 then return nil end
-    local probe = {player = ctx.player, stock = s.stock, made = s.made, only = rider}
+    local probe = {player = ctx.player, stock = s.stock, made = s.made, only = rider, keep = keepOf(rec)}
     return Chores.probe(probe, anchors, 1)[1]
 end
 
@@ -616,7 +736,7 @@ local function followOf(ctx, s, kit)
                     if not any then rest = false end
                 end
             end
-            if rest and available(ctx, rec) then out[#out + 1] = {rec = rec, takes = takes} end
+            if rest and usable(ctx, s, rec) and available(ctx, rec) then out[#out + 1] = {rec = rec, takes = takes} end
         end
         memo[kind] = out
         return out
@@ -629,7 +749,7 @@ local function loopReady(ctx, s, loop)
     local made = {}
     for _, rec in ipairs(loop.recs) do for _, output in ipairs(rec.outputs) do made[output.type] = true end end
     for _, rec in ipairs(loop.recs) do
-        if not available(ctx, rec) or (rec.surface and not s.surface) then return false end
+        if not usable(ctx, s, rec) or not available(ctx, rec) or (rec.surface and not s.surface) then return false end
         local free = freeFor(s, rec)
         for _, slot in ipairs(rec.slots) do
             if #slot.types < 200 then
@@ -651,12 +771,45 @@ local function candidates(ctx, perk)
     local list = {}
     local follow = followOf(ctx, s, kit)
     for _, rec in ipairs(kit.list) do
-        if (rec.perks[perk] or 0) > 0 and rec.free and not rec.skip and (rec.levels[perk] or 0) <= ctx.level
+        if (rec.perks[perk] or 0) > 0 and (rec.levels[perk] or 0) <= ctx.level and usable(ctx, s, rec)
                 and stocked(rec, haveFor(s, rec)) and available(ctx, rec) then
             local craft = craftNow(ctx, s, rec, CraftKit.reserve, nil, perk, true, ctx.rider)
             if craft then
                 local xp = CraftKit.chainXp(rec, perk, CraftKit.depth, follow)
                 list[#list + 1] = {craft = craft, rec = rec, xp = xp, units = CraftKit.units(rec), ms = rec.time * CraftKit.msPerTime}
+            end
+        end
+    end
+    -- The charge a recipe draws on, made at a station when that charge is all the recipe lacks (glass melted into a crucible for
+    -- the glass-blowing recipes). Only where nothing else can be made: what it makes is used by the next steps.
+    if #list == 0 and not ctx.rider then
+        local seen = {}
+        for _, rec in ipairs(kit.list) do
+            if (rec.perks[perk] or 0) > 0 and (rec.levels[perk] or 0) <= ctx.level and usable(ctx, s, rec) and available(ctx, rec) then
+                local have, missing = haveFor(s, rec), {}
+                for _, slot in ipairs(rec.slots) do
+                    if #slot.types < 200 then
+                        local any = false
+                        for _, kind in ipairs(slot.types) do if (have[kind] or 0) > 0 then any = true; break end end
+                        if not any then missing[#missing + 1] = slot end
+                    end
+                end
+                if #missing == 1 and missing[1].uses then
+                    for _, kind in ipairs(missing[1].types) do
+                        for _, maker in ipairs(kit.makers[kind] or {}) do
+                            -- The melt waits for the player: said so when nothing else can be made.
+                            if maker.fire and away(ctx.player) then s.fireWait = maker end
+                            if not seen[maker.name] and usable(ctx, s, maker) and stocked(maker, haveFor(s, maker)) and available(ctx, maker) then
+                                seen[maker.name] = true
+                                local craft = craftNow(ctx, s, maker, CraftKit.reserve, nil, perk, true, false)
+                                if craft then
+                                    list[#list + 1] = {craft = craft, rec = maker, xp = rec.perks[perk], units = CraftKit.units(maker),
+                                        ms = maker.time * CraftKit.msPerTime, feeds = rec}
+                                end
+                            end
+                        end
+                    end
+                end
             end
         end
     end
@@ -711,7 +864,9 @@ function CraftKit.choose(ctx, perk, options)
     local s = survey(ctx)
     local key = perk .. (options.loopsOnly and ":loops" or "") .. (ctx.rider and ":rider" or "")
     local at, row = getTimestampMs(), recent[key]
-    local stamp = #s.carried.items .. "|" .. ctx.level
+    -- What is carried, the level, and where the survivor stands (a walk to a station ends somewhere else).
+    local stamp = #s.carried.items .. "|" .. ctx.level .. "|" .. math.floor(number(try(ctx.player, "getX"))) .. ","
+        .. math.floor(number(try(ctx.player, "getY")))
     if row and row.player == ctx.player and row.plan == ctx.plan and row.stamp == stamp and at >= row.at and at - row.at < 1500 then
         return row.setup, row.why
     end
@@ -734,53 +889,92 @@ function CraftKit.pick(ctx, perk, options)
     if not best then return nil, CraftKit.why(ctx, perk, options) end
     local rec = best.rec
     local label = rec.title
-    if best.loop then label = label .. " (" .. #best.loop.names .. "-recipe loop, items come back)"
+    if best.feeds then label = label .. " (for " .. best.feeds.title .. ")"
+    elseif best.loop then label = label .. " (" .. #best.loop.names .. "-recipe loop, items come back)"
     elseif best.xp > (rec.perks[perk] or 0) then label = label .. " and what it makes" end
-    return {label = label, crafts = {best.craft}, rec = rec, loop = best.loop, xp = best.xp, units = best.units, ms = best.ms}
+    local setup = {label = label, crafts = {best.craft}, rec = rec, loop = best.loop, xp = best.xp, units = best.units, ms = best.ms}
+    -- The station is out of reach: the step walks to it first, and the next choice crafts there.
+    if best.craft.walk then
+        setup.walk, setup.crafts = best.craft.walk, {}
+        -- The table it stands at now, to come back to for the surface crafts after the station.
+        local here = survey(ctx).surface
+        local square = here and read(function() return here:getSquare() end)
+        if square then setup.surfaceAt = {x = square:getX(), y = square:getY(), z = square:getZ()} end
+        setup.label = "Walking to the " .. tostring(best.craft.walk.title) .. " to make " .. label
+    end
+    return setup
 end
 
 -- Why nothing can be made now, in one sentence.
 function CraftKit.why(ctx, perk, options)
     local kit = CraftKit.catalog()
-    local any, level = false, false
+    local s = survey(ctx)
+    local any, level, reach, burns, fire = false, false, false, false, false
     for _, rec in ipairs(kit.list) do
-        if (rec.perks[perk] or 0) > 0 and rec.free and not rec.skip then
+        if (rec.perks[perk] or 0) > 0 and (rec.free or rec.station) and not rec.skip then
             any = true
-            if (rec.levels[perk] or 0) <= ctx.level then level = true end
+            if (rec.levels[perk] or 0) <= ctx.level then
+                level = true
+                if usable(ctx, s, rec) then reach = true
+                elseif rec.burns and CraftKit.fuelKeep() == nil then burns = true
+                elseif rec.fire then fire = true end
+            end
         end
     end
     local name = titleOf(perk)
-    if not any then return "No loaded recipe gives " .. name .. " XP without a workbench" end
-    if options and options.loopsOnly then return "No loop of recipes gives " .. name .. " XP with what is carried" end
+    if not any then return "No loaded recipe gives " .. name .. " XP" end
+    if options and options.loopsOnly then return "No loop of recipes gives " .. name .. " XP with what is carried and the stations in reach" end
     if not level then return "No recipe for " .. name .. " is open at this level" end
-    return "Nothing carried makes a " .. name .. " recipe the game allows (a tool may be dull, or something is missing)"
+    if s.fireWait then return tostring(s.fireWait.title) .. " lights a fire, which is done only while you are at the controls" end
+    if not reach then
+        if burns then return "Its recipes burn fuel, and the fuel allowance is set to burn none" end
+        if fire then return "Its recipes light a fire, which is done only while you are at the controls" end
+        local Roam = require "AutoMindful/Roam"
+        return "Its recipes need a station (a forge, furnace, pottery wheel or the like): none within " .. Roam.distance() .. " tiles of the roaming origin"
+    end
+    return "Nothing carried makes a " .. name .. " recipe the game allows (a tool may be dull, something is missing, or the last five are kept)"
 end
 
 -- Whether the skill can be trained from recipes at all: some loaded recipe pays it XP without a workbench (or, with loopsOnly,
--- some loop does). Asked on every refresh of the Start list, so kept.
+-- some loop does), or at a station that stands in the roaming circle. The recipes are asked once (the Start list refreshes often);
+-- the stations each time, from Stations' short-lived look.
 local admitted = {}
 function CraftKit.forgetAdmit() admitted = {} end
-function CraftKit.admit(perk, options)
+function CraftKit.admit(perk, options, player)
     local key = perk .. ((options and options.loopsOnly) and ":loops" or "")
     local row = admitted[key]
-    if row then return row.ok, row.reason end
-    local ok, reason = false, nil
-    if options and options.loopsOnly then
-        ok = #CraftKit.loopsFor(perk) > 0
-    else
-        for _, rec in ipairs(CraftKit.catalog().list) do
-            if (rec.perks[perk] or 0) > 0 and rec.free and not rec.skip then ok = true; break end
+    if not row then
+        local ok, reason, at, stationed = false, nil, {}, false
+        if options and options.loopsOnly then
+            ok = #CraftKit.loopsFor(perk) > 0
+        else
+            for _, rec in ipairs(CraftKit.catalog().list) do
+                if (rec.perks[perk] or 0) > 0 and not rec.skip then
+                    if rec.free then ok = true; break end
+                    if rec.station then at[rec.name], stationed = true, true end
+                end
+            end
+        end
+        if not ok and not stationed then
+            if CraftKit.catalog().count == 0 then
+                -- Not remembered: the recipes may simply not be loaded yet.
+                return false, "The game's recipes are not loaded yet."
+            end
+            reason = "No loaded recipe gives " .. titleOf(perk) .. " XP."
+        end
+        row = {ok = ok, reason = reason, at = not ok and stationed and at or nil}
+        admitted[key] = row
+    end
+    if row.ok or not row.at then return row.ok, row.reason end
+    -- Only station recipes pay it: a station that makes one must stand in the circle.
+    if player then
+        local Stations = require "AutoMindful/Stations"
+        for _, station in ipairs(Stations.near(player, nil)) do
+            for name in pairs(station.recipes) do if row.at[name] then return true end end
         end
     end
-    if not ok then
-        if CraftKit.catalog().count == 0 then
-            -- Not remembered: the recipes may simply not be loaded yet.
-            return false, "The game's recipes are not loaded yet."
-        end
-        reason = "No loaded recipe gives " .. titleOf(perk) .. " XP without a workbench."
-    end
-    admitted[key] = {ok = ok, reason = reason}
-    return ok, reason
+    local Roam = require "AutoMindful/Roam"
+    return false, titleOf(perk) .. " is made at a station (a forge, furnace, pottery wheel or the like): none within " .. Roam.distance() .. " tiles of the roaming origin."
 end
 
 -- The want that would let the best recipe run: its missing tool first, else its missing stuff. nil when no recipe is worth
@@ -791,8 +985,8 @@ function CraftKit.need(ctx, perk, options)
     local follow = followOf(ctx, s, kit)
     local list = {}
     for _, rec in ipairs(kit.list) do
-        if (rec.perks[perk] or 0) > 0 and rec.free and not rec.skip and (rec.levels[perk] or 0) <= ctx.level
-                and not (options and options.loopsOnly) and available(ctx, rec) then
+        if (rec.perks[perk] or 0) > 0 and (rec.levels[perk] or 0) <= ctx.level and not (options and options.loopsOnly)
+                and usable(ctx, s, rec) and available(ctx, rec) then
             local ok, slot = stockedSpare(s, rec)
             if not ok then
                 local missing
@@ -989,8 +1183,32 @@ function CraftKit.settle(ctx, setup, before, units)
     Receipt.syncLoans(player, ctx.entry.id, loans, state.waitingLoans)
 end
 
--- The step for a setup: the game's own craft, queued with a logic made when it is queued, judged by the anchor used up.
+-- The walk to a station out of reach: the game's own walk beside it, judged by the survivor coming within reach.
+local function walkStep(ctx, setup)
+    local player, station = ctx.player, setup.walk
+    local Stations = require "AutoMindful/Stations"
+    local Roam = require "AutoMindful/Roam"
+    local from = Stations.distance(player, station)
+    local step = {unitMs = 5000}
+    step.phase = ctx.entry.id .. "-walk"
+    step.message = setup.label .. "."
+    step.queue = function()
+        if ctx.plan and setup.surfaceAt and not ctx.plan.craftSurface then ctx.plan.craftSurface = setup.surfaceAt end
+        luautils.walkAdj(player, station.square, true)
+    end
+    step.progress = function() return Roam.motion(player) end
+    step.units = function() return 0 end
+    step.settled = function()
+        if Stations.reach(player, station) or Stations.distance(player, station) < from - 1 then return true end
+        return false, "the way to the " .. tostring(station.title) .. " is blocked"
+    end
+    return step
+end
+
+-- The step for a setup: the game's own craft, queued with a logic made when it is queued, judged by the anchor used up. A craft at
+-- a station gives the station back when the step ends, however it ends.
 function CraftKit.step(ctx, setup)
+    if setup.walk then return walkStep(ctx, setup) end
     local player = ctx.player
     local plan = ctx.plan
     local Supplies = require "AutoMindful/Supplies"
@@ -1003,7 +1221,11 @@ function CraftKit.step(ctx, setup)
     local before = Supplies.inventoryIDs(player)
     for _, item in ipairs(hereItems(player, floorOf(player))) do before[idOf(item)] = true end
     local step = Chores.craftStep(ctx, setup, ctx.entry.id .. "-craft", setup.rec.time * CraftKit.msPerTime)
-    step.done = function() CraftKit.settle(ctx, setup, before, step.units()) end
+    local Stations = require "AutoMindful/Stations"
+    step.done = function()
+        if setup.rec.station then Stations.release(player) end
+        CraftKit.settle(ctx, setup, before, step.units())
+    end
     return step
 end
 
@@ -1020,19 +1242,28 @@ end
 -- Which entry trains which perk, for the chains between them.
 CraftKit.perks = {}
 
+-- An entry's phase names: its crafts and its walks to a station.
+function CraftKit.phasesOf(spec)
+    local phases = {}
+    phases[spec.id .. "-craft"] = spec.phase
+    phases[spec.id .. "-walk"] = "Walking to a station"
+    return phases
+end
+
 -- A crafting skill's declaration: an activity file passes its words and gets the table the registry takes.
 function CraftKit.entry(spec)
     CraftKit.perks[spec.id] = spec.perk
     local entry = {
         id = spec.id, kind = "training", title = spec.title, skills = {spec.perk}, color = spec.color, icon = spec.icon, iconStock = spec.iconStock,
-        exposure = "still", unattended = true, restful = true, summary = spec.summary,
-        admit = function() return CraftKit.admit(spec.perk, {loopsOnly = spec.loopsOnly}) end,
+        -- It walks to a work surface or a station in the circle: the Controller does not take that for the player.
+        exposure = "still", unattended = true, restful = true, walks = true, summary = spec.summary,
+        admit = function(player) return CraftKit.admit(spec.perk, {loopsOnly = spec.loopsOnly}, player) end,
         need = function(ctx)
             local want, why, limit = CraftKit.need(ctx, spec.perk, {loopsOnly = spec.loopsOnly})
             return want, why, limit
         end,
         methods = {CraftKit.method(spec.perk, {loopsOnly = spec.loopsOnly})},
-        phases = {[spec.id .. "-craft"] = spec.phase},
+        phases = CraftKit.phasesOf(spec),
     }
     return entry
 end

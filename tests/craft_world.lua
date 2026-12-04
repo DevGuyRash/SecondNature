@@ -43,6 +43,8 @@ function W.recipe(def)
         return listOf(tags)
     end
     function recipe:isAnySurfaceCraft() return def.surface == true end
+    -- Made at a station: the game's CraftRecipe.requiresSpecificWorkstation (a tag that is not a hand, surface, entity or outdoors one).
+    function recipe:requiresSpecificWorkstation() return def.station == true end
     function recipe:isCanBeDoneFromFloor() return def.floor == true end
     local inputs = {}
     for _, slot in ipairs(def.slots or {}) do
@@ -50,7 +52,8 @@ function W.recipe(def)
         for _, kind in ipairs(slot.types) do scripts[#scripts + 1] = scriptItem(kind) end
         inputs[#inputs + 1] = {getResourceType = function() return "Item" end, getPossibleInputItems = function() return listOf(scripts) end,
             isKeep = function() return slot.keep == true end, isTool = function() return false end,
-            isUsesPartialItem = function(_, item) if slot.partial then return slot.partial[item.full] == true end return slot.uses == true end, getIntAmount = function() return slot.count or 1 end, slot = slot}
+            isUsesPartialItem = function(_, item) if slot.partial then return slot.partial[item.full] == true end return slot.uses == true end, getIntAmount = function() return slot.count or 1 end, slot = slot,
+            getOriginalLine = function() return slot.line or "" end}
     end
     if def.fluid then
         inputs[#inputs + 1] = {getResourceType = function() return "Fluid" end}
@@ -139,7 +142,7 @@ end
 
 -- Installs the game globals the crafting code reads. world: {defs, objects, surface (a table: a counter is within reach),
 -- crafts (how many were made), made = {recipe name -> count}}.
-function W.install(T, defs)
+function W.install(T, defs, items)
     local world = {defs = defs, objects = {}, list = {}, crafts = 0, made = {}}
     ResourceType = {Item = "Item", Fluid = "Fluid"}
     -- The game's floor container: what the loot window shows of the squares around the survivor.
@@ -156,14 +159,25 @@ function W.install(T, defs)
         world.list[#world.list + 1] = recipe
     end
     function getScriptManager()
-        return {getAllCraftRecipes = function() return listOf(world.list) end, getCraftRecipe = function(_, name) return world.objects[name] end}
+        local manager = {getAllCraftRecipes = function() return listOf(world.list) end, getCraftRecipe = function(_, name) return world.objects[name] end}
+        -- An item script, for what a drainable turns back into when it is used up (ReplaceOnDeplete).
+        manager.getItem = function(_, full)
+            local script = items and items[full]
+            if not script then return nil end
+            return {getReplaceOnDeplete = function() return script.replaceOnDeplete end}
+        end
+        return manager
     end
-    HandcraftLogic = {new = function(player)
-        local logic = {player = player}
+    HandcraftLogic = {new = function(player, bench, object)
+        local logic = {player = player, bench = bench, object = object}
         function logic:setContainers(list) self.containers = list end
         function logic:setRecipe(recipe) self.recipe = recipe end
         function logic:setIsoObject(object) self.object = object end
-        function logic:findCraftSurface() return world.surface end
+        -- A table or counter within two tiles: world.surfaceNear(player) says whether the one there is in reach (everywhere when not given).
+        function logic:findCraftSurface()
+            if world.surfaceNear and not world.surfaceNear(player) then return nil end
+            return world.surface
+        end
         -- Known and skilled (isValidRecipeForCharacter); "available" also wants the inputs at hand, as the game's cached info has it.
         function logic:isValidRecipeForCharacter(recipe)
             local def = recipe.def
@@ -182,6 +196,10 @@ function W.install(T, defs)
         function logic:resolve()
             local def = self.recipe.def
             if def.surface and not self.object then return nil end
+            -- A station recipe: the bench must make it and the survivor must stand within its reach (BaseCraftingLogic.hasRequiredWorkstation).
+            if def.station and not (self.bench and self.object and self.bench.makes and self.bench.makes[def.name] and (not world.inReach or world.inReach(self.object))) then
+                return nil
+            end
             return resolve(def, self.containers, self.anchor)
         end
         function logic:canPerformCurrentRecipe() return self:resolve() ~= nil end
@@ -202,7 +220,17 @@ function W.install(T, defs)
                     -- a tool stays
                 elseif slot.uses then
                     item.uses = item.uses - (slot.count or 1)
-                    if item.uses <= 0 then T.remove(item:getContainer(), item) end
+                    if item.uses <= 0 then
+                        -- Used up: the game swaps it for what its script names (ReplaceOnDeplete: a crucible of glass is an empty one).
+                        local holder = item:getContainer()
+                        T.remove(holder, item)
+                        local script = items and items[item.fullType]
+                        if script and script.replaceOnDeplete and holder then
+                            local back = script.replaceOnDeplete
+                            if not back:find(".", 1, true) then back = item.fullType:match("^(.-)%.") .. "." .. back end
+                            T.add(holder, W.item(T, back))
+                        end
+                    end
                 elseif item:getContainer() then
                     T.remove(item:getContainer(), item)
                 end
@@ -210,7 +238,10 @@ function W.install(T, defs)
             for _, output in ipairs(def.outputs or {}) do
                 for _ = 1, output.count or 1 do
                     -- A craft whose outputs do not fit drops them beside the survivor, into the floor container.
-                    T.add(world.dropOutputs and world.floor or player.inventory, W.item(T, output.type))
+                    -- A drainable is made full: 1 / UseDelta uses (a crucible of glass at 0.25 holds 4).
+                    local script = items and items[output.type]
+                    local made = script and script.useDelta and W.item(T, output.type, {uses = math.floor(1 / script.useDelta + 0.5)}) or W.item(T, output.type)
+                    T.add(world.dropOutputs and world.floor or player.inventory, made)
                 end
             end
             -- A recipe that maps what it takes to what it makes (a rabbit to its meat): def.mapped by the full type used up.
@@ -230,6 +261,8 @@ function W.install(T, defs)
             if world.after then world.after(def) end
         end)
         function action:isValid()
+            -- At a station the game's ISHandcraftAction:isValid also asks that the station's using player is the survivor.
+            if logic.bench and not (logic.object and logic.object:isUsingPlayer(player)) then return false end
             for _, item in ipairs(inputs) do if not item:getContainer() then return false end end
             return true
         end
@@ -284,6 +317,7 @@ local function itemScripts(dir)
                     local key, value = t:match("^(%w+)%s*=%s*([^,]-),?$")
                     if key == "Tags" then for _, tag in ipairs(words(value)) do current.tags[tag] = true end end
                     if key == "ItemType" and value == "base:drainable" then current.drainable = true end
+                    if key == "ReplaceOnDeplete" then current.replaceOnDeplete = value end
                     if key == "UseDelta" then current.useDelta = tonumber(value) end
                 end
             end
@@ -349,10 +383,16 @@ function W.scripts(media)
                             end
                         end
                         if key == "Tags" then
+                            local any, plain = false, false
                             for _, tag in ipairs(words(value)) do
+                                any = true
                                 if tag == "InHandCraft" then def.inHand = true end
                                 if tag == "AnySurfaceCraft" then def.surface = true end
+                                if tag == "InHandCraft" or tag == "AnySurfaceCraft" or tag == "EntityRecipe" or tag == "Outdoors" then plain = true end
                             end
+                            -- CraftRecipe.requiresSpecificWorkstation: tags, none of them a hand, surface, entity or outdoors one.
+                            def.station = any and not plain
+                            def.tags = words(value)
                         end
                         if key == "NeedToBeLearn" and value == "true" then def.learned = false end
                     end
@@ -371,11 +411,13 @@ function W.scripts(media)
                         local counted = rest:find("ItemCount", 1, true) ~= nil
                         -- Uses of a drainable when every item it may take is one (the game's isUsesPartialItem, asked of each item).
                         local uses = not keep and not destroy and not counted and #types > 0
+                        local partial = {}
                         for _, full in ipairs(types) do
                             local script = items[full]
-                            if not (script ~= nil and script.drainable == true and (script.useDelta or 1) < 1) then uses = false end
+                            if not (script ~= nil and script.drainable == true and (script.useDelta or 1) < 1) then uses = false
+                            elseif not keep and not destroy and not counted then partial[full] = true end
                         end
-                        def.slots[#def.slots + 1] = {types = types, count = tonumber(count), keep = keep, uses = uses}
+                        def.slots[#def.slots + 1] = {types = types, count = tonumber(count), keep = keep, uses = uses, partial = partial, line = t}
                     elseif t:sub(1, 1) == "-" or t:sub(1, 1) == "+" then
                         def.fluid = true
                     end

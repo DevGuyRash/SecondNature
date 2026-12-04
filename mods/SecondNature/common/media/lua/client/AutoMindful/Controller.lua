@@ -5485,7 +5485,8 @@ end
 -- only neighboring observations of the same native head. A new batch step,
 -- meaningful walking displacement, or forward job progress resets its stall.
 -- Whether a plan's receipt or loans are still owed (an activity changed something, or borrowed it).
-function Controller.planOwes(player,state) return Runner.owes(player,state) end
+-- (A glass round counts: its own way out runs from Controller.update, even after a Stop.)
+function Controller.planOwes(player,state) return Runner.owes(player,state) or require("AutoMindful/GlassLoop").round(player)~=nil end
 function Controller.planPoll(player,state) if state.loans and #state.loans>0 then Runner.keep(player,state) end end
 
 -- Every update: loans the plan holds are saved as they change, and what a stopped or loaded
@@ -5534,6 +5535,8 @@ end
 -- What the plan's work gives way to: a critical need, a pressing one with a confirmed answer, pain,
 -- Lifestyle's care, sleep. Reading for the plan gives way to the same.
 function Controller.planNeed(player,state,now,urgent,bedtime)
+    -- A glass round waits out anything short of critical; a critical need ends the round first (GlassLoop.tick).
+    if require("AutoMindful/GlassLoop").round(player) then return nil end
     return urgent and "critical-food-or-water"
         or Needs.pressing(player,"water") and Controller.polled(player,state,"water") and "water"
         or Needs.pressing(player,"food") and Controller.polled(player,state,"food") and "food"
@@ -5810,6 +5813,9 @@ function Controller.update(player)
             and not Controller.planOwes(player, state) then return end
     local now = getTimestampMs()
     local queue = queueFor(player)
+    -- A glass round that must end owns the survivor until its shoes are back on, it is off the glass and first aid is asked: no
+    -- guard, low-health pause, danger pause or care break comes first (GlassLoop.lua).
+    if require("AutoMindful/GlassLoop").tick(player,state,queue,now) then return end
     Controller.observeMaskRestore(player,state,queue)
     sampleInspection(player, state, queue, now)
     Recovery.allowTainted(state)
@@ -6867,7 +6873,7 @@ local function onPlayerUpdate(player)
     -- (Read again: carrying on may have just made the state.)
     if handBacks[player] then Controller.handBack(player,states[player],getTimestampMs()) end
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
-            and not state.bagPark and not state.switchTo and not state.pausedReload and not Runner.owes(player, state)) then return end
+            and not state.bagPark and not state.switchTo and not state.pausedReload and not Controller.planOwes(player, state)) then return end
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end
     local ok, message, trace = pcall(Controller.update, player)
     if not ok then

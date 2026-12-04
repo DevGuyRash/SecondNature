@@ -26,6 +26,7 @@ local function perk(name)
         getTotalXpForLevel = function(_, level) return level * 100 end}
 end
 Perks.Reloading, Perks.Fitness, Perks.Strength, Perks.Nimble = perk("Reloading"), perk("Fitness"), perk("Strength"), perk("Nimble")
+Perks.Sprinting, Perks.Sneak, Perks.Lightfoot = perk("Sprinting"), perk("Sneak"), perk("Lightfoot")
 -- Meditation fills the rests only in the tests that turn it on (the setting is on by default).
 local restOn = false
 Options.restMeditation = function() return restOn end
@@ -733,32 +734,32 @@ test("Body and mind: the plan it starts, by what the survivor has", function()
     reset()
     local Runner = require "AutoMindful/Runner"
     local p = lifestyleSurvivor({sitting = false})
-    assert(Registry.preset("bodymind", p) == "yoga,nimble,fitness,strength,meditation|alternate", Registry.preset("bodymind", p))
+    assert(Registry.preset("bodymind", p) == "yoga,nimble,fitness,strength,sprinting,meditation|alternate", Registry.preset("bodymind", p))
     p.yoga = {9, 0, 100}
-    assert(Registry.preset("bodymind", p) == "yoga,nimble,fitness,strength,meditation|alternate", "one order, whatever Yoga's rank")
+    assert(Registry.preset("bodymind", p) == "yoga,nimble,fitness,strength,sprinting,meditation|alternate", "one order, whatever Yoga's rank")
     assert(C.check(p, "bodymind") == true and Registry.get("bodymind").listed and not Registry.get("nimble").listed)
     p.yoga = {0, 0, 100}
     assert(C.start(p, "bodymind", false))
-    assert(table.concat(Runner.ids(plan(p)), ",") == "yoga,nimble,fitness,strength,meditation", "the plan is the preset's")
-    assert(p:getModData().SecondNatureResume == "plan:yoga,nimble,fitness,strength,meditation|alternate", "remembered as the plan it is: " .. tostring(p:getModData().SecondNatureResume))
+    assert(table.concat(Runner.ids(plan(p)), ",") == "yoga,nimble,fitness,strength,sprinting,meditation", "the plan is the preset's")
+    assert(p:getModData().SecondNatureResume == "plan:yoga,nimble,fitness,strength,sprinting,meditation|alternate", "remembered as the plan it is: " .. tostring(p:getModData().SecondNatureResume))
     stopAll(p)
     -- Weight that stops Fitness XP leaves Fitness out instead of refusing the whole plan; Strength trains with push-ups.
     local w = lifestyleSurvivor({sitting = false})
     w.weightBlocked = true
-    assert(Registry.preset("bodymind", w) == "yoga,nimble,strength,meditation|alternate", Registry.preset("bodymind", w))
+    assert(Registry.preset("bodymind", w) == "yoga,nimble,strength,sprinting,meditation|alternate", Registry.preset("bodymind", w))
     assert(C.check(w, "bodymind") == true, "the preset still starts")
     assert(C.start(w, "bodymind", false))
-    assert(table.concat(Runner.ids(plan(w)), ",") == "yoga,nimble,strength,meditation")
+    assert(table.concat(Runner.ids(plan(w)), ",") == "yoga,nimble,strength,sprinting,meditation")
     stopAll(w)
     local zen, hidden, meditation = ZenWellnessContextMenu, HiddenSkills, Perks.Meditation
     ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = nil, nil, nil
     local q = survivor({sitting = false})
-    assert(Registry.preset("bodymind", q) == "fitness,strength|alternate", "without Lifestyle: Fitness and Strength")
+    assert(Registry.preset("bodymind", q) == "fitness,strength,sprinting,aimwalk|alternate", "without Lifestyle: Fitness, Strength, Sprinting and the aimed walk")
     assert(C.start(q, "bodymind", false))
-    assert(table.concat(Runner.ids(plan(q)), ",") == "fitness,strength")
+    assert(table.concat(Runner.ids(plan(q)), ",") == "fitness,strength,sprinting,aimwalk")
     stopAll(q)
     q.weightBlocked = true
-    assert(Registry.preset("bodymind", q) == "strength|alternate", "and only Strength while weight holds Fitness")
+    assert(Registry.preset("bodymind", q) == "strength,sprinting,aimwalk|alternate", "and no Fitness while weight holds it")
     ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = zen, hidden, meditation
 end)
 

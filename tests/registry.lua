@@ -192,7 +192,7 @@ end
 do
     local ids = {}
     for _, entry in ipairs(Registry.all()) do ids[#ids + 1] = entry.id end
-    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,nimble,bodymind,tailoring,mend,rip,open,repack,sterilise,fill-magazines,read-magazines", table.concat(ids, ","))
+    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,sprinting,nimble,aimwalk,sneak,bodymind,tailoring,mend,rip,open,repack,sterilise,fill-magazines,read-magazines", table.concat(ids, ","))
     for id, rgb in pairs(oldColors) do
         assert(same(Registry.color(id), rgb[1], rgb[2], rgb[3], 1), "colour of " .. id)
         assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
@@ -364,7 +364,7 @@ end
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,bodymind,tailoring,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,sprinting,sneak,bodymind,tailoring,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end
@@ -393,7 +393,7 @@ do
     end
     assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true), table.concat(names, "|"))
     assert(other and other.notAvailable, "the menu shows the unavailable one as unavailable")
-    assert(table.concat(names, "|"):find("Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Body and mind|Tailoring|Declared only|Stub practice|Counted|Autopilot|Chores", 1, true), table.concat(names, "|"))
+    assert(table.concat(names, "|"):find("Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Sprinting|Sneak practice|Body and mind|Tailoring|Declared only|Stub practice|Counted|Autopilot|Chores", 1, true), table.concat(names, "|"))
     passed("the right-click menu offers them with their icons")
 end
 

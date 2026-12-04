@@ -42,10 +42,16 @@ function Stations.of(object)
     return {object = object, bench = bench, recipes = recipes, title = tostring(title)}
 end
 
--- Every station in the roaming circle (the plan's origin, else where a plan starting here would roam from), on the floors the circle
--- covers, that the survivor may use (not in another's safehouse). {object, bench, recipes, title, square, x, y, z}.
+-- Every station in the roaming circle, on the floors the circle covers, that the survivor may use (not in another's safehouse):
+-- {object, bench, recipes, title, square, x, y, z}. The circle of a running plan stays where the plan first looked (its roaming
+-- origin when it roams, else where it stood then), so walking to one station never brings another, further one into the circle.
 function Stations.near(player, state)
-    local origin = read(function() return Roam.origin(player, state) end)
+    local plan = state and state.plan
+    local origin = plan and (plan.roam and plan.roam.origin or plan.stationOrigin)
+    if not origin then
+        origin = read(function() return Roam.origin(player, state) end)
+        if plan and origin then plan.stationOrigin = {x = origin.x, y = origin.y, z = origin.z} end
+    end
     if not origin then return {} end
     return Roam.cached("stations", player, origin, Stations.lookMs, function()
         local list = {}

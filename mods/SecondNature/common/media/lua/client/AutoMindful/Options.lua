@@ -205,7 +205,7 @@ Options.fuelEntries[3] = {keep = 20, label = "Keep the last 20", short = "Keep 2
 Options.fuelEntries[4] = {label = "Burn no fuel", short = "None", help = "No craft that burns charcoal or uses a fire starter is made."}
 local fuel = settings:getOption("stationFuel")
 if not fuel then
-    fuel = settings:addComboBox("stationFuel", "Crafting: fuel stations may burn",
+    fuel = settings:addComboBox("stationFuel", "Fuel for station crafts",
         "How much charcoal and how many fire starters station crafts (Smithing, Glassmaking and the like) may use. Default: only beyond the last five of a kind, never a favourite.")
     for _, entry in ipairs(Options.fuelEntries) do fuel:addItem(entry.label) end
     fuel:setValue(1)

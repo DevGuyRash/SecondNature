@@ -42,7 +42,7 @@ end
 -- The tool to mine with: the one in the primary hand if it is one, else a carried one that is not a favourite, worn, or nearly broken.
 function Mining.tool(player)
     local primary = player:getPrimaryHandItem()
-    if primary and Mining.isTool(primary) and not Chores.toolWorn(primary) then return primary end
+    if primary and Mining.isTool(primary) and not Chores.toolWorn(primary) and Chores.inUse(primary) ~= "favourite" then return primary end
     for _, entry in ipairs(Chores.carried(player).items) do
         local item = entry.item
         if Mining.isTool(item) and not Chores.toolWorn(item) and not Chores.inUse(item) then return item end
@@ -127,7 +127,14 @@ function Mining.step(ctx, setup)
             ISInventoryPaneContextMenu.transferIfNeeded(player, tool)
             ISTimedActionQueue.add(ISEquipWeaponAction:new(player, tool, 50, true, try(tool, "isTwoHandWeapon") == true))
         end
-        ISTimedActionQueue.add(ISPickAxeGroundCoverItem:new(player, setup.deposit))
+        -- Mining waits for the player: the action queued now starts after the walk, and not if the player has gone away meanwhile.
+        local action = ISPickAxeGroundCoverItem:new(player, setup.deposit)
+        local valid = action.isValid
+        action.isValid = function(self)
+            if away(player) then return false end
+            return valid(self)
+        end
+        ISTimedActionQueue.add(action)
     end
     step.progress = function() return Roam.motion(player) + gone() * 1e11 end
     step.units = gone

@@ -273,7 +273,8 @@ test("no forge in the circle: Smithing cannot start and says so; a forge beyond 
     assert(ok == false and why:find("none within 10 tiles", 1, true), tostring(why))
     W.distance = 30
     require("AutoMindful/Roam").forget("stations")
-    assert(entry.admit(p) == true, "15 tiles is inside 30")
+    T.now = T.now + 6000
+    assert(entry.admit(p) == true, "15 tiles is inside 30 (asked again after the five seconds an answer stands)")
     local other = {}
     far.user = other
     local setup = CraftKit.choose(context(p, 1), "Blacksmith")
@@ -514,6 +515,136 @@ test("away from the controls nothing is mined, and the row says why; a favourite
     tool(p.inventory, "Base.Sledgehammer", {"SLEDGEHAMMER"}, {})
     ok = entry.admit(p, true)
     assert(ok == true, "a sledgehammer that is not a favourite will do")
+end)
+
+-- The review round's cases --------------------------------------------------------------------------------------------------
+
+-- entities/blacksmith/craftRecipes/recipes_blacksmith_furnaces_i.txt: ExtractIronFromSmallerItems, Tags = PrimitiveFurnace, no XP: a ceramic
+-- crucible kept (IsEmpty), tongs kept, item 1 tags[base:charcoal], item 10 [...Base.Nails...] mode:destroy; item 1 Base.IronChunk.
+local extractIron = {name = "ExtractIronFromSmallerItems", time = 200, perks = {}, station = true,
+    slots = {{types = {"Base.CeramicCrucible"}, keep = true}, {types = {"Base.Tongs"}, keep = true},
+        {types = {CHARCOAL}, line = "item 1 tags[base:charcoal],"}, {types = {NAILS}, count = 10, line = "item 10 [Base.Nails] mode:destroy flags[ItemCount],"}},
+    outputs = {{type = CHUNK}}}
+-- recipes_blacksmith_furnace_ii.txt: MeltSand, Tags = Furnace: an empty small crucible, tongs kept, item 1 [Base.Sandbag] (a drainable of 4
+-- uses, UseDelta = 0.25), a fire starter, item 2 tags[base:charcoal]; item 1 Base.CeramicCrucibleWithGlass.
+local meltSand = {name = "MeltSand", time = 20, perks = {}, station = true,
+    slots = {{types = {"Base.CeramicCrucibleSmall"}, line = "item 1 [Base.CeramicCrucibleSmall] mode:destroy flags[ItemCount;IsEmpty],"},
+        {types = {"Base.Tongs"}, keep = true}, {types = {"Base.Sandbag"}, uses = true},
+        {types = {"Base.Lighter"}, partial = {["Base.Lighter"] = true}, line = "item 1 tags[base:startfire],"},
+        {types = {CHARCOAL}, count = 2, line = "item 2 tags[base:charcoal],"}},
+    outputs = {{type = "Base.CeramicCrucibleWithGlass"}}}
+itemScripts["Base.Sandbag"] = {replaceOnDeplete = "EmptySandbag", useDelta = 0.25}
+
+local function nailer(charcoal)
+    local p = smith()
+    add(p.inventory, "Base.CeramicCrucible")
+    add(p.inventory, NAILS, 15)
+    add(p.inventory, CHARCOAL, charcoal)
+    return p
+end
+
+test("a loop cycle begins only when the spare fuel covers the whole of it: with the last five kept, 6 charcoal leave the nails alone", function()
+    reset()
+    install({forgeNails, extractIron})
+    station(102, 100, "Primitive Forge", {"Forge_Nails"})
+    station(100, 102, "Primitive Furnace", {"ExtractIronFromSmallerItems"})
+    -- The nails loop burns 2 at the forge and 1 at the furnace: 3 a cycle, and 6 charcoal leave 1 beyond the last five.
+    local p = nailer(6)
+    start(p, "smithing")
+    until_(p, function() return false end, 80)
+    stopAll(p)
+    assert((world.crafts or 0) == 0 and count(p.inventory, NAILS) == 15 and count(p.inventory, CHARCOAL) == 6,
+        "nothing begun: crafts " .. tostring(world.crafts) .. " nails " .. count(p.inventory, NAILS))
+end)
+
+test("a loop under way stops burning fuel when the allowance is set to burn none", function()
+    reset()
+    install({forgeNails, extractIron})
+    station(102, 100, "Primitive Forge", {"Forge_Nails"})
+    station(100, 102, "Primitive Furnace", {"ExtractIronFromSmallerItems"})
+    -- 8 charcoal: 3 spare, one whole cycle. The first craft is the melt back of 10 nails (1 charcoal); then no more fuel is burnt.
+    local p = nailer(8)
+    start(p, "smithing")
+    assert(until_(p, function() return (world.crafts or 0) >= 1 end, 120), "the loop began: " .. reason(p))
+    fuelChoice = 4
+    local after = count(p.inventory, CHARCOAL)
+    until_(p, function() return false end, 80)
+    stopAll(p)
+    assert(world.crafts == 1 and count(p.inventory, CHARCOAL) == after, "no fuel after the switch: crafts " .. world.crafts .. " charcoal " .. count(p.inventory, CHARCOAL))
+end)
+
+test("the circle stays where the plan began: a furnace 16 tiles off is out of a 10-tile area even once the survivor stands at the forge 8 tiles out", function()
+    reset()
+    install({forgeNails, extractIron})
+    W.distance = 10
+    station(108, 100, "Primitive Forge", {"Forge_Nails"})
+    local furnace = station(116, 100, "Primitive Furnace", {"ExtractIronFromSmallerItems"})
+    -- 6 chunks (one spare) and 11 charcoal: one straight forge, after which 9 charcoal would cover a nails cycle (3) beyond the last five,
+    -- if the furnace counted; at the forge it lies 8 tiles off, but 16 from where the plan began.
+    local p = nailer(11)
+    add(p.inventory, CHUNK, 6)
+    start(p, "smithing")
+    assert(until_(p, function() return (world.made.Forge_Nails or 0) >= 1 end, 200), "forged at the forge: " .. reason(p))
+    until_(p, function() return false end, 80)
+    stopAll(p)
+    assert(not furnace.sets and not world.made.ExtractIronFromSmallerItems, "the furnace outside the area was never used")
+end)
+
+test("sand melts from full sandbags, the last five bags kept, and no melt is made where nothing could be poured", function()
+    reset()
+    install({meltSand, glassPanel})
+    station(102, 100, "Simple Furnace", {"MeltSand"})
+    local p = survivor({Glassmaking = 0})
+    for _, kind in ipairs({"Base.Tongs", "Base.ClaySheetMold", "Base.CeramicCrucibleSmall"}) do add(p.inventory, kind) end
+    add(p.inventory, "Base.Lighter", 1, {uses = 10})
+    add(p.inventory, "Base.Sandbag", 6, {uses = 4})
+    add(p.inventory, CHARCOAL, 7)
+    Presence.touch(p, T.now)
+    -- No table anywhere: nothing to pour on, so no melt.
+    world.surfaceNear = function() return false end
+    local setup = CraftKit.choose(context(p, 0), "Glassmaking")
+    assert(setup == nil, "no melt without a table: " .. tostring(setup and setup.label))
+    world.surfaceNear = nil
+    CraftKit.forgetChoice()
+    setup = CraftKit.choose(context(p, 0), "Glassmaking")
+    assert(setup and setup.rec.name == "MeltSand", "6 full sandbags of 4 uses: one is spare")
+end)
+
+test("mining waits for the player: an AFK click during the walk stops the queued pickaxe action, and a favourite pickaxe in the hand is not used", function()
+    reset()
+    install({})
+    local near = deposit(104, 100, "ironOreMedium")
+    local p = survivor({})
+    function p:isBuildCheat() return false end
+    function p:isSecondaryHandItem(item) return self.secondary == item end
+    local favourite = tool(p.inventory, "Base.PickAxe", {"PICK_AXE"}, {favorite = true})
+    p.primary, favourite.held = favourite, true
+    Presence.touch(p, T.now)
+    local ok, why = require("AutoMindful/Registry").get("mining").admit(p, true)
+    assert(ok == false and why:find("favourites", 1, true), "the favourite in the hand is left alone: " .. tostring(why))
+    tool(p.inventory, "Base.Sledgehammer", {"SLEDGEHAMMER"}, {})
+    W.present = true
+    Presence.touch(p, T.now)
+    start(p, "mining")
+    assert(before(p, function() local a = head(p); return a and a.Type == "ISPickAxeGroundCoverItem" end, 60), "the pickaxe action is up: " .. reason(p))
+    W.present = false
+    Presence.pin(p, true)
+    local a = head(p)
+    act(a)
+    assert(near:getObjectIndex() ~= -1 and not p.xpOf.Masonry, "away: the deposit is left")
+    stopAll(p)
+end)
+
+test("in the dark a craft the game would stop (no CanBeDoneInDark tag) is not begun, and the row says why", function()
+    reset()
+    install({forgeNails})
+    station(104, 100, "Primitive Forge", {"Forge_Nails"})
+    local p = smith()
+    add(p.inventory, CHARCOAL, 9)
+    add(p.inventory, CHUNK, 8)
+    function p:tooDarkToRead() return true end
+    local setup, why = CraftKit.choose(context(p, 1), "Blacksmith")
+    assert(setup == nil and why:find("Too dark", 1, true), tostring(why))
 end)
 
 print("PASS " .. passes .. " station craft and mining cases (" .. tostring(W.rules) .. " pickaxe action)")

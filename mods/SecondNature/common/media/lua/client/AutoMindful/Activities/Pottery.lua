@@ -3,7 +3,7 @@
 local CraftKit = require "AutoMindful/CraftKit"
 
 return CraftKit.entry{
-    title = "Pottery", id = "pottery", perk = "Pottery", color = {r = 0.76, g = 0.5, b = 0.36, a = 1}, icon = "Pottery", iconStock = "Item_Clay",
+    stations = true, title = "Pottery", id = "pottery", perk = "Pottery", color = {r = 0.76, g = 0.5, b = 0.36, a = 1}, icon = "Pottery", iconStock = "Item_Clay",
     summary = "Shapes the clay you can spare at a pottery wheel, press or bench in the roaming area (or by hand), with whichever recipe pays most XP for each clay. The pieces are left unfired.",
     phase = "Pottery",
 }

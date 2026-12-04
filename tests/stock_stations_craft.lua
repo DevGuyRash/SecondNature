@@ -38,6 +38,11 @@ check("a craft at a bench is valid only while the station's using player is the 
     local window = lua("client/Entity/ISUI/ISBaseEntityWindow.lua")
     has(window, "o.entity:setUsingPlayer(o.player);")
     has(window, "self.entity:setUsingPlayer(nil);")
+    -- A craft stops in the dark unless its recipe is tagged CanBeDoneInDark; the forge and furnace recipes are not.
+    has(lua("shared/Entity/TimedActions/ISHandcraftAction.lua"), 'not self.craftRecipe:getTags():contains("CanBeDoneInDark") and self.character:tooDarkToRead() then')
+    for _, path in ipairs({"blacksmith/craftRecipes/recipes_blacksmith_tools.txt", "blacksmith/craftRecipes/recipes_blacksmith_furnace_ii.txt"}) do
+        assert(not entity(path):find("CanBeDoneInDark", 1, true), path)
+    end
 end)
 
 check("mining: the menu walks beside the deposit, equips a pickaxe, sledgehammer, club hammer or stone maul and queues the game's action, which pays the XP Mining.lua says", function()

@@ -103,12 +103,15 @@ function Runner.ids(plan)
     return ids
 end
 
+-- The native practice an entry runs: Nimble has none of its own, Yoga trains it.
+local function nativeOf(def) return def.via or def.id end
+
 -- Whether it could be started now and why not: the skill has to exist and have levels left.
 function Runner.admit(player, id)
     local def = Registry.get(id)
     if not def or not Registry.isPlannable(id) then return false, "This activity cannot be started yet." end
     if def.work then
-        local ok, reason = P.entryGate(player, id, false)
+        local ok, reason = P.entryGate(player, nativeOf(def), false)
         if not ok then return false, reason end
     else
         local perk = def.skills and Perks and Perks[def.skills[1]]
@@ -765,7 +768,7 @@ local function entryReady(player, state, plan, def, at)
     if def.work then
         local blocked = plan.blocked[def.id .. ":session"]
         if blocked and at < blocked.untilMs then return false, blocked.reason end
-        return P.entryGate(player, def.id, true, Receipt.owed(player))
+        return P.entryGate(player, nativeOf(def), true, Receipt.owed(player))
     end
     local ctx = context(player, state, plan, def, at)
     if def.ready then
@@ -928,7 +931,7 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
 end
 
 -- One session of a native practice (Meditation, Yoga), run as a care course: every need can break it off.
-local function runNativeEntry(player, state, plan, entry, def, at)
+local function runNativeEntry(player, state, plan, entry, def, at, rest)
     local ok, reason = entryReady(player, state, plan, def, at)
     if not ok then
         setStatus(entry, "waiting", reason)
@@ -951,8 +954,10 @@ local function runNativeEntry(player, state, plan, entry, def, at)
         end
     end
     plan.loanGate = nil
-    local started = P.trainEntry(player, state, def.id, plan.explicit == false)
+    local started = P.trainEntry(player, state, nativeOf(def), plan.explicit == false)
     if type(started) == "table" then
+        -- entry: whose turn it is (Nimble's session is Yoga's); rest: filling a wait, a turn of no entry.
+        started.entry, started.rest = def.id, rest or nil
         plan.course = started
         plan.current = {id = def.id, method = "session", label = def.title or def.id, startedAt = at,
             level = Runner.levelOf(player, def) or 0}
@@ -982,9 +987,20 @@ local function settleNative(player, state, plan, at)
     plan.course, plan.current = nil, nil
     local completed = course.finished or (not course.cut and at - course.startedAt >= course.maxMs)
     Log.event(player, "plan.session", "entry", course.kind, "finished", course.finished, "cut", course.cut, "completed", completed,
-        "ranMs", at - course.startedAt)
+        "ranMs", at - course.startedAt, "rest", course.rest)
     if completed then
-        plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, course.kind)
+        -- A rest is no entry's turn. A Yoga session is the turn of every entry it trains (Yoga, and Nimble).
+        if not course.rest then
+            local count = 0
+            for _, entry in ipairs(plan.entries) do
+                local def = Registry.get(entry.id)
+                if def and nativeOf(def) == course.kind then
+                    count = count + 1
+                    plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, entry.id)
+                end
+            end
+            if count == 0 then plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, course.kind) end
+        end
         plan.turn = nil
     end
 end
@@ -1040,6 +1056,24 @@ local function choose(player, state, plan, at, skip)
     local picked = TrainingCycle.pick(plan.policy, plan.lastCompleted, plan.owed, entries)
     plan.owed = picked.owed
     return picked.id, picked.preferred, picked.reason
+end
+
+-- When the exercise waits for Endurance and nothing else in the plan can run (target, the entry the plan came to, is not
+-- ready), Meditation fills the wait: it costs no Endurance, and sitting recovers it five times as fast as standing
+-- (IsoPlayer.updateEnduranceWhileSitting). Needs Lifestyle, Meditation below 10 and the setting (on by default);
+-- otherwise the wait is filled as before (Reloading, a book).
+local function restFill(player, state, plan, target, at)
+    if plan.explicit == false or not Options.restMeditation() then return false end
+    local recovering
+    for _, entry in ipairs(plan.entries) do
+        local def = Registry.get(entry.id)
+        if def and entry.status ~= "done" and def.recovers and guarded(player, "recovers", def.recovers, player) then recovering = true end
+    end
+    local med, def = Registry.get("meditation"), Registry.get(target)
+    if not recovering or not med or not def or entryReady(player, state, plan, def, at) or Shelter.entryHeld(player, med, at) then return false end
+    local level = Runner.levelOf(player, med)
+    if not level or level >= 10 or not entryReady(player, state, plan, med, at) then return false end
+    return runNativeEntry(player, state, plan, entryOf(plan, "meditation") or {id = "meditation"}, med, at, true)
 end
 
 -- Idle training that has nothing left to do ends quietly and rests; the caller finishes it after the restore.
@@ -1139,6 +1173,7 @@ function Runner.advance(player, state, at)
         local entry = entryOf(plan, target)
         if not id and skip[target] then break end
         plan.focus = target
+        if restFill(player, state, plan, target, at) then return true end
         if runEntry(player, state, plan, entry, at, false) then
             if id and (not plan.turn or plan.turn.id ~= id) then
                 plan.turn = {id = id, startedAt = at}

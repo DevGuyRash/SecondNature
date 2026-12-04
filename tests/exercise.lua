@@ -25,7 +25,10 @@ local function perk(name)
     return {name = name, getName = function() return name end, getXpForLevel = function() return 100 end,
         getTotalXpForLevel = function(_, level) return level * 100 end}
 end
-Perks.Reloading, Perks.Fitness, Perks.Strength = perk("Reloading"), perk("Fitness"), perk("Strength")
+Perks.Reloading, Perks.Fitness, Perks.Strength, Perks.Nimble = perk("Reloading"), perk("Fitness"), perk("Strength"), perk("Nimble")
+-- Meditation fills the rests only in the tests that turn it on (the setting is on by default).
+local restOn = false
+Options.restMeditation = function() return restOn end
 MoodleType.ENDURANCE, MoodleType.HEAVY_LOAD = "endurance", "heavyload"
 Metabolics = {Fitness = "Fitness", FitnessHeavy = "FitnessHeavy"}
 FitnessExercises = {exercisesType = G.exercises}
@@ -584,7 +587,232 @@ test("Fitness and Strength have icons of their own, so no menu that lists every 
         assert(not seen[texture], row.entry.id .. " shares " .. tostring(texture) .. " with " .. tostring(seen[texture]))
         seen[texture] = row.entry.id
     end
-    assert(seen["Item_Rope"] == "fitness" and seen["Item_Barbell"] == "strength", "their own pictures")
+    assert(seen["Item_Rope"] == "fitness" and seen["Item_Barbell"] == "strength" and seen["Item_Headband"] == "bodymind", "their own pictures")
+end)
+
+-- Burpees, the rest, Nimble and Body and mind ------------------------------------------------------------------------------
+-- What the game and Lifestyle say, worked by hand. Burpees (FitnessExercises): legs 4 -> Fitness, arms 4 and chest 2 -> Strength,
+-- xpMod 0.8: 3.2 Fitness and 4.8 Strength a rep, FitnessHeavy so 0.015 x 1.3 = 0.0195 Endurance a rep, 2400 ms a rep
+-- (ISFitnessAction). From Endurance 1.0 the moodle is above 2 once Endurance is 0.25 or less: 38.46 reps, so the 39th ends it.
+-- Yoga is refused at Endurance 0.6 or less at the default Yoga.Exhaustion (ZenWellnessContextMenu getIsExhausted, key 3).
+local function count(p, name)
+    local n = 0
+    for _, entry in ipairs(p.history) do if entry == name then n = n + 1 end end
+    return n
+end
+local function lifestyleSurvivor(spec)
+    local p = survivor(spec)
+    p.nativeMeditationBoredomLimit, p.nativeYogaLimit = 1000, 0.6
+    p.levels.Nimble = spec and spec.nimble or 0
+    p.yoga = {spec and spec.yoga or 0, 0, 100}
+    return p
+end
+local function firstSet(p, limit)
+    local set
+    assert(until_(p, function() set = head(p); return set and set.Type == "ISFitnessAction" and set.action end, limit or 80, 0), "a set began")
+    return set
+end
+
+test("a plan that trains Fitness and Strength does burpees, which credit both; either alone keeps squats or push-ups", function()
+    reset()
+    local p = survivor({sitting = false})
+    start(p, "fitness,strength|alternate")
+    local set = firstSet(p)
+    assert(set.exercise == "burpees" and set.exeData == G.exercises.burpees, "burpees: " .. tostring(set.exercise))
+    assert(until_(p, function() return set.stopped end, 200, 0), "the game ended the set")
+    assert(set.reps == 39 and G.moodle(p.values.ENDURANCE) == 3, "39 reps at 0.0195: " .. set.reps .. " " .. p.values.ENDURANCE)
+    assert(math.abs(p.xpOf.Fitness - 39 * 3.2) < 1e-6 and math.abs(p.xpOf.Strength - 39 * 4.8) < 1e-6,
+        "3.2 Fitness and 4.8 Strength a rep: " .. p.xpOf.Fitness .. " " .. p.xpOf.Strength)
+    stopAll(p)
+    -- One of them already at its goal: the other's own exercise.
+    local q = survivor({sitting = false, strength = 3})
+    start(q, "fitness,strength=2|alternate")
+    assert(firstSet(q).exercise == "squats", "Strength is already at its goal: squats")
+    stopAll(q)
+    local r = survivor({sitting = false, fitness = 3})
+    start(r, "fitness=2,strength|alternate")
+    assert(firstSet(r).exercise == "pushups", "Fitness is already at its goal: push-ups")
+    stopAll(r)
+end)
+
+test("when Fitness reaches its goal in the middle of a plan the exercise goes back to push-ups", function()
+    reset()
+    local p = survivor({sitting = false, fitness = 1})
+    start(p, "fitness=2,strength|alternate")
+    local set = firstSet(p)
+    assert(set.exercise == "burpees")
+    p.levels.Fitness = 2
+    assert(until_(p, function() return set.stopped end, 200, 0))
+    local again
+    p.values.ENDURANCE = 1
+    assert(until_(p, function() again = head(p); return again and again ~= set and again.Type == "ISFitnessAction" and again.action end, 200, 0))
+    assert(again.exercise == "pushups", "Fitness is done: " .. tostring(again.exercise))
+    stopAll(p)
+end)
+
+test("while the exercise waits for Endurance and nothing else in the plan can run, Meditation fills the wait", function()
+    reset()
+    restOn = true
+    local p = lifestyleSurvivor({sitting = false})
+    start(p, "fitness")
+    local set = firstSet(p)
+    assert(count(p, "Meditation") == 0, "no rest while exercising")
+    assert(until_(p, function() return set.stopped end, 200, 0))
+    assert(until_(p, function() return count(p, "Meditation") >= 1 end, 100, 0), "Meditation ran in the wait: " .. tostring(C.status(p).message))
+    assert(G.moodle(p.values.ENDURANCE) == 3 and plan(p).lastCompleted ~= "meditation", "Endurance was still out, and a rest is no entry's turn")
+    -- Recovered: the exercise is back.
+    p.values.ENDURANCE = 1
+    assert(until_(p, function() local a = head(p); return a and a ~= set and a.Type == "ISFitnessAction" and a.action end, 200, 0))
+    stopAll(p)
+    -- Meditation at level 10 is not a rest (nothing to gain), and the setting turns it off.
+    local q = lifestyleSurvivor({sitting = false})
+    q.meditation = 10
+    start(q, "fitness")
+    local second = firstSet(q)
+    assert(until_(q, function() return second.stopped end, 200, 0))
+    for _ = 1, 40 do frame(q, 0) end
+    assert(count(q, "Meditation") == 0, "Meditation 10 is not a rest")
+    stopAll(q)
+    restOn = false
+    local off = lifestyleSurvivor({sitting = false})
+    start(off, "fitness")
+    local third = firstSet(off)
+    assert(until_(off, function() return third.stopped end, 200, 0))
+    for _ = 1, 40 do frame(off, 0) end
+    assert(count(off, "Meditation") == 0, "off: no Meditation")
+    stopAll(off)
+end)
+
+test("a plan's Reloading fills the wait before Meditation does, and without Lifestyle nothing meditates", function()
+    reset()
+    restOn = true
+    local p = lifestyleSurvivor({sitting = false})
+    makeRevolver(p, 3)
+    addRounds(p.inventory, "Base.Bullets38", 3)
+    start(p, "fitness,reloading|alternate")
+    local set = firstSet(p)
+    assert(until_(p, function() return set.stopped end, 200, 0))
+    local xp = p.rxp
+    assert(until_(p, function() return p.rxp > xp end, 200, 0), "Reloading ran in the wait")
+    assert(count(p, "Meditation") == 0, "an entry of the plan that can run is the wait's work, not Meditation")
+    stopAll(p)
+    -- No Lifestyle: Meditation is not there to rest with.
+    local zen, hidden, meditation = ZenWellnessContextMenu, HiddenSkills, Perks.Meditation
+    ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = nil, nil, nil
+    local q = survivor({sitting = false})
+    start(q, "fitness")
+    local second = firstSet(q)
+    assert(until_(q, function() return second.stopped end, 200, 0))
+    for _ = 1, 40 do frame(q, 0) end
+    assert(count(q, "Meditation") == 0 and C.stateFor(q).active, "no Lifestyle, no Meditation, and the plan carries on")
+    stopAll(q)
+    ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = zen, hidden, meditation
+    restOn = false
+end)
+
+test("Nimble is trained through Yoga: its entry runs Yoga sessions, one session is the turn of Yoga and Nimble both", function()
+    reset()
+    local p = lifestyleSurvivor({sitting = false, nimble = 0})
+    start(p, "nimble")
+    assert(until_(p, function() return count(p, "Yoga") >= 1 end, 100, 0), "a Yoga session ran for the Nimble goal: " .. tostring(C.status(p).message))
+    assert(count(p, "Meditation") == 0)
+    p.levels.Nimble = 10
+    assert(until_(p, function() return not plan(p) or plan(p).ending or not C.stateFor(p).active end, 100, 0), "Nimble reached its goal and the plan ended")
+    C.stop(p)
+    -- Together: one session is both entries' turn, so the next turn is the next entry's, not a second Yoga session.
+    local q = lifestyleSurvivor({sitting = false})
+    start(q, "yoga,nimble,meditation|alternate")
+    assert(until_(q, function() return count(q, "Yoga") >= 1 end, 100, 0))
+    assert(until_(q, function() return count(q, "Meditation") >= 1 end, 100, 0), "the turn went on to Meditation")
+    assert(count(q, "Yoga") == 1, "not a second Yoga session for Nimble: " .. count(q, "Yoga"))
+    C.stop(q)
+    ISTimedActionQueue.clear(q)
+end)
+
+test("Body and mind: the plan it starts, by what the survivor has and by Yoga's rank", function()
+    reset()
+    local Runner = require "AutoMindful/Runner"
+    local p = lifestyleSurvivor({sitting = false})
+    assert(Registry.preset("bodymind", p) == "fitness,strength,yoga,nimble,meditation|alternate", Registry.preset("bodymind", p))
+    p.yoga = {8, 0, 100}
+    assert(Registry.preset("bodymind", p) == "fitness,strength,yoga,nimble,meditation|alternate", "rank 8: the exercise first")
+    p.yoga = {9, 0, 100}
+    assert(Registry.preset("bodymind", p) == "yoga,nimble,fitness,strength,meditation|alternate", "rank 9: Yoga first")
+    assert(C.check(p, "bodymind") == true and Registry.get("bodymind").listed and not Registry.get("nimble").listed)
+    p.yoga = {0, 0, 100}
+    assert(C.start(p, "bodymind", false))
+    assert(table.concat(Runner.ids(plan(p)), ",") == "fitness,strength,yoga,nimble,meditation", "the plan is the preset's")
+    assert(p:getModData().SecondNatureResume == "plan:fitness,strength,yoga,nimble,meditation|alternate", "remembered as the plan it is: " .. tostring(p:getModData().SecondNatureResume))
+    stopAll(p)
+    local zen, hidden, meditation = ZenWellnessContextMenu, HiddenSkills, Perks.Meditation
+    ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = nil, nil, nil
+    local q = survivor({sitting = false})
+    assert(Registry.preset("bodymind", q) == "fitness,strength|alternate", "without Lifestyle: Fitness and Strength")
+    assert(C.start(q, "bodymind", false))
+    assert(table.concat(Runner.ids(plan(q)), ",") == "fitness,strength")
+    stopAll(q)
+    ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = zen, hidden, meditation
+end)
+
+test("Body and mind end to end: a set at high Endurance, Meditation while it recovers, Yoga only once Endurance allows it", function()
+    reset()
+    restOn = true
+    local p = lifestyleSurvivor({sitting = false})
+    assert(C.start(p, "bodymind", false))
+    local trail, yogaAt, seen = {}, {}, {}
+    local function note(kind) if trail[#trail] ~= kind then trail[#trail + 1] = kind end end
+    local ok = until_(p, function()
+        local a = head(p)
+        if a and a.Type == "ISFitnessAction" and a.action then note("set") end
+        if count(p, "Meditation") > (seen.Meditation or 0) then seen.Meditation = count(p, "Meditation"); note("meditation") end
+        if count(p, "Yoga") > (seen.Yoga or 0) then
+            seen.Yoga = count(p, "Yoga"); note("yoga"); yogaAt[#yogaAt + 1] = p.values.ENDURANCE
+        end
+        return #yogaAt >= 2
+    end, 3000, 0.03)
+    assert(ok, "two Yoga sessions: " .. table.concat(trail, ",") .. " " .. tostring(C.status(p).message))
+    assert(trail[1] == "set", "the first turn is the exercise (Yoga's rank is below 9): " .. table.concat(trail, ","))
+    assert(trail[2] == "meditation", "Endurance is out after the set: Meditation, not Yoga or another set: " .. table.concat(trail, ","))
+    for _, endurance in ipairs(yogaAt) do assert(endurance > 0.6, "Yoga only above 0.6 (the game refuses it below): " .. endurance) end
+    stopAll(p)
+    restOn = false
+end)
+
+test("the numbers behind Body and mind's order: Yoga alone beats squats with a seated rest from rank 9 only", function()
+    -- Hand-worked from LSYogaAction and ZenWellnessContextMenu.getYogaActionValues (poses, their XP, efficiency, pose limit) and
+    -- IsoPlayer.updateEndurance (standing regen, x5 sitting), Fitness 5, no fatigue, Zen 0, normal speed (48 a real second).
+    local pools = {
+        {rank = 0, xp = {2.5, 4, 4, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5}},
+        {rank = 3, xp = {5, 8, 8, 5, 8, 5, 5, 5, 5, 5, 5}},
+        {rank = 6, xp = {12, 12, 12, 7.5, 7.5, 12, 7.5}},
+        {rank = 9, xp = {16, 16, 16, 10}},
+    }
+    local values = {[0] = {1, 2}, {1, 2}, {1, 3}, {2, 3}, {2, 4}, {2, 4}, {3, 6}, {3, 6}, {3, 8}, {4, 10}, {4, 10}}
+    local limit = {[0] = 10, 15, 20, 30, 50, 75, 100, 150, 200, 250}
+    local function yogaPerMinute(rank)
+        local sum, n = 0, 0
+        for _, pool in ipairs(pools) do
+            if pool.rank <= rank then for _, xp in ipairs(pool.xp) do sum, n = sum + xp, n + 1 end end
+        end
+        local efficiency, poses = values[rank][1], values[rank][2]
+        local total = poses * efficiency * sum / n
+        local fitness = poses * (efficiency * sum / n + 0.5) + math.min(limit[rank] or 50, (total / 3 + total) / 2)
+        return fitness / ((poses * 330 + 550) / 12) * 60
+    end
+    local regen = 0.0000930 / 3 * 48 * (0.7 + 0.1 * 5)
+    local rest = (0.015 - 3 * regen) / (5 * regen)
+    local squatsSeated, squatsStanding = 4 / (3 + rest) * 60, 4 * regen / 0.015 * 60
+    assert(math.abs(squatsSeated - 58.8) < 0.1 and math.abs(squatsStanding - 28.6) < 0.1, squatsSeated .. " " .. squatsStanding)
+    local first
+    for rank = 0, 10 do if not first and yogaPerMinute(rank) > squatsSeated then first = rank end end
+    assert(first == 9, "Yoga alone passes squats with a seated rest at rank " .. tostring(first))
+    assert(yogaPerMinute(5) < squatsStanding and yogaPerMinute(6) > squatsStanding, "and squats with a standing rest from rank 6")
+    local p = lifestyleSurvivor()
+    for rank = 0, 10 do
+        p.yoga = {rank, 0, 100}
+        local yogaFirst = Registry.preset("bodymind", p):find("^yoga") ~= nil
+        assert(yogaFirst == (rank >= first), "the order at rank " .. rank)
+    end
 end)
 
 print("PASS " .. passes .. " exercise cases")

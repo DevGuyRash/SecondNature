@@ -126,7 +126,7 @@ test("the exercises, rep periods and endurance rules the tests and the mod use a
     for kind, perks in pairs(G.xpPerRep) do
         local def = FitnessExercises.exercisesType[kind]
         for perk, xp in pairs(perks) do assert(math.abs(Exercise.xpPerRep(def, perk) - xp) < 1e-9, kind .. " " .. perk) end
-        assert(math.abs(Exercise.costPerRep() - G.enduranceCost(kind)) < 1e-12, kind .. " endurance")
+        assert(math.abs(Exercise.costPerRep(def) - G.enduranceCost(kind)) < 1e-12, kind .. " endurance")
     end
     assert(Exercise.xpPerRep(FitnessExercises.exercisesType.squats, "Strength") == 0, "squats give no Strength")
 end)

@@ -3,8 +3,11 @@
 --   * A rep is one ActiveAnimLooped event (ISFitnessAction:exeLooped -> Fitness.exerciseRepeat). Each rep gives XP by the
 --     body parts the exercise works (FitnessExercises stiffness list): arms 4 and chest 2 Strength, legs 4 and abs 2
 --     Fitness, times the exercise's xpMod. The level bonus 1 + (level - 5) / 10 is integer division, so it is x1 below level 15.
---   * A rep costs 0.015 endurance (Fitness.reduceEndurance; x1.3 for the weight exercises, which Strength does not use:
+--   * A rep costs 0.015 endurance (Fitness.reduceEndurance; x1.3 for FitnessHeavy, which the weight exercises and burpees are:
 --     push-ups give 6 XP at 0.015, a dumbbell press 7.2 at 0.0195, so push-ups give more per endurance).
+--   * Burpees (legs 4, arms 4, chest 2, xpMod 0.8, 0.0195 a rep) give 3.2 Fitness and 4.8 Strength a rep: per full endurance
+--     bar 164 Fitness and 246 Strength, 410 in all, against about 333 for squats and push-ups sharing the bar. A plan that
+--     trains both therefore does burpees; Fitness alone does squats and Strength alone push-ups.
 --   * Endurance moodle levels: above 0.75 none, above 0.5 one, above 0.25 two, above 0.1 three (MoodleStat.ENDURANCE).
 --     The game starts an exercise at moodle 2 or less and ends it above 2 (ISFitnessUI.enduranceLevelThreshold); a plan starts
 --     at 1 or less so that a set is long, and lets the game end it.
@@ -16,7 +19,7 @@ local Endurance = require "AutoMindful/Endurance"
 
 local Exercise = {}
 
-Exercise.period = {squats = 3000, pushups = 1300}
+Exercise.period = {squats = 3000, pushups = 1300, burpees = 2400}
 Exercise.bodyXp = {arms = {"Strength", 4}, chest = {"Strength", 2}, legs = {"Fitness", 4}, abs = {"Fitness", 2}}
 Exercise.repEndurance = 0.015
 -- A plan starts a set at this Endurance moodle level or less; the game's own limit is 2.
@@ -38,7 +41,11 @@ function Exercise.xpPerRep(def, perk)
     return sum * (def.xpMod or 1)
 end
 
-function Exercise.costPerRep() return Exercise.repEndurance end
+-- def: the game's exercise; the heavy ones (burpees, the weights) cost 1.3 times as much.
+function Exercise.costPerRep(def)
+    local heavy = def and Metabolics and Metabolics.FitnessHeavy ~= nil and def.metabolics == Metabolics.FitnessHeavy
+    return Exercise.repEndurance * (heavy and 1.3 or 1)
+end
 
 local function moodle(player, kind)
     local ok, value = pcall(function() return player:getMoodles():getMoodleLevel(kind) end)
@@ -76,11 +83,34 @@ function Exercise.weightBlock(player, perk)
     if ok and can == false then return "Your weight is holding Fitness XP where it is." end
 end
 
--- A method of an entry: spec = {entry, perk, kind, label}.
+-- True while the Endurance moodle is above where a set may start: the exercise waits only for it to recover.
+function Exercise.recovering(player)
+    return moodle(player, MoodleType.ENDURANCE) > Exercise.startMoodle
+end
+
+-- Whether the plan trains both Fitness and Strength: then burpees, which credit both, are the exercise. Fitness that
+-- the weight rule holds in place earns nothing from them, so Strength is then trained by push-ups alone.
+function Exercise.paired(plan, player)
+    local fitness, strength
+    for _, entry in ipairs(plan and plan.entries or {}) do
+        if entry.status ~= "done" then
+            if entry.id == "fitness" then fitness = not (player and Exercise.weightBlock(player, "Fitness"))
+            elseif entry.id == "strength" then strength = true end
+        end
+    end
+    return fitness == true and strength == true
+end
+
+-- A method of an entry: spec = {entry, perk, kind, label, pair}. pair true: only in a plan that trains both
+-- (Exercise.paired); false: only in one that does not; nil: always.
 function Exercise.method(spec)
     return {
         id = spec.kind, label = spec.label, noXp = "this exercise",
-        choose = function()
+        choose = function(ctx)
+            if spec.pair ~= nil and Exercise.paired(ctx and ctx.plan, ctx and ctx.player) ~= spec.pair then
+                return nil, spec.pair and (spec.label .. " are for a plan that trains Fitness and Strength together.")
+                    or (spec.label .. " give way to burpees, which train Fitness and Strength together.")
+            end
             local def = definition(spec.kind)
             if not def then return nil, spec.label .. " is not in this version of the game." end
             return {label = spec.label, kind = spec.kind, def = def, gather = {}}
@@ -93,7 +123,7 @@ function Exercise.method(spec)
         step = function(ctx, setup)
             local player, def = ctx.player, setup.def
             local start, peak = Endurance.read(player) or 1, 0
-            local cost = Exercise.costPerRep()
+            local cost = Exercise.costPerRep(setup.def)
             -- Endurance spent so far, at most (it recovers once the set is over); what it recovered before the set began is not counted.
             local function used()
                 local now = Endurance.read(player)

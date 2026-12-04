@@ -6326,15 +6326,18 @@ end
 -- menu or window can ask before offering it.
 -- The activities a start would run as a plan (Autopilot with chosen activities), or nil: an
 -- entry that declares methods, or the remembered "plan" with its list.
-local function plannedIds(mode, tier)
+local function plannedIds(mode, tier, player)
     if mode == "plan" then return Runner.parse(tier) end
+    -- A preset (Body and mind) is a plan its entry names, by what this survivor has.
+    local preset = Registry.preset(mode, player)
+    if preset then return Runner.parse(preset) end
     if Registry.isPlanned(mode) then return {mode} end
 end
 Controller.plannedIds = plannedIds
 
 local function admission(player, mode, tier, asking)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    local ids = plannedIds(mode, tier)
+    local ids = plannedIds(mode, tier, player)
     if ids then
         -- An entry already at its top level does not hold the rest back; a plan of only such entries is refused.
         local capped, usable
@@ -6394,7 +6397,7 @@ end
 
 local function begin(player, mode, collectNearby, tier, switching, options)
     if not player or not player:isLocalPlayer() then return false, "Choose a local survivor." end
-    local planIds, planPolicy, planPin, planGoals = plannedIds(mode, tier)
+    local planIds, planPolicy, planPin, planGoals = plannedIds(mode, tier, player)
     if not planIds and not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local old = stateFor(player)
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
@@ -6485,7 +6488,7 @@ function Controller.launch(player, mode, collectNearby, tier, options)
     if not player then return false, "Choose a local survivor." end
     local state=stateFor(player)
     if not state.active then return Controller.start(player,mode,collectNearby,tier,options) end
-    local ids,policy,_,goals=plannedIds(mode,tier)
+    local ids,policy,_,goals=plannedIds(mode,tier,player)
     local running=state.plan and Runner.spec(state.plan,true)
     if ids and running==Runner.spec(Runner.new(ids,policy,{goals=goals}),true) then
         -- Idle training the player asks for by name becomes their plan, and is remembered as one.

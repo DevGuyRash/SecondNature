@@ -192,7 +192,7 @@ end
 do
     local ids = {}
     for _, entry in ipairs(Registry.all()) do ids[#ids + 1] = entry.id end
-    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,nimble,bodymind", table.concat(ids, ","))
+    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,nimble,bodymind,tailoring,mend,rip,open,repack,sterilise,fill-magazines,read-magazines", table.concat(ids, ","))
     for id, rgb in pairs(oldColors) do
         assert(same(Registry.color(id), rgb[1], rgb[2], rgb[3], 1), "colour of " .. id)
         assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
@@ -364,14 +364,15 @@ end
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,bodymind,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,bodymind,tailoring,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end
     local position = {}
     for index, id in ipairs(order) do position[id] = index end
+    -- The seven chores follow Autopilot, under their own heading.
     assert(position.both < position.norun and position.norun < position.stub and position.stub < position.recovery
-        and position.recovery == #order, table.concat(order, ","))
+        and position.recovery == #order - 7 and position.mend == #order - 6 and position["read-magazines"] == #order, table.concat(order, ","))
     local row = job(list, "stub")
     assert(row.title == "Stub practice" and row.mode == "stub" and same(row.color, 0.2, 0.4, 0.6, 1) and row.icon == "Stub"
         and row.sub == "Level 2, 20 of 100 XP" and row.fraction == 0.2,
@@ -392,7 +393,7 @@ do
     end
     assert(option and option.iconTexture and option.iconTexture.path:find("Stub.png", 1, true), table.concat(names, "|"))
     assert(other and other.notAvailable, "the menu shows the unavailable one as unavailable")
-    assert(table.concat(names, "|"):find("Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Body and mind|Declared only|Stub practice|Counted|Autopilot", 1, true), table.concat(names, "|"))
+    assert(table.concat(names, "|"):find("Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Body and mind|Tailoring|Declared only|Stub practice|Counted|Autopilot|Chores", 1, true), table.concat(names, "|"))
     passed("the right-click menu offers them with their icons")
 end
 

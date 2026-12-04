@@ -589,6 +589,7 @@ Pulled forward ahead of R2 at the user's request, together with the scouting fix
 - Tailoring patch loop with its patch ledger; mend, rip, open (with ammo-box repacking, which Reloading may then use), sterilise, fill every magazine, read recipe magazines.
 - Real game: each chore stopped at every phase, checking nothing is left in the main inventory that was not there and every changed item is restored or listed.
 - Integration: each against the installed timed actions or recipes over doubles.
+- Built in 0.24.0 (`Tailoring.lua`, `Chores.lua`, `Activities/`, `tests/chores.lua`, `tests/stock_chores.lua`). Read from the jar and the scripts: above Tailoring 7 a strip of the garment's own fabric on a hole mends it for good with no patch to unpick (`Clothing.canFullyRestore`), and unpicking a patch on a hole brings the hole back, so the patch loop only pads parts with no hole; a patch costs its strip and a use of thread whatever happens; the recipes are matched by exact name (`RipClothing`, `RipDenimClothing`, `OpenBoxOfBullets50`, `OpenBoxOfBullets20`, `OpenBoxOfShotgunShells`, `OpenCarton12`, `place_ammo_in_box`, `DisinfectRag`, `DisinfectBandage`). Not done: boiling water for Sterilise, packing cartons, a rip of bed sheets, chores inside "Plan several activities".
 
 ### R9 (0.21.0): crafting skills and reversible loops
 

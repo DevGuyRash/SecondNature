@@ -349,7 +349,14 @@ function Views.now(window)
     if #jobs > 0 then
         head(rows, "Start")
         gap(rows, 5)
+        local choresShown
         for _, job in ipairs(jobs) do
+            if job.chore and not choresShown then
+                choresShown = true
+                gap(rows, 5)
+                head(rows, "Chores")
+                gap(rows, 5)
+            end
             rows[#rows + 1] = {kind="job", title=job.title, sub=job.disabled and job.reason or job.sub,
                 subSpans=not job.disabled and job.subSpans or nil, menu=job.menu,
                 tone=job.disabled and colors.warn or job.tone and colors[job.tone], disabled=job.disabled, fraction=job.fraction,

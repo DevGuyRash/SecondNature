@@ -37,8 +37,13 @@ end
 local function fillJobs(menu, player, status)
     local jobs, unavailable = Jobs.list(player, status)
     local offered = {}
+    -- Chores are many and rarely wanted: one entry opens them, each with its own icon.
+    local chores = {}
+    for _, job in ipairs(jobs) do if job.chore and not job.running then chores[#chores + 1] = job end end
     for _, job in ipairs(jobs) do
-        if not job.running then
+        if job.chore then
+            -- (listed below, in their submenu)
+        elseif not job.running then
             local option = menu:addOption(job.title, player, choose, job)
             if option then
                 Icons.give(menu, option, job.id == "tier" and "tier" or Theme.icon(job.icon))
@@ -50,6 +55,22 @@ local function fillJobs(menu, player, status)
                     tip(menu, option, job.title, job.disabled and job.reason or job.sub, job.disabled)
                 end
                 offered[#offered + 1] = job.id .. (job.disabled and "(blocked: " .. tostring(job.reason) .. ")" or "")
+            end
+        end
+    end
+    if #chores > 0 then
+        local group = menu:addOption("Chores", nil, nil)
+        if group then
+            Icons.give(menu, group, "chores")
+            local inner = submenu(menu, group)
+            for _, job in ipairs(chores) do
+                local option = inner:addOption(job.title, player, choose, job)
+                if option then
+                    Icons.give(inner, option, Theme.icon(job.icon))
+                    option.notAvailable = job.disabled
+                    tip(inner, option, job.title, job.disabled and job.reason or job.sub, job.disabled)
+                    offered[#offered + 1] = "chores/" .. job.id .. (job.disabled and "(blocked: " .. tostring(job.reason) .. ")" or "")
+                end
             end
         end
     end

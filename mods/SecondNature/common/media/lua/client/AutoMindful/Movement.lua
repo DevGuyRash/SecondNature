@@ -156,6 +156,8 @@ local function moveClass()
         Movement.forcedAim[player] = nil
         pcall(function() player:setAutoWalk(false) end)
         pcall(function() player:setForceRun(false) end)
+        -- (0.25.0 sprinted: a flag it left set is cleared here too.)
+        pcall(function() player:setForceSprint(false) end)
         pcall(function() player:setForceAim(false) end)
     end
     function class:update()

@@ -422,13 +422,13 @@ Levels are the survivor's current level. For the crafting skills each row is wha
 | Nimble | 0-10 | aim-walk while pathing, if the pathfinder moves an aiming survivor; walking in combat stance without aiming earns nothing | weapon, cleared room | nothing | spike, attended only | 12 |
 | Aiming | | not automated | | | | none |
 | Axe, Long Blunt, Short Blunt, Long Blade, Short Blade, Spear | | not automated | | | | none |
-| Sneaking, Lightfooted | | not automated | | | | none |
+| Sneaking, Lightfooted | | not automated: the XP needs zombies in the player's line of sight that have not noticed the survivor, which cannot be made safe or AFK-proof (see 5.3) | | | | none |
 
 ### 5.3 Infeasible, and the reasonable alternative
 
 - Aiming: XP needs a hit on a living target, every shot uses ammo, and gunfire is heard 120 to 200 tiles away (`rules-physical-combat.md`). The user's idea (stand over a downed zombie and shoot its feet) is valid in the rules, but a downed zombie gets up and shooting is the loudest thing in the game, so it cannot be left alone. Alternative: Aiming books through the Books engine (they multiply XP the player earns in real fights), and Reloading between the player's own shots.
 - Melee skills: XP only per hit on a living character (`XpUpdate.lua:50-107`), with weapon wear and noise. Alternative: Long Blade books, and weapon repair through Maintenance.
-- Sneaking, Lightfooted: XP only inside the zombie spotting test. Nothing offered.
+- Sneaking, Lightfooted: XP only inside the zombie spotting test (`IsoZombie.spottedNew`): each zombie it is called for rolls 1 in 1100 times the game's inverse speed multiplier a frame for Sneaking and again for Lightfooted while the survivor sneaks, has just moved and is neither seen nor could be seen. That is about 1.6 raw XP a real minute a zombie at 30 frames a second and normal speed, each skill, so it scales with the zombies. The test is reached from `IsoPlayer.updateLOS` only for zombies on squares the player's line of sight reaches, so zombies behind walls or on another floor pay nothing (read from the bytecode); the XP is paid by zombies in view that have not noticed the survivor, which is neither safe nor AFK-proof. Nothing offered (0.25.0 built a wall-hiding sneak practice and removed it for this reason).
 - First Aid beyond the bandage latch, Trapping as a loop, Foraging and Tracking unattended: see their rows.
 
 ### 5.4 Where the guide and the game code disagree

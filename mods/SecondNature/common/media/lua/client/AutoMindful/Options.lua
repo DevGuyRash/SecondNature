@@ -344,13 +344,9 @@ for _, row in ipairs({
     recoveryTicks[row[1]] = settings:getOption(row[1]) or settings:addTickBox(row[1], row[2], true, row[3])
     Options.windowText[row[1]] = {row[4], row[5]}
 end
--- Off by default: sneak practice walks beside zombies (behind walls), so it is for when the player is here.
-recoveryTicks.sneakAway = settings:getOption("sneakAway") or settings:addTickBox("sneakAway", "Plans: sneak practice while you are away", false,
-    "Sneak practice sneak-walks indoors near zombies that walls hide. It runs while you are here; on, it also runs while you are away. It stops and keeps still when a zombie sees you, breaks in or comes close.")
-Options.windowText.sneakAway = {"Sneak practice while away", "Off: it runs only while you are here. It stops and keeps still when a zombie sees you, breaks in or comes close."}
 -- The window lists Autopilot's switches in this order.
 Options.autopilotToggles = {"recoveryFirstAid", "recoveryBetween", "recoveryRefill", "recoveryCook", "recoverySoup", "recoveryRotten", "recoveryBeds",
-    "recoveryLastResort", "recoverySound", "recoveryResume", "recoveryTakeover", "strictRecoveryTier", "trainRest", "sneakAway"}
+    "recoveryLastResort", "recoverySound", "recoveryResume", "recoveryTakeover", "strictRecoveryTier", "trainRest"}
 local function ticked(id) return function() return recoveryTicks[id]:getValue() == true end end
 Options.firstAid = ticked("recoveryFirstAid")
 Options.careBetween, Options.refill, Options.useBeds = ticked("recoveryBetween"), ticked("recoveryRefill"), ticked("recoveryBeds")
@@ -359,7 +355,6 @@ Options.cookMeals, Options.makeSoup = ticked("recoveryCook"), ticked("recoverySo
 Options.takeOver = ticked("recoveryTakeover")
 Options.rottenRecipes = ticked("recoveryRotten")
 Options.restMeditation = ticked("trainRest")
-Options.sneakAway = ticked("sneakAway")
 
 -- What Autopilot does once every need is met and nobody has touched the
 -- controls for a while. Each is on by default and gives way to any need,

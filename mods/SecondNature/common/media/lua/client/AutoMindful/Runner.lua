@@ -106,7 +106,7 @@ end
 -- The native practice an entry runs: Nimble has none of its own, Yoga trains it.
 local function nativeOf(def) return def.via or def.id end
 
--- Whether the survivor is moving or aimed because the plan's own walk (Sprinting, Aim-walk, Sneak practice) is making it so:
+-- Whether the survivor is moving or aimed because the plan's own walk (Sprinting, Aim-walk) is making it so:
 -- the Controller does not take that for the player walking off or aiming.
 function Runner.ownWalk(state)
     local work = state and state.plan and state.plan.current
@@ -140,8 +140,7 @@ local function perkOf(def) return def.skills and Perks and Perks[def.skills[1]] 
 
 -- The skill's level, from the game's perk or the entry's own reader (Yoga is a hidden skill).
 function Runner.levelOf(player, def)
-    -- An entry that trains two skills (Sneak practice) is as far along as the lower of them: its own reader says.
-    local perk = not (def.progress and def.skills and #def.skills > 1) and perkOf(def) or nil
+    local perk = perkOf(def)
     if perk then return player:getPerkLevel(perk) end
     local progress = Registry.progress(player, def)
     return progress and progress.level or nil

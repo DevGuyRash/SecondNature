@@ -26,7 +26,7 @@ local function perk(name)
         getTotalXpForLevel = function(_, level) return level * 100 end}
 end
 Perks.Reloading, Perks.Fitness, Perks.Strength, Perks.Nimble = perk("Reloading"), perk("Fitness"), perk("Strength"), perk("Nimble")
-Perks.Sprinting, Perks.Sneak, Perks.Lightfoot = perk("Sprinting"), perk("Sneak"), perk("Lightfoot")
+Perks.Sprinting = perk("Sprinting")
 -- Meditation fills the rests only in the tests that turn it on (the setting is on by default).
 local restOn = false
 Options.restMeditation = function() return restOn end

@@ -1,11 +1,10 @@
--- Sprinting, the aimed walk (Nimble) and sneak practice as plan entries, end to end: the real Controller, Runner, Movement and
--- Registry over the contract doubles. The game's side is a double that behaves as the real game measured (Build 42.22.2, stagehand
--- loopback and the bytecode of IsoPlayer, IsoZombie and XpUpdate): an auto-walking survivor moves at 1.9 tiles a second, sprints at
--- 4.5 with `setForceSprint`, is aimed on one frame in six with `setForceAim`, and walks at 1.3 when sneaking; sprinting costs
--- Endurance at 0.0167 a second (1.0 to 0.75 in 15 s); XP rolls once a real second at 1 in 20 (XpUpdate, IsoPlayer.isRandXp), and a
--- zombie that cannot see a sneaking, moving survivor rolls 1 in 1100 a frame for Sneaking and again for Lightfooted
--- (IsoZombie.spottedNew). The double pays the expected XP, not a dice roll. Every expectation below is worked out from those numbers
--- or from the plan's section 5.2 (legs of 6 to 10 tiles, jog above 0.6, rest to 0.9), never read back from the code under test.
+-- Sprinting and the aimed walk (Nimble) as plan entries, end to end: the real Controller, Runner, Movement and Registry over the
+-- contract doubles. The game's side is a double that behaves as the real game measured (Build 42.22.2, stagehand loopback and
+-- single player, and the bytecode of IsoPlayer and XpUpdate): an auto-walking survivor moves at 1.9 tiles a second, sprints at 4.5
+-- with `setForceSprint` and is aimed on one frame in six with `setForceAim`; sprinting costs Endurance at 0.0167 a second (1.0 to
+-- 0.75 in 15 s); XP rolls once a real second at 1 in 20 (XpUpdate, IsoPlayer.isRandXp). The double pays the expected XP, not a dice
+-- roll. Every expectation below is worked out from those numbers or from the plan's section 5.2 (legs of 6 to 10 tiles, sprint
+-- above 0.6, rest to 0.9), never read back from the code under test.
 AutoMindfulContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 AutoMindfulContractHarnessOnly = nil
@@ -29,7 +28,7 @@ local function perk(name)
     return {name = name, getName = function() return name end, getXpForLevel = function() return 100 end,
         getTotalXpForLevel = function(_, level) return level * 100 end}
 end
-for _, name in ipairs({"Sprinting", "Nimble", "Sneak", "Lightfoot", "Fitness", "Strength", "Reloading"}) do Perks[name] = perk(name) end
+for _, name in ipairs({"Sprinting", "Nimble", "Fitness", "Strength", "Reloading"}) do Perks[name] = perk(name) end
 MoodleType.ENDURANCE, MoodleType.HEAVY_LOAD = "endurance", "heavyload"
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
@@ -48,11 +47,11 @@ function getFileWriter(name)
 end
 
 -- The game's measured numbers.
-local SPRINT, WALK, SNEAK, AIMED = 4.5, 1.9, 1.3, 1 / 6
+local SPRINT, WALK, AIMED = 4.5, 1.9, 1 / 6
 local DRAIN = 0.25 / 15
 local XP_PER_SECOND = 0.05
 
--- The world: indoor squares at a given set of (x, y), a wall plane between x = -1 and x = 0, zombies outside it ---------------
+-- The world: indoor squares at a given set of (x, y) ---------------
 local world
 local function squareOf(x, y)
     local key = x .. ":" .. y .. ":0"
@@ -69,34 +68,16 @@ local function squareOf(x, y)
     return world.squares[key]
 end
 local function buildWorld(indoor)
-    world = {squares = {}, zombies = {}, blocked = {}, indoor = indoor}
+    world = {squares = {}, blocked = {}, indoor = indoor}
     local old = getCell
     function getCell()
         return {getGridSquare = function(_, x, y, z)
                 if z == 0 and (indoor(x, y) or world.outside) then return squareOf(x, y) end
                 return old().getGridSquare(_, x, y, z)
             end,
-            getZombieList = function() return T.list(world.zombies) end}
+            }
     end
 end
-LosUtil = {TestResults = {Clear = "Clear", Blocked = "Blocked"},
-    lineClear = function(_, x1, y1, z1, x2, y2, z2)
-        -- A wall along x = 0: a line that starts inside and ends outside crosses it.
-        if (x1 >= 0) ~= (x2 >= 0) then return "Blocked" end
-        return "Clear"
-    end}
-local function zombie(x, y, spec)
-    local z = {x = x, y = y, state = "ZombieIdleState", spec = spec or {}}
-    function z:isDead() return false end
-    function z:getX() return self.x end
-    function z:getY() return self.y end
-    function z:getZ() return self.spec.z or 0 end
-    function z:getTarget() return self.target end
-    function z:getCurrentStateName() return self.state end
-    world.zombies[#world.zombies + 1] = z
-    return z
-end
-
 -- The game's timed actions this uses: a base class, the path action, the queue ------------------------------------------------
 ISBaseTimedAction = {}
 function ISBaseTimedAction:derive(name)
@@ -114,14 +95,6 @@ end
 function ISBaseTimedAction.stop(action) return action.stockStop(action) end
 function ISBaseTimedAction.perform(action) return action.stockPerform(action) end
 Vector2 = {new = function(x, y) return {x = x, y = y} end}
-ISPathFindAction = {}
-function ISPathFindAction:pathToLocationF(p, x, y, z)
-    local a = T.action(p, "ISPathFindAction")
-    a.goal = {x, y, z}
-    function a:start() end
-    return a
-end
-
 -- A survivor in a world: standing at (x, y), rested, at the given levels. The character calls Movement and the Runner make.
 local function survivor(spec)
     spec = spec or {}
@@ -132,7 +105,7 @@ local function survivor(spec)
     p.reload, p.rxp, p.primary, p.sitting = 0, 0, nil, false
     p.meditation, p.yoga = 0, {0, 0, 100}
     p.levels = {}
-    p.xpOf = {Sprinting = 0, Nimble = 0, Sneak = 0, Lightfoot = 0, Fitness = 0, Strength = 0}
+    p.xpOf = {Sprinting = 0, Nimble = 0, Fitness = 0, Strength = 0}
     p.values.ENDURANCE = spec.endurance or 1
     p.x, p.y = spec.x or 2.5, spec.y or 0.5
     p.credit = {}
@@ -159,8 +132,6 @@ local function survivor(spec)
     function p:getAlreadyReadPages() return 0 end
     function p:getPainEffect() return 0 end
     function p:getPainDelta() return 0 end
-    function p:isSneaking() return self.sneaking or false end
-    function p:setSneaking(value) self.sneaking = value end
     function p:setAutoWalk(value) self.autoWalk = value end
     function p:setAutoWalkDirection(v) self.autoDirection = v end
     function p:setForceSprint(value) self.forceSprint = value end
@@ -205,25 +176,6 @@ local function frame(p, seconds)
             if p.sprinting and p.values.ENDURANCE > 0.25 and not p.noXp then pay("Sprinting"); pay("Fitness") end
             if p.forceAim then pay("Nimble") end
             p.autoWalk = false
-        end
-    elseif a and a.Type == "ISPathFindAction" and a.action then
-        local goal = a.goal
-        local dx, dy = goal[1] - p.x, goal[2] - p.y
-        local distance = math.sqrt(dx * dx + dy * dy)
-        local speed = p.sneaking and SNEAK or WALK
-        if distance <= speed * seconds then p.x, p.y = goal[1], goal[2]; a:perform()
-        else p.x, p.y = p.x + dx / distance * speed * seconds, p.y + dy / distance * speed * seconds end
-        -- Each zombie rolls 1 in 1100 a frame for Sneaking and Lightfooted while the survivor sneaks, moves and is unseen.
-        if p.sneaking then
-            local rolls = 0
-            for _, z in ipairs(world.zombies) do
-                if LosUtil.lineClear(nil, math.floor(z.x), math.floor(z.y), 0, math.floor(p.x), math.floor(p.y), 0) == "Blocked" then rolls = rolls + 1 end
-            end
-            p.rolls = (p.rolls or 0) + rolls * seconds * 30
-            for _, name in ipairs({"Sneak", "Lightfoot"}) do
-                p.credit[name] = (p.credit[name] or 0) + rolls * seconds * 30 / 1100
-                while p.credit[name] >= 1 do p.credit[name] = p.credit[name] - 1; p.xpOf[name] = p.xpOf[name] + 1 end
-            end
         end
     elseif a and a.Type ~= "ISQueueActionsAction" then
         a:perform()
@@ -369,109 +321,6 @@ test("Body and mind without Lifestyle holds Fitness, Strength, Sprinting and the
     assert(Registry.forPerk("Nimble").id == "nimble" and Registry.get("aimwalk").skills[1] == "Nimble" and not Registry.get("aimwalk").listed)
     stopAll(p)
     ZenWellnessContextMenu, HiddenSkills, Perks.Meditation = zen, hidden, meditation
-end)
-
--- Sneak practice -----------------------------------------------------------------------------------------------------------------
-
-local function room() return function(x, y) return x >= 0 and x <= 6 and y >= 0 and y <= 4 end end
-
-test("Sneak practice: picks the spot with the most zombies hidden by the wall, sneak-walks it, and earns by the game's roll", function()
-    reset()
-    buildWorld(room())
-    -- Four zombies outside the west wall (x < 0, within 15 tiles, a wall between) and one east of the room, none seeing.
-    for i = 1, 4 do zombie(-6 - i, i, {}) end
-    local p = survivor({x = 3.5, y = 2.5})
-    Presence.touch(p, T.now)
-    start(p, "sneak")
-    local walk
-    assert(until_(p, function() walk = head(p); return walk and walk.Type == "ISPathFindAction" and walk.action end, 60),
-        "the sneak walk began: " .. tostring(C.status(p).message))
-    assert(p.sneaking, "the survivor is set to sneak")
-    local t0 = T.now
-    assert(until_(p, function() return (T.now - t0) / 1000 >= 60 end, 3000), "a minute of sneaking")
-    -- Four zombies each rolling 1 in 1100 a frame at 30 frames a second for a minute: 4 x 1800 / 1100 = 6.5 XP in each skill.
-    assert(p.xpOf.Sneak >= 5 and p.xpOf.Sneak <= 8, "Sneaking XP: " .. p.xpOf.Sneak)
-    assert(p.xpOf.Lightfoot >= 5 and p.xpOf.Lightfoot <= 8, "Lightfooted XP: " .. p.xpOf.Lightfoot)
-    -- It never leaves the room: no door is opened, nothing is walked outside.
-    assert(p.x >= 0 and p.x <= 7 and p.y >= 0 and p.y <= 5, "inside the room: " .. p.x .. "," .. p.y)
-    -- The row says how many zombies and (once measured) the XP a minute.
-    local status = C.status(p)
-    assert(status.plan.current and status.plan.current.id == "sneak", "it is the running entry")
-    stopAll(p)
-    assert(not p.sneaking, "the survivor stands up again")
-end)
-
-test("Sneak practice stops and keeps still when a zombie sees, targets, thumps or comes close, and resumes when it is gone", function()
-    reset()
-    buildWorld(room())
-    local zed = zombie(-5, 2, {})
-    local p = survivor({x = 3.5, y = 2.5})
-    Presence.touch(p, T.now)
-    start(p, "sneak")
-    local function walking() local a = head(p); return a and a.Type == "ISPathFindAction" and a.action end
-    assert(until_(p, walking, 60), "it began")
-    for _, case in ipairs({
-        {"targets the survivor", function() zed.target = p end, function() zed.target = nil end},
-        {"breaks in at a door or window", function() zed.state = "ThumpState" end, function() zed.state = "ZombieIdleState" end},
-        {"is close (4 tiles or less, on this floor)", function() zed.x, zed.y = 0 - 1, 2 end, function() zed.x, zed.y = -5, 2 end},
-    }) do
-        case[2]()
-        assert(until_(p, function() return not walking() end, 40), "stopped when a zombie " .. case[1])
-        assert(until_(p, function() return C.status(p).plan.entries[1].status == "waiting" end, 40), "kept still, waiting: " .. tostring(C.status(p).plan.entries[1].status))
-        assert(not walking(), "and no walk was queued meanwhile (" .. case[1] .. ")")
-        case[3]()
-        zed.state = "ZombieIdleState"
-        assert(until_(p, walking, 200), "walked again once it was gone (" .. case[1] .. ")")
-    end
-    -- One that the survivor sees (the game's own count) is the same.
-    p.visible = 1
-    assert(until_(p, function() return not walking() end, 40), "stopped for a visible zombie")
-    p.visible = 0
-    stopAll(p)
-end)
-
-test("Sneak practice needs a zombie hidden by a wall, and runs while the player is here unless the setting allows it away", function()
-    reset()
-    buildWorld(room())
-    local p = survivor({x = 3.5, y = 2.5})
-    Presence.touch(p, T.now)
-    start(p, "sneak")
-    until_(p, function() return false end, 20)
-    local entry = C.status(p).plan.entries[1]
-    assert(entry.status == "waiting" and entry.reason:find("zombies", 1, true), "no zombie, nothing to do: " .. tostring(entry.reason))
-    stopAll(p)
-    -- A zombie behind the wall; the player is away (no input for the away time): refused unless the setting says yes.
-    zombie(-6, 2, {})
-    local q = survivor({x = 3.5, y = 2.5})
-    Presence.touch(q, T.now - 10 * 60 * 1000)
-    Options.sneakAway = function() return false end
-    start(q, "sneak")
-    until_(q, function() return false end, 20)
-    entry = C.status(q).plan.entries[1]
-    assert(entry.status == "waiting" and entry.reason:find("while you are here", 1, true), "attended by default: " .. tostring(entry.reason))
-    local walked = false
-    for _, name in ipairs(q.history) do if name == "ISPathFindAction" then walked = true end end
-    assert(not walked, "no walk while the player is away")
-    stopAll(q)
-    local r = survivor({x = 3.5, y = 2.5})
-    Presence.touch(r, T.now - 10 * 60 * 1000)
-    Options.sneakAway = function() return true end
-    start(r, "sneak")
-    assert(until_(r, function() local a = head(r); return a and a.Type == "ISPathFindAction" and a.action end, 80), "allowed away by the setting")
-    stopAll(r)
-    Options.sneakAway = function() return false end
-end)
-
-test("Sneak practice trains two skills: its level is the lower of them, and it is done when both reach the goal", function()
-    reset()
-    buildWorld(room())
-    local p = survivor()
-    p.levels.Sneak, p.levels.Lightfoot = 4, 2
-    local def = Registry.get("sneak")
-    assert(def.skills[1] == "Sneak" and def.skills[2] == "Lightfoot" and Runner.levelOf(p, def) == 2, "the lower: " .. tostring(Runner.levelOf(p, def)))
-    p.levels.Lightfoot = 6
-    assert(Runner.levelOf(p, def) == 4)
-    assert(Registry.get("sprinting").icon ~= Registry.get("sneak").icon and Registry.get("sprinting").icon ~= Registry.get("aimwalk").icon, "icons differ")
 end)
 
 test("a sprint that never earns XP is set aside once a thousand-to-one run of misses has passed, and the plan says so", function()

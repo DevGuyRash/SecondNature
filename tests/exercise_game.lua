@@ -9,17 +9,21 @@ local G = {}
 G.exercises = {
     squats = {type = "squats", stiffness = "legs", metabolics = "Fitness", xpMod = 1},
     pushups = {type = "pushups", stiffness = "arms,chest", metabolics = "Fitness", xpMod = 1},
+    burpees = {type = "burpees", stiffness = "legs,arms,chest", metabolics = "FitnessHeavy", xpMod = 0.8},
 }
 
 -- ISFitnessAction:serverStart: the milliseconds a rep takes.
-G.period = {squats = 3000, pushups = 1300}
+G.period = {squats = 3000, pushups = 1300, burpees = 2400}
 
 -- Fitness.incStats: arms +4 and chest +2 Strength, legs +4 and abs +2 Fitness, times xpMod. Worked by hand, per rep:
-G.xpPerRep = {squats = {Fitness = 4}, pushups = {Strength = 6}}
+G.xpPerRep = {squats = {Fitness = 4}, pushups = {Strength = 6}, burpees = {Fitness = 3.2, Strength = 4.8}}
 
--- Fitness.reduceEndurance: 0.015 a rep (x1.3 for the weight exercises, which are not used).
+-- Fitness.reduceEndurance: 0.015 a rep, x1.3 for FitnessHeavy (burpees, the weights): 0.0195.
 G.repEndurance = 0.015
-function G.enduranceCost() return G.repEndurance end
+function G.enduranceCost(kind)
+    local def = kind and G.exercises[kind]
+    return G.repEndurance * (def and def.metabolics == "FitnessHeavy" and 1.3 or 1)
+end
 
 -- MoodleStat.ENDURANCE: above 0.75 level 0, above 0.5 level 1, above 0.25 level 2, above 0.1 level 3, else 4.
 function G.moodle(endurance)

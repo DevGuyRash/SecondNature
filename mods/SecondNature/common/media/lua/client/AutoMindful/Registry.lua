@@ -97,6 +97,9 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   wants, ready, capture, restore, menu   the runner's hooks (R2)
 --   restoreAfter      true: what it changed goes back after each unit of work, not only at the end
 --   holds             function(player) -> reason: ends the work in progress (pain during a set)
+--   recovers          function(player) -> true while its only wait is Endurance coming back (the plan rests meanwhile)
+--   via               the native practice a plan entry is trained through: Nimble is only trained by Yoga
+--   preset            function(player) -> the plan spec ("fitness,yoga|alternate") that starting this entry runs
 --   admit             function(player) -> ok, reason: a blocker that makes starting it pointless now (a weight that stops XP)
 --   need              function(ctx) -> a want id and the reason, when nothing carried will do
 --   differences       function(receipt, live) -> sentences on how the restore ended against the start
@@ -108,7 +111,7 @@ local fields = {id=text, kind=function(v) return kinds[v] == true end, title=tex
     run=func, dispatch=function(v) return v == "controller" end, needs=text, readsFirst=flag, work=flag, practiceClass=text, phases=labels, gatePhase=text, tierKind=text, family=text,
     cardXP=flag, progress=func, progressKind=func, practising=func,
     exposure=function(v) return exposures[v] == true end, unattended=flag, restful=flag, idleAtMax=flag, minTurnMs=number,
-    wants=func, ready=func, admit=func, holds=func, restoreAfter=flag, capture=func, restore=func, menu=func, methods=list(method),
+    wants=func, ready=func, admit=func, holds=func, recovers=func, via=text, preset=func, restoreAfter=flag, capture=func, restore=func, menu=func, methods=list(method),
     need=func, differences=func, liveState=func, settleRestore=func,
     settings=function(v) return type(v) == "table" end}
 
@@ -253,6 +256,14 @@ function Registry.isPlannable(id)
     if entry == nil then return false end
     if Registry.isPlanned(id) then return true end
     return entry.work == true and dispatching[id] == true and entry.skills ~= nil and not entry.tierKind
+end
+
+-- The plan spec a preset entry starts ("fitness,strength|alternate"), or nil for any other entry.
+function Registry.preset(id, player)
+    local entry = Registry.get(id)
+    if not entry or not entry.preset then return nil end
+    local ok, spec = pcall(entry.preset, player)
+    return ok and type(spec) == "string" and spec ~= "" and spec or nil
 end
 
 -- A phase that is a plan entry putting things back: its id and "-restore" ("fitness-restore").
@@ -413,7 +424,7 @@ function Registry.startable(player)
 end
 
 -- Kahlua cannot list a directory, so every declaration is named here.
-for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking", "Reloading", "Fitness", "Strength"}) do
+for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking", "Reloading", "Fitness", "Strength", "Nimble", "BodyMind"}) do
     Registry.define(require("AutoMindful/Activities/" .. name))
 end
 loading = false

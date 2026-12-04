@@ -5409,6 +5409,7 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
         careResolved=not Controller.tierCareNeed(course,readings)
     end
     if not Tiers.wellnessEnabled() or priority or drawback or careResolved or (relief or acquired) and not waitingForTier
+            or (course.restOver and course.restOver(now))
             or now-course.startedAt>=(waitingForTier and course.tierMaxMs or course.maxMs)
             or (course.need~="training" and Options.practiceCare and not Options.practiceCare()) then
         state.practiceCare=nil
@@ -6890,7 +6891,8 @@ local function adopt(player, state, action)
 end
 
 Runner.bind({ownBatch=ownBatch, loanFor=loanFor, supply=supply, beginExcursion=beginExcursion, planDone=Controller.planDone, adopt=adopt,
-    readBook=Controller.readBook, entryGate=Controller.entryGate, trainEntry=Controller.trainEntry, idleHeld=Controller.idleHeld})
+    readBook=Controller.readBook, entryGate=Controller.entryGate, trainEntry=Controller.trainEntry, idleHeld=Controller.idleHeld,
+    permitIdle=function(player,state,now) return Recovery.permit(player,state,"idle",now) end})
 
 Recovery.bind({policy=recoveryPolicy, stat=stat, levels=levels, queueFor=queueFor, setPhase=setPhase, ownBatch=ownBatch, supply=supply, loanFor=loanFor,
     care=care, lifestyleCare=lifestyleCare, lifestyleReady=lifestyleReady, painAvailable=painAvailable, earlySupply=earlyRecoverySupply,

@@ -930,6 +930,15 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
     return true
 end
 
+-- Whether an exercise of the plan waits only for Endurance (the rest Meditation fills, and ends when it is over).
+local function recovering(player, plan)
+    for _, entry in ipairs(plan.entries) do
+        local def = Registry.get(entry.id)
+        if def and entry.status ~= "done" and def.recovers and guarded(player, "recovers", def.recovers, player, plan) then return true end
+    end
+    return false
+end
+
 -- One session of a native practice (Meditation, Yoga), run as a care course: every need can break it off.
 local function runNativeEntry(player, state, plan, entry, def, at, rest)
     local ok, reason = entryReady(player, state, plan, def, at)
@@ -958,6 +967,10 @@ local function runNativeEntry(player, state, plan, entry, def, at, rest)
     if type(started) == "table" then
         -- entry: whose turn it is (Nimble's session is Yoga's); rest: filling a wait, a turn of no entry.
         started.entry, started.rest = def.id, rest or nil
+        -- A rest ends when the player is back at the controls or Endurance is back (the Controller reads this).
+        if rest then
+            started.restOver = function(now) return not P.permitIdle(player, state, now) or not recovering(player, plan) end
+        end
         plan.course = started
         plan.current = {id = def.id, method = "session", label = def.title or def.id, startedAt = at,
             level = Runner.levelOf(player, def) or 0}
@@ -989,17 +1002,21 @@ local function settleNative(player, state, plan, at)
     Log.event(player, "plan.session", "entry", course.kind, "finished", course.finished, "cut", course.cut, "completed", completed,
         "ranMs", at - course.startedAt, "rest", course.rest)
     if completed then
-        -- A rest is no entry's turn. A Yoga session is the turn of every entry it trains (Yoga, and Nimble).
+        -- A rest is no entry's turn. A Yoga session is the turn of every entry it trains (Yoga, and Nimble): their debts are
+        -- settled, and the cursor moves past the entry whose turn it was and those right after it that the session trained,
+        -- so an entry between them (Reloading) still has its turn next.
         if not course.rest then
-            local count = 0
-            for _, entry in ipairs(plan.entries) do
+            local served, cursor = {}, nil
+            for index, entry in ipairs(plan.entries) do
                 local def = Registry.get(entry.id)
-                if def and nativeOf(def) == course.kind then
-                    count = count + 1
-                    plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, entry.id)
-                end
+                served[index] = def ~= nil and nativeOf(def) == course.kind
+                if served[index] then plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, entry.id) end
+                if entry.id == course.entry then cursor = index end
             end
-            if count == 0 then plan.lastCompleted, plan.owed = TrainingCycle.settle(plan.lastCompleted, plan.owed, course.kind) end
+            if cursor then
+                while served[cursor + 1] do cursor = cursor + 1 end
+                plan.lastCompleted = plan.entries[cursor].id
+            end
         end
         plan.turn = nil
     end
@@ -1060,20 +1077,22 @@ end
 
 -- When the exercise waits for Endurance and nothing else in the plan can run (target, the entry the plan came to, is not
 -- ready), Meditation fills the wait: it costs no Endurance, and sitting recovers it five times as fast as standing
--- (IsoPlayer.updateEnduranceWhileSitting). Needs Lifestyle, Meditation below 10 and the setting (on by default);
--- otherwise the wait is filled as before (Reloading, a book).
+-- (IsoPlayer.updateEnduranceWhileSitting). Needs Lifestyle, the setting (on by default), the player away as for other idle
+-- work, and Meditation below the plan's own goal for it (10 when the plan has none); otherwise the wait is filled as before
+-- (Reloading, a book). It ends when Endurance is back or the player is (restOver).
 local function restFill(player, state, plan, target, at)
-    if plan.explicit == false or not Options.restMeditation() then return false end
-    local recovering
-    for _, entry in ipairs(plan.entries) do
-        local def = Registry.get(entry.id)
-        if def and entry.status ~= "done" and def.recovers and guarded(player, "recovers", def.recovers, player) then recovering = true end
-    end
+    if plan.explicit == false or not Options.restMeditation() or not recovering(player, plan) then return false end
     local med, def = Registry.get("meditation"), Registry.get(target)
-    if not recovering or not med or not def or entryReady(player, state, plan, def, at) or Shelter.entryHeld(player, med, at) then return false end
+    if not med or not def or Shelter.entryHeld(player, med, at) or not P.permitIdle(player, state, at) then return false end
+    -- Any entry that can run is the wait's work (a retained Yoga turn or the only entry left may be what the plan came to).
+    for _, entry in ipairs(plan.entries) do
+        local other = Registry.get(entry.id)
+        if other and entry.status ~= "done" and entryReady(player, state, plan, other, at) then return false end
+    end
+    local own = entryOf(plan, "meditation")
     local level = Runner.levelOf(player, med)
-    if not level or level >= 10 or not entryReady(player, state, plan, med, at) then return false end
-    return runNativeEntry(player, state, plan, entryOf(plan, "meditation") or {id = "meditation"}, med, at, true)
+    if not level or level >= (own and own.goal or 10) or not entryReady(player, state, plan, med, at) then return false end
+    return runNativeEntry(player, state, plan, own or {id = "meditation"}, med, at, true)
 end
 
 -- Idle training that has nothing left to do ends quietly and rests; the caller finishes it after the restore.

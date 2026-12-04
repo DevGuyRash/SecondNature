@@ -7,7 +7,7 @@ return {
     color = {r = 0.78, g = 0.55, b = 0.30, a = 1}, icon = "Strength", iconStock = "Item_Barbell",
     exposure = "still", unattended = true, minTurnMs = 1000, restoreAfter = true,
     summary = "Push-ups until tired (burpees when the plan trains Fitness too), then lets the rest of the plan run while Endurance recovers.",
-    ready = function(ctx) local why = Exercise.blocked(ctx.player, "Strength"); return why == nil, why end,
+    ready = function(ctx) local why = Exercise.blocked(ctx.player, "Strength", ctx.plan); return why == nil, why end,
     holds = Exercise.holds, recovers = Exercise.recovering,
     methods = {Exercise.method{entry = "strength", perk = "Strength", kind = "pushups", label = "Push-ups", pair = false},
         Exercise.method{entry = "strength", perk = "Strength", kind = "burpees", label = "Burpees", pair = true}},

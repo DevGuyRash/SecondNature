@@ -55,8 +55,26 @@ end
 local function number(value) return tonumber(tostring(value)) or 0 end
 local function idOf(item) return item and number(item:getID()) or false end
 
+-- Lifestyle refuses Yoga at this Endurance or less (ZenWellnessContextMenu getIsExhausted, by Yoga.Exhaustion: 2, 3 (the
+-- default) or 4; 1 never refuses it). A set can start lower (above 0.5), so it would always come before Yoga's turn.
+local yogaLimits = {[2] = 0.8, [3] = 0.6, [4] = 0.3}
+function Exercise.yogaLimit()
+    local key = SandboxVars and SandboxVars.Yoga and tonumber(tostring(SandboxVars.Yoga.Exhaustion)) or 3
+    return yogaLimits[key]
+end
+
+-- While the plan has Yoga or Nimble still to train, a set waits until Endurance is above Yoga's limit; the reason, or nil.
+function Exercise.yogaHold(player, plan)
+    local limit, behind = Exercise.yogaLimit(), false
+    for _, entry in ipairs(plan and plan.entries or {}) do
+        if (entry.id == "yoga" or entry.id == "nimble") and entry.status ~= "done" then behind = true end
+    end
+    local endurance = behind and limit and Endurance.read(player)
+    if endurance and endurance <= limit then return "Resting until Endurance is above " .. limit .. ", where Yoga can start." end
+end
+
 -- Why it cannot start or go on right now, or nil. perk is the entry's: only Fitness has the weight rule.
-function Exercise.blocked(player, perk)
+function Exercise.blocked(player, perk, plan)
     if not (ISFitnessAction and FitnessExercises and ISFitnessUI and MoodleType and MoodleType.ENDURANCE) then
         return "Exercise is not in this version of the game."
     end
@@ -65,6 +83,8 @@ function Exercise.blocked(player, perk)
     if moodle(player, MoodleType.ENDURANCE) > Exercise.startMoodle then
         return "Resting until Endurance has recovered (it starts again at moodle level " .. Exercise.startMoodle .. " or less)."
     end
+    local hold = Exercise.yogaHold(player, plan)
+    if hold then return hold end
     if moodle(player, MoodleType.HEAVY_LOAD) > 2 then return "Carrying too much to exercise." end
     local pain = Exercise.holds(player)
     if pain then return pain end
@@ -83,9 +103,9 @@ function Exercise.weightBlock(player, perk)
     if ok and can == false then return "Your weight is holding Fitness XP where it is." end
 end
 
--- True while the Endurance moodle is above where a set may start: the exercise waits only for it to recover.
-function Exercise.recovering(player)
-    return moodle(player, MoodleType.ENDURANCE) > Exercise.startMoodle
+-- True while the exercise waits only for Endurance: above where a set may start, or below where Yoga can.
+function Exercise.recovering(player, plan)
+    return moodle(player, MoodleType.ENDURANCE) > Exercise.startMoodle or Exercise.yogaHold(player, plan) ~= nil
 end
 
 -- Whether the plan trains both Fitness and Strength: then burpees, which credit both, are the exercise. Fitness that

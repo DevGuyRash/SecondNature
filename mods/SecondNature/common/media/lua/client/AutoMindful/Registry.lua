@@ -101,6 +101,8 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   via               the native practice a plan entry is trained through: Nimble is only trained by Yoga
 --   preset            function(player) -> the plan spec ("fitness,yoga|alternate") that starting this entry runs
 --   admit             function(player) -> ok, reason: a blocker that makes starting it pointless now (a weight that stops XP)
+--   remaining         function(ctx) -> how many things a chore still has to do; 0 ends it (a chore has no skill level to reach)
+--   tally             function(count) -> a sentence for the completion card, from the units of work it did
 --   need              function(ctx) -> a want id and the reason, when nothing carried will do
 --   differences       function(receipt, live) -> sentences on how the restore ended against the start
 --   liveState         function(ctx, receipt) -> the live state differences compares with
@@ -112,7 +114,7 @@ local fields = {id=text, kind=function(v) return kinds[v] == true end, title=tex
     cardXP=flag, progress=func, progressKind=func, practising=func,
     exposure=function(v) return exposures[v] == true end, unattended=flag, restful=flag, idleAtMax=flag, minTurnMs=number,
     wants=func, ready=func, admit=func, holds=func, recovers=func, via=text, preset=func, restoreAfter=flag, capture=func, restore=func, menu=func, methods=list(method),
-    need=func, differences=func, liveState=func, settleRestore=func,
+    need=func, differences=func, liveState=func, settleRestore=func, remaining=func, tally=func,
     settings=function(v) return type(v) == "table" end}
 
 -- A refused entry is recorded and printed plainly: nothing here can throw,
@@ -424,7 +426,8 @@ function Registry.startable(player)
 end
 
 -- Kahlua cannot list a directory, so every declaration is named here.
-for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking", "Reloading", "Fitness", "Strength", "Nimble", "BodyMind"}) do
+for _, name in ipairs({"Yoga", "Meditation", "TrainBoth", "MeditationTier", "YogaTier", "Autopilot", "FirstAid", "Cooking", "Reloading", "Fitness", "Strength", "Nimble", "BodyMind", "Tailoring",
+        "Mend", "Rip", "Open", "Repack", "Sterilise", "FillMagazines", "ReadMagazines"}) do
     Registry.define(require("AutoMindful/Activities/" .. name))
 end
 loading = false

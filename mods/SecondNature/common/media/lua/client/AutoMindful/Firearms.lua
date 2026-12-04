@@ -216,6 +216,9 @@ local function bringRounds(survey, inventory, key, short)
     return entries, short
 end
 
+Firearms.bringRounds = bringRounds
+Firearms.roundsOf = roundsOf
+
 -- ------------------------------------------------------------------ choosing
 
 local function pinned(ctx) return ctx.plan and ctx.plan.pin or {} end

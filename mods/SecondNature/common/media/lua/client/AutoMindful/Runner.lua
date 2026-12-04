@@ -107,7 +107,7 @@ end
 local function nativeOf(def) return def.via or def.id end
 
 -- Whether it could be started now and why not: the skill has to exist and have levels left.
-function Runner.admit(player, id)
+function Runner.admit(player, id, fresh)
     local def = Registry.get(id)
     if not def or not Registry.isPlannable(id) then return false, "This activity cannot be started yet." end
     if def.work then
@@ -117,7 +117,7 @@ function Runner.admit(player, id)
         local perk = def.skills and Perks and Perks[def.skills[1]]
         if def.skills and not perk then return false, "This skill is not in this version of the game." end
         if def.admit then
-            local ok, reason = guarded(player, "admit", def.admit, player)
+            local ok, reason = guarded(player, "admit", def.admit, player, fresh)
             if ok == false then return false, reason end
         end
     end
@@ -286,6 +286,7 @@ function Runner.collected(player, state, at)
     state.wantFetch, state.pending = nil, nil
     if not fetch then return false end
     local inventory = player:getInventory()
+    local failed = false
     for _, held in ipairs(fetch.loans) do
         local loan, entry = held.loan, held.entry
         if loan.fungible then
@@ -298,16 +299,20 @@ function Runner.collected(player, state, at)
             if arrived == 0 then
                 for index = #state.loans, 1, -1 do if state.loans[index] == loan then table.remove(state.loans, index) end end
                 for _, item in ipairs(entry.items) do state.rejected[item:getID()] = at + 60000 end
+                failed = true
             end
         else
             local current = Supplies.inventoryItem(player, entry.item)
             if not current or current:getContainer() ~= inventory then
                 loan.held, loan.defer = nil, nil
                 state.rejected[entry.item:getID()] = at + 60000
+                failed = true
             end
         end
     end
     saveLoans(player, state)
+    -- A move that did not arrive (the main inventory is full) is a failed attempt of the work: three in a row end it.
+    if state.plan then state.plan.gatherFails = failed and (state.plan.gatherFails or 0) + 1 or nil end
     Log.event(player, "plan.collected", "loans", #fetch.loans)
     return false
 end
@@ -403,11 +408,20 @@ function Runner.settle(player, state, at, cut, skipped)
     local step = work.step
     if step.sample and step.progress then step.sample(step.progress()) end
     local units = step.units and step.units() or 0
+    if step.done then guarded(player, "done", step.done) end
+    for _, entry in ipairs(plan.entries) do if entry.id == work.id then entry.lookedAt = nil end end
     local gained = xpOf(player, ctx and ctx.perk) - work.xpBefore
     local ranMs = math.max(0, (work.active or 0))
     local key = work.id .. ":" .. work.method .. ":" .. work.level
     local rate = plan.rates[key] or {xp = 0, ms = 0, units = 0}
     rate.xp, rate.ms, rate.units = rate.xp + math.max(0, gained), rate.ms + ranMs, rate.units + units
+    -- What a chore got done is told on the card: only units of work that the step's own check accepted.
+    local accepted = true
+    if step.settled then accepted = step.settled(work) end
+    if accepted and not work.refused and not work.stalled and not work.skipped and units > 0 then
+        plan.done = plan.done or {}
+        plan.done[work.id] = (plan.done[work.id] or 0) + units
+    end
     -- A turn is time spent working: care breaks and waits are not part of it.
     if plan.turn and plan.turn.id == work.id then plan.turn.ran = (plan.turn.ran or 0) + ranMs end
     plan.rates[key] = rate
@@ -786,18 +800,46 @@ function Runner.startable(player, state, id)
     return entryReady(player, state, Runner.new({id}), def, now()) == true
 end
 
--- Marks the entries that reached their goal; false when none is left.
-local function refreshEntries(player, plan)
+-- How often a chore is asked how much it has left (it looks through the bags).
+local choreLookMs = 1500
+
+-- Marks the entries that reached their goal; false when none is left. A chore has no level to reach: it is done when it
+-- has nothing left to do.
+local function refreshEntries(player, state, plan, at)
     local left = false
     for _, entry in ipairs(plan.entries) do
         local def = Registry.get(entry.id)
         if def and entry.status ~= "done" then
-            local level = Runner.levelOf(player, def)
-            if level and level >= entry.goal and not def.idleAtMax then setStatus(entry, "done")
-            else left = true end
+            if def.kind == "chore" and def.remaining then
+                if plan.current or (entry.lookedAt and at >= entry.lookedAt and at - entry.lookedAt < choreLookMs) then
+                    left = true
+                else
+                    entry.lookedAt = at
+                    local ok, remaining = pcall(def.remaining, context(player, state, plan, def, at))
+                    if ok and tonumber(remaining) == 0 then setStatus(entry, "done") else left = true end
+                end
+            else
+                local level = Runner.levelOf(player, def)
+                if level and level >= entry.goal and not def.idleAtMax then setStatus(entry, "done")
+                else left = true end
+            end
         end
     end
     return left
+end
+
+-- What the chores of a plan did, in words for the card, and why one gave up.
+local function results(plan)
+    local lines = {}
+    for _, entry in ipairs(plan.entries) do
+        local def = Registry.get(entry.id)
+        local units = plan.done and plan.done[entry.id] or 0
+        if def and def.tally and units > 0 then lines[#lines + 1] = def.tally(units) end
+        if def and def.kind == "chore" and entry.status == "done" and entry.reason then
+            lines[#lines + 1] = (def.title or entry.id) .. ": " .. entry.reason .. "."
+        end
+    end
+    return lines
 end
 
 -- Where the plan stands for the window: one line per entry.
@@ -842,6 +884,15 @@ local function readBooks(player, state, plan, entry, ctx, choice, at)
     return started
 end
 
+-- A chore that cannot go on is done, with the reason for the card.
+local function endChore(player, plan, entry, def, reason)
+    reason = tostring(reason or "nothing it can do"):gsub("%.$", "")
+    setStatus(entry, "done", reason)
+    note(player, plan, (def.title or entry.id) .. ": " .. reason .. ".")
+    plan.fetchMisses = nil
+    return false
+end
+
 -- One more unit of work for a method entry (Reloading): its readiness, what to fetch, a book first, then a batch.
 -- fetchOnly: its turn came while its gate is closed; it may ask for what it lacks, but must not fill the wait
 -- with reading, because another entry runs instead.
@@ -870,11 +921,20 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
         end
         setStatus(entry, "waiting", reason or why)
         if idle then return false end
+        -- A chore with nothing it can do and nothing to fetch for it is over, and says why.
+        local chore = def.kind == "chore"
+        if chore and not need then return endChore(player, plan, entry, def, reason or why) end
         if need and (not plan.fetchAt or at < plan.fetchAt or at - plan.fetchAt >= retryFetchMs) then
             plan.fetchAt = at
             if P.supply(player, state, need) then
+                plan.fetchMisses = nil
                 setStatus(entry, "running", "Fetching " .. (Wants.get(need) and Wants.get(need).label or need))
                 return true
+            end
+            -- Asked three times, nothing came: the chore is over.
+            if chore then
+                plan.fetchMisses = (plan.fetchMisses or 0) + 1
+                if plan.fetchMisses >= 3 then return endChore(player, plan, entry, def, reason or why) end
             end
             -- The item the player chose, asked for twice and not found: another of its type may stand in for it.
             if need:find("^item:") then
@@ -885,12 +945,12 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
                 end
             end
         end
-        -- Nothing to train with and nothing to fetch for it: reading fills the wait.
-        if fetchOnly then return false end
+        -- Nothing to train with and nothing to fetch for it: reading fills the wait (a chore only waits).
+        if fetchOnly or chore then return false end
         return readBooks(player, state, plan, entry, ctx, nil, at)
     end
     -- Training can run: first, the volume that would speed it up, if it pays.
-    if not idle and readBooks(player, state, plan, entry, ctx, choice, at) then return true end
+    if not idle and def.kind ~= "chore" and readBooks(player, state, plan, entry, ctx, choice, at) then return true end
     -- What another entry changed goes back first, so that two receipts never overlap (a gun in hand is not exercised with).
     if def.capture then
         for other in pairs(Receipt.read(player).receipts) do
@@ -904,6 +964,14 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
         end
     end
     local setup = choice.setup
+    if (plan.gatherFails or 0) >= strikeLimit then
+        plan.gatherFails = nil
+        local why = "it could not bring " .. tostring(setup.label) .. " into the main inventory (is it full?)"
+        if def.kind == "chore" then return endChore(player, plan, entry, def, why) end
+        plan.blocked[def.id .. ":" .. choice.method.id] = {untilMs = at + blockMs, reason = why}
+        setStatus(entry, "waiting", why)
+        return false
+    end
     if setup.gather and #setup.gather > 0 then
         local activity = def.id
         plan.current = nil
@@ -1137,7 +1205,7 @@ function Runner.advance(player, state, at)
         local held = P.idleHeld(player, state, at)
         if held then endPlan(player, plan, at, "idle held: " .. held) end
     end
-    if plan.ending or not refreshEntries(player, plan) then
+    if plan.ending or not refreshEntries(player, state, plan, at) then
         if not plan.ending then endPlan(player, plan, at, "targets reached") end
         if Runner.restore(player, state, at) then return true end
         -- The card says what came back, so it waits for the loans to come back (or to be said to stay).
@@ -1155,6 +1223,7 @@ function Runner.advance(player, state, at)
         plan.stage, plan.ending = "run", nil
         state.restoreDone = nil
         local notes = state.restoreNotes or {}
+        for _, line in ipairs(results(plan)) do table.insert(notes, #notes + 1, line) end
         local returned = Runner.returnedText(state)
         if returned then notes[#notes + 1] = returned end
         if blocked > 0 then notes[#notes + 1] = "Still borrowed: " .. blocked .. " (their shelf is out of reach)." end

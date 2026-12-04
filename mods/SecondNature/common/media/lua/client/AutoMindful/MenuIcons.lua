@@ -12,7 +12,7 @@ MenuIcons.names = {
     tier = "QualityStar_5", walk = "Radial_Button_Follow_Yellow", reach = "Inventory_Off", carried = "Item_Backpack",
     settings = "Item_Screwdriver", lock = "Padlock_Locked", problems = "Radial_Button_Alert_Red",
     fold = "TreeCollapseAll", unfold = "TreeExpandAll", up = "UpArrow_Up", down = "DownArrow_Up", position = "icon_movable_place", separate = "Furniture_Disassemble",
-    treat = "Item_Bandage", dress = "Item_Rag", treatAll = "Item_Backpack_MedicalBlue", autocook = "Item_BakingTray",
+    chores = "Item_Hammer", treat = "Item_Bandage", dress = "Item_Rag", treatAll = "Item_Backpack_MedicalBlue", autocook = "Item_BakingTray",
 }
 
 -- Steps in order: a value list reads as a rising scale.

@@ -326,7 +326,7 @@ end
 files["AutoMindful/window-0.txt"] = "1 62 25 538 828 1\n"
 local before
 local window = Window.open(player)
-assert(window:getX() == 62 and window:getY() == 25 and window.width < 500 and window.height < 650, "The old position carries over, the old size does not")
+assert(window:getX() == 62 and window:getY() == 25 and window.width < 500 and window.height ~= 828, "The old position carries over, the old size does not")
 assert(job(window, "Yoga") and job(window, "Meditation") and job(window, "Yoga and Meditation") and job(window, "Autopilot"))
 assert(job(window, "Yoga").sub == "Level 5, 40 of 100 XP" and #rows(window, "title") == 0 and not button(window, "Stop"))
 assert(job(window, "Autopilot").sub:find("while you play or are away", 1, true) and #rows(window, "chips") == 0, "No need, no chips")
@@ -372,12 +372,12 @@ assert(#launches == 0, "A refused job cannot be started")
 refuse.yoga = nil
 gates, refuse.recovery = nil, "Enable Lifestyle: Hobbies with yoga support before starting Second Nature."
 window:invalidate()
-assert(#rows(window, "job") == 5 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
-    and job(window, "Body and mind") and text(window):find("Enable Lifestyle", 1, true),
+assert(#rows(window, "job") == 13 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+    and job(window, "Body and mind") and job(window, "Tailoring") and text(window):find("Enable Lifestyle", 1, true),
     "One clear sentence instead of a wall of dead buttons; Reloading, Cooking, Fitness, Strength and Body and mind need no Lifestyle, so they stay")
 refuse.recovery, refuse.both = nil, "Lifestyle Wellness is disabled in this world."
 window:invalidate()
-assert(#rows(window, "job") == 6 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+assert(#rows(window, "job") == 14 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
     and job(window, "Body and mind") and text(window):find("Wellness is disabled", 1, true), "Autopilot, Reloading, Cooking, Fitness, Strength and Body and mind need no Wellness")
 gates, refuse.both = {meditation={ready=true}, yoga={ready=true}}, nil
 window:invalidate()
@@ -615,8 +615,10 @@ passed("the shortcut can be bound, refuses taken keys, and toggles the window")
 -- Size and place ---------------------------------------------------------------
 window:show("now")
 local fitted = window.height
-window:show("settings"); assert(window.height > fitted, "Fits its contents")
+window:show("supplies"); assert(window.height < fitted, "Fits its contents")
 window:show("now"); assert(window.height == fitted, "And back")
+-- The Now tab fills the window's tallest height once the chores are listed, so there is no room to drag it taller there: a shorter tab.
+window:show("supplies")
 window.dragOrigin = nil
 window:onMouseDown(); window:setX(300); window:setY(200); window:onMouseUp()
 assert(files["AutoMindful/window-0.txt"] == "2 300 200 - - 0\n", files["AutoMindful/window-0.txt"])
@@ -667,6 +669,7 @@ do
     corner:onMouseDown(0, 0); corner:onMouseUp(0, 0); corner:onMouseDoubleClick(0, 0); window:invalidate()
     passed("resizing follows the mouse exactly, and a double click fits the contents")
 end
+window:show("now")
 window:onUserResize(500, 250); window:saveGeometry()
 assert(window.width == 500 and window.height == 250)
 window:show("settings"); assert(window.height == 250 and window.body.contentHeight > window.body.height and window.body.vscroll.visible
@@ -1004,7 +1007,7 @@ local native = wellness.options[1]
 assert(native.onSelect == nativeYoga.onAction and native.param1 == nativeYoga and native.toolTip == "native tip" and not native.subOption,
     "Lifestyle's own action is untouched and still one click")
 local ours = wellness:getSubMenu(wellness.options[2].subOption)
-assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Body and mind|Reach a moodle tier|Autopilot|Show window", names(ours))
+assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Body and mind|Tailoring|Reach a moodle tier|Autopilot|Chores|Show window", names(ours))
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)

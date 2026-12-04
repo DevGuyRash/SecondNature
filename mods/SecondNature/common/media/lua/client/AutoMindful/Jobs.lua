@@ -188,7 +188,18 @@ local function addEntry(list, player, status, row, gate)
         end
     end
     job.id, job.mode, job.title = entry.id, entry.id, entry.title
+    job.chore = entry.kind == "chore" or nil
     add(list, player, status, job, row.ok, row.reason)
+end
+
+-- Chores sit after everything else, under their own heading: the same rows, the same list, in the order they were declared.
+local function choresLast(list)
+    local first, chores = {}, {}
+    for _, job in ipairs(list) do
+        if job.chore then chores[#chores + 1] = job else first[#first + 1] = job end
+    end
+    for _, job in ipairs(chores) do first[#first + 1] = job end
+    return first
 end
 
 function Jobs.list(player, status)
@@ -206,7 +217,7 @@ function Jobs.list(player, status)
             elseif not missing and row.entry.id ~= "cooking" then missing = row.reason end
         end
         local notice = wellness and missing and missing ~= wellness and (wellness .. " " .. missing) or wellness or missing
-        return list, Theme.plain(notice)
+        return choresLast(list), Theme.plain(notice)
     end
     for _, row in ipairs(rows) do
         local entry = row.entry
@@ -227,7 +238,7 @@ function Jobs.list(player, status)
     for _, row in ipairs(rows) do
         if row.entry.kind == "job" then addEntry(list, player, status, row) end
     end
-    return list
+    return choresLast(list)
 end
 
 -- Returns whether it started; the reason is shown where the player clicked.

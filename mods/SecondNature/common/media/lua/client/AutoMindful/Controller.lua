@@ -5450,7 +5450,8 @@ function Controller.planTick(player,state,now,careFirst)
     Runner.retryLoans(player,state)
     Runner.keep(player,state)
     Runner.settleNotice(player,state)
-    if careFirst or not Receipt.owed(player) then return false end
+    -- Loans a chore made with nothing changed (a bottle of alcohol, a needle) have no receipt: they are let go all the same.
+    if careFirst or not (Receipt.owed(player) or Runner.owes(player,state)) then return false end
     -- Autopilot's plan slot puts things back after its care; any other job (Yoga after a switch) or none (stopped, loaded) here.
     if state.active and state.recovery and state.mode~="treat" then return false end
     -- True when it acted; "wait" when it is only waiting (Auto All holds the survivor, or the rounds set down are out of reach).
@@ -6343,7 +6344,7 @@ local function admission(player, mode, tier, asking)
         -- An entry already at its top level does not hold the rest back; a plan of only such entries is refused.
         local capped, usable
         for _, id in ipairs(ids) do
-            local ok, why, kind = Runner.admit(player, id)
+            local ok, why, kind = Runner.admit(player, id, not asking)
             if kind == "capped" then capped = capped or why
             elseif not ok then return false, why
             else usable = true end

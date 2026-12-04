@@ -8,7 +8,8 @@ local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
 
 -- A harness just big enough for the game objects the modules read.
-local T = {item = function(kind, properties) local i = properties or {}; i.kind = kind; return i end}
+local T = {item = function(kind, properties) local i = properties or {}; i.kind = kind; return i end,
+    container = function() local c = {items = {}}; function c:getItems() return W.listOf(self.items) end; return c end}
 local Chores = require "AutoMindful/Chores"
 local CraftKit = require "AutoMindful/CraftKit"
 local Chain = require "AutoMindful/Chain"
@@ -273,27 +274,55 @@ test("the surplus rule over a craft's inputs: favourites, worn and held are neve
     local _ = carried
 end)
 
--- ------------------------------------------------------------------ chains between skills
-
-test("edges join a producer to every consumer that takes something it makes, by full type or by tag, and never to itself", function()
-    local producers = {
-        {id = "sawing", makes = {{type = "Base.Plank"}, {type = "Base.LongStick", tags = {carvable = true}}}},
-        {id = "carving", makes = {{type = "Base.SmallHandle"}}},
-    }
-    local consumers = {
-        {id = "carving", takes = {{types = {"Base.Plank", "Base.TreeBranch2"}}}},
-        {id = "knapping", takes = {{types = {"Base.SmallHandle"}}, {types = {"Base.FlintNodule"}}}},
-        {id = "masonry", takes = {{types = {"Base.Stone"}}}},
-        {id = "whittling", takes = {{tags = {"carvable"}}}},
-    }
-    local edges = Chain.edges(producers, consumers)
-    local found = {}
-    for _, edge in ipairs(edges) do found[#found + 1] = edge.from .. ">" .. edge.to .. ":" .. edge.via end
-    table.sort(found)
-    assert(table.concat(found, " ") == "carving>knapping:Base.SmallHandle sawing>carving:Base.Plank sawing>whittling:carvable", table.concat(found, " "))
+test("a slot is uses of a drainable only when every item it allows is one; a roll of tape that may be whole is used up and guarded", function()
+    local defs = {{name = "Lighter", perks = {Electricity = 5}, inHand = true,
+        slots = {{types = {"Base.Wire"}}, {types = {"Base.Scotchtape", "Base.DuctTape"}, partial = {["Base.DuctTape"] = true}},
+            {types = {"Base.DuctTape"}, uses = true}}, outputs = {{type = "Base.Lighter"}}}}
+    W.install(T, defs)
+    CraftKit.reset()
+    local rec = CraftKit.catalog().byName.Lighter
+    assert(rec.slots[2].uses == false and rec.consumed["Base.Scotchtape"] and rec.consumed["Base.DuctTape"], "mixed: whole items, last five kept")
+    assert(rec.slots[3].uses == true and #rec.slots == 3, "every item partial: uses")
 end)
 
-test("riders are the crafting skills outside the plan that could use what its crafts make, read from the recipes", function()
+test("what a craft would break is refused: a bag with something in it, a tool one use from breaking, and anything not made by the plan for a rider", function()
+    local function bag(full)
+        local inner = {items = full and {W.item(T, "Base.Rag")} or {}}
+        function inner:getItems() return W.listOf(self.items) end
+        local item = W.item(T, "Base.Sack")
+        item.kind = "InventoryContainer"
+        function item:getInventory() return inner end
+        return item
+    end
+    local sacks = {}
+    for index = 1, 7 do sacks[index] = bag(false) end
+    local full = bag(true)
+    local knife = W.item(T, "Base.Knife", {condition = 2})
+    local good = W.item(T, "Base.Knife", {condition = 3})
+    local player = {getInventory = function()
+        local c = {items = {}}
+        function c:getItems() return W.listOf(self.items) end
+        for _, i in ipairs(sacks) do c.items[#c.items + 1] = i end
+        c.items[#c.items + 1] = full
+        return c
+    end}
+    local function craft(inputs, extra)
+        local c = {anchor = inputs[1], consumed = {["Base.Sack"] = true}, tools = {["Base.Knife"] = true}, make = function() return {}, inputs end}
+        return c
+    end
+    local function accepted(c, ctx) return #Chores.probe(ctx or {player = player}, {c}, 1) end
+    function instanceof(item, kind) return item and item.kind == kind end
+    assert(accepted(craft({sacks[1]})) == 1, "an empty sack goes")
+    assert(accepted(craft({full})) == 0, "a sack with something in it never does")
+    assert(accepted(craft({sacks[1], knife})) == 0 and accepted(craft({sacks[1], good})) == 1, "a tool at condition 2 is refused, 3 is not")
+    assert(accepted(craft({sacks[1]}), {player = player, only = true}) == 0, "a rider spends nothing but what the plan made")
+    assert(accepted(craft({sacks[1]}), {player = player, only = true, made = {["Base.Sack"] = 1}}) == 1)
+    function instanceof() return false end
+end)
+
+-- ------------------------------------------------------------------ chains between skills
+
+test("riders are the crafting skills outside the plan that use what the plan actually made, read from the recipes", function()
     local defs = {
         {name = "SawLog", perks = {Woodwork = 5}, inHand = true, slots = {{types = {"Base.Saw"}, keep = true}, {types = {"Base.Log"}}}, outputs = {{type = "Base.Plank", count = 3}}},
         {name = "Handle", perks = {Carving = 10}, inHand = true, slots = {{types = {"Base.Knife"}, keep = true}, {types = {"Base.Plank"}}}, outputs = {{type = "Base.SmallHandle", count = 12}}},
@@ -303,15 +332,22 @@ test("riders are the crafting skills outside the plan that could use what its cr
     W.install(T, defs)
     CraftKit.reset()
     CraftKit.perks = {carpentry = "Woodwork", carving = "Carving", knapping = "FlintKnapping", masonry = "Masonry"}
-    local riders = Chain.riders({"carpentry"})
-    local list = {}
-    for _, rider in ipairs(riders) do list[#list + 1] = rider.id .. "<" .. rider.producer end
-    assert(table.concat(list, " ") == "carving<carpentry", "planks feed Carving; nothing feeds Masonry: " .. table.concat(list, " "))
-    local both = Chain.riders({"carpentry", "carving"})
-    list = {}
-    for _, rider in ipairs(both) do list[#list + 1] = rider.id .. "<" .. rider.producer end
-    assert(table.concat(list, " ") == "knapping<carving", "handles feed Knapping; Carving is in the plan: " .. table.concat(list, " "))
-    assert(#Chain.riders({"masonry"}) == 0)
+    local function ids(plan)
+        local list = {}
+        for _, rider in ipairs(Chain.riders(plan)) do list[#list + 1] = rider.id .. "<" .. tostring(rider.producer) end
+        return table.concat(list, " ")
+    end
+    -- Nothing made, nothing to ride on, whatever the recipes could connect.
+    assert(ids({entries = {{id = "carpentry"}}, made = {}}) == "")
+    assert(ids({entries = {{id = "carpentry"}}, made = {["Base.Plank"] = 0}}) == "")
+    -- Planks made by Carpentry: Carving takes them; a skill in the plan is not a rider.
+    local plan = {entries = {{id = "carpentry"}}, made = {["Base.Plank"] = 3}, madeBy = {["Base.Plank"] = "carpentry"}}
+    assert(ids(plan) == "carving<carpentry", ids(plan))
+    plan.entries[2] = {id = "carving"}
+    assert(ids(plan) == "", ids(plan))
+    -- Handles made by Carving feed Knapping; stones nobody made feed nothing.
+    plan = {entries = {{id = "carving"}}, made = {["Base.SmallHandle"] = 12}, madeBy = {["Base.SmallHandle"] = "carving"}}
+    assert(ids(plan) == "knapping<carving", ids(plan))
 end)
 
 print("PASS " .. passes .. " craft kit cases")

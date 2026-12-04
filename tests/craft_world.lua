@@ -43,13 +43,14 @@ function W.recipe(def)
         return listOf(tags)
     end
     function recipe:isAnySurfaceCraft() return def.surface == true end
+    function recipe:isCanBeDoneFromFloor() return def.floor == true end
     local inputs = {}
     for _, slot in ipairs(def.slots or {}) do
         local scripts = {}
         for _, kind in ipairs(slot.types) do scripts[#scripts + 1] = scriptItem(kind) end
         inputs[#inputs + 1] = {getResourceType = function() return "Item" end, getPossibleInputItems = function() return listOf(scripts) end,
             isKeep = function() return slot.keep == true end, isTool = function() return false end,
-            isUsesPartialItem = function() return slot.uses == true end, getIntAmount = function() return slot.count or 1 end, slot = slot}
+            isUsesPartialItem = function(_, item) if slot.partial then return slot.partial[item.full] == true end return slot.uses == true end, getIntAmount = function() return slot.count or 1 end, slot = slot}
     end
     if def.fluid then
         inputs[#inputs + 1] = {getResourceType = function() return "Fluid" end}
@@ -80,13 +81,18 @@ function W.item(T, fullType, extra)
     function item:isFavorite() return self.favorite or false end
     function item:isEquipped() return self.held or false end
     function item:getAttachedSlot() return -1 end
-    if item.uses then function item:getCurrentUses() return self.uses end end
+    -- An ordinary item reports one use, as the game's InventoryItem does; only a drainable is one.
+    function item:getCurrentUses() return self.uses or 1 end
+    if item.uses then item.kind = "DrainableComboItem" end
+    if item.condition then function item:getCondition() return self.condition end end
     return item
 end
 
 -- What a logic picks for a recipe, starting from `anchor`: one item for each unit a slot takes (an item that is not a favourite,
 -- not already picked), the anchor first. A slot that takes uses gets the one drainable with enough. nil when it cannot be made.
 local function resolve(def, containers, anchor)
+    -- A recipe that asks something of the item itself (dull, damaged): def.when says whether it is so now.
+    if def.when and not def.when() then return nil end
     local carried = {}
     for _, container in ipairs(containers.items) do
         for _, item in ipairs(container.items) do carried[#carried + 1] = item end
@@ -136,6 +142,9 @@ end
 function W.install(T, defs)
     local world = {defs = defs, objects = {}, list = {}, crafts = 0, made = {}}
     ResourceType = {Item = "Item", Fluid = "Fluid"}
+    -- The game's floor container: what the loot window shows of the squares around the survivor.
+    world.floor = T.container(0, 0)
+    ISInventoryPage = {GetFloorContainer = function() return world.floor end}
     ArrayList = {new = function()
         local list = {items = {}}
         function list:add(item) self.items[#self.items + 1] = item end
@@ -199,7 +208,19 @@ function W.install(T, defs)
                 end
             end
             for _, output in ipairs(def.outputs or {}) do
-                for _ = 1, output.count or 1 do T.add(player.inventory, W.item(T, output.type)) end
+                for _ = 1, output.count or 1 do
+                    -- A craft whose outputs do not fit drops them beside the survivor, into the floor container.
+                    T.add(world.dropOutputs and world.floor or player.inventory, W.item(T, output.type))
+                end
+            end
+            -- A recipe that maps what it takes to what it makes (a rabbit to its meat): def.mapped by the full type used up.
+            if def.mapped then
+                for _, read in ipairs(reads) do
+                    if not read.slot.keep and not read.slot.uses and def.mapped[read.item.fullType] then
+                        T.add(world.dropOutputs and world.floor or player.inventory, W.item(T, def.mapped[read.item.fullType]))
+                        break
+                    end
+                end
             end
             for id, amount in pairs(def.perks or {}) do
                 if world.award then world.award(player, id, amount) else player.xpOf[id] = (player.xpOf[id] or 0) + amount end
@@ -348,13 +369,11 @@ function W.scripts(media)
                         local keep = rest:find("mode:keep", 1, true) ~= nil
                         local destroy = rest:find("mode:destroy", 1, true) ~= nil
                         local counted = rest:find("ItemCount", 1, true) ~= nil
-                        -- Uses of a drainable when any item it may take is one (the game's isUsesPartialItem, asked of each item).
-                        local uses = false
+                        -- Uses of a drainable when every item it may take is one (the game's isUsesPartialItem, asked of each item).
+                        local uses = not keep and not destroy and not counted and #types > 0
                         for _, full in ipairs(types) do
                             local script = items[full]
-                            if not keep and not destroy and not counted and script ~= nil and script.drainable == true and (script.useDelta or 1) < 1 then
-                                uses = true
-                            end
+                            if not (script ~= nil and script.drainable == true and (script.useDelta or 1) < 1) then uses = false end
                         end
                         def.slots[#def.slots + 1] = {types = types, count = tonumber(count), keep = keep, uses = uses}
                     elseif t:sub(1, 1) == "-" or t:sub(1, 1) == "+" then

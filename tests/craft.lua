@@ -253,7 +253,8 @@ test("a pair of recipes that undo each other is found by itself and trained, and
     reset()
     install(pair)
     local p = survivor({})
-    local mark = add(p.inventory, "Base.TestA", 4)
+    -- 8 As: a loop proves itself on a first cycle under the surplus rule (the last five stay), so 2 are spare to start with.
+    local mark = add(p.inventory, "Base.TestA", 8)
     start(p, "metalworking")
     assert(until_(p, function() return (world.crafts or 0) >= 6 end, 200), "the loop ran: " .. tostring(C.status(p).message) .. " | " .. tostring(C.status(p).plan and C.status(p).plan.entries[1].status)
         .. " " .. tostring(C.status(p).plan and C.status(p).plan.entries[1].reason) .. " crafts " .. tostring(world.crafts))
@@ -263,7 +264,7 @@ test("a pair of recipes that undo each other is found by itself and trained, and
     stopAll(p)
     -- Only 4 As, below the five kept of a kind: a loop gives its inputs back, so the rule does not stop it. Whole cycles end as they began.
     local as, bs = mine(p, "Base.TestA"), mine(p, "Base.TestB")
-    assert(as + 2 * bs == 4, "nothing was lost: " .. as .. " As and " .. bs .. " Bs")
+    assert(as + 2 * bs == 8, "nothing was lost: " .. as .. " As and " .. bs .. " Bs")
     assert(not CraftKit.blocked(p, "TestJoin+TestSplit"), "the first cycle returned its inputs, so the loop stays")
     assert(Registry.get("metalworking").methods[1].id == "craft")
     local _ = mark
@@ -283,13 +284,13 @@ test("a loop whose first cycle comes back short is set aside with the reason, an
     end
     local p = survivor({})
     T.player = p
-    add(p.inventory, "Base.TestA", 4)
+    add(p.inventory, "Base.TestA", 8)
     start(p, "metalworking")
     until_(p, function() return CraftKit.blocked(p, "TestJoin+TestSplit") ~= nil end, 200)
     local reason = CraftKit.blocked(p, "TestJoin+TestSplit")
-    -- 4 As: join, join (2 Bs), split (2 As, one destroyed: 1), split (3, one destroyed: 2). The first whole cycle, two joins and two
-    -- splits, ended with 2 As where it began with 4.
-    assert(reason and reason:find("2 fewer", 1, true) and reason:find("TestA", 1, true), tostring(reason))
+    -- 8 As: one whole cycle is a join (6 As, a B) and a split (8, one destroyed: 7), then it is checked: 1 fewer than it began with, and
+    -- the loop stops there, with only that cycle's material lost.
+    assert(reason and reason:find("1 fewer", 1, true) and reason:find("TestA", 1, true), tostring(reason))
     local crafts = world.crafts
     for _ = 1, 40 do step(p) local a = head(p); if a and a.Type ~= "ISQueueActionsAction" then act(a) end end
     assert(world.crafts == crafts, "no more crafts after it was set aside: " .. world.crafts .. " vs " .. crafts)
@@ -317,13 +318,13 @@ test("Carving rides in the gaps of Carpentry on the planks it sawed, never on a 
     local fav = add(p.inventory, "Base.Plank", 1, {favorite = true})[1]
     start(p, "carpentry")
     local plan = C.stateFor(p).plan
-    assert(#plan.riders == 1 and plan.riders[1].id == "carving" and plan.riders[1].producer == "carpentry", "Carving is Carpentry's rider")
-    assert(Registry.get("carpentry") and plan.entries[1].id == "carpentry" and #plan.entries == 1, "the rider is not a plan entry")
+    assert(#plan.riders == 0 and plan.entries[1].id == "carpentry" and #plan.entries == 1, "no rider before anything is made, and a rider is not a plan entry")
     assert(until_(p, function() return (p.xpOf.Carving or 0) > 0 end, 400), "Carving trained from the planks: " .. tostring(C.status(p).plan.entries[1].status)
         .. " " .. tostring(C.status(p).plan.entries[1].reason) .. " | rider " .. tostring(plan.riders[1].status) .. " " .. tostring(plan.riders[1].reason)
         .. " | sawn " .. tostring(world.made.SawLogs) .. " planks " .. mine(p, "Base.Plank") .. " phase " .. tostring(C.stateFor(p).phase))
     assert((world.made.SawLogs or 0) == 2, "the two spare logs were sawn first: 7 logs, the last 5 kept")
     local status = C.status(p).plan
+    assert(#plan.riders == 1 and plan.riders[1].id == "carving" and plan.riders[1].producer == "carpentry", "Carving is Carpentry's rider")
     assert(status.riders[1].id == "carving")
     -- Two spare logs are 6 planks. The plan made them, so they are its own to use up (not held back as the last five); the favourite stays.
     until_(p, function() return false end, 300)
@@ -348,6 +349,155 @@ test("riders stay out of it when the setting is off", function()
     stopAll(p)
     assert((p.xpOf.Carving or 0) == 0 and (world.made.CarveSmallHandlesFromPlank or 0) == 0, "Carving did not run")
     assert(mine(p, "Base.Plank") == 6)
+end)
+
+test("a rider spends nothing when its producer made nothing, even with planks carried", function()
+    reset()
+    Options.chainedTraining = function() return true end
+    install(carving, sawing)
+    world.surface = {}
+    local p = survivor({Carving = 1})
+    add(p.inventory, KNIFE)
+    add(p.inventory, "Base.Saw")
+    add(p.inventory, "Base.Plank", 7)
+    start(p, "carpentry")
+    until_(p, function() return false end, 150)
+    stopAll(p)
+    assert((p.xpOf.Carving or 0) == 0 and mine(p, "Base.Plank") == 7, "nothing was made, so nothing was ridden")
+end)
+
+test("a rider's products go back to the shelf its producer borrowed the logs from", function()
+    reset()
+    Options.chainedTraining = function() return true end
+    install(carving, sawing)
+    world.surface = {}
+    local p = survivor({Carving = 1})
+    add(p.inventory, KNIFE)
+    local s = shelf(p)
+    local saw = add(s, "Base.Saw")[1]
+    add(s, "Base.Log", 9)
+    start(p, "carpentry", true)
+    assert(until_(p, function() return (world.made.CarveSmallHandlesFromPlank or 0) >= 2 end, 900), "Carving rode on the planks: " .. tostring(C.status(p).message))
+    stopAll(p)
+    local carried = {}
+    for _, item in ipairs(p.inventory.items) do carried[#carried + 1] = item.fullType end
+    assert(#p.inventory.items == 1 and p.inventory.items[1].fullType == KNIFE, "only the survivor's own knife is carried: " .. table.concat(carried, ","))
+    assert(saw:getContainer() == s and count(s, "Base.SmallHandle") + count(s, "Base.WoodenSpoon") + count(s, "Base.WoodenFork") > 0, "the saw and the products are on the shelf")
+end)
+
+test("carried stock that is only the reserve is topped up from the shelf instead of waiting", function()
+    reset()
+    install(carving)
+    world.surface = {}
+    local p = survivor({Carving = 1})
+    add(p.inventory, KNIFE)
+    add(p.inventory, "Base.Plank", 5)
+    local s = shelf(p)
+    add(s, "Base.Plank", 12)
+    start(p, "carving", true)
+    assert(until_(p, function() return (world.made.CarveSmallHandlesFromPlank or 0) >= 1 end, 600), "it fetched more: " .. tostring(C.status(p).message))
+    stopAll(p)
+    assert(mine(p, "Base.Plank") + count(s, "Base.Plank") >= 5, "the last five stay")
+end)
+
+test("a loop is begun only when it can be finished, and runs one whole cycle to prove itself before anything else", function()
+    reset()
+    local sheets = {
+        {name = "Weld", time = 100, perks = {MetalWelding = 25}, inHand = true,
+            slots = {{types = {"Base.SmallSheet"}, count = 4}, {types = {"Base.Torch"}, count = 2, uses = true}, {types = {"Base.Mask"}, keep = true}},
+            outputs = {{type = "Base.Sheet"}}},
+        {name = "Split", time = 100, perks = {MetalWelding = 25}, inHand = true,
+            slots = {{types = {"Base.Sheet"}}, {types = {"Base.Torch"}, count = 2, uses = true}, {types = {"Base.Mask"}, keep = true}},
+            outputs = {{type = "Base.SmallSheet", count = 4}}},
+    }
+    install(sheets)
+    local p = survivor({})
+    add(p.inventory, "Base.Sheet", 6)
+    start(p, "metalworking")
+    until_(p, function() return false end, 40)
+    assert(world.crafts == 0, "no torch and no mask: the sheet is not cut, because it could not be welded back")
+    local torch = add(p.inventory, "Base.Torch", 1, {uses = 10})[1]
+    until_(p, function() return false end, 20)
+    assert(world.crafts == 0, "a torch alone is not enough either")
+    add(p.inventory, "Base.Mask")
+    -- The first cycle: one split, one weld; then it is checked and the loop goes on.
+    local function runs() local l = C.stateFor(p).plan.loops; return l and l["Split+Weld"] end
+    assert(until_(p, function() return runs() and runs().verified end, 200), "the cycle ran")
+    assert(runs().ran.Split == 1 and runs().ran.Weld == 1 and world.crafts == 2, "one whole cycle, then proved: " .. world.crafts)
+    assert(not CraftKit.blocked(p, "Split+Weld"))
+    stopAll(p)
+    assert(mine(p, "Base.Sheet") + mine(p, "Base.SmallSheet") / 4 == 6, "every sheet is still there")
+    assert(torch.uses <= 10 and torch.uses % 4 == 2, "the torch spent 4 uses a cycle: " .. torch.uses)
+end)
+
+test("a loop that works from the floor: the tires beside the survivor are inputs, and tires the pack could not hold are found on the floor", function()
+    reset()
+    -- The installed W900 shape: Tags = AnySurfaceCraft;CanBeDoneFromFloor, two tires and a lug wrench make a double tire and back.
+    local tires = {
+        {name = "Make_Valu_Double_Tires", time = 150, perks = {MetalWelding = 15}, levels = {MetalWelding = 2}, surface = true, floor = true,
+            slots = {{types = {"Base.OldTire2"}, count = 2}, {types = {"Base.LugWrench"}, keep = true}}, outputs = {{type = "Base.DoubleOldTire2"}}},
+        {name = "Dismantle_Valu_Double_Tires", time = 150, perks = {MetalWelding = 15}, levels = {MetalWelding = 2}, surface = true, floor = true,
+            slots = {{types = {"Base.DoubleOldTire2"}}, {types = {"Base.LugWrench"}, keep = true}}, outputs = {{type = "Base.OldTire2", count = 2}}},
+    }
+    install(tires)
+    world.surface = {}
+    world.dropOutputs = true
+    local p = survivor({MetalWelding = 2})
+    add(p.inventory, "Base.LugWrench")
+    add(world.floor, "Base.OldTire2", 8)
+    start(p, "metalworking")
+    assert(until_(p, function() return (world.crafts or 0) >= 6 end, 400), "it trained from the floor: " .. tostring(C.status(p).message))
+    assert(not CraftKit.blocked(p, "Dismantle_Valu_Double_Tires+Make_Valu_Double_Tires"), "tires on the floor are not tires lost")
+    stopAll(p)
+    assert(count(world.floor, "Base.OldTire2") + 2 * count(world.floor, "Base.DoubleOldTire2") == 8, "every tire is on the floor, whole or doubled")
+    assert(p.xpOf.MetalWelding == 15 * world.crafts)
+end)
+
+test("sharpening and mending, where both inputs are tools, are offered when the game says the item needs it", function()
+    reset()
+    local dull = true
+    install({{name = "SharpenBlade", time = 300, perks = {Maintenance = 5}, inHand = true, when = function() return dull end,
+        slots = {{types = {"Base.Whetstone"}, keep = true}, {types = {"Base.Blade"}, keep = true}}, outputs = {}}})
+    world.after = function() dull = false end
+    local p = survivor({})
+    add(p.inventory, "Base.Whetstone")
+    add(p.inventory, "Base.Blade")
+    start(p, "maintenance")
+    assert(until_(p, function() return world.crafts >= 1 end, 100), "the dull blade was sharpened: " .. tostring(C.status(p).message))
+    until_(p, function() return false end, 40)
+    assert(world.crafts == 1 and p.xpOf.Maintenance == 5, "once, for the recipe's 5 XP, and no more when it is sharp")
+    stopAll(p)
+    world.after = nil
+end)
+
+test("a recipe that maps what it takes to what it makes returns its products too: a rabbit's meat goes back to the shelf", function()
+    reset()
+    install({{name = "ButcherSmallAnimal", time = 100, perks = {Butchering = 10}, inHand = true, vague = true, mapped = {["Base.Rabbit"] = "Base.RabbitMeat"},
+        slots = {{types = {KNIFE}, keep = true}, {types = {"Base.Rabbit"}}}, outputs = {}}})
+    local p = survivor({})
+    local s = shelf(p)
+    add(s, KNIFE)
+    add(s, "Base.Rabbit", 11)
+    start(p, "butchering", true)
+    assert(until_(p, function() return (world.crafts or 0) >= 3 end, 500), "it butchered: " .. tostring(C.status(p).message))
+    stopAll(p)
+    assert(count(p.inventory, "Base.RabbitMeat") == 0 and #p.inventory.items == 0, "nothing is left carried")
+    assert(count(s, "Base.RabbitMeat") == world.crafts and count(s, "Base.Rabbit") == 11 - world.crafts, "the meat is on the shelf with the rabbits left")
+end)
+
+test("the choice stands for a moment, and is made again after it has passed", function()
+    reset()
+    install(carving)
+    world.surface = {}
+    local p = survivor({Carving = 1})
+    add(p.inventory, KNIFE)
+    add(p.inventory, "Base.Plank", 8)
+    local plan, state = {made = {}}, {loans = {}}
+    local function ask() return CraftKit.choose({player = p, level = 1, cache = {}, plan = plan, state = state}, "Carving") end
+    local first = ask()
+    assert(first and ask() == first, "the same answer within a moment")
+    T.now = T.now + 2000
+    assert(ask() ~= first, "a new look after it has passed")
 end)
 
 print("PASS " .. passes .. " craft cases")

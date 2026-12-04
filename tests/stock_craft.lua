@@ -1,7 +1,7 @@
 -- What the crafting skills assume of the installed game, read from its own recipe and item scripts: every craftRecipe parsed by
 -- tests/craft_world.lua (the hand recipes and the ones kept with the stations) and read through CraftKit the way CraftRecipe objects
 -- are, the XP and numbers of named recipes (each worked out from the script text quoted beside it), the loops the installed recipes
--- contain, and the one-way chains they do not. The five loops expected below were also found by a separate brute-force search over the
+-- contain, and the one-way chains they do not. The four loops expected below were also found by a separate brute-force search over the
 -- same files (every pair and triple of recipes, every repeat count to six), not by the code under test. Pass the game's media directory.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 next = nil
@@ -11,7 +11,7 @@ local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
 
 local defs, items = W.scripts(media)
-local T = {item = function(kind, properties) local i = properties or {}; i.kind = kind; return i end}
+local T = {item = function(kind, properties) local i = properties or {}; i.kind = kind; return i end, container = function() return {items = {}} end}
 local world = W.install(T, defs)
 getTimestampMs = function() return 0 end
 local CraftKit = require "AutoMindful/CraftKit"
@@ -64,11 +64,11 @@ test("the XP, levels, inputs and outputs of recipes the plan builds on, as the s
     assert(kit.byName.MakeStake.perks.Carving == 5 and kit.byName.MakeStake.levels.Carving == nil)
 end)
 
-test("the loops the installed recipes hold: two metal sheet pairs, the improvised lighter and two sack pairs, nothing else", function()
+test("the loops the installed recipes hold: two metal sheet pairs and two sack pairs, nothing else", function()
     local loops = CraftKit.loops()
     local keys = {}
     for _, loop in ipairs(loops) do keys[#keys + 1] = loop.key end
-    assert(table.concat(keys, " ") == "CutSmallMetalSheet+MakeMetalSheet DismantleImprovisedLighter+MakeImprovisedLighter MakeMetalSheet+MakeSmallMetalSheet ScrapSack+SewSack ScrapSackLarge+SewSackGunny", table.concat(keys, " "))
+    assert(table.concat(keys, " ") == "CutSmallMetalSheet+MakeMetalSheet MakeMetalSheet+MakeSmallMetalSheet ScrapSack+SewSack ScrapSackLarge+SewSackGunny", table.concat(keys, " "))
     local byKey = {}
     for _, loop in ipairs(loops) do byKey[loop.key] = loop end
     -- Cut a sheet to 4 small (snips kept), weld 4 small and 2 uses of the torch to a sheet: one of each, the sheet and the small sheets
@@ -78,18 +78,17 @@ test("the loops the installed recipes hold: two metal sheet pairs, the improvise
     -- Weld and split: 2 + 2 uses of the torch, 25 + 25 XP.
     local round = byKey["MakeMetalSheet+MakeSmallMetalSheet"]
     assert(round.repeats[1] == 1 and round.repeats[2] == 1 and round.uses == 4 and round.xp.MetalWelding == 50)
-    -- MakeImprovisedLighter (xpAward = Electricity:5) takes a wire, a battery (mode:destroy, ItemCount) and one of [Scotchtape;DuctTape],
-    -- tape being a drainable (DuctTape UseDelta = 0.25); DismantleImprovisedLighter gives the battery and the wire back: 1 use of tape a cycle.
-    local lighter = byKey["DismantleImprovisedLighter+MakeImprovisedLighter"]
-    assert(lighter.uses == 1 and lighter.xp.Electricity == 5 and lighter.repeats[1] == 1 and lighter.repeats[2] == 1)
+    -- MakeImprovisedLighter takes one of [Scotchtape;DuctTape]: Scotchtape is no drainable, so the slot may use a whole roll up, and the
+    -- lighter pair is not a loop (it would eat Scotch tape); the slot is not "uses".
+    assert(kit.byName.MakeImprovisedLighter.slots[3].uses == false and kit.byName.MakeImprovisedLighter.consumed["Base.Scotchtape"])
     -- Rip a sack to a burlap piece (no XP), sew it with a use of thread back to a sack (Tailoring 8); the gunny pair makes the bag from
     -- 2 burlap pieces (Tailoring 9) and ripping the large sack gives 2 back.
     local sew = byKey["ScrapSack+SewSack"]
     assert(sew.uses == 1 and sew.xp.Tailoring == 8 and sew.repeats[1] == 1 and sew.repeats[2] == 1)
     local gunny = byKey["ScrapSackLarge+SewSackGunny"]
     assert(gunny.uses == 1 and gunny.xp.Tailoring == 9 and gunny.repeats[1] == 1 and gunny.repeats[2] == 1)
-    assert(#CraftKit.loopsFor("MetalWelding") == 2 and #CraftKit.loopsFor("Tailoring") == 2 and #CraftKit.loopsFor("Electricity") == 1
-        and #CraftKit.loopsFor("Carving") == 0)
+    assert(#CraftKit.loopsFor("MetalWelding") == 2 and #CraftKit.loopsFor("Tailoring") == 2
+        and #CraftKit.loopsFor("Electricity") == 0 and #CraftKit.loopsFor("Carving") == 0)
     assert(not loops.truncated, "the search finished inside its budget")
 end)
 
@@ -201,13 +200,18 @@ test("Masonry has hand recipes in the stonemasonry scripts, so every row has som
     assert(ok == false and reason:find("workbench", 1, true), tostring(reason))
 end)
 
-test("riders over the installed recipes: sawing feeds Carving (planks), stone breaking feeds Maintenance (MakeStoneHammer takes Base.Stone2)", function()
+test("riders over the installed recipes: planks made by sawing go to Carving, stones from breaking go to Maintenance (MakeStoneHammer takes Base.Stone2)", function()
     CraftKit.perks = {carpentry = "Woodwork", carving = "Carving", knapping = "FlintKnapping", masonry = "Masonry", maintenance = "Maintenance"}
-    local riders = {}
-    for _, rider in ipairs(Chain.riders({"carpentry"})) do riders[rider.id] = rider.producer end
-    assert(riders.carving == "carpentry", "planks go to the handle recipe")
-    local stone = Chain.riders({"masonry"})
-    assert(#stone == 1 and stone[1].id == "maintenance" and stone[1].producer == "masonry", "stones go to the stone hammer")
+    local function riders(plan)
+        local found = {}
+        for _, rider in ipairs(Chain.riders(plan)) do found[rider.id] = rider.producer end
+        return found
+    end
+    local planks = riders({entries = {{id = "carpentry"}}, made = {["Base.Plank"] = 3}, madeBy = {["Base.Plank"] = "carpentry"}})
+    assert(planks.carving == "carpentry", "planks go to the handle recipe")
+    local stones = riders({entries = {{id = "masonry"}}, made = {["Base.Stone2"] = 10}, madeBy = {["Base.Stone2"] = "masonry"}})
+    assert(stones.maintenance == "masonry" and stones.carving == nil, "stones go to the stone hammer")
+    assert(#Chain.riders({entries = {{id = "masonry"}}, made = {}}) == 0, "nothing made, nothing to ride on")
 end)
 
 print("PASS " .. passes .. " installed craft cases")

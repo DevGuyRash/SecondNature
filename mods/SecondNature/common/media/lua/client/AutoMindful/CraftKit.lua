@@ -78,6 +78,8 @@ function CraftKit.read(recipe)
         if tag == "InHandCraft" then rec.inHand = true end
     end
     rec.surface = read(function() return recipe:isAnySurfaceCraft() end, false) == true
+    -- Some crafts are done from the items lying on the floor beside the survivor (the game's floor container).
+    rec.floor = read(function() return recipe:isCanBeDoneFromFloor() end, false) == true
     -- No workbench, furnace or station: a craft in the hands or on any surface.
     rec.free = rec.inHand == true or rec.surface
     local inputs = read(function() return recipe:getInputs() end)
@@ -86,10 +88,11 @@ function CraftKit.read(recipe)
         if isItem(input) then
             local possible = read(function() return input:getPossibleInputItems() end)
             local keep = read(function() return input:isKeep() or input:isTool() end, false) == true
-            -- A slot that takes uses of a drainable for any of its items counts as uses: which item the game picks is its own choice.
-            local uses = false
-            for k = 0, not keep and possible and possible:size() - 1 or -1 do
-                if read(function() return input:isUsesPartialItem(possible:get(k)) end, false) == true then uses = true; break end
+            -- A slot takes uses of a drainable only when every item it allows is one; a slot that also allows whole items (tape or
+            -- a roll, thread or twine) uses those up, which the last-five rule then guards.
+            local uses = not keep and possible ~= nil and possible:size() > 0
+            for k = 0, uses and possible:size() - 1 or -1 do
+                if read(function() return input:isUsesPartialItem(possible:get(k)) end, false) ~= true then uses = false; break end
             end
             rec.slots[#rec.slots + 1] = {types = names(possible), count = math.max(1, number(read(function() return input:getIntAmount() end, 1))),
                 keep = keep, uses = uses or false}
@@ -111,9 +114,10 @@ function CraftKit.read(recipe)
         end
     end
     -- What it uses up, by full type, for the surplus rule.
-    rec.consumed = {}
+    rec.consumed, rec.tools = {}, {}
     for _, slot in ipairs(rec.slots) do
         if not slot.keep and not slot.uses then for _, kind in ipairs(slot.types) do rec.consumed[kind] = true end end
+        if slot.keep then for _, kind in ipairs(slot.types) do rec.tools[kind] = true end end
     end
     return rec
 end
@@ -143,7 +147,7 @@ function CraftKit.catalog()
     return built
 end
 
-function CraftKit.reset() catalog, CraftKit.loopCache, CraftKit.available = nil, nil, {}; if CraftKit.forgetAdmit then CraftKit.forgetAdmit() end end
+function CraftKit.reset() catalog, CraftKit.loopCache, CraftKit.available = nil, nil, {}; if CraftKit.forgetAdmit then CraftKit.forgetAdmit() end; if CraftKit.forgetChoice then CraftKit.forgetChoice() end end
 CraftKit.available = {}
 
 -- ------------------------------------------------------------------ loops
@@ -395,36 +399,86 @@ end
 
 -- ------------------------------------------------------------------ what the survivor has
 
+local function drainable(item) return instanceof(item, "DrainableComboItem") == true end
+
+-- The game's floor container for this survivor (what the loot window shows of the squares around), or nil.
+local function floorOf(player)
+    return read(function() return ISInventoryPage.GetFloorContainer(player:getPlayerNum()) end)
+end
+
+-- The items lying beside the survivor: the floor container's, and whatever lies on its own square (a craft that was too heavy to
+-- carry drops its outputs there before the loot window has looked). Each once.
+local function hereItems(player, floor)
+    local list, seen = {}, {}
+    local function add(item)
+        local id = item and idOf(item)
+        if id and not seen[id] then seen[id] = true; list[#list + 1] = item end
+    end
+    local held = floor and try(floor, "getItems")
+    for index = 0, held and held:size() - 1 or -1 do add(held:get(index)) end
+    local square = try(player, "getCurrentSquare")
+    local objects = square and try(square, "getWorldObjects")
+    for index = 0, objects and objects:size() - 1 or -1 do add(try(objects:get(index), "getItem")) end
+    return list
+end
+
+-- What the survivor holds of each full type, carried and beside it: what a loop's first cycle is judged by.
+local function holdings(player)
+    local all = Chores.totals(player)
+    for _, item in ipairs(hereItems(player, floorOf(player))) do
+        local kind = try(item, "getFullType")
+        if kind then all[kind] = (all[kind] or 0) + 1 end
+    end
+    return all
+end
+
 local function survey(ctx)
     ctx.cache = ctx.cache or {}
     if ctx.cache.kit then return ctx.cache.kit end
     local player = ctx.player
     local carried = Chores.carried(player)
-    local s = {carried = carried, have = {}, free = {}, stock = {}, made = ctx.plan and ctx.plan.made or {}}
-    for _, entry in ipairs(carried.items) do
-        local kind = try(entry.item, "getFullType")
-        if kind then
-            s.have[kind] = (s.have[kind] or 0) + 1
-            if not Chores.inUse(entry.item) then
-                s.free[kind] = s.free[kind] or {}
-                s.free[kind][#s.free[kind] + 1] = entry.item
-            end
+    local s = {carried = carried, have = {}, free = {}, here = {}, hereFree = {}, stock = {}, made = ctx.plan and ctx.plan.made or {},
+        floor = floorOf(player)}
+    -- The craft surface within two tiles, found once for every recipe that wants one.
+    s.surface = read(function() return HandcraftLogic.new(player, nil, nil):findCraftSurface(player, 2) end)
+    local function count(item, have, free)
+        local kind = try(item, "getFullType")
+        if not kind then return end
+        have[kind] = (have[kind] or 0) + 1
+        if not Chores.inUse(item) and not Chores.fullBag(item) then
+            free[kind] = free[kind] or {}
+            free[kind][#free[kind] + 1] = item
         end
+    end
+    for _, entry in ipairs(carried.items) do count(entry.item, s.have, s.free) end
+    for kind, list in pairs(s.free) do
+        s.hereFree[kind] = {}
+        for _, item in ipairs(list) do table.insert(s.hereFree[kind], item) end
+    end
+    for kind, n in pairs(s.have) do s.here[kind] = n end
+    for _, item in ipairs(hereItems(player, s.floor)) do
+        count(item, s.here, s.hereFree)
+        local kind = try(item, "getFullType")
+        if kind then s.stock[kind] = (s.stock[kind] or 0) + 1 end
     end
     -- What lies at the source of stock borrowed for this plan counts toward the last five.
     for _, loan in ipairs(ctx.state and ctx.state.loans or {}) do
         if loan.plan and loan.fungible and loan.origin then
             local held = read(function() return loan.origin:getItems() end)
-            local count = 0
+            local n = 0
             for index = 0, held and held:size() - 1 or -1 do
-                if try(held:get(index), "getFullType") == loan.fullType then count = count + 1 end
+                if try(held:get(index), "getFullType") == loan.fullType then n = n + 1 end
             end
-            s.stock[loan.fullType] = (s.stock[loan.fullType] or 0) + count
+            s.stock[loan.fullType] = (s.stock[loan.fullType] or 0) + n
         end
     end
     ctx.cache.kit = s
     return s
 end
+
+-- What is at hand for a recipe: carried, and beside the survivor for a craft that can be done from the floor.
+local function haveFor(s, rec) return rec.floor and s.here or s.have end
+local function freeFor(s, rec) return rec.floor and s.hereFree or s.free end
 
 -- Whether the game lets this survivor make the recipe (learned, skilled), for a short while after it was asked.
 local function available(ctx, rec)
@@ -450,46 +504,90 @@ local function stocked(rec, have)
     return true
 end
 
+-- Like stocked, but the stuff a recipe uses up must have something to spare (more than the last five, or made by the plan): what
+-- only the reserve is carried of has to be fetched.
+local function stockedSpare(s, rec)
+    local have = haveFor(s, rec)
+    for _, slot in ipairs(rec.slots) do
+        if #slot.types < 200 then
+            local any = false
+            for _, kind in ipairs(slot.types) do
+                local n = have[kind] or 0
+                if slot.keep or slot.uses then any = n > 0
+                else any = n + (s.stock[kind] or 0) - Chores.keep > 0 or (s.made[kind] or 0) > 0 end
+                if any then break end
+            end
+            if not any then return false, slot end
+        end
+    end
+    return true
+end
+
 -- A craft of the recipe started from this anchor, as Chores.probe takes it. `leave`: the uses of a drainable the craft must
--- leave behind it (a reserve, or the rest of a loop's cycle).
-local function craftOf(rec, anchor, leave, loop)
-    local craft = {recipe = rec.recipe, anchor = anchor, rec = rec, loop = loop, consumed = loop and {} or rec.consumed}
+-- leave behind it (a reserve, or the rest of a loop's cycle). `spare`: the surplus rule applies (a loop that has proved itself
+-- gives back what it uses, so it does not).
+local function craftOf(s, rec, anchor, leave, loop, spare)
+    local craft = {recipe = rec.recipe, anchor = anchor, rec = rec, loop = loop, consumed = spare and rec.consumed or {}, tools = rec.tools}
     craft.make = function(player, containers)
-        local logic, inputs = Chores.logic(player, rec.recipe, anchor, containers, rec.surface)
+        local list = containers
+        if rec.floor and s.floor then
+            list = {}
+            for _, container in ipairs(containers) do list[#list + 1] = container end
+            list[#list + 1] = s.floor
+        end
+        local logic, inputs = Chores.logic(player, rec.recipe, anchor, list, rec.surface and (s.surface or true))
         if not logic then return nil end
         for _, input in ipairs(inputs or {}) do
-            -- Uses of a drainable: what is left after this craft must stay above what the cycle or the reserve asks.
-            local left = try(input, "getCurrentUses")
-            if left ~= nil and leave > 0 then
+            -- Uses of a drainable: what is left after this craft must stay above what the cycle or the reserve asks. Only a real
+            -- drainable has uses to count (an ordinary item reports one).
+            if leave > 0 and drainable(input) then
+                local left, kind = number(try(input, "getCurrentUses")), try(input, "getFullType")
                 for _, slot in ipairs(rec.slots) do
-                    if slot.uses and number(left) - slot.count < leave then return nil end
+                    if slot.uses and left - slot.count < leave then
+                        for _, t in ipairs(slot.types) do if t == kind then return nil end end
+                    end
                 end
             end
         end
         return logic, inputs
     end
+    -- It is done when its anchor is used up (no longer carried and in no container), or, with nothing used up, when the XP comes.
+    if anchor then
+        local id = idOf(anchor)
+        craft.gone = function(player) return not Chores.find(player, id) and try(anchor, "getContainer") == nil end
+    end
     return craft
 end
 
--- A craft of this recipe the game accepts now and the surplus rule allows, or nil.
-local function craftNow(ctx, s, rec, leave, loop)
-    local anchors = {}
+-- A craft of this recipe the game accepts now and the surplus rule allows, or nil. rider: only what the plan made may be used.
+local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider)
+    if rec.surface and not s.surface then return nil end
+    local have, free = haveFor(s, rec), freeFor(s, rec)
+    local anchors, any = {}, false
     for _, slot in ipairs(rec.slots) do
         if not slot.keep and not slot.uses then
+            any = true
             local kinds = {}
             for _, kind in ipairs(slot.types) do
-                if (s.have[kind] or 0) > 0 and s.free[kind] then kinds[#kinds + 1] = kind end
+                if (have[kind] or 0) > 0 and free[kind] and (not rider or (s.made[kind] or 0) > 0) then kinds[#kinds + 1] = kind end
             end
             -- The kind there is most of first: it is the one with something to spare.
-            table.sort(kinds, function(a, b) return (s.have[a] or 0) > (s.have[b] or 0) end)
+            table.sort(kinds, function(a, b) return (have[a] or 0) > (have[b] or 0) end)
             for index = 1, math.min(#kinds, 4) do
-                anchors[#anchors + 1] = craftOf(rec, s.free[kinds[index]][1], leave, loop)
+                anchors[#anchors + 1] = craftOf(s, rec, free[kinds[index]][1], leave, loop, spare)
             end
             break
         end
     end
+    if not any and not rider then
+        -- Nothing is used up (sharpening a blade, mending a saw: both inputs are tools): the game picks them, and the XP shows it.
+        local craft = craftOf(s, rec, nil, leave, loop, spare)
+        local perkObject = Perks and Perks[perk]
+        craft.measure = function(player) return -number(try(player:getXp(), "getXP", perkObject)) end
+        anchors[1] = craft
+    end
     if #anchors == 0 then return nil end
-    local probe = {player = ctx.player, stock = s.stock, made = s.made}
+    local probe = {player = ctx.player, stock = s.stock, made = s.made, only = rider}
     return Chores.probe(probe, anchors, 1)[1]
 end
 
@@ -514,7 +612,7 @@ local function followOf(ctx, s, kit)
                 if this and not slot.keep and not slot.uses then takes = slot.count
                 elseif not this and #slot.types < 200 then
                     local any = false
-                    for _, t in ipairs(slot.types) do if (s.have[t] or 0) > 0 then any = true; break end end
+                    for _, t in ipairs(slot.types) do if (haveFor(s, rec)[t] or 0) > 0 then any = true; break end end
                     if not any then rest = false end
                 end
             end
@@ -525,6 +623,27 @@ local function followOf(ctx, s, kit)
     end
 end
 
+-- Whether every recipe of a loop could run once the one before has: its tools and inputs are at hand (or made by the loop), so that
+-- a loop is never begun that cannot give back what it takes (the cut sheet with no torch to weld it, the sack with no thread).
+local function loopReady(ctx, s, loop)
+    local made = {}
+    for _, rec in ipairs(loop.recs) do for _, output in ipairs(rec.outputs) do made[output.type] = true end end
+    for _, rec in ipairs(loop.recs) do
+        if not available(ctx, rec) or (rec.surface and not s.surface) then return false end
+        local free = freeFor(s, rec)
+        for _, slot in ipairs(rec.slots) do
+            if #slot.types < 200 then
+                local ok = false
+                for _, kind in ipairs(slot.types) do
+                    if made[kind] or free[kind] then ok = true; break end
+                end
+                if not ok then return false end
+            end
+        end
+    end
+    return true
+end
+
 -- Straight and loop methods for a perk, best first: {craft, rec, xp (chain or cycle), units, ms, loop}.
 local function candidates(ctx, perk)
     local s = survey(ctx)
@@ -533,27 +652,39 @@ local function candidates(ctx, perk)
     local follow = followOf(ctx, s, kit)
     for _, rec in ipairs(kit.list) do
         if (rec.perks[perk] or 0) > 0 and rec.free and not rec.skip and (rec.levels[perk] or 0) <= ctx.level
-                and stocked(rec, s.have) and available(ctx, rec) then
-            local craft = craftNow(ctx, s, rec, CraftKit.reserve, nil)
+                and stocked(rec, haveFor(s, rec)) and available(ctx, rec) then
+            local craft = craftNow(ctx, s, rec, CraftKit.reserve, nil, perk, true, ctx.rider)
             if craft then
                 local xp = CraftKit.chainXp(rec, perk, CraftKit.depth, follow)
                 list[#list + 1] = {craft = craft, rec = rec, xp = xp, units = CraftKit.units(rec), ms = rec.time * CraftKit.msPerTime}
             end
         end
     end
-    for _, loop in ipairs(CraftKit.loopsFor(perk)) do
+    for _, loop in ipairs(ctx.rider and {} or CraftKit.loopsFor(perk)) do
         if not CraftKit.blocked(ctx.player, loop.key) then
             local runs = ctx.plan and ctx.plan.loops and ctx.plan.loops[loop.key]
-            local midway = runs and runs.count > 0 and not runs.verified
+            local proven = runs ~= nil and runs.verified == true
+            local midway = runs ~= nil and runs.count > 0 and not proven
+            -- A loop proves itself on one whole cycle first: the recipe furthest behind its repeat count goes next, never one that has
+            -- had its share, and a cycle is begun only when all of it can run.
+            local order = {}
             for n, rec in ipairs(loop.recs) do
-                if stocked(rec, s.have) and available(ctx, rec) then
-                    local own = 0
-                    for _, slot in ipairs(rec.slots) do if slot.uses then own = own + slot.count end end
-                    local leave = midway and 0 or CraftKit.reserve + loop.uses - own
-                    local craft = craftNow(ctx, s, rec, leave, loop)
-                    if craft then
-                        list[#list + 1] = {craft = craft, rec = rec, xp = loop.xp[perk], units = loop.uses, ms = loop.ms, loop = loop}
-                        break
+                local behind = loop.repeats[n] - (runs and runs.ran[rec.name] or 0)
+                if proven or behind > 0 then order[#order + 1] = {n = n, rec = rec, behind = behind} end
+            end
+            table.sort(order, function(a, b) if a.behind ~= b.behind then return a.behind > b.behind end return a.n < b.n end)
+            if proven or midway or loopReady(ctx, s, loop) then
+                for _, row in ipairs(order) do
+                    local rec = row.rec
+                    if stocked(rec, haveFor(s, rec)) and available(ctx, rec) then
+                        local own = 0
+                        for _, slot in ipairs(rec.slots) do if slot.uses then own = own + slot.count end end
+                        local leave = midway and 0 or CraftKit.reserve + loop.uses - own
+                        local craft = craftNow(ctx, s, rec, leave, loop, perk, not proven, false)
+                        if craft then
+                            list[#list + 1] = {craft = craft, rec = rec, xp = loop.xp[perk], units = loop.uses, ms = loop.ms, loop = loop}
+                            break
+                        end
                     end
                 end
             end
@@ -572,8 +703,24 @@ local function better(a, b)
 end
 
 -- The setup the plan's craft method works from: one craft, the best there is, with what it will do in words; or nil and why.
+local recent = {}
+function CraftKit.forgetChoice() recent = {} end
 function CraftKit.choose(ctx, perk, options)
     options = options or {}
+    -- Asked about every second while a plan waits: the answer stands for a moment, until something is carried or crafted.
+    local s = survey(ctx)
+    local key = perk .. (options.loopsOnly and ":loops" or "") .. (ctx.rider and ":rider" or "")
+    local at, row = getTimestampMs(), recent[key]
+    local stamp = #s.carried.items .. "|" .. ctx.level
+    if row and row.player == ctx.player and row.plan == ctx.plan and row.stamp == stamp and at >= row.at and at - row.at < 1500 then
+        return row.setup, row.why
+    end
+    local setup, why = CraftKit.pick(ctx, perk, options)
+    recent[key] = {at = at, player = ctx.player, plan = ctx.plan, stamp = stamp, setup = setup, why = why}
+    return setup, why
+end
+
+function CraftKit.pick(ctx, perk, options)
     local list = candidates(ctx, perk)
     if options.loopsOnly then
         local loops = {}
@@ -646,7 +793,7 @@ function CraftKit.need(ctx, perk, options)
     for _, rec in ipairs(kit.list) do
         if (rec.perks[perk] or 0) > 0 and rec.free and not rec.skip and (rec.levels[perk] or 0) <= ctx.level
                 and not (options and options.loopsOnly) and available(ctx, rec) then
-            local ok, slot = stocked(rec, s.have)
+            local ok, slot = stockedSpare(s, rec)
             if not ok then
                 local missing
                 for index, row in ipairs(rec.slots) do if row == slot then missing = index end end
@@ -727,14 +874,30 @@ function CraftKit.settle(ctx, setup, before, units)
     if units < 1 then return end
     plan.made = plan.made or {}
     local Supplies = require "AutoMindful/Supplies"
+    CraftKit.forgetChoice()
     local kinds = {}
     for _, output in ipairs(rec.outputs) do kinds[output.type] = true end
-    local made = Supplies.newOutputs(player, before, kinds)
+    -- What it made: new items of its outputs' kinds (any kind for a recipe that maps its input to its output, a rabbit to its meat),
+    -- carried or dropped beside the survivor when the pack was full.
+    local made = {}
+    local function scan(items)
+        for _, item in ipairs(items) do
+            local id, kind = idOf(item), try(item, "getFullType")
+            if id and not before[id] and kind and (rec.vague or kinds[kind]) then made[#made + 1] = item; before[id] = true end
+        end
+    end
+    local carried = {}
+    local list = player:getInventory():getItems()
+    for index = 0, list:size() - 1 do carried[#carried + 1] = list:get(index) end
+    scan(carried)
+    if rec.floor then scan(hereItems(player, floorOf(player))) end
+    plan.madeBy = plan.madeBy or {}
     local count = {}
     for _, item in ipairs(made) do
         local kind = item:getFullType()
         count[kind] = (count[kind] or 0) + 1
         plan.made[kind] = (plan.made[kind] or 0) + 1
+        plan.madeBy[kind] = ctx.entry.id
     end
     -- What it used up of the plan's own made things is no longer its own.
     for _, slot in ipairs(rec.slots) do
@@ -763,7 +926,7 @@ function CraftKit.settle(ctx, setup, before, units)
             cycles = times
         end
         if whole and not runs.verified then
-            local now = Chores.totals(player)
+            local now = holdings(player)
             local short
             for _, kind in ipairs(loop.types) do
                 if (now[kind] or 0) < (runs.base[kind] or 0) then short = {kind = kind, by = (runs.base[kind] or 0) - (now[kind] or 0)} end
@@ -778,18 +941,24 @@ function CraftKit.settle(ctx, setup, before, units)
             runs.verified = true
         end
     end
-    -- Borrowed stock the craft used up is no longer owed; what is left is.
+    -- Borrowed stock the craft used up is no longer owed; what is left is. Products go where the stock they were made of came
+    -- from: this activity's own borrowing, or the producer's when a rider used what the producer made.
     local loans = state and state.loans or {}
     local inventory = player:getInventory()
     local source
     for _, held in ipairs(loans) do
-        if held.plan and held.fungible and held.activity == ctx.entry.id then
+        if held.plan and held.fungible then
             local loose, items = 0, inventory:getItems()
             for index = 0, items:size() - 1 do
                 if items:get(index):getFullType() == held.fullType then loose = loose + 1 end
             end
             held.count = math.max(0, math.min(held.count or 0, loose - (held.keep or 0)))
-            if rec.consumed[held.fullType] then source = source or held.origin end
+            local ours = held.activity == ctx.entry.id
+            local theirs = false
+            for kind in pairs(rec.consumed) do
+                if plan.madeBy[kind] and held.activity == plan.madeBy[kind] then theirs = true end
+            end
+            if (ours or theirs) and rec.consumed[held.fullType] or theirs and held.origin then source = source or held.origin end
         end
     end
     if not source then return end
@@ -828,9 +997,11 @@ function CraftKit.step(ctx, setup)
     local loop = setup.loop
     if loop and plan then
         plan.loops = plan.loops or {}
-        if not plan.loops[loop.key] then plan.loops[loop.key] = {count = 0, ran = {}, base = Chores.totals(player)} end
+        if not plan.loops[loop.key] then plan.loops[loop.key] = {count = 0, ran = {}, base = holdings(player)} end
     end
+    CraftKit.forgetChoice()
     local before = Supplies.inventoryIDs(player)
+    for _, item in ipairs(hereItems(player, floorOf(player))) do before[idOf(item)] = true end
     local step = Chores.craftStep(ctx, setup, ctx.entry.id .. "-craft", setup.rec.time * CraftKit.msPerTime)
     step.done = function() CraftKit.settle(ctx, setup, before, step.units()) end
     return step

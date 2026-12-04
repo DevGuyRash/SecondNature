@@ -19,7 +19,7 @@ return {
         rate = function(ctx) return {xp = 2 + 2 * (10 + 5 * (ctx.level or 0)) / 100, ms = 2 * (150 - 6 * (ctx.level or 0)) * 33} end,
         odds = function() return 1 end,
         step = Tailoring.trainStep},
-        -- Sewing and ripping recipes the game or a mod has loaded that give back what they use (none in the base game).
+        -- Sewing and ripping recipes that give back what they use: the game has two sack pairs, and a mod may add more.
         CraftKit.method("Tailoring", {loopsOnly = true})},
     capture = Tailoring.capture, restore = Tailoring.restore,
     liveState = function(ctx, record) return Tailoring.live(ctx.player, record) end,

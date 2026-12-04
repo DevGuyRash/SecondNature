@@ -85,13 +85,8 @@ function Runner.new(ids, policy, options)
     local plan = {entries = {}, policy = policy or "alternate", rates = {}, blocked = {}, strikes = {}, zero = {},
         explicit = options.explicit ~= false, pin = options.pin or {}, stage = "run", notes = {}}
     for _, id in ipairs(ids) do plan.entries[#plan.entries + 1] = {id = id, goal = options.goals and options.goals[id] or 10, status = "ready"} end
-    -- Crafting skills that could use what the plan's crafts make ride in its gaps (Chain.riders); not part of its spec.
+    -- Crafting skills that use what the plan's crafts made ride in its gaps (Chain.riders, found as things are made); not in its spec.
     plan.riders = {}
-    if plan.explicit and type(Options.chainedTraining) == "function" and Options.chainedTraining() then
-        for _, rider in ipairs(Chain.riders(ids)) do
-            plan.riders[#plan.riders + 1] = {id = rider.id, producer = rider.producer, goal = 10, status = "ready", rider = true}
-        end
-    end
     return plan
 end
 
@@ -935,6 +930,7 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
     local idle = plan.explicit == false or entry.rider == true
     fetchOnly = fetchOnly or idle
     local ctx = context(player, state, plan, def, at)
+    ctx.rider = entry.rider == true
     if def.ready then
         local ok, reason = def.ready(ctx)
         if not ok then
@@ -1309,7 +1305,14 @@ function Runner.advance(player, state, at)
         if not id then break end
     end
     -- Nothing in the plan could run: a rider takes the gap, from what the plan made and what can be spared.
-    if plan.explicit ~= false and not plan.ending then
+    if plan.explicit ~= false and not plan.ending and type(Options.chainedTraining) == "function" and Options.chainedTraining() then
+        for _, found in ipairs(Chain.riders(plan)) do
+            local known
+            for _, rider in ipairs(plan.riders) do if rider.id == found.id then known = true end end
+            if not known then
+                plan.riders[#plan.riders + 1] = {id = found.id, producer = found.producer or "?", goal = 10, status = "ready", rider = true}
+            end
+        end
         for _, rider in ipairs(plan.riders or {}) do
             local def = Registry.get(rider.id)
             local level = def and Runner.levelOf(player, def)

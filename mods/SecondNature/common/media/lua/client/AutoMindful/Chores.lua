@@ -157,9 +157,10 @@ end
 -- The game's logic for this recipe started from this item, with the survivor's own containers, or nil when it cannot be
 -- made: not known, not skilled, something missing. Also the items it would use up and the tools it keeps. surface: the
 -- recipe is an any-surface craft, which the game starts beside a table or counter within two tiles: true finds one (nil when there
--- is none), an object is the one already found.
-function Chores.logic(player, recipe, anchor, containers, surface)
-    local logic = read(function() return HandcraftLogic.new(player, nil, nil) end, nil)
+-- is none), an object is the one already found. station: {bench, object} for a recipe made at a station (the game then checks that
+-- the station makes it and that the survivor stands within its reach).
+function Chores.logic(player, recipe, anchor, containers, surface, station)
+    local logic = read(function() return HandcraftLogic.new(player, station and station.bench or nil, station and station.object or nil) end, nil)
     if not logic then return nil end
     if surface then
         local object = surface
@@ -177,6 +178,14 @@ function Chores.logic(player, recipe, anchor, containers, surface)
     local inputs = {}
     local all = read(function() return logic:getRecipeData():getAllInputItems() end, nil)
     for index = 0, all and all:size() - 1 or -1 do inputs[#inputs + 1] = all:get(index) end
+    -- The game's craft action is built from the logic's chosen inputs (ISHandcraftAction.FromLogic passes them on as a table; with none
+    -- chosen it passes false, which fails): a craft that names no item of its own (a pour from a crucible, sharpening) starts from the
+    -- first item the game picked, as the inventory menu starts a craft from the item clicked.
+    if not anchor and inputs[1] then
+        logic:setRecipeFromContextClick(recipe, inputs[1])
+        if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+        inputs = Chores.inputsOf(logic)
+    end
     return logic, inputs
 end
 
@@ -251,7 +260,8 @@ end
 -- (not only the anchor's), and none of them are tools. A context may carry `stock` (full type -> how many lie at the source
 -- of what was borrowed, which counts toward the five) and `made` (full type -> how many this plan made, which are its own
 -- to use up whatever else is carried). With `only` set, nothing is spare: only what the plan made may be used up. A candidate's
--- `tools` are the kinds it keeps: a tool near breaking is refused. A bag with something in it is never used up.
+-- `tools` are the kinds it keeps: a tool near breaking is refused. A bag with something in it is never used up. A context's `keep`
+-- (full type -> how many) leaves more than five of those kinds (the station fuel allowance).
 function Chores.probe(ctx, candidates, limit)
     local player = ctx.player
     local containers = Chores.carried(player).containers
@@ -281,7 +291,8 @@ function Chores.probe(ctx, candidates, limit)
                 end
             end
             for full, taken in pairs(takes) do
-                local spare = not ctx.only and (totals[full] or 0) - (used[full] or 0) - taken >= Chores.keep
+                local floor = ctx.keep and ctx.keep[full] or Chores.keep
+                local spare = not ctx.only and (totals[full] or 0) - (used[full] or 0) - taken >= floor
                 if not spare and (used[full] or 0) + taken > (made[full] or 0) then ok = false end
             end
             if ok then
@@ -323,7 +334,8 @@ function Chores.craftStep(ctx, setup, phase, unitMs)
                 local logic
                 if craft.make then logic = craft.make(player, containers)
                 else logic = Chores.logic(player, craft.recipe, craft.anchor, containers) end
-                if logic then Chores.queueCraft(player, logic) end
+                -- A craft at a station first holds the station for the survivor (the game's craft action needs that).
+                if logic and (not craft.before or craft.before(player)) then Chores.queueCraft(player, logic) end
             end
         end,
         progress = gone, units = gone,

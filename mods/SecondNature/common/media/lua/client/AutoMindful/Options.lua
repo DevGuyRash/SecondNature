@@ -197,6 +197,28 @@ function Options.glassHealth() return Options.glassHealths[Options.glassHealthIn
 choices("firstAidGlassHealth", Options.glassEntries, Options.glassHealthIndex)
 Options.windowText.firstAidGlassHealth = {"Glass loop stops at health", "Overall health at which the glass loop steps off and patches up. A new round starts only 10 above it."}
 
+-- Station crafts (release 11): the fuel they may burn, charcoal and fire starters, kept above this many of a kind (favourites never).
+Options.fuelEntries = {}
+Options.fuelEntries[1] = {keep = 5, label = "Spare fuel only: keep the last 5", short = "Keep 5", help = "Station crafts burn charcoal and use fire starters only beyond the last five of a kind, never a favourite. Default."}
+Options.fuelEntries[2] = {keep = 10, label = "Keep the last 10", short = "Keep 10", help = "Station crafts burn fuel only beyond the last ten of a kind, never a favourite."}
+Options.fuelEntries[3] = {keep = 20, label = "Keep the last 20", short = "Keep 20", help = "Station crafts burn fuel only beyond the last twenty of a kind, never a favourite."}
+Options.fuelEntries[4] = {label = "Burn no fuel", short = "None", help = "No craft that burns charcoal or uses a fire starter is made."}
+local fuel = settings:getOption("stationFuel")
+if not fuel then
+    fuel = settings:addComboBox("stationFuel", "Fuel for station crafts",
+        "How much charcoal and how many fire starters station crafts (Smithing, Glassmaking and the like) may use. Default: only beyond the last five of a kind, never a favourite.")
+    for _, entry in ipairs(Options.fuelEntries) do fuel:addItem(entry.label) end
+    fuel:setValue(1)
+end
+function Options.fuelIndex()
+    local index = tonumber(fuel:getValue())
+    return index and Options.fuelEntries[index] and index or 1
+end
+-- How many of a fuel kind a craft must leave, or nil when no fuel is to be burnt.
+function Options.fuelKeep() return Options.fuelEntries[Options.fuelIndex()].keep end
+choices("stationFuel", Options.fuelEntries, Options.fuelIndex)
+Options.windowText.stationFuel = {"Fuel for station crafts", "Charcoal and fire starters that Smithing, Glassmaking and other station crafts may use: only beyond the last five by default."}
+
 -- Where indoors a trip may look (Places.lua). Outdoors the radius above applies. Sensible
 -- defaults: the whole building the survivor stands in, every stair-connected floor.
 Options.scopeEntries = {

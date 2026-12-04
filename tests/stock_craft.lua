@@ -12,7 +12,7 @@ local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) 
 
 local defs, items = W.scripts(media)
 local T = {item = function(kind, properties) local i = properties or {}; i.kind = kind; return i end, container = function() return {items = {}} end}
-local world = W.install(T, defs)
+local world = W.install(T, defs, items)
 getTimestampMs = function() return 0 end
 local CraftKit = require "AutoMindful/CraftKit"
 local Chain = require "AutoMindful/Chain"
@@ -64,11 +64,27 @@ test("the XP, levels, inputs and outputs of recipes the plan builds on, as the s
     assert(kit.byName.MakeStake.perks.Carving == 5 and kit.byName.MakeStake.levels.Carving == nil)
 end)
 
-test("the loops the installed recipes hold: two metal sheet pairs and two sack pairs, nothing else", function()
+test("the loops the installed recipes hold: the four stationless pairs, and with stations the forge and furnace loops where charcoal is the cost", function()
     local loops = CraftKit.loops()
     local keys = {}
     for _, loop in ipairs(loops) do keys[#keys + 1] = loop.key end
-    assert(table.concat(keys, " ") == "CutSmallMetalSheet+MakeMetalSheet MakeMetalSheet+MakeSmallMetalSheet ScrapSack+SewSack ScrapSackLarge+SewSackGunny", table.concat(keys, " "))
+    -- The same fourteen were found by a separate search (its own parser and balance, written in Python for 0.31.0) over every recipe in the
+    -- hand, on a surface or at a station, every pair and every ring of three, each run 1 to 6 times, uses of drainables and fuel the only
+    -- net cost; the four stationless ones are 0.26.0's.
+    local expected = {"CutSmallMetalSheet+MakeMetalSheet", "Cut_Steel_Sheet_Into_Small_Sheets+MakeMetalSheet",
+        "Drill_Steel_Chunk+ExtractSteelFromSmallItem+Forge_Ball_Peen_Hammer_Head", "Drill_Steel_Chunk+ExtractSteelFromSmallItem+Forge_Clawhammer_Head",
+        "Drill_Steel_Chunk+ExtractSteelFromSmallItem+Forge_Hand_Axe_Head", "ExtractIronFromSmallerItems+Forge_Nails",
+        "ExtractSteelFromLargeItem+Forge_Small_Steel_Sheet+MakeMetalSheet", "ExtractSteelFromMediumItem+Forge_Cooking_Pot+Forge_Small_Steel_Sheet",
+        "ExtractSteelFromSmallItem+Forge_Small_Steel_Sheet", "Forge_Copper_Sheet+Forge_Saucepan+Scrap_Large_Copper", "MakeMetalSheet+MakeSmallMetalSheet",
+        "MakeMetalSheet+Split_Steel_Sheet_Into_Small_Sheets", "ScrapSack+SewSack", "ScrapSackLarge+SewSackGunny"}
+    assert(table.concat(keys, " ") == table.concat(expected, " "), table.concat(keys, " "))
+    -- The nails loop: Forge_Nails (PrimitiveForge, 2 charcoal, a chunk to 10 nails, Blacksmith 20) and ExtractIronFromSmallerItems
+    -- (PrimitiveFurnace, 1 charcoal, 10 nails to a chunk): one each, 3 charcoal a cycle, 20 XP.
+    local byKey0 = {}
+    for _, loop in ipairs(loops) do byKey0[loop.key] = loop end
+    local nails = byKey0["ExtractIronFromSmallerItems+Forge_Nails"]
+    assert(nails.repeats[1] == 1 and nails.repeats[2] == 1 and nails.uses == 3 and nails.xp.Blacksmith == 20, "nails loop")
+    for _, kind in ipairs(nails.types) do assert(not kind:find("Charcoal", 1, true), "charcoal is the cost, not watched: " .. kind) end
     local byKey = {}
     for _, loop in ipairs(loops) do byKey[loop.key] = loop end
     -- Cut a sheet to 4 small (snips kept), weld 4 small and 2 uses of the torch to a sheet: one of each, the sheet and the small sheets
@@ -87,7 +103,8 @@ test("the loops the installed recipes hold: two metal sheet pairs and two sack p
     assert(sew.uses == 1 and sew.xp.Tailoring == 8 and sew.repeats[1] == 1 and sew.repeats[2] == 1)
     local gunny = byKey["ScrapSackLarge+SewSackGunny"]
     assert(gunny.uses == 1 and gunny.xp.Tailoring == 9 and gunny.repeats[1] == 1 and gunny.repeats[2] == 1)
-    assert(#CraftKit.loopsFor("MetalWelding") == 2 and #CraftKit.loopsFor("Tailoring") == 2
+    -- MetalWelding: the two stationless sheet pairs, the two steel sheet pairs and the large-steel ring; Blacksmith: the eight forge loops.
+    assert(#CraftKit.loopsFor("MetalWelding") == 5 and #CraftKit.loopsFor("Blacksmith") == 8 and #CraftKit.loopsFor("Tailoring") == 2
         and #CraftKit.loopsFor("Electricity") == 0 and #CraftKit.loopsFor("Carving") == 0)
     assert(not loops.truncated, "the search finished inside its budget")
 end)
@@ -195,9 +212,36 @@ test("Masonry has hand recipes in the stonemasonry scripts, so every row has som
     end
     assert(CraftKit.admit("MetalWelding", {loopsOnly = true}) == true)
     assert(CraftKit.admit("Tailoring", {loopsOnly = true}) == true)
-    -- A skill nothing pays XP for without a bench says so.
-    local ok, reason = CraftKit.admit("Smithing")
-    assert(ok == false and reason:find("workbench", 1, true), tostring(reason))
+    -- Smithing (perk Blacksmith) is made only at stations: with no survivor to look around, it says a station is needed.
+    local ok, reason = CraftKit.admit("Blacksmith")
+    assert(ok == false and reason:find("made at a station", 1, true), tostring(reason))
+    ok, reason = CraftKit.admit("NoSuchSkill")
+    assert(ok == false and reason:find("No loaded recipe", 1, true), tostring(reason))
+end)
+
+test("station recipes over the installed scripts: forge recipes need a station and burn charcoal, the melt lights a fire and fills the glass crucible", function()
+    -- Forge_Nails: Tags = PrimitiveForge (no hand or surface tag), item 2 tags[base:charcoal].
+    local forge = kit.byName.Forge_Nails
+    assert(forge.station and not forge.free and forge.burns and forge.fuel["Base.Charcoal"] and not forge.fire, "Forge_Nails")
+    -- MeltGlass: Tags = Furnace, item 1 tags[base:startfire], item 1 tags[base:charcoal], no xpAward; makes Base.CeramicCrucibleWithGlass.
+    local melt = kit.byName.MeltGlass
+    assert(melt.station and melt.fire and melt.burns and next == nil, "MeltGlass")
+    local makers = kit.makers["Base.CeramicCrucibleWithGlass"]
+    local names = {}
+    for _, rec in ipairs(makers) do names[#names + 1] = rec.name end
+    table.sort(names)
+    assert(table.concat(names, ",") == "MeltGlass,MeltSand", table.concat(names, ","))
+    -- The crucible of glass turns back into Base.CeramicCrucibleSmall when used up (ReplaceOnDeplete), so the melt does not use it up; the
+    -- broken glass and the charcoal it does. A lighter in the fire starter slot gives a use, not itself.
+    assert(not melt.consumed["Base.CeramicCrucibleSmall"] and melt.consumed["Base.BrokenGlass"] and melt.consumed["Base.Charcoal"], "what the melt uses up")
+    assert(not melt.consumed["Base.Lighter"], "a lighter gives uses")
+    -- The glass recipes are surface crafts: MakeGlassPanel 25, MakeDrinkingGlass 45 at 2, MakeGlassJar 75 at 5.
+    assert(kit.byName.MakeGlassPanel.free and kit.byName.MakeGlassPanel.perks.Glassmaking == 25)
+    assert(kit.byName.MakeDrinkingGlass.levels.Glassmaking == 2 and kit.byName.MakeDrinkingGlass.perks.Glassmaking == 45)
+    assert(kit.byName.MakeGlassJar.levels.Glassmaking == 5 and kit.byName.MakeGlassJar.perks.Glassmaking == 75)
+    -- Pottery at the wheel: MakeCeramicCrucibleSmall, Tags = PotteryWheel, Pottery 25 at 1; the mug takes water and is not reasoned about.
+    assert(kit.byName.MakeCeramicCrucibleSmall.station and kit.byName.MakeCeramicCrucibleSmall.perks.Pottery == 25)
+    assert(kit.byName.MakeClayMug.skip, "the mug takes water")
 end)
 
 test("riders over the installed recipes: planks made by sawing go to Carving, stones from breaking go to Maintenance (MakeStoneHammer takes Base.Stone2)", function()

@@ -906,6 +906,9 @@ end
 -- factor); at any wait, when nothing can train, whatever the plan's perks have. True when it started
 -- reading or walking to a book.
 local function readBooks(player, state, plan, entry, ctx, choice, at)
+    -- A round under way (the glass loop) is not broken off for a book: it is read once the round is over.
+    local def = Registry.get(entry.id)
+    if def and def.busy and guarded(player, "busy", def.busy, player) then return false end
     local walks = Options.searchNearby()
     local started
     if choice then

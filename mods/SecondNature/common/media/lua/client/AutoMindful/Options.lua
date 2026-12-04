@@ -166,6 +166,37 @@ function Options.roamDistance() return Options.roamDistances[Options.roamIndex()
 choices("roamDistance", Options.roamEntries, Options.roamIndex)
 Options.windowText.roamDistance = {"Wander distance", "How far hauling logs, fishing nets, trap rounds, crops and animal care may go from the roaming origin."}
 
+-- First Aid practice (plan 5.2): each off until the player turns it on.
+local bandagePractice = settings:getOption("firstAidBandage") or settings:addTickBox("firstAidBandage",
+    "First Aid: bandage healthy body parts for XP", false,
+    "First Aid practice puts a spare bandage or rag on each healthy body part the game still pays XP for (5 XP, once a part until a wound there heals) and takes it off again; it comes back clean. Favourites and the last five of a kind are kept.")
+local glassLoop = settings:getOption("firstAidGlass") or settings:addTickBox("firstAidGlass",
+    "First Aid: glass loop (only while you are at the controls)", false,
+    "First Aid practice takes your socks and shoes off, stands on broken glass and takes the glass out of your feet with tweezers (15 XP each time) until health reaches the stop below, danger, an infection or the next First Aid book; then it steps off, puts them back on and patches the wounds. It hurts your survivor on purpose.")
+Options.windowText.firstAidBandage = {"First Aid: practise bandaging", "A spare bandage or rag on each healthy body part the game still pays XP for, then off again. Off until you turn it on."}
+Options.windowText.firstAidGlass = {"First Aid: glass loop", "Stands barefoot on broken glass and takes the glass out of your feet with tweezers, then patches the wounds. Only while you are at the controls. It hurts your survivor on purpose."}
+function Options.bandagePractice() return bandagePractice:getValue() == true end
+function Options.glassLoop() return glassLoop:getValue() == true end
+Options.glassHealths = {90, 80, 70, 60}
+Options.glassEntries = {}
+for index, health in ipairs(Options.glassHealths) do
+    Options.glassEntries[index] = {label = "Health " .. health, short = tostring(health)}
+end
+local glassHealth = settings:getOption("firstAidGlassHealth")
+if not glassHealth then
+    glassHealth = settings:addComboBox("firstAidGlassHealth", "First Aid: glass loop stops at health",
+        "The glass loop steps off and patches up once overall health is down to this. A new round starts only 10 above it. Default: 80.")
+    for _, entry in ipairs(Options.glassEntries) do glassHealth:addItem(entry.label) end
+    glassHealth:setValue(2)
+end
+function Options.glassHealthIndex()
+    local index = tonumber(glassHealth:getValue())
+    return index and Options.glassHealths[index] and index or 2
+end
+function Options.glassHealth() return Options.glassHealths[Options.glassHealthIndex()] end
+choices("firstAidGlassHealth", Options.glassEntries, Options.glassHealthIndex)
+Options.windowText.firstAidGlassHealth = {"Glass loop stops at health", "Overall health at which the glass loop steps off and patches up. A new round starts only 10 above it."}
+
 -- Where indoors a trip may look (Places.lua). Outdoors the radius above applies. Sensible
 -- defaults: the whole building the survivor stands in, every stair-connected floor.
 Options.scopeEntries = {

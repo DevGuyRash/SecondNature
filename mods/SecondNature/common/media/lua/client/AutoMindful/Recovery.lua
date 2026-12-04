@@ -12,6 +12,7 @@ local Shelter = require "AutoMindful/Shelter"
 local Beds = require "AutoMindful/Beds"
 local Danger = require "AutoMindful/Danger"
 local FirstAid = require "AutoMindful/FirstAid"
+local GlassLoop = require "AutoMindful/GlassLoop"
 local Idle = require "AutoMindful/Idle"
 local Dressings = require "AutoMindful/Dressings"
 local Boil = require "AutoMindful/Boil"
@@ -349,7 +350,8 @@ function Recovery.readGuard(player, state)
     if state.recovery and player:getVehicle() then
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
     elseif level == "wary" then state.guard = {level="wary", reason=reason, window=Outdoors.sightedFromInside(player) or nil}
-    elseif Danger.bleeding(player) then state.guard = {level="bleeding", reason="the survivor is bleeding"} end
+    -- The glass loop's own feet bleed by design while its round holds them: that is no reason to stop all work (GlassLoop.lua).
+    elseif Danger.bleeding(player) and not GlassLoop.ownBleeding(player) then state.guard = {level="bleeding", reason="the survivor is bleeding"} end
     return state.guard and state.guard.level or "clear", state.guard and state.guard.reason
 end
 
@@ -579,6 +581,8 @@ function Recovery.firstAid(player, state, now, interrupt)
         onlyBleeding = interrupt ~= nil or treat and not focus, keep = state.aidUncovered,
         choice = function(part) return focus and focus.choices and focus.choices[part] end,
         blocked = function(part)
+            -- A glass round's feet are the round's until it has stepped off and put the shoes back on; then it asks for all of this.
+            if GlassLoop.holds(player, part) then return true end
             if state.aidUncovered and state.aidUncovered[part] then return false end
             local held = state.aidHeld and state.aidHeld[part]
             return held ~= nil and now < held.at and held.at - now <= setbackLimitMs
@@ -1203,6 +1207,11 @@ function Recovery.advance(player, state, now)
     P.sampleIdle(state, now)
     -- A cooked or burning dish comes before anything else; watching it does not.
     if Kitchen.urgent(player) and Kitchen.duty(player, state, now, true) then return end
+    -- A glass round under way goes on, and its way back too, before any optional care (a practice for the pain it causes, a book,
+    -- a walk for supplies) can keep the survivor standing on the glass: it stops itself on danger, low health or infection
+    -- (GlassLoop.lua). Only a critical thirst or hunger comes first.
+    if GlassLoop.busy(player) and not Needs.critical(player, "water") and not Needs.critical(player, "food")
+            and P.plan(player, state, now) then return end
     -- While something cooks, care uses what is carried or within reach: no trips away from the stove.
     -- Cooking comes before eating raw what could be cooked.
     if Kitchen.prefer(player, state, now) or not state.active then return end

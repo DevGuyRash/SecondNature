@@ -509,15 +509,15 @@ function Views.guide(window)
     return rows
 end
 
-local function toggle(window, rows, id)
+local function toggle(window, rows, id, icon)
     local option, text = Options.option(id), Options.windowText[id]
-    rows[#rows + 1] = {kind="setting", label=text[1], tip=text[2], toggle=option:getValue() == true,
+    rows[#rows + 1] = {kind="setting", label=text[1], tip=text[2], toggle=option:getValue() == true, icon=icon,
         onClick=function() Options.set(id, option:getValue() ~= true); window:invalidate() end}
 end
 
-local function choice(window, rows, id)
+local function choice(window, rows, id, icon)
     local entry, text = Options.choice(id), Options.windowText[id]
-    rows[#rows + 1] = {kind="setting", label=text[1], value=entry.short or entry.label, menu=true,
+    rows[#rows + 1] = {kind="setting", label=text[1], value=entry.short or entry.label, menu=true, icon=icon,
         tip=entry.help or text[2], onClick=function() window:openChoiceMenu(id) end}
 end
 
@@ -640,6 +640,10 @@ function Views.settings(window)
     head(rows, "Training")
     choice(window, rows, "cyclePolicy")
     choice(window, rows, "roamDistance")
+    -- First Aid practice: each with its own picture, the stop only while the glass loop is on.
+    toggle(window, rows, "firstAidBandage", Theme.game("Item_Bandage"))
+    toggle(window, rows, "firstAidGlass", Theme.game("Item_Glass_Broken"))
+    if Options.glassLoop() then choice(window, rows, "firstAidGlassHealth", Theme.moodle("health")) end
     for _, group in ipairs(Options.minimumGroups()) do
         rows[#rows + 1] = {kind="setting", label=group.label, value=group.summary, menu=true, tip=group.help,
             onClick=function() window:openMinimumMenu(group.id) end}

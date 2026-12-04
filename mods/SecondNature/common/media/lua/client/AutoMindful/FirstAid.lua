@@ -556,6 +556,17 @@ function FirstAid.preview(player, part, radius, choice)
     return {steps = steps, missing = missing, covered = covered, danger = FirstAid.danger(player, part)}
 end
 
+-- Nothing on it at all, read from the game's own timers (a dressing hides the flags, not the timers): no wound of any kind,
+-- no glass, no stitches, no dressing, no break, no infection. First Aid practice works only on such parts.
+function FirstAid.healthy(part)
+    return read(function()
+        return not part:bandaged() and not part:bleeding() and not part:haveGlass() and not part:haveBullet()
+            and part:getBleedingTime() <= 0 and part:getDeepWoundTime() <= 0 and part:getScratchTime() <= 0
+            and part:getCutTime() <= 0 and part:getBiteTime() <= 0 and part:getBurnTime() <= 0 and part:getStitchTime() <= 0
+            and part:getFractureTime() <= 0 and not part:isInfectedWound()
+    end, false) == true
+end
+
 FirstAid.infectionKnown = infectionKnown
 FirstAid.fractured = fractured
 FirstAid.worthChanging = worthChanging

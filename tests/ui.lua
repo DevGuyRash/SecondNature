@@ -377,12 +377,12 @@ assert(#launches == 0, "A refused job cannot be started")
 refuse.yoga = nil
 gates, refuse.recovery = nil, "Enable Lifestyle: Hobbies with yoga support before starting Second Nature."
 window:invalidate()
-assert(#rows(window, "job") == 31 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+assert(#rows(window, "job") == 32 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
     and job(window, "Body and mind") and job(window, "Tailoring") and text(window):find("Enable Lifestyle", 1, true),
     "One clear sentence instead of a wall of dead buttons; Reloading, Cooking, Fitness, Strength and Body and mind need no Lifestyle, so they stay")
 refuse.recovery, refuse.both = nil, "Lifestyle Wellness is disabled in this world."
 window:invalidate()
-assert(#rows(window, "job") == 32 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+assert(#rows(window, "job") == 33 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
     and job(window, "Body and mind") and text(window):find("Wellness is disabled", 1, true), "Autopilot, Reloading, Cooking, Fitness, Strength and Body and mind need no Wellness")
 gates, refuse.both = {meditation={ready=true}, yoga={ready=true}}, nil
 window:invalidate()
@@ -1012,7 +1012,7 @@ local native = wellness.options[1]
 assert(native.onSelect == nativeYoga.onAction and native.param1 == nativeYoga and native.toolTip == "native tip" and not native.subOption,
     "Lifestyle's own action is untouched and still one click")
 local ours = wellness:getSubMenu(wellness.options[2].subOption)
-assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Sprinting|Body and mind|Tailoring|Carving|Knapping|Masonry|Carpentry|Maintenance|Electrical|Butchering|Metalworking|Mechanics|Reach a moodle tier|Autopilot|Chores|Set roaming origin here|Show window", names(ours))
+assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Sprinting|Body and mind|Tailoring|Carving|Knapping|Masonry|Carpentry|Maintenance|Electrical|Butchering|Metalworking|Mechanics|First Aid|Reach a moodle tier|Autopilot|Chores|Set roaming origin here|Show window", names(ours))
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
@@ -1046,6 +1046,30 @@ do
         assert(not icons[option.iconTexture], option.name .. " shares its icon")
         icons[option.iconTexture] = true
     end
+end
+-- The glass loop's broken glass: offered on glass only while the loop is on, chosen on the clicked square, then forgotten again;
+-- each option with an icon of its own in this menu.
+do
+    local Options, GlassLoop = require "AutoMindful/Options", require "AutoMindful/GlassLoop"
+    local glassOn = Options.glassLoop
+    local glass = here:getSquare()
+    glass.getBrokenGlass = function() return {} end
+    ours = worldMenu({here}); ours = ours:getSubMenu(ours.options[1].subOption)
+    assert(not named(ours, "Use this broken glass for First Aid"), "not offered while the glass loop is off: " .. names(ours))
+    Options.glassLoop = function() return true end
+    ours = worldMenu({here}); ours = ours:getSubMenu(ours.options[1].subOption)
+    choose(assert(named(ours, "Use this broken glass for First Aid"), names(ours)))
+    local spot = GlassLoop.chosen(player)
+    assert(spot and spot.x == glass:getX() and spot.y == glass:getY() and spot.z == glass:getZ(), "the clicked square is the chosen glass")
+    ours = worldMenu({here}); ours = ours:getSubMenu(ours.options[1].subOption)
+    local icons = {}
+    for _, option in ipairs(ours.options) do
+        assert(option.iconTexture and not icons[option.iconTexture], option.name .. " has an icon of its own")
+        icons[option.iconTexture] = true
+    end
+    choose(assert(named(ours, "Forget the chosen broken glass"), names(ours)))
+    assert(GlassLoop.chosen(player) == nil, "forgotten")
+    Options.glassLoop, glass.getBrokenGlass = glassOn, nil
 end
 choose(named(ours, "Roam from where the plan starts"))
 assert(roamCalls[#roamCalls].reset and not state.roamChosen)

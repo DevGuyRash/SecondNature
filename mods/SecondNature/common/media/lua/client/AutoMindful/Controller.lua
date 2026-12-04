@@ -1050,7 +1050,8 @@ end
 function Controller.threat(player)
     local level,reason=Recovery.danger(player)
     if level~="clear" then return reason end
-    if player:getBodyDamage():getNumPartsBleeding()>0 then return "the survivor is bleeding" end
+    -- The glass loop's own feet bleed by design while its round holds them: it steps off and patches them up itself.
+    if player:getBodyDamage():getNumPartsBleeding()>0 and not require("AutoMindful/GlassLoop").ownBleeding(player) then return "the survivor is bleeding" end
 end
 
 local function threatened(player)

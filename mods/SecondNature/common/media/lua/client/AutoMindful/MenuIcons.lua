@@ -13,7 +13,7 @@ MenuIcons.names = {
     settings = "Item_Screwdriver", lock = "Padlock_Locked", problems = "Radial_Button_Alert_Red",
     fold = "TreeCollapseAll", unfold = "TreeExpandAll", up = "UpArrow_Up", down = "DownArrow_Up", position = "icon_movable_place", separate = "Furniture_Disassemble",
     chores = "Item_Hammer", treat = "Item_Bandage", dress = "Item_Rag", treatAll = "Item_Backpack_MedicalBlue", autocook = "Item_BakingTray", car = "Item_CarKey",
-    roamHere = "Item_CompassDirectional", roamStart = "Item_Map",
+    roamHere = "Item_CompassDirectional", roamStart = "Item_Map", glassHere = "Item_Glass_Broken",
 }
 
 -- Steps in order: a value list reads as a rising scale.

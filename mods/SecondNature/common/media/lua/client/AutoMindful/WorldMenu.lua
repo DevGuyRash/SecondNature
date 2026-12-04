@@ -17,6 +17,7 @@ local Theme = require "AutoMindful/Theme"
 local Icons = require "AutoMindful/MenuIcons"
 local Window = require "AutoMindful/Window"
 local Roam = require "AutoMindful/Roam"
+local GlassLoop = require "AutoMindful/GlassLoop"
 
 AutoMindful = AutoMindful or {}
 local Menu = AutoMindful.WorldMenu or {}
@@ -101,9 +102,33 @@ local function roamFromStart(player)
     Controller.resetRoamOrigin(player)
 end
 
+local function glassHere(player, square)
+    Log.event(player, "ui.choose", "job", "glass-here", "source", "menu")
+    GlassLoop.pick(player, square)
+end
+
+local function glassForget(player)
+    Log.event(player, "ui.choose", "job", "glass-forget", "source", "menu")
+    GlassLoop.forget(player)
+end
+
+-- The glass loop's broken glass (GlassLoop.lua): offered only while the loop is turned on.
+local function fillGlass(menu, player, square)
+    if not Options.glassLoop() then return end
+    if square and GlassLoop.hasGlass(square) then
+        local here = Icons.give(menu, menu:addOption("Use this broken glass for First Aid", player, glassHere, square), "glassHere")
+        if here then tip(menu, here, "Use this broken glass for First Aid", "The glass loop stands here, barefoot, and takes the glass out of your feet, when it is within the search radius on your floor.") end
+    end
+    if GlassLoop.chosen(player) then
+        local forget = Icons.give(menu, menu:addOption("Forget the chosen broken glass", player, glassForget), "close")
+        if forget then tip(menu, forget, "Forget the chosen broken glass", "The glass loop uses the nearest broken glass within the search radius again.") end
+    end
+end
+
 -- The roaming origin (plan 4.9): where work that roams goes out from and comes back to.
 local function fillRoam(menu, player, worldobjects)
     local square = clickedSquare(worldobjects)
+    fillGlass(menu, player, square)
     if not square then return end
     local tiles = Options.roamDistance and Options.roamDistance() or 30
     -- A crate, a tree or the water's edge gives the ground beside it (logs then go into that crate).

@@ -154,7 +154,7 @@ end
 local roam = settings:getOption("roamDistance")
 if not roam then
     roam = settings:addComboBox("roamDistance", "Roaming: wander distance",
-        "How far work that roams (hauling logs, fishing nets, trap rounds) may go from its origin: where the plan starts, or the square you chose with Set roaming origin here. Default: 30 tiles.")
+        "How far work that roams (hauling logs, fishing nets, trap rounds, crops, animal care) may go from its origin: where the plan starts, or the square you chose with Set roaming origin here. Default: 30 tiles.")
     for _, entry in ipairs(Options.roamEntries) do roam:addItem(entry.label) end
     roam:setValue(3)
 end
@@ -164,7 +164,7 @@ function Options.roamIndex()
 end
 function Options.roamDistance() return Options.roamDistances[Options.roamIndex()] end
 choices("roamDistance", Options.roamEntries, Options.roamIndex)
-Options.windowText.roamDistance = {"Wander distance", "How far hauling logs, fishing nets and trap rounds may go from the roaming origin."}
+Options.windowText.roamDistance = {"Wander distance", "How far hauling logs, fishing nets, trap rounds, crops and animal care may go from the roaming origin."}
 
 -- Where indoors a trip may look (Places.lua). Outdoors the radius above applies. Sensible
 -- defaults: the whole building the survivor stands in, every stair-connected floor.

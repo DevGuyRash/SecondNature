@@ -110,7 +110,7 @@ local function fillRoam(menu, player, worldobjects)
     local ground = Roam.standable(square)
     local here = Icons.give(menu, menu:addOption("Set roaming origin here", player, roamHere, square), "roamHere")
     if here and ground then
-        tip(menu, here, "Set roaming origin here", "Hauling logs, fishing nets and trap rounds go out from here, up to " .. tiles
+        tip(menu, here, "Set roaming origin here", "Hauling logs, fishing nets, trap rounds, crops and animal care go out from here, up to " .. tiles
             .. " tiles, and come back. For the plan running now, and for later plans that start within " .. tiles .. " tiles of it.")
     elseif here then
         here.notAvailable = true

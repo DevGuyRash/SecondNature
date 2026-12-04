@@ -377,12 +377,12 @@ assert(#launches == 0, "A refused job cannot be started")
 refuse.yoga = nil
 gates, refuse.recovery = nil, "Enable Lifestyle: Hobbies with yoga support before starting Second Nature."
 window:invalidate()
-assert(#rows(window, "job") == 27 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+assert(#rows(window, "job") == 31 and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
     and job(window, "Body and mind") and job(window, "Tailoring") and text(window):find("Enable Lifestyle", 1, true),
     "One clear sentence instead of a wall of dead buttons; Reloading, Cooking, Fitness, Strength and Body and mind need no Lifestyle, so they stay")
 refuse.recovery, refuse.both = nil, "Lifestyle Wellness is disabled in this world."
 window:invalidate()
-assert(#rows(window, "job") == 28 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
+assert(#rows(window, "job") == 32 and job(window, "Autopilot") and job(window, "Reloading") and job(window, "Cooking") and job(window, "Fitness") and job(window, "Strength")
     and job(window, "Body and mind") and text(window):find("Wellness is disabled", 1, true), "Autopilot, Reloading, Cooking, Fitness, Strength and Body and mind need no Wellness")
 gates, refuse.both = {meditation={ready=true}, yoga={ready=true}}, nil
 window:invalidate()

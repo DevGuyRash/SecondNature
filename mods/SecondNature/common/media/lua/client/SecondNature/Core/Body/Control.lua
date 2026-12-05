@@ -8,13 +8,16 @@
 --   Control.gait(body, module, gait)  "walk", "run", "sprint", "sneak" or "aim"; call it every frame, the engine
 --                                     clears the flags it sets
 --   Control.stop(body, module)        auto-walk and gait off
---   Control.detector(fn)              another automation mod to yield to: fn(character) -> name or nil
+--   Control.renew(body, module)       keep the claim alive (a move, a gait or a claim renews it too)
 -- Priorities, high to low: input (the player's own), defense, care (Autopilot's care), jobs. A name or a number. A
 -- claim succeeds when the body is free, is already the module's, or the claimant ranks strictly higher than the
 -- holder (the holder is then displaced and its movement writes are undone); an equal or lower claim is refused and
 -- gets the holder. While another automation mod drives the survivor every claim but the player's own is refused.
 -- Only the owner moves the survivor: a write by anyone else is refused (false, owner). opts.clears on a claim says
--- the owner may clear the whole action queue (Actions.clearOwn).
+-- the owner may clear the whole action queue (Actions.clearOwn); a claim made again keeps what the holder set unless
+-- new options are given. A claim lapses when its holder stops renewing for opts.ttlMs (default a minute, wall clock):
+-- a holder that crashed or never released must not block lower claims for ever. When another automation mod starts
+-- driving the survivor, every claim below the player's own is revoked and its movement writes are undone.
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -28,8 +31,6 @@ local function rank(priority)
     return Num.of(priority, 0)
 end
 
-local detectors = {}
-
 -- Auto All publishes the job that holds each player's slot (AutoAll.tasks[playerNum]).
 local function autoAll(character)
     if type(AutoAll) ~= "table" then return nil end
@@ -40,19 +41,9 @@ local function autoAll(character)
     return "Auto All" .. (task.kind and (" (" .. tostring(task.kind) .. ")") or "")
 end
 
-function Control.detector(fn)
-    if type(fn) == "function" then detectors[#detectors + 1] = fn end
-end
-
 function Control.external(body)
     if not body then return nil end
-    local name = Safe.try(autoAll, body.character)
-    if name then return name end
-    for _, detect in ipairs(detectors) do
-        name = Safe.try(detect, body.character)
-        if name then return name end
-    end
-    return nil
+    return Safe.try(autoAll, body.character)
 end
 
 local function state(body)
@@ -64,8 +55,34 @@ local function state(body)
     return c
 end
 
+local TTL_MS = 60000
+local INPUT = Control.PRIORITY.input
+
+local undo
+
+-- The holder as it is now: nil once its claim lapsed or another automation mod took over (its writes are undone).
+local function holder(body)
+    local c = state(body)
+    local held = c.owner
+    if not held then return nil end
+    local lapsed = Clock.wallMs() >= held.expires
+    if lapsed or (held.priority < INPUT and Control.external(body)) then
+        undo(body)
+        c.owner = nil
+        return nil
+    end
+    return held
+end
+
 function Control.owner(body)
-    return body and state(body).owner or nil
+    return body and holder(body) or nil
+end
+
+function Control.renew(body, module)
+    local held = body and holder(body)
+    if not held or held.module ~= module then return false end
+    held.expires = Clock.wallMs() + held.ttl
+    return true
 end
 
 local function drive(body)
@@ -80,7 +97,7 @@ end
 local function set(body, method, ...) Safe.call(body.character, method, ...) end
 
 -- Everything the owner wrote to the survivor, undone.
-local function undo(body)
+function undo(body)
     local d = body.drive
     if not d then return end
     if d.walking then set(body, "setAutoWalk", false) end
@@ -94,31 +111,38 @@ end
 function Control.claim(body, module, priority, reason, opts)
     if not body or module == nil then return false, nil end
     local c, p = state(body), rank(priority)
-    local held = c.owner
+    local held = holder(body)
     if held and held.module ~= module and p <= held.priority then return false, held end
-    if p < rank("input") then
+    if p < INPUT then
         local outside = Control.external(body)
-        if outside then return false, { module = "external", priority = rank("input"), reason = outside } end
+        if outside then return false, { module = "external", priority = INPUT, reason = outside } end
     end
     if held and held.module ~= module then undo(body) end
-    local mine = held and held.module == module and held or { module = module, since = Clock.wallMs() }
-    mine.priority, mine.reason, mine.clears = p, reason, opts ~= nil and opts.clears == true
+    local mine = held and held.module == module and held or { module = module, since = Clock.wallMs(), clears = false }
+    mine.priority, mine.reason = p, reason
+    if opts ~= nil and opts.clears ~= nil then mine.clears = opts.clears == true end
+    if opts ~= nil and opts.ttlMs ~= nil then mine.ttl = Num.of(opts.ttlMs, TTL_MS) end
+    mine.ttl = mine.ttl or TTL_MS
+    mine.expires = Clock.wallMs() + mine.ttl
     c.owner = mine
     return true, mine
 end
 
 function Control.release(body, module)
     if not body then return false end
-    local c = state(body)
-    if not c.owner or c.owner.module ~= module then return false end
+    local held = holder(body)
+    if not held or held.module ~= module then return false end
     undo(body)
-    c.owner = nil
+    state(body).owner = nil
     return true
 end
 
 local function owns(body, module)
-    local held = body and state(body).owner
-    if held and held.module == module then return true end
+    local held = body and holder(body)
+    if held and held.module == module then
+        held.expires = Clock.wallMs() + held.ttl
+        return true
+    end
     return false, held
 end
 
@@ -140,10 +164,15 @@ function Control.move(body, module, how)
         d.walking = nil
         return true
     end
+    -- setAutoWalkDirection takes the screen-relative input vector, which the engine maps to the world direction with
+    -- x = in.y + in.x and y = in.y - in.x (IsoPlayer): the input for a world direction is ((dx-dy)/2, (dx+dy)/2),
+    -- as Defense's Motor.steerInput did.
     if Vector2 and Vector2.new then
         d.vector = d.vector or Safe.try(Vector2.new, 0, 0)
         if d.vector then
-            Safe.call(d.vector, "set", dx / length, dy / length)
+            local ix, iy = (dx - dy) / 2, (dx + dy) / 2
+            local size = math.sqrt(ix * ix + iy * iy)
+            Safe.call(d.vector, "set", ix / size, iy / size)
             set(body, "setAutoWalkDirection", d.vector)
         end
     end
@@ -152,26 +181,26 @@ function Control.move(body, module, how)
     return true
 end
 
-local FLAGS = { run = "setForceRun", sprint = "setForceSprint", aim = "setForceAim" }
-
+-- The flags the engine rebuilds from its input state every frame are written again each call: run and sprint
+-- as asked (on or off), sneaking as asked, forced aim when it is asked for or was.
 function Control.gait(body, module, gait)
     local ok, held = owns(body, module)
     if not ok then return false, held end
     local d = drive(body)
-    if d.gait and d.gait ~= gait then
-        if FLAGS[d.gait] then set(body, FLAGS[d.gait], false) end
-        if d.gait == "sneak" then set(body, "setSneaking", false) end
+    set(body, "setForceRun", gait == "run")
+    set(body, "setForceSprint", gait == "sprint")
+    if gait == "aim" or d.aim then set(body, "setForceAim", gait == "aim") end
+    if (Safe.call(body.character, "isSneaking") == true) ~= (gait == "sneak") then
+        set(body, "setSneaking", gait == "sneak")
     end
     d.gait = gait ~= "walk" and gait or nil
     d.aim = gait == "aim" or nil
-    if FLAGS[gait] then set(body, FLAGS[gait], true) end
-    if gait == "sneak" and Safe.call(body.character, "isSneaking") ~= true then set(body, "setSneaking", true) end
     return true
 end
 
 function Control.status(body)
     if not body then return nil end
-    local held = state(body).owner
+    local held = holder(body)
     return {
         owner = held and held.module or nil, reason = held and held.reason or nil,
         priority = held and held.priority or nil, since = held and held.since or nil,

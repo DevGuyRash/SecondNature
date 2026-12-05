@@ -1,8 +1,10 @@
 -- Is the player at the controls? See docs/core/index.md, "Body".
 --   Presence.input(kind)         the runtime wiring calls this from a key or mouse event: resolves the player with
 --                                Body.fromInput() and observes. Nothing here subscribes to anything.
---   Presence.observe(body, kind) input was seen. kind: "key", "click", "step", "aim", "attack", "pad", "chat" are
---                                deliberate (they also end an AFK pin); "pointer" (the mouse only moved) is not
+--   Presence.observe(body, kind) input was seen. kind: "key", "step", "aim", "attack", "pad", "chat" are deliberate
+--                                (they also end an AFK pin); "click" counts as activity but never ends the pin
+--                                (Autopilot's rule: "I am going AFK" counts from the click); "pointer" (the mouse
+--                                only moved) is only input
 --   Presence.sample(body)        once a frame: reads what the game shows of the player's own input (movement, aim,
 --                                attack, a controller, the chat box, the mouse) and observes it
 --   Presence.lastInput(body)     wall-clock ms of the last input
@@ -17,10 +19,13 @@
 --                                either of them while attending
 --   Presence.mine(body, ms)      aiming and attacking for the next `ms` are the survivor's own, not the player's
 --   Presence.paused(body)        called while the game is paused: whoever unpauses it is present
---   Presence.config              away threshold (a function, the Settings service replaces it), present, attend, afk
+--   Presence.config              the two thresholds with a settings source, both functions the Settings service
+--                                replaces: awayMs (default 15 s, Autopilot's) and afkMs (default 60 s, Defense's
+--                                afkSeconds). Present (10 s) and attending (15 s) are fixed
 -- Time is wall-clock milliseconds (Clock.wallMs): input at the controls does not stop for a pause.
 local Num = require "SecondNature/Core/Lang/Num"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Control = require "SecondNature/Core/Body/Control"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Body = require "SecondNature/Core/Body/Body"
 
@@ -28,19 +33,23 @@ local Presence = {}
 
 Presence.config = {
     awayMs = function() return 15000 end, -- Autopilot's default ("counts you as away after": 15 seconds)
-    presentMs = 10000,                    -- quieter than this and the player is "unsure" rather than "present"
-    attendMs = 15000,                     -- a map or menu counts while input is this recent
-    afkMs = 60000,                        -- Defense's "afk" activity
+    afkMs = function() return 60000 end,  -- Defense's "afk": no movement or aim for this long (its afkSeconds option)
 }
 
-local DELIBERATE = { key = true, click = true, step = true, aim = true, attack = true, pad = true, chat = true }
+local PRESENT_MS = 10000 -- quieter than this and the player is "unsure" rather than "present"
+local ATTEND_MS = 15000  -- a map or menu counts while input is this recent
+
+-- Deliberate input ends an AFK pin; a click is activity (it counts for attending) but leaves the pin.
+local UNPINS = { key = true, step = true, aim = true, attack = true, pad = true, chat = true }
+local ACTIVE = { key = true, click = true, step = true, aim = true, attack = true, pad = true, chat = true }
+local DRIVES = { step = true, aim = true }
 
 local function now() return Clock.wallMs() end
 
 local function entry(body)
     local e = body.presence
     if not e then
-        e = {}
+        e = { seen = now() }
         body.presence = e
     end
     return e
@@ -50,10 +59,10 @@ function Presence.observe(body, kind)
     if not body then return end
     local e, at = entry(body), now()
     e.input = at
-    if DELIBERATE[kind] then
-        e.act, e.pinned = at, nil
-        if kind == "attack" then e.attackAt = at end
-    end
+    if ACTIVE[kind] then e.act = at end
+    if UNPINS[kind] then e.pinned = nil end
+    if DRIVES[kind] then e.moveAt = at end
+    if kind == "attack" then e.attackAt = at end
 end
 
 function Presence.input(kind)
@@ -126,6 +135,8 @@ function Presence.sample(body)
         return
     end
     if Safe.call(c, "pressedMovement", true) == true then Presence.observe(body, "step") return end
+    -- The physical aim press is the player's even while Control forces the survivor's aim.
+    if Safe.call(c, "pressedAim") == true then Presence.observe(body, "aim") return end
     if not mine then
         if Safe.call(c, "isAiming") == true then Presence.observe(body, "aim") return end
         if Safe.call(c, "isAttacking") == true then Presence.observe(body, "attack") return end
@@ -168,14 +179,14 @@ function Presence.level(body)
     if not body then return "away" end
     local alone = aloneMs(body)
     if Presence.pinned(body) or alone >= Num.of(Presence.config.awayMs(), 15000) then return "away" end
-    if alone < Presence.config.presentMs then return "present" end
+    if alone < PRESENT_MS then return "present" end
     return "unsure"
 end
 
 function Presence.attending(body)
     if not body then return false end
     local idle = Presence.pinned(body) and quietMs(body) or aloneMs(body)
-    return idle < Presence.config.attendMs
+    return idle < ATTEND_MS
 end
 
 -- A right-click menu is shown: its options listed and itself visible.
@@ -245,17 +256,38 @@ end
 
 local function flag(character, method, ...) return Safe.call(character, method, ...) == true end
 
+-- A module holds the body (below the player's own input): what the survivor does under that claim is not the player's.
+local function claimed(body)
+    local held = body.control and body.control.owner
+    return held ~= nil and held.priority < Control.PRIORITY.input
+end
+
+-- Whether the inventory drag belongs to this player: the game keeps the pane being dragged from in
+-- ISMouseDrag.draggingFocus, a pane that knows its player; with no pane named it is the keyboard's player's.
+local function draggingHere(body)
+    if not (ISMouseDrag and ISMouseDrag.dragging ~= nil) then return false end
+    local focus = ISMouseDrag.draggingFocus
+    local owner = type(focus) == "table" and Num.of(focus.player, nil) or nil
+    if owner ~= nil then return owner == body.num end
+    return Body.fromInput() == body
+end
+
 -- What the player is doing themselves, first reason wins; nil when they are doing nothing that should hold work off.
--- Aim and attacks the survivor makes on its own (Presence.mine, Control's aim) are not counted.
+-- Aim and attacks the survivor makes on its own (Presence.mine, Control's aim gait) are not counted, but the physical
+-- aim press always is; neither are its own sitting, sleeping and vehicle under a module's claim. A text box and a drag
+-- count only for the player they belong to and only while that player is at the controls (attending): a stale focus
+-- or drag left behind is not acting for ever.
 function Presence.acting(body)
     if not body then return "absent" end
     local c = body.character
     if flag(c, "isDead") then return "dead" end
-    if flag(c, "isAsleep") then return "asleep" end
+    local own = claimed(body)
+    if flag(c, "isAsleep") and not own then return "asleep" end
     if not body:square() then return "absent" end
     local mine = ours(body)
+    if flag(c, "pressedAim") then return "aiming" end
     if not mine then
-        if flag(c, "isAiming") or flag(c, "pressedAim") then return "aiming" end
+        if flag(c, "isAiming") then return "aiming" end
         if flag(c, "isAttacking") then return "attacking" end
         if flag(c, "isShoving") or flag(c, "isPerformingShoveAnimation") then return "shoving" end
     end
@@ -265,17 +297,22 @@ function Presence.acting(body)
     if flag(c, "isbFalling") then return "falling" end
     if flag(c, "isKnockedDown") then return "knocked down" end
     if flag(c, "isPerformingGrappleAnimation") then return "grappled" end
-    if Safe.call(c, "getVehicle") ~= nil then return "in a vehicle" end
-    if flag(c, "isSitOnGround") or flag(c, "isSittingOnFurniture") then return "sitting" end
+    if not own then
+        if Safe.call(c, "getVehicle") ~= nil then return "in a vehicle" end
+        if flag(c, "isSitOnGround") or flag(c, "isSittingOnFurniture") then return "sitting" end
+    end
     if moving then return "moving" end
     if flag(c, "isDraggingCorpse") then return "dragging a corpse" end
-    if type(getCore) == "function" then
+    local attending = Presence.attending(body)
+    if attending and Body.fromInput() == body and type(getCore) == "function" then
         local core = Safe.try(getCore)
         if core and Safe.call(core, "isDoingTextEntry") == true then return "typing" end
     end
-    if ISMouseDrag and ISMouseDrag.dragging ~= nil then return "dragging" end
+    if attending and draggingHere(body) then return "dragging" end
     local cell = type(getCell) == "function" and Safe.try(getCell)
-    if cell and body.num ~= nil and Safe.call(cell, "getDrag", body.num) ~= nil then return "dragging" end
+    if attending and cell and body.num ~= nil and Safe.call(cell, "getDrag", body.num) ~= nil then return "dragging" end
+    local search = ISSearchManager and ISSearchManager.players and ISSearchManager.players[c]
+    if type(search) == "table" and search.isSearchMode == true then return "searching" end
     local trade = ISTradingUI and ISTradingUI.GetUIForPlayer and Safe.try(ISTradingUI.GetUIForPlayer, c)
     if trade and Safe.call(trade, "isVisible") == true then return "trading" end
     return nil
@@ -290,16 +327,18 @@ function Presence.activity(body)
     local car = Safe.call(c, "getVehicle")
     if car and Safe.call(car, "isStopped") ~= true then return "driving" end
     if flag(c, "isAsleep") then return "asleep" end
-    local quiet = aloneMs(body)
+    local e = entry(body)
+    local quiet = now() - (e.moveAt or e.seen or now())
+    local afk = Num.of(Presence.config.afkMs(), 60000)
     if car then
-        if quiet >= Presence.config.afkMs then return "afk" end
+        if quiet >= afk then return "afk" end
         if Safe.call(car, "isDriver", c) == true and Safe.call(car, "isEngineRunning") == true then return "driving" end
         return "seated"
     end
     local recentAttack = (entry(body).attackAt or -1e12) > now() - 3000
     if flag(c, "isAiming") and not ours(body) or recentAttack then return "fighting" end
     if flag(c, "pressedMovement", false) then return "moving" end
-    if quiet >= Presence.config.afkMs then return "afk" end
+    if quiet >= afk then return "afk" end
     if flag(c, "isSitting") or flag(c, "isResting") or flag(c, "isSitOnGround") or flag(c, "isSittingOnFurniture") then
         return "sitting"
     end

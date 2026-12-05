@@ -240,4 +240,102 @@ eq(Actions.occupied(body, "autopilot", true), false, "unless finishing our own c
 player.s.native = { lua = {}, other = true }
 eq(Actions.occupied(body, "autopilot", true), true, "an engine action that is not our head is occupied either way")
 
+-- queue refuses another character's action -----------------------------------------------------------------------------
+do
+    local stranger = D.player({ num = 1 })
+    local wrong = action(stranger)
+    local result, why = Actions.queue(body, "logistics", wrong, "x")
+    eq(result, nil, "an action of another character is not queued for this body")
+    eq(why, "wrong character", "and says why")
+    eq(wrong.secondNatureOwner, nil, "nor stamped")
+    eq(#ISTimedActionQueue.getTimedActionQueue(stranger).queue, 0, "nor added to its queue")
+end
+
+-- own reports only what the game admitted -----------------------------------------------------------------------------------
+do
+    local refused, admitted = action(), action()
+    refused.ignoreAction = true
+    local ok, list = Actions.own(body, "autopilot", function()
+        ISTimedActionQueue.add(refused)
+        ISTimedActionQueue.add(admitted)
+    end)
+    eq(ok, true, "the callback ran")
+    eq(#list, 1, "one action was admitted")
+    eq(list[1], admitted, "the one the game queued")
+    ISTimedActionQueue.resetQueue(timed)
+end
+
+-- the stock transfer merge must not move items between owners ---------------------------------------------------------------
+do
+    local T = Base.Transfer
+    local src, dst = {}, {}
+    -- A player's transfer queued behind ours is not merged into ours (and wiped).
+    ISTimedActionQueue.resetQueue(timed)
+    player.s.native = nil
+    local ours, theirs = T.new(player, { id = 1 }, src, dst), T.new(player, { id = 2 }, src, dst)
+    Actions.queue(body, "logistics", ours)
+    ISTimedActionQueue.add(theirs)
+    ours:perform()
+    eq(#ours.queueList, 1, "ours took nothing from the player's transfer")
+    eq(theirs.item and theirs.item.id, 2, "the player's transfer was not wiped")
+    eq(timed.queue[1], theirs, "it is the next head")
+    -- Ours queued behind a player's transfer is not merged into theirs.
+    ISTimedActionQueue.resetQueue(timed)
+    player.s.native = nil
+    local head, mineBehind = T.new(player, { id = 3 }, src, dst), T.new(player, { id = 4 }, src, dst)
+    ISTimedActionQueue.add(head)
+    Actions.queue(body, "logistics", mineBehind)
+    head:perform()
+    eq(#head.queueList, 1, "the player's transfer took nothing of ours")
+    eq(mineBehind.item and mineBehind.item.id, 4, "ours was not wiped")
+    eq(Actions.state(mineBehind) ~= nil, true, "and is still watched")
+    eq(Actions.busy(body, "logistics"), true, "so the module is still busy with it")
+    -- Two of ours do not merge either; a stock transfer with nothing of ours still does (the stock behaviour stays).
+    ISTimedActionQueue.resetQueue(timed)
+    player.s.native = nil
+    local plainA, plainB = T.new(player, { id = 5 }, src, dst), T.new(player, { id = 6 }, src, dst)
+    ISTimedActionQueue.add(plainA)
+    ISTimedActionQueue.add(plainB)
+    plainA:perform()
+    eq(#plainA.queueList, 2, "stock merging of the player's own transfers is left alone")
+    ISTimedActionQueue.resetQueue(timed)
+end
+
+-- watchers: a stable guard site per module, and performed once the game has taken the action out of the queue ------------
+do
+    local Log = require "SecondNature/Core/Runtime/Log"
+    local bad, good = 0, 0
+    for _ = 1, 12 do
+        local a = action()
+        Actions.watch(a, { stop = function() bad = bad + 1; error("watcher fault") end }, "alpha")
+        ISTimedActionQueue.add(a)
+        a:stop()
+    end
+    local healthy = action()
+    Actions.watch(healthy, { stop = function() good = good + 1 end }, "beta")
+    ISTimedActionQueue.add(healthy)
+    healthy:stop()
+    eq(good, 1, "one module's failing watcher does not rest another module's")
+    check(bad >= 1 and bad < 12, "while the failing one is rested after repeated faults")
+    ISTimedActionQueue.resetQueue(timed)
+    -- performed: a transfer or grab performs once per item and stays queued until the last.
+    local multi = action()
+    multi.perform = function(self) end
+    ISTimedActionQueue.add(multi)
+    Actions.watch(multi)
+    multi:perform()
+    eq(Actions.state(multi).performed, nil, "an action still in the queue after perform is not yet performed")
+    timed:removeFromQueue(multi)
+    multi:perform()
+    eq(Actions.state(multi).performed, true, "once it has left the queue it is")
+    ISTimedActionQueue.resetQueue(timed)
+    local failing = action()
+    failing.perform = function() error("the game's perform failed") end
+    ISTimedActionQueue.add(failing)
+    Actions.watch(failing)
+    pcall(failing.perform, failing)
+    eq(Actions.state(failing).performed, nil, "performed is set after the game's perform ran, not before")
+    ISTimedActionQueue.resetQueue(timed)
+end
+
 S.pass("core/body/actions")

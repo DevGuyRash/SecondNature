@@ -31,7 +31,15 @@ function D.player(opts)
         p[name] = function() return s[name] == true end
     end
     function p:setAutoWalk(v) s.autoWalk = v; s.writes = s.writes + 1 end
-    function p:setAutoWalkDirection(v) s.direction = { v.x, v.y }; s.writes = s.writes + 1 end
+    -- IsoPlayer takes the vector as a screen-relative input and maps it to the world direction while auto-walking:
+    -- world.x = in.y + in.x, world.y = in.y - in.x (zombie.characters.IsoPlayer, from the bytecode).
+    function p:setAutoWalkDirection(v)
+        s.input = { v.x, v.y }
+        local wx, wy = v.y + v.x, v.y - v.x
+        local size = math.sqrt(wx * wx + wy * wy)
+        s.heading = size > 0 and { wx / size, wy / size } or { 0, 0 }
+        s.writes = s.writes + 1
+    end
     function p:setForceRun(v) s.forceRun = v; s.writes = s.writes + 1 end
     function p:setForceSprint(v) s.forceSprint = v; s.writes = s.writes + 1 end
     function p:setForceAim(v) s.forceAim = v; s.writes = s.writes + 1 end
@@ -41,8 +49,12 @@ function D.player(opts)
     function p:frame() s.forceRun, s.forceSprint, s.forceAim = false, false, false end
     -- The engine's native action stack.
     function p:StartAction(a) s.native = a; a.lua:start() end
+    -- A native action that is started gets stop; one still waiting to start gets interruptWaitToStart, and no stop.
     function p:StopAllActionQueue()
-        if s.native and s.native.lua then s.native.lua:stop() end
+        local native = s.native
+        if native and native.lua then
+            if native.started == false then native.lua:interruptWaitToStart() else native.lua:stop() end
+        end
         s.native = s.afterClear
     end
     function p:getCharacterActions()
@@ -98,7 +110,15 @@ function D.stockQueue()
         end
     end
     function Q:clearQueue()
-        if self:isCurrentActionAddingOtherActions() then return end
+        if self:isCurrentActionAddingOtherActions() then
+            local current = self.queue[1]
+            for _ = 1, current._numAddedActions do
+                self.queue[2]:forceCancel()
+                table.remove(self.queue, 2)
+            end
+            current._numAddedActions = 0
+            return
+        end
         self:cancelQueue()
         table.wipe(self.queue)
     end
@@ -162,8 +182,9 @@ function D.stockQueue()
     function Base:isStarted() return self.action ~= nil and self.action.started == true end
     function Base:forceCancel() self.cancelled = (self.cancelled or 0) + 1 end
     function Base:forceStop() self.action.lua:stop() end
+    function Base:interruptWaitToStart() end
     function Base:begin()
-        self.action = { lua = self, started = true }
+        self.action = { lua = self, started = not self.waiting }
         self.character:StartAction(self.action)
     end
     function Base:start() end
@@ -175,6 +196,43 @@ function D.stockQueue()
         ISTimedActionQueue.getTimedActionQueue(self.character):onCompleted(self)
     end
     function Base:adjustMaxTime(maxTime) return maxTime end
+
+    -- ISInventoryTransferAction's merge (client/TimedActions/ISInventoryTransferAction.lua): at perform the head
+    -- takes every following transfer with the same containers into its list, removes it from the queue and wipes it.
+    local Transfer = setmetatable({ Type = "ISInventoryTransferAction" }, { __index = Base })
+    Transfer.__index = Transfer
+    function Transfer.new(character, item, src, dest)
+        local o = Base.new(character)
+        o.item, o.srcContainer, o.destContainer, o.queueList = item, src, dest, { item }
+        return setmetatable(o, Transfer)
+    end
+    function Transfer:canMergeAction(action)
+        if not action then return false end
+        if action.Type ~= self.Type then return false end
+        if action.srcContainer ~= self.srcContainer then return false end
+        if action.destContainer ~= self.destContainer then return false end
+        if action.onCompleteFunc or self.onCompleteFunc then return false end
+        return true
+    end
+    function Transfer:checkQueueList()
+        local queue = ISTimedActionQueue.getTimedActionQueue(self.character)
+        local at = queue:indexOf(self)
+        if at == -1 then return end
+        local index = at + 1
+        while index <= #queue.queue do
+            local action = queue.queue[index]
+            if not self:canMergeAction(action) then break end
+            self.queueList[#self.queueList + 1] = action.item
+            table.remove(queue.queue, index)
+            table.wipe(action)
+        end
+    end
+    function Transfer:perform()
+        self:checkQueueList()
+        if self.onCompleteFunc then self.onCompleteFunc() end
+        Base.perform(self)
+    end
+    Base.Transfer = Transfer
     return Base
 end
 

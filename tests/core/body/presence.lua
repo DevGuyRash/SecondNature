@@ -55,8 +55,13 @@ eq(Presence.attending(body), false, "a jiggled pointer over the last 15 s delibe
 Presence.observe(body, "step")
 eq(Presence.level(body), "present", "a step ends the pin")
 Presence.pin(body, true)
+clock.ms = clock.ms + 20000
 Presence.observe(body, "click")
-eq(Presence.pinned(body), false, "a click ends it too")
+eq(Presence.pinned(body), true, "a click does not end the pin (Autopilot's rule: it counts from the click)")
+eq(Presence.level(body), "away", "and the player is still away")
+eq(Presence.attending(body), true, "but the click is activity: a map just used is attended")
+Presence.observe(body, "key")
+eq(Presence.pinned(body), false, "a key does")
 
 -- attending ---------------------------------------------------------------------------------------------------------
 clock.ms = 3000000
@@ -101,8 +106,10 @@ mouse.x = 12
 Presence.sample(b)
 eq(Presence.pinned(b), true, "a pointer move leaves the AFK pin")
 mouse.down = true
+clock.ms = 5004500
 Presence.sample(b)
-eq(Presence.pinned(b), false, "a click takes it back")
+eq(Presence.pinned(b), true, "a click leaves the AFK pin")
+eq(Presence.lastInput(b), 5004500, "but is input")
 mouse.down = false
 p.s.moving = true
 clock.ms = 5010000
@@ -178,7 +185,13 @@ getNumActivePlayers, getSpecificPlayer, getMouseX, getMouseY, isMouseButtonDown 
 local function acting(flags, opts)
     local ab, ap = newBody(opts)
     for k, v in pairs(flags or {}) do ap.s[k] = v end
-    return Presence.acting(ab), ab, ap
+    -- The game's player list, so the keyboard's player can be found.
+    local num = opts and opts.num or 0
+    getNumActivePlayers = function() return D.int(num + 1) end
+    getSpecificPlayer = function(index) if index == num then return ap end end
+    local reason = Presence.acting(ab)
+    getNumActivePlayers, getSpecificPlayer = nil, nil
+    return reason, ab, ap
 end
 eq(acting({}), nil, "doing nothing")
 eq(acting({ isDead = true, isAiming = true }), "dead", "dead first")
@@ -205,12 +218,73 @@ getCore = function() return { isDoingTextEntry = function() return true end } en
 eq(acting({}), "typing", "typing in a text box")
 getCore = nil
 ISMouseDrag = { dragging = {} }
-eq(acting({}), "dragging", "dragging items")
+eq(acting({}), "dragging", "dragging items (no pane named: the keyboard's player)")
+ISMouseDrag = { dragging = {}, draggingFocus = { player = 1 } }
+eq(acting({}, { num = 0 }), nil, "a drag from another player's inventory pane is not this player's")
+eq(acting({}, { num = 1 }), "dragging", "it is the owner's")
 ISMouseDrag = nil
 getCell = function() return { getDrag = function(_, index) return index == 0 and {} or nil end } end
 eq(acting({}, { num = 0 }), "dragging", "a placement cursor for this player")
 eq(acting({}, { num = 1 }), nil, "another player's cursor is not this player's")
 getCell = nil
+-- A text box left focused and a drag left up are not acting for ever: only while the player is at the controls.
+do
+    local tb, tp = newBody({ num = 0 })
+    getNumActivePlayers = function() return D.int(1) end
+    getSpecificPlayer = function() return tp end
+    getCore = function() return { isDoingTextEntry = function() return true end } end
+    ISMouseDrag = { dragging = {} }
+    Presence.observe(tb, "key")
+    eq(Presence.acting(tb), "typing", "typing while the player is at the controls")
+    clock.ms = clock.ms + 15000
+    eq(Presence.acting(tb), nil, "a text box and a drag nobody has touched for 15 s are stale")
+    getCore, ISMouseDrag, getNumActivePlayers, getSpecificPlayer = nil, nil, nil, nil
+end
+-- Typing belongs to the keyboard's player, not to the second one in split screen.
+do
+    local p0, p1 = D.player({ num = 0 }), D.player({ num = 1 })
+    getNumActivePlayers = function() return D.int(2) end
+    getSpecificPlayer = function(index) return index == 0 and p0 or p1 end
+    getCore = function() return { isDoingTextEntry = function() return true end } end
+    eq(Presence.acting(Body.of(p0)), "typing", "the keyboard's player is typing")
+    eq(Presence.acting(Body.of(p1)), nil, "the second player is not")
+    getCore, getNumActivePlayers, getSpecificPlayer = nil, nil, nil
+end
+-- Search mode is the player's own mode, not a window (LootBox's AutoPutAway counted it).
+do
+    local sb, sp = newBody()
+    ISSearchManager = { players = { [sp] = { isSearchMode = true } } }
+    eq(Presence.acting(sb), "searching", "foraging in search mode")
+    ISSearchManager.players[sp].isSearchMode = false
+    eq(Presence.acting(sb), nil, "not in search mode")
+    ISSearchManager = nil
+end
+-- The physical aim press is the player's even while Control forces the survivor's aim.
+do
+    local ab, ap = newBody()
+    ab.drive = { aim = true }
+    ap.s.isAiming = true
+    eq(Presence.acting(ab), nil, "forced aim alone is not the player's")
+    ap.s.pressedAim = true
+    eq(Presence.acting(ab), "aiming", "the aim button pressed during forced aim is")
+    Presence.sample(ab)
+    eq(Presence.lastInput(ab), clock.ms, "and sample sees it as input")
+end
+-- The survivor's own sitting, sleeping and vehicle under a module's claim are not the player's acting.
+do
+    for _, flags in ipairs({ { isSitOnGround = true }, { isSittingOnFurniture = true }, { isAsleep = true }, { vehicle = {} } }) do
+        local ab, ap = newBody()
+        for k, v in pairs(flags) do ap.s[k] = v end
+        ab.control = { owner = { module = "autopilot", priority = 200 } }
+        eq(Presence.acting(ab), nil, "under a claim, the survivor's own posture is not the player's")
+        ab.control = { owner = { module = "player", priority = 400 } }
+        check(Presence.acting(ab) ~= nil, "under the player's own claim it still is")
+    end
+    local ab, ap = newBody()
+    ap.s.isDead = true
+    ab.control = { owner = { module = "autopilot", priority = 200 } }
+    eq(Presence.acting(ab), "dead", "dead is dead whoever holds the body")
+end
 ISTradingUI = { GetUIForPlayer = function() return { isVisible = function() return true end } end }
 eq(acting({}), "trading", "a trade window")
 ISTradingUI = { GetUIForPlayer = function() return { isVisible = function() return false end } end }
@@ -303,7 +377,32 @@ do
     eq(Presence.activity(ab), "idle", "and not after")
 end
 eq(activity({ moving = true }), "moving", "movement input")
-eq(activity({}, nil, 60000), "afk", "a minute without input is afk")
+eq(activity({}, nil, 60000), "afk", "a minute without movement or aim is afk")
+do
+    local ab = newBody()
+    Presence.observe(ab, "key")
+    clock.ms = clock.ms + 50000
+    Presence.observe(ab, "step")
+    clock.ms = clock.ms + 59999
+    eq(Presence.activity(ab), "idle", "a step 59.999 s ago is not afk")
+    clock.ms = clock.ms + 1
+    eq(Presence.activity(ab), "afk", "60 s after the step it is")
+    local kb = newBody()
+    Presence.observe(kb, "step")
+    clock.ms = clock.ms + 59000
+    Presence.observe(kb, "key")
+    Presence.observe(kb, "pointer")
+    clock.ms = clock.ms + 1000
+    eq(Presence.activity(kb), "afk", "keys and the pointer do not count: Defense's afk is movement and aim")
+    Presence.config.afkMs = function() return 20000 end
+    local sb = newBody()
+    Presence.observe(sb, "step")
+    clock.ms = clock.ms + 19999
+    eq(Presence.activity(sb), "idle", "the threshold is the injected setting: 20 s not yet")
+    clock.ms = clock.ms + 1
+    eq(Presence.activity(sb), "afk", "20 s")
+    Presence.config.afkMs = function() return 60000 end
+end
 eq(activity({ isSitting = true }), "sitting", "sitting")
 eq(activity({ isSitOnGround = true }), "sitting", "on the ground")
 eq(activity({ isPlayerMoving = true }), "moving", "moving without input (the engine's walk)")

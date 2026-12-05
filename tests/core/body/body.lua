@@ -15,10 +15,29 @@ eq(body.num, 2, "a Java Integer player number becomes a Lua number")
 eq(type(body.num), "number", "and is a number")
 eq(body.isLocal, true, "a local player is local")
 eq(Body.of(alice), body, "the same character gets the same record")
-check(Body.of(D.player({ num = 2 })) ~= body, "a different character object gets its own record")
+check(Body.of(D.player({ num = 3 })) ~= body, "a different character object gets its own record")
 eq(Body.of(D.player({ localPlayer = false })).isLocal, false, "a remote player is not local")
 body.presence = { input = 5 }
 eq(Body.of(alice).presence.input, 5, "per-character state hung on the body stays")
+
+-- Kahlua's weak tables are not weak, so records are dropped on purpose --------------------------------------------------
+local died = D.player({ num = 1 })
+local diedBody = Body.of(died)
+Body.forget(died)
+check(Body.of(died) ~= diedBody, "a forgotten character gets a fresh record if it is asked for again")
+local respawn = D.player({ num = 1 })
+local respawnBody = Body.of(respawn)
+check(respawnBody ~= diedBody, "a new character on the same local player number is its own body")
+eq(Body.of(respawn), respawnBody, "and keeps its record")
+Body.of(died)
+check(Body.of(respawn) ~= respawnBody, "a character that takes a local player number drops the one that held it")
+local remoteA, remoteB = D.player({ num = 9, localPlayer = false }), D.player({ num = 9, localPlayer = false })
+check(Body.of(remoteA) ~= Body.of(remoteB), "remote players are not replaced by number")
+eq(Body.of(remoteA), Body.of(remoteA), "and keep their own record")
+local kept = Body.of(alice)
+Body.clear()
+check(Body.of(alice) ~= kept, "clear drops every record (world teardown)")
+body = Body.of(alice)
 
 -- the character's parts -------------------------------------------------------------------------------------------
 local pack = { id = "inventory" }

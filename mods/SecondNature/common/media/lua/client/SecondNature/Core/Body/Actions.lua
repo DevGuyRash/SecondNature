@@ -34,6 +34,7 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Control = require "SecondNature/Core/Body/Control"
+local Presence = require "SecondNature/Core/Body/Presence"
 
 local Actions = {}
 
@@ -53,8 +54,19 @@ local function mine(action, module)
     return owner ~= nil and owner.module == module
 end
 
+local function refuse() return false end
+local function nothing() end
+
+-- The game merges a transfer that follows another transfer of the same containers into the head and wipes it
+-- (ISInventoryTransferAction:checkQueueList): our own transfer must never merge into somebody else's head, nor theirs
+-- into ours, or items are lost from under whoever queued them. A transfer refuses a merge when either side has an
+-- onCompleteFunc, and says no to canMergeAction itself.
 local function stamp(action, module, tag)
     action.secondNatureOwner = { module = module, tag = tag }
+    if action.canMergeAction ~= nil then
+        action.canMergeAction = refuse
+        if action.onCompleteFunc == nil then action.onCompleteFunc, action.onCompleteArgs = nothing, {} end
+    end
 end
 
 local function timedQueue(body)
@@ -74,7 +86,9 @@ end
 
 local METHODS = { { "start", "started" }, { "perform", "performed" }, { "stop", "stopped" } }
 
-function Actions.watch(action, handlers)
+-- handlers.start / .perform / .stop(action) run before the game's method, each under its own guard site named by the
+-- module (handlers.name or the action's stamp), so one failing watcher never rests another module's.
+function Actions.watch(action, handlers, module)
     if type(action) ~= "table" then return nil end
     local state = action.secondNatureState
     if not state then
@@ -85,23 +99,29 @@ function Actions.watch(action, handlers)
             local inner = action[method]
             if type(inner) == "function" then
                 action[method] = function(self, ...)
-                    state[flag] = true
+                    if method ~= "perform" then state[flag] = true end
                     if method == "start" then state.startedAt = Clock.wallMs() end
                     if method == "stop" then state.rejected = Actions.rejected(self) end
-                    for _, handler in ipairs(state.hooks[method]) do
-                        Log.guard("actions:" .. method, handler, self)
+                    for _, hook in ipairs(state.hooks[method]) do Log.guard(hook.site, hook.fn, self) end
+                    local r = pack(inner(self, ...))
+                    -- A stock transfer or grab performs once per item and resets itself: it is performed when the
+                    -- game has taken it out of the queue.
+                    if method == "perform" and not (ISTimedActionQueue and ISTimedActionQueue.hasAction
+                            and ISTimedActionQueue.hasAction(self)) then
+                        state.performed = true
                     end
-                    return inner(self, ...)
+                    return unpack(r, 1, r.n)
                 end
             end
         end
     end
     if handlers then
+        local who = tostring(handlers.name or module or (ownerOf(action) and ownerOf(action).module) or "?")
         for _, pair in ipairs(METHODS) do
             local handler = handlers[pair[1]]
             if type(handler) == "function" then
                 local list = state.hooks[pair[1]]
-                list[#list + 1] = handler
+                list[#list + 1] = { fn = handler, site = "actions:" .. who .. ":" .. pair[1] }
             end
         end
     end
@@ -110,6 +130,7 @@ end
 
 function Actions.queue(body, module, action, tag)
     if not body or type(action) ~= "table" or not (ISTimedActionQueue and ISTimedActionQueue.add) then return nil end
+    if action.character ~= body.character then return nil, "wrong character" end
     stamp(action, module, tag)
     Actions.watch(action)
     ISTimedActionQueue.add(action)
@@ -125,7 +146,7 @@ function Actions.own(body, module, fn, tag)
     local function claim(action)
         if type(action) == "table" and not action.secondNatureOwner then
             stamp(action, module, tag)
-            Actions.watch(action)
+            Actions.watch(action, nil, module)
             claimed[#claimed + 1] = action
         end
     end
@@ -141,7 +162,12 @@ function Actions.own(body, module, fn, tag)
         if not before[action] then claim(action) end
     end
     if not ok then return false, err end
-    return true, claimed
+    -- Only what the game admitted: a refused submission (ignoreAction, asleep) is not the module's.
+    local admitted = {}
+    for _, action in ipairs(claimed) do
+        if queue:indexOf(action) ~= -1 then admitted[#admitted + 1] = action end
+    end
+    return true, admitted
 end
 
 function Actions.foreign(body, module)
@@ -186,10 +212,30 @@ end
 
 -- ---------------------------------------------------------------------------------------------------- the handoff
 
--- A cancellation, not a retrigger or a successful perform: stock onCompleted still validates and begins the next head.
+-- A cancellation, not a retrigger or a successful perform: the head leaves and the next valid action begins. Stock
+-- onCompleted would reset the whole queue (cancelling every waiter) at a successor that fails isValidStart; here only
+-- that successor is force-cancelled and the others keep their place.
 local function advanceAfterStop(timed, head)
     timed.current = nil
-    timed:onCompleted(head)
+    timed:removeFromQueue(head)
+    while timed.queue[1] do
+        local successor = timed.queue[1]
+        local ok, valid = pcall(successor.isValidStart, successor)
+        if ok and valid then
+            timed.current = successor
+            successor:begin()
+            return
+        end
+        timed:removeFromQueue(successor)
+        Safe.call(successor, "forceCancel")
+    end
+end
+
+-- The player's own movement, aim or fight is still going on: whatever it interrupted must not be started under it
+-- (a held key stops the next action at once and wipes the rest of the queue).
+local INTERRUPTS = { moving = true, running = true, aiming = true, attacking = true, shoving = true }
+local function interrupted(body)
+    return INTERRUPTS[Presence.acting(body)] == true
 end
 
 local function keepWaiters() end
@@ -242,6 +288,7 @@ function Actions.handoff(body)
         end
         return false
     end
+    if unchanged and interrupted(body) then return false end
     if timed.tick == hold.tick then timed.tick = hold.prior end
     timed.secondNatureHandoff = nil
     if unchanged then advanceAfterStop(timed, hold.head) end
@@ -315,11 +362,15 @@ function Actions.clearOwn(body, module)
     end
     if head.secondNatureHandoffExpired then return true end
     if not canClearHead(body, timed, head) then return false end
+    -- The engine drops a head still waiting to start without calling stop (interruptWaitToStart); the clear that would
+    -- have cancelled it is turned off, so the one forceCancel is ours.
+    local waiting = not Safe.call(head, "isStarted")
     local ok, reason = keeping(timed, ISTimedActionQueue.clear, body.character)
     if not ok then error(reason, 0) end
+    if waiting then Safe.call(head, "forceCancel") end
     if timed.queue[1] ~= head or (timed.current and timed.current ~= head) then return true end
     local native = Safe.call(body.character, "getCharacterActions")
-    if native and Safe.call(native, "isEmpty") ~= true then
+    if (native and Safe.call(native, "isEmpty") ~= true) or interrupted(body) then
         deferHandoff(timed, head).body = body
         return false
     end

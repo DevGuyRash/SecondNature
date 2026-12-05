@@ -1,11 +1,14 @@
 -- The character adapter: the record every Body service and every module takes instead of a bare player. See
 -- docs/core/index.md, "Body".
---   Body.of(character)      the record for a character (one per character object, kept while the character lives);
+--   Body.of(character)      the record for a character (one per character object, kept until forgotten);
 --                           nil for no character
 --   Body.fromInput()        the local player the keyboard and mouse belong to: the one place that picks a player
 --                           without being given one (key and mouse events carry no character)
 --   Body.locals()           iterator over the local players' bodies, in player order
+--   Body.forget(character)  drop a character's record (it died or was replaced); Body.clear() drops every record (world
+--                           teardown). Kahlua's weak tables are not weak, so the runtime wiring calls these
 --   Body.keys(fn)           the Data/Owner resolver: fn(character) -> keys; `body:keys()` asks it once per body
+-- The cache holds a character only until Body.forget/clear, or until a new character takes the same local player number.
 -- A body has: character, num (player number), isLocal, and the methods inventory(), loot() (the loot pane),
 -- square() (the current square), queue() (the action queue), keys(). Per-character state of the Body services hangs
 -- off the body (body.presence, body.control, body.drive), not off globals or player number 0.
@@ -15,7 +18,8 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Body = {}
 
-local bodies = setmetatable({}, { __mode = "k" })
+local bodies = {}
+local byNum = {} -- local player number -> its current body, so a replaced character's record goes
 local resolver = nil
 
 local Methods = {}
@@ -53,8 +57,23 @@ function Body.of(character)
         num = Num.of(Safe.call(character, "getPlayerNum"), nil),
         isLocal = Safe.call(character, "isLocalPlayer") == true,
     }, Methods)
+    if body.isLocal and body.num ~= nil then
+        local old = byNum[body.num]
+        if old and old.character ~= character then bodies[old.character] = nil end
+        byNum[body.num] = body
+    end
     bodies[character] = body
     return body
+end
+
+function Body.forget(character)
+    local body = bodies[character]
+    bodies[character] = nil
+    if body and body.num ~= nil and byNum[body.num] == body then byNum[body.num] = nil end
+end
+
+function Body.clear()
+    bodies, byNum = {}, {}
 end
 
 local function activePlayers()

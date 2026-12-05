@@ -23,7 +23,7 @@ for _, name in ipairs({ "ClimbThroughWindowState", "ClimbOverFenceState", "Climb
 end
 ISLogSystem = { logAction = function() end }
 LuaTimedActionNew = { new = function(lua)
-    return { lua = lua, isStarted = function() return true end, getJobDelta = function() return 0 end,
+    return { lua = lua, isStarted = function() return not lua.waiting end, getJobDelta = function() return 0 end,
         hasStalled = function() return false end, setPathfinding = function() end,
         setAllowedWhileDraggingCorpses = function() end, forceStop = function(self) self.lua:stop() end }
 end }
@@ -45,9 +45,12 @@ local function newPlayer()
     local p = D.player({ num = 0 })
     p.s.native = nil
     function p:StartAction(a) p.s.native = a; a.lua:start() end
+    -- A started native action gets stop; one still waiting to start gets interruptWaitToStart and no stop (Java).
     function p:StopAllActionQueue()
         local native = p.s.native
-        if native and native.lua then native.lua:stop() end
+        if native and native.lua then
+            if native.lua.waiting then native.lua:interruptWaitToStart() else native.lua:stop() end
+        end
         p.s.native = p.s.afterClear
     end
     return p, Body.of(p)
@@ -195,6 +198,70 @@ do
     q:tick()
     check(ticks == 1 and first.starts == 1 and q.current == first and p.s.native == first.action, "after the drain it does")
     checkBinding(q, "tick", instanceTick)
+end
+
+-- A successor that fails isValidStart is cancelled alone: stock onCompleted would reset the queue and cancel every waiter -------
+do
+    local p, body = newPlayer()
+    local head, bugged, valid, last = mine(action(p, "Walk")), action(p, "Eat"), action(p, "Wash"), action(p, "Read")
+    function bugged:isValidStart() return false end
+    add(head); add(bugged); add(valid); add(last)
+    local q = ISTimedActionQueue.getTimedActionQueue(p)
+    eq(Actions.clearOwn(body, MODULE), true, "cleared")
+    eq(bugged.cancels, 1, "the invalid successor was cancelled once")
+    check(valid.cancels == nil and last.cancels == nil, "the valid waiters were not")
+    check(q.queue[1] == valid and q.queue[2] == last and #q.queue == 2, "they keep their order")
+    eq(valid.starts, 1, "and the first valid one began")
+    eq(q.current, valid, "as the queue's current")
+    -- Every successor invalid: all cancelled once, the queue ends empty.
+    local p2, body2 = newPlayer()
+    local h, a, b = mine(action(p2, "Walk")), action(p2, "A"), action(p2, "B")
+    function a:isValidStart() return false end
+    function b:isValidStart() return false end
+    add(h); add(a); add(b)
+    eq(Actions.clearOwn(body2, MODULE), true, "cleared")
+    check(a.cancels == 1 and b.cancels == 1 and #ISTimedActionQueue.getTimedActionQueue(p2).queue == 0, "all invalid: each cancelled once, nothing left")
+end
+
+-- A head still waiting to start is dropped by the engine without stop: the cancel is ours, once ---------------------------------
+do
+    local p, body = newPlayer()
+    local head, first = mine(action(p, "Walk")), action(p, "Workout")
+    head.waiting = true
+    function head:stop() self.stops = (self.stops or 0) + 1; ISBaseTimedAction.stop(self) end
+    add(head); add(first)
+    eq(Actions.clearOwn(body, MODULE), true, "cleared")
+    eq(head.cancels, 1, "forceCancel ran once for the head that never started")
+    eq(head.stops, nil, "stop did not (the engine calls interruptWaitToStart)")
+    eq(first.starts, 1, "the successor began")
+    eq(first.cancels, nil, "and was not cancelled")
+end
+
+-- The successor waits for the input that interrupted the queue to clear -------------------------------------------------------
+do
+    local p, body = newPlayer()
+    local head, first, second = mine(action(p, "Walk")), action(p, "Workout"), action(p, "Drink")
+    add(head); add(first); add(second)
+    local q = ISTimedActionQueue.getTimedActionQueue(p)
+    p.s.moving = true -- the key the player held is still down
+    eq(Actions.clearOwn(body, MODULE), false, "the engine is clear but the movement key is held: wait")
+    check(not first.starts and q.secondNatureHandoff ~= nil, "the successor has not started")
+    q:tick(); q:tick()
+    check(not first.starts and #q.queue == 2 + 1, "ticks do not start it under the held key, and the queue is whole")
+    p.s.moving = false
+    q:tick()
+    eq(first.starts, 1, "released: it starts")
+    check(q.queue[1] == first and q.queue[2] == second and not second.cancels, "and nothing was wiped")
+    -- Aiming holds it too; the survivor's own forced aim does not.
+    local p2, body2 = newPlayer()
+    local h2, f2 = mine(action(p2, "Walk")), action(p2, "Workout")
+    add(h2); add(f2)
+    local q2 = ISTimedActionQueue.getTimedActionQueue(p2)
+    p2.s.pressedAim = true
+    eq(Actions.clearOwn(body2, MODULE), false, "aim held")
+    p2.s.pressedAim = false
+    q2:tick()
+    eq(f2.starts, 1, "released")
 end
 
 -- nativeStop: the stock walk's failed stop keeps the next actions and hands off in order -----------------------------------------

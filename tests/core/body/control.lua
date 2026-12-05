@@ -4,7 +4,7 @@ local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/
 local D = (loadTest and loadTest("core/body/double.lua")) or assert(loadfile("tests/core/body/double.lua"))()
 local eq, check = S.eq, S.check
 
-S.clock(1000)
+local clock = S.clock(1000)
 local Body = S.fresh "SecondNature/Core/Body/Body"
 local Control = S.fresh "SecondNature/Core/Body/Control"
 D.vector2()
@@ -69,7 +69,17 @@ eq(holder.module, "autopilot", "with the owner")
 eq(p.s.writes, 0, "and nothing written")
 eq(Control.move(body, "autopilot", { dx = 3, dy = 4 }), true, "the owner moves")
 eq(p.s.autoWalk, true, "auto-walk on")
-check(math.abs(p.s.direction[1] - 0.6) < 1e-9 and math.abs(p.s.direction[2] - 0.8) < 1e-9, "a 3-4-5 direction is 0.6, 0.8")
+local function near(a, b) return math.abs(a - b) < 1e-9 end
+-- The engine maps the vector it is given as world.x = in.y + in.x, world.y = in.y - in.x (the double does the same),
+-- so the survivor's heading is the one asked for: that is what makes it walk where the module meant.
+check(near(p.s.heading[1], 0.6) and near(p.s.heading[2], 0.8), "a world direction of 3, 4 makes the survivor head 0.6, 0.8")
+-- Worked by hand from the same mapping: for (3, 4) the input is ((3-4)/2, (3+4)/2) = (-0.5, 3.5), normalised.
+local size = math.sqrt(0.25 + 12.25)
+check(near(p.s.input[1], -0.5 / size) and near(p.s.input[2], 3.5 / size), "from the screen-relative input vector Defense used")
+Control.move(body, "autopilot", { dx = 1, dy = 0 })
+check(near(p.s.heading[1], 1) and near(p.s.heading[2], 0), "east is east, not 45 degrees off")
+Control.move(body, "autopilot", { dx = 0, dy = -2 })
+check(near(p.s.heading[1], 0) and near(p.s.heading[2], -1), "north is north")
 Control.move(body, "autopilot", nil)
 eq(p.s.autoWalk, false, "nil stops the walk")
 Control.move(body, "autopilot", { dx = 0, dy = 0 })
@@ -98,6 +108,19 @@ eq(p.s.forceAim, true, "and forced aim on")
 eq(body.drive.aim, true, "Presence is told the aim is the survivor's own")
 Control.gait(body, "defense", "walk")
 eq(p.s.forceAim, false, "walk clears aim")
+p.s.sneaking = true
+Control.gait(body, "defense", "walk")
+eq(p.s.sneaking, false, "walk puts a sneaking survivor back on its feet, every frame")
+p.s.sneaking = false
+Control.gait(body, "defense", "sneak")
+Control.gait(body, "defense", "sneak")
+eq(p.s.sneaking, true, "sneak is asserted")
+p.s.sneaking = false
+Control.gait(body, "defense", "sneak")
+eq(p.s.sneaking, true, "and again when something turned it off")
+p.s.forceRun = true
+Control.gait(body, "defense", "walk")
+eq(p.s.forceRun, false, "a force run left on is turned off by walk")
 eq(body.drive.aim, nil, "and the marker")
 Control.gait(body, "defense", "sprint")
 Control.move(body, "defense", { dx = 1, dy = 1 })
@@ -109,6 +132,35 @@ eq(p.s.autoWalk, false, "walk off")
 Control.gait(body, "defense", "run")
 Control.release(body, "defense")
 eq(p.s.forceRun, false, "release undoes what the owner wrote")
+
+-- a claim made again keeps what the holder set unless it says otherwise ----------------------------------------------
+body = fresh()
+Control.claim(body, "defense", "defense", "fighting", { clears = true })
+Control.claim(body, "defense", "defense", "still fighting")
+eq(Control.owner(body).clears, true, "refreshing the reason keeps the right to clear the queue")
+Control.claim(body, "defense", "defense", "calm", { clears = false })
+eq(Control.owner(body).clears, false, "and it can be turned off")
+
+-- a claim lapses when its holder stops renewing -------------------------------------------------------------------------
+body, p = fresh()
+Control.claim(body, "autopilot", "care", "yoga")
+Control.move(body, "autopilot", { dx = 1, dy = 0 })
+clock.ms = clock.ms + 59999
+eq(Control.owner(body).module, "autopilot", "a minute is the most it holds without a word")
+eq(Control.move(body, "autopilot", { dx = 1, dy = 0 }), true, "a write renews it")
+clock.ms = clock.ms + 59999
+eq(Control.renew(body, "autopilot"), true, "renew keeps it")
+clock.ms = clock.ms + 59999
+eq(Control.claim(body, "autopilot", "care", "yoga"), true, "a claim made again renews it")
+clock.ms = clock.ms + 60000
+eq(Control.owner(body), nil, "a holder that stopped renewing no longer holds the body")
+eq(p.s.autoWalk, false, "and what it wrote is undone")
+eq(Control.claim(body, "logistics", "jobs", "hauling"), true, "so a lower claim can have it")
+eq(Control.renew(body, "autopilot"), false, "the lapsed holder cannot renew")
+Control.claim(body, "defense", "defense", "short", { ttlMs = 1000 })
+clock.ms = clock.ms + 1000
+eq(Control.owner(body), nil, "a claim's own lifetime")
+Control.release(body, "logistics")
 
 -- external automation -----------------------------------------------------------------------------------------------
 body, p = fresh({ num = 1 })
@@ -135,9 +187,28 @@ eq(Control.external(body), nil, "another player's task is not this one's")
 AutoAll = { isRunning = function() error("boom") end }
 eq(Control.external(body), nil, "a throwing check is nobody")
 AutoAll = nil
-Control.detector(function(character) if character == p then return "Other Bot" end end)
-eq(Control.external(body), "Other Bot", "a registered detector names another automation")
-eq(Control.claim(body, "autopilot", "care", "r"), false, "and is yielded to")
+
+-- Auto All starts after a module already holds the body: the module is revoked and its writes undone -----------------
+do
+    local eb, ep = fresh({ num = 2 })
+    Control.claim(eb, "autopilot", "care", "walk")
+    Control.move(eb, "autopilot", { dx = 1, dy = 0 })
+    Control.gait(eb, "autopilot", "run")
+    eq(ep.s.autoWalk, true, "walking before the other automation starts")
+    AutoAll = { tasks = { [2] = { kind = "exercise" } }, isRunning = function() return true end }
+    local moved, holder = Control.move(eb, "autopilot", { dx = 1, dy = 0 })
+    eq(moved, false, "its move is refused once Auto All drives")
+    eq(ep.s.autoWalk, false, "the walk it had is off")
+    eq(ep.s.forceRun, false, "and the gait")
+    eq(Control.owner(eb), nil, "and it no longer holds the body")
+    eq(Control.gait(eb, "autopilot", "run"), false, "nor can it set a gait")
+    AutoAll = nil
+    Control.claim(eb, "player", "input", "keys")
+    AutoAll = { tasks = { [2] = { kind = "exercise" } }, isRunning = function() return true end }
+    eq(Control.owner(eb).module, "player", "the player's own claim is not revoked")
+    AutoAll = nil
+    Control.release(eb, "player")
+end
 
 -- status --------------------------------------------------------------------------------------------------------------
 local sb = fresh({ num = 3 })

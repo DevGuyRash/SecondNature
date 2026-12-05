@@ -111,6 +111,11 @@ class SourceChecks(unittest.TestCase):
         self.assertTrue(requires({"client/SecondNature/Map/Search.lua": 'local X = require("SecondNature/Map/Missing")\nreturn {}\n'}))
         self.assertTrue(requires({"client/SecondNature/Map/Search.lua": 'local X = require "SecondNature/Autopilot/Care"\nreturn {}\n'}))
         self.assertTrue(requires({"client/SecondNature/Core/Lang/Num.lua": 'local X = require "SecondNature/Map/Words"\nreturn {}\n'}))
+        # The same module required twice into the same top-level local is a copy; a local of another name or an inner one is not.
+        twice = 'local Num = require "SecondNature/Core/Lang/Num"\nlocal R = {}\nlocal Num = require "SecondNature/Core/Lang/Num"\nreturn R\n'
+        self.assertEqual(len(requires({"client/SecondNature/Map/Random.lua": twice})), 1)
+        once = 'local Num = require "SecondNature/Core/Lang/Num"\nlocal N = require("SecondNature/Core/Lang/Num")\nlocal function f()\n    local Num = require "SecondNature/Core/Lang/Num"\n    return Num\nend\nreturn f\n'
+        self.assertEqual(requires({"client/SecondNature/Map/Random.lua": once}), [])
         # A name built at run time is not read, and a require in a comment or a string is not one.
         quiet = 'local n = "x"\nlocal X = require("SecondNature/Map/" .. n)\n-- require "SecondNature/Map/Missing"\nlocal s = \'require "SecondNature/Map/Missing"\'\nreturn {}\n'
         self.assertEqual(requires({"client/SecondNature/Map/Search.lua": quiet}), [])

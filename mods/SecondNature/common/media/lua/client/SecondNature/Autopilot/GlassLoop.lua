@@ -38,7 +38,6 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Presence = require "SecondNature/Core/Body/Presence"
-local Body = require "SecondNature/Core/Body/Body"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Roam = require "SecondNature/Autopilot/Roam"
 local State = require "SecondNature/Core/Data/State"

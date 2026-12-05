@@ -7,7 +7,6 @@ local Body = require "SecondNature/Core/Body/Body"
 local Control = require "SecondNature/Core/Body/Control"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Danger = require "SecondNature/Core/Safety/Danger"
-local Body = require "SecondNature/Core/Body/Body"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"

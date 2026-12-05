@@ -18,8 +18,8 @@
 -- opts: color { r, g, b } (default the palette's accent), tag (text, to clear a kind together), ms (a life; default none),
 -- radius (a square's, default 0.6 tiles). A marker is { kind, character, tag, since, till, raw } where `raw` is the game's own
 -- marker. A game call that fails leaves no marker (the call returns nil), never an error.
--- Built from LootBox's "show me" (homing point and outline highlight, one at a time, ended on arrival or after 20 s) and
--- ZedWatch's markers on the ground where a broken weapon's parts fell.
+-- Built from the former "show me" (homing point and outline highlight, one at a time, ended on arrival or after 20 s) and the
+-- markers on the ground where a broken weapon's parts fell.
 local Theme = require "SecondNature/Core/UI/Theme"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Body = require "SecondNature/Core/Body/Body"
@@ -72,14 +72,15 @@ end
 
 function Marker.homing(character, x, y, opts)
     x, y = Num.of(x, nil), Num.of(y, nil)
-    if not x or not y or not getWorldMarkers then return nil end
+    -- The owner first: a game marker is never made for a character the record cannot hold it for.
+    if not x or not y or not getWorldMarkers or numOf(character) == nil then return nil end
     local r, g, b = colorOf(opts)
     local raw = Safe.try(function() return getWorldMarkers():addPlayerHomingPoint(character, x, y, r, g, b, 1) end)
     return add(character, "homing", raw, opts)
 end
 
 function Marker.square(character, square, opts)
-    if square == nil or not getWorldMarkers then return nil end
+    if square == nil or not getWorldMarkers or numOf(character) == nil then return nil end
     local r, g, b = colorOf(opts)
     local radius = Num.of(opts and opts.radius, 0.6)
     local raw = Safe.try(function() return getWorldMarkers():addGridSquareMarker(square, r, g, b, true, radius) end)
@@ -92,9 +93,10 @@ function Marker.outline(character, object, opts)
     -- A player is never outlined (the game draws a world object's outline, not a survivor's).
     if instanceof and Safe.try(instanceof, object, "IsoPlayer") == true then return nil end
     local r, g, b = colorOf(opts)
+    -- The colour first: a highlight that is switched on is always one that is recorded (nothing is left on if either call fails).
     local ok = pcall(function()
-        object:setOutlineHighlight(num, true)
         object:setOutlineHighlightCol(num, r, g, b, 1)
+        object:setOutlineHighlight(num, true)
     end)
     if not ok then return nil end
     return add(character, "outline", object, opts)
@@ -110,6 +112,10 @@ local function release(marker)
         local removed = Safe.try(function() return getWorldMarkers():removeGridSquareMarker(raw) end)
         if removed == nil then Safe.call(raw, "remove") end
     elseif marker.kind == "outline" then
+        -- The highlight is one per object and player: it stays on while another record of it is left.
+        for _, other in ipairs(byNum[marker.num] or {}) do
+            if other.kind == "outline" and other.raw == raw then return end
+        end
         Safe.call(raw, "setOutlineHighlight", marker.num, false)
     end
 end
@@ -208,7 +214,7 @@ function Marker.install()
             last = t
             Marker.tick()
         end
-    end, "marker.tick")
+    end, "marker.tick", { rest = false })
     return true
 end
 

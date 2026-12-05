@@ -63,7 +63,8 @@ CARD_FILES = tuple(CARD_DIR / ("Tooltip/" + name + ".lua") for name in (
     "Catalog", "Formulas", "Links", "Slots", "Stats", "Card", "Lines", "Sections")) + (CARD_DIR / "Tooltip.lua",)
 MOD_NAMES = [re.compile(pattern) for pattern in (
     r"getActivatedMods", r"AllInfo", r"AutoMindful", r"ShelfAware", r"\bNH_", r"NutritionHelper", r"LootSense", r"SecondNature",
-    r"Second Nature", r"Shelf Aware", r"NeatInventory", r"NeatUI", r"NInv|Ninv", r"(?<![a-z])ninv")]
+    r"Second Nature", r"Shelf Aware", r"NeatInventory", r"NeatUI", r"NInv|Ninv", r"(?<![a-z])ninv",
+    r"LootBox", r"ZedWatch", r"KnoxAtlas")]
 OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
 
 
@@ -87,6 +88,11 @@ def card_names_no_mod(evidence: Path) -> dict:
 # neither place. Lua is read by a small lexer so that comments are skipped and every kind of string is seen.
 TEXT_CALLERS = {"getText", "getTextOrNull", "text", "localized", "readingText", "message"}
 KEY_SHAPE = re.compile(r"^[A-Za-z]+_[A-Za-z0-9_]*$")
+# The keys the card builds with `..` (a game key per kind of thing: a fire mode, a fluid, an animal group), each by its fixed start. A
+# built key whose start is not listed here fails, so a new dynamic key is a decision made here, not a pass because some game key
+# happens to start alike; a listed start must still begin at least one game key.
+DYNAMIC_PREFIXES = {"Tooltip_food_", "Fluid_Poison_", "Tooltip_item_", "Farming_Month_", "ContextMenu_FireMode_", "Tooltip_weapon_",
+                    "IGUI_Animal_Group_", "IGUI_AnimalType_", "Tooltip_compass_", "IGUI_ItemCat_", "IGUI_SearchMode_Categories_", "Sandbox_"}
 
 
 def lua_tokens(text: str) -> list:
@@ -172,7 +178,9 @@ def card_text_keys(evidence: Path, game: Path) -> dict:
             where = f"{path.relative_to(ROOT)}:{line}: {value}"
             if built:
                 unchecked.append(where)
-                if not any(known.startswith(value) for known in keys):
+                if value not in DYNAMIC_PREFIXES:
+                    missing.append(where + " (a key built at run time whose start is not in DYNAMIC_PREFIXES)")
+                elif not any(known.startswith(value) for known in keys):
                     missing.append(where + " (no game key begins with it)")
             elif value not in keys:
                 missing.append(where)
@@ -246,6 +254,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         if game:
             native_effects.append(str(game.expanduser().resolve() / "media"))
         checks.append(check(evidence, "lifestyle-mindfulness-effects", native_effects))
+    checks.append(check(evidence, "card-check-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_card_checks.py"]))
     checks.append(check(evidence, "release-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_release.py"]))
     checks.append(check(evidence, "build-recovery", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_build_recovery.py"]))
     native_scope = "not requested"
@@ -288,7 +297,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
             classes = Path(temporary)
             checks.append(check(evidence, "native-compile", [compiler, "--release", "25", "-cp", str(jar),
                 "-d", str(classes), str(ROOT / "tools/KahluaCheck.java"), str(ROOT / "tools/SteamWorkshopBootstrap.java"),
-                str(ROOT / "tools/NativeLogCheck.java"), str(ROOT / "tools/NativeStoreCheck.java")]))
+                str(ROOT / "tools/NativeLogCheck.java"), str(ROOT / "tools/NativeStoreCheck.java"),
+                str(ROOT / "tools/NativeTooltipCheck.java")]))
             if checks[-1]["passed"]:
                 env = {key: value for key, value in os.environ.items() if key not in {
                     "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH", "LD_PRELOAD"}}
@@ -340,6 +350,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                     checks.append(check(evidence, name, command, cwd=game, env=env))
                 checks.append(check(evidence, "native-core-runtime-log-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeLogCheck", str(ROOT)], cwd=game, env=env))
+                checks.append(check(evidence, "native-core-ui-tooltip-layout", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
+                    "-cp", os.pathsep.join((str(classes), str(jar))), "NativeTooltipCheck", str(ROOT)], cwd=game, env=env))
                 checks.append(check(evidence, "native-core-data-store-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeStoreCheck", str(ROOT)], cwd=game, env=env))
         native_scope = "Installed Kahlua interpreter. Game, player, queue, mood and XP receiver boundaries are explicit doubles."

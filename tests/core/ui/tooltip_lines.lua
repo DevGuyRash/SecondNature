@@ -34,10 +34,18 @@ function ISUIElement.setHeight(self, v) self.height = v end
 -- tooltip object, which Lua calls reach and Java's own calls do not. Java's draws are
 -- skipped while that object is measuring. A layout's rows have methods of their own.
 local itemMethods = {}
-function itemMethods.setLabel(self, text) self.label = text end
-function itemMethods.setValue(self, text) self.value = text end
-function itemMethods.setValueRight(self, value) self.value = value end
-function itemMethods.setValueRightNoPlus(self, value) self.value = value end
+-- Java methods are found by how many arguments they are given (ObjectTooltip.LayoutItem: setLabel(String, r, g, b, a),
+-- setValue(String, r, g, b, a), setValueRight(int, boolean), setValueRightNoPlus(float) and (int)): one more, even a nil, is an error.
+local function java(name, count, run)
+    return function(self, ...)
+        if select("#", ...) ~= count then error("No implementation of " .. name .. " takes " .. select("#", ...) .. " arguments", 2) end
+        return run(self, ...)
+    end
+end
+itemMethods.setLabel = java("setLabel", 5, function(self, text) self.label = text end)
+itemMethods.setValue = java("setValue", 5, function(self, text) self.value = text end)
+itemMethods.setValueRight = java("setValueRight", 2, function(self, value) self.value = value end)
+itemMethods.setValueRightNoPlus = java("setValueRightNoPlus", 1, function(self, value) self.value = value end)
 local layoutMethods = {}
 function layoutMethods.addItem(self)
     local item = setmetatable({}, { __index = itemMethods })
@@ -104,6 +112,11 @@ local function render(tip)
     local row = layout:addItem()
     row:setLabel("Protein quality:", 1, 1, 0.8, 1)
     row:setValue("High", 0.4, 1, 0.4, 1)
+    local more = layout:addItem()
+    more:setLabel("Bonus", 1, 1, 1, 1)
+    more:setValueRight(3, true)
+    local plain = layout:addItem()
+    plain:setValueRightNoPlus(7)
     layout:render(5, 130, native)
     native:endLayout(layout)
     tip.seenX = tip:getAbsoluteX()
@@ -164,7 +177,10 @@ test("what a mod draws is kept as it drew it, without its background, border or 
     -- Where it all sits: from the accent bar (2, 14) to the right edge of "12%" (200) and the bar's foot (90).
     assert(section.x == 2 and section.y == 14 and section.w == 198 and section.h == 76, section.x .. "," .. section.y .. "," .. section.w .. "," .. section.h)
     -- A row written into the layout from Lua, which the layout then draws from Java: read from what was written.
-    assert(#found.lines == 1 and found.lines[1].label == "Protein quality" and found.lines[1].text == "High")
+    assert(#found.lines == 3 and found.lines[1].label == "Protein quality" and found.lines[1].text == "High")
+    -- The setters the game's Java takes by argument count were passed exactly what was given (the double errors on a nil more).
+    assert(found.lines[2].label == "Bonus" and found.lines[2].text == "+3" and found.lines[2].valueColor.g == 0.9, "setValueRight(3, true)")
+    assert(found.lines[3].label == "7" and found.lines[3].text == nil, "setValueRightNoPlus(7)")
     assert(tip.seenX == Lines.FAR, "a frame drawn at the panel's place on screen lands far off it")
 end)
 

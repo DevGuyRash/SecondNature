@@ -13,7 +13,7 @@
 --   Hud.frame(num, key)             a piece's live frame, or nil; Hud.frames(num) lists them
 --   Hud.screen(num)                 left, top, width, height of the survivor's part of the screen
 --   Hud.install()                   puts in the events that make and remove frames (through Hooks, module "core"); again is harmless
---   Hud.box / Hud.edge(frame, x, y, w, h, radius, alpha, color)   the frame's rounded shapes, for pieces that want the same look
+--   Hud.show(character, key)        brings a hidden piece back (and the HUD key's hiding): what a module's own switch for the piece calls
 --
 -- A piece `def`:
 --   title       text or fn(character): the name on the title bar (no title, no bar)
@@ -29,18 +29,23 @@
 --   menu        fn(character, frame) -> entries (UI/Menu): added to the right-click menu
 --   hide        fn(character, frame): what "Hide this panel" does (default: hides it through the frame settings)
 --   resize      true, or { min = { w, h }, max = { w, h } }: a grip in the bottom right corner (double-click for the default size)
---   dock        true: may dock beside another piece that has it, so the two move as one until separated
+--   dock        true: may dock beside another piece that has it, so the two move as one until separated; or "<other key>|right"
+--               (or "|left"): docked there from the start, and again after "Reset position" (the player's own separation is kept
+--               as "none" until then). Each side of a piece takes one docked piece
+--   tip         fn(frame, character, x, y) -> text | nil: a hover tip for what is under the pointer (x, y in the content's coordinates),
+--               shown by the frame and kept away while it is pressed, moving, passing clicks or a menu is open
+--   close       fn(frame, character): the frame is going (death, not wanted, hidden): let go of what the piece made
 --   background  false: no background of the frame's own (default yes)
 --   passive     true: never takes the mouse (a status line): no hit box, no menu, no move
--- A look: { bg, border, accent, text, muted, faint (colours), font, shadow, veil }, by default from UI/Theme.
+-- A look: { bg, border, accent, text, muted, faint (colours), font, veil }, by default from UI/Theme.
 --
 -- Settings (`Hud.defaults`): lock false, hold 400 (ms to hold before a drag), clickThrough true, opacity 0.72, title true, hint true,
 -- hidden false. Per piece: `<key>.x`, `<key>.y` (where it was left, as a share of the survivor's screen, six decimals), `<key>.w`, `<key>.h` (the
--- size from the grip), `<key>.dock` ("<other key>|right" or "|left": docked to it), `<key>.hidden`, `<key>.opacity`.
--- Built from Autopilot's HUD panel (hold to move, grip, dock, click-through, remembered place), the frame parts of its Hud and
--- Style, KnoxAtlas's trip strip (a click that opens the map, a place that follows the hotbar) and ZedWatch's status line (a
--- piece that never takes the mouse).
+-- size from the grip), `<key>.dock` ("<other key>|right" or "|left": docked to it), `<key>.hidden`.
+-- Built from the former HUD panel (hold to move, grip, dock, click-through, remembered place), the trip strip (a click that opens
+-- the map, a place that follows the hotbar) and the status line (a piece that never takes the mouse).
 require "ISUI/ISPanel"
+require "ISUI/ISToolTip"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Menu = require "SecondNature/Core/UI/Menu"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -95,7 +100,7 @@ local function store(num)
     local values = stores[num]
     if values then return values end
     values = {}
-    local loaded = persist.load and Log.guard("hud.load", persist.load, num)
+    local loaded = persist.load and Log.guard("hud.load." .. num, persist.load, num)
     if type(loaded) == "table" then
         for key, value in pairs(loaded) do
             local kind = type(value)
@@ -107,7 +112,7 @@ local function store(num)
 end
 
 local function save(num)
-    if persist.save then Log.guard("hud.save", persist.save, num, store(num)) end
+    if persist.save then Log.guard("hud.save." .. num, persist.save, num, store(num)) end
 end
 
 function Hud.get(num, key)
@@ -126,12 +131,12 @@ end
 
 -- The look the frames draw with: the caller's, else the palette.
 local function lookOf(num)
-    local look = persist.look and Log.guard("hud.look", persist.look, num)
+    local look = persist.look and Log.guard("hud.look." .. num, persist.look, num)
     local colors = Theme.colors
     look = type(look) == "table" and look or {}
     return { bg = look.bg or colors.window, border = look.border or colors.line, accent = look.accent or colors.accent,
         text = look.text or colors.text, muted = look.muted or colors.dim, faint = look.faint or colors.faint,
-        font = look.font or Theme.metrics().small, shadow = look.shadow == true, veil = look.veil or 1 }
+        font = look.font or Theme.metrics().small, veil = look.veil or 1 }
 end
 
 -- The survivor's part of the screen (all of it, or their split-screen share).
@@ -149,7 +154,7 @@ end
 
 local function shape(name) return Theme.file("media/ui/SecondNature/hud/ui/" .. name .. ".png") end
 
-function Hud.box(ui, x, y, w, h, radius, alpha, c)
+local function box(ui, x, y, w, h, radius, alpha, c)
     x, y, w, h = math.floor(x + 0.5), math.floor(y + 0.5), math.floor(w + 0.5), math.floor(h + 0.5)
     if w <= 0 or h <= 0 or alpha <= 0 then return end
     radius = math.min(radius or 0, math.floor(w / 2), math.floor(h / 2))
@@ -166,7 +171,7 @@ function Hud.box(ui, x, y, w, h, radius, alpha, c)
     if h > 2 * radius then ui:drawRect(x, y + radius, w, h - 2 * radius, alpha, c.r, c.g, c.b) end
 end
 
-function Hud.edge(ui, x, y, w, h, radius, alpha, c)
+local function edge(ui, x, y, w, h, radius, alpha, c)
     x, y, w, h = math.floor(x + 0.5), math.floor(y + 0.5), math.floor(w + 0.5), math.floor(h + 0.5)
     if w <= 0 or h <= 0 or alpha <= 0 then return end
     radius = math.min(radius or 0, math.floor(w / 2), math.floor(h / 2))
@@ -184,10 +189,11 @@ end
 
 -- The frame ------------------------------------------------------------------------------------------------------------------------
 
+local openMenu -- the right-click menu, below
 local Frame = ISPanel:derive("SecondNatureHudFrame")
 
-local function text(value, character)
-    if type(value) == "function" then return Log.guard("hud.title", value, character) end
+local function text(self, value)
+    if type(value) == "function" then return Log.guard("hud." .. self.key .. ".title", value, self.player) end
     return value
 end
 
@@ -209,10 +215,7 @@ end
 local function setting(self, name) return Hud.get(self.num, name) end
 local function pieceSetting(self, name) return store(self.num)[self.key .. "." .. name] end
 
-function Frame:opacityNow()
-    local own = pieceSetting(self, "opacity")
-    return Num.of(own, nil) or Num.of(Hud.get(self.num, "opacity"), 0.72)
-end
+function Frame:opacityNow() return Num.of(Hud.get(self.num, "opacity"), 0.72) end
 
 -- The look, the line height, the title bar: read again when a setting or the text size changes.
 function Frame:refreshLook()
@@ -229,7 +232,7 @@ end
 local function homeOf(self, left, top, width, height, w, h)
     local home = self.piece.home
     if type(home) == "function" then
-        local x, y = Log.guard("hud.home", home, self.num, { left = left, top = top, width = width, height = height }, w, h)
+        local x, y = Log.guard("hud." .. self.key .. ".home", home, self.num, { left = left, top = top, width = width, height = height }, w, h)
         return Num.of(x, left), Num.of(y, top)
     end
     local dx, dy = 0, 0
@@ -244,7 +247,7 @@ function Frame:measure()
     if not piece.resize then userW, userH = nil, nil end
     local w, h
     if type(piece.size) == "function" then
-        w, h = Log.guard("hud.size", piece.size, self, self.player, userW, userH)
+        w, h = Log.guard("hud." .. self.key .. ".size", piece.size, self, self.player, userW, userH)
     elseif type(piece.size) == "table" then
         w, h = userW or piece.size[1], userH or piece.size[2]
     end
@@ -277,9 +280,17 @@ local function group(self)
 end
 
 -- The frame this one is docked to, and which side of it, when both are up.
-function Frame:anchor()
+-- The dock the piece is in: the player's own (a link, or "none" when they separated it), else the piece's default.
+local function linkOf(self)
     local link = pieceSetting(self, "dock")
-    if type(link) ~= "string" then return nil end
+    if link == nil and type(self.piece.dock) == "string" then link = self.piece.dock end
+    if type(link) ~= "string" or link == "none" then return nil end
+    return link
+end
+
+function Frame:anchor()
+    local link = linkOf(self)
+    if not link then return nil end
     local key, side = link:match("^(.*)|(%a*)$")
     local set = sets[self.num]
     local frame = key and set and set.frames[key]
@@ -297,7 +308,7 @@ end
 -- How far a frame and the pieces docked to it (and those docked to them) reach to the left and right of its own left edge.
 local function span(root)
     local set = sets[root.num]
-    local offsets, low, high = { [root] = 0 }, 0, root.placeW or root.width
+    local offsets, low, high, tall = { [root] = 0 }, 0, root.placeW or root.width, root.placeH or root.height
     local queue, i = { root }, 1
     while queue[i] do
         local anchor = queue[i]
@@ -308,19 +319,20 @@ local function span(root)
                 local w = frame.placeW or frame.width
                 offsets[frame] = side == "left" and offsets[anchor] - w - Hud.GAP or offsets[anchor] + (anchor.placeW or anchor.width) + Hud.GAP
                 low, high = math.min(low, offsets[frame]), math.max(high, offsets[frame] + w)
+                tall = math.max(tall, frame.placeH or frame.height)
                 queue[#queue + 1] = frame
             end
         end
     end
-    return low, high
+    return low, high, tall
 end
 
--- Inside the survivor's screen, the whole frame, and every piece docked to it with it.
+-- Inside the survivor's screen, the whole frame and every piece docked to it, the tallest of them setting the height.
 function Frame:clamp()
     local left, top, width, height = Hud.screen(self.num)
-    local low, high = span(self)
+    local low, high, tall = span(self)
     self:setX(math.max(left - low, math.min(self:getX(), left + width - high)))
-    self:setY(math.max(top, math.min(self:getY(), top + height - (self.placeH or self.height))))
+    self:setY(math.max(top, math.min(self:getY(), top + height - tall)))
 end
 
 -- Where the frame belongs: beside its anchor, else where the player left it, else its home.
@@ -364,6 +376,7 @@ function Frame:update()
     self:place()
     self:passClicks()
     self:track()
+    self:updateTip()
 end
 
 -- While the survivor aims, the frame lets the mouse through to the world.
@@ -451,7 +464,16 @@ function Frame:remember()
     save(self.num)
 end
 
--- Dropped within a few pixels of another piece's side, level with it: they dock, on that side.
+-- Whether something is already docked to this side of the frame.
+local function sideTaken(frame, side)
+    for _, other in pairs(sets[frame.num] and sets[frame.num].frames or {}) do
+        local to, where = other:anchor()
+        if to == frame and where == side then return true end
+    end
+    return false
+end
+
+-- Dropped within a few pixels of another piece's side, level with it, where that side is free: they dock, on that side.
 function Frame:dockOnDrop()
     if not self.piece.dock or self:docked() then return false end
     for key, other in pairs(sets[self.num] and sets[self.num].frames or {}) do
@@ -459,8 +481,8 @@ function Frame:dockOnDrop()
             local gapRight = math.abs(self:getX() - (other:getX() + other.width))
             local gapLeft = math.abs(self:getX() + self.width - other:getX())
             local level = self:getY() < other:getY() + other.height and other:getY() < self:getY() + self.height
-            if level and math.min(gapRight, gapLeft) <= Hud.SNAP then
-                local right = gapRight <= gapLeft
+            local right = gapRight <= gapLeft
+            if level and math.min(gapRight, gapLeft) <= Hud.SNAP and not sideTaken(other, right and "right" or "left") then
                 store(self.num)[self.key .. ".dock"] = key .. (right and "|right" or "|left")
                 self:place()
                 return true
@@ -509,6 +531,14 @@ function Frame:onMouseDown(x, y)
         end
         self.lastGrip = t
         self.resizing = true
+        -- A piece that has not been put anywhere is put where it is, so that growing it moves the edge it is held by (a piece
+        -- homed to the right or bottom edge would otherwise grow away from the pointer).
+        if pieceSetting(self, "x") == nil or pieceSetting(self, "y") == nil then
+            local left, top, width, height = Hud.screen(self.num)
+            local values = store(self.num)
+            values[self.key .. ".x"] = math.floor(((self:getX() - left) / width) * 1000000 + 0.5) / 1000000
+            values[self.key .. ".y"] = math.floor(((self:getY() - top) / height) * 1000000 + 0.5) / 1000000
+        end
         self.press = { at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), w = self.cw, h = self.ch }
         return true
     end
@@ -537,14 +567,24 @@ function Frame:onRightMouseUpOutside() self.rightDown = nil end
 function Frame:onRightMouseUp(x, y)
     if self.passing or not self.rightDown then self.rightDown = nil; return nil end
     self.rightDown = nil
-    Hud.menu(self)
+    openMenu(self)
     return true
 end
 
 function Frame:resetPosition()
     local values = store(self.num)
-    for _, member in ipairs(group(self)) do values[member.key .. ".x"], values[member.key .. ".y"] = nil, nil end
-    values[self.key .. ".dock"] = nil
+    -- Back to the piece's own place and dock (its default dock, where it declares one).
+    local members = group(self)
+    -- A piece separated from this one that is meant to dock to it (or the other way round) is put back with it.
+    for _, other in pairs(sets[self.num] and sets[self.num].frames or {}) do
+        local mine, theirs = type(self.piece.dock) == "string" and self.piece.dock, type(other.piece.dock) == "string" and other.piece.dock
+        if other ~= self and ((theirs and theirs:match("^(.*)|") == self.key) or (mine and mine:match("^(.*)|") == other.key)) then
+            members[#members + 1] = other
+        end
+    end
+    for _, member in ipairs(members) do
+        values[member.key .. ".x"], values[member.key .. ".y"], values[member.key .. ".dock"] = nil, nil, nil
+    end
     save(self.num)
 end
 
@@ -561,14 +601,14 @@ function Frame:prerender()
     local look, radius = self.look, Hud.RADIUS
     if self.piece.background ~= false then
         local opacity = self:opacityNow() * look.veil
-        if opacity > 0 then Hud.box(self, 0, 0, self.width, self.height, radius, opacity * (look.bg.a or 1), look.bg) end
-        if self.moving or self.resizing then Hud.edge(self, 0, 0, self.width, self.height, radius, 0.9, look.accent)
-        elseif look.border and opacity > 0 then Hud.edge(self, 0, 0, self.width, self.height, radius, (look.border.a or 1) * math.min(1, opacity * 1.6), look.border) end
+        if opacity > 0 then box(self, 0, 0, self.width, self.height, radius, opacity * (look.bg.a or 1), look.bg) end
+        if self.moving or self.resizing then edge(self, 0, 0, self.width, self.height, radius, 0.9, look.accent)
+        elseif look.border and opacity > 0 then edge(self, 0, 0, self.width, self.height, radius, (look.border.a or 1) * math.min(1, opacity * 1.6), look.border) end
     end
     local hold = self:holdProgress()
     if hold then self:drawRect(radius, 1, (self.width - 2 * radius) * hold, 2, 0.85, look.accent.r, look.accent.g, look.accent.b) end
     if self.titleH > 0 then
-        local title = text(self.piece.title, self.player)
+        local title = text(self, self.piece.title)
         if title and title ~= "" then
             self:drawText(tostring(title), 8, 3, look.accent.r, look.accent.g, look.accent.b, 0.95, self.font)
             if self:isMouseOver() and not self.press and setting(self, "hint") ~= false then
@@ -601,14 +641,47 @@ function Frame:render()
     end
 end
 
+-- A hover tip for what is under the pointer, by the piece's `tip`: made when there is something to say, kept out of the way while the
+-- frame is pressed, moving, passing clicks or a menu is open, and always taken out of the UI manager with the frame.
+function Frame:updateTip()
+    local piece = self.piece
+    if not piece.tip then return end
+    local menu = getPlayerContextMenu and getPlayerContextMenu(self.num)
+    local text
+    if not (self.press or self.moving or self.resizing or self.passing) and self:isMouseOver()
+        and not (menu and Safe.call(menu, "getIsVisible") == true) then
+        text = Log.guard("hud." .. self.key .. ".tip", piece.tip, self, self.player, self:getMouseX(), self:getMouseY() - self.titleH)
+    end
+    if text == nil then
+        if self.tip then self.tip:setVisible(false) end
+        return
+    end
+    if not self.tip then
+        self.tip = ISToolTip:new()
+        self.tip:initialise()
+        self.tip:addToUIManager()
+        self.tip:setOwner(self)
+        self.tip:setAlwaysOnTop(true)
+    end
+    if self.tipText ~= text then self.tipText, self.tip.description = text, tostring(text) end
+    self.tip:setVisible(true)
+    self.tip:setDesiredPosition(getMouseX() + 22, getMouseY() + 22)
+end
+
 function Frame:close()
+    if self.piece.close then Log.guard("hud." .. self.key .. ".close", self.piece.close, self, self.player) end
+    if self.tip then
+        self.tip:setVisible(false)
+        self.tip:removeFromUIManager()
+        self.tip = nil
+    end
     self:setVisible(false)
     self:removeFromUIManager()
 end
 
 -- The right-click menu ------------------------------------------------------------------------------------------------------------
 
-function Hud.menu(frame)
+openMenu = function(frame)
     local num, character = frame.num, frame.player
     local piece = frame.piece
     local entries = {
@@ -625,8 +698,11 @@ function Hud.menu(frame)
     entries[#entries + 1] = { id = "separate", label = say("hudSeparate"), icon = "separate",
         when = function() return frame:docked() end,
         run = function()
+            -- Each docked piece is kept apart (a piece whose default is a dock must say "none", not nothing).
             local values = store(num)
-            for _, member in ipairs(group(frame)) do values[member.key .. ".dock"] = nil end
+            for _, member in ipairs(group(frame)) do
+                if member:anchor() then values[member.key .. ".dock"] = "none" end
+            end
             save(num)
         end }
     entries[#entries + 1] = { id = "position", label = say("hudReset"), icon = "position", run = function() frame:resetPosition() end }
@@ -668,6 +744,8 @@ function Hud.unpiece(module, id)
 end
 
 local function shown(piece, character, num)
+    -- A switched-off module draws nothing.
+    if Hooks.isOff(piece.module) then return false end
     local values = store(num)
     if values.hidden == true or values[piece.key .. ".hidden"] == true then return false end
     if piece.wanted == nil then return true end
@@ -687,7 +765,9 @@ function Hud.sync(character)
     local num = body.num
     local set = sets[num]
     if not set or set.player ~= character then
+        -- Another survivor in the slot: its settings are read afresh, not the last one's.
         Hud.remove(num)
+        stores[num] = nil
         set = { player = character, frames = {} }
         sets[num] = set
     end
@@ -715,11 +795,34 @@ function Hud.syncAll()
     end
 end
 
--- The HUD key's job: every piece of this survivor hidden, or back.
+-- Clears the hiding of one piece (key), or of every piece and the HUD key's hiding (no key).
+local function unhide(num, key)
+    local values = store(num)
+    if key then values[key .. ".hidden"] = nil
+    else
+        values.hidden = nil
+        for _, other in ipairs(order) do values[other .. ".hidden"] = nil end
+    end
+    Hud.revision = Hud.revision + 1
+    save(num)
+end
+
+-- Brings a piece the player hid ("Hide this panel") back, and the HUD key's hiding with it: a module's own switch for the piece calls this
+-- when it turns the piece on.
+function Hud.show(character, key)
+    local body = Body.of(character)
+    if not body or body.num == nil then return end
+    local values = store(body.num)
+    values.hidden = nil
+    unhide(body.num, key)
+    Hud.sync(character)
+end
+
+-- The HUD key's job: every piece of this survivor hidden, or back (including the pieces hidden from their menus).
 function Hud.toggle(character)
     local body = Body.of(character)
     if not body or body.num == nil then return end
-    Hud.set(body.num, "hidden", not (Hud.get(body.num, "hidden") == true))
+    if Hud.get(body.num, "hidden") == true then unhide(body.num) else Hud.set(body.num, "hidden", true) end
     Hud.sync(character)
 end
 
@@ -751,7 +854,11 @@ function Hud.install()
         local body = Body.of(character)
         if body and body.num ~= nil then Hud.remove(body.num) end
     end, "hud.died")
-    Hooks.on("core", "OnGameStart", Hud.syncAll, "hud.start")
+    -- A new world: nothing of the last one is kept (settings are read again for whoever plays).
+    Hooks.on("core", "OnGameStart", function()
+        Hud.clear()
+        Hud.syncAll()
+    end, "hud.start")
     local last = 0
     Hooks.on("core", "OnTick", function()
         local t = now()
@@ -759,7 +866,7 @@ function Hud.install()
             last = t
             Hud.syncAll()
         end
-    end, "hud.tick")
+    end, "hud.tick", { rest = false })
     return true
 end
 

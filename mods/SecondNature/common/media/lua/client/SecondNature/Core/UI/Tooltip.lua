@@ -9,16 +9,18 @@
 --                                                only(character)     the card stands in for the game's tooltip and the
 --                                                                    other mods' lines go on it (default true); false
 --                                                                    draws it beside the game's tooltip
---   Tooltip.configure(opts)                    the same choices, without installing
+--   Tooltip.configure(opts)                    changes the choices the call names (the others stay), without installing
 --   Tooltip.section(module, id, fn[, opts])    adds (or replaces) a section: fn(item, character, ctx) returns rows as data
---                                              (see Tooltip/Sections for the rows); opts.order, opts.title
+--                                              (see Tooltip/Sections for the rows and the modes "card", "below" and
+--                                              "replace"); opts.order, opts.title, opts.mode. A section of a module that has been
+--                                              switched off is not asked
 --   Tooltip.removeSection(module, id)
---   Tooltip.forget()                           drops the kept card (a new world)
+--   Tooltip.forget()                           drops the kept card (a new world; install does it at each game start)
 --
 -- The card reads the game and names no other mod. What other mods add to the game's tooltip is read without naming any
--- (Tooltip/Lines) and goes on the card in a group of its own, under the sections.
--- Built from LootBox's item card (ItemCard and its stats, formulas, links, slots and catalog), its tooltip reading
--- (TooltipLines) and the tooltip hook in its storage view; the section API is what that card's open idea asked for.
+-- (Tooltip/Lines) and goes on the card in a group of its own, under the sections. The core's own wrappers of the tooltip are
+-- not read as another mod's. Built from the former item card of the loot mod and its tooltip reading; the section API is what
+-- that card's open idea asked for.
 require "ISUI/ISToolTipInv"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -38,7 +40,7 @@ end
 
 -- An owner that names no player (a crafting output image drawn by another mod) leaves the character the game's tooltip
 -- was given.
-function Tooltip.ownerOf(tip)
+local function ownerOf(tip)
     local owner, native = tip.owner, tip.tooltip
     return owner and (playerIndex(owner.player) or playerIndex(owner.playerNum))
         or native and native.getCharacter and playerIndex(native:getCharacter()) or 0
@@ -55,7 +57,7 @@ end
 
 -- How far boxes drawn outside the tooltip reach: below, above, left and right of it, against its final size. Boxes
 -- inside it are its own.
-function Tooltip.measure(tip, boxes)
+local function measure(tip, boxes)
     local width, height = tip.width or 0, tip.height or 0
     local below, above, left, right = height, 0, 0, width
     for _, box in ipairs(boxes) do
@@ -75,7 +77,7 @@ end
 -- pointer would take the hover from the window. Beside the pointer, the card keeps off the square the game keeps its
 -- tooltip off (24 each way around the pointer), so it never covers it. Hanging above its window (a controller's), the
 -- card hangs too.
-function Tooltip.standIn(tip)
+local function standIn(tip)
     local x, y, clear = getMouseX() + 24, getMouseY() + 24, 48
     if not tip.followMouse then
         x, y, clear = tip:getX(), tip:getY(), 0
@@ -90,20 +92,33 @@ function Tooltip.standIn(tip)
     mine.up = not tip.followMouse and tip.anchorBottomLeft ~= nil
 end
 
--- The wrapper. In place of the tooltip, the card goes where it would have been and nothing else draws it; if the card
--- fails to draw, the tooltip draws after all. Otherwise the tooltip draws and the card goes beside it.
+-- The wrapper. A section that replaces the tooltip for this item takes its place. Otherwise, where the card stands in, the card
+-- goes where the tooltip would have been and nothing else draws it; if the card fails to draw, the tooltip draws after all.
+-- Otherwise the tooltip draws and the card goes beside it, or, with the card off, the rows meant to go below the tooltip.
 local function render(nextFn, tip, ...)
     local mine = mineOf(tip)
     -- A tooltip drawn inside a read of another's is drawn as it is, and read for nothing.
     if mine.rendering or Lines.active() then return nextFn(tip, ...) end
-    local owner = Tooltip.ownerOf(tip)
+    local owner = ownerOf(tip)
+    local read = Log.guard("tooltip.sections", Card.read, tip, owner)
+    if read and #read.replace > 0 then
+        standIn(tip)
+        if Log.guard("tooltip.replace", Card.showGroups, tip, owner, read.replace) == true then return end
+    end
     -- What other mods add to the tooltip goes on the card that stands in for it.
     mine.lines = nil
     if Log.guard("tooltip.mayReplace", Card.mayReplace, tip, owner) == true then
-        mine.lines = Log.guard("tooltip.read", Lines.read, tip, nextFn, owner, ...)
+        local ok, found = pcall(Lines.read, tip, nextFn, owner, ...)
+        if ok then
+            mine.lines = found
+        elseif type(found) == "string" then
+            -- A fault of the card's own reading is logged. Anything else came out of the game's tooltip or another mod's wrapper
+            -- under it (Hooks marks it with a table): not the card's, and it reaches the caller when the tooltip draws below.
+            Log.guard("tooltip.read", error, found, 0)
+        end
     end
     if Log.guard("tooltip.replaces", Card.replaces, tip, owner) == true then
-        Tooltip.standIn(tip)
+        standIn(tip)
         if Log.guard("tooltip.card", Card.show, tip, owner) == true then return end
     end
     mine.up, mine.lines = nil, nil
@@ -120,10 +135,12 @@ local function render(nextFn, tip, ...)
     end
     local ok, failure = pcall(nextFn, tip, ...)
     tip.drawRect = own
-    Tooltip.measure(tip, boxes)
+    measure(tip, boxes)
     mine.rendering = nil
     if not ok then error(failure, 0) end
-    Log.guard("tooltip.card", Card.show, tip, Tooltip.ownerOf(tip))
+    if Log.guard("tooltip.card", Card.show, tip, ownerOf(tip)) ~= true and read and #read.below > 0 then
+        Log.guard("tooltip.below", Card.showGroups, tip, ownerOf(tip), read.below)
+    end
 end
 
 local function hook()
@@ -131,16 +148,21 @@ local function hook()
     Hooks.wrap("core", ISToolTipInv, "render", render, { outermost = true, id = "tooltip.render" })
 end
 
+-- Changes the choices the call names; what it leaves out stays as it was.
 function Tooltip.configure(opts)
     opts = opts or {}
-    Card.options.enabled, Card.options.only = opts.enabled, opts.only
+    if opts.enabled ~= nil then Card.options.enabled = opts.enabled end
+    if opts.only ~= nil then Card.options.only = opts.only end
 end
 
 -- Tooltip replacements load after this file, so the wrap is made when the game starts (and again on the next tick, by
--- Hooks, so it stays outside whatever another mod wrapped at game start).
+-- Hooks, so it stays outside whatever another mod wrapped at game start). A new world starts with no card kept.
 function Tooltip.install(opts)
     Tooltip.configure(opts)
-    Hooks.on("core", "OnGameStart", hook, "tooltip.hook")
+    Hooks.on("core", "OnGameStart", function()
+        Tooltip.forget()
+        hook()
+    end, "tooltip.hook")
     hook()
     Card.install()
 end
@@ -150,8 +172,5 @@ function Tooltip.section(module, id, fn, opts) return Sections.add(module, id, f
 function Tooltip.removeSection(module, id) return Sections.remove(module, id) end
 
 function Tooltip.forget() Card.forget() end
-
--- For the tests and for the modules that read a section's rows back.
-Tooltip.render = render
 
 return Tooltip

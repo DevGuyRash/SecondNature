@@ -387,14 +387,16 @@ function Card.withLines(model, found, item)
 end
 
 -- What modules add (UI/Tooltip `section`), after the card's own rows: a model for an item the card has nothing to say
--- about is made when a section has something to say about it.
+-- about is made when a section has something to say about it. The rows that go "below" the game's tooltip join the card when it
+-- is drawn.
 function Card.withSections(model, item, chr, ctx)
-    local groups = Sections.groups(item, chr, ctx)
-    if #groups == 0 then return model end
+    local read = Sections.read(item, chr, ctx)
+    if #read.card + #read.below == 0 then return model end
     if not model then
         model = { title = Stats.title(item, chr), summary = {}, notes = {}, groups = {}, folded = 0, compared = false }
     end
-    for _, group in ipairs(groups) do model.groups[#model.groups + 1] = group end
+    for _, group in ipairs(read.card) do model.groups[#model.groups + 1] = group end
+    for _, group in ipairs(read.below) do model.groups[#model.groups + 1] = group end
     return model
 end
 
@@ -405,13 +407,13 @@ function Card.model(item, playerIndex, stackWeight, standalone, lines)
     local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
     if known.item == item and known.player == playerIndex and known.all == all and known.primary == primary
         and known.secondary == secondary and known.stack == stackWeight and known.standalone == standalone and known.lines == lines
-        and known.sections == Sections.version and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
+        and known.sections == Sections.signature() and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
         return known.model, known.layout
     end
     -- Kept before it is made, so an item the card cannot read fails once a
     -- half second rather than every frame.
     known = { item = item, player = playerIndex, all = all, primary = primary, secondary = secondary, stack = stackWeight,
-        standalone = standalone, lines = lines, sections = Sections.version, stamp = now }
+        standalone = standalone, lines = lines, sections = Sections.signature(), stamp = now }
     local model = Stats.card(item, chr, { all = all, stackWeight = stackWeight, standalone = standalone })
     model = Card.withSections(model, item, chr, { all = all, standalone = standalone, stackWeight = stackWeight, playerIndex = playerIndex })
     model = Card.withLines(model, lines, item)
@@ -445,6 +447,33 @@ function Card.show(tip, playerIndex)
     return true
 end
 
+-- What the sections say about the item under this tooltip, by mode (Tooltip/Sections), whether or not the item card is on: nil where
+-- there is no item tooltip to speak for (a menu's, a menu in front of it).
+function Card.read(tip, playerIndex)
+    if tip.contextMenu or not tip.item or not tip:isVisible() or interrupted() or not instanceof(tip.item, "InventoryItem") then return nil end
+    local chr = getSpecificPlayer(playerIndex)
+    if not chr then return nil end
+    local native = tip.tooltip
+    local stack = native and native.getWeightOfStack and native:getWeightOfStack() or nil
+    local all = isKeyDown ~= nil and Keyboard ~= nil and (isKeyDown(Keyboard.KEY_LSHIFT) or isKeyDown(Keyboard.KEY_RSHIFT)) == true
+    return Sections.read(tip.item, chr, { all = all, standalone = chosen("only", chr), stackWeight = stack, playerIndex = playerIndex })
+end
+
+local shown = {}
+
+-- A card of its own for some groups (a section's "replace" or "below" rows), drawn where the card goes. True once drawn.
+function Card.showGroups(tip, playerIndex, groups)
+    if not groups or #groups == 0 then return false end
+    if shown.groups ~= groups then
+        local chr = getSpecificPlayer(playerIndex)
+        local model = { title = Stats.title(tip.item, chr), summary = {}, notes = {}, groups = groups, folded = 0, compared = false }
+        shown = { groups = groups, model = model,
+            layout = Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2, getCore():getScreenWidth() - Card.GAP * 2) }
+    end
+    Card.draw(tip, shown.model, shown.layout)
+    return true
+end
+
 -- Every line the game's tooltip has for this item is on the card, but for what the
 -- Lua API cannot read: a durability component's material and hit points, outside debug.
 function Card.covers(item)
@@ -467,7 +496,7 @@ function Card.mayReplace(tip, playerIndex)
     return Card.covers(tip.item)
 end
 
-function Card.forget() known = {} end
+function Card.forget() known, shown = {}, {}; Sections.forget() end
 
 -- Which guns, magazines, rounds and parts go together is read once, as the
 -- game starts, rather than on the first hover.

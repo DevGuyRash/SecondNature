@@ -138,6 +138,7 @@ end)
 
 test("a section that fails is logged once and left out; the others still show", function()
     local item = { name = "Apple" }
+    Log.module("mod") -- the module that registered it has a log of its own
     Tooltip.section("mod", "a", function() error("this section is broken") end)
     Tooltip.section("mod", "b", function() return { { note = "fine" } } end)
     for _ = 1, 3 do
@@ -145,10 +146,43 @@ test("a section that fails is logged once and left out; the others still show", 
         eq(#groups, 1, "the other section is there")
         eq(groups[1].rows[1].text, "fine", "with its row")
     end
-    local lines = Log.module("core"):recent(100, "tooltip.section.mod.a")
+    local lines = Log.module("mod"):recent(100, "mod.tooltip.section.a")
     local faults = 0
     for _, line in ipairs(lines) do if line:find(" guard.fault ", 1, true) then faults = faults + 1 end end
     eq(faults, 1, "the same failure is logged once")
+end)
+
+test("a section says where its rows go, per item: on the card, below the tooltip, or in place of it", function()
+    local item = { name = "Apple" }
+    local ctx = { standalone = true }
+    local mode = "card"
+    Tooltip.section("mod", "a", function() return { mode = mode, { note = "a" } } end)
+    Tooltip.section("mod", "b", function() return { { note = "b" } } end, { mode = "below" })
+    Tooltip.section("mod", "c", function() return { mode = "replace", { note = "c" } } end, { mode = "below" })
+    Tooltip.section("mod", "d", function() return { mode = "nonsense", { note = "d" } } end)
+    local function counts(read) return #read.card .. "," .. #read.below .. "," .. #read.replace end
+    local read = Sections.read(item, f.players[0], ctx)
+    eq(counts(read), "2,1,1", "a and d on the card (an unknown mode is the card), b below by its registration, c replaces by its own result")
+    mode = "below"
+    f.now = f.now + 500
+    eq(counts(Sections.read(item, f.players[0], ctx)), "1,2,1", "the result is asked per item: a now goes below")
+    -- The read is kept for half a second for the same item and card state, and the card's choice does not change what is asked.
+    f.now = f.now + 10
+    check(Sections.read(item, f.players[0], ctx) == Sections.read(item, f.players[0], ctx), "kept")
+end)
+
+test("a switched-off module's sections are not asked, and what a card kept is out of date", function()
+    local Hooks = require "SecondNature/Core/Runtime/Hooks"
+    local asked = 0
+    Tooltip.section("mod", "a", function() asked = asked + 1; return { { note = "a" } } end)
+    local before = Sections.signature()
+    eq(#Sections.groups({ name = "x" }, f.players[0], {}), 1, "asked while on")
+    Hooks.off("mod")
+    check(Sections.signature() ~= before, "the switch changes what a kept card must match")
+    eq(#Sections.groups({ name = "x" }, f.players[0], {}), 0, "off: nothing")
+    eq(asked, 1, "and the section was not asked")
+    Hooks.enable("mod")
+    eq(Sections.signature(), before, "on again: the same")
 end)
 
 test("a section gets the item, the character and what the card is made for", function()

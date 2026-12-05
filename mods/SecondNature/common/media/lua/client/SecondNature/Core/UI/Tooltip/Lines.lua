@@ -8,6 +8,7 @@
 -- mod's bars, swatches, colours and layout come through as the mod drew them.
 local Theme = require "SecondNature/Core/UI/Theme"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 
 local Lines = { CACHE_MS = 500, FAR = -100000 }
 
@@ -112,6 +113,32 @@ local function wrapMethods(index, wrap)
     end
 end
 
+-- The setters of a layout row (the methods on its class), noting what a mod writes into the layout from Lua. The call is
+-- always passed on exactly as it came: the game's Java methods are matched by how many arguments they are given, so one
+-- extra nil is an error.
+function Lines.wrapLayoutItem(itemIndex)
+    wrapMethods(itemIndex, function(name, original)
+        if name ~= "setLabel" and name ~= "setValue" and name ~= "setValueRight" and name ~= "setValueRightNoPlus" then return nil end
+        return function(self, ...)
+            if state.rows then
+                local value, a, b, c = ...
+                local found = row(self)
+                local color = type(a) == "number" and type(b) == "number" and { r = a, g = b, b = c or 1 } or nil
+                if name == "setLabel" then
+                    found.label, found.labelColor = tostring(value), color
+                elseif name == "setValue" then
+                    found.value, found.valueColor = tostring(value), color
+                else
+                    local plus = name == "setValueRight" and type(value) == "number" and value > 0
+                    found.value = (plus and "+" or "") .. tostring(value)
+                    if type(a) == "boolean" and type(value) == "number" then found.valueColor = ((value > 0) == a) and GOOD or BAD end
+                end
+            end
+            return original(self, ...)
+        end
+    end)
+end
+
 -- The game's tooltip object, through the methods Lua sees on its class (and on
 -- its layout rows): for the one being read, what is drawn from Lua is noted on
 -- the final pass, and the measuring switch Lua sees is kept apart from the real
@@ -148,25 +175,7 @@ local function wrapNative(native)
         if reading(self) then return state.measuring end
         return is(self)
     end
-    wrapMethods(itemIndex, function(name, original)
-        if name ~= "setLabel" and name ~= "setValue" and name ~= "setValueRight" and name ~= "setValueRightNoPlus" then return nil end
-        return function(self, value, a, b, c, ...)
-            if state.rows then
-                local found = row(self)
-                local color = type(a) == "number" and type(b) == "number" and { r = a, g = b, b = c or 1 } or nil
-                if name == "setLabel" then
-                    found.label, found.labelColor = tostring(value), color
-                elseif name == "setValue" then
-                    found.value, found.valueColor = tostring(value), color
-                else
-                    local plus = name == "setValueRight" and type(value) == "number" and value > 0
-                    found.value = (plus and "+" or "") .. tostring(value)
-                    if type(a) == "boolean" and type(value) == "number" then found.valueColor = ((value > 0) == a) and GOOD or BAD end
-                end
-            end
-            return original(self, value, a, b, c, ...)
-        end
-    end)
+    Lines.wrapLayoutItem(itemIndex)
 end
 
 -- Where a call drew: left, top, width and height.
@@ -326,7 +335,9 @@ function Lines.capture(tip, inner, ...)
         state.native, state.measuring, state.calls, state.rows = native, false, calls, rows
         setMeasure(native, true)
         mine.rendering = true
-        inner(tip, unpack(args, 1, args.n))
+        -- The core's own wrappers of the tooltip pass through: what they add is the card's sections, not another mod's.
+        local done, why = Hooks.quiet("core", inner, tip, unpack(args, 1, args.n))
+        if not done then error(why, 0) end
     end)
     state.native, state.measuring, state.calls, state.rows = nil, false, nil, nil
     mine.rendering = rendering

@@ -15,14 +15,21 @@
 --     { segments = { { share 0..1, tone }, ... }, height }   one bar in several colours, in order
 --     { cells = { { text, tone, swatch }, ... } }   a swatch and a word each, side by side on one line
 --     { gap = pixels }              empty space
+--   A section also says where its rows go, per item, with `mode` in its result (or in its registration options): "card" (the
+--   default) on the item card, drawn when the card is; "below" on the card when the card is drawn, and in a card of its own
+--   after the game's tooltip when it is not (the item card switched off): the nutrition rows under the game's tooltip; "replace" a
+--   card of its own standing in for the game's tooltip, and no item card for that item: a food tooltip of a module's own.
+--   Whether a module's rows show at all is the module's: it returns nothing for an item it has nothing to say about. The item
+--   card's own on/off choice does not touch "below" and "replace".
 --   A tone is a palette name (`good`, `warn`, `bad`, `info`, `accent`, `dim`, `faint`, `text`), an accent id of
 --   `Theme.accent`, or a colour { r, g, b }. Anything that is not a row is left out, and a section gives at most
 --   `Sections.MAX_ROWS` rows. A section that fails is logged once and left out (and rests after repeated failures).
--- Built for Autopilot's food tooltip rows (spans, a line, a bar of shares, a progress bar, cells, a gap) and for
--- Logistics' "goes to" lines.
+-- The rows are what a food tooltip draws (words in colours, a line, a bar of shares, a progress bar, cells, a gap) and what a
+-- "goes to" line needs.
 local Theme = require "SecondNature/Core/UI/Theme"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 
 local Sections = { MAX_ROWS = 60, ORDER = 100 }
 
@@ -30,6 +37,7 @@ local Sections = { MAX_ROWS = 60, ORDER = 100 }
 Sections.version = 0
 
 local list, serial = {}, 0
+local MODES = { card = true, below = true, replace = true }
 
 local function number(value, low, high)
     if type(value) ~= "number" or value ~= value then return nil end
@@ -111,7 +119,7 @@ function Sections.row(spec)
 end
 
 -- A section's result as a group of card rows, or nil when it has none.
-function Sections.group(result, title)
+function Sections.group(result, title, mode)
     if type(result) ~= "table" then return nil end
     local source = type(result.rows) == "table" and result.rows or result
     title = result.title or title
@@ -122,7 +130,8 @@ function Sections.group(result, title)
         if made then rows[#rows + 1] = made end
     end
     if #rows == 0 then return nil end
-    return { name = title ~= nil and tostring(title) or "", rows = rows }
+    mode = result.mode or mode
+    return { name = title ~= nil and tostring(title) or "", rows = rows, mode = MODES[mode] and mode or "card" }
 end
 
 local function ordered()
@@ -139,7 +148,8 @@ function Sections.add(module, id, fn, opts)
     opts = opts or {}
     local key = tostring(module) .. "." .. tostring(id)
     serial = serial + 1
-    local entry = { key = key, fn = fn, order = tonumber(opts.order) or Sections.ORDER, title = opts.title, serial = serial }
+    local entry = { key = key, module = module, id = id, fn = fn, order = tonumber(opts.order) or Sections.ORDER, title = opts.title,
+        mode = opts.mode, serial = serial }
     for index, old in ipairs(list) do
         if old.key == key then
             entry.serial = old.serial
@@ -169,14 +179,52 @@ end
 
 function Sections.count() return #list end
 
--- Every section's group for this item and character, in order. ctx: { all, standalone, stackWeight, playerIndex }.
+-- Changes when a section is added or removed and when a section's module is switched off or on: what a kept card or read must
+-- match to be used again.
+function Sections.signature()
+    local off = {}
+    for _, entry in ipairs(list) do
+        if Hooks.isOff(entry.module) then off[#off + 1] = entry.key end
+    end
+    return Sections.version .. ":" .. table.concat(off, ",")
+end
+
+-- Every live section's group for this item and character, in order, each with its mode. A switched-off module's section is not
+-- asked. ctx: { all, standalone, stackWeight, playerIndex }. Failures are logged under the module that registered the section.
 function Sections.groups(item, character, ctx)
     local out = {}
     for _, entry in ipairs(list) do
-        local group = Sections.group(Log.guard("tooltip.section." .. entry.key, entry.fn, item, character, ctx), entry.title)
-        if group then out[#out + 1] = group end
+        if not Hooks.isOff(entry.module) then
+            local result = Log.guard(tostring(entry.module) .. ".tooltip.section." .. tostring(entry.id), entry.fn, item, character, ctx)
+            local group = Sections.group(result, entry.title, entry.mode)
+            if group then out[#out + 1] = group end
+        end
     end
     return out
 end
+
+local KEPT_MS = 500
+local kept = {}
+
+-- The groups by mode, { card, below, replace }, kept for half a second for the same item, character and card state (the card and the
+-- tooltip both ask every frame).
+function Sections.read(item, character, ctx)
+    local now = getTimestampMs and getTimestampMs() or 0
+    local signature = Sections.signature()
+    if kept.item == item and kept.character == character and kept.all == ctx.all and kept.stack == ctx.stackWeight
+        and kept.standalone == ctx.standalone and kept.signature == signature and now >= kept.at and now - kept.at < KEPT_MS then
+        return kept.read
+    end
+    local read = { card = {}, below = {}, replace = {} }
+    kept = { item = item, character = character, all = ctx.all, stack = ctx.stackWeight, standalone = ctx.standalone,
+        signature = signature, at = now, read = read }
+    for _, group in ipairs(Sections.groups(item, character, ctx)) do
+        local into = read[group.mode]
+        into[#into + 1] = group
+    end
+    return read
+end
+
+function Sections.forget() kept = {} end
 
 return Sections

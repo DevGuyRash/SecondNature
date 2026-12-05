@@ -166,4 +166,55 @@ tip:render()
 check(has(drawnByGame, "Screws"), "beside: the game's tooltip draws too")
 check(has(texts(tip), "Second Nature"), "and the card has the section")
 S.pass("the card beside the tooltip")
+-- What other mods draw on the tooltip is read onto the card that stands in for it: a mod's own wrapper is read, the core's
+-- (a module of Second Nature wrapping the tooltip through Hooks) is not, so a food tooltip is never shown twice.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
+enabled, only = true, true
+Tooltip.forget()
+Tooltip.removeSection("mod", "food")
+local broken = false
+Hooks.wrap("autopilot", ISToolTipInv, "render", function(original, self, ...)
+    original(self, ...)
+    self:drawText("Food twice", 0, 0, 1, 1, 1, 1, UIFont.Small)
+end, { id = "foodhover" })
+local mods = ISToolTipInv.render
+ISToolTipInv.render = function(self, ...)
+    if broken then error("another mod's tooltip broke") end
+    mods(self, ...)
+    self:drawText("Other mod line", 0, 0, 1, 1, 1, 1, UIFont.Small)
+end
+events.fire("OnGameStart")
+events.fire("OnTick")
+clock.ms = clock.ms + 1000
+drawnByGame = {}
+tip = newTip()
+D.reset()
+tip:render()
+local function count(list, text) local n = 0 for _, t in ipairs(list) do if t == text then n = n + 1 end end return n end
+check(count(texts(tip), "Other mod line") >= 1, "what a mod drew on the tooltip is on the card")
+eq(count(texts(tip), "Food twice"), 0, "what Second Nature's own wrapper drew is not")
+S.pass("the core's own wrappers of the tooltip are not read as another mod's")
+
+-- A failure in another mod's tooltip is that mod's: it is not charged to the card, whose reading goes on working.
+local Log = require "SecondNature/Core/Runtime/Log"
+broken = true
+for _ = 1, 12 do
+    clock.ms = clock.ms + 1000
+    tip = newTip()
+    D.reset()
+    pcall(tip.render, tip)
+end
+check(not Log.resting("tooltip.read"), "the card's reading did not rest")
+local faults = 0
+for _, line in ipairs(Log.module("core"):recent(200, "tooltip.read")) do
+    if line:find(" guard.fault ", 1, true) then faults = faults + 1 end
+end
+eq(faults, 0, "and no fault was logged against it")
+broken = false
+clock.ms = clock.ms + 1000
+tip = newTip()
+D.reset()
+tip:render()
+check(count(texts(tip), "Other mod line") >= 1, "once the mod is fixed its line is read again")
+S.pass("another mod's failing tooltip is not the card's fault")
 S.pass("tooltip game cases")

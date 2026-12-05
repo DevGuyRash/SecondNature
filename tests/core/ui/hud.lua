@@ -36,12 +36,16 @@ local saves, loads
 local passed = 0
 local function persistence(initial)
     saves, loads = {}, {}
+    -- The caller's file: what was last saved is what is loaded next.
+    local files = {}
+    for num, values in pairs(initial or {}) do files[num] = values end
     Hud.configure({
-        load = function(num) loads[#loads + 1] = num; return initial and initial[num] or nil end,
+        load = function(num) loads[#loads + 1] = num; return files[num] end,
         save = function(num, values)
             local copy = {}
             for k, v in pairs(values) do copy[k] = v end
             saves[#saves + 1] = { num = num, values = copy }
+            files[num] = copy
         end,
     })
 end
@@ -81,6 +85,14 @@ end
 
 -- Where a frame is, to a hundredth of a pixel (a place is kept as a share of the screen, to six decimals).
 local function at(frame, x, y) return math.abs(frame.x - x) < 0.01 and (y == nil or math.abs(frame.y - y) < 0.01) end
+
+-- The menu the player gets: pressed and let go with the right button on the frame.
+local function rightClick(frame)
+    D.pointAt(frame, 5, 5)
+    frame:onRightMouseDown(5, 5)
+    frame:onRightMouseUp(5, 5)
+    return getPlayerContextMenu(frame.num)
+end
 
 -- Driving the mouse like the game: press at a point inside the frame, hold, move, let go.
 local function press(frame, x, y)
@@ -388,15 +400,15 @@ test("two docking pieces dock when dropped beside each other, move as one, and s
     D.tick()
     check(at(b, a.x + 260 + 4), "the figure follows its anchor's new width")
     -- Separated from the menu.
-    local menu = Hud.menu(a)
+    local menu = rightClick(a)
     check(menu and D.option(menu, "Separate the panels"), "the menu offers to separate a docked piece")
     menu:select(D.option(menu, "Separate the panels"))
-    eq(Hud.get(0, "mod.figure.dock"), nil, "separated")
-    eq(lastSave()["mod.figure.dock"], nil, "and saved so")
+    eq(Hud.get(0, "mod.figure.dock"), "none", "separated: kept as an explicit \"none\"")
+    eq(lastSave()["mod.figure.dock"], "none", "and saved so")
     local y = a.y
     drag(b, 20, 10, 0, 200)
     check(b.y ~= y and at(a, a.x, y), "now they move apart")
-    check(D.option(Hud.menu(a), "Separate the panels") == nil, "nothing to separate any more")
+    check(D.option(rightClick(a), "Separate the panels") == nil, "nothing to separate any more")
 end)
 
 test("a piece dropped beside another's left side docks on the left, flush, whichever frame the game updates first", function()
@@ -477,17 +489,17 @@ test("the right-click menu locks, hides, resets and carries the piece's own entr
     menu:select(D.option(menu, "Lock in place"))
     eq(Hud.get(0, "lock"), true, "locked")
     eq(lastSave().lock, true, "and kept")
-    local again = Hud.menu(frame)
+    local again = rightClick(frame)
     check(D.option(again, "Lock in place").checkMark == true, "the lock shows as checked")
     -- Reset size is offered once there is a size to reset.
     Hud.set(0, "lock", false)
     Hud.set(0, "mod.vitals.w", 300)
-    check(D.option(Hud.menu(frame), "Reset size"), "a resized piece offers its default size back")
+    check(D.option(rightClick(frame), "Reset size"), "a resized piece offers its default size back")
     -- A right-click that began elsewhere opens nothing.
     getPlayerContextMenu(0):clear()
     check(frame:onRightMouseUp(5, 5) == nil, "no press, no menu")
     -- Hide.
-    menu = Hud.menu(frame)
+    menu = rightClick(frame)
     menu:select(D.option(menu, "Hide this panel"))
     check(Hud.frame(0, "mod.vitals") == nil, "hidden: its frame is gone")
     eq(lastSave()["mod.vitals.hidden"], true, "and kept")
@@ -496,7 +508,7 @@ test("the right-click menu locks, hides, resets and carries the piece's own entr
     Hud.piece("mod", "own", figure({ hide = function(character) hid = character end, home = { 700, 700 } }))
     Hud.sync(players[0])
     local own = Hud.frame(0, "mod.own")
-    menu = Hud.menu(own)
+    menu = rightClick(own)
     menu:select(D.option(menu, "Hide this panel"))
     eq(hid, players[0], "the piece's own hide is called with the survivor")
     check(Hud.frame(0, "mod.own") ~= nil, "and the frame stays until the piece says so")
@@ -518,8 +530,6 @@ test("the frame draws its background at the survivor's opacity, its title, and t
     check(math.abs(background().color.a - 0.97 * 0.72) < 1e-9, "default opacity")
     Hud.set(0, "opacity", 0.5)
     check(math.abs(background().color.a - 0.97 * 0.5) < 1e-9, "the player's opacity")
-    Hud.set(0, "mod.vitals.opacity", 1)
-    check(math.abs(background().color.a - 0.97) < 1e-9, "a piece's own opacity")
     local title = D.find("Vitals")
     check(title and title.x == 8 and title.y == 3, "the title at 8, 3")
     check(D.find("Right-click") == nil, "no hint until pointed at")
@@ -649,6 +659,190 @@ test("install puts the events in once: frames come with a player, go with their 
     check(Hud.frame(0, "mod.vitals"), "a new game: the frames are made")
     events.fire("OnPlayerDeath", players[0])
     eq(#D.ui, 0, "the dead survivor's frames go")
+end)
+
+test("Hide this panel can be undone: showing the piece, or the HUD key, brings it back", function()
+    Hud.piece("mod", "vitals", vitals())
+    Hud.piece("mod", "figure", figure())
+    Hud.sync(players[0])
+    local menu = rightClick(Hud.frame(0, "mod.vitals"))
+    menu:select(D.option(menu, "Hide this panel"))
+    check(Hud.frame(0, "mod.vitals") == nil and Hud.frame(0, "mod.figure") ~= nil, "hidden from its menu")
+    Hud.show(players[0], "mod.vitals")
+    check(Hud.frame(0, "mod.vitals") ~= nil, "shown by the module turning the piece on")
+    eq(lastSave()["mod.vitals.hidden"], nil, "and the hiding is forgotten")
+    -- The HUD key: hide all, show all; a piece hidden from its menu comes back with the rest.
+    menu = rightClick(Hud.frame(0, "mod.figure"))
+    menu:select(D.option(menu, "Hide this panel"))
+    Hud.toggle(players[0])
+    eq(#D.ui, 0, "the HUD key hides everything")
+    Hud.toggle(players[0])
+    eq(#Hud.frames(0), 2, "and shows everything, the piece hidden from its menu included")
+    -- A module's own switch for the piece turning it on also lifts the HUD key's hiding.
+    Hud.toggle(players[0])
+    Hud.show(players[0], "mod.figure")
+    check(Hud.frame(0, "mod.figure") ~= nil, "a piece shown while the HUD key had hidden all")
+end)
+
+test("a piece that declares a dock starts docked, reset restores it, and the player's separation is kept until then", function()
+    Hud.piece("mod", "vitals", vitals({ resize = false }))
+    Hud.piece("mod", "figure", figure({ dock = "mod.vitals|right" }))
+    Hud.sync(players[0])
+    local a, b = Hud.frame(0, "mod.vitals"), Hud.frame(0, "mod.figure")
+    D.tick()
+    check(at(b, 10 + 200 + 4, a.y), "docked from the start, flush on its right")
+    local menu = rightClick(a)
+    menu:select(D.option(menu, "Separate the panels"))
+    eq(Hud.get(0, "mod.figure.dock"), "none", "separated")
+    D.tick()
+    check(at(b, 300, 20), "the figure is at its own home again")
+    Hud.remove(0)
+    Hud.sync(players[0])
+    D.tick()
+    check(at(Hud.frame(0, "mod.figure"), 300), "the separation outlives the frame")
+    menu = rightClick(Hud.frame(0, "mod.vitals"))
+    menu:select(D.option(menu, "Reset position"))
+    D.tick()
+    eq(Hud.get(0, "mod.figure.dock"), nil, "reset forgets the separation")
+    check(at(Hud.frame(0, "mod.figure"), 214), "and the pair is docked again")
+end)
+
+test("each side of a piece takes one docked piece, and the docked group stays inside the screen by its tallest piece", function()
+    Hud.piece("mod", "a", vitals({ resize = false }))
+    Hud.piece("mod", "b", figure({ dock = "mod.a|right" }))
+    Hud.piece("mod", "c", figure({ home = { 600, 20 } }))
+    Hud.sync(players[0])
+    local a, b, c = Hud.frame(0, "mod.a"), Hud.frame(0, "mod.b"), Hud.frame(0, "mod.c")
+    D.tick()
+    -- c is dropped beside a's right side too, where b already is.
+    drag(c, 20, 10, 214 - 600 - 20 + 20, 0)
+    eq(Hud.get(0, "mod.c.dock"), nil, "a's right side is taken: c does not dock there")
+    -- A short screen: the taller partner (b is 200 + 23 high) sets how far down the pair may go.
+    D.screen.height = 400
+    Hud.set(0, "mod.a.x", 0.01)
+    Hud.set(0, "mod.a.y", 0.99)
+    Hud.remove(0)
+    Hud.sync(players[0])
+    Hud.piece("mod", "b", figure({ dock = "mod.a|right", size = { 100, 200 } }))
+    a, b = Hud.frame(0, "mod.a"), Hud.frame(0, "mod.b")
+    D.tick()
+    D.tick()
+    eq(b.height, 223, "the partner is taller")
+    check(a.y + 223 <= 400 and b.y + b.height <= 400 and a.y == b.y, "the whole group is inside the screen: " .. a.y .. "," .. b.y)
+end)
+
+test("a piece homed to the bottom right keeps the edge it is held by when resized", function()
+    Hud.piece("mod", "strip", vitals({ dock = false, home = { -100, -20 }, size = function(frame, character, w, h) return w or 200, h or 80 end }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.strip")
+    D.tick()
+    check(at(frame, 1620), "at its home, 100 from the right edge")
+    press(frame, frame.width - 5, frame.height - 5)
+    moveBy(frame, 30, 0)
+    D.tick()
+    check(frame.width == 230 and at(frame, 1620), "wider by 30 to the right of the same left edge: " .. frame.x .. " " .. frame.width)
+    release(frame)
+end)
+
+test("one piece's failing size, home or title is not hidden by a healthy piece, and it rests on its own", function()
+    local Log = require "SecondNature/Core/Runtime/Log"
+    Log.module("core")
+    Hud.piece("mod", "good", vitals({ dock = false }))
+    Hud.piece("mod", "bad", figure({ dock = false, size = function() error("size broke") end, title = function() error("title broke") end }))
+    Hud.sync(players[0])
+    for _ = 1, 10 do D.tick() end
+    check(Log.resting("hud.mod.bad.size"), "the failing piece's size site rests (a shared site would have been reset by the good piece)")
+    check(not Log.resting("hud.mod.good.size"), "the good piece is untouched")
+    local faults = 0
+    for _, line in ipairs(Log.module("core"):recent(200, "hud.mod.bad.size")) do
+        if line:find(" guard.fault ", 1, true) then faults = faults + 1 end
+    end
+    eq(faults, 1, "logged once")
+    eq(Hud.frame(0, "mod.good").width, 200, "and the healthy frame goes on")
+end)
+
+test("a hover tip is shown by the frame, kept away while it is pressed, and taken out with the frame, with the piece told", function()
+    local told = {}
+    Hud.piece("mod", "vitals", vitals({ tip = function(frame, character, x, y) return "tip " .. x end,
+        close = function(frame, character) told[#told + 1] = character end }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    local before = #D.ui
+    D.pointAt(frame, 60, 50)
+    D.tick()
+    check(frame.tip and frame.tip:isVisible(), "a tip is up over the frame")
+    eq(frame.tip.description, "tip 60", "from what is under the pointer")
+    eq(#D.ui, before + 1, "in the UI manager")
+    press(frame, 60, 50)
+    D.tick()
+    check(not frame.tip:isVisible(), "pressed: no tip")
+    release(frame)
+    D.pointAt(frame, 60, 50)
+    D.tick()
+    check(frame.tip:isVisible(), "let go: the tip is back")
+    getPlayerContextMenu(0):setVisible(true)
+    D.tick()
+    check(not frame.tip:isVisible(), "a menu is open: no tip")
+    getPlayerContextMenu(0):setVisible(false)
+    D.mouse.x, D.mouse.y = 5000, 5000
+    D.tick()
+    check(not frame.tip:isVisible(), "pointed away: no tip")
+    D.pointAt(frame, 60, 50)
+    D.tick()
+    local tip = frame.tip
+    Hud.remove(0)
+    eq(#told, 1, "the piece is told its frame is going")
+    eq(told[1], players[0], "with the survivor")
+    check(frame.tip == nil, "the frame let go of its tip")
+    for _, jo in ipairs(D.ui) do check(jo ~= tip.javaObject, "and the tip is not left in the UI manager") end
+end)
+
+test("a switched-off module's pieces draw nothing, and come back when it is on", function()
+    local Hooks = require "SecondNature/Core/Runtime/Hooks"
+    Hud.piece("mod", "vitals", vitals())
+    Hud.piece("core", "own", figure())
+    Hud.sync(players[0])
+    eq(#Hud.frames(0), 2, "both up")
+    Hooks.off("mod")
+    Hud.syncAll()
+    check(Hud.frame(0, "mod.vitals") == nil and Hud.frame(0, "core.own") ~= nil, "the module's piece is gone, another module's stays")
+    Hooks.enable("mod")
+    Hud.syncAll()
+    check(Hud.frame(0, "mod.vitals") ~= nil, "back")
+end)
+
+test("a new survivor in the slot, and a new world, read their settings afresh", function()
+    persistence({ [0] = { lock = true } })
+    Hud.piece("mod", "vitals", vitals())
+    Hud.sync(players[0])
+    eq(Hud.get(0, "lock"), true, "loaded")
+    eq(#loads, 1, "once")
+    players[0] = survivor(0)
+    Hud.sync(players[0])
+    eq(#loads, 2, "another survivor in the slot: loaded again")
+    Hud.install()
+    events.fire("OnGameStart")
+    Hud.get(0, "lock")
+    eq(#loads, 3, "a new world: loaded again")
+end)
+
+test("the per-frame handlers of Hud and Marker keep running after failures", function()
+    local Marker = require "SecondNature/Core/UI/Marker"
+    Hud.install()
+    Marker.install()
+    Hud.piece("mod", "vitals", vitals())
+    Hud.remove(0)
+    local real = getSpecificPlayer
+    function getSpecificPlayer() error("the game is not ready") end
+    for _ = 1, 12 do
+        clock.ms = clock.ms + 300
+        events.fire("OnTick")
+    end
+    getSpecificPlayer = real
+    clock.ms = clock.ms + 300
+    events.fire("OnTick")
+    check(Hud.frame(0, "mod.vitals") ~= nil, "the next tick after twelve failures still works: the handler never rested")
 end)
 
 S.pass(passed .. " hud cases")

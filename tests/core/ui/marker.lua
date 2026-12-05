@@ -242,4 +242,51 @@ test("install ticks about four times a second, clears a character who died, and 
     eq(#Marker.list(players[1]), 0, "a new world: the record is dropped")
 end)
 
+test("a character the record cannot hold a marker for gets no game marker at all", function()
+    local nobody = { getPlayerNum = function() return nil end, isLocalPlayer = function() return true end }
+    eq(Marker.square(nobody, {}, {}), nil, "no square marker")
+    eq(Marker.homing(nobody, 1, 1), nil, "no homing point")
+    eq(#world.squares + #world.homing, 0, "and nothing was made in the game to be left behind")
+    local crate = object()
+    eq(Marker.outline(nobody, crate, {}), nil, "no outline")
+    eq(crate.outline[0], nil, "nothing switched on")
+end)
+
+test("an outline whose colour cannot be set is not left switched on", function()
+    local crate = object()
+    function crate:setOutlineHighlightCol() error("no colour") end
+    eq(Marker.outline(players[0], crate, {}), nil, "no marker")
+    check(crate.outline[0] ~= true, "and the highlight is not on")
+end)
+
+test("an outline shared by two records stays on until the last one is removed", function()
+    local crate = object()
+    local first = Marker.outline(players[0], crate, { tag = "a" })
+    local second = Marker.outline(players[0], crate, { tag = "b" })
+    Marker.remove(first)
+    eq(crate.outline[0], true, "one record left: still highlighted")
+    Marker.remove(second)
+    eq(crate.outline[0], false, "the last one gone: off")
+    -- Another player's highlight of the same object is its own.
+    local mine, theirs = Marker.outline(players[0], crate, {}), Marker.outline(players[1], crate, {})
+    Marker.remove(mine)
+    check(crate.outline[0] == false and crate.outline[1] == true, "player 1's stays on")
+    Marker.remove(theirs)
+end)
+
+test("the tick keeps running after failures, so a marker still ends at its time", function()
+    Marker.install()
+    local timed = Marker.homing(players[0], 1, 1, { ms = 1000 })
+    local real = getSpecificPlayer
+    function getSpecificPlayer() error("the game is not ready") end
+    for _ = 1, 12 do
+        clock.ms = clock.ms + 300
+        events.fire("OnTick")
+    end
+    getSpecificPlayer = real
+    clock.ms = clock.ms + 300
+    events.fire("OnTick")
+    check(not timed.raw.live, "ended: the handler never rested")
+end)
+
 S.pass(passed .. " marker cases")

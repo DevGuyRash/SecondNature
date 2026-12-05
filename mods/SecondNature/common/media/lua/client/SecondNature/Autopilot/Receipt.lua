@@ -55,8 +55,18 @@ local function write(player, data)
     local nothing = true
     for _ in pairs(data.receipts) do nothing = false; break end
     if nothing and #data.loans == 0 then data = nil end
-    -- A table changed in place is still news: State.set files it.
-    State.set(player, "Receipt", data)
+    -- A table changed in place is still news: State.set files it, and at once: the receipt is what puts things back after a
+    -- crash, so it is on the disk before the action it covers is queued (the former Saved.set wrote as it was called).
+    -- False when the file was refused (written is false); true when it is written, or cannot be filed yet (the survivor's keys
+    -- are not settled: it is in the mod data and filed as soon as they are).
+    local _, written = State.set(player, "Receipt", data, {now = true})
+    return written ~= false
+end
+
+-- Whether everything kept for the survivor is on the disk now (a failed write is tried again here). The Controller asks before
+-- it queues anything that a receipt covers.
+function Receipt.durable(player)
+    return State.flush() == true
 end
 
 -- Records what an activity has changed so far. Called before the first change and after
@@ -64,8 +74,7 @@ end
 function Receipt.save(player, activity, record)
     local data = Receipt.read(player)
     data.receipts[activity] = plain(record) or {}
-    write(player, data)
-    return true
+    return write(player, data)
 end
 
 function Receipt.get(player, activity)
@@ -76,7 +85,7 @@ end
 function Receipt.clear(player, activity)
     local data = Receipt.read(player)
     data.receipts[activity] = nil
-    write(player, data)
+    return write(player, data)
 end
 
 -- Whether anything is owed: a receipt of an activity (or this one), or a loan.

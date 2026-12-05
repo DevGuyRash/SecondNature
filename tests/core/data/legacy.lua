@@ -4,6 +4,12 @@ local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/
 local P = S.load("core/data/pzapi.lua")
 local F = S.load("core/data/former.lua")
 local eq, check = S.eq, S.check
+-- The game's own save, as it is before Settings.register guards it (the lines of pages it does not know run together).
+local function gameSave()
+    local Hooks = require "SecondNature/Core/Runtime/Hooks"
+    local original = Hooks.original(PZAPI.ModOptions, "save")
+    original(PZAPI.ModOptions)
+end
 local game = S.game()
 local stock = P.install(game)
 
@@ -127,7 +133,7 @@ check(text:find("keybinding|LootBox|LootBoxScrollTop|34", 1, true), "also in the
 check(text:find("keybinding|LootBox|LootBoxScrollBottom|35", 1, true), "or from the game's key API when it knows it")
 check(not text:find("LootBoxScrollPageUp", 1, true), "a binding that was never set is not recorded")
 -- The game's save now: the former lines run together, as the real code writes them.
-PZAPI.ModOptions:save()
+gameSave()
 local corrupted = game.files["ModOptions.ini"]
 check(not corrupted:find("tickbox|AutoMindful|searchNearby|true\r\n", 1, true), "the game's own save ran the former lines together")
 -- The snapshot is read next time, not taken again from the corrupted file.
@@ -145,10 +151,10 @@ check(again:find("tickbox|AutoMindful|autoRejoin|false", 1, true) and again:find
 check(not again:find("OtherMod", 1, true), "still nothing of another mod")
 
 -- 2. Which former mod is enabled -----------------------------------------------------------------------------------------
-eq(Legacy.conflict("autopilot"), nil, "Autopilot's former id was this mod's own: never a conflict")
+eq(Legacy.conflict("autopilot"), nil, "nothing enabled")
 eq(Legacy.conflict("logistics"), nil, "nothing enabled")
 world.mods.AutoMindful = true
-eq(Legacy.conflict("autopilot"), nil, "even if the id is listed")
+eq(Legacy.conflict("autopilot"), "AutoMindful", "the first release (mod id AutoMindful, before 0.7) installed beside this one is the former Autopilot")
 world.mods.LootBox, world.mods.ZedWatch, world.mods.KnoxAtlas = true, true, true
 eq(Legacy.conflict("logistics"), "LootBox", "LootBox is the former Logistics")
 eq(Legacy.conflict("defense"), "ZedWatch", "ZedWatch the former Defense")
@@ -228,7 +234,7 @@ check(Store.load("legacy")["option:AutoMindful:searchRadius"], "recorded after t
 -- KnoxAtlas's single player world id goes to the new world's mod data when it has none.
 Legacy, Settings, Store, State, Owner = modules()
 world.data = { KnoxAtlas = { world = "1234" } }
-Legacy.settings()
+Legacy.adoptWorld()
 eq(world.data.SecondNature and world.data.SecondNature.world, "1234", "the world keeps the id KnoxAtlas gave it")
 eq(Owner.world(), "sp-Save-1234", "and its key is built from it")
 world.data = { SecondNature = { world = "77" } }
@@ -369,4 +375,183 @@ Legacy, Settings, Store, State, Owner = modules()
 declare(State)
 eq(Legacy.character(player("", "Ann", 0)), true, "retried")
 eq(Store.load("sp-Save-77/state")[key].Kitchen, "plan:fitness|alternate", "and copied")
+
+-- 6. Review round: nothing is recorded before the destination is verified ------------------------------------------------------
+-- (Owner keys here are worked from the spec: <world key> = sp-<save>-<id>, <character key> = <user>-<forename>-<surname>-<number>,
+-- with no account name in single player: "sp-Save-77" and "-Ann-Doe-0".)
+local function reset(files)
+    Legacy, Settings, Store, State, Owner = modules()
+    PZAPI.ModOptions.Data, PZAPI.ModOptions.Dict, PZAPI.ModOptions.OtherOptions = {}, {}, {}
+    game.files["SecondNature/legacy.a.txt"], game.files["SecondNature/legacy.b.txt"] = nil, nil
+    for _, id in ipairs({ "77", "78", "79" }) do
+        for _, copy in ipairs({ "a", "b" }) do game.files["SecondNature/sp-Save-" .. id .. "/state." .. copy .. ".txt"] = nil end
+    end
+end
+-- A save of Mod Options that keeps failing leaves the value in memory only: the second try must not record it either.
+reset()
+game.files["ModOptions.ini"] = original
+game.files["SecondNature/legacy-options.txt"] = nil
+Settings.register(decls)
+PZAPI.ModOptions:load()
+Legacy.snapshot()
+game.broken = "ModOptions"
+eq(Legacy.settings(), false, "the page cannot be saved")
+eq(Settings.get("autopilot.searchRadius"), 17, "(the value is in memory)")
+eq(Legacy.settings(), false, "still cannot, and the value being in memory does not make it carried")
+eq(Store.load("legacy"), nil, "nothing is on record")
+game.broken = nil
+check(Legacy.settings(), "saved at last")
+PZAPI.ModOptions.Data, PZAPI.ModOptions.Dict, PZAPI.ModOptions.OtherOptions = {}, {}, {}
+Settings.register(decls)
+PZAPI.ModOptions:load()
+eq(Settings.get("autopilot.searchRadius"), 17, "a fresh registry loaded from the disk has the value")
+eq(Settings.get("autopilot.rejoinDelay"), "30 seconds", "and the combo")
+check(Store.load("legacy")["option:AutoMindful:searchRadius"], "and only then is it on record")
+
+-- A survivor's values: the state file refuses the write, a second try in the same session still has them only in memory.
+reset()
+declare(State)
+game.files["AutoMindful/saved.txt"] = nil
+local ann = player("", "Ann", 0)
+F.writeSaved("AutoMindful/saved.txt", { [F.ownerOf(ann)] = { AutoMindfulKitchen = "plan:fitness|alternate" } })
+game.files["AutoMindful/opened.txt"] = nil
+game.broken = "SecondNature/sp-Save-77/state"
+eq(Legacy.character(ann), false, "the survivor's file cannot be written")
+eq(Legacy.character(ann), false, "a second try, with the value now in memory: still not written, so not done")
+eq((Store.load("legacy") or {})["file:autopilot.saved@sp-Save-77/-Ann-Doe-0"], nil, "nothing is on record")
+game.broken = nil
+eq(Legacy.character(ann), true, "once the file takes it")
+Legacy, Settings, Store, State, Owner = modules()
+declare(State)
+local reloaded = player("", "Ann", 0)
+eq(State.restore(reloaded), true, "a fresh State reads the file")
+eq(State.get(reloaded, "Kitchen"), "plan:fitness|alternate", "and has the value, under the literal owner key")
+eq(Store.load("sp-Save-77/state")["-Ann-Doe-0"].Kitchen, "plan:fitness|alternate", "(sp-Save-77, -Ann-Doe-0)")
+
+-- 7. A recreated save, or a new game, with the same names is not the survivor the former files knew ---------------------------
+check(Store.load("legacy")["claim:sp:Save:Sandbox||Ann Doe|0"] == "sp-Save-77", "the first world to take the rows has claimed them")
+world.data = { SecondNature = { world = "78" } }       -- the save was deleted and made again: another id, the same name
+Legacy, Settings, Store, State, Owner = modules()
+declare(State)
+local twin = player("", "Ann", 0)
+eq(Legacy.character(twin), true, "the new world's survivor is settled")
+eq(State.get(twin, "Kitchen"), nil, "and has not inherited the old survivor's values")
+eq(Store.load("sp-Save-78/state"), nil, "nothing was filed under the new world")
+-- A game that is new: nobody has claimed Bob's rows, but the world was just made.
+world.data = { SecondNature = { world = "79" } }
+Legacy, Settings, Store, State, Owner = modules()
+declare(State)
+Owner.begin(true)
+Legacy.newGame()
+eq(Store.load("legacy")["world:sp-Save-79"], "new", "a new game is marked")
+local bob79 = player("", "Bob", 1)
+eq(Legacy.character(bob79), true, "its survivor is settled")
+eq(State.get(bob79, "Kitchen"), nil, "and a Bob of the same name has none of the former Bob's values")
+world.data = { SecondNature = { world = "77" } }
+
+-- 8. The job a survivor left waits for their former values; the mod data keys are copied without any key -------------------------
+reset()
+declare(State)
+local named = player("", "Ann", 0)
+F.writeSaved("AutoMindful/saved.txt", { [F.ownerOf(named)] = { AutoMindfulRecovery = true } })
+-- Their name has not arrived yet (on a server the descriptor and account can come after the player).
+local late = player("", "Ann", 0)
+local lateDescriptor = late.getDescriptor
+late.getDescriptor = function() if late.ready then return lateDescriptor() end end
+check(Legacy.waiting(late), "former values may be waiting for a survivor whose identity is not settled")
+check(not (function() local none = ""; game.files["AutoMindful/saved.txt"] = none; Legacy.reset(); return Legacy.waiting(late) end)(),
+    "nothing waits when the former file holds nothing")
+F.writeSaved("AutoMindful/saved.txt", { [F.ownerOf(named)] = { AutoMindfulRecovery = true } })
+Legacy, Settings, Store, State, Owner = modules()
+declare(State)
+late.data.AutoMindfulPreferences = { collectNearby = false }
+late.data.AutoMindfulReadHistory = { ["item:1"] = 2 }
+Legacy.mirror(late)
+eq(late.data.SecondNaturePreferences.collectNearby, false, "the mod data keys come over before any key is known")
+eq(late.data.SecondNatureReadHistory["item:1"], 2, "all of them")
+late.data.SecondNaturePreferences = nil
+Legacy.mirror(late)
+eq(late.data.SecondNaturePreferences, nil, "once (a cleared one is not copied again)")
+eq(Legacy.character(late), false, "not settled")
+check(Legacy.waiting(late), "still waiting")
+late.ready = true
+check(Legacy.waiting(late), "until the migration is done")
+eq(Legacy.character(late), true, "migrated when the keys are there")
+eq(State.get(late, "Recovery"), true, "the former Autopilot-on key arrived")
+eq(Legacy.waiting(late), false, "and nothing waits any more")
+check(Store.load("legacy")["file:autopilot.mirror@sp-Save-77/-Ann-Doe-0"], "the mod data copy is on record")
+check(not Legacy.waiting(player("", "Zed", 3)), "a survivor that has nothing of the former files has nothing to wait for")
+
+-- 9. A former mod that is still enabled does not freeze what is carried ------------------------------------------------------
+reset()
+local function lootboxPage(value)
+    PZAPI.ModOptions.Data, PZAPI.ModOptions.Dict, PZAPI.ModOptions.OtherOptions = {}, {}, {}
+    local box = PZAPI.ModOptions:create("LootBox", "LootBox")
+    box:addTickBox("activateClickedContainer", "n", true, "").value = value
+    PZAPI.ModOptions:save()
+    local text = game.files["ModOptions.ini"]
+    PZAPI.ModOptions.Data, PZAPI.ModOptions.Dict, PZAPI.ModOptions.OtherOptions = {}, {}, {}
+    return text
+end
+game.files["keysB42.ini"] = nil
+game.files["ModOptions.ini"] = lootboxPage(false)
+game.files["SecondNature/legacy-options.txt"] = nil
+world.mods = { LootBox = true }
+Legacy.snapshot()
+check(table.concat(game.lines("SecondNature/legacy-options.txt"), "\n"):find("activateClickedContainer|false", 1, true), "the first snapshot")
+game.files["ModOptions.ini"] = lootboxPage(true)     -- the player changes it while LootBox is still enabled
+Legacy.reset()
+Legacy.snapshot()
+check(table.concat(game.lines("SecondNature/legacy-options.txt"), "\n"):find("activateClickedContainer|true", 1, true), "the next load renews it")
+world.mods = {}
+PZAPI.ModOptions.Data, PZAPI.ModOptions.Dict = {}, {}
+Settings.register(decls)
+PZAPI.ModOptions:load()
+check(Legacy.settings(), "LootBox is gone")
+eq(Settings.get("logistics.activateClickedContainer"), true, "the last value the player chose is the one carried")
+game.files["ModOptions.ini"] = lootboxPage(false)    -- (a page left in the file, changed again after it was carried)
+Legacy.reset()
+Legacy.snapshot()
+check(table.concat(game.lines("SecondNature/legacy-options.txt"), "\n"):find("activateClickedContainer|true", 1, true), "what is carried is not renewed")
+
+-- 10. LootBox key bindings keep an explicit unbinding, the alternate key and the modifiers ------------------------------------
+reset()
+game.files["ModOptions.ini"] = ""
+game.files["SecondNature/legacy-options.txt"] = nil
+game.files["keysB42.ini"] = "VERSION=2\nLootBoxCurrentJob=key:0\nLootBoxScrollBottom=key:33;altCode:34;ctrl:true\nLootBoxScrollTop=key:36;shift:true;alt:true\n"
+nativeKeys.LootBoxScrollBottom = nil
+local keyPage = {
+    { id = "logistics", title = "Logistics", settings = {
+        { id = "currentJob", kind = "key", default = 65, label = "a" },
+        { id = "scrollTop", kind = "key", default = 0, label = "b" },
+        { id = "scrollBottom", kind = "key", default = 0, label = "c" } } } }
+Settings.register(keyPage)
+PZAPI.ModOptions:load()
+Legacy.snapshot()
+check(Legacy.settings(), "key bindings carried")
+eq(Settings.key("logistics.currentJob"), 0, "a binding the player unbound stays unbound (the default does not come back)")
+eq(Settings.key("logistics.scrollBottom"), 33, "the key")
+eq(Settings.extra("logistics.scrollBottom").alt, 34, "the alternate key")
+eq(Settings.extra("logistics.scrollBottom").ctrl, true, "and the modifier")
+eq(Settings.extra("logistics.scrollTop").shift, true, "shift")
+eq(Settings.extra("logistics.scrollTop").altKey, true, "and alt")
+local events = S.events({ "OnKeyPressed" })
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
+Hooks.enable("logistics")
+local presses, ctrl = {}, false
+function isCtrlKeyDown() return ctrl end
+Settings.onKey("logistics.scrollBottom", function(_, k) presses[#presses + 1] = k end)
+getNumActivePlayers = function() return 1 end
+getSpecificPlayer = function() return player("", "Ann", 0) end
+events.fire("OnKeyPressed", 33)
+eq(#presses, 0, "Ctrl is asked for, as the game's own binding did")
+ctrl = true
+events.fire("OnKeyPressed", 33)
+events.fire("OnKeyPressed", 34)
+eq(table.concat(presses, ","), "33,34", "the key and its alternate")
+isCtrlKeyDown, getNumActivePlayers, getSpecificPlayer = nil, nil, nil
+Legacy.reset()
+check(Legacy.settings() ~= nil, "(again)")
+eq(Settings.key("logistics.currentJob"), 0, "and the unbinding stays")
+
 S.pass("core/data/legacy" .. (stock and " (the game's own Mod Options code)" or ""))

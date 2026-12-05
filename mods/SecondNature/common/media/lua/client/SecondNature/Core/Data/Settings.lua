@@ -9,7 +9,8 @@
 --                                   NAME of the chosen choice (never its position), a key its key code (0 = none), text a
 --                                   string. An override wins; a stored value that does not fit the option gives its default.
 --                                   nil for an id that is not on the page.
---   Settings.index(id)              a combo box's position, or nil while what is stored is not one of its choices
+--   Settings.index(id)              a combo box's position in force (an override's, else the stored one), or nil while what is
+--                                   stored is not one of its choices
 --   Settings.choices(id)            a combo box's choices as `{ name, label, ... }` in order (a schema entry's other fields
 --                                   stay on it, for the window's menus)
 --   Settings.set(id, value)         what a player's own choice does: validates, stores, tells the page's own hooks and
@@ -42,12 +43,14 @@
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Num = require "SecondNature/Core/Lang/Num"
+local Store = require "SecondNature/Core/Data/Store"
 
 local Settings = { PAGE = "SecondNature", TITLE = "Second Nature" }
 
 local entries = {}      -- id -> entry
 local registered = {}   -- module id -> true
 local overrides = {}
+local protected
 local page
 
 local log
@@ -109,6 +112,8 @@ end
 function Settings.index(id)
     local entry = entries[id]
     if not entry or entry.kind ~= "combo" then return nil end
+    -- What is in force: an override first, then what is stored.
+    if overrides[id] ~= nil then return positionOf(entry, overrides[id]) end
     local value = stored(entry)
     if isInteger(value) and entry.choices[value] then return value end
     return nil
@@ -147,6 +152,48 @@ end
 function Settings.option(id)
     local entry = entries[id]
     return entry and entry.option or nil
+end
+
+-- The lines of ModOptions.ini as the game reads them, or nil.
+local function iniLines()
+    if type(getFileReader) ~= "function" then return nil end
+    local ok, lines = pcall(function()
+        local reader = getFileReader("ModOptions.ini", false)
+        if not reader then return nil end
+        local out = {}
+        for _ = 1, 100000 do
+            local line = reader:readLine()
+            if line == nil then break end
+            out[#out + 1] = (tostring(line):gsub("\r$", ""))
+        end
+        reader:close()
+        return out
+    end)
+    return ok and lines or nil
+end
+
+-- The value the file holds for an option of this page (text, as the game writes it), or nil.
+local function fileValue(lines, id)
+    local suffix = "|" .. Settings.PAGE .. "|" .. id .. "|"
+    for _, line in ipairs(lines or {}) do
+        local at = line:find(suffix, 1, true)
+        if at then return line:sub(at + #suffix) end
+    end
+end
+
+-- Which of these options hold, in the file as it is on the disk now, the value they hold in memory. A migration is recorded
+-- only for those: the game's save says nothing when it fails.
+function Settings.onDisk(ids)
+    local lines, out = iniLines(), {}
+    for _, id in ipairs(ids) do
+        local entry = entries[id]
+        if entry and entry.option and lines then
+            local value = stored(entry)
+            local text = entry.kind == "key" and tostring(tonumber(value)) or tostring(value)
+            out[id] = fileValue(lines, id) == text
+        end
+    end
+    return out
 end
 
 -- Read Mod Options now (the game does it when it builds its options screen, later than OnGameBoot).
@@ -237,6 +284,50 @@ local function typing()
     return ok and busy == true
 end
 
+-- A key option holds one key code. The game's own bindings also have an alternate key and modifiers; a binding carried over
+-- from one (Data/Legacy) keeps them here, in a client file, and is pressed with them: `{ alt = code, shift = true, ctrl = true,
+-- altKey = true }`.
+local extras
+local function extrasFile()
+    if extras then return extras end
+    local value, info = Store.load("settings-keys")
+    if info.error or info.readOnly then return {} end
+    extras = type(value) == "table" and value or {}
+    return extras
+end
+
+function Settings.extra(id) return extrasFile()[id] end
+
+-- True once written and read back (Data/Store); nil removes it.
+function Settings.setExtra(id, extra)
+    local all = extrasFile()
+    local next = {}
+    for key, value in pairs(all) do next[key] = value end
+    next[id] = extra
+    if Store.save("settings-keys", next) ~= true then return false end
+    extras = next
+    return true
+end
+
+local function down(which)
+    local f = which == "shift" and isShiftKeyDown or which == "ctrl" and isCtrlKeyDown or isAltKeyDown
+    if type(f) ~= "function" then return false end
+    local ok, on = pcall(f)
+    return ok and on == true
+end
+
+-- Whether a pressed key is this option's: the key or its alternate, with the modifiers the binding asks for.
+local function pressed(id, key, code)
+    local extra = Settings.extra(id)
+    if not (key == code or (extra and extra.alt and extra.alt > 0 and key == extra.alt)) then return false end
+    if extra then
+        if extra.shift and not down("shift") then return false end
+        if extra.ctrl and not down("ctrl") then return false end
+        if extra.altKey and not down("alt") then return false end
+    end
+    return true
+end
+
 function Settings.onKey(id, fn, opts)
     local entry = entries[id]
     -- (The page may not be built yet when a module installs: the key is looked up when it is pressed.)
@@ -246,7 +337,9 @@ function Settings.onKey(id, fn, opts)
     Hooks.on(module, "OnKeyPressed", function(key)
         if not key or key == 0 or typing() then return end
         local code = opts and opts.key and opts.key() or Settings.key(id)
-        if code == 0 or key ~= code then return end
+        local extra = Settings.extra(id)
+        if code == 0 and not (extra and extra.alt and extra.alt > 0) then return end
+        if not pressed(id, key, code) then return end
         local Body = require "SecondNature/Core/Body/Body"
         fn(Body.fromInput(), key)
     end, "key:" .. id, { rest = false })
@@ -299,7 +392,31 @@ local function build(owner, entry)
     entry.option = option
 end
 
-function Settings.register(decls)
+-- B42 runs the lines of a page it does not know together when it saves them (the lines of a module that is switched off here
+-- are such lines): wrapped once, its save puts the line breaks back, as Settings.save does.
+local function protectSave(registry)
+    if protected or type(registry.save) ~= "function" then return end
+    protected = true
+    Hooks.wrap("core", registry, "save", function(nextSave, self, ...)
+        local unknown = self.OtherOptions
+        if not unknown or #unknown == 0 then return nextSave(self, ...) end
+        local records = {}
+        for i, line in ipairs(unknown) do
+            local tail = line:sub(-1)
+            records[i] = (tail == "\r" or tail == "\n") and line or line .. "\r\n"
+        end
+        self.OtherOptions = records
+        local ok, result = pcall(nextSave, self, ...)
+        self.OtherOptions = unknown
+        if not ok then error(result, 0) end
+        return result
+    end, { id = "settings.lines" })
+end
+
+-- `opts.conflict(module)` names a former mod that is enabled: that module, like one whose switch is off in the file, gets no
+-- section, so its options and key bindings are not on the page (nor in the game's duplicate-key check). Their saved lines stay
+-- in the file.
+function Settings.register(decls, opts)
     local owner = pageOf()
     local fresh = {}
     for _, decl in ipairs(decls or {}) do
@@ -309,6 +426,11 @@ function Settings.register(decls)
         end
     end
     if #fresh == 0 then return end
+    local lines = iniLines()
+    local function hidden(decl)
+        if fileValue(lines, "modules." .. decl.id) == "false" then return true end
+        return opts and opts.conflict and opts.conflict(decl.id) ~= nil or false
+    end
     local function put(id, spec)
         local entry = declare(id, spec)
         if not entry then
@@ -318,7 +440,7 @@ function Settings.register(decls)
         entries[id] = entry
         return entry
     end
-    local switches, sections = {}, {}
+    local switches, sections, shown = {}, {}, {}
     for _, decl in ipairs(fresh) do
         local title = decl.title or decl.id
         switches[#switches + 1] = put("modules." .. decl.id, { kind = "tick", default = true, label = title,
@@ -329,17 +451,21 @@ function Settings.register(decls)
             if entry then list[#list + 1] = entry end
         end
         sections[#sections + 1] = list
+        shown[#shown + 1] = not hidden(decl)
     end
     if not owner then return end
+    if PZAPI and PZAPI.ModOptions then protectSave(PZAPI.ModOptions) end
     -- (The titles and descriptions are only text on the page.)
     if owner.addDescription and (owner.data == nil or #owner.data == 0) then
         owner:addDescription("Each part of Second Nature can be switched off completely. A change here applies to the next world you load.")
     end
     for _, entry in ipairs(switches) do build(owner, entry) end
     for index, decl in ipairs(fresh) do
-        if owner.addTitle then owner:addTitle(decl.title or decl.id) end
-        if owner.addDescription and type(decl.about) == "string" then owner:addDescription(decl.about) end
-        for _, entry in ipairs(sections[index]) do build(owner, entry) end
+        if shown[index] then
+            if owner.addTitle then owner:addTitle(decl.title or decl.id) end
+            if owner.addDescription and type(decl.about) == "string" then owner:addDescription(decl.about) end
+            for _, entry in ipairs(sections[index]) do build(owner, entry) end
+        end
     end
 end
 

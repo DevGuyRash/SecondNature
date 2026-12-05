@@ -41,12 +41,30 @@ local function absent(message)
         or text:find("cannot load", 1, true) ~= nil
 end
 
+-- Whether the game has loaded this module's file (it runs every client file at load, and lists them). A `require` of a file
+-- that is not there prints a warning in the game's console, so an absent module is not asked for. nil: the game cannot say
+-- (a test, another loader), and the module is required as before.
+local function present(path)
+    if type(getLoadedLuaCount) ~= "function" or type(getLoadedLua) ~= "function" then return nil end
+    local ok, found = pcall(function()
+        local want = "/" .. path .. ".lua"
+        for index = 0, tonumber(tostring(getLoadedLuaCount())) - 1 do
+            local name = tostring(getLoadedLua(index)):gsub("\\", "/")
+            if name:sub(-#want) == want then return true end
+        end
+        return false
+    end)
+    if ok then return found end
+    return nil
+end
+
 -- Each path is tried once per Lua state: a module that is absent or fails to load stays out (false) and is not logged again.
 function Boot.declare()
     for _, path in ipairs(PATHS) do
         if declared[path] == nil then
             declared[path] = false
-            local ok, decl = pcall(require, path)
+            local ok, decl = false, "not found"
+            if present(path) ~= false then ok, decl = pcall(require, path) end
             if ok and type(decl) == "table" then
                 local made, why = Features.declare(decl)
                 if made then
@@ -74,14 +92,17 @@ function Boot.gameBoot()
     Boot.declare()
     -- The page is built here, before the game reads the Mod Options values; the values are read now too, so the switches
     -- below see what the player chose (the game reads them again when it builds its options screen).
-    Settings.register(Boot.declarations())
+    Settings.register(Boot.declarations(), { conflict = Boot.conflict })
     Settings.load()
+    -- The former mods' settings (Rejoin's among them) are carried over before any module's menu hooks run, so a first launch
+    -- honours a player who turned a thing off or changed it.
+    Legacy.settings()
     Legacy.machine()
     for _, path in ipairs(PATHS) do
         local decl = declared[path]
         if decl and type(decl.boot) == "function" then
             -- The switch is read each time, so what the menu hooks do follows it: off takes them out, on puts them back.
-            if Boot.switch(decl.id) == false then
+            if Boot.switch(decl.id) == false or Boot.conflict(decl.id) ~= nil then
                 Hooks.off(decl.id)
             else
                 Hooks.enable(decl.id)
@@ -94,8 +115,9 @@ end
 function Boot.initWorld()
     Owner.begin()
     Boot.declare()
-    Settings.register(Boot.declarations())
-    -- The former mods' settings and key bindings carry over before the switches are read.
+    Settings.register(Boot.declarations(), { conflict = Boot.conflict })
+    -- The former mods' settings and key bindings carry over before the switches are read (what could not be written at the
+    -- menu is tried again).
     Legacy.settings()
     Features.boot({ switch = Boot.switch, conflict = Boot.conflict, core = core })
 end
@@ -116,6 +138,7 @@ end
 -- other mods' OnGameStart handlers.
 function Boot.gameStart()
     Boot.session()
+    Boot.worldDone = Legacy.world() == true
     for _, path in ipairs(PATHS) do
         local decl = declared[path]
         if decl and type(decl.gameStart) == "function" and Features.on(decl.id) then
@@ -126,7 +149,12 @@ end
 
 -- OnInitGlobalModData comes after OnInitWorld, when the world's mod data is loaded, and says whether this is a new game
 -- (Data/Owner makes a new world id then, and keeps the saved one otherwise).
-function Boot.globalModData(isNewGame) Owner.begin(isNewGame == true) end
+function Boot.globalModData(isNewGame)
+    Owner.begin(isNewGame == true)
+    -- Before any key is made from the world's id: KnoxAtlas's, if the world has one (and it is not enabled beside us).
+    Legacy.adoptWorld()
+    if isNewGame == true then Legacy.newGame() end
+end
 
 -- Save, disconnect: the log, what the survivors keep (Data/State) and, on a server, the clock the world key is checked against.
 function Boot.flush()
@@ -139,6 +167,8 @@ end
 function Boot.minute()
     Log.flushDue()
     State.tick()
+    -- The files of the world itself, once its key is known (a server's takes a while).
+    if not Boot.worldDone then Boot.worldDone = Legacy.world() == true end
 end
 
 function Boot.install()

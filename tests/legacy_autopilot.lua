@@ -5,6 +5,12 @@
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local P = S.load("core/data/pzapi.lua")
 local eq, check = S.eq, S.check
+-- The game's own save, as it is before Settings.register guards it (the lines of pages it does not know run together).
+local function gameSave()
+    local Hooks = require "SecondNature/Core/Runtime/Hooks"
+    local original = Hooks.original(PZAPI.ModOptions, "save")
+    original(PZAPI.ModOptions)
+end
 local game = S.game()
 P.install(game)
 function getText(text) return text end
@@ -63,7 +69,7 @@ local Feature = require "SecondNature/Autopilot/Feature"
 Legacy.snapshot()
 Settings.register({ Feature })
 PZAPI.ModOptions:load()
-PZAPI.ModOptions:save()   -- the options screen saves: the former lines are glued now
+gameSave()   -- the options screen saves: the former lines are glued now
 check(game.files["ModOptions.ini"]:find("[%w]combobox|AutoMindful|"), "(the game's own save ran the former lines together)")
 
 -- 3. A world starts ----------------------------------------------------------------------------------------------------------

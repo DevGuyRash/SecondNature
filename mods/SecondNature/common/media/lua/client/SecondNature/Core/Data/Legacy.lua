@@ -41,6 +41,8 @@ local function logger()
     return log
 end
 
+local recordOf
+local ours = {}      -- option id -> the value this copy put in memory (an unsaved one is not the player's choice)
 local items          -- the snapshot's lines, parsed; nil until taken or read
 local ledger         -- id -> true; nil until read
 local registered = {} -- module -> id -> import
@@ -110,17 +112,29 @@ local function records(line)
     return out
 end
 
-local function keyFileCodes()
-    local codes = {}
+-- A binding of the game's key file, whole: `{ key, alt, shift, ctrl, altKey }`. The file has `Name=key:NN;altCode:NN;shift:true;
+-- ctrl:true;alt:true` (only what is set), or the older `Name=key/alt`. A key of 0 is a real value: the player unbound it.
+local function keyFileBindings()
+    local out = {}
     local lines = linesOf("keysB42.ini") or linesOf("keys.ini")
     for _, line in ipairs(lines or {}) do
         local name, rest = line:match("^([^=]+)=(.*)$")
         if name and Former.keyBindings[name] then
-            local key = rest:match("key:(%d+)") or rest:match("^(%d+)/")
-            if key then codes[name] = tonumber(key) end
+            local key = rest:match("key:(%d+)")
+            local alt = rest:match("altCode:(%d+)")
+            if not key then key, alt = rest:match("^(%d+)/?(%d*)") end
+            if key then
+                out[name] = { key = tonumber(key), alt = tonumber(alt) or 0, shift = rest:find("shift:true", 1, true) ~= nil,
+                    ctrl = rest:find("ctrl:true", 1, true) ~= nil, altKey = rest:find(";alt:true", 1, true) ~= nil }
+            end
         end
     end
-    return codes
+    return out
+end
+
+local function bindingLine(name, b)
+    return "keybinding|LootBox|" .. name .. "|" .. table.concat({ string.format("%d", b.key), string.format("%d", b.alt or 0),
+        b.shift and "1" or "0", b.ctrl and "1" or "0", b.altKey and "1" or "0" }, "|")
 end
 
 local function parse(lines)
@@ -132,32 +146,75 @@ local function parse(lines)
     return out
 end
 
-function Legacy.snapshot()
-    if items then return true end
-    local have = linesOf(Legacy.SNAPSHOT)
-    if have and have[1] == HEADER and have[#have] == END then
-        items = parse(have)
-        return true
-    end
-    local lines = { HEADER }
+local function ledgerIdOf(line)
+    local kind, page, id = line:match("^(%a+)|([^|]*)|([^|]*)|")
+    if kind == "keybinding" then return "key:" .. id, "keybinding|" .. id end
+    if kind then return "option:" .. page .. ":" .. id, kind .. "|" .. page .. "|" .. id end
+end
+
+-- The former mods' lines as they are now: the Mod Options records of the four pages and the key bindings, in lines of the
+-- snapshot's own form.
+local function currentLines()
+    local lines = {}
     for _, physical in ipairs(linesOf("ModOptions.ini") or {}) do
         for _, record in ipairs(records(physical)) do
             local page = record:match("^%a+|([^|]*)|")
             if Former.pages[page] then lines[#lines + 1] = record end
         end
     end
-    -- The key file is read here too: the game drops the lines of bindings it does not know when it saves it. A binding the
-    -- game still knows (its mod is enabled) answers through its key API.
-    local fromFile
+    -- The key file is read here too: the game drops the lines of bindings it does not know when it saves it. A binding it
+    -- has no line for but still knows (its mod is enabled) answers through its key API.
+    local fromFile = keyFileBindings()
     for _, name in ipairs(Former.keyBindingOrder) do
-        local code = Safe.read(function() return Num.of(getCore():getKey(name), 0) end, 0)
-        if not code or code <= 0 then
-            fromFile = fromFile or keyFileCodes()
-            code = fromFile[name]
+        local binding = fromFile[name]
+        if not binding then
+            local key = Safe.read(function() return Num.of(getCore():getKey(name), 0) end, 0)
+            if key and key > 0 then
+                binding = { key = key, alt = Safe.read(function() return Num.of(getCore():getAltKey(name), 0) end, 0) or 0 }
+            end
         end
-        if code and code > 0 then lines[#lines + 1] = "keybinding|LootBox|" .. name .. "|" .. string.format("%d", code) end
+        if binding then lines[#lines + 1] = bindingLine(name, binding) end
     end
-    lines[#lines + 1] = END
+    return lines
+end
+
+-- The snapshot is taken once, at the first load; after that a line is renewed from the files while its item is not carried
+-- over yet (the former mod may still be enabled, and the player changes things), never from a line that cannot be told apart.
+function Legacy.snapshot()
+    if items then return true end
+    local fresh = currentLines()
+    local have = linesOf(Legacy.SNAPSHOT)
+    local lines
+    if have and have[1] == HEADER and have[#have] == END then
+        lines = { HEADER }
+        local position, pending = {}, recordOf()
+        for index = 2, #have - 1 do
+            lines[#lines + 1] = have[index]
+            local id, key = ledgerIdOf(have[index])
+            if key then position[key] = #lines end
+        end
+        local changed = false
+        for _, line in ipairs(fresh) do
+            local id, key = ledgerIdOf(line)
+            -- (Without the record, nothing is renewed: what was carried is not known.)
+            if id and pending and not pending[id] then
+                if position[key] then
+                    if lines[position[key]] ~= line then lines[position[key]], changed = line, true end
+                else
+                    lines[#lines + 1], position[key], changed = line, #lines, true
+                end
+            end
+        end
+        lines[#lines + 1] = END
+        if not changed then
+            items = parse(have)
+            return true
+        end
+    else
+        lines = { HEADER }
+        for _, line in ipairs(fresh) do lines[#lines + 1] = line end
+        lines[#lines + 1] = END
+    end
     if not writeLines(Legacy.SNAPSHOT, lines) then
         logger():warn("legacy.snapshot.failed", {})
         items = parse(lines) -- usable this session; taken again next time
@@ -180,7 +237,7 @@ end
 
 -- The record --------------------------------------------------------------------------------------------------------------
 
-local function recordOf()
+recordOf = function()
     if ledger then return ledger end
     local value, info = Store.load(Legacy.LEDGER)
     if info.error or info.readOnly then return nil end
@@ -188,13 +245,14 @@ local function recordOf()
     return ledger
 end
 
--- Writes the record with `ids` added; false (and nothing remembered) when it could not be.
-local function record(ids)
+-- Writes the record with `ids` added (`values[id]` is what is kept for one, true otherwise); false (and nothing remembered)
+-- when it could not be.
+local function record(ids, values)
     local have = recordOf()
     if not have then return false end
     local next = {}
-    for id in pairs(have) do next[id] = true end
-    for _, id in ipairs(ids) do next[id] = true end
+    for id, value in pairs(have) do next[id] = value end
+    for _, id in ipairs(ids) do next[id] = values and values[id] or true end
     if Store.save(Legacy.LEDGER, next) == true then
         ledger = next
         return true
@@ -240,17 +298,23 @@ local function converted(item, newId, module)
         return toNumber(item.value)
     elseif kind == "textentry" then
         if item.value ~= "" then return item.value end
-    elseif kind == "keybind" or kind == "keybinding" then
+    elseif kind == "keybind" then
         local n = toNumber(item.value)
         if n and n >= 0 and n == math.floor(n) then return n end
+    elseif kind == "keybinding" then
+        local n = toNumber((item.value:match("^(%d+)")))
+        if n then return n end
     elseif kind == "combobox" then
         return comboName(newId, module, item.id, item.value)
     end
     return nil
 end
 
-local function adoptWorldId()
-    -- KnoxAtlas kept a single player world's id in the world's own mod data; its folders were named by it.
+-- KnoxAtlas kept a single player world's id in the world's own mod data, and named its folders by it. Called when the world's
+-- mod data has just been loaded (OnInitGlobalModData), before any key is made from it. Not while KnoxAtlas itself is enabled:
+-- Map stays off then and the id is not its to take.
+function Legacy.adoptWorld()
+    if Legacy.conflict("map") then return false end
     local old = Safe.read(function()
         if isClient and isClient() then return nil end
         if not (ModData and ModData.exists and ModData.exists("KnoxAtlas")) then return nil end
@@ -258,15 +322,25 @@ local function adoptWorldId()
     end)
     if old ~= nil and tostring(old) ~= "" and Owner.adopt(tostring(old)) then
         logger():event("legacy.world", { id = tostring(old) })
+        return true
     end
+    return false
+end
+
+-- A game that is new has nothing of the former mods: whatever survivor it will have, the former files' rows with the same
+-- names are not theirs. Recorded under its world key.
+function Legacy.newGame()
+    local world = Owner.world()
+    local have = world and recordOf()
+    if not have or have["world:" .. world] then return end
+    record({ "world:" .. world }, { ["world:" .. world] = "new" })
 end
 
 function Legacy.settings()
-    adoptWorldId()
     if not items then Legacy.snapshot() end
     local done = recordOf()
     if not done or not items then return false end
-    local fresh, changed = {}, false
+    local settled, carried, ok = {}, {}, true
     for _, item in ipairs(items) do
         local module = Former.pages[item.page]
         local ledgerId = item.type == "keybinding" and ("key:" .. item.id) or ("option:" .. item.page .. ":" .. item.id)
@@ -274,32 +348,61 @@ function Legacy.settings()
         if item.type == "keybinding" then newId = Former.keyBindings[item.id]
         elseif module then newId = module .. "." .. ((Former.renames[module] or {})[item.id] or item.id) end
         local mod = newId and newId:match("^([^.]+)%.")
-        if newId and not done[ledgerId] and not Legacy.conflict(mod) and Settings.get(newId) ~= nil then
+        -- (An option that is not on the page, because its module is off, has no former mod's value waiting for it.)
+        if newId and not done[ledgerId] and not Legacy.conflict(mod) and Settings.option(newId) ~= nil then
             local value = converted(item, newId, mod)
             local current = Settings.get(newId)
             if value == nil then
                 logger():warn("legacy.setting.skipped", { id = newId, was = item.value })
-                fresh[#fresh + 1] = ledgerId
-            elseif current ~= Settings.default(newId) then
-                -- Already chosen on the new page: not overwritten.
-                fresh[#fresh + 1] = ledgerId
-            elseif current == value or Settings.set(newId, value, { save = false }) then
-                changed = true
-                fresh[#fresh + 1] = ledgerId
-                logger():event("legacy.setting", { id = newId, value = tostring(value) })
-            else
+                settled[#settled + 1] = ledgerId
+            elseif current ~= Settings.default(newId) and ours[newId] ~= current then
+                -- Already chosen on the new page (not a value this copy set in memory and could not save): not overwritten.
+                settled[#settled + 1] = ledgerId
+            elseif current ~= value and not Settings.set(newId, value, { save = false }) then
                 logger():warn("legacy.setting.refused", { id = newId, value = tostring(value) })
-                fresh[#fresh + 1] = ledgerId
+                settled[#settled + 1] = ledgerId
+            else
+                ours[newId] = value
+                carried[#carried + 1] = { id = newId, ledger = ledgerId, value = value, item = item }
             end
         end
     end
-    if #fresh == 0 then return true end
-    -- The new values are saved first; only then is the record written.
-    if changed and not Settings.save() then return false end
-    return record(fresh)
+    -- A key binding's alternate key and modifiers go with it.
+    local waiting = {}
+    for _, entry in ipairs(carried) do
+        if entry.item.type == "keybinding" then
+            local _, alt, shift, ctrl, altKey = entry.item.value:match("^(%d+)|(%d+)|(%d)|(%d)|(%d)")
+            local extra = alt and (tonumber(alt) > 0 or shift == "1" or ctrl == "1" or altKey == "1")
+                and { alt = tonumber(alt), shift = shift == "1" or nil, ctrl = ctrl == "1" or nil, altKey = altKey == "1" or nil } or nil
+            if not Settings.setExtra(entry.id, extra) then
+                ok = false
+            else
+                waiting[#waiting + 1] = entry
+            end
+        else
+            waiting[#waiting + 1] = entry
+        end
+    end
+    -- The new values are saved first, and read back from the file: only what is there is recorded.
+    if #waiting > 0 then
+        Settings.save()
+        local ids = {}
+        for _, entry in ipairs(waiting) do ids[#ids + 1] = entry.id end
+        local onDisk = Settings.onDisk(ids)
+        for _, entry in ipairs(waiting) do
+            if onDisk[entry.id] then
+                settled[#settled + 1] = entry.ledger
+                logger():event("legacy.setting", { id = entry.id, value = tostring(entry.value) })
+            else
+                ok = false
+            end
+        end
+    end
+    if #settled > 0 and not record(settled) then ok = false end
+    return ok
 end
 
--- Files ------------------------------------------------------------------------------------------------------------------------
+-- Files ----------------------------------------------------------------------------------------------------
 
 local function former(path)
     return { path = path, lines = function(suffix) return linesOf(path .. (suffix or "")) or {} end }
@@ -374,25 +477,22 @@ function Legacy.world()
     return run("world", { world = world })
 end
 
--- Autopilot's saved.txt: the values of this survivor's rows (or an older version's mod data) into Data/State.
+-- Autopilot's saved.txt: the values of this survivor's rows (or an older version's mod data) into Data/State. Done when
+-- everything State holds has been written to its file (a value that is only in memory, from an earlier try, is not done).
 local function importSaved(source, ctx)
     local character = ctx.character
     if not State.restore(character) then return false end
     local rows = Former.savedRows(source.lines(), Former.owner(character))
     local data = Safe.call(character, "getModData")
-    local complete = true
     for _, old in ipairs(Former.savedKeys) do
         local name = Former.name(old)
         if State.get(character, name) == nil then
             local value = rows[old]
             if value == nil and type(data) == "table" then value = data[old] end
-            if value ~= nil then
-                local ok, written = State.set(character, name, value, { now = true })
-                if not (ok and written) then complete = false end
-            end
+            if value ~= nil then State.set(character, name, value, { now = true }) end
         end
     end
-    return complete
+    return State.flush() == true
 end
 
 local function importOpened(source, ctx)
@@ -405,36 +505,94 @@ local function importOpened(source, ctx)
     return Store.save(path, ledgerOfDoors) == true
 end
 
--- What the mod data kept only there (and an older Saved's adoption) moves to the new key names.
-local function copyMirrorKeys(character)
+-- Whether the former files hold anything for this survivor (their rows start with the former owner string).
+local function formerRows(character)
+    local owner = Former.owner(character)
+    for _, path in ipairs({ "AutoMindful/saved.txt", "AutoMindful/opened.txt" }) do
+        for _, line in ipairs(linesOf(path) or {}) do
+            if line:sub(1, #owner + 1) == owner .. "\t" then return true, owner end
+        end
+    end
+    return false, owner
+end
+
+local mirrored = setmetatable({}, { __mode = "k" })
+local owes = setmetatable({}, { __mode = "k" })
+
+-- What the mod data kept only there (and an older Saved's adoption) moves to the new key names. It needs no key, so it is done
+-- as soon as the character is there, before anything reads or makes the new ones; the record (once the keys are known) stops a
+-- later session copying it again.
+function Legacy.mirror(character)
+    if character == nil or mirrored[character] then return end
+    local world, characterKey = Owner.world(), Owner.character(character)
+    local have = world and characterKey and recordOf()
+    if have and have["file:autopilot.mirror@" .. world .. "/" .. characterKey] then mirrored[character] = true return end
     local data = Safe.call(character, "getModData")
     if type(data) ~= "table" then return end
+    mirrored[character] = true
     for _, old in ipairs(Former.mirrorKeys) do
         local new = "SecondNature" .. Former.name(old)
         if data[new] == nil and data[old] ~= nil then data[new] = data[old] end
     end
 end
 
+-- Whether a survivor's migration is still to come and the former files hold something for them: what the module decides once,
+-- such as the job to carry on with, waits for it.
+function Legacy.waiting(character)
+    if character == nil or settled[character] then return false end
+    if owes[character] == nil then
+        if Owner.world() == nil or Owner.character(character) == nil then
+            -- The survivor's name is not known yet, so whose rows these are is not either: any row could be theirs.
+            local lines = linesOf("AutoMindful/saved.txt")
+            owes[character] = lines ~= nil and #lines > 0
+        else
+            owes[character] = (formerRows(character))
+        end
+    end
+    return owes[character]
+end
+
 function Legacy.character(character)
     if character == nil then return true end
+    Legacy.mirror(character)
     if settled[character] then return true end
     local world, characterKey = Owner.world(), Owner.character(character)
     if not world or not characterKey then return false end
-    copyMirrorKeys(character)
+    local done = recordOf()
+    if not done then return false end
+    -- A game that is new, and a world other than the one the former rows were first carried to, have none of them: a recreated
+    -- save or a new survivor with the same names is not the one the former files knew.
+    local rows, owner = formerRows(character)
+    local claim = done["claim:" .. owner]
+    if done["world:" .. world] == "new" or (claim ~= nil and claim ~= world) then
+        settled[character] = true
+        return true
+    end
     local ctx = { world = world, character = character, characterKey = characterKey, playerKey = Owner.player(character) }
     registered.autopilot = registered.autopilot or {}
     registered.autopilot.saved = registered.autopilot.saved or importSaved
     registered.autopilot.opened = registered.autopilot.opened or importOpened
     local all = run("character", ctx)
     local playerAll = run("player", ctx)
-    if all and playerAll then settled[character] = true end
+    if all and playerAll then
+        local ids = { "file:autopilot.mirror@" .. world .. "/" .. characterKey }
+        local values = {}
+        if rows and claim == nil then
+            ids[#ids + 1] = "claim:" .. owner
+            values["claim:" .. owner] = world
+        end
+        if not record(ids, values) then return false end
+        settled[character] = true
+    end
     return all and playerAll
 end
 
 -- A fresh start, for tests: forget what this session read.
 function Legacy.reset()
-    items, ledger, registered = nil, nil, {}
+    items, ledger, registered, ours = nil, nil, {}, {}
     settled = setmetatable({}, { __mode = "k" })
+    mirrored = setmetatable({}, { __mode = "k" })
+    owes = setmetatable({}, { __mode = "k" })
 end
 
 return Legacy

@@ -113,3 +113,21 @@ for _, invalid in ipairs({false,0,-1,5.9,99,"missing",0/0,math.huge}) do
     assert(Options.minimumTier("rotation","yoga")==0, "bad stored value must switch off")
 end
 print("PASS six separate native combo definitions, stable ordering and highest-tier defaults that preserve explicit No minimum")
+
+-- A session override of a choice is what Autopilot behaves by and what the window shows (Settings.get, not the stored position).
+do
+    local Settings = require "SecondNature/Core/Data/Settings"
+    assert(Options.outdoorTrips() == "quiet" and Options.choiceIndex("outdoorTrips") == 1, "stored default")
+    Settings.override("autopilot.outdoorTrips", "never")
+    assert(Options.outdoorTrips() == "never", "behaviour follows the override")
+    assert(Options.choiceIndex("outdoorTrips") == 2 and Options.choice("outdoorTrips").id == "never", "and the window shows it")
+    Settings.override("autopilot.recoveryAway", "10")
+    assert(Options.awayMs() == 600000, "a numeric choice too")
+    Settings.override("autopilot.cappedYogaZenTier", "1")
+    assert(Options.minimumTier("capped", "yoga") == 1, "and a tier")
+    Settings.override("autopilot.outdoorTrips", nil)
+    Settings.override("autopilot.recoveryAway", nil)
+    Settings.override("autopilot.cappedYogaZenTier", nil)
+    assert(Options.outdoorTrips() == "quiet", "taken away, the stored one is back")
+    print("PASS an override of a choice is what Autopilot uses and shows")
+end

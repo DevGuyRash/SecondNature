@@ -28,7 +28,7 @@ Files under `Zomboid/Lua/SecondNature/autopilot/` (each `Store` file is two copi
 
 ## Migration from the former mods
 
-`Core/Data/Legacy` copies each former mod's data into the new names and records what it copied in `Zomboid/Lua/SecondNature/legacy.txt`, after the new copy is written, so nothing is copied twice and an interrupted copy is retried. It never deletes or changes the former files, so a player who goes back to a former mod still has their data there. A module whose former mod is still enabled stays off and is not migrated until that mod is removed.
+`Core/Data/Legacy` copies each former mod's data into the new names and records what it copied in `Zomboid/Lua/SecondNature/legacy.txt`, after the new copy is written, so nothing is copied twice and an interrupted copy is retried. It never deletes or changes the former files, so a player who goes back to a former mod still has their data there. A module whose former mod is still enabled stays off and is not migrated until that mod is removed. The first publication of Autopilot, under the mod id `AutoMindful` (before 0.7), counts as a former mod for it.
 
 Migration runs in three steps, each as early as its data allows:
 

@@ -243,10 +243,10 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("legacy-autopilot", "legacy_autopilot.lua")) + CORE_SUITES:
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("legacy-autopilot", "legacy_autopilot.lua"), ("receipt-durable", "receipt_durable.lua"), ("resume-waits", "resume_waits.lua")) + CORE_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
-                                  "core/data/settings.lua", "core/data/legacy.lua", "legacy_autopilot.lua"):
+                                  "core/data/settings.lua", "core/data/legacy.lua", "legacy_autopilot.lua", "core/runtime/boot.lua"):
             suite.append(str(game.expanduser().resolve() / "media"))
         elif game and reference_root and script == "hygiene_care.lua":
             suite.extend((str(game.expanduser().resolve() / "media"), str(reference_root)))
@@ -342,12 +342,13 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
                                      ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"),
-                                     ("native-legacy-autopilot", "legacy_autopilot.lua"))\
+                                     ("native-legacy-autopilot", "legacy_autopilot.lua"), ("native-receipt-durable", "receipt_durable.lua"),
+                                     ("native-resume-waits", "resume_waits.lua"))\
                                      + tuple(("native-" + name, script) for name, script in CORE_SUITES) \
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "core/data/settings.lua", "core/data/legacy.lua", "legacy_autopilot.lua") else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "core/data/settings.lua", "core/data/legacy.lua", "legacy_autopilot.lua", "core/runtime/boot.lua") else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":

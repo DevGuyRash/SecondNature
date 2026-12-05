@@ -6,9 +6,9 @@ local Former = {}
 -- Mod Options pages, and the module each became. Autopilot's page was this mod's own, `AutoMindful`.
 Former.pages = { AutoMindful = "autopilot", LootBox = "logistics", ZedWatch = "defense", KnoxAtlas = "map" }
 
--- The former mod ids that are separate mods (the module is off while one is enabled). `AutoMindful` was this mod's own old
--- id, never a conflict.
-Former.mods = { logistics = "LootBox", defense = "ZedWatch", map = "KnoxAtlas" }
+-- The former mod ids that are separate mods (the module is off while one is enabled). Autopilot's is the id the mod was first
+-- published under, before 0.7, and may still be installed beside this one.
+Former.mods = { autopilot = "AutoMindful", logistics = "LootBox", defense = "ZedWatch", map = "KnoxAtlas" }
 
 -- Option ids that changed their name on the way: `[module][former id] = new id`. None did.
 Former.renames = {}

@@ -188,6 +188,73 @@ Hooks.off("alpha")
 events.fire("OnKeyPressed", 41)
 eq(custom, 1, "a module that is off gets no key")
 
+-- What is on the disk -------------------------------------------------------------------------------------------------------
+Settings.set("alpha.radius", 13)
+local disk = Settings.onDisk({ "alpha.radius", "alpha.mode", "alpha.open" })
+check(disk["alpha.radius"] and disk["alpha.mode"], "an option whose value the file holds says so")
+page.dict["alpha.radius"]:setValue(14)
+eq(Settings.onDisk({ "alpha.radius" })["alpha.radius"], false, "a value that is only in memory is not on the disk")
+game.broken = "ModOptions"
+Settings.set("alpha.radius", 15)
+eq(Settings.onDisk({ "alpha.radius" })["alpha.radius"], false, "nor one the game could not write")
+game.broken = nil
+Settings.save()
+eq(Settings.onDisk({ "alpha.radius" })["alpha.radius"], true, "until it is")
+eq(Settings.index("alpha.mode"), 3, "(the position in force)")
+Settings.override("alpha.mode", "low")
+eq(Settings.index("alpha.mode"), 1, "an override is the position in force too")
+Settings.override("alpha.mode", nil)
+
+-- A key binding carried over keeps its alternate key and modifiers ------------------------------------------------------------
+check(Settings.setExtra("alpha.open", { alt = 34, ctrl = true }), "extras are stored")
+Settings.set("alpha.open", 33)
+local seenKeys, ctrlDown = {}, false
+function isCtrlKeyDown() return ctrlDown end
+Hooks.enable("alpha")
+Settings.onKey("alpha.open", function(_, key) seenKeys[#seenKeys + 1] = key end)
+players = { [0] = D.player({ num = 0 }) }
+events.fire("OnKeyPressed", 33)
+eq(#seenKeys, 0, "the binding asks for Ctrl: the key alone is not it")
+ctrlDown = true
+events.fire("OnKeyPressed", 33)
+events.fire("OnKeyPressed", 34)
+eq(table.concat(seenKeys, ","), "33,34", "with Ctrl, the key and its alternate are")
+Settings.set("alpha.open", 0)
+events.fire("OnKeyPressed", 34)
+eq(#seenKeys, 3, "unbound (0) with an alternate: the alternate still works")
+check(Settings.setExtra("alpha.open", nil), "and are taken away")
+events.fire("OnKeyPressed", 34)
+eq(#seenKeys, 3, "unbound is unbound")
+isCtrlKeyDown = nil
+
+-- A module that is switched off, or whose former mod is enabled, has no section and no keys on the page ------------------------
+PZAPI.ModOptions.Data, PZAPI.ModOptions.Dict, PZAPI.ModOptions.OtherOptions = {}, {}, {}
+game.files["ModOptions.ini"] = "tickbox|SecondNature|modules.beta|false\r\ntickbox|SecondNature|beta.on|false\r\n"
+    .. "keybind|SecondNature|beta.key|44\r\ntickbox|SecondNature|modules.alpha|true\r\n"
+package.loaded["SecondNature/Core/Data/Settings"] = nil
+Settings = require "SecondNature/Core/Data/Settings"
+local both = { { id = "alpha", title = "Alpha", settings = { { id = "x", kind = "tick", default = true, label = "X" } } },
+    { id = "beta", title = "Beta", settings = { { id = "on", kind = "tick", default = true, label = "On" },
+        { id = "key", kind = "key", default = 0, label = "Key" } } },
+    { id = "gamma", title = "Gamma", settings = { { id = "g", kind = "key", default = 0, label = "G" } } } }
+Settings.register(both, { conflict = function(id) if id == "gamma" then return "FormerGamma" end end })
+local hiddenPage = PZAPI.ModOptions:getOptions("SecondNature")
+check(hiddenPage.dict["modules.beta"] and hiddenPage.dict["modules.gamma"], "every module keeps its switch")
+eq(hiddenPage.dict["beta.on"], nil, "a module switched off in the file has no options on the page")
+eq(hiddenPage.dict["beta.key"], nil, "and its key is not among the game's keys")
+eq(hiddenPage.dict["gamma.g"], nil, "nor is one whose former mod is enabled")
+check(hiddenPage.dict["alpha.x"], "a module that is on does")
+local titles = {}
+for _, item in ipairs(hiddenPage.data) do if item.type == "title" then titles[#titles + 1] = item.name end end
+eq(table.concat(titles, ","), "Alpha", "only its section is titled")
+PZAPI.ModOptions:load()
+eq(Settings.get("modules.beta"), false, "the switch is read from the file")
+-- The game's own save (not ours) keeps the hidden module's saved lines, each on a line of its own.
+PZAPI.ModOptions:save()
+local saved = game.files["ModOptions.ini"]
+check(saved:find("tickbox|SecondNature|beta.on|false\r\n", 1, true) and saved:find("keybind|SecondNature|beta.key|44\r\n", 1, true),
+    "the saved values of a module that is off are still in the file, whole")
+
 -- Without the page (a build without Mod Options): values live in memory ---------------------------------------------------
 PZAPI = nil
 package.loaded["SecondNature/Core/Data/Settings"] = nil

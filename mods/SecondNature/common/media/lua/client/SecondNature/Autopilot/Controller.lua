@@ -812,6 +812,12 @@ function Controller.canShareMindfulnessWatch(state,phase)
 end
 
 local function ownBatch(player, state, phase, message, addActions)
+    -- What a receipt covers is on the disk before the action that changes it is queued (Receipt.durable): when the write
+    -- failed, nothing is queued and the next try writes it again.
+    if not Receipt.durable(player) then
+        Log.event(player, "queue.refused", "phase", phase, "intent", message, "why", "the receipt could not be written")
+        return false
+    end
     local before = {}
     for _, action in ipairs(queueFor(player)) do before[action] = true end
     local mask = (phase=="drinking" or phase=="eating") and MaskRestore.capture(player) or nil
@@ -6793,6 +6799,12 @@ function Controller.resumeAfterLoad(player)
     if now>=at.at and now-at.at<resumeAfterMs*2^at.tries then return end
     if player:isAsleep() then at.at=now; return end
     if player:isDead() then resumed[player]=true; return end
+    -- Chosen once, and so not before the survivor's former values have come over (on a server their keys can take a while;
+    -- two minutes at most): the job they left running may be among them.
+    if not at.chosen and require("SecondNature/Core/Data/Legacy").waiting(player) then
+        at.waitedFrom = at.waitedFrom or now
+        if now-at.waitedFrom<120000 then return end
+    end
     -- Chosen once: the rejoin's word is used up when read.
     if not at.chosen then at.mode, at.tier, at.why = resumeChoice(player); at.chosen=true end
     if not at.mode then resumed[player]=true; return end
@@ -6865,10 +6877,13 @@ local function onPlayerUpdate(player)
     local owedCheck = false
     if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
         require "SecondNature/Autopilot/Keys"
+        -- The former mod data keys are copied before anything reads or makes the new ones.
+        require("SecondNature/Core/Data/Legacy").mirror(player)
         local ready = require("SecondNature/Core/Data/State").restore(player)
             and require("SecondNature/Core/Data/Legacy").character(player)
         owedCheck = receiptsLoaded[player] == nil or ready
-        receiptsLoaded[player] = ready and true or "late"
+        -- (Not done yet: when it was first tried, for how long the job to carry on with may wait for it.)
+        receiptsLoaded[player] = ready and true or receiptsLoaded[player] or getTimestampMs()
     end
     -- Bags set down before a reload still go back on, and stay safe meanwhile.
     if not bagsLoaded[player] and player:isLocalPlayer() then
@@ -6958,6 +6973,7 @@ local function adopt(player, state, action)
     return true
 end
 
+Controller.ownBatch = ownBatch
 Runner.bind({ownBatch=ownBatch, loanFor=loanFor, supply=supply, beginExcursion=beginExcursion, planDone=Controller.planDone, adopt=adopt,
     readBook=Controller.readBook, entryGate=Controller.entryGate, trainEntry=Controller.trainEntry, idleHeld=Controller.idleHeld,
     permitIdle=function(player,state,now) return Recovery.permit(player,state,"idle",now) end})

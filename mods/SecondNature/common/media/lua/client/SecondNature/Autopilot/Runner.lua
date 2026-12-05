@@ -12,7 +12,8 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Options = require "SecondNature/Autopilot/Options"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
-local Coexist = require "SecondNature/Autopilot/Coexist"
+local Body = require "SecondNature/Core/Body/Body"
+local Control = require "SecondNature/Core/Body/Control"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Books = require "SecondNature/Autopilot/Books"
 local Shelter = require "SecondNature/Autopilot/Shelter"
@@ -171,7 +172,7 @@ local function context(player, state, plan, def, at)
         adopt = function(action) return P.adopt(player, state, action) end,
         -- A chain of actions that makes its next link inside the game's queue asks first: Auto All's own job may have
         -- taken the survivor in the meantime, and this plan then queues nothing beside it.
-        mayContinue = function() return not Coexist.owner(player) end}
+        mayContinue = function() return not Control.external(Body.of(player)) end}
 end
 
 -- ------------------------------------------------------------------ choosing
@@ -503,7 +504,7 @@ function Runner.restore(player, state, at, keep, only)
     -- Another automation holds the survivor (Auto All's trainer between two batches): put things back after it.
     -- That is waiting, not having nothing to do: the caller holds everything else meanwhile.
     local receipts = Receipt.read(player).receipts
-    if Coexist.owner(player) then
+    if Control.external(Body.of(player)) then
         local owed = false
         for _ in pairs(receipts) do owed = true end
         for _, loan in ipairs(state.loans) do if loan.plan and loan.held then owed = true end end
@@ -698,7 +699,7 @@ end
 -- In place and quiet: only what makes a gun ready again in a second or two (the original
 -- magazine back in), for when a zombie comes into view. True when it queued something.
 function Runner.reseat(player, state, at)
-    if Coexist.owner(player) then return false end
+    if Control.external(Body.of(player)) then return false end
     local receipts = Receipt.read(player).receipts
     for id, record in pairs(receipts) do
         local def = Registry.get(id)

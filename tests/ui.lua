@@ -284,11 +284,12 @@ local Window, WorldMenu, Options = SecondNature.autopilot.UI, SecondNature.autop
 local Preferences = require "SecondNature/Autopilot/Preferences"
 
 do
-    local presence=require "SecondNature/Autopilot/Presence"
-    presence.touch(player,now-15000)
-    assert(presence.away(player,now),"the normal away delay elapsed")
+    local Presence, body = require "SecondNature/Core/Body/Presence", require("SecondNature/Core/Body/Body").of(player)
+    local at = now
+    now = at - 15000; Presence.observe(body, "key"); now = at
+    assert(Presence.level(body) == "away","the normal away delay elapsed")
     for _,handle in ipairs(Events.OnMouseWheel.handlers) do handle(1) end
-    assert(not presence.away(player,now),"scrolling an open panel hands control back")
+    assert(Presence.level(body) ~= "away","scrolling an open panel hands control back")
 end
 
 local function rows(window, kind)

@@ -71,10 +71,9 @@ end
 
 -- The seconds left, and what is left of the whole as a fraction (1 down to 0). "I am here" is the same as a key.
 function Banner.countdown(player, seconds, fraction)
-    local Presence = require "SecondNature/Autopilot/Presence"
     show("countdown", "Zombies nearby",
         "Press any key within " .. seconds .. " second" .. (seconds == 1 and "" or "s") .. " or Second Nature will log off to keep the survivor safe.",
-        colors.bad, fraction, "I am here", function() Presence.touch(player, getTimestampMs()) end)
+        colors.bad, fraction, "I am here", function() require("SecondNature/Core/Body/Presence").observe(require("SecondNature/Core/Body/Body").of(player), "key") end)
 end
 
 -- The note a log-off left, shown once on the next load.

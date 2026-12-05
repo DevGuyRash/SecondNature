@@ -39,12 +39,9 @@ end
 
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 
--- Is the player away? Presence needs the game's option screen, so it is read when asked for; if it cannot
--- be, nobody is trusted to be watching.
-local function awayNow(player, now)
-    local ok, Presence = pcall(require, "SecondNature/Autopilot/Presence")
-    if not ok or type(Presence) ~= "table" or type(Presence.away) ~= "function" then return true end
-    local good, value = pcall(Presence.away, player, now)
+-- Is the player away (Core/Body/Presence)? If it cannot be read, nobody is trusted to be watching.
+local function awayNow(player)
+    local good, value = pcall(function() return require("SecondNature/Core/Body/Presence").level(require("SecondNature/Core/Body/Body").of(player)) == "away" end)
     return not good or value == true
 end
 

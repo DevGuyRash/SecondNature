@@ -5,7 +5,7 @@ SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 SecondNatureContractHarnessOnly=nil
 local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
-local N,O,Presence=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/Options",require "SecondNature/Autopilot/Presence"
+local N,O,Presence=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/Options",SecondNatureTest.presence
 local Facts=require "SecondNature/Autopilot/WellnessFacts"
 for key,value in pairs(T.presencePolicy) do Presence.policy[key]=value end
 function getModInfoByID() return {getModVersion=function() return Facts.version end} end

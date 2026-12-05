@@ -11,7 +11,7 @@ if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts
 SecondNatureContractHarnessOnly = nil
 local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
 local Options = require "SecondNature/Autopilot/Options"
-local Presence = require "SecondNature/Autopilot/Presence"
+local Presence = SecondNatureTest.presence
 local Recovery = require "SecondNature/Autopilot/Recovery"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Registry = require "SecondNature/Autopilot/Registry"
@@ -97,7 +97,9 @@ function ISBaseTimedAction.new(class, character)
 end
 function ISBaseTimedAction.stop(action) return action.stockStop(action) end
 function ISBaseTimedAction.perform(action) return action.stockPerform(action) end
-Vector2 = {new = function(x, y) return {x = x, y = y} end}
+Vector2 = {new = function(x, y)
+    return {x = x, y = y, set = function(self, nx, ny) self.x, self.y = nx, ny return self end}
+end}
 -- A survivor in a world: standing at (x, y), rested, at the given levels. The character calls Movement and the Runner make.
 local function survivor(spec)
     spec = spec or {}
@@ -166,7 +168,13 @@ local function frame(p, seconds)
         if p.autoWalk and p.autoDirection and not a.stopped and head(p) == a then
             local speed = p.forceRun and RUN or WALK
             if p.forceAim then speed = 1.1 end
-            p.x, p.y = p.x + p.autoDirection.x * speed * seconds, p.y + p.autoDirection.y * speed * seconds
+            -- The auto-walk direction is an input vector: the engine walks the world direction (in.y + in.x, in.y - in.x)
+            -- (IsoPlayer, as Core/Body/Control documents), normalised.
+            local ix, iy = p.autoDirection.x, p.autoDirection.y
+            local wx, wy = iy + ix, iy - ix
+            local length = math.sqrt(wx * wx + wy * wy)
+            if length > 0 then wx, wy = wx / length, wy / length end
+            p.x, p.y = p.x + wx * speed * seconds, p.y + wy * speed * seconds
             p.running = p.forceRun == true
             p.aiming = p.forceAim == true and (a.frames or 0) % 6 == 0
             a.frames = (a.frames or 0) + 1

@@ -12,7 +12,7 @@ package.loaded["SecondNature/Autopilot/Supplies"] = {scoutProbe = function()
 end, literatureInfo = function() return false end}
 package.loaded["SecondNature/Autopilot/Fluids"] = {inspect = function() return {} end}
 local away = true
-package.loaded["SecondNature/Autopilot/Presence"] = {away = function() return away end}
+package.loaded["SecondNature/Core/Body/Presence"] = {level = function() return away and "away" or "present" end}
 local setting = {trips = "quiet", quietly = true, vehicles = 10, buildings = false, distance = 15, area = "rooms",
     scope = "building", up = nil, down = nil}
 package.loaded["SecondNature/Autopilot/Options"] = {

@@ -1,5 +1,5 @@
 -- What Autopilot does when nothing needs doing: every need met, no danger,
--- and nobody at the controls for a while (Presence.policy.idle, or away).
+-- and nobody at the controls for a while (Recovery.waitMs.idle, or away).
 -- Quick and timely first, long last: eat and drink before night; build
 -- Mindfulness before stress, panic, pain or hunger come; keep carried bottles
 -- full; read skill books (for the plan's skills, then those trained by hand lately, then any in reach; a read

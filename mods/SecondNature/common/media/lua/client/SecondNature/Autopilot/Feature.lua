@@ -15,7 +15,7 @@ function Feature.install()
     local Hooks = require "SecondNature/Core/Runtime/Hooks"
     local Settings = require "SecondNature/Core/Data/Settings"
     local Log = require "SecondNature/Core/Runtime/Log"
-    local Presence = require "SecondNature/Autopilot/Presence"
+    local Presence = require "SecondNature/Core/Body/Presence"
     local Window = require "SecondNature/Autopilot/Window"
     local WorldMenu = require "SecondNature/Autopilot/WorldMenu"
     local ItemMenu = require "SecondNature/Autopilot/ItemMenu"
@@ -36,6 +36,8 @@ function Feature.install()
     require "XpSystem/ISUI/ISHealthPanel"
 
     Log.module("autopilot"):setLevel(Options.logLevel)
+    -- "Counts you as away after" is the away threshold of Core/Body/Presence.
+    Presence.config.awayMs = function() return Options.awayMs() end
 
     -- What the job runs on: the Controller's events, the kitchen watch, the book poll, the end-of-job card, the
     -- shelter ladder.
@@ -58,7 +60,8 @@ function Feature.install()
     Autocook.hookManual()
     WorldMenu.install()
 
-    local function input() Presence.key(getTimestampMs()) end
+    -- A key or the mouse wheel is somebody at the controls (the keyboard's player): Presence samples the rest each frame.
+    local function input() Presence.input("key") end
     Hooks.on("autopilot", "OnFillWorldObjectContextMenu", Autocook.fill, "autocook.menu", {rest = false})
     Hooks.on("autopilot", "OnFillWorldObjectContextMenu", VehicleWork.fill, "vehicle.menu", {rest = false})
     Hooks.on("autopilot", "OnFillWorldObjectContextMenu", WorldMenu.fill, "world.menu", {rest = false})

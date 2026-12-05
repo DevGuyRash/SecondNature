@@ -21,7 +21,8 @@ local Danger = require "SecondNature/Autopilot/Danger"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
-local Presence = require "SecondNature/Autopilot/Presence"
+local Presence = require "SecondNature/Core/Body/Presence"
+local Body = require "SecondNature/Core/Body/Body"
 local Registry = require "SecondNature/Autopilot/Registry"
 
 local Shelter = {}
@@ -118,7 +119,7 @@ end
 function Shelter.entryHeld(player, def, now)
     if not def or def.exposure == nil or def.exposure == "still" then return nil end
     if Shelter.setting() ~= "still" then return nil end
-    if Presence.level(player, now) ~= "away" then return nil end
+    if Presence.level(Body.of(player)) ~= "away" then return nil end
     return "Waits while you are away: this is " .. (def.exposure == "outdoor" and "outdoor work" or "work on the move")
         .. " and \"Keep still only\" is chosen."
 end
@@ -259,8 +260,8 @@ function Shelter.othersHere(player, now)
     for index = 0, count - 1 do
         local other = read(function() return getSpecificPlayer(index) end, nil)
         if other and other ~= player and not read(function() return other:isDead() end, false) then
-            pcall(Presence.observe, other, now)
-            if Presence.level(other, now) ~= "away" then return true end
+            pcall(Presence.sample, Body.of(other))
+            if Presence.level(Body.of(other)) ~= "away" then return true end
         end
     end
     return false
@@ -275,7 +276,7 @@ function Shelter.logOff(player, state, now, why, rung)
     if Shelter.othersHere(player, now) then return false end
     if not m.announced then
         m.announced = true
-        log:headline("shelter.logoff", {"why", why, "rung", rung, "doing", doing(state), "setting", Shelter.setting(), "presence", Presence.level(player, now)}, player)
+        log:headline("shelter.logoff", {"why", why, "rung", rung, "doing", doing(state), "setting", Shelter.setting(), "presence", Presence.level(Body.of(player))}, player)
         Alerts.raise(player, "logoff", "Zombies are close and nobody is here. Logging off now to keep the survivor safe.", now, true)
         banner("hide")
     end
@@ -331,9 +332,9 @@ function Shelter.tick(player, state, now)
     elseif m.lastEngaged and (now < m.lastEngaged or now - m.lastEngaged > Shelter.gapMs) then
         m.engagedAt, m.lastEngaged = nil, nil
     end
-    local presence = Presence.level(player, now)
+    local presence = Presence.level(Body.of(player))
     -- A countdown on show runs its 15 seconds even if the away time passes meanwhile; only an AFK click skips it.
-    if m.countdown and presence == "away" and not Presence.pinned(player) then presence = "unsure" end
+    if m.countdown and presence == "away" and not Presence.pinned(Body.of(player)) then presence = "unsure" end
     local exposure, def = Shelter.exposure(state)
     local setting = Shelter.setting()
     -- A moving or outdoor activity already running pauses once when the player goes away with Keep still only.
@@ -406,7 +407,7 @@ end
 -- A key counts as someone being there, while the countdown is up.
 function Shelter.key()
     local player = getSpecificPlayer and getSpecificPlayer(0)
-    if player and mind[player] and mind[player].countdown then Presence.key(getTimestampMs()) end
+    if player and mind[player] and mind[player].countdown then Presence.observe(Body.of(player), "key") end
 end
 
 -- ------------------------------------------------------------- the next load

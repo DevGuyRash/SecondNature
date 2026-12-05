@@ -9,6 +9,7 @@ package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.pat
 
 local blank
 blank = setmetatable({}, {__index = function() return blank end, __call = function() return blank end})
+local luaRequire = require
 require = function() end
 function isClient() return false end
 function isServer() return false end
@@ -51,7 +52,10 @@ stock("client/TimedActions/ISInventoryTransferAction.lua")
 local RealTransfer = ISInventoryTransferAction
 ISInventoryTransferAction = DoubleTransfer
 stock("shared/TimedActions/ISDropWorldItemAction.lua")
+-- Second Nature's own file, with its core requires (Core/Body/Actions and Body) loaded for real.
+require = luaRequire
 local ActionYield = assert(loadfile("mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/ActionYield.lua"))()
+require = function() end
 
 -- ------------------------------------------------------------------ doubles
 local function list(values)

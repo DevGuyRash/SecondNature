@@ -36,7 +36,8 @@ local FirstAid = setmetatable({}, {__index = function(_, key) return require("Se
 local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
-local Presence = require "SecondNature/Autopilot/Presence"
+local Presence = require "SecondNature/Core/Body/Presence"
+local Body = require "SecondNature/Core/Body/Body"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Roam = require "SecondNature/Autopilot/Roam"
 local State = require "SecondNature/Core/Data/State"
@@ -290,7 +291,7 @@ end
 function GlassLoop.stopReason(player, round, state, at)
     if not running(state) then return "First Aid is not running any more" end
     if not Options.glassLoop() then return "the glass loop was turned off" end
-    if Presence.away(player, at) then return "you are away from the controls" end
+    if Presence.level(Body.of(player)) == "away" then return "you are away from the controls" end
     local level, why = Danger.read(player)
     if level ~= "clear" then return why end
     local health = GlassLoop.health(player)
@@ -338,7 +339,7 @@ local function exitStep(player, state, queue, at, round)
     local head = queue[1]
     if head then
         -- Its own work (a pull, a walk) stops at once; something the player started is waited for.
-        if state and head.secondNatureOwner == state then ISTimedActionQueue.clear(player) else return true end
+        if state and require("SecondNature/Core/Body/Actions").mine(head, "autopilot") then ISTimedActionQueue.clear(player) else return true end
     end
     local inventory = player:getInventory()
     for _, worn in ipairs(round.worn or {}) do
@@ -428,7 +429,7 @@ end
 function GlassLoop.ready(player, at)
     -- Turned off: no reason of its own, so the card tells what the other practice waits for.
     if not Options.glassLoop() then return nil end
-    if Presence.away(player, at) then return nil, "The glass loop runs only while you are at the controls" end
+    if Presence.level(Body.of(player)) == "away" then return nil, "The glass loop runs only while you are at the controls" end
     local level, why = Danger.read(player)
     if level ~= "clear" then return nil, "Waits: " .. why end
     if CharacterTrait and CharacterTrait.HEMOPHOBIC and player:hasTrait(CharacterTrait.HEMOPHOBIC) then

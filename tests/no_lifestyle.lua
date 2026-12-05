@@ -4,7 +4,7 @@ SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 SecondNatureContractHarnessOnly=nil
 local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
-local Presence=require "SecondNature/Autopilot/Presence"
+local Presence = SecondNatureTest.presence
 for key,value in pairs(T.presencePolicy) do Presence.policy[key]=value end
 function getGameSpeed() return 1 end
 BehaviorResult={Failed="Failed",Succeeded="Succeeded"}

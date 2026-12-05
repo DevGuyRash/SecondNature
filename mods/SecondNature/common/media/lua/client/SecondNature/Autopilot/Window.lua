@@ -12,6 +12,8 @@ local Options = require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"
 local Registry = require "SecondNature/Autopilot/Registry"
 local Kit = require "SecondNature/Core/UI/Kit"
+local Shell = require "SecondNature/Core/UI/Kit/Window"
+local Num = require "SecondNature/Core/Lang/Num"
 local Menu = require "SecondNature/Core/UI/Menu"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
@@ -32,13 +34,11 @@ Window.Host = Host
 local colors = Theme.colors
 local refreshMs = 500
 
-local function clamp(value, low, high) return math.max(low, math.min(value, high)) end
-
--- The sizes the window was always made at, from the font: never narrower than its tabs, so Settings stays inside.
-local function sizes()
+-- The sizes the window was always made at, from the font: never narrower than its tabs, so Settings stays inside; never
+-- wider or taller than the player's part of a split screen.
+local function sizes(playerNum)
     local line = Theme.line()
-    local core = getCore()
-    local screenW, screenH = core:getScreenWidth(), core:getScreenHeight()
+    local _, _, screenW, screenH = Shell.viewport(playerNum)
     local tabs = 12
     for _, view in ipairs(Views.order) do tabs = tabs + Theme.width(view.title) + line + 2 end
     return {line = line, screenW = screenW, screenH = screenH,
@@ -119,7 +119,7 @@ local function create(player)
     -- A width the player chose, kept when only the height went back to fitting.
     host.keepWidth = host.geometry.width ~= nil and host.geometry.height == nil or nil
     RowKinds.install()
-    local m = sizes()
+    local m = sizes(index)
     local scale = math.max(1, Theme.metrics().smallH / 18)
     local tabs = {}
     for _, view in ipairs(Views.order) do tabs[#tabs + 1] = {id = view.id, title = view.title, right = view.id == "settings"} end
@@ -157,13 +157,17 @@ local function create(player)
     })
     local window = host.window
     host.defaultWidth = math.floor(m.width / scale * scale)
-    -- Binding the window's key: while it waits for one, every key is the window's.
+    -- Binding the window's key: while it waits for one, every key of this window's player is the window's (in split screen,
+    -- another player's keys stay theirs).
     local press, release, consumed = window.onKeyPress, window.onKeyRelease, window.isKeyConsumed
-    window.onKeyPress = function(self, key) if host.capturing then return end return press(self, key) end
-    window.onKeyRelease = function(self, key) if host.capturing then return host:captureKey(key) end return release(self, key) end
+    window.onKeyPress = function(self, key) if host.capturing and self:keyboardMine() then return end return press(self, key) end
+    window.onKeyRelease = function(self, key)
+        if host.capturing and self:keyboardMine() then return host:captureKey(key) end
+        return release(self, key)
+    end
     window.isKeyConsumed = function(self, key)
         if host.consumed == key then host.consumed = nil; return true end
-        if host.capturing then return true end
+        if host.capturing and self:keyboardMine() then return true end
         return consumed(self, key)
     end
     return host
@@ -353,7 +357,9 @@ function Host:copyReport()
     self:invalidate()
 end
 
+-- Waiting for a key starts only for the player who has the keyboard; a second call stops waiting.
 function Host:beginCapture()
+    if not self.capturing and not self.window:keyboardMine() then return end
     self.capturing, self.keyTaken = not self.capturing or nil, nil
     self:invalidate()
 end
@@ -408,25 +414,25 @@ end
 
 local supplyViews = {now = true, supplies = true}
 
--- Grows the window to its rows (until the player chose a size) and keeps it on the screen while nobody holds it.
+-- Grows the window to its rows (until the player chose a size) and keeps it on the player's part of the screen while
+-- nobody holds it.
 function Host:fit(reset)
     local window = self.window
     -- The font may have changed since the window was made: never narrower than the tabs, and an unsized window keeps the
     -- width the font gives.
-    local m = sizes()
-    window.minimumWidth = math.max(m.minWidth, window.tabs and window.tabs:minWidth() + 2 or 0)
+    local m = sizes(window.player)
+    window.minimumWidth = math.min(math.max(m.minWidth, window.tabs and window.tabs:minWidth() + 2 or 0), m.screenW - 16)
     window.minimumHeight = m.minHeight
     self.defaultWidth = math.max(m.width, window.minimumWidth)
     if not window.mini then
-        local width = (window.userSized or self.keepWidth) and math.max(window.width, window.minimumWidth) or self.defaultWidth
+        local width = (window.userSized or self.keepWidth) and Num.clamp(window.width, window.minimumWidth, m.screenW) or self.defaultWidth
         if width ~= window.width then window:setWidth(width); window:layoutBody() end
     end
     window:fit(self.body.contentHeight, reset)
     if window.moving or (isMouseButtonDown and isMouseButtonDown(0) and window.resizeWidget and window.resizeWidget.resizing) then return end
-    local core = getCore()
-    local screenW, screenH = core:getScreenWidth(), core:getScreenHeight()
-    window:setX(clamp(window:getX(), 0, math.max(0, screenW - window.width)))
-    window:setY(clamp(window:getY(), 0, math.max(0, screenH - window.height)))
+    local left, top, screenW, screenH = Shell.viewport(window.player)
+    window:setX(Num.clamp(window:getX(), left, math.max(left, left + screenW - window.width)))
+    window:setY(Num.clamp(window:getY(), top, math.max(top, top + screenH - window.height)))
 end
 
 function Host:refresh()

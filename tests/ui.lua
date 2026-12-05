@@ -1151,8 +1151,28 @@ do
 end
 
 -- Two local players never see each other's window, menu or job.
+-- Split screen: player 2 has the right half, 450 pixels wide; the keyboard and mouse are player 1's (no controller).
+function getPlayerScreenLeft(index) return index == 1 and 450 or 0 end
+function getPlayerScreenTop() return 0 end
+function getPlayerScreenWidth() return 450 end
+function getPlayerScreenHeight() return screenH end
 local second = Window.open(player2)
 assert(second ~= window and second.player == player2 and Window.windows[1] == second)
+local sw = second.window
+assert(sw.x >= 450 and sw.x + sw.width <= 900 and sw.y >= 0 and sw.y + sw.height <= screenH,
+    "player 2's window is sized and placed in player 2's half: x " .. sw.x .. ", width " .. sw.width)
+sw:setX(800); second:invalidate(true)
+assert(sw.x + sw.width <= 900, "and kept inside it: x " .. sw.x .. ", width " .. sw.width)
+-- Waiting for a key is the keyboard owner's: player 2's window does not start, nor takes player 1's Escape.
+second:beginCapture()
+assert(not second.capturing, "player 2's window does not wait for player 1's keys")
+second.capturing = true
+sw:onKeyPress(Keyboard.KEY_ESCAPE)
+assert(not sw:isKeyConsumed(Keyboard.KEY_ESCAPE), "player 1's Escape is not consumed by player 2's window")
+sw:onKeyRelease(Keyboard.KEY_ESCAPE)
+assert(second.capturing and not sw:isKeyConsumed(Keyboard.KEY_ESCAPE), "nor taken as the binding's answer")
+second.capturing = nil
+getPlayerScreenLeft, getPlayerScreenTop, getPlayerScreenWidth, getPlayerScreenHeight = nil, nil, nil, nil
 local replacement = survivor(0)
 player = replacement
 assert(Window.open(replacement) ~= window and not window:isVisible(), "A new survivor gets a new window")

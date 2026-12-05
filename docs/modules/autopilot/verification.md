@@ -57,7 +57,7 @@ Cover these user journeys before a release:
 - Danger: a zombie in view while thirsty with a bottle carried, one chasing, a cut without a bandage, sitting in a parked car. Check the window text and the log's `guard`, `firstaid`, `alert` and `outlook` lines.
 - Leave the game with Recovery on and load in again. It starts by itself.
 - Check every tab at your own font size, the fitted height, a chosen size, and that the window position survives a restart. Confirm the shortcut opens and closes it and that Escape leaves it alone.
-- Open the newest `Lua/AutoMindful/log-N.txt` and follow one care trip from the decision to the measured relief.
+- Open the newest `Lua/SecondNature/log/autopilot/log-N.txt` and follow one care trip from the decision to the measured relief.
 - Move into and out of stock range, transfer items manually, toggle collection during training, and confirm live counts and read-only check feedback. Start with no food or drink and ordinary needs; confirm that genuine critical or native action blockers still stop appropriately.
 - Start at zero skill and verify normal Lifestyle yoga and meditation actions, native XP, natural session completion, and automatic resumption.
 - With the Second Nature window closed, stop a session and reach a level cap in a separate run. Each should show one noninteractive card in the correct player's viewport, with a stop reason or completion, elapsed time, and observed XP or levels. Check that clicks still reach the game and the card fades. Confirm that drinking, scouting, inventory pauses, and loan returns do not add another card.

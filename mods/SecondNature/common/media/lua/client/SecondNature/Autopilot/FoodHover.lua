@@ -6,6 +6,7 @@
 -- diet goal. Or the game's tooltip (or the item card) with that last part under it. A bait or lure also lists the fish it
 -- brings in. The settings are the section's modes: "Food tooltip" full is "replace", below is "below"; "Nutrition on food"
 -- (always, label only, off) is whether the nutrition rows are there. The card lays the rows out and draws them.
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
 local Options = require "SecondNature/Autopilot/Options"
@@ -30,22 +31,16 @@ local function line(list)
 end
 local function note(text, tone) return {note = text, tone = tone} end
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 local function trait(player, name)
-    return read(function() return player:hasTrait(CharacterTrait[name]) end, false) == true
+    return Safe.read(function() return player:hasTrait(CharacterTrait[name]) end, false) == true
 end
 
 -- As the game decides whether to print the nutrition label.
 function Hover.readable(player, item)
     if trait(player, "NUTRITIONIST") or trait(player, "NUTRITIONIST2") then return true end
-    if not read(function() return item:isPackaged() end, false) then return false end
-    if trait(player, "ILLITERATE") or read(function() return player:tooDarkToRead() end, false) then return false end
-    return not read(function() return item:getModData().NoLabel end, false)
+    if not Safe.read(function() return item:isPackaged() end, false) then return false end
+    if trait(player, "ILLITERATE") or Safe.read(function() return player:tooDarkToRead() end, false) then return false end
+    return not Safe.read(function() return item:getModData().NoLabel end, false)
 end
 
 local function kcal(value) return string.format("%d", math.floor(value + 0.5)) end
@@ -74,7 +69,7 @@ Hover.truncated = truncated
 function Hover.lines(player, item)
     local mode = Options.foodHover()
     if mode == "off" then return nil end
-    local bait = read(function() return Hover.bait(player, item) end, nil)
+    local bait = Safe.read(function() return Hover.bait(player, item) end, nil)
     local lines = Hover.foodLines(player, item, mode)
     if not bait then return lines end
     lines = lines or {}
@@ -141,11 +136,11 @@ function Hover.foodLines(player, item, mode)
     }}
     if labelled and food.share then lines[#lines + 1] = note("Share of its energy.", "faint") end
     -- The diet goal, when there is one to speak of.
-    local fit = read(function() return Diet.fit(goal, item) end, 0)
+    local fit = Safe.read(function() return Diet.fit(goal, item) end, 0)
     if goalWords[goal] and math.abs(fit) >= 0.15 then
         lines[#lines + 1] = note((fit > 0 and "Suits " or "Works against ") .. goalWords[goal] .. ".", fit > 0 and "good" or "warn")
     end
-    if food.hunger > 0.001 and not read(function() return item:hasTag(ItemTag.HIDE_HUNGER_CHANGE) end, false) then
+    if food.hunger > 0.001 and not Safe.read(function() return item:hasTag(ItemTag.HIDE_HUNGER_CHANGE) end, false) then
         -- As the game prints it: 7.5 reads 7, as on its own tooltip.
         local points = truncated(food.hunger)
         if points >= 1 then
@@ -182,7 +177,7 @@ end
 
 function Hover.isBait(item)
     local lure = lureTables()
-    local fullType = lure and read(function() return item:getFullType() end, nil)
+    local fullType = lure and Safe.read(function() return item:getFullType() end, nil)
     if not fullType then return false end
     local seen = memory(lure).bait
     if seen[fullType] == nil then
@@ -195,8 +190,8 @@ function Hover.isBait(item)
 end
 
 local function fishName(config)
-    local script = read(function() return getScriptManager():FindItem(config.itemType) end, nil)
-    return script and read(function() return script:getDisplayName() end, nil) or (tostring(config.itemType):gsub("^.*%.", ""))
+    local script = Safe.read(function() return getScriptManager():FindItem(config.itemType) end, nil)
+    return script and Safe.read(function() return script:getDisplayName() end, nil) or (tostring(config.itemType):gsub("^.*%.", ""))
 end
 
 -- {name, share, predator} sorted by share, for fish living in this water.
@@ -236,10 +231,10 @@ end
 
 function Hover.bait(player, item)
     if not Hover.isBait(item) then return nil end
-    if instanceof(item, "Food") and read(function() return item:isCooked() end, false) then
+    if instanceof(item, "Food") and Safe.read(function() return item:isCooked() end, false) then
         return {note("Cooked, so it is no longer fishing bait.", "dim")}
     end
-    local level = read(function() return player:getPerkLevel(Perks.Fishing) end, 0)
+    local level = Safe.read(function() return player:getPerkLevel(Perks.Fishing) end, 0)
     local river, lake = Hover.catches(item, level, "river"), Hover.catches(item, level, "lake")
     local riverText, lakeText = catchText(river), catchText(lake)
     local lines = {note("As bait on a rod with a reel, of the fish you catch at Fishing " .. level .. ":", "dim")}
@@ -270,17 +265,17 @@ function Hover.effects(item)
         if value and value ~= 0 then list[#list + 1] = {label = label, value = value, good = (value > 0) == (good > 0)} end
     end
     -- Hidden where the game hides it.
-    if not read(function() return item:hasTag(ItemTag.HIDE_HUNGER_CHANGE) end, false) then
-        add("Hunger", truncated(read(function() return item:getHungerChange() end, 0)), -1)
+    if not Safe.read(function() return item:hasTag(ItemTag.HIDE_HUNGER_CHANGE) end, false) then
+        add("Hunger", truncated(Safe.read(function() return item:getHungerChange() end, 0)), -1)
     end
-    add("Thirst", truncated(read(function() return item:getThirstChange() end, 0)), -1)
-    add("Endurance", truncated(read(function() return item:getEnduranceChange() end, 0)), 1)
-    add("Fatigue", truncated(read(function() return item:getFatigueChange() end, 0)), -1)
-    add("Stress", truncated(read(function() return item:getStressChange() end, 0)), -1)
+    add("Thirst", truncated(Safe.read(function() return item:getThirstChange() end, 0)), -1)
+    add("Endurance", truncated(Safe.read(function() return item:getEnduranceChange() end, 0)), 1)
+    add("Fatigue", truncated(Safe.read(function() return item:getFatigueChange() end, 0)), -1)
+    add("Stress", truncated(Safe.read(function() return item:getStressChange() end, 0)), -1)
     -- Boredom and unhappiness are whole points already.
     local function whole(value) value = value or 0; return value >= 0 and math.floor(value + 0.5) or -math.floor(-value + 0.5) end
-    add("Boredom", whole(read(function() return item:getBoredomChange() end, 0)), -1)
-    add("Unhappiness", whole(read(function() return item:getUnhappyChange() end, 0)), -1)
+    add("Boredom", whole(Safe.read(function() return item:getBoredomChange() end, 0)), -1)
+    add("Unhappiness", whole(Safe.read(function() return item:getUnhappyChange() end, 0)), -1)
     return list
 end
 
@@ -290,7 +285,7 @@ end
 -- game's Lua: the list is simply cleared when it grows).
 local watched, watchedCount = {}, 0
 local function sample(item, now)
-    local id = read(function() return item:getID() end, nil)
+    local id = Safe.read(function() return item:getID() end, nil)
     if not id then return {} end
     local entry = watched[id]
     if not entry then
@@ -299,7 +294,7 @@ local function sample(item, now)
         watched[id] = entry
         watchedCount = watchedCount + 1
     end
-    local age, cooking = read(function() return item:getAge() end, nil), read(function() return item:getCookingTime() end, nil)
+    local age, cooking = Safe.read(function() return item:getAge() end, nil), Safe.read(function() return item:getCookingTime() end, nil)
     -- Cooking time grows in steps once a game minute: read over three minutes
     -- or more, and each reading blended with the last, so times hold steady.
     if entry.at and now - entry.at >= 3 / 60 then
@@ -330,28 +325,28 @@ end
 function Hover.state(item)
     local spans = {}
     local function add(text, color) if #spans > 0 then spans[#spans + 1] = {", ", "dim"} end; spans[#spans + 1] = {text, color} end
-    local age, fresh, rots = read(function() return item:getAge() end, 0), read(function() return item:getOffAge() end, 0), read(function() return item:getOffAgeMax() end, 0)
+    local age, fresh, rots = Safe.read(function() return item:getAge() end, 0), Safe.read(function() return item:getOffAge() end, 0), Safe.read(function() return item:getOffAgeMax() end, 0)
     local perishable = rots > 0 and rots < 1000000
     if perishable then
         if age >= rots then add("Rotten", "bad") elseif age >= fresh then add("Stale", "warn") else add("Fresh", "good") end
     end
-    if read(function() return item:isBurnt() end, false) then add("Burnt", "bad")
-    elseif read(function() return item:isCooked() end, false) then add("Cooked", "good")
-    elseif read(function() return item:isCookable() end, false) then
-        add("Uncooked", read(function() return item:isbDangerousUncooked() end, false) and "bad" or "dim")
+    if Safe.read(function() return item:isBurnt() end, false) then add("Burnt", "bad")
+    elseif Safe.read(function() return item:isCooked() end, false) then add("Cooked", "good")
+    elseif Safe.read(function() return item:isCookable() end, false) then
+        add("Uncooked", Safe.read(function() return item:isbDangerousUncooked() end, false) and "bad" or "dim")
     end
-    if read(function() return item:isFrozen() end, false) then add("Frozen", "accent") end
+    if Safe.read(function() return item:isFrozen() end, false) then add("Frozen", "accent") end
     return spans
 end
 
 -- The rows above the nutrition part: state, weight, freshness, cooking, effects.
 function Hover.fullLines(player, item)
-    local now = read(function() return getGameTime():getWorldAgeHours() end, 0)
+    local now = Safe.read(function() return getGameTime():getWorldAgeHours() end, 0)
     local seen = sample(item, now)
     -- The name is the card's title.
     local lines = {}
     local state = Hover.state(item)
-    local weight = read(function() return item:getUnequippedWeight() end, nil)
+    local weight = Safe.read(function() return item:getUnequippedWeight() end, nil)
     if weight then
         if #state > 0 then state[#state + 1] = {", ", "dim"} end
         state[#state + 1] = {"weight ", "dim"}
@@ -359,8 +354,8 @@ function Hover.fullLines(player, item)
     end
     if #state > 0 then lines[#lines + 1] = line(state) end
     -- Freshness, from how fast this item has been ageing (else a day a day).
-    local age, fresh, rots = read(function() return item:getAge() end, 0), read(function() return item:getOffAge() end, 0), read(function() return item:getOffAgeMax() end, 0)
-    local frozen = read(function() return item:isFrozen() end, false)
+    local age, fresh, rots = Safe.read(function() return item:getAge() end, 0), Safe.read(function() return item:getOffAge() end, 0), Safe.read(function() return item:getOffAgeMax() end, 0)
+    local frozen = Safe.read(function() return item:isFrozen() end, false)
     if rots > 0 and rots < 1000000 and age < rots then
         if frozen then
             lines[#lines + 1] = line({{"Not ageing while frozen.", "accent"}})
@@ -387,11 +382,11 @@ function Hover.fullLines(player, item)
         end
     end
     -- Cooking, live while it heats.
-    if read(function() return item:isCookable() end, false) and not read(function() return item:isBurnt() end, false) then
-        local cooking, cook, burn = read(function() return item:getCookingTime() end, 0), read(function() return item:getMinutesToCook() end, 0),
-            read(function() return item:getMinutesToBurn() end, 0)
-        local heat = read(function() return item:getHeat() end, 1)
-        local cooked = read(function() return item:isCooked() end, false)
+    if Safe.read(function() return item:isCookable() end, false) and not Safe.read(function() return item:isBurnt() end, false) then
+        local cooking, cook, burn = Safe.read(function() return item:getCookingTime() end, 0), Safe.read(function() return item:getMinutesToCook() end, 0),
+            Safe.read(function() return item:getMinutesToBurn() end, 0)
+        local heat = Safe.read(function() return item:getHeat() end, 1)
+        local cooked = Safe.read(function() return item:isCooked() end, false)
         local heating = heat > 1.6 and not frozen
         if heating and (cook > 0 or burn > cooking) then
             -- Measured from this item; until then the game's pace at this heat.
@@ -434,7 +429,7 @@ end
 
 -- The game's own text, in its words (translated), where it would show it.
 local function say(key, fallback)
-    local text = read(function() return getText(key) end, nil)
+    local text = Safe.read(function() return getText(key) end, nil)
     if not text or text == key then text = fallback end
     return (text:gsub("<br>", " "))
 end
@@ -444,7 +439,7 @@ local function itemNames(types)
     local order, counts = {}, {}
     for index = 0, types and types:size() - 1 or -1 do
         local fullType = types:get(index)
-        local name = read(function() return getScriptManager():getItem(fullType):getDisplayName() end, nil) or tostring(fullType):gsub("^.*%.", "")
+        local name = Safe.read(function() return getScriptManager():getItem(fullType):getDisplayName() end, nil) or tostring(fullType):gsub("^.*%.", "")
         if not counts[name] then order[#order + 1] = name; counts[name] = 0 end
         counts[name] = counts[name] + 1
     end
@@ -489,14 +484,14 @@ Hover.lastFlag = lastFlag
 
 local removesCache = {}
 function Hover.removesUnhappiness(item)
-    local fullType = read(function() return item:getFullType() end, nil)
-    local script = read(function() return item:getScriptItem() end, nil)
+    local fullType = Safe.read(function() return item:getFullType() end, nil)
+    local script = Safe.read(function() return item:getScriptItem() end, nil)
     if not fullType or not script then return false end
-    local version = tostring(read(function() return script:getScriptVersion() end, ""))
+    local version = tostring(Safe.read(function() return script:getScriptVersion() end, ""))
     local cached = removesCache[fullType]
     if cached and cached.version == version then return cached.removes end
     local removes = false
-    local bodies = read(function() return script:getLoadedScriptBodies() end, nil)
+    local bodies = Safe.read(function() return script:getLoadedScriptBodies() end, nil)
     for index = 0, bodies and bodies:size() - 1 or -1 do
         removes = lastFlag(tostring(bodies:get(index) or ""), "removeunhappinesswhencooked", removes)
     end
@@ -510,30 +505,30 @@ end
 function Hover.gameLines(player, item, frozen)
     local lines = {}
     local function add(spans) lines[#lines + 1] = line(spans) end
-    local cooked, burnt = read(function() return item:isCooked() end, false), read(function() return item:isBurnt() end, false)
+    local cooked, burnt = Safe.read(function() return item:isCooked() end, false), Safe.read(function() return item:isBurnt() end, false)
     -- Freezing, while it freezes.
-    local freezing = read(function() return item:getFreezingTime() end, 0)
+    local freezing = Safe.read(function() return item:getFreezingTime() end, 0)
     if freezing > 0 and freezing < 100 then
         add({{say("IGUI_invpanel_FreezingTime", "Freezing") .. " ", "accent"}, {math.floor(freezing) .. "%", "text"}})
         lines[#lines + 1] = {bar = {value = freezing / 100, tone = "accent", height = 4}}
     end
     -- A fertilized egg, as long as the game shows it.
-    if read(function() return item:isFertilized() end, false) then
-        local hatch, since = read(function() return item:getTimeToHatch() end, 0), read(function() return item:getFertilizedTime() end, 0)
+    if Safe.read(function() return item:isFertilized() end, false) then
+        local hatch, since = Safe.read(function() return item:getTimeToHatch() end, 0), Safe.read(function() return item:getFertilizedTime() end, 0)
         if since > 0 and hatch / since < 4 then add({{say("Tooltip_food_fertilized", "Fertilized"), "good"}}) end
     end
-    local contains = read(function() return item:getExtraItems() end, nil)
+    local contains = Safe.read(function() return item:getExtraItems() end, nil)
     if contains and contains:size() > 0 then
         add({{say("Tooltip_item_Contains", "Contains:") .. " ", "dim"}, {itemNames(contains), "text"}})
     end
-    if read(function() return item:hasSpices() end, false) then
-        add({{say("Tooltip_item_Spices", "Seasoning:") .. " ", "dim"}, {itemNames(read(function() return item:getSpices() end, nil)), "text"}})
+    if Safe.read(function() return item:hasSpices() end, false) then
+        add({{say("Tooltip_item_Spices", "Seasoning:") .. " ", "dim"}, {itemNames(Safe.read(function() return item:getSpices() end, nil)), "text"}})
     end
-    local milk = read(function() return item:getMilkType() end, nil)
+    local milk = Safe.read(function() return item:getMilkType() end, nil)
     if milk and milk ~= "" then add({{say("Tooltip_food_MilkType", "Milk Type") .. ": ", "dim"}, {milk, "text"}}) end
     -- Raw: dangerous, or for eggs only a slight danger.
-    if read(function() return item:isbDangerousUncooked() end, false) and not cooked and not burnt then
-        if read(function() return item:hasTag(ItemTag.EGG) end, false) then
+    if Safe.read(function() return item:isbDangerousUncooked() end, false) and not cooked and not burnt then
+        if Safe.read(function() return item:hasTag(ItemTag.EGG) end, false) then
             add({{say("Tooltip_food_SlightDanger_uncooked", "Can cause illness or nausea if eaten uncooked."), "warn"}})
         else
             add({{"Dangerous uncooked: ", "bad"}, {"cook it before eating.", "text"}})
@@ -543,47 +538,47 @@ function Hover.gameLines(player, item, frozen)
     if Hover.removesUnhappiness(item) and not cooked and not burnt then
         add({{say("Tooltip_food_CookToRemoveUnhappiness", "Cook to remove happiness malus."), "warn"}})
     end
-    if (read(function() return item:isGoodHot() end, false) or read(function() return item:isBadCold() end, false))
-        and read(function() return item:getHeat() end, 1) < 1.3 then
+    if (Safe.read(function() return item:isGoodHot() end, false) or Safe.read(function() return item:isBadCold() end, false))
+        and Safe.read(function() return item:getHeat() end, 1) < 1.3 then
         add({{say("Tooltip_food_BetterHot", "Better hot."), "warn"}})
     end
-    if read(function() return item:isCookedInMicrowave() end, false) then
+    if Safe.read(function() return item:isCookedInMicrowave() end, false) then
         add({{say("Tooltip_food_CookedInMicrowave", "Cooked in microwave"), "dim"}})
-    elseif read(function() return item:isBadInMicrowave() end, false) and not cooked then
+    elseif Safe.read(function() return item:isBadInMicrowave() end, false) and not cooked then
         add({{"A microwave spoils it: ", "warn"}, {"unhappiness and boredom once cooked there.", "dim"}})
     end
     -- Tainted, only where the server shows tainted water. The game's own pick of the
     -- two texts is the other way round (metal: "sterilize in a microwave"); here
     -- metal goes in an oven or a fire and the rest in a microwave, as is safe.
-    if read(function() return item:isTainted() end, false)
-        and read(function() return getSandboxOptions():getOptionByName("EnableTaintedWaterText"):getValue() end, false) then
-        local metal = read(function() return item:hasMetal() end, false)
+    if Safe.read(function() return item:isTainted() end, false)
+        and Safe.read(function() return getSandboxOptions():getOptionByName("EnableTaintedWaterText"):getValue() end, false) then
+        local metal = Safe.read(function() return item:hasMetal() end, false)
         add({{say(metal and "Tooltip_item_TaintedWater" or "Tooltip_item_TaintedWater_Plastic",
             metal and "Unsafe for consumption. Sterilize in an oven or over a fire." or "Unsafe for consumption. Sterilize in a microwave."), "bad"}})
     end
-    local research = read(function() return item:getScriptItem():getResearchableRecipes(player) end, nil)
+    local research = Safe.read(function() return item:getScriptItem():getResearchableRecipes(player) end, nil)
     if research and research:size() > 0 then
         add({{say(research:size() > 1 and "Tooltip_item_CanResearchPlural" or "Tooltip_item_CanResearch", "Can Research Craft Recipe"), "accent"}})
     end
-    if read(function() return item:getScriptItem():isFavouriteRecipeInput(player) end, false) then
+    if Safe.read(function() return item:getScriptItem():isFavouriteRecipeInput(player) end, false) then
         add({{say("Tooltip_item_IsFavouriteInput", "Is an input for a Favourited Crafting Recipe"), "dim"}})
     end
-    if read(function() return item:isFishingLure() end, false) then
+    if Safe.read(function() return item:isFishingLure() end, false) then
         add({{say("Tooltip_IsFishingLure", "Can be used as fishing lure."), "dim"}})
     end
-    if read(function() return item:isWet() end, false) then add({{say("Tooltip_Wetness", "Wetness"), "accent"}}) end
-    if read(function() return item:isNoRecipes(player) end, false) then
+    if Safe.read(function() return item:isWet() end, false) then add({{say("Tooltip_Wetness", "Wetness"), "accent"}}) end
+    if Safe.read(function() return item:isNoRecipes(player) end, false) then
         add({{say("Tooltip_NoRecipes_More", "This item has been flagged to be unusable for any recipes."), "warn"}})
     end
-    if read(function() return item:isUnwanted(player) end, false) then
+    if Safe.read(function() return item:isUnwanted(player) end, false) then
         add({{say("Tooltip_Unwanted_More", "All instances of this item have been flagged as unwanted."), "warn"}})
     end
     -- Which mod it comes from, where the game's option shows that.
-    if read(function() return getCore():getOptionShowItemModInfo() end, false) and not read(function() return item:isVanilla() end, true) then
-        add({{"Mod: ", "dim"}, {read(function() return item:getModName() end, "?"), "accent"}})
+    if Safe.read(function() return getCore():getOptionShowItemModInfo() end, false) and not Safe.read(function() return item:isVanilla() end, true) then
+        add({{"Mod: ", "dim"}, {Safe.read(function() return item:getModName() end, "?"), "accent"}})
     end
     -- The item's own tooltip text from its script ("Needs a can opener", herb uses...).
-    local own = read(function() return item:getTooltip() end, nil)
+    local own = Safe.read(function() return item:getTooltip() end, nil)
     if own then add({{say(own, own), "text"}}) end
     return lines
 end

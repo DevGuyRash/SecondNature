@@ -304,7 +304,7 @@ end
 
 -- After an outdoor trip (back in, or stopped by danger): whether something followed or is after the
 -- survivor. If so outdoor trips pause for a long while; with the player present the survivor shuts itself
--- in a room with a door and warns, away it keeps still and alerts (the log-off ladder is a later release).
+-- in a room with a door and warns, away it keeps still and alerts (Core/Safety/Ladder then takes it up its rungs: pause, hide, log off).
 function Recovery.followed(player, state, now, trip)
     local found = Outdoors.after(player, now)
     if not found then return false end

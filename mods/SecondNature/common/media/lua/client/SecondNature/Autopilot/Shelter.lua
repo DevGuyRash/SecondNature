@@ -16,6 +16,7 @@
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Store = require "SecondNature/Core/Data/Store"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local Body = require "SecondNature/Core/Body/Body"
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Ladder = require "SecondNature/Core/Safety/Ladder"
@@ -147,7 +148,7 @@ end
 function Shelter.canHide(player, state)
     local plan = read(function() return Outdoors.shelterPlan(player, Shelter.origin(state)) end, nil)
     if not plan or not read(function() return Outdoors.shelterActions(player, plan) end, nil) then return false end
-    local px, py = read(function() return tonumber(tostring(player:getX())) end, nil), read(function() return tonumber(tostring(player:getY())) end, nil)
+    local px, py = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY"))
     local d = plan.door
     if not px or not py or not d then return false end
     local body = Body.of(player)
@@ -232,7 +233,7 @@ end
 
 -- Another local player (split screen) who is not away: Core.quit exits for everyone, so nobody leaves.
 function Shelter.othersHere(player, now)
-    local count = read(function() return tonumber(tostring(getNumActivePlayers())) end, 1)
+    local count = Num.of(Safe.try(getNumActivePlayers), 1)
     for index = 0, count - 1 do
         local other = read(function() return getSpecificPlayer(index) end, nil)
         if other and other ~= player and not read(function() return other:isDead() end, false) then

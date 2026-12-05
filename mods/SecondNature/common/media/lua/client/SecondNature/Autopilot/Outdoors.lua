@@ -838,7 +838,7 @@ end
 
 -- After an outdoor trip (back in, or stopped by danger): whether something followed. If so, outdoor
 -- trips pause for a long while, and the answer says what to do: present, shut itself in a room with a
--- door and warn; away, keep still and alert (the log-off ladder is a later release).
+-- door and warn; away, keep still and alert (Core/Safety/Ladder then takes it up its rungs: pause, hide, log off).
 function Outdoors.after(player, now)
     local followed, reason = Outdoors.followed(player)
     if not followed then return nil end

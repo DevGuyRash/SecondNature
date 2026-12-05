@@ -32,7 +32,6 @@ package.loaded["SecondNature/Autopilot/FirstAid"] = {
     partName = function() return "Left Forearm" end,
     danger = function(_, part) return part.danger or 0 end,
 }
-package.loaded["SecondNature/Autopilot/Theme"] = {brand = "Second Nature", game = function() end}
 
 local CareMenu = require "SecondNature/Autopilot/CareMenu"
 

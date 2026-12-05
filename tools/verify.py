@@ -143,10 +143,12 @@ OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
 
 
 # The former mod's name appears nowhere in the module that replaced it: not in its code, its tests or its page.
-FORMER_NAME = re.compile(r"loot\s?box", re.IGNORECASE)
+FORMER_NAME = re.compile(r"loot\s?box|auto\s?-?mindful", re.IGNORECASE)
 FORMER_NAME_PATHS = (ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Logistics", ROOT / "tests/logistics",
                      ROOT / "docs/modules/logistics", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI",
-                     ROOT / "tests/core/ui")
+                     ROOT / "tests/core/ui", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Autopilot",
+                     ROOT / "docs/modules/autopilot", ROOT / "art", ROOT / "mods/SecondNature/common/media/ui",
+                     ROOT / "mods/SecondNature/common/media/textures") + tuple(sorted((ROOT / "tests").glob("*.lua")))
 
 
 def former_names(evidence: Path) -> dict:
@@ -160,7 +162,7 @@ def former_names(evidence: Path) -> dict:
                     if FORMER_NAME.search(line):
                         found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
     log = evidence / "former-names.log"
-    log.write_text("\n".join(found or [f"The former name is in none of the {scanned} files of the Logistics module, its tests and its page."]) + "\n", encoding="utf-8")
+    log.write_text("\n".join(found or [f"The former name is in none of the {scanned} files of the Logistics and Autopilot modules, the core UI, their tests, pages and art."]) + "\n", encoding="utf-8")
     print(f"former-names: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "former-names", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}

@@ -28,7 +28,7 @@ local State = require "SecondNature/Core/Data/State"
 local Store = require "SecondNature/Core/Data/Store"
 
 local OLD = ":storage:1:5:crate11:furniture_a9:IsoObject5:Fancy1:S"
-local KEY = "world:3:4:0:#0:furniture_a:1:crate"
+local KEY = "world:3:4:0:#0:furniture_a:1:crate|IsoObject|Fancy|S"
 
 -- The step alone: a shelf becomes its key, a bag and a floor spot are left, and a second run changes nothing.
 local value = {v = 1, receipts = {}, loans = {

@@ -433,7 +433,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua"), ("receipt-origin", "receipt_origin.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua"), ("receipt-origin", "receipt_origin.lua"), ("grid-square", "grid_square.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
                                   "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA:
@@ -541,7 +541,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-nearby-contracts", "nearby.lua"),
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
-                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"), ("native-receipt-origin", "receipt_origin.lua"))\
+                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"), ("native-receipt-origin", "receipt_origin.lua"), ("native-grid-square", "grid_square.lua"))\
                                      + tuple(("native-" + name, script) for name, script in CORE_SUITES + LOGISTICS_SUITES) \
                                      + tuple(("native-" + name, script) for name, script in DEFENSE_SUITES) \
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),

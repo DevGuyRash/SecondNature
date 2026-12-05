@@ -10,6 +10,8 @@
 --   corpse:<x>:<y>:<z>:#<rank>:<sprite>:<slot>:<type>  sprite it belongs to (identical objects are told apart by their
 --                                                      order, rank counting from 0), the container's slot in the object
 --                                                      and its type. A corpse's is the same with a body for the object.
+-- A key made with `unique` (a loan, a remembered shelf) ends `|<class>|<group>|<facing>` after the type: what else the game says
+-- the object is, so a replacement of another class with the same sprite, slot and type is not taken for the shelf.
 -- The floor has no key: it is where the character stands. This is the grammar Logistics saved its labels under, kept as it
 -- was, so every saved label still resolves.
 --
@@ -79,6 +81,20 @@ function ContainerKey.isBag(item)
     return call(item, "getCategory") == "Container" or instance(item, "InventoryContainer")
 end
 local isBag = ContainerKey.isBag
+
+-- What else the game says an object is, beyond its sprite: its class, and the group and facing of its sprite's properties
+-- (empty when it has none). Two objects with one sprite that differ here are not twins for a loan.
+local function signatureOf(object)
+    local props = call(call(object, "getSprite"), "getProperties")
+    local function property(name)
+        local value = call(props, "get", name)
+        return type(value) == "string" and value or ""
+    end
+    local class = call(object, "getObjectName")
+    return {type(class) == "string" and class or "", property("GroupName"), property("Facing")}
+end
+
+local function sameSignature(a, b) return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] end
 
 -- ------------------------------------------------------------------ vehicles
 
@@ -287,15 +303,18 @@ function ContainerKey.of(character, container, opts)
     if not parent or not point then return nil, "Container has no loaded world anchor" end
     local corpse = instance(parent, "IsoDeadBody")
     local sprite = spriteName(parent)
-    local slot
+    local slot, signature = nil, ""
     if opts.unique then
         -- A fixed object, its slot found exactly once and no twin of its sprite on the square.
         if corpse or not fixtureObject(parent, square) then return nil, "Not a fixed container" end
         slot = uniqueSlot(parent, square, container)
         if sprite == "" or slot == nil then return nil, "Container is not found once in its object" end
+        local mine = signatureOf(parent)
+        signature = "|" .. table.concat(mine, "|")
         local objects, same = objectsOf(square), 0
         for position = 0, size(objects) - 1 do
-            if spriteName(at(objects, position)) == sprite then same = same + 1 end
+            local other = at(objects, position)
+            if spriteName(other) == sprite and sameSignature(signatureOf(other), mine) then same = same + 1 end
         end
         if same ~= 1 then return nil, "Another object on the square looks the same" end
     else
@@ -304,7 +323,7 @@ function ContainerKey.of(character, container, opts)
         if slot == nil or index == nil or slot < 0 or index < 0 then return nil, "Container is no longer in the world" end
     end
     return (corpse and "corpse:" or "world:") .. point .. ":#" .. rankOf(objectsOf(square, corpse), parent, sprite) .. ":" .. sprite
-        .. ":" .. tostring(slot) .. ":" .. tostring(kind)
+        .. ":" .. tostring(slot) .. ":" .. tostring(kind) .. signature
 end
 
 function ContainerKey.fixture(container)
@@ -320,16 +339,18 @@ function ContainerKey.parse(key)
     if id then return {kind = "bag", itemId = id} end
     local keyId, script, partId = key:match("^vehicle:(%d+):([^:]+):(.+)$")
     if keyId then return {kind = "vehicle", keyId = tonumber(keyId), model = script, partId = partId} end
-    local kind, x, y, z, rank, sprite, slot, containerType = key:match("^(%a+):(-?%d+):(-?%d+):(-?%d+):#(%d+):(.*):(%d+):([^:]*)$")
+    local kind, x, y, z, rank, sprite, slot, containerType, tail = key:match("^(%a+):(-?%d+):(-?%d+):(-?%d+):#(%d+):(.*):(%d+):([^:|]*)(.*)$")
     if kind == "world" or kind == "corpse" then
+        local class, group, facing = (tail or ""):match("^|([^|]*)|([^|]*)|([^|]*)$")
         return {kind = kind, point = {x = tonumber(x), y = tonumber(y), z = tonumber(z)}, rank = tonumber(rank), sprite = sprite,
-            slot = tonumber(slot), containerType = containerType}
+            slot = tonumber(slot), containerType = containerType, signature = class and {class, group, facing} or nil}
     end
 end
 
 -- The key of a shelf as Autopilot used to save it: the square, and ":storage:<slot>:" with five length-prefixed texts (the
--- container's type, the sprite, the object's class, its group and facing). The class, group and facing follow from the
--- sprite, so the key keeps the sprite only; a shelf saved with no twin on its square is rank 0.
+-- container's type, the sprite, the object's class, its group and facing). A shelf saved so had no twin on its square: rank 0,
+-- and the class, group and facing stay in the key (after the type, as `|class|group|facing`), because a replacement of another
+-- class with the same sprite, slot and type is not the shelf.
 function ContainerKey.fromLegacy(x, y, z, suffix)
     if type(suffix) ~= "string" or not nativeInteger(x) or not nativeInteger(y) or not nativeInteger(z) then return nil end
     local slot, rest = suffix:match("^:storage:(%d+):(.*)$")
@@ -342,6 +363,7 @@ function ContainerKey.fromLegacy(x, y, z, suffix)
         texts[#texts + 1], rest = after:sub(1, length), after:sub(length + 1)
     end
     return "world:" .. x .. ":" .. y .. ":" .. z .. ":#0:" .. texts[2] .. ":" .. slot .. ":" .. texts[1]
+        .. "|" .. texts[3] .. "|" .. texts[4] .. "|" .. texts[5]
 end
 
 -- ----------------------------------------------------------------- anchors
@@ -391,7 +413,7 @@ local function findObject(square, anchor, unique)
     local objects, same = objectsOf(square, anchor.kind == "corpse"), {}
     for index = 0, size(objects) - 1 do
         local object = at(objects, index)
-        if spriteName(object) == anchor.sprite then
+        if spriteName(object) == anchor.sprite and not (unique and anchor.signature and not sameSignature(signatureOf(object), anchor.signature)) then
             -- Saved receipts name the index.
             if not anchor.rank and index == anchor.index and not unique then return object end
             same[#same + 1] = object

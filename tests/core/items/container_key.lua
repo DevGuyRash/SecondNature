@@ -33,6 +33,8 @@ local function fixture(sq, sprite, types)
     function object:getSquare() return self.sq end
     function object:getMasterObject() return self end
     function object:getSpriteName() return self.sprite end
+    function object:getObjectName() return self.class or "IsoObject" end
+    function object:getSprite() return {getProperties = function() return {get = function(_, name) return ({GroupName = "Fancy", Facing = "S"})[name] end} end} end
     function object:getContainerCount() return #self.containers end
     function object:getContainerByIndex(i) return self.containers[i + 1] end
     function object:getContainerIndex(c) for i, x in ipairs(self.containers) do if x == c then return i - 1 end end return -1 end
@@ -69,7 +71,7 @@ S.eq(Key.of(player, other.containers[1]), "world:3:4:0:#0:furniture_b:0:crate", 
 local key, why = Key.of(player, first.containers[2], {unique = true})
 S.eq(key, nil, "a fixture with a twin has no unique key")
 S.eq(why, "Another object on the square looks the same", "and says why")
-S.eq(Key.fixture(other.containers[1]), "world:3:4:0:#0:furniture_b:0:crate", "a lone fixture's unique key is its key")
+S.eq(Key.fixture(other.containers[1]), "world:3:4:0:#0:furniture_b:0:crate|IsoObject|Fancy|S", "a lone fixture's unique key is its key and its class, group and facing")
 S.eq(Key.fixture(player.inventory), nil, "the inventory is no fixture")
 
 -- A corpse, a bag, the inventory, the floor.
@@ -131,7 +133,7 @@ S.eq(Key.parse("nonsense"), nil, "no grammar, no key")
 S.eq(Key.parse(5), nil, "not text")
 
 -- The older saved identity of a shelf: ":storage:" slot, then type, sprite, class, group and facing each as <length>:<text>.
-S.eq(Key.fromLegacy(3, 4, 0, ":storage:1:5:crate11:furniture_a9:IsoObject5:Fancy1:S"), "world:3:4:0:#0:furniture_a:1:crate",
+S.eq(Key.fromLegacy(3, 4, 0, ":storage:1:5:crate11:furniture_a9:IsoObject5:Fancy1:S"), "world:3:4:0:#0:furniture_a:1:crate|IsoObject|Fancy|S",
     "an older shelf identity names the same shelf")
 S.eq(Key.fromLegacy(3, 4, 0, ":storage:0:x"), nil, "a malformed one names nothing")
 S.eq(Key.fromLegacy(3, 4, 0, nil), nil, "no identity, no key")
@@ -142,7 +144,19 @@ S.eq(Key.resolve(player, "world:3:4:0:#1:furniture_a:0:crate"), twin.containers[
 local missing, whyNot = Key.resolve(player, "world:3:4:0:#0:furniture_a:1:crate", {unique = true})
 S.eq(missing, nil, "twins are never guessed between")
 S.eq(whyNot, "missing", "and are missing")
-S.eq(Key.resolve(player, "world:3:4:0:#0:furniture_b:0:crate", {unique = true}), other.containers[1], "a lone fixture resolves unique")
+S.eq(Key.resolve(player, "world:3:4:0:#0:furniture_b:0:crate|IsoObject|Fancy|S", {unique = true}), other.containers[1], "a lone fixture resolves unique")
+-- A replacement of another class with the same sprite, slot and type is not the shelf (the old identity said so too): the
+-- original is still found while both stand, and the replacement alone is missing.
+local replacement = fixture(sq, "furniture_b", {"crate"})
+replacement.class = "IsoThumpable"
+local before = replacement
+S.eq(Key.resolve(player, "world:3:4:0:#0:furniture_b:0:crate|IsoObject|Fancy|S", {unique = true}), other.containers[1], "the original, with the other class beside it")
+S.eq(Key.fixture(replacement.containers[1]), "world:3:4:0:#1:furniture_b:0:crate|IsoThumpable|Fancy|S", "which is a shelf of its own")
+local gone = table.remove(sq.objects, #sq.objects - 1)
+local _, lost = Key.resolve(player, "world:3:4:0:#0:furniture_b:0:crate|IsoObject|Fancy|S", {unique = true})
+S.eq(lost, "missing", "the original removed, the replacement is not it")
+table.insert(sq.objects, #sq.objects, gone)
+table.remove(sq.objects)
 local _, away = Key.resolve(player, "world:90:90:0:#0:furniture_b:0:crate")
 S.eq(away, "unloaded", "a square that is not in the world")
 local _, gone = Key.resolve(player, "world:3:4:0:#0:furniture_b:0:cabinet")

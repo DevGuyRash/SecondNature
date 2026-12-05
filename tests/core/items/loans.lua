@@ -171,7 +171,7 @@ fixture.box = shelfBox
 local fixedLoan = {origin = shelfBox, items = {}, original = tool}
 tool.fields = {}
 local saved = Loans.origin(me, fixedLoan)
-S.eq(saved.key, "world:3:4:0:#0:furniture_a:0:crate", "a fixed shelf is saved as its key")
+S.eq(saved.key, "world:3:4:0:#0:furniture_a:0:crate|||", "a fixed shelf is saved as its key (with its class, group and facing: none in this double)")
 local record = Loans.record(me, {origin = shelfBox, original = tool, want = "gun"}, "reloading")
 S.eq(record.origin.key, saved.key, "in the record"); S.eq(record.id, tool:getID(), "of the item"); S.eq(record.want, "gun", "and what it was for")
 S.eq(Loans.resolve(me, saved), shelfBox, "and found again by it")

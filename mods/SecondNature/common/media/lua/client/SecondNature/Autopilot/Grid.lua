@@ -2,7 +2,6 @@
 -- "nearby" and "the same spot" mean. Read-only.
 local Storage = require "SecondNature/Autopilot/Storage"
 local Find = require "SecondNature/Core/Items/Find"
-local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 
 local Grid = {}
 
@@ -17,16 +16,22 @@ function Grid.adjacent(here, square)
         and math.abs(here:getX() - square:getX()) <= 1 and math.abs(here:getY() - square:getY()) <= 1
 end
 
--- Where a container is: its own square, or that of the bag lying on the floor.
--- Next to it with nothing in between: no wall, no closed window. What the
--- game needs before an item can be picked up or a stove used.
+-- Next to it with nothing in between: no wall, no closed window. What the game needs before an item can be picked up or a
+-- stove used.
 function Grid.reachable(here, square)
     if not Grid.adjacent(here, square) then return false end
     return here == square or not here.canReachTo or here:canReachTo(square)
 end
 
--- Where a container is: its own square, or that of the bag lying on the floor (Core/Items/ContainerKey).
-function Grid.containerSquare(container) return ContainerKey.square(container) end
+-- Where a container is: its own square, or that of the bag lying on the floor. Nothing for a car's storage or a carried bag:
+-- those have their own rules (Supplies.sourceSquare), and a vehicle part's own `getSquare` is the car's.
+function Grid.containerSquare(container)
+    local square = container:getSourceGrid()
+    if square then return square end
+    local holder = container:getContainingItem()
+    local world = holder and holder:getWorldItem()
+    return world and world:getSquare()
+end
 
 function Grid.favorite(item)
     return item ~= nil and item.isFavorite ~= nil and item:isFavorite() == true

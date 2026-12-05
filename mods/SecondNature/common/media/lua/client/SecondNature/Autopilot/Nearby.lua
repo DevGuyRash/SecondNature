@@ -608,7 +608,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if recheck then return recheck end
     local out = stock(outside) or blindOut(snapshot.unknownTargets) or blindOut(due)
     if out then return out end
-    -- Nothing in the loaded place has what is needed: walk its rooms (Places.nextExplore), then, if the
+    -- Nothing in the loaded place has what is needed: walk its rooms (Explore.next), then, if the
     -- option is on and going out is allowed, the other buildings near its doors.
     local function found() return known(listed()) or blind(snapshot.unknownTargets) end
     local function explore(scope, outsideTag)

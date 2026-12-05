@@ -16,12 +16,14 @@
 --     tooltip = text | fn(ctx), checked = bool | fn(ctx), info = true (a label only, nothing to choose),
 --     disabled = reason | fn(ctx) -> reason  -- shown greyed with the reason as its tooltip, for a menu whose purpose is to
 --                                            --   choose among known options (hidden stays the default: use `when`)
---     flatten = true, single = text }    -- a submenu whose one applicable entry shows as that entry, not as a submenu
+--     flatten = true, single = text,     -- a submenu whose one applicable entry shows as that entry, not as a submenu
+--     highlight = fn(ctx, on) }          -- called as the pointer (or the controller) moves onto the option and off it, for
+--                                        --   an option that shows what it is about (an outline on the object)
 -- `ctx.module` (optional) names the module whose log lines and guard sites these entries use: a failing handler of one
 -- module never silences another's. Each fill gets its own copy of `ctx`, with the player resolved from the event.
 -- `icon` is a key of `Menu.icons` (a meaning), shipped art (`Theme.icon`), or a stock texture by its own name.
 --
--- Built from KnoxAtlas's Actions and Menus (the entry model, lazy job submenus run through Work), LootBox's Menus (the
+-- Built from KnoxAtlas's Actions and Menus (the entry model, lazy job submenus run through Work), the former Logistics' Menus (the
 -- row, check, sub, group and root conveniences; tooltip escaping) and Autopilot's MenuIcons (an icon per option, a
 -- ladder when one is taken).
 local Theme = require "SecondNature/Core/UI/Theme"
@@ -111,6 +113,50 @@ end
 function Menu.run(entry, ctx)
     Log.module(ctx and ctx.module or "core"):event("menu.run", { entry = entry.id }, ctx and ctx.player)
     return Log.guard(site(ctx, "run", entry), entry.run, ctx)
+end
+
+-- Working on a menu the game (or another mod) built: taking options out, reaching submenus, reading what an option acts
+-- on. A module that borrows the game's own menu for an object or an item (Logistics) edits it with these.
+Menu.PARAMS, Menu.DEPTH = 10, 8
+
+-- Takes option `index` out of a menu and renumbers the ones after it; the option goes back to the menu's pool.
+function Menu.remove(menu, index)
+    local option = menu.options[index]
+    if not option then return end
+    table.remove(menu.options, index)
+    if menu.optionPool then table.insert(menu.optionPool, option) end
+    menu.numOptions = menu.numOptions - 1
+    for i = index, #menu.options do menu.options[i].id = i end
+end
+
+-- Sizes a menu again after options were taken out.
+function Menu.resize(menu)
+    if menu.calcHeight then menu:calcHeight() end
+    if menu.calcWidth then menu:setWidth(menu:calcWidth()) end
+end
+
+-- The submenu an option opens, or nil.
+function Menu.submenu(menu, option)
+    return option.subOption and menu:getSubMenu(option.subOption) or nil
+end
+
+-- What an option passes to its handler: its target, then param1 to param10.
+function Menu.args(option)
+    local values = { option.target }
+    for index = 1, Menu.PARAMS do values[index + 1] = option["param" .. index] end
+    return values
+end
+
+-- Every option of a menu and of its submenus, last first so a visit may remove the option it is given:
+-- visit(menu, index, option, depth).
+function Menu.walk(menu, visit, depth)
+    depth = depth or 1
+    for index = #menu.options, 1, -1 do
+        local option = menu.options[index]
+        local child = depth < Menu.DEPTH and Menu.submenu(menu, option) or nil
+        if child then Menu.walk(child, visit, depth + 1) end
+        visit(menu, index, option, depth)
+    end
 end
 
 -- Which entries apply, as items: { entry, label, path, children?, lazy? }. A name for each is kept in `report`.
@@ -207,6 +253,12 @@ local function addItem(menu, item, ctx, report)
         local sub = ISContextMenu:getNew(menu)
         menu:addSubMenu(option, sub)
         lazy(menu, option, sub, item, ctx, report)
+    end
+    if entry.highlight and not item.lazy then
+        option.onHighlightParams = {}
+        option.onHighlight = function(_, _, on)
+            Log.guard(site(ctx, "highlight", entry), entry.highlight, ctx, on == true)
+        end
     end
     if entry.checked ~= nil and not item.disabled then
         local on = entry.checked

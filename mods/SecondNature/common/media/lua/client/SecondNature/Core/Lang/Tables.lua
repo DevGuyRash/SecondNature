@@ -61,4 +61,16 @@ function Tables.list(source)
     return out
 end
 
+-- The length of a Java list (its size) or a Lua array; nil, a list with no usable size and anything else give 0.
+function Tables.size(list)
+    if list == nil then return 0 end
+    if type(list) == "table" and list.size == nil then return #list end
+    local ok, n = pcall(function() return list:size() end)
+    n = ok and tonumber(tostring(n)) or 0
+    return n == n and n >= 0 and n or 0
+end
+
+-- The arguments as a table with their count in `n`, so nils in the middle are kept (`table.unpack(t, 1, t.n)` in Lua).
+function Tables.pack(...) return { n = select("#", ...), ... } end
+
 return Tables

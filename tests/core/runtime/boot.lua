@@ -23,7 +23,10 @@ local function runtime(offered, world)
     S.fresh "SecondNature/Core/Runtime/Boot"
     for _, path in ipairs({ "Autopilot", "Logistics", "Defense", "Map" }) do
         package.loaded["SecondNature/" .. path .. "/Feature"] = nil
-        package.preload["SecondNature/" .. path .. "/Feature"] = offered[path]
+        -- A module this test does not offer is absent from the build, whatever files the tree has.
+        package.preload["SecondNature/" .. path .. "/Feature"] = offered[path] or function()
+            error("module 'SecondNature/" .. path .. "/Feature' not found")
+        end
     end
     getSpecificPlayer = world and function() return {} end or nil
     SecondNature, package.loaded["SecondNature"] = nil, nil

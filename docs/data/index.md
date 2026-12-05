@@ -26,6 +26,23 @@ Per-survivor values (`Core/Data/State`, mod data key `SecondNature<Name>`, filed
 
 Files under `Zomboid/Lua/SecondNature/autopilot/` (each `Store` file is two copies, `<name>.a.txt` and `<name>.b.txt`): `rejoin`, `resume`, `shelter` (each a table of text values), `idle-training` (skill id to level), `window-<player number>` (`x`, `y`, `width`, `height`, `mini`), `hud-<player number>` (the HUD setting to its value) and, per survivor, `<world key>/<character key>/opened` (the doors and cars the survivor opened: `doors`, `cars`). Autopilot's own log is in `Zomboid/Lua/SecondNature/autopilot/log-N.txt` until it moves onto the core log.
 
+### Logistics
+
+Settings: page `SecondNature`, ids `logistics.<name>` (38 tick boxes: the switches of the Logistics window's Settings page and the Options > Mods page, `activateClickedContainer` among them), the keybinds `logistics.currentJob`, `logistics.scrollTop`, `logistics.scrollBottom`, `logistics.scrollPageUp` and `logistics.scrollPageDown`, and the buttons `logistics.openSettings`, `logistics.openCategories` and `logistics.openHelp`. The full list with defaults is `Logistics/Options.lua`; see [Logistics](../modules/logistics/index.md#settings).
+
+Files under `Zomboid/Lua/SecondNature/logistics/` (each `Store` file is two copies, `<name>.a.txt` and `<name>.b.txt`; each holds `{ v = 1, value = ... }` through `Core/Data/Schema`):
+
+| File | What | Owner |
+|---|---|---|
+| `categories` | the player's item categories (`categories`, `nextId`) | none (shared by every world) |
+| `<world key>/<player key>/state` | `containerLabels`, `itemLabels`, `storage` (vehicle part names and fill order), `keep`, `keepTypes`, `vehicle`, `checklist` (the loot list), `trip`, `trash` (remembered bins) | `Owner.world()` and `Owner.player(character)`: labels and setups outlive a survivor |
+| `<world key>/<player key>/setups` | saved job setups and presets (at most 32) and the last job | the same |
+| `<world key>/<player key>/recovery` | the receipts of personal gear a clean-up left staged | the same |
+| `window-<player number>` | where the Logistics window was left (`x`, `y`, `width`, `height`) | the player number |
+| `../log/logistics/` | the module's log (the core log: `log-1.txt` to `log-5.txt`, `index.txt`) | none |
+
+Logistics keeps nothing in a character's mod data and sends nothing to a server. Its files are created at version 1; a later release that changes a shape adds a `steps` entry to the file's spec (`App.lua`, `Recovery.lua`, `MainWindow.lua`).
+
 ## Versioned data
 
 What the mod keeps carries the version of its shape, so a later release can change a shape without losing what a player has. There is nothing to import from before: a new player's data is created at the current version.

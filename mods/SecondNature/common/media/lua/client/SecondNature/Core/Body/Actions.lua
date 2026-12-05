@@ -1,6 +1,8 @@
 -- Queues the game's timed actions for a module and knows whose each queued action is. See docs/core/index.md, "Body".
---   Actions.queue(body, module, action, tag)   stamp action.secondNatureOwner = { module, tag }, watch it, add it;
---                                              the action when the game queued it, nil when it refused
+--   Actions.queue(body, module, action, tag[, opts])   stamp action.secondNatureOwner = { module, tag }, watch it, add it;
+--                                              the action when the game queued it, nil when it refused.
+--                                              opts.merge: the game may merge it with another of the module's transfers of
+--                                              the same tag (a batch of light items is one action); still never with anyone else's
 --   Actions.own(body, module, fn, tag)         run fn; every action it queues for this body is the module's.
 --                                              Returns true and the list, or false and the error
 --   Actions.foreign(body[, module])            the first queued action that is not ours (not the module's; with no
@@ -61,10 +63,24 @@ local function nothing() end
 -- (ISInventoryTransferAction:checkQueueList): our own transfer must never merge into somebody else's head, nor theirs
 -- into ours, or items are lost from under whoever queued them. A transfer refuses a merge when either side has an
 -- onCompleteFunc, and says no to canMergeAction itself.
-local function stamp(action, module, tag)
-    action.secondNatureOwner = { module = module, tag = tag }
+-- A batch of a module's own (opts.merge) merges as the game would, with the callbacks the other check looks at set aside.
+local function mergeable(action, module, tag)
+    local game = action.canMergeAction
+    action.canMergeAction = function(self, other)
+        local owner = ownerOf(other)
+        if not (owner and owner.merge and owner.module == module and owner.tag == tag) then return false end
+        local mine, theirs = self.onCompleteFunc, other.onCompleteFunc
+        self.onCompleteFunc, other.onCompleteFunc = nil, nil
+        local ok, result = pcall(game, self, other)
+        self.onCompleteFunc, other.onCompleteFunc = mine, theirs
+        return ok and result == true
+    end
+end
+
+local function stamp(action, module, tag, merge)
+    action.secondNatureOwner = { module = module, tag = tag, merge = merge == true or nil }
     if action.canMergeAction ~= nil then
-        action.canMergeAction = refuse
+        if merge == true then mergeable(action, module, tag) else action.canMergeAction = refuse end
         if action.onCompleteFunc == nil then action.onCompleteFunc, action.onCompleteArgs = nothing, {} end
     end
 end
@@ -128,25 +144,33 @@ function Actions.watch(action, handlers, module)
     return state
 end
 
-function Actions.queue(body, module, action, tag)
+function Actions.queue(body, module, action, tag, opts)
     if not body or type(action) ~= "table" or not (ISTimedActionQueue and ISTimedActionQueue.add) then return nil end
     if action.character ~= body.character then return nil, "wrong character" end
-    stamp(action, module, tag)
+    stamp(action, module, tag, opts and opts.merge)
     Actions.watch(action)
     ISTimedActionQueue.add(action)
     if ISTimedActionQueue.hasAction and ISTimedActionQueue.hasAction(action) then return action end
     return nil
 end
 
-function Actions.own(body, module, fn, tag)
+-- `opts.each(action)` is called for every action as it is claimed, before the game gets it (it may start it inside the
+-- call that queues it); it may return another module name to stamp the action with instead (follow-ups that must outlive
+-- the module's own stop). The module's claims are otherwise unchanged.
+function Actions.own(body, module, fn, tag, opts)
     local queue = timedQueue(body)
     if not queue or type(fn) ~= "function" then return false, "no queue" end
     local character, claimed, before = body.character, {}, {}
     for _, action in ipairs(queue.queue) do before[action] = true end
     local function claim(action)
         if type(action) == "table" and not action.secondNatureOwner then
-            stamp(action, module, tag)
-            Actions.watch(action, nil, module)
+            local stampAs = module
+            if opts and type(opts.each) == "function" then
+                local other = Log.guard("actions:" .. tostring(module) .. ":each", opts.each, action)
+                if type(other) == "string" then stampAs = other end
+            end
+            stamp(action, stampAs, tag)
+            Actions.watch(action, nil, stampAs)
             claimed[#claimed + 1] = action
         end
     end

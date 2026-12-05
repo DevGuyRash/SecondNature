@@ -209,6 +209,13 @@ function Presence.menuOpen(body)
     return false
 end
 
+-- A mouse button is down (left or right) for the player who has the mouse: a click is under way, and what it presses (a
+-- button of a window, a menu row) must still be there when it is let go. Never true for a player on a controller.
+function Presence.clicking(body)
+    if not body or Body.fromInput() ~= body or type(isMouseButtonDown) ~= "function" then return false end
+    return isMouseButtonDown(0) == true or isMouseButtonDown(1) == true
+end
+
 -- A stock confirmation (ISModalDialog or a class derived from it) is often added to the UI without being the game's
 -- registered modal (the Sleep? question, for one): the class chain tells.
 local function modalDialog(panel)

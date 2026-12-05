@@ -110,6 +110,10 @@ local function onPad(character, index)
     return bind >= 0
 end
 
+-- `Body.onPad(character, index)`: whether that local player is steered by a controller (for a window or a menu that must
+-- offer the controller a way to act).
+Body.onPad = onPad
+
 -- The game gives the keyboard and the mouse to a player no controller steers (JoypadState.useKeyboardMouse hands
 -- them back to player 0): the first such local player, else player 0, whose screen the mouse is over anyway.
 function Body.fromInput()

@@ -57,6 +57,18 @@ CORE_SUITES += tuple(("core-ui-" + name.replace("_", "-"), "core/ui/" + name + "
     "tooltip_card_reading", "tooltip_card_rows", "tooltip_card_weapons", "tooltip_card_wearables", "tooltip_lines",
     "tooltip_sections", "tooltip_hook", "tooltip_game", "hud", "marker"))
 
+# Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
+LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + name + ".lua") for name in (
+    "app", "area_picker", "auto_needs", "auto_put_away", "carry", "categories", "consume_menu", "container_focus", "dispenser",
+    "flow", "game_windows", "job_bar", "job_engine", "jobs", "labels_describe", "matching", "menus", "native",
+    "navigation", "needs_inventory", "object_menu", "places", "pouring", "pour_inventory", "pour_menu", "pour_stacks", "recovery",
+    "review", "routing", "selection", "setups", "spotted", "storage_page", "storage_view", "survey", "til_full", "ui_actions",
+    "windows", "world", "world_fluids", "app_setups"))
+# The module contract lists the client tree with find, so it runs in the plain lane only (as the module contract of Autopilot does).
+# These read the game's own Mod Options code (or its Lua), so with --game they are given the game's media folder in both lanes.
+LOGISTICS_GAME_MEDIA = ("logistics/review.lua", "logistics/storage_page.lua", "logistics/windows.lua")
+LOGISTICS_PLAIN_SUITES = (("logistics-module-contract", "logistics/module_contract.lua"),)
+
 # The item card reads the game and nothing else: its files name no other mod, ask which mods are active, or read a mod's
 # globals or text keys. tooltip_card_independence checks what the card shows; these check the source that could change it.
 # (The module's own paths, SecondNature/Core/..., are not another mod.)
@@ -68,6 +80,30 @@ MOD_NAMES = [re.compile(pattern) for pattern in (
     r"Second Nature", r"Shelf Aware", r"NeatInventory", r"NeatUI", r"NInv|Ninv", r"(?<![a-z])ninv",
     r"LootBox", r"ZedWatch", r"KnoxAtlas")]
 OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
+
+
+# The former mod's name appears nowhere in the module that replaced it: not in its code, its tests or its page.
+FORMER_NAME = re.compile(r"loot\s?box", re.IGNORECASE)
+FORMER_NAME_PATHS = (ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Logistics", ROOT / "tests/logistics",
+                     ROOT / "docs/modules/logistics", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI",
+                     ROOT / "tests/core/ui", ROOT / "tests/completion_hud.lua")
+
+
+def former_names(evidence: Path) -> dict:
+    started = time.monotonic()
+    found, scanned = [], 0
+    for base in FORMER_NAME_PATHS:
+        for path in sorted([base] if base.is_file() else base.rglob("*")):
+            if path.is_file():
+                scanned += 1
+                for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    if FORMER_NAME.search(line):
+                        found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+    log = evidence / "former-names.log"
+    log.write_text("\n".join(found or [f"The former name is in none of the {scanned} files of the Logistics module, its tests and its page."]) + "\n", encoding="utf-8")
+    print(f"former-names: {'PASS' if not found else 'FAIL'}", flush=True)
+    return {"name": "former-names", "passed": not found, "exitCode": 1 if found else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
 def card_names_no_mod(evidence: Path) -> dict:
@@ -218,6 +254,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         command.append(str(reference_root))
     checks = [check(evidence, "portable-contracts", command)]
     checks.append(card_names_no_mod(evidence))
+    checks.append(former_names(evidence))
     if lifestyle:
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",
@@ -242,10 +279,10 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua")) + CORE_SUITES:
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
-                                  "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua"):
+                                  "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA:
             suite.append(str(game.expanduser().resolve() / "media"))
         elif game and reference_root and script == "hygiene_care.lua":
             suite.extend((str(game.expanduser().resolve() / "media"), str(reference_root)))
@@ -290,6 +327,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "stock-care-ownership", [lua, "tests/stock_care_ownership.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-skills-pane", [lua, "tests/stock_skills_pane.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-core-body-actions", [lua, "tests/core/body/stock_actions.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-logistics-pour-stacks", [lua, "tests/logistics/stock_pour_stacks.lua", str(game / "media")]))
         java, jar = game / "jre64/bin/java", game / "projectzomboid.jar"
         compiler = shutil.which("javac")
         if not java.is_file() or not jar.is_file() or not compiler:
@@ -341,11 +379,12 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
                                      ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"))\
-                                     + tuple(("native-" + name, script) for name, script in CORE_SUITES) \
-                                     + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),):
+                                     + tuple(("native-" + name, script) for name, script in CORE_SUITES + LOGISTICS_SUITES) \
+                                     + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),
+                                        ("native-logistics-stock-pour-stacks", "logistics/stock_pour_stacks.lua")):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":

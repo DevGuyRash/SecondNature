@@ -119,11 +119,25 @@ function Hooks.on(module, event, fn, id, opts)
     return entry.handler
 end
 
--- Takes the module's handlers out of their events; its wrappers pass through; later registrations are ignored.
+-- Takes the module's handlers out of their events; its wrappers pass through; later registrations are ignored. What the
+-- module registered with `Hooks.lifecycle` is told (after its handlers are out), so a change that has no handler to remove
+-- (another mod's listener the module had taken over) is put back at once.
 function Hooks.off(module)
     local m = record(module)
     m.off = true
     for _, entry in ipairs(m.handlers) do detach(entry) end
+    for _, change in ipairs(m.lifecycle or {}) do Log.guard(tostring(module) .. ":lifecycle.off:" .. change.id, change.off) end
+end
+
+-- `Hooks.lifecycle(module, id, off, on)`: `off()` runs when the module is switched off and `on()` when it is switched on
+-- again (after its handlers are back). The same id replaces the earlier pair. Nothing is registered for a module that is off.
+function Hooks.lifecycle(module, id, off, on)
+    local m = record(module)
+    if m.off or type(off) ~= "function" then return false end
+    m.lifecycle = m.lifecycle or {}
+    for i = #m.lifecycle, 1, -1 do if m.lifecycle[i].id == id then table.remove(m.lifecycle, i) end end
+    m.lifecycle[#m.lifecycle + 1] = { id = id, off = off, on = on }
+    return true
 end
 
 -- The module is on again: handlers it had come back, its wrappers work again.
@@ -139,6 +153,9 @@ function Hooks.enable(module)
                 entry.active = true
             end
         end
+    end
+    for _, change in ipairs(m.lifecycle or {}) do
+        if change.on then Log.guard(tostring(module) .. ":lifecycle.on:" .. change.id, change.on) end
     end
 end
 

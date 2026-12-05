@@ -421,4 +421,29 @@ do
     check(not failed and tostring(why):find("inside", 1, true), "a failure inside comes back as pcall's")
     eq(Tip5.render(), "food+core+game", "also after a failure")
 end
+-- lifecycle -----------------------------------------------------------------------------------------------------------
+do
+    local log = {}
+    check(Hooks.lifecycle("life", "other.mod", function() log[#log + 1] = "off1" end, function() log[#log + 1] = "on1" end), "a pair is registered")
+    Hooks.lifecycle("life", "other.mod", function() log[#log + 1] = "off2" end, function() log[#log + 1] = "on2" end)
+    Hooks.lifecycle("life", "second", function() log[#log + 1] = "offB" end)
+    local ticks = 0
+    Hooks.on("life", "OnTick", function() ticks = ticks + 1 end, "t")
+    Hooks.off("life")
+    eq(table.concat(log, ","), "off2,offB", "switching off tells each pair once (the same id replaced the first), after the handlers are out")
+    game.fire("OnTick")
+    eq(ticks, 0, "and the handler is out")
+    Hooks.enable("life")
+    eq(table.concat(log, ","), "off2,offB,on2", "switching on tells the pairs that have an on")
+    game.fire("OnTick")
+    eq(ticks, 1, "with the handler back")
+    Hooks.off("life")
+    eq(Hooks.lifecycle("life", "late", function() log[#log + 1] = "late" end), false, "nothing is registered for a module that is off")
+    Hooks.enable("life")
+    eq(log[#log], "on2", "so it never runs")
+    Hooks.on("life", "OnTick", function() end, "t")
+    Hooks.lifecycle("bad", "fails", function() error("boom") end)
+    Hooks.off("bad")
+    check(Hooks.isOff("bad"), "a failing off does not stop the switching off")
+end
 S.pass("runtime/hooks")

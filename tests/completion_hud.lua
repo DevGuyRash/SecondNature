@@ -67,15 +67,15 @@ local function paint(ms)
     handlers.OnPostUIDraw()
 end
 local function card(brand,title,detail,status,note)
-    return {brand=brand,theme=brand == "LOOTBOX" and "loot" or "mindful",title=title,detail=detail,status=status,note=note}
+    return {brand=brand,theme=brand == "LOGISTICS" and "loot" or "mindful",title=title,detail=detail,status=status,note=note}
 end
 local function find(name)
     for _, line in ipairs(drawn) do if line.text == name then return line end end
 end
-hud.show(0,card("LOOTBOX","Loot run complete","12 items moved"))
+hud.show(0,card("LOGISTICS","Loot run complete","12 items moved"))
 hud.show(0,card("SECOND NATURE","Meditation session complete","6m 24s"))
 paint(1150)
-assert(find("LOOTBOX") and find("Loot run complete").alpha == 1 and find("12 items moved"))
+assert(find("LOGISTICS") and find("Loot run complete").alpha == 1 and find("12 items moved"))
 assert(not find("SECOND NATURE") and #strokes == 2)
 local fullBar = blocks[#blocks].w
 paint(3000)
@@ -83,8 +83,8 @@ assert(blocks[#blocks].w < fullBar and find("12 items moved").alpha == 1)
 paint(4750)
 assert(find("12 items moved").alpha > 0 and find("12 items moved").alpha < 1)
 paint(5000); paint(5160)
-assert(not find("LOOTBOX") and find("Meditation session complete").alpha == 1 and #strokes > 2)
-hud.show(1,card("LOOTBOX","Loot run cancelled","0 items moved","stopped","Cancelled by you."))
+assert(not find("LOGISTICS") and find("Meditation session complete").alpha == 1 and #strokes > 2)
+hud.show(1,card("LOGISTICS","Loot run cancelled","0 items moved","stopped","Cancelled by you."))
 paint(5320)
 assert(find("SECOND NATURE").x < width and find("Cancelled by you.").x >= width)
 assert(find("Cancelled by you.").y + sm <= 510)
@@ -100,14 +100,14 @@ end
 for _, rect in ipairs(blocks) do assert(rect.x >= 0 and rect.x+rect.w <= 2*width) end
 players[1] = {}
 paint(5400)
-assert(not find("LOOTBOX"), "a replacement survivor must not inherit the previous card")
+assert(not find("LOGISTICS"), "a replacement survivor must not inherit the previous card")
 paint(9001)
 assert(#drawn == 0 and #blocks == 0)
-hud.show(0,card("LOOTBOX","Other job",""))
+hud.show(0,card("LOGISTICS","Other job",""))
 handlers.OnDisconnect(); paint(9020); assert(#drawn == 0)
 hud.show(0,card("SECOND NATURE","Other session",""))
 handlers.OnGameStart(); paint(9050); assert(#drawn == 0)
-hud.show(3,card("LOOTBOX","Missing player",""))
+hud.show(3,card("LOGISTICS","Missing player",""))
 paint(9110); assert(#drawn == 0)
 print("PASS: resizes, dead slot cleanup, reconnect/world reset and click-through with no UI element")
 
@@ -115,7 +115,7 @@ print("PASS: resizes, dead slot cleanup, reconnect/world reset and click-through
 players[0]={}; width=640
 for _,fontSize in ipairs({16,21}) do
     sm=fontSize
-    for _,brand in ipairs({"SECOND NATURE","LOOTBOX"}) do
+    for _,brand in ipairs({"SECOND NATURE","LOGISTICS"}) do
         handlers.OnGameStart()
         hud.show(0,card(brand,"Session stopped","7m 56s | +91 Meditation XP","stopped"))
         paint(now+160)

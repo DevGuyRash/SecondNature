@@ -418,4 +418,60 @@ do
     eq(betaRuns, 1, "beta's entry with the same id still runs")
     check(#Log.module("alpha"):recent(100, "site=alpha.menu.run:same") >= 1, "alpha's faults are in alpha's log")
 end
+
+-- An entry that shows what it is about while it is pointed at: highlight(ctx, on), guarded ---------------------------------------------
+do
+    local m = open(0)
+    local states = {}
+    Menu.fill(m, {
+        { id = "h", label = "H", icon = "info", highlight = function(ctx, on) states[#states + 1] = tostring(on) .. ":" .. ctx.player:getPlayerNum() end, run = function() end },
+        { id = "bad", label = "Bad", icon = "lock", highlight = function() error("boom") end, run = function() end },
+    }, { playerIndex = 0 })
+    m:highlight(m.options[1], true)
+    m:highlight(m.options[1], false)
+    eq(table.concat(states, ","), "true:0,false:0", "the entry hears when it is pointed at and left, with the menu's player")
+    m:highlight(m.options[2], true)
+    S.check(true, "a failing highlight never reaches the game")
+end
+
+-- Editing a menu the game built: remove, resize, submenu, args, walk ------------------------------------------------------------------------
+do
+    local m = open(0)
+    local seenSub
+    Menu.fill(m, {
+        { id = "p", label = "P", icon = "switch", children = function() return { { id = "q", label = "Q", icon = "info", run = function() end } } end },
+        { id = "r", label = "R", icon = "walk", run = function() end },
+    }, { playerIndex = 0 })
+    local withSub = m.options[1]
+    check(Menu.submenu(m, withSub) == m:getSubMenu(withSub.subOption), "submenu gives the submenu an option opens")
+    eq(Menu.submenu(m, m.options[2]), nil, "and nil for a plain option")
+    local fake = { target = "t", param1 = "a", param3 = "c" }
+    local values = Menu.args(fake)
+    eq(values[1], "t", "args starts with the target") eq(values[2], "a", "then param1") eq(values[4], "c", "param3 is the fourth") eq(values[3], nil, "a hole stays nil")
+    local visited = {}
+    Menu.walk(m, function(menu, index, option, depth) visited[#visited + 1] = option.name .. ":" .. index .. ":" .. depth end)
+    eq(table.concat(visited, ","), "R:2:1,Q:1:2,P:1:1", "walk goes last option first, an option's submenu before the option")
+    Menu.remove(m, 1)
+    eq(#m.options, 1, "remove takes the option out") eq(m.options[1].name, "R", "the right one") eq(m.options[1].id, 1, "and renumbers the rest")
+    Menu.resize(m)
+end
+-- Textures that are Java objects (userdata, methods through the metatable) are compared by their own name: one picture used twice in
+-- a menu is kept by the first option and the next takes a free ladder step; distinct pictures are all kept.
+if newproxy then
+    local function picture(name)
+        local u = newproxy(true)
+        getmetatable(u).__index = { getName = function() return name end }
+        return u
+    end
+    local m = open(0)
+    Menu.fill(m, {
+        { label = "One", icon = picture("Jar_A"), run = function() end },
+        { label = "Two", icon = picture("Jar_B"), run = function() end },
+        { label = "Again", icon = picture("Jar_A"), run = function() end },
+    }, { playerIndex = 0 })
+    eq(textureName(m.options[1]), "Jar_A", "the first keeps its picture")
+    eq(textureName(m.options[2]), "Jar_B", "a different one keeps its own")
+    check(textureName(m.options[3]) ~= "Jar_A" and textureName(m.options[3]) ~= nil, "a repeated one takes a free ladder step, not the picture again")
+    iconsOk(m, "userdata textures")
+end
 S.pass("menu: own context per fill, greyed entries, overflow, controller, hidden menu, per-module sites")

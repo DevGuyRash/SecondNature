@@ -265,6 +265,27 @@ do
     ISTimedActionQueue.resetQueue(timed)
 end
 
+-- own's `each` sees every action before the game does and may stamp it as another module ------------------------------------
+do
+    local first, kept = action(), action()
+    local seen, wasQueued = {}, {}
+    local ok, list = Actions.own(body, "autopilot", function()
+        ISTimedActionQueue.add(first)
+        ISTimedActionQueue.add(kept)
+    end, "t", { each = function(a)
+        seen[#seen + 1] = a
+        wasQueued[#wasQueued + 1] = ISTimedActionQueue.hasAction(a)
+        if a == kept then return "autopilot.keep" end
+    end })
+    eq(ok, true, "ran")
+    eq(#seen, 2, "each saw both")
+    eq(wasQueued[1] or wasQueued[2], false, "before either was queued")
+    eq(first.secondNatureOwner.module, "autopilot", "the first is the module's")
+    eq(kept.secondNatureOwner.module, "autopilot.keep", "the follow-up is stamped as the other module")
+    eq(#list, 2, "both admitted")
+    ISTimedActionQueue.resetQueue(timed)
+end
+
 -- the stock transfer merge must not move items between owners ---------------------------------------------------------------
 do
     local T = Base.Transfer
@@ -298,6 +319,36 @@ do
     ISTimedActionQueue.add(plainB)
     plainA:perform()
     eq(#plainA.queueList, 2, "stock merging of the player's own transfers is left alone")
+    ISTimedActionQueue.resetQueue(timed)
+end
+
+-- opts.merge: a module's own batch merges like the game's, and still never with anyone else's transfer ---------------------
+do
+    local T = Base.Transfer
+    local src, dst = {}, {}
+    ISTimedActionQueue.resetQueue(timed)
+    player.s.native = nil
+    local a, b, c = T.new(player, { id = 7 }, src, dst), T.new(player, { id = 8 }, src, dst), T.new(player, { id = 9 }, src, dst)
+    Actions.queue(body, "logistics", a, "batch", { merge = true })
+    Actions.queue(body, "logistics", b, "batch", { merge = true })
+    ISTimedActionQueue.add(c)
+    a:perform()
+    eq(#a.queueList, 2, "two of the module's batch are one action")
+    eq(c.item and c.item.id, 9, "the player's transfer behind them is not taken")
+    ISTimedActionQueue.resetQueue(timed)
+    player.s.native = nil
+    local d, e = T.new(player, { id = 10 }, src, dst), T.new(player, { id = 11 }, src, dst)
+    Actions.queue(body, "logistics", d, "batch", { merge = true })
+    Actions.queue(body, "logistics", e, "other", { merge = true })
+    d:perform()
+    eq(#d.queueList, 1, "another tag of the module does not merge")
+    ISTimedActionQueue.resetQueue(timed)
+    player.s.native = nil
+    local theirHead, mineBehind = T.new(player, { id = 12 }, src, dst), T.new(player, { id = 13 }, src, dst)
+    ISTimedActionQueue.add(theirHead)
+    Actions.queue(body, "logistics", mineBehind, "batch", { merge = true })
+    theirHead:perform()
+    eq(#theirHead.queueList, 1, "a player's head does not take the module's batch")
     ISTimedActionQueue.resetQueue(timed)
 end
 

@@ -19,7 +19,7 @@
 --   Kit.window(opts)                              the window shell (Kit/Window)
 --   Kit.place(widget, x, y, w, h), Kit.unfocus(window), Kit.tip(widget, text)
 --
--- Built from Autopilot's Window and Rows, LootBox's UIKit (button, icon, tab, card, toggle, label, text, rich, entry) and
+-- Built from Autopilot's Window and Rows, the former Logistics' UIKit (button, icon, tab, card, toggle, label, text, rich, entry) and
 -- KnoxAtlas's Ask. Colours are read from the palette at paint time, so a contrast change reaches open windows.
 require "ISUI/ISButton"
 require "ISUI/ISLabel"
@@ -210,7 +210,7 @@ function Tabs:setTabs(tabs)
     self:arrange()
 end
 
--- The rail: a row for each tab, the current one raised with an accent bar at its left edge (LootBox's navigation rail).
+-- The rail: a row for each tab, the current one raised with an accent bar at its left edge (the former Logistics' navigation rail).
 function Tabs:prerenderVertical(over)
     local m = Theme.metrics()
     for _, slot in ipairs(self.slots or {}) do

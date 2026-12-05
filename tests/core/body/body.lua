@@ -94,6 +94,14 @@ eq(Body.fromInput().num, 1, "a joypad record for player 0 hands the keyboard on,
 getJoypadData = nil
 players = {}
 eq(Body.fromInput(), nil, "no players, no body")
+-- onPad: the character's own pad, or a joypad record, says a player is on a controller.
+players = { [0] = D.player({ num = 0 }), [1] = D.player({ num = 1, pad = 2 }) }
+eq(Body.onPad(players[0], 0), false, "no pad, no record: the keyboard player")
+eq(Body.onPad(players[1], 1), true, "a character with a pad is on a controller")
+getJoypadData = function(index) if index == 0 then return { id = 0 } end end
+eq(Body.onPad(players[0], 0), true, "a joypad record says so too")
+getJoypadData = nil
+players = {}
 getNumActivePlayers, getSpecificPlayer = nil, nil
 eq(Body.fromInput(), nil, "no game, no body")
 

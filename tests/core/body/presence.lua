@@ -250,7 +250,7 @@ do
     eq(Presence.acting(Body.of(p1)), nil, "the second player is not")
     getCore, getNumActivePlayers, getSpecificPlayer = nil, nil, nil
 end
--- Search mode is the player's own mode, not a window (LootBox's AutoPutAway counted it).
+-- Search mode is the player's own mode, not a window (the former Logistics' AutoPutAway counted it).
 do
     local sb, sp = newBody()
     ISSearchManager = { players = { [sp] = { isSearchMode = true } } }
@@ -341,6 +341,25 @@ menu.instanceMap = { { options = { {} }, isVisible = function() return true end 
 menu.isOptionSingleMenu = function() return true end
 eq(Presence.menuOpen(mb), true, "single-menu mode: the root hidden while a submenu is open")
 getPlayerContextMenu = nil
+-- clicking: a mouse button down for the player who has the mouse, never for one on a controller.
+do
+    local cb, cp = newBody({ num = 0 })
+    local pb, pp = newBody({ num = 1 })
+    pp.getJoypadBind = function() return D.int(0) end
+    local downs = {}
+    getNumActivePlayers, getSpecificPlayer, isMouseButtonDown = function() return D.int(2) end,
+        function(index) if index == 0 then return cp end return pp end, function(index) return downs[index] == true end
+    eq(Presence.clicking(cb), false, "no button down: not clicking")
+    downs[0] = true
+    eq(Presence.clicking(cb), true, "the left button is down")
+    downs[0], downs[1] = false, true
+    eq(Presence.clicking(cb), true, "so is the right")
+    downs[1], downs[2] = false, true
+    eq(Presence.clicking(cb), false, "the middle button is not a click on a button")
+    downs[0] = true
+    eq(Presence.clicking(pb), false, "a player on a controller has no mouse")
+    getNumActivePlayers, getSpecificPlayer, isMouseButtonDown = nil, nil, nil
+end
 -- inspecting needs the player at the controls too: a map left open by somebody who walked away is no reason to wait.
 ISWorldMap_instance = { playerNum = 0, isVisible = function() return true end }
 Presence.observe(mb, "key")

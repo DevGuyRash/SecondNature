@@ -36,11 +36,12 @@
 -- coordinates are its own. `window:fit(contentHeight)` grows the window to its content until the player chooses a size;
 -- `window:setMini(on)` swaps the window for a one-line strip (`opts.mini`).
 -- Built from Autopilot's Window (tabs, geometry kept on move and resize end, mini strip, fit, handle double-click, close on
--- death) and LootBox's K.Window and MainWindow (design size scaled by the font, Escape to close, navigation rail).
+-- death) and the former Logistics' K.Window and MainWindow (design size scaled by the font, Escape to close, navigation rail).
 local Kit = require "SecondNature/Core/UI/Kit"
 local Rows = require "SecondNature/Core/UI/Kit/Rows"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Log = require "SecondNature/Core/Runtime/Log"
+local Body = require "SecondNature/Core/Body/Body"
 require "ISUI/ISCollapsableWindow"
 require "ISUI/ISPanel"
 
@@ -337,8 +338,17 @@ local function mine(self, list)
     return false
 end
 
+-- The keyboard belongs to one local player (Body.fromInput): a window of another player, and one of a player on a controller, never
+-- takes a key from it, so one player's Return cannot press a button in another player's window.
+local function keyboardMine(self)
+    if self.player == nil then return true end
+    local owner = Body.fromInput()
+    return owner == nil or owner.num == self.player
+end
+
 -- Whether something in the window has asked for the keyboard: a list in it has it, or the pointer is over the window.
 function Window:attended()
+    if not keyboardMine(self) then return false end
     if Rows.focused and mine(self, Rows.focused) then return true end
     return self.opts.escape ~= false and self:isMouseOver()
 end
@@ -348,6 +358,7 @@ function Window:onKeyPress(key)
     if not self:getIsVisible() then return end
     self.afterRelease = nil
     local take = false
+    if not keyboardMine(self) then self.armed[key] = nil; return end
     if Rows.focused and mine(self, Rows.focused) and Rows.takes(key) then take = true
     elseif key == Keyboard.KEY_ESCAPE and self:attended() then take = true end
     self.armed[key] = take or nil
@@ -425,7 +436,9 @@ function Window:show()
         self.prevFocus = slot.focus
         setJoypadFocus(self.player, self)
     end
-    if self.list and self.opts.focusOnShow ~= false then self.list:focus() end
+    -- The list takes the keyboard only for the player who has it; a controller player works in it through the controller.
+    if self.list and self.opts.focusOnShow ~= false and keyboardMine(self)
+        and not (self.player ~= nil and Body.onPad(getSpecificPlayer and getSpecificPlayer(self.player) or nil, self.player)) then self.list:focus() end
     return self
 end
 

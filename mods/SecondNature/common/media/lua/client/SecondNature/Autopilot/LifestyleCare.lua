@@ -7,6 +7,7 @@ local Restroom = require "SecondNature/Autopilot/RestroomCare"
 local Hygiene = require "SecondNature/Autopilot/HygieneCare"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local Log = require "SecondNature/Autopilot/Log"
 local Care = {}
@@ -49,8 +50,7 @@ end
 function Care.frontInRange(target,x,y,z,radius)
     local front=target and type(target.care)=="table" and target.care.front
     if not front then return true end
-    local dx,dy=front:getX()-x,front:getY()-y
-    return front:getZ()==z and dx*dx+dy*dy<=radius*radius
+    return front:getZ()==z and Geom.dist2(x,y,front:getX(),front:getY())<=radius*radius
 end
 
 local function fixture(player, state, kind, radius, now, origin)
@@ -71,9 +71,8 @@ local function fixture(player, state, kind, radius, now, origin)
     local best
     for x=x0-radius,x0+radius do
         for y=y0-radius,y0+radius do
-            local dx,dy=x-x0,y-y0
-            local fromOrigin=dx*dx+dy*dy
-            local d=(x-hx)*(x-hx)+(y-hy)*(y-hy)
+            local fromOrigin=Geom.dist2(x0,y0,x,y)
+            local d=Geom.dist2(hx,hy,x,y)
             if (fromOrigin <= radius*radius or (radius==1 and fromOrigin==2)) and (not best or d <= best.distance) then
                 local square = cell:getGridSquare(x,y,z)
                 if square and Storage.permitted(player,square) then

@@ -16,6 +16,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Washing = {}
 -- How far from the survivor water counts (tiles, its floor), and how long a look is kept (ms).
@@ -78,7 +79,7 @@ function Washing.sources(player)
                         local object = objects:get(index)
                         if Safe.call(object, "hasWater") == true and not washerOrDryer(object) and Num.of(Safe.call(object, "getFluidAmount"), 0) > 0 then
                             list[#list + 1] = {object = object, square = square, x = x, y = y, liters = Num.of(Safe.call(object, "getFluidAmount"), 0),
-                                away = (x - px) ^ 2 + (y - py) ^ 2}
+                                away = Geom.dist2(px, py, x, y)}
                             break
                         end
                     end

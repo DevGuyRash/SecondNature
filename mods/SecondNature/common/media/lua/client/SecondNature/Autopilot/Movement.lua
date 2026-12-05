@@ -11,6 +11,7 @@
 --     player's line of sight).
 local Endurance = require "SecondNature/Autopilot/Endurance"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Movement = {}
 
@@ -199,7 +200,7 @@ function Movement.step(ctx, setup, spec)
     local walked, last = 0, nil
     local function tiles()
         local x, y = player:getX(), player:getY()
-        if last then walked = walked + math.sqrt((x - last.x) ^ 2 + (y - last.y) ^ 2) end
+        if last then walked = walked + Geom.dist(last.x, last.y, x, y) end
         last = {x = x, y = y}
         return walked
     end

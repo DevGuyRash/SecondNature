@@ -12,6 +12,7 @@ local Danger = require "SecondNature/Autopilot/Danger"
 local Places = require "SecondNature/Autopilot/Places"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Outdoors = {}
 
@@ -84,7 +85,7 @@ local function zombiesWithin(player, tiles)
         if zombie and Safe.call(zombie, "isDead") ~= true then
             local x, y, z = Num.of(Safe.call(zombie, "getX")), Num.of(Safe.call(zombie, "getY")), Num.of(Safe.call(zombie, "getZ"))
             if x and y and (not pz or not z or math.abs(z - pz) <= 1)
-                    and (x - px) ^ 2 + (y - py) ^ 2 <= tiles * tiles then
+                    and Geom.dist2(px, py, x, y) <= tiles * tiles then
                 count = count + 1
             end
         end
@@ -114,7 +115,7 @@ function Outdoors.sightedFromInside(player)
                 listed = listed + 1
                 local at = Safe.call(cell, "getGridSquare", math.floor(x), math.floor(y), math.floor(z or 0))
                 -- (A square that is not loaded is not in this building.)
-                if (at and Places.together(here, at)) or (x - px) ^ 2 + (y - py) ^ 2 <= Outdoors.followTiles * Outdoors.followTiles then
+                if (at and Places.together(here, at)) or Geom.dist2(px, py, x, y) <= Outdoors.followTiles * Outdoors.followTiles then
                     return false
                 end
             end
@@ -340,7 +341,7 @@ end
 -- Vehicles that have any storage tile within `radius` of a point, on its floor. Exact tiles read only the storage
 -- that is inside the circle (car.within), whatever the car's middle is.
 function Outdoors.vehiclesNear(player, x, y, z, radius, area)
-    local function inside(tile) return tile:getZ() == z and (tile:getX() - x) ^ 2 + (tile:getY() - y) ^ 2 <= radius * radius end
+    local function inside(tile) return tile:getZ() == z and Geom.dist2(x, y, tile:getX(), tile:getY()) <= radius * radius end
     local found = Outdoors.vehicles(player, function(vehicle, square)
         for _, tile in ipairs(Outdoors.vehicleTiles(vehicle)) do
             if inside(tile) then return true end
@@ -605,8 +606,8 @@ function Outdoors.noteDoor(player, a, b, home, tag)
     local ledger = Outdoors.ledger(player)
     local key = doorKey(a.x, a.y, b.x, b.y, a.z)
     for _, entry in ipairs(ledger.doors) do if entry.key == key then return end end
-    local da = home and ((a.x - home.x) ^ 2 + (a.y - home.y) ^ 2) or 0
-    local db = home and ((b.x - home.x) ^ 2 + (b.y - home.y) ^ 2) or 1
+    local da = home and Geom.dist2(home.x, home.y, a.x, a.y) or 0
+    local db = home and Geom.dist2(home.x, home.y, b.x, b.y) or 1
     local near = da <= db and a or b
     -- The home side is the tile inside the building the trip began in, when one of the two is (a courtyard tile can be
     -- nearer the resting spot, across the building, than the tile inside the door).
@@ -704,7 +705,7 @@ local function findCar(entry)
             -- Told apart from a car of the same model beside it by its own key id when it was saved, and otherwise by
             -- standing nearest to where it was.
             local keyId = Num.of(Safe.call(vehicle, "getKeyId"))
-            local away = (square:getX() - entry.x) ^ 2 + (square:getY() - entry.y) ^ 2
+            local away = Geom.dist2(entry.x, entry.y, square:getX(), square:getY())
             local same = entry.keyId == nil or keyId == nil or entry.keyId == keyId
             if same and (not best or away < best) then found, best = vehicle, away end
         end
@@ -763,7 +764,7 @@ function Outdoors.nextDoor(player, done, trip)
             local door = doorOf(entry)
             local mine = tag ~= nil and entry.tag == tag
             if door and (mine or (Safe.call(door, "IsOpen") == true and nearPath(entry))) then
-                local away = hx and ((entry.hx - hx) ^ 2 + (entry.hy - hy) ^ 2) or 0
+                local away = hx and Geom.dist2(hx, hy, entry.hx, entry.hy) or 0
                 if away <= 1600 and (not bestAway or away < bestAway) then best, bestAway = entry, away end
             end
         end
@@ -782,7 +783,7 @@ function Outdoors.nextHomeDoor(player, tries)
         local door = doorOf(entry)
         if tile and door and Safe.call(door, "IsOpen") == true and here and Places.together(here, tile)
                 and not (tries and (tries[entry.key] or 0) >= 3) then
-            local away = (entry.hx - here:getX()) ^ 2 + (entry.hy - here:getY()) ^ 2
+            local away = Geom.dist2(here:getX(), here:getY(), entry.hx, entry.hy)
             if not bestAway or away < bestAway then best, bestAway = entry, away end
         end
     end
@@ -867,7 +868,7 @@ function Outdoors.overBudget(player, trip)
     local from = trip.walkFrom
     trip.walkFrom = {x = x, y = y, z = z}
     if from then
-        trip.walked = (trip.walked or 0) + math.sqrt((x - from.x) ^ 2 + (y - from.y) ^ 2)
+        trip.walked = (trip.walked or 0) + Geom.dist(from.x, from.y, x, y)
     end
     local limit = trip.routeLimit
     return limit ~= nil and (trip.walked or 0) > limit, trip.walked or 0, limit or 0
@@ -915,7 +916,7 @@ function Outdoors.shelterPlan(player, origin)
     for _, room in ipairs(place.rooms) do
         if room.z == floor then
             for _, door in ipairs(Places.roomDoors(room)) do
-                local away = (door.x - hx) ^ 2 + (door.y - hy) ^ 2
+                local away = Geom.dist2(hx, hy, door.x, door.y)
                 -- An inner door shuts a room in; the front door only keeps the street out. The room it
                 -- already stands in is the last choice; from outside, the origin's own room is the first.
                 if not door.interior then away = away + 400 end

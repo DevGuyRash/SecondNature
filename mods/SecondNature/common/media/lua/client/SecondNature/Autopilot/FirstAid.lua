@@ -22,6 +22,7 @@ local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 -- goodStitch: the stitch time at which the health panel calls stitches good
 -- and taking them out no longer opens the wound. scanMs: how long a look
@@ -254,8 +255,7 @@ local function picker(player, found, rejected, now, prefer)
     local function key(entry, grade)
         if entry.carried then return {0, grade, 0, 0} end
         if entry.reach then return {0, grade, 1, 0} end
-        local dx, dy = entry.square:getX() - here:getX(), entry.square:getY() - here:getY()
-        return {1, grade, 2, dx * dx + dy * dy}
+        return {1, grade, 2, Geom.dist2(here:getX(), here:getY(), entry.square:getX(), entry.square:getY())}
     end
     local function before(a, b)
         for index = 1, 4 do if a[index] ~= b[index] then return a[index] < b[index] end end

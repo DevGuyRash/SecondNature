@@ -24,6 +24,7 @@ local Tending = require "SecondNature/Autopilot/Tending"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Crops = {}
 Crops.lookMs = 3000
@@ -215,7 +216,7 @@ function Crops.look(ctx)
                 result.rows = result.rows + 1
                 local need = needOf(player, plant, ctx.cache)
                 if need then
-                    need.row, need.plant, need.away = row, plant, (row.x - px) ^ 2 + (row.y - py) ^ 2
+                    need.row, need.plant, need.away = row, plant, Geom.dist2(px, py, row.x, row.y)
                     if need.kind == "thirsty" then result.thirsty[#result.thirsty + 1] = need
                     else result.due[#result.due + 1] = need end
                 end

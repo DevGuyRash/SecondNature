@@ -18,6 +18,7 @@ local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local FishingNets = {}
 FishingNets.net, FishingNets.chum = "Base.FishingNet", "Base.Chum"
@@ -124,7 +125,7 @@ function FishingNets.scan(player, origin)
                 if not noFish then result.water[#result.water + 1] = {square = square, x = x, y = y, shores = shores, key = key} end
             end
         end, Roam.distance() + FishingNets.shore)
-        table.sort(result.water, function(a, b) return (a.x - origin.x) ^ 2 + (a.y - origin.y) ^ 2 < (b.x - origin.x) ^ 2 + (b.y - origin.y) ^ 2 end)
+        table.sort(result.water, function(a, b) return Geom.dist2(origin.x, origin.y, a.x, a.y) < Geom.dist2(origin.x, origin.y, b.x, b.y) end)
         return result
     end)
 end
@@ -202,7 +203,7 @@ function FishingNets.choose(ctx)
     for _, row in ipairs(open(ctx.plan, found.nets)) do
         local check, bait, hours = work(row, chum)
         if check or bait then
-            local away = (row.x - px) ^ 2 + (row.y - py) ^ 2
+            local away = Geom.dist2(px, py, row.x, row.y)
             if not bestAway or away < bestAway then
                 best, bestAway = {kind = "net", net = row.net, square = row.square, shores = row.shores, hours = check and hours or nil,
                     chum = bait and chum[1] or nil, x = row.x, y = row.y, key = row.key}, away

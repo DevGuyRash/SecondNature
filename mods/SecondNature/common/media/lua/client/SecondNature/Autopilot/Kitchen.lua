@@ -18,6 +18,7 @@ local Dish = require "SecondNature/Autopilot/Dish"
 local Craft = require "SecondNature/Autopilot/Craft"
 local Boil = require "SecondNature/Autopilot/Boil"
 local Fetch = require "SecondNature/Autopilot/Fetch"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Fire = require "SecondNature/Autopilot/Fire"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 
@@ -749,8 +750,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
         -- A cupboard, counter or shelf: never a fridge, a freezer, the floor, or anything that heats.
         if square and kind ~= "fridge" and kind ~= "freezer" and kind ~= "floor" and not heatOf(owner)
                 and container:getOutermostContainer() ~= inventory and Storage.permitted(player, square) then
-            local dx, dy = square:getX() - here:getX(), square:getY() - here:getY()
-            local distance = dx * dx + dy * dy
+            local distance = Geom.dist2(here:getX(), here:getY(), square:getX(), square:getY())
             if not best or distance < best then target, targetSquare, best = container, square, distance end
         end
     end

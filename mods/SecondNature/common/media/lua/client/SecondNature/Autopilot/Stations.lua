@@ -18,6 +18,7 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Stations = {}
 -- How long a look at the circle is kept (ms); how close the survivor must stand (the game's workstationInteractDistance).
@@ -69,8 +70,7 @@ end
 function Stations.distance(player, station)
     local d = Safe.read(function() return station.square:DistToProper(player) end)
     if d then return Num.of(d, 0) end
-    local dx, dy = Num.of(player:getX(), 0) - station.x - 0.5, Num.of(player:getY(), 0) - station.y - 0.5
-    return math.sqrt(dx * dx + dy * dy)
+    return Geom.dist(station.x + 0.5, station.y + 0.5, Num.of(player:getX(), 0), Num.of(player:getY(), 0))
 end
 
 -- Whether the survivor stands close enough to craft at it (and on its floor).

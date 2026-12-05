@@ -16,6 +16,7 @@ local Chores = require "SecondNature/Autopilot/Chores"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Media = {}
 -- How far from the survivor a device counts (tiles, its floor), how long a look is kept (ms), the volume a silent device plays at,
@@ -105,7 +106,7 @@ function Media.devices(player)
                         local data = instanceof(object, "IsoWaveSignal") and Safe.call(object, "getDeviceData")
                         if data and Safe.call(data, "hasMedia") ~= true and Num.of(Safe.call(data, "getMediaType"), 0) >= 0 and powered(data) then
                             list[#list + 1] = {object = object, data = data, square = square, x = x, y = y, z = pz,
-                                takes = Num.of(Safe.call(data, "getMediaType"), 0), tv = Safe.call(data, "getIsTelevision") == true, away = (x - px) ^ 2 + (y - py) ^ 2}
+                                takes = Num.of(Safe.call(data, "getMediaType"), 0), tv = Safe.call(data, "getIsTelevision") == true, away = Geom.dist2(px, py, x, y)}
                             break
                         end
                     end

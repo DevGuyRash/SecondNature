@@ -29,6 +29,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Animals = {}
 Animals.lookMs = 3000
@@ -264,7 +265,7 @@ function Animals.look(ctx)
     result.zones, result.outside, result.animals = found.zones, found.outside, #found.animals
     local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     local function add(need, row)
-        need.row, need.away = row, (row.x - px) ^ 2 + (row.y - py) ^ 2
+        need.row, need.away = row, Geom.dist2(px, py, row.x, row.y)
         if need.kind == "thirsty" then result.thirsty[#result.thirsty + 1] = need else result.due[#result.due + 1] = need end
     end
     for _, row in ipairs(found.animals) do

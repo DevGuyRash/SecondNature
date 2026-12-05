@@ -35,6 +35,7 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Geom = require "SecondNature/Core/Lang/Geom"
 -- The settings, read when asked (a lighter module that only lists the activities never loads Options with them).
 local Options = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/Options")[key] end})
 
@@ -162,8 +163,7 @@ function VehicleWork.near(player, x, y)
     for index = 0, Num.of(Safe.call(list, "size"), 0) - 1 do
         local other = Safe.call(list, "get", index)
         if other and other ~= player and Safe.call(other, "isDead") ~= true then
-            local dx, dy = Num.of(Safe.call(other, "getX"), 0) - x, Num.of(Safe.call(other, "getY"), 0) - y
-            if dx * dx + dy * dy <= VehicleWork.nearTiles * VehicleWork.nearTiles then return true end
+            if Geom.dist2(x, y, Num.of(Safe.call(other, "getX"), 0), Num.of(Safe.call(other, "getY"), 0)) <= VehicleWork.nearTiles * VehicleWork.nearTiles then return true end
         end
     end
     return false

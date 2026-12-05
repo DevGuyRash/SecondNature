@@ -11,6 +11,7 @@
 --   plan.out  = the roaming entry whose round is under way: the survivor goes on from where it stands, not home first.
 local State = require "SecondNature/Core/Data/State"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Log = require "SecondNature/Autopilot/Log"
 
@@ -49,8 +50,7 @@ end
 
 -- Tiles from the origin's square to a square, horizontally, and whether that is inside the circle.
 function Roam.reach(origin, x, y)
-    local dx, dy = Num.of(x, 0) - origin.x, Num.of(y, 0) - origin.y
-    local tiles = math.sqrt(dx * dx + dy * dy)
+    local tiles = Geom.dist(origin.x, origin.y, Num.of(x, 0), Num.of(y, 0))
     return tiles <= Roam.distance(), math.floor(tiles + 0.5)
 end
 
@@ -76,8 +76,7 @@ function Roam.squares(origin, visit, tiles)
     for _, z in ipairs(Roam.floors(origin)) do
         for x = origin.x - limit, origin.x + limit do
             for y = origin.y - limit, origin.y + limit do
-                local dx, dy = x - origin.x, y - origin.y
-                local far = dx * dx + dy * dy
+                local far = Geom.dist2(origin.x, origin.y, x, y)
                 if far <= limit * limit then
                     local square = cell:getGridSquare(x, y, z)
                     if square then visit(square, x, y, z, far <= radius * radius) end

@@ -12,6 +12,7 @@
 -- the game through pcall: a missing value is "not known", never an error.
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Places = {}
 
 local MAX_RECORDS, MAX_ROOMS, CACHE_MS = 24, 800, 20000
@@ -568,7 +569,7 @@ end
 function Places.nearestDoor(place, x, y)
     local best, away
     for _, door in ipairs(Places.doors(place)) do
-        local d = math.sqrt((door.x - x) ^ 2 + (door.y - y) ^ 2)
+        local d = Geom.dist(x, y, door.x, door.y)
         if not away or d < away then best, away = door, d end
     end
     return best, away
@@ -642,7 +643,7 @@ function Places.around(points, home, distance, settings, limit, canEnter)
                     for _, door in ipairs(Places.doors(other)) do
                       if Places.openFromOutside(door, canEnter) then
                         for _, point in ipairs(points) do
-                            local d = math.sqrt((door.ox - point.ox) ^ 2 + (door.oy - point.oy) ^ 2)
+                            local d = Geom.dist(point.ox, point.oy, door.ox, door.oy)
                             if d <= distance and (not away or d < away) then
                                 for _, room in ipairs(other.rooms) do
                                     if room.z == door.z and contains(room, door.x, door.y) then entrance, away, entranceDoor = room, d, door end
@@ -771,7 +772,7 @@ local function look(cell, section, permitted)
             if not square then
                 if unseen(cell, x, y, section.z) then unloaded = unloaded + 1 end
             elseif Safe.call(square, "isFree", false) ~= false and (not permitted or permitted(square)) then
-                local value = (x - cx) ^ 2 + (y - cy) ^ 2
+                local value = Geom.dist2(cx, cy, x, y)
                 if not score or value < score then best, score = square, value end
             end
         end
@@ -793,7 +794,7 @@ local function frontier(cell, scope, point, here, seen, permitted)
     local z = point.z
     if math.abs(z - hz) > 1 then z = hz + (z > hz and 1 or -1) end
     local levels = z == hz and {z} or {z, hz}
-    local before = (point.x - hx) ^ 2 + (point.y - hy) ^ 2
+    local before = Geom.dist2(hx, hy, point.x, point.y)
     local best, bestScore
     for _, level in ipairs(levels) do
         local rects = {}
@@ -818,12 +819,12 @@ local function frontier(cell, scope, point, here, seen, permitted)
             for y = rect.y, rect.y2 - 1, 3 do
                 for x = rect.x, rect.x2 - 1, 3 do
                     budget = budget - 1
-                    local remaining = (point.x - x) ^ 2 + (point.y - y) ^ 2
+                    local remaining = Geom.dist2(x, y, point.x, point.y)
                     local key = x .. ":" .. y .. ":" .. level
                     if not seen[key] and not (level == hz and remaining + 9 >= before) then
                         local square = cell:getGridSquare(x, y, level)
                         if square and Safe.call(square, "isFree", false) ~= false and (not permitted or permitted(square)) then
-                            local score = remaining + ((x - hx) ^ 2 + (y - hy) ^ 2) * 0.05
+                            local score = remaining + Geom.dist2(hx, hy, x, y) * 0.05
                             if not bestScore or score < bestScore then best, bestScore = square, score end
                         end
                     end

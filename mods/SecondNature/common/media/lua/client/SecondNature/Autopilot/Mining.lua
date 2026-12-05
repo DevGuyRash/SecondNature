@@ -18,6 +18,7 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Mining = {}
 Mining.lookMs = 3000
@@ -77,7 +78,7 @@ function Mining.deposits(player, state)
     local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     for _, row in ipairs(list) do
         if Safe.call(row.object, "getObjectIndex") ~= -1 and not Roam.failed(plan, key(row.x, row.y, row.z)) then
-            row.away = (row.x - px) ^ 2 + (row.y - py) ^ 2
+            row.away = Geom.dist2(px, py, row.x, row.y)
             out[#out + 1] = row
         end
     end

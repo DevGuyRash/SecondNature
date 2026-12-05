@@ -11,6 +11,7 @@ local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Tending = {}
 Tending.can = "Base.WateredCan"
@@ -112,7 +113,7 @@ function Tending.fill(player, origin, plan)
     for _, row in ipairs(Tending.sources(player, origin)) do
         local key = "water:" .. row.x .. ":" .. row.y .. ":" .. row.z
         if not Roam.failed(plan, key) then
-            local away = (row.x - px) ^ 2 + (row.y - py) ^ 2
+            local away = Geom.dist2(px, py, row.x, row.y)
             if not bestAway or away < bestAway then best, bestAway, bestKey = row, away, key end
         end
     end

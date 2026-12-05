@@ -9,6 +9,7 @@ local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local GeneratorWork = {}
 -- How far from the survivor a generator counts (tiles), and how long a look at the surroundings is kept (ms).
@@ -45,7 +46,7 @@ function GeneratorWork.scan(player)
             local generator = square and Safe.call(square, "getGenerator")
             if generator and Num.of(Safe.call(generator, "getCondition"), 0) < 100 and not VehicleWork.near(player, x + 0.5, y + 0.5) then
                 list[#list + 1] = {generator = generator, square = square, x = x, y = y, z = pz, condition = Num.of(Safe.call(generator, "getCondition"), 0),
-                    on = Safe.call(generator, "isActivated") == true, away = (x - px) ^ 2 + (y - py) ^ 2}
+                    on = Safe.call(generator, "isActivated") == true, away = Geom.dist2(px, py, x, y)}
             end
         end
     end

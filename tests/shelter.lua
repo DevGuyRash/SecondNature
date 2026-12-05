@@ -48,6 +48,35 @@ do
 end
 passed("the ladder table")
 
+-- "Fight or flee first" decides as Log off, and the ladder is told whether the work wants a fight-or-flee rung before it leaves.
+do
+    local Ladder=require "SecondNature/Core/Safety/Ladder"
+    for _,c in ipairs({{"wary","moving","logoff"},{"engaged","outdoor","logoff"},{"engaged","still","still"},{"wary","still","still"}}) do
+        local d=Shelter.decide({level=c[1],presence="away",exposure=c[2],setting="fight",engagedMs=c[2]=="still" and 0 or 5000,canHide=false})
+        assert(d.act==c[3],"fight decides as log off: "..c[1].." "..c[2].." -> "..d.act)
+    end
+    local told
+    Ladder.rung({id="test.fight",owner="test",order=Ladder.FIGHT,applies=function(r) told=r.defend return false end,act=function() return false end})
+    local p=T.playerNew()
+    Presence.pin(p,true); p.zombies=1
+    local function state() return {active=true,mode="recovery",plan={current={id="walker"}}} end
+    function getCore() return {quit=function() end} end
+    function getPlayer() return p end
+    function getFileWriter() return {write=function() end,close=function() end} end
+    function getFileReader() return nil end
+    O.dangerAway=function() return "fight" end
+    Shelter.tick(p,state(),1000)
+    assert(told==true,"the work's choice (fight) is passed to the ladder")
+    Shelter.forget(p)
+    O.dangerAway=function() return "logoff" end
+    told=nil
+    Shelter.tick(p,state(),2000)
+    assert(told==false,"Log off: the ladder is told the work does not want the rung")
+    O.dangerAway=nil
+    Shelter.forget(p); Ladder.unrung("test.fight"); getCore=nil; getPlayer=nil
+end
+passed("fight or flee first")
+
 -- Presence: present under 10 s, unsure to the away time (180 s here), then away; the AFK click is away at once.
 do
     for k,v in pairs(T.presencePolicy) do Presence.policy[k]=v end

@@ -131,3 +131,17 @@ do
     assert(Options.outdoorTrips() == "quiet", "taken away, the stored one is back")
     print("PASS an override of a choice is what Autopilot uses and shows")
 end
+
+-- "If zombies come while you are away": fight or flee first is the default; with no fight rung on the safety ladder the window
+-- shows (and offers) what it then does, Log off; with one it shows it.
+do
+    local Ladder = require "SecondNature/Core/Safety/Ladder"
+    assert(Options.dangerAway() == "fight", "the default is fight or flee first")
+    assert(#Options.dangerAwayEntries == 4 and Options.dangerAwayEntries[1].id == "logoff", "the first three keep their places")
+    assert(Options.choice("dangerAway").id == "logoff" and Options.choiceIndex("dangerAway") == 1, "no rung: the window shows Log off")
+    assert(not Options.choiceShown(Options.dangerAwayEntries[4]) and Options.choiceShown(Options.dangerAwayEntries[1]), "and does not offer fight")
+    Ladder.rung({id = "test.fight", owner = "test", order = Ladder.FIGHT, applies = function() return false end, act = function() return false end})
+    assert(Options.choice("dangerAway").id == "fight" and Options.choiceShown(Options.dangerAwayEntries[4]), "a rung: fight is shown and offered")
+    Ladder.unrung("test.fight")
+    print("PASS fight or flee first is the default, shown and offered only with a rung")
+end

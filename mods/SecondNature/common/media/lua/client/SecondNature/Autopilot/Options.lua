@@ -46,7 +46,24 @@ local function combo(id, label, tooltip, entries, defaultIndex, named)
     end
 end
 function Options.choiceEntries(id) return choiceSets[id].entries end
-function Options.choiceIndex(id) local set = choiceSets[id]; return position(id) or set.default end
+-- The chosen position as the window shows it: a choice that needs a rung of the safety ladder nobody has registered is
+-- shown as the first choice, which is what it then does.
+local function rungThere()
+    local Ladder = require "SecondNature/Core/Safety/Ladder"
+    return Ladder.available(Ladder.FIGHT)
+end
+function Options.choiceIndex(id)
+    local set = choiceSets[id]
+    local index = position(id) or set.default
+    local entry = set.entries[index]
+    if entry and entry.rung and not rungThere() then
+        for first, other in ipairs(set.entries) do
+            if not other.rung then return first end
+        end
+    end
+    return index
+end
+function Options.choiceShown(entry) return not entry.rung or rungThere() end
 function Options.choice(id) return choiceSets[id].entries[Options.choiceIndex(id)] end
 
 -- Each setting's wording in the window, beside its definition here, so the
@@ -317,7 +334,10 @@ Options.awayIndex = combo("recoveryAway", "Autopilot: counts you as away after",
 function Options.awayLabel() return awayEntries[Options.awayIndex()].label end
 function Options.awayMs() return Options.awayMinutes[Options.awayIndex()] * 60000 end
 
--- What happens when zombies come while you are away (Shelter.lua). Keep this order stable.
+-- What happens when zombies come while you are away (Shelter.lua). Keep this order stable: Mod Options stores the position,
+-- so a choice is only ever added at the end. "fight" (the default) is the ladder with a fight-or-flee rung before it
+-- leaves, when a module has registered one (Defense); with none it is "logoff", exactly. `rung = true`: shown in the window's
+-- menu only while such a rung is there.
 Options.dangerAwayEntries = {
     {id = "logoff", label = "Log off", short = "Log off",
         help = "Away, with zombies close, the survivor leaves the game safely (single player: saves and quits; a server: disconnects, so the character is out of the world). A note is shown when you load again, and a rejoin waits for you."},
@@ -325,12 +345,14 @@ Options.dangerAwayEntries = {
         help = "When zombies are only in view and the work is outdoors or on the move, it first shuts itself in a room with a door if that looks safe; if they come close, it logs off."},
     {id = "still", label = "Keep still only", short = "Keep still only",
         help = "Never logs off. Away, it keeps still when zombies come; work that is outdoors or on the move pauses while you are away."},
+    {id = "fight", label = "Fight or flee first, then log off", short = "Fight or flee, then log off", rung = true,
+        help = "With Defense on, the survivor fights or runs first, and Autopilot's work carries on once the zombies are gone. When Defense judges that it cannot keep the survivor safe, the survivor logs off as above. With Defense off this is the same as Log off."},
 }
 Options.dangerAwayIndex = combo("dangerAway", "If zombies come while you are away",
-    "Log off (default), hide first and then log off, or only keep still. A present player is never logged off: it pauses and warns, and when it is unsure you are there it counts down first.",
-    Options.dangerAwayEntries, 1)
+    "Fight or flee first, then log off (default; with Defense off it is Log off), log off, hide first and then log off, or only keep still. A present player is never logged off: it pauses and warns, and when it is unsure you are there it counts down first.",
+    Options.dangerAwayEntries, 4)
 function Options.dangerAway() return Options.dangerAwayEntries[Options.dangerAwayIndex()].id end
-Options.windowText.dangerAway = {"If zombies come while away", "Log off, hide first and then log off, or only keep still."}
+Options.windowText.dangerAway = {"If zombies come while away", "Fight or flee first (with Defense on), log off, hide first and then log off, or only keep still."}
 
 -- {id, Options > Mods label, its help, window label, window tip}
 for _, row in ipairs({

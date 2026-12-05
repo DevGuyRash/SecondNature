@@ -60,7 +60,8 @@ end
 
 -- ---------------------------------------------------------------- the rules
 
--- "logoff", "hide" or "still" (Options > "If zombies come while you are away").
+-- "fight", "logoff", "hide" or "still" (Options > "If zombies come while you are away"). "fight" is "logoff" with the ladder's
+-- fight-or-flee rung allowed to act first (Shelter.tick passes it on); nothing here names the module that registers one.
 function Shelter.setting()
     return read(function() return Options.dangerAway() end, "logoff")
 end
@@ -69,7 +70,7 @@ end
 --   level      "clear" | "wary" | "engaged" (Danger.read)
 --   presence   "present" | "unsure" | "away" (an unsure player is asked first by the ladder's countdown)
 --   exposure   "still" | "moving" | "outdoor" (the running activity's declaration)
---   setting    "logoff" | "hide" | "still"
+--   setting    "fight" | "logoff" | "hide" | "still" ("fight" decides as "logoff": the rung before it is the ladder's)
 --   engagedMs  how long it has read engaged without a gap
 --   canHide    a room with a door can be reached and the way is clear
 --   fleeing    on the way back in from outside, chased: the way in is the way out
@@ -365,7 +366,8 @@ function Shelter.tick(player, state, now)
         log:event("shelter.hold", {"activity", def.id, "exposure", exposure}, player)
         P.pause(player, state, hold, "recovery-danger")
     elseif not hold then m.heldEntry = nil end
-    local took = Ladder.tick(body, now)
+    -- (The fight-or-flee rung, when a module has registered one, acts only for the "fight" choice.)
+    local took = Ladder.tick(body, now, {defend = Shelter.setting() == "fight"})
     return took == true
 end
 

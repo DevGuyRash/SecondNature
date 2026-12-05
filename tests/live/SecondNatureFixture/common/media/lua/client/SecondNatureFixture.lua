@@ -404,7 +404,8 @@ local function setupReloadCase(player, case)
 end
 
 local function progressSnapshot(player)
-    local window = SecondNature.autopilot.UI.windows[0]
+    local host = SecondNature.autopilot.UI.windows[0]
+    local window = host and host.window
     local status = Controller.status(player)
     for _, name in ipairs({"meditation", "yoga"}) do
         local sample = status.progress[name]
@@ -418,7 +419,7 @@ local function progressSnapshot(player)
         print("[SecondNatureFixture] GEOMETRY x=" .. window:getX() .. " y=" .. window:getY()
             .. " width=" .. window.width .. " height=" .. window.height
             .. " bodyHeight=" .. window.body.height .. " contentHeight=" .. window.body.contentHeight
-            .. " view=" .. window.view .. " mini=" .. tostring(window.mini) .. " visible=" .. tostring(window:getIsVisible()))
+            .. " view=" .. host.view .. " mini=" .. tostring(window.mini) .. " visible=" .. tostring(window:getIsVisible()))
     end
     for _, kind in ipairs({"food", "water"}) do
         local choice = SecondNature.autopilot.Supplies.choose(player, kind, true, {})
@@ -463,18 +464,19 @@ local function stockSnapshot(player)
         local world = player:getSquare():getWorldObjects():get(i)
         if instanceof(world, "IsoWorldInventoryObject") then count(world:getItem(), "floor") end
     end
-    local window = SecondNature.autopilot.UI.windows[0]
+    local host = SecondNature.autopilot.UI.windows[0]
+    local window = host and host.window
     local status = Controller.status(player)
     if window then
-        local shown = window.report or {}
+        local shown = host.report or {}
         print("[SecondNatureFixture] WINDOW food=" .. tostring(shown.food) .. " nearbyFood=" .. tostring(shown.nearbyFood)
             .. " water=" .. tostring(shown.water) .. " nearbyWater=" .. tostring(shown.nearbyWater)
-            .. " dueInMs=" .. tostring((window.nextRefresh or 0) - getTimestampMs())
+            .. " reportAgeMs=" .. tostring(getTimestampMs() - (host.reportAt or 0))
             .. " visible=" .. tostring(window:getIsVisible()) .. " range=" .. require("SecondNature/Autopilot/Preferences").range(player))
     end
     local report = Controller.prepare(player, require("SecondNature/Autopilot/Preferences").collectNearby(player), true)
     print("[SecondNatureFixture] SNAPSHOT phase=" .. status.phase .. " active=" .. tostring(status.active)
-        .. " visible=" .. tostring(window and window:isVisible()) .. " pendingReturns=" .. tostring(status.pendingReturns)
+        .. " visible=" .. tostring(window and window:getIsVisible()) .. " pendingReturns=" .. tostring(status.pendingReturns)
         .. " hunger=" .. player:getStats():get(CharacterStat.HUNGER) .. " thirst=" .. player:getStats():get(CharacterStat.THIRST)
         .. " food=" .. report.food .. " nearbyFood=" .. report.nearbyFood .. " water=" .. report.water .. " nearbyWater=" .. report.nearbyWater
         .. " literature=" .. report.literature .. " nearbyLiterature=" .. report.nearbyLiterature
@@ -1086,7 +1088,7 @@ Events.OnPlayerUpdate.Add(function(player)
                 for _, tab in ipairs({"now", "body", "supplies", "kitchen"}) do
                     window:show(tab)
                     time("refresh " .. tab, 20, function() window:refresh() end)
-                    time("draw " .. tab, 50, function() window.body:prerender() end)
+                    time("draw " .. tab, 50, function() window.window.body:prerender() end)
                 end
                 window:close()
             elseif command == "snapshot" then

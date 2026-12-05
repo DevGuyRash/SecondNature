@@ -38,13 +38,13 @@ just github DevGuyRash/SecondNature v0.1.2
 just github-publish DevGuyRash/SecondNature v0.1.2
 ```
 
-The first command requests cloud validation. The second requests an upload. You can make the same choices under **Actions > Publish Workshop item > Run workflow** in the publisher repository. Follow the dispatched run to completion. With cloud authentication configured, this desktop can be off. Standard hosted jobs in the public publisher repository do not consume your private Actions minutes. AutoMindful is public, so its standard GitHub-hosted release build also avoids private Actions minutes. No extra GitHub token is needed to download its public releases.
+The first command requests cloud validation. The second requests an upload. You can make the same choices under **Actions > Publish Workshop item > Run workflow** in the publisher repository. Follow the dispatched run to completion. With cloud authentication configured, this desktop can be off. Standard hosted jobs in the public publisher repository do not consume your private Actions minutes. Second Nature is public, so its standard GitHub-hosted release build also avoids private Actions minutes. No extra GitHub token is needed to download its public releases.
 
 ## Keep the existing item
 
 Second Nature's own [workshop-publisher.json](../../workshop-publisher.json) maps mod ID `SecondNature` to existing Workshop item [`3847462147`](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147), under Project Zomboid application ID `108600`. Routine updates preserve the title, description, tags, visibility, and required items. Do not create a replacement item to repair an upload or authentication failure.
 
-Since 0.4.0 (Second Nature) [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858) is optional: Autopilot works without it, and Yoga and Meditation need it. Routine updates keep the listing's required items, so remove Lifestyle from the item's required items on Steam once when publishing 0.4.0 or later. The packaged executable files are under `media/lua/client`, plus one shared file, `media/lua/shared/SecondNatureActions.lua` (door and car actions that re-check when they complete, on a server too). A server only gets the re-check when it lists the mod; it needs no other server-side setup. With Lifestyle, its requirements and host rules still apply.
+[Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858) is optional: the mod works without it, and Yoga, Meditation, Mindfulness and Autopilot's toilet and hygiene care need it. Routine updates keep the listing's required items. The packaged executable files are under `media/lua/client`, plus one shared file, `media/lua/shared/SecondNature/Actions.lua` (door and car actions that re-check when they complete, on a server too). A server only gets the re-check when it lists the mod; it needs no other server-side setup. With Lifestyle, its requirements and host rules still apply.
 
 ## Legacy game-based desktop uploader
 
@@ -65,7 +65,7 @@ The shared publisher preserves the existing listing preview during ordinary cont
 
 ## Mod ID and Workshop item
 
-Until 0.6.0 the mod was Workshop item `3837554362` with the mod ID `AutoMindful`. 0.7.0 moved it to the mod ID `SecondNature` on a new Workshop item, `3847462147`, and the old item was deleted; the package carries only `Contents/mods/SecondNature`. Internal names keep the old one on purpose: the Lua folder (`media/lua/client/AutoMindful/...`), the settings key, the log folder (`Zomboid/Lua/AutoMindful`) and the survivor's saved data, so a save switched to the new mod keeps its settings and progress.
+The mod is Workshop item `3847462147` with the mod ID `SecondNature`; the package carries only `Contents/mods/SecondNature`.
 
 ## Create a new Workshop item
 

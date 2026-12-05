@@ -247,7 +247,7 @@ class ReleaseTests(unittest.TestCase):
         lines = metadata.splitlines()
         source = (ROOT / "workshop/description.txt").read_text().rstrip("\n").splitlines()
         self.assertEqual([line[len("description="):] for line in lines if line.startswith("description=")], source)
-        self.assertEqual(lines[1], "title=Second Nature - Autopilot and Training [B42]")
+        self.assertEqual(lines[1], "title=Second Nature - Autopilot, Logistics, Defense and Map [B42]")
         self.assertIn("visibility=private", lines)
         self.assertNotIn("AutoMindful", "\n".join(line for line in lines if line.startswith("title=")))
 

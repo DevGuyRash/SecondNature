@@ -180,7 +180,7 @@ Events.OnGameStart.Add(function()
 end)
 -- The runtime's own events, subscribed by the entry file (Boot.install), are all there is.
 local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1 }
+    EveryOneMinute = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(#subscribed[name], runtime[name] or 0, "after loading every file: " .. name) end
 unchanged("after loading every file")
 print("PASS loading every client file subscribes only the runtime's own boot events and wraps nothing")
@@ -196,7 +196,7 @@ local c = counts()
 -- The runtime's own: boot, world, session, flush on save, disconnect and menu, the minute, the work tick and, once a
 -- world has started, the clock's tick.
 local started = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1 }
+    EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "Autopilot off: " .. name) end
 unchanged("Autopilot off")
 print("PASS with Autopilot off no handler, wrapper or menu entry is registered")
@@ -207,7 +207,7 @@ fire("OnGameBoot")
 local menu = counts()
 local rejoinOnly = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnFETick = 1, OnConnectionStateChanged = 1,   -- (the clock's tick stays from the world above)
-    OnServerWorkshopItems = 1, OnPlayerDeath = 1, OnCreatePlayer = 1 }
+    OnServerWorkshopItems = 1, OnPlayerDeath = 1 + 1, OnCreatePlayer = 1 }
 for _, name in ipairs(EVENTS) do eq(menu[name], rejoinOnly[name] or 0, "after OnGameBoot alone: " .. name) end
 local menuWraps = { ["ConnectToServer.connect"] = true, ["ConnectToServer.onBackButton"] = true,
     ["ConnectToServer.OnConnectionStateChanged"] = true, ["ConnectToServer.OnConnectFailed"] = true,
@@ -240,7 +240,7 @@ local expected = {
     EveryTenMinutes = 2,                    -- skill decay, books
     OnTickEvenPaused = 2 + 1,               -- core's work and clock; Controller
     OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan; the core's card (Toast)
-    OnPlayerDeath = 3,                      -- Controller, Rejoin; the core's HUD
+    OnPlayerDeath = 4,                      -- the core's body forget, Controller, Rejoin; the core's HUD
     OnFETick = 1, OnConnectionStateChanged = 1, OnServerWorkshopItems = 1,   -- Rejoin
     OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1,
 }

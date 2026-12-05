@@ -21,6 +21,7 @@ local Settings = require "SecondNature/Core/Data/Settings"
 local Owner = require "SecondNature/Core/Data/Owner"
 local State = require "SecondNature/Core/Data/State"
 local Store = require "SecondNature/Core/Data/Store"
+local Body = require "SecondNature/Core/Body/Body"
 local Theme = require "SecondNature/Core/UI/Theme"
 
 local Boot = {}
@@ -144,6 +145,7 @@ local started = {}   -- module id -> true: its `gameStart` has run in this world
 
 function Boot.initWorld()
     Owner.begin()
+    Body.keys(Owner.character)
     started = {}
     Boot.declare()
     Settings.register(Boot.declarations())
@@ -192,6 +194,20 @@ function Boot.flush()
     Owner.stamp()
 end
 
+-- A character that died is no longer a body to keep (Kahlua's weak tables are strong: a record is dropped on purpose).
+function Boot.died(character) Body.forget(character) end
+
+-- The world is going away (back to the main menu, or the server's connection ended): every body record goes with it.
+function Boot.disconnect()
+    Boot.flush()
+    Body.clear()
+end
+
+function Boot.menu()
+    Log.flush()
+    Body.clear()
+end
+
 -- Every minute: what the log has waiting, and the survivors' files that failed or waited too long.
 function Boot.minute()
     Log.flushDue()
@@ -204,8 +220,9 @@ function Boot.install()
     Hooks.on("core", "OnInitGlobalModData", Boot.globalModData, "world.data")
     Hooks.on("core", "OnGameStart", Boot.gameStart, "start")
     Hooks.on("core", "OnSave", Boot.flush, "log.save")
-    Hooks.on("core", "OnDisconnect", Boot.flush, "log.disconnect")
-    Hooks.on("core", "OnMainMenuEnter", Log.flush, "log.menu")
+    Hooks.on("core", "OnDisconnect", Boot.disconnect, "log.disconnect")
+    Hooks.on("core", "OnMainMenuEnter", Boot.menu, "log.menu")
+    Hooks.on("core", "OnPlayerDeath", Boot.died, "body.died")
     Hooks.on("core", "EveryOneMinute", Boot.minute, "log.due")
     -- A loader that brings the mod in after the game has booted and a world is running (a server that does not list
     -- it) will not see those events again: boot now.

@@ -8,7 +8,7 @@ Autopilot looks after the survivor while the player plays or is away, and trains
 - **Window and HUD**: the Second Nature window (now, body, supplies, kitchen, log, guide, HUD, settings) and the vitals and body HUD.
 - **Rejoin**: rejoins the last server after a disconnect.
 
-The player-facing behaviour is described in the [README](../../../README.md). Deeper notes:
+The player-facing behaviour is described in the [guide](guide.md); the [README](../../../README.md) is the short overview. Deeper notes:
 
 - [Supply selection](supplies.md)
 - [Verification journeys](verification.md), with the earlier [0.1.2](verification-0.1.2.md) and [0.1.3](verification-0.1.3.md) scopes

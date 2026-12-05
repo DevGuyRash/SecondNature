@@ -2,6 +2,7 @@
 
 Player-facing notes for each version, newest first.
 
+- [1.0.0](release-1.0.0.md)
 - [0.32.0](release-0.32.0.md)
 - [0.31.0](release-0.31.0.md)
 - [0.30.0](release-0.30.0.md)

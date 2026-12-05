@@ -193,7 +193,7 @@ check(logisticsFiles >= 40, "the module's files were loaded")
 require "SecondNature"
 -- The runtime's own events, subscribed by the entry file (Boot.install), are all there is.
 local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1,
-    OnMainMenuEnter = 1, EveryOneMinute = 1 }
+    OnMainMenuEnter = 1, EveryOneMinute = 1, OnPlayerDeath = 1 }
 local c = counts()
 for _, name in ipairs(EVENTS) do eq(c[name], runtime[name] or 0, "after loading every file: " .. name) end
 unchanged("after loading every file")
@@ -213,7 +213,7 @@ boot()
 check(not Features.on("logistics"), "switched off")
 c = counts()
 local started = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1,
-    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1 }
+    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "Logistics off: " .. name) end
 check(next(mine()) == nil, "Logistics off: nothing is registered under the module")
 unchanged("Logistics off")
@@ -295,7 +295,7 @@ c = counts()
 -- Every handler the module had is gone. What stays belongs to the core and is idle: the services it started for the
 -- module (the item card's links and hook, the completion card, the markers) remain, as they do for any module.
 local idle = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 4, OnSave = 1, OnDisconnect = 1 + 1,
-    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnTick = 2, OnPostUIDraw = 2, OnPlayerDeath = 1 }
+    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnTick = 2, OnPostUIDraw = 2, OnPlayerDeath = 2 }
 for _, name in ipairs(EVENTS) do eq(c[name], idle[name] or 0, "turned off again: " .. name) end
 check(next(mine()) ~= nil, "(the record of what it registered is kept, the handlers are not)")
 for _, t in ipairs(targets) do

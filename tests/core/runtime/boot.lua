@@ -6,7 +6,7 @@ S.game()
 S.load("core/ui/doubles.lua")  -- the game's ISUI classes: Hud (configured by Boot) is made of them
 local eq, check = S.eq, S.check
 local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
-    "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
+    "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate", "OnPlayerDeath" }
 
 -- A fresh runtime, an optional world already running, and the declarations the test offers by path.
 local function runtime(offered, world)
@@ -50,7 +50,7 @@ end
 local game, Log, calls = runtime({ Autopilot = feature("autopilot") })
 require "SecondNature"
 local once = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1 }
+    EveryOneMinute = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(game.count(name), once[name] or 0, "the entry file subscribes " .. name) end
 eq(package.loaded["SecondNature/Autopilot/Feature"], nil, "no module is loaded at load")
 eq(booted + installed, 0, "and none started")
@@ -120,6 +120,22 @@ game.fire("OnSave")
 game.fire("OnDisconnect")
 game.fire("OnMainMenuEnter")
 eq(calls.flush - before, 3, "flushed on save, disconnect and the main menu")
+-- A character that died is forgotten by the body adapter; leaving the world forgets them all.
+do
+    local Body = require "SecondNature/Core/Body/Body"
+    local function character(num) return { getPlayerNum = function() return num end, isLocalPlayer = function() return true end } end
+    local one, two = character(0), character(1)
+    local first, second = Body.of(one), Body.of(two)
+    eq(Body.of(one), first, "a character keeps its body record")
+    game.fire("OnPlayerDeath", one)
+    check(Body.of(one) ~= first, "a death drops that character's record")
+    eq(Body.of(two), second, "and no other")
+    game.fire("OnMainMenuEnter")
+    check(Body.of(two) ~= second, "going back to the main menu drops them all")
+    local third = Body.of(two)
+    game.fire("OnDisconnect")
+    check(Body.of(two) ~= third, "so does a disconnect")
+end
 game.fire("EveryOneMinute")
 eq(calls.due, 1, "what is due is written every minute")
 eq(kept.tick, 1, "and the survivors' files are looked after")

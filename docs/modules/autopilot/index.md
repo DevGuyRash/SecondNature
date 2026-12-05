@@ -23,4 +23,4 @@ The module's Lua is under `mods/SecondNature/common/media/lua/client/SecondNatur
 
 ## Saved data
 
-Everything is on the client and listed with the rest under [saved data](../../data/index.md#autopilot). Per-survivor values are declared in `Keys.lua` and kept through `Core/Data/State`; the files are under `Zomboid/Lua/SecondNature/autopilot/` through `Core/Data/Store`. `Saved.lua` is a shim for `CraftKit` alone and goes when that file moves onto `State`.
+Everything is on the client and listed with the rest under [saved data](../../data/index.md#autopilot). Per-survivor values are declared in `Keys.lua` and kept through `Core/Data/State`; the files are under `Zomboid/Lua/SecondNature/autopilot/` through `Core/Data/Store`.

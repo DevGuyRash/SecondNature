@@ -8,10 +8,7 @@
 -- (The game lets a survivor who is inside open a locked door from the room on either side, IsoDoor.canBeOpenFromInside;
 -- the plan still says wall.)
 --
--- The place model, the 8x8 room sections, the floor penalty and the frontier walk
--- are ported from the author's own LootBox mod (LootBox/Places.lua, Survey.lua,
--- Jobs.lua and World.lua), copied here under Second Nature's MIT licence rather
--- than shared as a dependency, without LootBox's room naming. Everything reads
+-- The place model is the 8x8 room sections, the floor penalty and the frontier walk. Everything reads
 -- the game through pcall: a missing value is "not known", never an error.
 local Places = {}
 

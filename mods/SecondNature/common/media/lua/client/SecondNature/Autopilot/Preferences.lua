@@ -50,8 +50,7 @@ local function integer(value, minimum)
     if type(value) == "number" and value >= minimum and value <= 65535 then return math.floor(value + 0.5) end
 end
 
--- Version 1 stored the old oversized window. Its position carried over; its size did not, so nobody inherits a window
--- shaped for the previous layout (Data/Legacy keeps the position only).
+-- The window's last place and size, or nothing.
 function Preferences.geometry(player)
     local ok, value = pcall(Store.load, file(player))
     if not ok or type(value) ~= "table" then return {} end

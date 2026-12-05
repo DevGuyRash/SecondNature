@@ -2,7 +2,7 @@
 
 Second Nature is one Project Zomboid Build 42 client mod (mod ID `SecondNature`, Workshop item 3847462147). It is built as one shared core and four feature modules on top of it. This page is the map of that design: the layers, the rules that keep them apart, how the mod loads, and how each part is named. The pages linked at the bottom go deeper.
 
-Second Nature was formed by merging four mods by the same author into one. The merge is a rebuild, not a copy: every concern the four handled separately (finding items, moving them, settings, logging, saving, menus, the window kit, zombie awareness, map and container knowledge) is written once, in the core, and every feature uses that one version. The former mods' names are dropped everywhere. They appear only in the legacy-migration step that carries a player's old saves and settings over, and in the history.
+Second Nature was formed by merging four mods by the same author into one. The merge is a rebuild, not a copy: every concern the four handled separately (finding items, moving them, settings, logging, saving, menus, the window kit, zombie awareness, map and container knowledge) is written once, in the core, and every feature uses that one version. The former mods' names are dropped everywhere. They appear nowhere in the code: nothing is imported from them.
 
 ## Layers
 
@@ -21,8 +21,8 @@ Second Nature was formed by merging four mods by the same author into one. The m
             │          result watch, loans and receipts, recipes           │
             │ World    places, buildings, ways in, vehicles, memory        │
             │ Body     character adapter, presence, control, actions       │
-            │ Data     store, owner keys, per-character state, settings,   │
-            │          legacy migration                                    │
+            │ Data     store, schema versions, owner keys, per-character   │
+            │          state, settings                                     │
             │ Runtime  log, features, hooks, clock, work scheduler         │
             │ Lang     safe calls, numbers, stable sort, tables, text,     │
             │          geometry                                            │
@@ -40,7 +40,7 @@ Each core package depends only on the packages drawn below it. The modules sit o
 4. **A switched-off feature does nothing.** Every feature can be switched off on the settings page. A switched-off feature installs no event handler, no wrapper of a game function, no tick, no window, no HUD piece and no menu entry. Features register all of these through `Core/Runtime/Hooks`, which installs nothing for a feature that is off. Switches are read each time a world starts, so a change made at the main menu applies to the next world loaded.
 5. **The character is always explicit.** Every function that acts on a survivor takes the character as an argument, through the `Core/Body` adapter, and never assumes the local player. Menu and update events carry their character and pass it on. Key and mouse events carry none, so `Body.fromInput()` resolves the local player at the controls, in one place. This keeps every behaviour working per character, for split screen today and for characters the mod drives on its own later.
 6. **Client-side.** Second Nature runs on the client and works on servers that do not list it. Logic that needs the server (actions that re-check on completion) lives in `media/lua/shared/SecondNature/` and is used only when the server lists the mod (`Core/Body/Actions.sharedActions()`); otherwise the stock actions are used.
-7. **Old names live only in the legacy step.** `Core/Data/Legacy.lua` and its table in [saved data and migration](../data/index.md) are the only places a former mod name appears. That includes the list of former mod ids that keeps a module off while its former mod is enabled, and the one external interface other mods already use: snapshot packs at `media/knoxatlas/pack.txt`, still read beside `media/secondnature/pack.txt`.
+7. **The former mods' names appear nowhere in the code.** There is no import from them, no list of them and no path of theirs: what the mod keeps is created by the mod, at the current version of its shape (see [saved data](../data/index.md#versioned-data)), and snapshot packs for the map are read only from `media/secondnature/pack.txt`.
 
 ## Folder layout
 
@@ -86,11 +86,11 @@ return {
 
 ## Load order
 
-1. The game runs every client and shared file. `SecondNature.lua` defines the global. `Core/Runtime/Log` does nothing at load: each module logs through its own logger from its first line, and the runtime calls `Log.session` when a world starts and `Log.flush` on save, on disconnect and every minute. `Core/Data/Legacy` snapshots the former mods' Mod Options lines and reads their key bindings now, before the game's options screen can rewrite those files.
-2. At `OnGameBoot` the core registers the settings page and its keybinds. Features that act at the main menu (rejoining a server) register their main-menu hooks, which check the feature's switch each time they run.
-3. When a world starts (`OnInitWorld`), the core reads the switches from the settings page and installs each switched-on feature. Settings-level migration runs here.
+1. The game runs every client and shared file. `SecondNature.lua` defines the global. `Core/Runtime/Log` does nothing at load: each module logs through its own logger from its first line, and the runtime calls `Log.session` when a world starts and `Log.flush` on save, on disconnect and every minute.
+2. At `OnGameBoot` the core registers the settings page and its keybinds, reads the saved values and brings an older page up to date. Features that act at the main menu (rejoining a server) register their main-menu hooks, which check the feature's switch each time they run.
+3. When a world starts (`OnInitWorld`), the core reads the switches from the settings page and installs each switched-on feature.
 4. At `OnGameStart` the core restores per-character state and starts the work scheduler.
-5. Per character, once its identity is settled (the username on a server, the server's clock for a reset generation), `Core/Data/Legacy` migrates that world's and that character's files, and features receive `onCharacterReady(body)`.
+5. Per character, once its identity is settled (the username on a server, the server's clock for a reset generation), per-character state is read from its file, and features receive `onCharacterReady(body)`.
 
 ## How the features use each other's strengths
 
@@ -112,7 +112,7 @@ The four former mods each built something the others needed. In the merged desig
 
 - [Core services](../core/index.md): each core package and service, its contract and where it came from.
 - [Modules](../modules/index.md): what each feature does for the player and how it is built.
-- [Saved data and migration](../data/index.md): every file, setting and key the mod saves, and how old saves carry over.
+- [Saved data](../data/index.md): every file, setting and key the mod saves, and and how its shapes are versioned.
 - [Testing](../testing/index.md): the one verify command and the real-game lab.
 - [Releasing](../releasing/index.md): versions, GitHub releases and the Workshop.
 

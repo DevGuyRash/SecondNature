@@ -1,5 +1,5 @@
 -- Runtime/Features with the real Hooks over game-like Events and the real Log. Expected values are worked by hand from
--- the contract: fixed install order, switches, conflicts, failures, and a second boot at the next world.
+-- the contract: fixed install order, switches, failures, and a second boot at the next world.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 S.game()
 local LOG = "SecondNature/Core/Runtime/Log"
@@ -94,26 +94,25 @@ installed, handled = {}, {}
 for _, id in ipairs({ "autopilot", "logistics", "defense", "map" }) do Features.declare(decl(id)) end
 
 -- A switched-off module never installs, and nothing of it can register afterwards.
--- A former mod enabled keeps its module off, with the reason, logged once.
+-- The reason is logged once.
 local boots = 0
 local options = { core = core,
-    switch = function(id) return id ~= "defense" end,
-    conflict = function(id) if id == "map" then return "KnoxAtlas" end end }
+    switch = function(id) return id ~= "defense" and id ~= "map" end }
 Features.boot(options)
-eq(table.concat(installed, ","), "autopilot,logistics", "off and conflicted modules are not installed")
+eq(table.concat(installed, ","), "autopilot,logistics", "switched off modules are not installed")
 eq(Features.on("defense"), false, "defense off")
-eq(Features.on("map"), false, "map off by conflict")
+eq(Features.on("map"), false, "map off")
 eq(Features.status()[3].why, "switched off in the settings", "switch reason")
-eq(Features.status()[4].why, "off while KnoxAtlas is enabled", "conflict reason names the former mod")
+eq(Features.status()[4].why, "switched off in the settings", "switch reason")
 eq(Hooks.on("map", "OnGameStart", function() end), nil, "an off module cannot subscribe")
 eq(game.count("OnGameStart"), 0, "nothing is subscribed")
 Features.boot(options)
 eq(count("feature", " I feature.off ", Log), 2, "each reason is logged once (defense and map), not on every boot")
 
--- The conflict clears at the next world: the module installs then.
-options.conflict = nil
+-- The switch goes back on at the next world: the module installs then.
+options.switch = nil
 Features.boot(options)
-check(Features.on("map"), "map installs once the former mod is gone")
+check(Features.on("map"), "map installs once its switch is on")
 eq(installed[#installed], "map", "installed once")
 
 -- An install that throws leaves its module off, removes what it had registered, and does not stop the others.
@@ -140,7 +139,7 @@ eq(handled.logistics, nil, "its partial registrations were taken out")
 Features.boot({ core = core })
 eq(Features.on("logistics"), false, "it is not retried until restart")
 
--- Boot's switch and conflict functions: nil means on, and a throw changes nothing and stops nothing.
+-- Boot's switch function: nil means on, and a throw changes nothing and stops nothing.
 S.game()
 Log = S.fresh(LOG)
 game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
@@ -151,9 +150,8 @@ for _, id in ipairs({ "autopilot", "logistics", "defense" }) do Features.declare
 Features.boot({ core = core, switch = function(id) return nil end })
 check(Features.on("autopilot") and Features.on("logistics"), "a switch that answers nil means on")
 Features.boot({ core = core,
-    switch = function(id) if id == "autopilot" then error("settings service not ready") end return true end,
-    conflict = function(id) if id == "logistics" then error("legacy list broke") end end })
-check(Features.on("autopilot") and Features.on("logistics") and Features.on("defense"), "a throwing switch or conflict leaves modules on")
+    switch = function(id) if id == "autopilot" then error("settings service not ready") end return true end })
+check(Features.on("autopilot") and Features.on("logistics") and Features.on("defense"), "a throwing switch leaves modules on")
 eq(#installed, 3, "and boot went on to every module")
 check(#Log.module("feature"):recent(100, "site=feature:switch") > 0, "the throw is logged")
 

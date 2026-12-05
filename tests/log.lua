@@ -177,10 +177,10 @@ restarted.event(nil,"fresh.test")
 restarted.flush()
 assert(restarted.fileName()~=nextFile and files[nextFile]==previous)
 assert(files[restarted.fileName()]:find("^Second Nature fresh") and files[restarted.fileName()]:find("fresh.test",1,true))
-files["AutoMindful/log-index.txt"]="2.5\n"
+files["SecondNature/autopilot/log-index.txt"]="2.5\n"
 restarted.start("fresh","none")
 restarted.event(nil,"bad.index"); restarted.flush()
-assert(restarted.fileName()=="AutoMindful/log-1.txt" and not files["AutoMindful/log-3.5.txt"])
+assert(restarted.fileName()=="SecondNature/autopilot/log-1.txt" and not files["SecondNature/autopilot/log-3.5.txt"])
 passed("five bounded files keep whole ordered events across rollover and use the saved slot on restart")
 
 -- A partial append leaves the file's size uncertain. Retry the batch in a new slot.

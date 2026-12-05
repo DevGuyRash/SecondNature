@@ -74,17 +74,9 @@ eq(Owner.world(), "sp-My_20Save-17000000054321", "the id survives a new session"
 world.data = {}
 Owner = fresh()
 eq(Owner.world(), "sp-My_20Save-17000000054321", "without the game's own record, the copy gives the id back")
--- Legacy brings a former id before anyone asks.
-world.data = {}
-Owner = fresh()
-Owner.begin(true)
-eq(Owner.adopt("sp-old-id"), true, "an id is adopted while the world has none")
-eq(Owner.adopt("another"), false, "and only then")
-eq(Owner.world(), "sp-My_20Save-sp_2dold_2did", "the adopted id is the world's id")
-eq(Store.load("ids/My_20Save").id, "sp-old-id", "and it is on the copy before the key is given out")
-Owner = fresh()
-eq(Owner.adopt("late"), false, "an id is not adopted over one the world already has")
--- If the copy cannot be written the key is not given out.
+-- If the copy cannot be written the key is not given out (a save that has no copy yet).
+local keptName = world.name
+world.name = "Brand New"
 world.data = {}
 Owner = fresh()
 Owner.begin(true)
@@ -93,6 +85,7 @@ getFileWriter = function() return nil end
 eq(Owner.world(), nil, "no key while the id cannot be made safe")
 getFileWriter = realWriter
 check(Owner.world(), "and one when it can")
+world.name = keptName
 -- Nothing to say before a world exists.
 local name = world.name
 world.name = nil

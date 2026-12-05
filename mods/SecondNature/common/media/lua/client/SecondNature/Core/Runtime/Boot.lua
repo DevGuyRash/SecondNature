@@ -15,7 +15,6 @@ local Clock = require "SecondNature/Core/Runtime/Clock"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Settings = require "SecondNature/Core/Data/Settings"
-local Legacy = require "SecondNature/Core/Data/Legacy"
 local Owner = require "SecondNature/Core/Data/Owner"
 local State = require "SecondNature/Core/Data/State"
 
@@ -25,10 +24,8 @@ local Boot = {}
 local PATHS = { "SecondNature/Autopilot/Feature", "SecondNature/Logistics/Feature", "SecondNature/Defense/Feature",
     "SecondNature/Map/Feature" }
 
--- A module is on unless its switch on the settings page (`modules.<id>`) says otherwise, and stays off while the former mod
--- it replaces is enabled (Data/Legacy).
+-- A module is on unless its switch on the settings page (`modules.<id>`) says otherwise.
 function Boot.switch(id) return Settings.get("modules." .. tostring(id)) ~= false end
-function Boot.conflict(id) return Legacy.conflict(id) end
 
 local declared = {}
 local core = { Hooks = Hooks, Features = Features, Clock = Clock, Work = Work, Log = Log }
@@ -92,17 +89,15 @@ function Boot.gameBoot()
     Boot.declare()
     -- The page is built here, before the game reads the Mod Options values; the values are read now too, so the switches
     -- below see what the player chose (the game reads them again when it builds its options screen).
-    Settings.register(Boot.declarations(), { conflict = Boot.conflict })
+    Settings.register(Boot.declarations())
     Settings.load()
-    -- The former mods' settings (Rejoin's among them) are carried over before any module's menu hooks run, so a first launch
-    -- honours a player who turned a thing off or changed it.
-    Legacy.settings()
-    Legacy.machine()
+    -- A page saved by an older version is brought up to date before anything reads it.
+    Settings.upgrade()
     for _, path in ipairs(PATHS) do
         local decl = declared[path]
         if decl and type(decl.boot) == "function" then
             -- The switch is read each time, so what the menu hooks do follows it: off takes them out, on puts them back.
-            if Boot.switch(decl.id) == false or Boot.conflict(decl.id) ~= nil then
+            if Boot.switch(decl.id) == false then
                 Hooks.off(decl.id)
             else
                 Hooks.enable(decl.id)
@@ -115,11 +110,8 @@ end
 function Boot.initWorld()
     Owner.begin()
     Boot.declare()
-    Settings.register(Boot.declarations(), { conflict = Boot.conflict })
-    -- The former mods' settings and key bindings carry over before the switches are read (what could not be written at the
-    -- menu is tried again).
-    Legacy.settings()
-    Features.boot({ switch = Boot.switch, conflict = Boot.conflict, core = core })
+    Settings.register(Boot.declarations())
+    Features.boot({ switch = Boot.switch, core = core })
 end
 
 local function version(id)
@@ -138,7 +130,6 @@ end
 -- other mods' OnGameStart handlers.
 function Boot.gameStart()
     Boot.session()
-    Boot.worldDone = Legacy.world() == true
     for _, path in ipairs(PATHS) do
         local decl = declared[path]
         if decl and type(decl.gameStart) == "function" and Features.on(decl.id) then
@@ -149,12 +140,7 @@ end
 
 -- OnInitGlobalModData comes after OnInitWorld, when the world's mod data is loaded, and says whether this is a new game
 -- (Data/Owner makes a new world id then, and keeps the saved one otherwise).
-function Boot.globalModData(isNewGame)
-    Owner.begin(isNewGame == true)
-    -- Before any key is made from the world's id: KnoxAtlas's, if the world has one (and it is not enabled beside us).
-    Legacy.adoptWorld()
-    if isNewGame == true then Legacy.newGame() end
-end
+function Boot.globalModData(isNewGame) Owner.begin(isNewGame == true) end
 
 -- Save, disconnect: the log, what the survivors keep (Data/State) and, on a server, the clock the world key is checked against.
 function Boot.flush()
@@ -167,8 +153,6 @@ end
 function Boot.minute()
     Log.flushDue()
     State.tick()
-    -- The files of the world itself, once its key is known (a server's takes a while).
-    if not Boot.worldDone then Boot.worldDone = Legacy.world() == true end
 end
 
 function Boot.install()

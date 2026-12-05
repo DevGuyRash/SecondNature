@@ -112,7 +112,7 @@ Two panels stay on screen while you play: **Vitals**, the stats you choose, and 
 
 ![Field, Ember, Contrast and Glass](docs/modules/autopilot/hud/themes.png)
 
-Each split-screen player has their own HUD. Settings are kept per computer and per player in `Zomboid/Lua/AutoMindful/hud-N.txt`; settings from before 0.9 carry over.
+Each split-screen player has their own HUD. Settings are kept per computer and per player in `Zomboid/Lua/SecondNature/autopilot/hud-N.a.txt` and `.b.txt` (two checked copies).
 
 ## Prepare supplies
 
@@ -206,7 +206,7 @@ Autopilot rests normally when endurance is low. Meditation does not directly ref
 
 ## Report a problem
 
-Second Nature writes what it decided and why to `Zomboid/Lua/AutoMindful/log-N.txt`: five files of up to 4 MiB, newest session named in the **Log** tab. Each line has the time, the world clock, the job, the event, the reason, and the survivor's state at that moment: position, posture, needs with moodle levels, health, hands, load, nearby zombies, and the action queue with who owns each action. Trips include the destination's contents as known at the time; supply choices list every candidate with its score or the reason it lost.
+Second Nature writes what it decided and why to `Zomboid/Lua/SecondNature/autopilot/log-N.txt`: five files of up to 4 MiB, newest session named in the **Log** tab. Each line has the time, the world clock, the job, the event, the reason, and the survivor's state at that moment: position, posture, needs with moodle levels, health, hands, load, nearby zombies, and the action queue with who owns each action. Trips include the destination's contents as known at the time; supply choices list every candidate with its score or the reason it lost.
 
 Set the detail under **Settings > Log detail**. **Copy report** puts the current state and recent events on the clipboard. The console only gets a job's start, end, refusals and errors. Nothing is sent anywhere.
 

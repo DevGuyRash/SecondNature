@@ -6,7 +6,7 @@
 --   Clock.wallMs()  wall-clock whole milliseconds, for what bounds a step and for the few things that must ignore pauses
 --   Clock.every(ms) a due-check: `t:due()` is true once every `ms` of Clock.now (the first call is due at once);
 --                   `t:reset()` starts the wait again from now
--- Built from LootBox's Clock and KnoxAtlas's tick clock. No game call is made at load.
+-- No game call is made at load.
 local Clock = {}
 
 -- A frame longer than this counts as this much (a stall, a load, a breakpoint).

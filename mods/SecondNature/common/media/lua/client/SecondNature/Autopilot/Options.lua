@@ -458,7 +458,7 @@ local logEntries = {{label = "Off"}, {label = "Decisions"}, {label = "Everything
 Options.logLabels = {}
 for index, entry in ipairs(logEntries) do Options.logLabels[index] = entry.label end
 Options.logLevel = combo("logLevel", "Diagnostics log",
-    "Records decisions, actions, containers and survivor state in Zomboid/Lua/AutoMindful. Up to five files of 4 MB.",
+    "Records decisions, actions, containers and survivor state in Zomboid/Lua/SecondNature/autopilot. Up to five files of 4 MB.",
     logEntries, 3, function(index, entry) return string.lower(entry.label) end)
 function Options.logLabel() return Options.logLabels[Options.logLevel()] end
 

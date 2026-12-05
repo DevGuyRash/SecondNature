@@ -1,7 +1,8 @@
--- A shim: what CraftKit still calls (Saved.set with a former key name), forwarded to Core/Data/State under the new name.
--- Nothing else uses it. CraftKit moves to State "Loops" next, and this file goes with that change. CraftKit also reads its rows straight from the character's mod data under the former key
--- (`AutoMindfulLoops`, and tests/craft.lua reads it there), so the value is also left under that name until CraftKit
--- moves onto State (`State.get(player, "Loops")`): the change that does that deletes this file.
+-- A shim for CraftKit alone, which is being moved onto Core/Data/State (the change that does it deletes this file): its
+-- `Saved.set(player, key, value)` is forwarded to State as the key "Loops". CraftKit also reads its rows straight from the
+-- character's mod data under the name it passes (and tests/craft.lua looks there), which State does not fill from the file, so the
+-- value is also left in the mod data under that name. This is the one place the old name remains, until CraftKit uses
+-- `State.get(player, "Loops")` and `State.set(player, "Loops", rows)`.
 require "SecondNature/Autopilot/Keys"
 local State = require "SecondNature/Core/Data/State"
 

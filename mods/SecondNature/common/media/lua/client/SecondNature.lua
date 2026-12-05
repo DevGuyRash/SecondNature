@@ -2,10 +2,6 @@
 -- game's start events (Core/Runtime/Boot); each module installs when a world starts and its switch is on.
 SecondNature = SecondNature or {}
 
--- First of all: the former mods' Mod Options lines and key bindings are copied aside before the game's options screen can
--- rewrite (and corrupt) the files they are in (Core/Data/Legacy).
-require("SecondNature/Core/Data/Legacy").snapshot()
-
 -- The modules, each with whether it is on and why (Core/Runtime/Features), read when asked, not at load.
 function SecondNature.features()
     return require("SecondNature/Core/Runtime/Features").status()

@@ -4,8 +4,7 @@
 -- order, whether it runs, and calls `install(core)` for those that do.
 --   Features.declare(decl)       -> decl, or nil and why
 --   Features.boot(opts)          opts.switch(id) -> bool (nil or no function: on; the Settings service supplies it);
---                                opts.conflict(id) -> reason or nil (the former mods enabled alongside; Data/Legacy
---                                supplies it); opts.core is handed to `install`
+--                                opts.core is handed to `install`
 --   Features.on(id)              whether the module is installed and on
 --   Features.status()            list of { id, title, on, why }, in install order
 -- Boot also subscribes `Work.tick` (front jobs 10 ms a frame, background 4 ms) and `Clock.tick` to OnTickEvenPaused, the one per-frame tick the clock advances from.
@@ -65,7 +64,7 @@ local function settle(id, on, why)
     return changed
 end
 
--- Asks the Settings or Legacy function about one module under the guard: a throw (or no function) is `default`.
+-- Asks the Settings function about one module under the guard: a throw (or no function) is `default`.
 local function ask(site, fn, id, default)
     if type(fn) ~= "function" then return default end
     local value, done = nil, false
@@ -89,11 +88,10 @@ function Features.boot(opts)
         local decl = declared[id]
         -- No answer means on; a switch that throws leaves the module as it is.
         local wanted = ask("feature:switch", opts.switch, id, true) ~= false
-        local reason = ask("feature:conflict", opts.conflict, id, nil)
         local s = state[id]
-        if not wanted or reason then
+        if not wanted then
             Hooks.off(id)
-            local why = reason and ("off while " .. tostring(reason) .. " is enabled") or "switched off in the settings"
+            local why = "switched off in the settings"
             if settle(id, false, why) then logger():event("feature.off", { id = id, why = why }) end
         elseif s and s.installed then
             if s.failed then

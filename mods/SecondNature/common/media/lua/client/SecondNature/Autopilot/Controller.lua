@@ -6799,12 +6799,6 @@ function Controller.resumeAfterLoad(player)
     if now>=at.at and now-at.at<resumeAfterMs*2^at.tries then return end
     if player:isAsleep() then at.at=now; return end
     if player:isDead() then resumed[player]=true; return end
-    -- Chosen once, and so not before the survivor's former values have come over (on a server their keys can take a while;
-    -- two minutes at most): the job they left running may be among them.
-    if not at.chosen and require("SecondNature/Core/Data/Legacy").waiting(player) then
-        at.waitedFrom = at.waitedFrom or now
-        if now-at.waitedFrom<120000 then return end
-    end
     -- Chosen once: the rejoin's word is used up when read.
     if not at.chosen then at.mode, at.tier, at.why = resumeChoice(player); at.chosen=true end
     if not at.mode then resumed[player]=true; return end
@@ -6870,19 +6864,14 @@ end
 local bagsLoaded, receiptsLoaded = {}, {}
 
 local function onPlayerUpdate(player)
-    -- What was kept in the client file comes back first, before anything reads it: the values (Core/Data/State) and, on the
-    -- first load of this version, what the former names kept (Core/Data/Legacy). On a server the account name can arrive
-    -- after the player: until the file is in, the mod data (the server's copy) is what is read, and what is owed is looked
-    -- at again the moment the file comes.
+    -- What was kept in the client file comes back first, before anything reads it (Core/Data/State). On a server the account
+    -- name can arrive after the player: until the file is in, the mod data (the server's copy) is what is read, and what is
+    -- owed is looked at again the moment the file comes.
     local owedCheck = false
     if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
         require "SecondNature/Autopilot/Keys"
-        -- The former mod data keys are copied before anything reads or makes the new ones.
-        require("SecondNature/Core/Data/Legacy").mirror(player)
         local ready = require("SecondNature/Core/Data/State").restore(player)
-            and require("SecondNature/Core/Data/Legacy").character(player)
         owedCheck = receiptsLoaded[player] == nil or ready
-        -- (Not done yet: when it was first tried, for how long the job to carry on with may wait for it.)
         receiptsLoaded[player] = ready and true or receiptsLoaded[player] or getTimestampMs()
     end
     -- Bags set down before a reload still go back on, and stay safe meanwhile.

@@ -6,24 +6,22 @@
 --   Owner.player(c)          the person at that seat: `<user>-<player number>`; it outlives a survivor's death
 --   Owner.ready([c])         whether the keys are settled: the world's, and with a character also its own
 --   Owner.begin([newGame])   forget what was learned of the world (a world is starting); `true` when it is a new game
---   Owner.adopt(id)          before the world key is first asked for: use this single player id (a former mod's) when the
---                            world has none yet. Returns whether it was taken.
 --   Owner.stamp()            on a server, record the server clock now (call it when the game saves and on disconnect)
 --   Owner.safe(text[, max])  the escaping the keys use: letters and digits stay, every other character becomes `_xx` (two hex
 --                            digits, `_uxxxx` above 255), and what would pass `max` (40) characters is cut and ends in
 --                            `~` and a checksum of the whole text, so two different names never meet in one key
 --
 -- Which key a kind of data uses: world-wide data (Map's memory of containers and roads) the world key; data that belongs to
--- the person at the keyboard and must survive a survivor's death (Logistics' labels and setups, as LootBox keyed them) the
+-- the person at the keyboard and must survive a survivor's death (Logistics' labels and setups) the
 -- world key and the player key; data of one survivor (Autopilot's loans and receipts, everything in Data/State) the world key
 -- and the character key.
 --
 -- Single player: `sp-<save name>-<id>`, the id kept in ModData.getOrCreate("SecondNature").world, which the game saves with
 -- the world; it is made once, so a restored backup finds its data and a new game that reuses a save name does not. The game
 -- writes that only on a full save, so the id is also kept in `ids/<save name>` (through Data/Store) before the key is first
--- given out: after a crash in a world's first session the copy still knows it (as KnoxAtlas's ids/ file did). The copy is
+-- given out: after a crash in a world's first session the copy still knows it. The copy is
 -- taken up only when the world has no id and `Owner.begin(true)` was not called, so the runtime must say when a new game
--- starts. Data/Legacy calls `Owner.adopt(id)` with KnoxAtlas's former id when a world has none, before anything asks.
+-- starts.
 --
 -- A server: `mp-<the engine's own server folder name>`, then `-<generation>` after a reset. A server that was wiped keeps its
 -- address, so the generation goes up when the server's ResetID option changed or, failing that, when its clock is less than
@@ -36,8 +34,6 @@
 -- or clock values never replace good ones on record. Ask again (`Owner.world()` is cheap); after a failure it retries every
 -- Owner.RETRY_MS.
 --
--- Built from Autopilot's `ownerOf` (written twice), LootBox's world and player key (it rechecked the user name each use)
--- and KnoxAtlas's `Store.worldKey`, `resetId` and `open`.
 local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Store = require "SecondNature/Core/Data/Store"
@@ -101,13 +97,6 @@ end
 local function modData()
     local data = Safe.read(function() return ModData.getOrCreate("SecondNature") end)
     return type(data) == "table" and data or nil
-end
-
-function Owner.adopt(id)
-    local data = modData()
-    if not data or data.world ~= nil or id == nil or tostring(id) == "" then return false end
-    data.world = tostring(id)
-    return true
 end
 
 local function singlePlayer(name)

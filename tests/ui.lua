@@ -331,7 +331,7 @@ local function button(window, label)
 end
 
 -- Idle -----------------------------------------------------------------------
-Store.save("autopilot/window-0", {x = 62, y = 25}) -- what Data/Legacy keeps of a version 1 file: its position
+Store.save("autopilot/window-0", {x = 62, y = 25}) -- a window with a place and no size
 local before
 local window = Window.open(player)
 assert(window:getX() == 62 and window:getY() == 25 and window.width < 500 and window.height ~= 828, "The old position carries over, the old size does not")

@@ -29,24 +29,21 @@
 -- (`Store.readOnly[path]`); a load still gives the older whole copy, if there is one.
 --
 -- Codecs. The default (nil or "tagged") stores a table of strings, numbers, booleans and tables, whole, as one line
--- (LootBox's tagged value format: strings with unusual bytes are hex, numbers keep 17 digits, tables are in key order).
--- Table keys may be strings, finite numbers (zero, negative and fractional too) and booleans, as Autopilot's old saved
--- values allowed.
+-- (strings with unusual bytes are hex, numbers keep 17 digits, tables are in key order). Table keys may be strings, finite
+-- numbers (zero, negative and fractional too) and booleans.
 -- A row codec is a table `{ encodeRow = function(row) -> line, decodeRow = function(line) -> row or nil }`: the value is an
 -- array of rows, encoded and written a few lines per step. A line must have no line break and not be "#end". A line that
 -- decodeRow does not accept is not lost: it is counted in `info.bad` and kept in a damaged file before the next save.
 --
--- When neither row copy is whole, the rows of the longer copy that decode on their own are used (`info.salvaged`), as
--- KnoxAtlas did; both copies are kept before they are written over.
+-- When neither row copy is whole, the rows of the longer copy that decode on their own are used (`info.salvaged`); both copies
+-- are kept before they are written over.
 --
 -- `info` of a load: `revision`; `missing` (no copy at all); `damaged` (a copy or a row was unusable; with a value it
 -- says one was set aside or will be); `corrupt` (one of them was not just a torn write); `recovered` (the newest copy was
 -- unusable and the older one was used); `salvaged`; `readOnly` and `format` (a newer version's copy exists); `bad` (rows
 -- not accepted); `error` (a copy could not be read: no value is given then).
 --
--- Built from LootBox's Store (two copies, revision, checksum, tagged codec, read-back, limits) and KnoxAtlas's Store (rows written in steps, end marker, damaged lines set aside up to 50 times, read-only when
--- a newer format is found, a damaged set-aside that cannot be made blocks the file). KnoxAtlas's `.new` copy and its
--- `broken` flag are not needed: a half written copy is never whole, and the other one is the newest.
+-- A half written copy is never whole, and the other one is the newest, so nothing more is needed to survive a torn write.
 local Log = require "SecondNature/Core/Runtime/Log"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -96,7 +93,7 @@ local function validKey(key)
         or (kind == "number" and key == key and key ~= math.huge and key ~= -math.huge)
 end
 
--- Numbers by value, then booleans (false first), then strings: the order LootBox wrote its keys in.
+-- Numbers by value, then booleans (false first), then strings.
 local KEYRANK = { number = 1, boolean = 2, string = 3 }
 local function keyLess(a, b)
     local ra, rb = KEYRANK[type(a)], KEYRANK[type(b)]

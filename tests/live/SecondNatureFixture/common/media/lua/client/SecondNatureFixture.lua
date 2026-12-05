@@ -1090,7 +1090,7 @@ Events.OnPlayerUpdate.Add(function(player)
                 end
                 window:close()
             elseif command == "snapshot" then
-                local scout = PZAPI.ModOptions:getOptions("AutoMindful"):getOption("searchNearby")
+                local scout = PZAPI.ModOptions:getOptions("SecondNature"):getOption("autopilot.searchNearby")
                 print("[SecondNatureFixture] SNAPSHOT xp=" .. tostring(player:getXp():getXP(Perks.Meditation))
                     .. " yogaXP=" .. tostring(HiddenSkills.getSkill(player, "Yoga")[2])
                     .. " thirst=" .. tostring(player:getStats():get(CharacterStat.THIRST))

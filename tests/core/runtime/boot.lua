@@ -19,7 +19,7 @@ local function runtime(offered, world)
     Log.flushDue = function(...) calls.due = calls.due + 1 return due(...) end
     Log.session = function(text, ...) calls.session[#calls.session + 1] = text return session(text, ...) end
     for _, name in ipairs({ "Hooks", "Clock", "Work", "Features" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
-    for _, name in ipairs({ "Store", "Owner", "State", "Settings", "Legacy" }) do S.fresh("SecondNature/Core/Data/" .. name) end
+    for _, name in ipairs({ "Store", "Owner", "State", "Settings" }) do S.fresh("SecondNature/Core/Data/" .. name) end
     S.fresh "SecondNature/Core/Runtime/Boot"
     for _, path in ipairs({ "Autopilot", "Logistics", "Defense", "Map" }) do
         package.loaded["SecondNature/" .. path .. "/Feature"] = nil
@@ -149,83 +149,6 @@ eq(installed, 0, "a world with the switch off installs nothing")
 Settings.set("modules.autopilot", true)
 game.fire("OnInitWorld")
 eq(installed, 1, "and the next world with it on installs it")
-
--- A module whose former mod is enabled stays off and says why (Data/Legacy); Autopilot's former id is never a conflict.
-local formerMods = { LootBox = true }
-getActivatedMods = function() return { contains = function(_, id) return formerMods[id] == true end } end
-game, Log, calls = runtime({ Autopilot = feature("autopilot"), Logistics = feature("logistics") })
-booted, installed = 0, 0
-require "SecondNature"
-game.fire("OnGameBoot")
-game.fire("OnInitWorld")
-eq(installed, 1, "only the module with no former mod enabled installs")
-local status = require("SecondNature/Core/Runtime/Features").status()
-check(not status[2].on and status[2].why:find("LootBox", 1, true), "the other says which former mod is the reason")
-formerMods.LootBox = nil
-game.fire("OnInitWorld")
-check(require("SecondNature/Core/Runtime/Features").on("logistics"), "and installs at the next world once that mod is gone")
-
--- The mod's first publication, under the mod id AutoMindful, still installed beside this one: Autopilot stays off, its menu hooks too.
-formerMods = { AutoMindful = true }
-game, Log, calls = runtime({ Autopilot = feature("autopilot") })
-booted, installed = 0, 0
-require "SecondNature"
-game.fire("OnGameBoot")
-game.fire("OnInitWorld")
-eq(booted + installed, 0, "the separately installed first release keeps Autopilot off, at the menu and in the world")
-formerMods = {}
-getActivatedMods = nil
-
--- The former Rejoin settings are in force before its menu hooks run: a first launch honours a player who turned auto-rejoin off.
-do
-    local P = S.load("core/data/pzapi.lua")
-    local seen
-    game, Log, calls = runtime({ Autopilot = function()
-        return { id = "autopilot", title = "Autopilot", settings = {
-            { id = "autoRejoin", kind = "tick", default = true, label = "Rejoin" },
-            { id = "rejoinDelay", kind = "combo", default = "10 seconds", label = "Delay",
-                choices = { "At once (0 seconds)", "5 seconds", "10 seconds", "15 seconds", "30 seconds", "60 seconds" } } },
-            boot = function()
-                local Settings = require "SecondNature/Core/Data/Settings"
-                seen = { Settings.get("autopilot.autoRejoin"), Settings.get("autopilot.rejoinDelay") }
-            end, install = function() end }
-    end })
-    local files = S.game()
-    P.install(files)
-    files.files["ModOptions.ini"] = "tickbox|AutoMindful|autoRejoin|false\r\ncombobox|AutoMindful|rejoinDelay|5\r\n"
-    function ZombRand(n) return 4242 end
-    local modData = { SecondNature = { world = "5" } }
-    ModData = { getOrCreate = function(name) modData[name] = modData[name] or {} return modData[name] end,
-        exists = function(name) return modData[name] ~= nil end, get = function(name) return modData[name] end }
-    local saveName = "Save"
-    function getWorld() return { getWorld = function() return saveName end } end
-    function isClient() return false end
-    function getServerOptions() return { getOptionByName = function() return nil end } end
-    require "SecondNature"
-    game.fire("OnGameBoot")
-    eq(seen[1], false, "the module's menu boot already sees auto-rejoin switched off")
-    eq(seen[2], "30 seconds", "and the delay the player chose (position 5)")
-
-    -- KnoxAtlas's saved world id is taken up when the world's mod data is loaded (OnInitWorld comes before that), before any key
-    -- is made from it; the files of the world are carried over once its key is known.
-    local imported
-    local Legacy = require "SecondNature/Core/Data/Legacy"
-    local Owner = require "SecondNature/Core/Data/Owner"
-    Legacy.register("map", "world", function(_, ctx) imported = ctx.world return true end)
-    modData = { KnoxAtlas = { world = "1234" } }
-    game.fire("OnInitWorld")
-    game.fire("OnInitGlobalModData", false)
-    eq(Owner.world(), "sp-Save-1234", "the world's key is made from the id KnoxAtlas gave it")
-    game.fire("OnGameStart")
-    eq(imported, "sp-Save-1234", "and a world-scoped file is imported under it when the game starts")
-    -- With KnoxAtlas itself enabled Map is off and the id is not taken.
-    saveName, modData = "Another", { KnoxAtlas = { world = "1234" } }
-    getActivatedMods = function() return { contains = function(_, id) return id == "KnoxAtlas" end } end
-    Owner.begin()
-    game.fire("OnInitGlobalModData", false)
-    check(Owner.world() ~= "sp-Another-1234", "not while KnoxAtlas is enabled")
-    getActivatedMods = nil
-end
 
 -- The game lists the Lua files it has loaded: a module whose file is not among them is not asked for (a require of a file that is
 -- not there prints a warning in the game's console), and one that is, is declared.

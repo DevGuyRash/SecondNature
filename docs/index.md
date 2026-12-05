@@ -9,7 +9,7 @@ Second Nature is one Project Zomboid Build 42 client mod: a shared core and four
   - [Logistics](modules/logistics/index.md): loot runs, storage, the item card, pouring.
   - [Defense](modules/defense/index.md): fight or flee.
   - [Map](modules/map/index.md): map search, memory, routes and trips.
-- [Saved data and migration](data/index.md): what is saved where, and how the former mods' data carries over.
+- [Saved data](data/index.md): what is saved where, and how its shapes are versioned.
 - [Testing](testing/index.md): the one verify command and the real-game lab.
 - [Releasing](releasing/index.md): versions, GitHub releases and [Workshop publishing](releasing/workshop.md).
 - [Release notes](releases/index.md)

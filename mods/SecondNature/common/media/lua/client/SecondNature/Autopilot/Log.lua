@@ -1,5 +1,5 @@
 -- One event per line: when, which job, what happened, why, and the state the
--- decision was made from. Everything goes to Zomboid/Lua/AutoMindful/log-N.txt;
+-- decision was made from. Everything goes to Zomboid/Lua/SecondNature/autopilot/log-N.txt;
 -- console.txt only gets the few lines that matter without the file.
 --
 -- Reading a line:  12:04:33.218 w9d08:41 #142 job3 trip.outbound need=water ... | me=...
@@ -28,8 +28,8 @@ function Log.enabled(minimum)
     return (level() or EVERYTHING) >= (minimum or DECISIONS)
 end
 
-local function indexFile() return "AutoMindful/log-index.txt" end
-function Log.fileName(number) return "AutoMindful/log-" .. tostring(number or slot or 1) .. ".txt" end
+local function indexFile() return "SecondNature/autopilot/log-index.txt" end
+function Log.fileName(number) return "SecondNature/autopilot/log-" .. tostring(number or slot or 1) .. ".txt" end
 
 local function readSlot()
     if not getFileReader then return 0 end

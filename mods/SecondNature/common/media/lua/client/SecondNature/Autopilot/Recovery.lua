@@ -7,7 +7,9 @@ local Coexist = require "SecondNature/Autopilot/Coexist"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local Places = require "SecondNature/Autopilot/Places"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Saved = require "SecondNature/Autopilot/Saved"
+local Store = require "SecondNature/Core/Data/Store"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 local Shelter = require "SecondNature/Autopilot/Shelter"
 local Beds = require "SecondNature/Autopilot/Beds"
 local Danger = require "SecondNature/Autopilot/Danger"
@@ -163,12 +165,12 @@ end
 -- or tier job left running ("mode" or "mode:tier"). Kept with the survivor, and
 -- cleared only when a job really ends (Stop, done, refused, death), not when the
 -- game or the connection closes.
-local resumeKey = "SecondNatureResume"
+local resumeKey = Keys.Resume
 -- On a server it is also kept on this computer, for this server, account and
 -- survivor: the server saves the survivor only now and then, and a server
 -- that crashed (the usual reason for a rejoin) comes back with the job from
 -- its last save, or none.
-Recovery.jobFile = "AutoMindful/resume.txt"
+Recovery.jobFile = "autopilot/resume"
 
 local function readValue(fn)
     local ok, value = pcall(fn)
@@ -200,42 +202,31 @@ local function hoursSurvived(player) return readValue(function() return player:g
 
 local function readJobFile()
     local out = {}
-    pcall(function()
-        local reader = getFileReader(Recovery.jobFile, false)
-        if not reader then return end
-        local line = reader:readLine()
-        while line do
-            local key, value = line:match("^(%w+)=(.*)$")
-            if key then out[key] = value end
-            line = reader:readLine()
+    local ok, value = pcall(Store.load, Recovery.jobFile)
+    if ok and type(value) == "table" then
+        for key, text in pairs(value) do
+            if type(key) == "string" and key:match("^%w+$") then out[key] = tostring(text) end
         end
-        reader:close()
-    end)
+    end
     return out
 end
 
 local function writeJobFile(owner, job, at, hours)
-    pcall(function()
-        local writer = getFileWriter(Recovery.jobFile, true, false)
-        if not writer then return end
-        writer:write("owner=" .. owner .. "\n" .. "job=" .. (job or "") .. "\n" .. "at=" .. tostring(at) .. "\n"
-            .. "hours=" .. string.format("%.3f", hours) .. "\n")
-        writer:close()
-    end)
+    pcall(Store.save, Recovery.jobFile, {owner = owner, job = job or "", at = tostring(at), hours = string.format("%.3f", hours)})
 end
 
 -- When the job was last chosen (real seconds), kept beside it on both copies,
 -- so the newer word wins: stopped from another computer, the server's.
-local resumeAtKey = "SecondNatureResumeAt"
+local resumeAtKey = Keys.ResumeAt
 function Recovery.rememberJob(player, mode, tier)
     local job = mode and (mode .. (tier ~= nil and (":" .. tostring(tier)) or "")) or nil
     local at = nowSeconds()
-    Saved.set(player, resumeKey, job)
-    Saved.set(player, resumeAtKey, at > 0 and at or nil)
+    State.set(player, "Resume", job)
+    State.set(player, "ResumeAt", at > 0 and at or nil)
     local owner = Recovery.jobOwner(player)
     if owner then writeJobFile(owner, job, at, hoursSurvived(player)) end
     -- Before 0.7.7 only Autopilot was kept, under its own key.
-    if player:getModData().AutoMindfulRecovery ~= nil then Saved.set(player, "AutoMindfulRecovery", nil) end
+    if State.get(player, "Recovery") ~= nil then State.set(player, "Recovery", nil) end
 end
 
 -- Autopilot on (it is the job to carry on with) or off.
@@ -260,7 +251,7 @@ function Recovery.rememberedJob(player)
         local mode, tier = value:match("^([^:]+):?(.*)$")
         return mode, tonumber(tier) or (tier ~= "" and tier or nil)
     end
-    if data.AutoMindfulRecovery == true then return "recovery" end
+    if State.get(player, "Recovery") == true then return "recovery" end
 end
 
 function Recovery.remembered(player) return Recovery.rememberedJob(player) == "recovery" end

@@ -16,7 +16,6 @@ local Receipt = require "SecondNature/Autopilot/Receipt"
 local Registry = require "SecondNature/Autopilot/Registry"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
-local Saved = require "SecondNature/Autopilot/Saved"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -291,14 +290,14 @@ test("on a client the game's record stays empty and the server pays: the survivo
     stopAll(p)
     -- Loaded again (a fresh survivor, the file Saved keeps and the same car): the parts are still counted worked.
     local saved = {}
-    for key, value in pairs(p:getModData().AutoMindfulMechanics.keys) do saved[key] = value end
+    for key, value in pairs(p:getModData().SecondNatureMechanics.keys) do saved[key] = value end
     local after = survivor({level = 3})
     after.inventory = p.inventory
     after.xpOf = p.xpOf
     after.mech, after.server = {}, p.server
     after.inventoryPage = p.inventoryPage
     T.player = after
-    after.data.AutoMindfulMechanics = {car = p:getModData().AutoMindfulMechanics.car, keys = saved}
+    after.data.SecondNatureMechanics = {car = p:getModData().SecondNatureMechanics.car, keys = saved}
     VehicleWork.seen = nil
     start(after, "mechanics")
     for _ = 1, 20 do step(after) end
@@ -802,12 +801,12 @@ test("a part off the car at a quit is put back when the game is loaded again, fr
         for key, item in pairs(value) do out[key] = copy(item) end
         return out
     end
-    local receipt, mine = copy(p:getModData().AutoMindfulReceipt), copy(p:getModData().AutoMindfulMechanics)
+    local receipt, mine = copy(p:getModData().SecondNatureReceipt), copy(p:getModData().SecondNatureMechanics)
     local after = survivor({level = 3})
     after.inventory = p.inventory
     after.xpOf, after.mech, after.server, after.inventoryPage = p.xpOf, p.mech, p.server, p.inventoryPage
     T.player = after
-    after.data.AutoMindfulReceipt, after.data.AutoMindfulMechanics = receipt, mine
+    after.data.SecondNatureReceipt, after.data.SecondNatureMechanics = receipt, mine
     Options.resumeRecovery = function() return false end
     for _ = 1, 300 do
         T.now = T.now + 250

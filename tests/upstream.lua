@@ -196,7 +196,7 @@ do
     SandboxVars.Yoga.Exhaustion=1
     p.data.LSHiddenSkills.Yoga={3,100,750}
     p.values.ENDURANCE,p.values.HUNGER,p.values.THIRST,p.sitting=1,.05,0,false
-    local last=p.data.AutoMindfulLastCompleted
+    local last=p.data.SecondNatureLastCompleted
     assert(C.start(p,"yoga",false))
     local rounds,prior=0,100
     for n=1,12 do
@@ -234,7 +234,7 @@ do
     end
     local s=C.status(p)
     assert(rounds==12 and prior==0 and not s.active and s.cycle.skills.yoga.completed==0
-        and s.cycle.skills.yoga.positiveXPGains==0 and p.data.AutoMindfulLastCompleted==last)
+        and s.cycle.skills.yoga.positiveXPGains==0 and p.data.SecondNatureLastCompleted==last)
     print("UPSTREAM PASS 12 interrupted real Lifestyle poses, native retained XP 100->0, bounded at 6.12 owned hours; 144 foreign hours excluded")
     ZombRand,SandboxVars.Yoga.Exhaustion=oldRandom,oldExhaust
 end

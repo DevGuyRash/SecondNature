@@ -161,7 +161,7 @@ local function skillCounters()
 end
 
 local function newCycle(player)
-    local last = player:getModData().AutoMindfulLastCompleted
+    local last = require("SecondNature/Core/Data/State").get(player, "LastCompleted")
     if not Registry.practiceClass(last) then last=nil end
     return {policy=currentCyclePolicy(player), lastCompleted=last, gates={},
         skills={meditation=skillCounters(), yoga=skillCounters()}}
@@ -179,7 +179,7 @@ local function completeTurn(player,state,kind)
     cycle.lastCompleted=completed
     cycle.cooperativeKind,cycle.cooperativeTurns=nil,nil
     setCycleDebt(cycle,owed)
-    player:getModData().AutoMindfulLastCompleted=completed
+    require("SecondNature/Core/Data/State").set(player, "LastCompleted", completed)
 end
 
 local function noteCycle(state, reason, preferred, selected)
@@ -812,6 +812,12 @@ function Controller.canShareMindfulnessWatch(state,phase)
 end
 
 local function ownBatch(player, state, phase, message, addActions)
+    -- What a receipt covers is on the disk before the action that changes it is queued (Receipt.durable): when the write
+    -- failed, nothing is queued and the next try writes it again.
+    if not Receipt.durable(player) then
+        Log.event(player, "queue.refused", "phase", phase, "intent", message, "why", "the receipt could not be written")
+        return false
+    end
     local before = {}
     for _, action in ipairs(queueFor(player)) do before[action] = true end
     local mask = (phase=="drinking" or phase=="eating") and MaskRestore.capture(player) or nil
@@ -6858,8 +6864,16 @@ end
 local bagsLoaded, receiptsLoaded = {}, {}
 
 local function onPlayerUpdate(player)
-    -- What was kept in the client file comes back first, before anything reads it.
-    if not receiptsLoaded[player] and player:isLocalPlayer() then require("SecondNature/Autopilot/Saved").restore(player) end
+    -- What was kept in the client file comes back first, before anything reads it (Core/Data/State). On a server the account
+    -- name can arrive after the player: until the file is in, the mod data (the server's copy) is what is read, and what is
+    -- owed is looked at again the moment the file comes.
+    local owedCheck = false
+    if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
+        require "SecondNature/Autopilot/Keys"
+        local ready = require("SecondNature/Core/Data/State").restore(player)
+        owedCheck = receiptsLoaded[player] == nil or ready
+        receiptsLoaded[player] = ready and true or receiptsLoaded[player] or getTimestampMs()
+    end
     -- Bags set down before a reload still go back on, and stay safe meanwhile.
     if not bagsLoaded[player] and player:isLocalPlayer() then
         bagsLoaded[player] = true
@@ -6867,10 +6881,7 @@ local function onPlayerUpdate(player)
         if receipt then stateFor(player).bagPark = receipt end
     end
     -- What an activity changed before a load is owed first, before any job resumes.
-    if not receiptsLoaded[player] and player:isLocalPlayer() then
-        receiptsLoaded[player] = true
-        if Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
-    end
+    if owedCheck and Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
     local state = states[player]
     if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
     -- (Read again: carrying on may have just made the state.)
@@ -6951,6 +6962,7 @@ local function adopt(player, state, action)
     return true
 end
 
+Controller.ownBatch = ownBatch
 Runner.bind({ownBatch=ownBatch, loanFor=loanFor, supply=supply, beginExcursion=beginExcursion, planDone=Controller.planDone, adopt=adopt,
     readBook=Controller.readBook, entryGate=Controller.entryGate, trainEntry=Controller.trainEntry, idleHeld=Controller.idleHeld,
     permitIdle=function(player,state,now) return Recovery.permit(player,state,"idle",now) end})

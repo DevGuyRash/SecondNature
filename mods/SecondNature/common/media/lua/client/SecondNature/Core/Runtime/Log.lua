@@ -1003,7 +1003,7 @@ function describers.player(player)
     if primary or secondary then
         add(out, "hands", tostring(primary and get(primary, "getType") or "-") .. "+" .. tostring(secondary and get(secondary, "getType") or "-"))
     end
-    -- The container's own weight first (LootBox), the player's totals as the fallback (Autopilot).
+    -- The container's own weight first, the player's totals as the fallback.
     local inventory = get(player, "getInventory")
     local used = number(get(inventory, "getCapacityWeight"), 1) or number(get(player, "getInventoryWeight"), 1)
     local capacity = number(get(inventory, "getEffectiveCapacity", player), 0) or number(get(player, "getMaxWeight"), 0)

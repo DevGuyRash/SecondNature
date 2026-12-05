@@ -1,4 +1,4 @@
-Second Nature (formerly AutoMindful) looks after your survivor: food, water, reading, rest, sleep, the toilet, washing and wounds. [b]Autopilot[/b] does it while you play or step away. With Lifestyle: Hobbies it also trains Meditation and Yoga for you, and at level 10 Autopilot keeps doing the looking after on its own. Lifestyle is optional; without it, right-click your survivor to start Autopilot.
+Second Nature looks after your survivor: food, water, reading, rest, sleep, the toilet, washing and wounds. [b]Autopilot[/b] does it while you play or step away. With Lifestyle: Hobbies it also trains Meditation and Yoga for you, and at level 10 Autopilot keeps doing the looking after on its own. Lifestyle is optional; without it, right-click your survivor to start Autopilot.
 
 [h2]Jobs[/h2]
 [list]
@@ -46,7 +46,7 @@ The window has [b]Now[/b] (what it is doing and why), [b]Body[/b] (wounds, nutri
 Under Supplies, choose how far to look: inventory, within reach, or a walk. The default covers connected rooms and floors indoors or 10 tiles outdoors. Borrowed items go back where they came from.
 
 [h2]Logs[/h2]
-Decisions, containers and the survivor's state go to [i]Zomboid/Lua/AutoMindful/log-N.txt[/i]. If something goes wrong, use Copy report in the Log tab and include it in your report.
+Decisions, containers and the survivor's state go to [i]Zomboid/Lua/SecondNature/autopilot/log-N.txt[/i]. If something goes wrong, use Copy report in the Log tab and include it in your report.
 
 [h2]Requirements and multiplayer[/h2]
 Project Zomboid Build 42.22+. Yoga and Meditation also need [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858]Lifestyle: Hobbies by Angry[/url] with Wellness enabled; Autopilot works without it. Tested on 42.22.2 with Lifestyle 0.4.0.3. No Lifestyle files are bundled.

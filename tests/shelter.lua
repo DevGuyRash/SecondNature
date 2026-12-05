@@ -152,7 +152,7 @@ do
     Banner.hide(); assert(Banner.kind()==nil)
     local files={}
     function getFileWriter(n) local t={} return {write=function(_,x) t[#t+1]=x end,close=function() files[n]=table.concat(t) end} end
-    function getFileReader(n) local t=files[n] if not t or t=="" then return nil end local l={} for x in t:gmatch("([^\n]*)\n") do l[#l+1]=x end local i=0 return {readLine=function() i=i+1 return l[i] end,close=function() end} end
+    function getFileReader(n) local t=files[n] if not t or t=="" then return nil end local l={} for x in t:gmatch("[^\n]+") do l[#l+1]=x end local i=0 return {readLine=function() i=i+1 return l[i] end,close=function() end} end
     Shelter.saveNote({at="14:32",why="zombies came close",doing="practising Reloading"})
     Shelter.onStart(); Shelter.poll(p)
     assert(Banner.kind()=="note" and Banner.shown().text=="Logged off at 14:32: zombies came close while you were away, practising Reloading.",Banner.shown() and Banner.shown().text)

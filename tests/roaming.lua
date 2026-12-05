@@ -255,7 +255,7 @@ test("origin: a later plan starting within the wander distance of the chosen ori
     reset()
     W.distance = 10
     local q = survivor({x = 200})
-    q.data.AutoMindfulRoam = p.data.AutoMindfulRoam
+    q.data.SecondNatureRoam = p.data.SecondNatureRoam
     G.log(T, W, 205, 100)
     start(q, "haul")
     assert(until_(q, function() return not C.status(q).plan end, 400))
@@ -524,7 +524,7 @@ test("after a fresh login a far trap with no owner sent yet is walked to, and em
     assert(until_(p, function() return mine.animal.type == nil end, 600), "its own trap was emptied")
     assert(until_(p, function() return entryOf(p) and entryOf(p).status == "waiting" and at(p, 100, 100) end, 600), "and it waits at home")
     assert(theirs.animal.type == "rabbit", "someone else's trap, once its owner showed, was left as it was")
-    assert(p.data.AutoMindfulTraps["165:100:0"] == true and p.data.AutoMindfulTraps["100:165:0"] == false, "both owners are remembered")
+    assert(p.data.SecondNatureTraps["165:100:0"] == true and p.data.SecondNatureTraps["100:165:0"] == false, "both owners are remembered")
     stopAll(p)
 end)
 

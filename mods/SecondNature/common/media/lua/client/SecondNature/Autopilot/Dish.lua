@@ -12,7 +12,8 @@ local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
-local Saved = require "SecondNature/Autopilot/Saved"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 local Snap = require "SecondNature/Autopilot/Snapshot"
 
 -- ingredients: real ones per dish, at most; spices: on top. rottenLevel: the
@@ -384,7 +385,7 @@ end
 -- the fridge, rather than spoiling there. Lasting things go back to their cupboard instead.
 local function putAway(player, entry)
     local inventory, list, seen = player:getInventory(), {}, {}
-    for _, id in ipairs(player:getModData().AutoMindfulLeftovers or {}) do list[#list + 1], seen[id] = id, true end
+    for _, id in ipairs(State.get(player, "Leftovers") or {}) do list[#list + 1], seen[id] = id, true end
     local added = false
     for _, group in ipairs({entry.ingredients or {}, entry.dropped or {}}) do
         for _, id in ipairs(group) do
@@ -394,7 +395,7 @@ local function putAway(player, entry)
             end
         end
     end
-    if added then Saved.set(player, "AutoMindfulLeftovers", list) end
+    if added then State.set(player, "Leftovers", list) end
 end
 
 -- Everything held back for the dish may be eaten again.
@@ -493,9 +494,9 @@ local function finished(player, state, entry, dish)
     K.write(player, nil)
     if entry.reason == "practice" then
         local list, seen = {}, false
-        for _, id in ipairs(player:getModData().AutoMindfulLeftovers or {}) do list[#list + 1] = id; seen = seen or id == dish:getID() end
+        for _, id in ipairs(State.get(player, "Leftovers") or {}) do list[#list + 1] = id; seen = seen or id == dish:getID() end
         if not seen then list[#list + 1] = dish:getID() end
-        Saved.set(player, "AutoMindfulLeftovers", list)
+        State.set(player, "Leftovers", list)
     end
     Log.event(player, "dish.made", "dish", Snap.item(dish), "reason", entry.reason)
     return false

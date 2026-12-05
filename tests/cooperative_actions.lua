@@ -730,7 +730,7 @@ return function(T, C, test, scoutTarget)
         local foreign=T.action(p,"SomeOtherReadingAction",function() p.values.BOREDOM=0 end)
         ISTimedActionQueue.add(foreign); T.tick(p,false); untouched(foreign)
         foreign:perform(); resumed(p)
-        assert(p.inventory:contains(book) and not p.data.AutoMindfulReadHistory,
+        assert(p.inventory:contains(book) and not p.data.SecondNatureReadHistory,
             "Interrupted owned reading is not falsely marked complete or consumed again")
     end)
     test("manual replacement can is not attributed to an interrupted borrowed food loan",function()

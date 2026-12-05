@@ -2,7 +2,7 @@
 -- them (its tabs are their sections), the panels' right-click menu offers the
 -- quick ones, every one resets to its default, and they are saved per computer
 -- and per split-screen player (like the window's place), in
--- Zomboid/Lua/AutoMindful/hud-<player>.txt as key=value lines.
+-- Zomboid/Lua/SecondNature/autopilot/hud-<player> (Core/Data/Store).
 --
 -- Per stat: how it shows (mode), which way it counts (direction) and where it
 -- starts to count as a problem (warn). Per group: hidden, or folded on the
@@ -149,12 +149,8 @@ HudSettings.sectionTitles = {panel = "Panel", layout = "Arrangement", rows = "Ea
 
 local stores = {}
 
-local function file(playerNum) return "AutoMindful/hud-" .. tostring(playerNum) .. ".txt" end
-
-local function decode(text)
-    if text == "true" then return true elseif text == "false" then return false end
-    return tonumber(text) or text
-end
+local Store = require "SecondNature/Core/Data/Store"
+local function file(playerNum) return "autopilot/hud-" .. string.format("%d", tonumber(tostring(playerNum)) or 0) end
 
 -- Settings from before 0.9 had one background for both panels: the figure's
 -- starts from it.
@@ -168,18 +164,11 @@ end
 
 local function load(playerNum)
     local store = {}
-    if getFileReader then
-        pcall(function()
-            local reader = getFileReader(file(playerNum), false)
-            if not reader then return end
-            local line = reader:readLine()
-            while line do
-                local key, value = line:match("^([^=]+)=(.*)$")
-                if key then store[key] = decode(value) end
-                line = reader:readLine()
-            end
-            reader:close()
-        end)
+    local ok, value = pcall(Store.load, file(playerNum))
+    if ok and type(value) == "table" then
+        for key, item in pairs(value) do
+            if type(key) == "string" then store[key] = item end
+        end
     end
     return store
 end
@@ -191,18 +180,8 @@ function HudSettings.store(playerNum)
 end
 
 function HudSettings.save(playerNum)
-    local store = HudSettings.store(playerNum)
-    if not getFileWriter then return false end
-    local keys = {}
-    for key in pairs(store) do keys[#keys + 1] = key end
-    table.sort(keys)
-    local ok = pcall(function()
-        local writer = getFileWriter(file(playerNum), true, false)
-        if not writer then return end
-        for _, key in ipairs(keys) do writer:write(key .. "=" .. tostring(store[key]) .. "\n") end
-        writer:close()
-    end)
-    return ok
+    local ok, done = pcall(Store.save, file(playerNum), HudSettings.store(playerNum))
+    return ok and done == true
 end
 
 -- Bumped by every change; starts at 0 so a cache stamped with it is never taken as current before it is filled.

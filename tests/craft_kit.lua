@@ -221,14 +221,16 @@ test("loops are found among the loaded recipes, for any perk they award, and set
     local loops = CraftKit.loopsFor("MetalWelding")
     assert(#loops == 1 and loops[1].key == "Join+Split" and loops[1].uses == 4 and loops[1].xp.MetalWelding == 50, keys(loops))
     assert(#CraftKit.loopsFor("Smithing") == 0, "a recipe that needs a furnace takes no part")
-    local saved = {}
-    package.loaded["SecondNature/Autopilot/Saved"] = {set = function(player, key, value) player:getModData()[key] = value; saved[#saved + 1] = key end}
+    local stored = {}
+    package.loaded["SecondNature/Core/Data/State"] = {
+        get = function(player, key) return stored[key] end,
+        set = function(player, key, value) stored[key] = value; return true end}
     local player = {data = {}}
     function player:getModData() return self.data end
     assert(CraftKit.blocked(player, "Join+Split") == nil)
     CraftKit.block(player, "Join+Split", "its first cycle ended with 2 fewer Sheet than it began with")
-    assert(CraftKit.blocked(player, "Join+Split"):find("2 fewer", 1, true) and saved[1] == "AutoMindfulLoops", "kept with the survivor")
-    package.loaded["SecondNature/Autopilot/Saved"] = nil
+    assert(CraftKit.blocked(player, "Join+Split"):find("2 fewer", 1, true) and stored.Loops["Join+Split"], "kept with the survivor under State's Loops")
+    package.loaded["SecondNature/Core/Data/State"] = nil
 end)
 
 -- ------------------------------------------------------------------ chains

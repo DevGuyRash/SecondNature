@@ -19,7 +19,7 @@ local function new(rank,hunger,critical)
     local p=T.playerNew()
     p.sitting,p.meditation,p.yoga=true,rank,{4,0,100}
     p.values.HUNGER,p.hungerMoodle=hunger,critical and 4 or 0
-    p.data.AutoMindfulLastCompleted="meditation"
+    p.data.SecondNatureLastCompleted="meditation"
     function p:getPrimaryHandItem() return nil end
     function p:getSecondaryHandItem() return nil end
     return p
@@ -47,7 +47,7 @@ local function meal(p) return T.add(p.inventory,T.item("Food",{hunger=-.8,baseHu
 local function noCredit(p)
     local cycle=C.status(p).cycle
     if cycle then
-        assert(cycle.lastCompleted=="meditation" and p.data.AutoMindfulLastCompleted=="meditation")
+        assert(cycle.lastCompleted=="meditation" and p.data.SecondNatureLastCompleted=="meditation")
         assert(cycle.skills.meditation.started==0 and cycle.skills.meditation.completed==0)
     end
     assert(count(p,"eat")==0 and p.calories==2000)
@@ -76,7 +76,7 @@ for _,mode in ipairs({"recovery","both","yoga","meditation"}) do
         local yoga=untilHead(p,"Yoga")
         assert(C.status(p).phase=="yoga" and count(p,"Meditation")==1); noCredit(p)
         yoga:perform(); step(p)
-        assert(C.status(p).cycle.skills.yoga.completed==1 and p.data.AutoMindfulLastCompleted=="yoga")
+        assert(C.status(p).cycle.skills.yoga.completed==1 and p.data.SecondNatureLastCompleted=="yoga")
     end
     C.stop(p)
 end

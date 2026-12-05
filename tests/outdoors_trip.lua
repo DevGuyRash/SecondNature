@@ -781,12 +781,18 @@ do
     p.inventory.haveThisKeyId=function() return nil end
     local sent=0
     function p:transmitModData() sent=sent+1 end
-    T.client=true
+    -- The ledger's file is keyed by world and character (Core/Data/Owner): a single player save with a settled identity.
+    local modData={SecondNature={world="9"}}
+    ModData={getOrCreate=function(name) modData[name]=modData[name] or {} return modData[name] end}
+    function getServerOptions() return {getOptionByName=function() return nil end} end
+    local meta=getWorld()
+    function getWorld() return {getMetaGrid=function() return meta:getMetaGrid() end, getWorld=function() return "Save" end} end
+    function p:getDescriptor() return {getForename=function() return "Ann" end, getSurname=function() return "Doe" end} end
     local files={}
     getFileWriter=function(name) local buf={} return {write=function(_,t) buf[#buf+1]=t end, close=function() files[name]=table.concat(buf) end} end
     getFileReader=function(name)
         local text=files[name]; if not text then return nil end
-        local lines={}; for l in text:gmatch("([^\n]*)\n") do lines[#lines+1]=l end
+        local lines={}; for l in text:gmatch("[^\n]+") do lines[#lines+1]=l end
         local i=0
         return {readLine=function() i=i+1; return lines[i] end, close=function() end}
     end
@@ -801,7 +807,9 @@ do
     local ledger=Outdoors.ledger(p)
     assert(ledger and #ledger.cars==1 and #ledger.doors==1,"the car and the front door are on the ledger")
     assert(p.data.SecondNatureOpened==nil,"nothing was put in the survivor's own data")
-    assert(files[Outdoors.ledgerFile] and files[Outdoors.ledgerFile]:find("Base.CarNormal",1,true),"the ledger is in a file of its own")
+    local Owner,Store=require "SecondNature/Core/Data/Owner",require "SecondNature/Core/Data/Store"
+    local stored=Store.load("autopilot/"..Owner.world().."/"..Owner.character(p).."/opened")
+    assert(stored and stored.cars[1].script=="Base.CarNormal","the ledger is in a file of its own")
     Outdoors.reloadLedger(p)
     assert(#Outdoors.ledger(p).cars==1 and #Outdoors.ledger(p).doors==1,"read back from it, as a new session does")
     ledger=Outdoors.ledger(p)

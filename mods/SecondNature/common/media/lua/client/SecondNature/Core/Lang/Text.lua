@@ -33,17 +33,4 @@ function Text.escapeRich(text)
     return s
 end
 
--- A folder-safe name for any text: every byte as four hex digits, in folders of 24 bytes ("/" between). This is
--- LootBox's former world folder name, kept exactly so that its saved data can be found again.
--- Non-ASCII text is read as the interpreter reads it (bytes in Lua, characters in Kahlua), as it was before.
-function Text.hexKey(text)
-    text = tostring(text)
-    local codes = {}
-    for index = 1, #text do codes[index] = string.format("%04x", string.byte(text, index)) end
-    local hex = table.concat(codes)
-    hex = string.gsub(hex, string.rep(".", 96), "%0/")
-    hex = string.gsub(hex, "/$", "")
-    return hex
-end
-
 return Text

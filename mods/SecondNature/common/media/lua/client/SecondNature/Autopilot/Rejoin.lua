@@ -4,7 +4,7 @@
 -- same character (ConnectToServer:OnConnected loads it when it exists).
 --
 -- What is remembered is the server's address, port and name and the account's
--- name, in Zomboid/Lua/AutoMindful/rejoin.txt; never a password. The join goes
+-- name, in Zomboid/Lua/SecondNature/autopilot/rejoin; never a password. The join goes
 -- through the game's own server list (MultiplayerUI:connectToServer), so the
 -- account must have its password saved there; otherwise it says so and waits.
 --
@@ -12,13 +12,14 @@
 -- (the server, the join under way, tries in a row, a dead character) is in the
 -- file; the countdown is not.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Store = require "SecondNature/Core/Data/Store"
 local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
 local Theme = require "SecondNature/Autopilot/Theme"
 local colors = Theme.colors
 
 local Rejoin = {}
-local FILE = "AutoMindful/rejoin.txt"
+local FILE = "autopilot/rejoin"
 -- ip..user: the last server joined; pip..pauto: the join under way (connecting
 -- reloads all Lua with the server's mods before it connects, so it is kept here).
 -- goNow: we left a dropped server's screen for the menu ourselves after a
@@ -43,33 +44,25 @@ local function read(fn, fallback)
     return fallback
 end
 
--- The file: one key=value a line. Values never hold a line break.
+-- The file (Core/Data/Store): key to text. Values never hold a line break.
 function Rejoin.load()
     local data = {}
-    pcall(function()
-        local reader = getFileReader(FILE, false)
-        if not reader then return end
-        local line = reader:readLine()
-        while line do
-            local key, value = line:match("^(%w+)=(.*)$")
-            if key then data[key] = value end
-            line = reader:readLine()
+    local ok, value = pcall(Store.load, FILE)
+    if ok and type(value) == "table" then
+        for key, item in pairs(value) do
+            if type(key) == "string" and key:match("^%w+$") and item ~= nil then data[key] = tostring(item) end
         end
-        reader:close()
-    end)
+    end
     return data
 end
 
 function Rejoin.save(data)
-    pcall(function()
-        local writer = getFileWriter(FILE, true, false)
-        if not writer then return end
-        for _, key in ipairs(KEYS) do
-            local value = data[key]
-            if value ~= nil and value ~= "" then writer:write(key .. "=" .. tostring(value):gsub("[\r\n]", " ") .. "\n") end
-        end
-        writer:close()
-    end)
+    local out = {}
+    for _, key in ipairs(KEYS) do
+        local value = data[key]
+        if value ~= nil and value ~= "" then out[key] = (tostring(value):gsub("[\r\n]", " ")) end
+    end
+    pcall(Store.save, FILE, out)
 end
 
 -- The saved server and account it names, or nil and why not ("password",

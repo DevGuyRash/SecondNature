@@ -182,11 +182,11 @@ test("a book borrowed from a worn bag is on the survivor's record while it is re
     trainable(p)
     start(p)
     assert(runUntil(p, function() return head(p) and head(p).Type == "ISReadABook" end), "it reads first")
-    local saved = p:getModData().AutoMindfulReceipt
+    local saved = p:getModData().SecondNatureReceipt
     assert(saved and #saved.loans == 1 and saved.loans[1].activity == "books" and saved.loans[1].fullType == "Base.BookReloading3"
         and saved.loans[1].origin.bag == pack:getID(), "the loan is on record, naming the bag it came from")
     assert(runUntil(p, function() return vol3:getContainer() == inner and p.mults.Reloading == 4 end), "read, and back in the bag")
-    assert(runUntil(p, function() local r = p:getModData().AutoMindfulReceipt; return not r or #r.loans == 0 end, 30), "and the loan is off the record")
+    assert(runUntil(p, function() local r = p:getModData().SecondNatureReceipt; return not r or #r.loans == 0 end, 30), "and the loan is off the record")
     C.stop(p)
 end)
 

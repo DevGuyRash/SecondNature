@@ -202,11 +202,9 @@ function Hud.openSettings(player, tab)
     return require("SecondNature/Autopilot/Hud/Studio").open(player, tab)
 end
 
-function Hud.keyPressed(key)
-    local Options = require "SecondNature/Autopilot/Options"
-    if not key or key == 0 or key ~= Options.hudKey() then return end
-    if read(function() return getCore():isDoingTextEntry() end, false) or (ISChat and ISChat.focused) then return end
-    local player = getSpecificPlayer and getSpecificPlayer(0)
+-- The key that shows or hides the HUD (Settings dispatches it, with the body of the player the keyboard belongs to).
+function Hud.keyPressed(body)
+    local player = body and body.character
     if player and not player:isDead() then Hud.toggle(player) end
 end
 
@@ -214,7 +212,7 @@ function Hud.install()
     Hooks.on("autopilot", "OnCreatePlayer", function(_, player) Hud.sync(player) end, "hud.created", {rest = false})
     Hooks.on("autopilot", "OnPlayerDeath", function(player) Hud.remove(player:getPlayerNum()) end, "hud.died", {rest = false})
     Hooks.on("autopilot", "OnGameStart", function() Hud.syncAll() end, "hud.started", {rest = false})
-    Hooks.on("autopilot", "OnKeyPressed", Hud.keyPressed, "hud.key", {rest = false})
+    require("SecondNature/Core/Data/Settings").onKey("autopilot.hudKey", Hud.keyPressed)
 end
 
 Hud.brand = Theme.brand

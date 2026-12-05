@@ -162,7 +162,7 @@ end)
 test("capped Both owes the same selected tier through native misses and foreign handoffs",function()
     local p=new(10,10)
     config.capped.meditation=2
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     begin(p,"both")
     local first=await(p,"Meditation")
     nativeTier(p,"meditation",.2)
@@ -188,7 +188,7 @@ end)
 test("below-cap Train Both clamps the rotation option per rank and keeps XP completion",function()
     local p=new(5,3)
     config.rotation.meditation=3
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     begin(p,"both")
     local first=await(p,"Meditation")
     activeGoal(p,"meditation",1,0)
@@ -215,7 +215,7 @@ end)
 test("a pre-existing capped minimum keeps one native leg, not an empty rotation",function()
     local p=new(10,10)
     config.capped.meditation=1
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     nativeTier(p,"meditation",.2)
     begin(p,"both")
     local a=await(p,"Meditation")
@@ -231,7 +231,7 @@ test("already-satisfied pins allow cooperative rotation in either direction, inc
     local p=new(10,10)
     config.capped.meditation,config.capped.yoga=2,2
     nativeTier(p,"meditation",.4); nativeTier(p,"yoga",.5)
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     begin(p,"both")
     for _,kind in ipairs({"Meditation","Yoga"}) do
         for i=1,2 do
@@ -248,7 +248,7 @@ test("already-satisfied pins allow cooperative rotation in either direction, inc
         end
         local due=kind=="Meditation" and "yoga" or "meditation"
         local c=C.status(p).cycle
-        assert(c.due==due and c.lastCompleted=="yoga" and p.data.AutoMindfulLastCompleted=="yoga")
+        assert(c.due==due and c.lastCompleted=="yoga" and p.data.SecondNatureLastCompleted=="yoga")
         assert(c.skills.meditation.completed==0 and c.skills.yoga.completed==0)
     end
     await(p,"Meditation"); C.stop(p)
@@ -257,7 +257,7 @@ end)
 test("optional tier failures keep normal capped practice and rearm after a setting change",function()
     local p=new(10,10)
     config.capped.meditation=1
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     begin(p,"both")
     for _=1,4 do await(p,"Meditation"):perform() end
     local yoga=await(p,"Yoga")
@@ -278,7 +278,7 @@ end)
 test("a newly impossible optional native gate or corrupt tier does not disarm training",function()
     local p=new(10,10)
     config.capped.yoga=4
-    p.data.AutoMindfulLastCompleted="meditation"
+    p.data.SecondNatureLastCompleted="meditation"
     begin(p,"both")
     local first=await(p,"Yoga")
     first:perform()
@@ -289,7 +289,7 @@ test("a newly impossible optional native gate or corrupt tier does not disarm tr
 
     p=new(10,10)
     config.capped.meditation=2
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     begin(p,"both")
     local a=await(p,"Meditation")
     nativeTier(p,"meditation","unknown")
@@ -303,7 +303,7 @@ end)
 test("Autopilot minimum never starts idle buff work or continues after need resolves",function()
     local p=new(10,10)
     config.utility,config.recovery.meditation=true,2
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     begin(p,"recovery")
     for _=1,12 do step(p) end
     assert(not head(p) and count(p,"Meditation")==0)
@@ -318,14 +318,14 @@ test("Autopilot minimum never starts idle buff work or continues after need reso
     step(p)
     for _=1,12 do step(p) end
     assert(a.stopped and C.status(p).active and not head(p) and count(p,"Meditation")==1)
-    assert(C.status(p).cycle==nil and p.data.AutoMindfulLastCompleted=="yoga")
+    assert(C.status(p).cycle==nil and p.data.SecondNatureLastCompleted=="yoga")
     C.stop(p)
 end)
 
 test("utility minima apply during training, with at most one fresh same-need retry",function()
     local p=new(5,6)
     config.utility,config.recovery.yoga=true,4
-    p.data.AutoMindfulLastCompleted="meditation"
+    p.data.SecondNatureLastCompleted="meditation"
     p.values.BOREDOM=45
     begin(p,"meditation")
     local first=await(p,"Yoga")

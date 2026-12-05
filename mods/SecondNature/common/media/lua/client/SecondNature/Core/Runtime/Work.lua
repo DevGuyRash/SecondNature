@@ -12,8 +12,7 @@
 --   Work.frame                                  frames begun so far
 --   Work.finish(step)                           runs a step to its end now (the game is closing; tests)
 --   Work.slice(every[, ms])                     a step's own clock: `over = Work.slice(8)`, then `over()` between units
--- Built from KnoxAtlas's Work and Util.slice. LootBox's `Places.warm` (a coroutine given 4 ms a frame) becomes a step
--- function run by `Work.add` and `Work.tick(0, 4)`.
+-- A long loop is a step function run by `Work.add` and `Work.tick(0, 4)`, not a coroutine.
 local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 

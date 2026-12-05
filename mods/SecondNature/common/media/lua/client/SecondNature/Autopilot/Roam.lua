@@ -9,11 +9,12 @@
 --   plan.roam = {origin = {x, y, z, pointX, pointY}, start = <where the plan started>, set = "start" | "player",
 --                outAt = {x, y, z} (where the last roaming batch left the survivor), walk = <doors seen on the way out>}
 --   plan.out  = the roaming entry whose round is under way: the survivor goes on from where it stands, not home first.
-local Saved = require "SecondNature/Autopilot/Saved"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 local Log = require "SecondNature/Autopilot/Log"
 
 local Roam = {}
-Roam.key = "AutoMindfulRoam"
+Roam.key = Keys.Roam
 -- A walk home that left the survivor where it stood is not tried again from the same square for this long.
 Roam.retryMs = 30000
 
@@ -139,7 +140,7 @@ end
 -- leaves the choice for later plans.
 local function save(player, chosenOrigin, start, using)
     local value = {chosen = copy(chosenOrigin), start = copy(start), using = using}
-    Saved.set(player, Roam.key, value)
+    State.set(player, "Roam", value)
 end
 
 -- The origin the player chose, when a plan starting here would use it: within the wander distance of here (any distance

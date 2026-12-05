@@ -40,7 +40,7 @@ end
 local function unchangedYogaCycle(p)
     local cycle = C.status(p).cycle
     local yoga = cycle.skills.yoga
-    assert(cycle.lastCompleted == "meditation" and p.data.AutoMindfulLastCompleted == "meditation")
+    assert(cycle.lastCompleted == "meditation" and p.data.SecondNatureLastCompleted == "meditation")
     assert(yoga.started == 0 and yoga.completed == 0 and yoga.positiveXPGains == 0 and yoga.hoursWithoutXP == 0,
         "The optional Yoga course must not enter the training ledger")
 end
@@ -48,7 +48,7 @@ local function survivor()
     local p = T.playerNew()
     p.meditation, p.xp, p.yoga = 5, 510, {10, 0, 0}
     p.values.BOREDOM, p.fixtureYogaRelief = 46, 28
-    p.data.AutoMindfulLastCompleted = "meditation"
+    p.data.SecondNatureLastCompleted = "meditation"
     function p:getPrimaryHandItem() return self.fixtureHeldItem end
     function p:getSecondaryHandItem() return nil end
     return p

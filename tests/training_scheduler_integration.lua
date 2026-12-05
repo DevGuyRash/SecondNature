@@ -285,11 +285,11 @@ end
 -- than the prior 500 ms gap and give it an unfamiliar action type.
 do
     local p, meditation = startWithYogaBlocked()
-    local history=p.data.AutoMindfulLastCompleted
+    local history=p.data.SecondNatureLastCompleted
     for i=1,24 do step(p) end
     p.values.ENDURANCE=.96
     step(p)
-    assert(meditation.stopped and queue(p)[1]==nil and p.data.AutoMindfulLastCompleted==history)
+    assert(meditation.stopped and queue(p)[1]==nil and p.data.SecondNatureLastCompleted==history)
     assert(C.status(p).cycle.skills.meditation.completed==0)
     for i=1,3 do step(p); assert(queue(p)[1]==nil,"Leave the queue open for late producers") end
     local later=T.action(p,"UnrelatedLateProducer",function() p.values.ENDURANCE=.28 end)
@@ -298,7 +298,7 @@ do
     for i=1,7 do step(p); assertUntouchedFitness(p,later,native) end
     later:perform()
     await(p,"Meditation")
-    assert(p.data.AutoMindfulLastCompleted==history)
+    assert(p.data.SecondNatureLastCompleted==history)
     C.stop(p)
     print("PASS recovery gives a delayed generic producer an idle window, then practice resumes")
 end
@@ -518,7 +518,7 @@ do
     local first=await(p,"Meditation")
     first:perform()
     local nextBridge=await(p,"Meditation")
-    assert(nextBridge~=first and C.status(p).cycle.skills.meditation.completed==0 and not p.data.AutoMindfulLastCompleted)
+    assert(nextBridge~=first and C.status(p).cycle.skills.meditation.completed==0 and not p.data.SecondNatureLastCompleted)
     p.values.ENDURANCE=.62; await(p,"Yoga",nextBridge); C.stop(p)
     print("PASS a natural interim finish does not count as a training turn and can resume only while exhausted")
 end
@@ -723,7 +723,7 @@ do
         local med=await(p,"Meditation")
         for _=1,23 do step(p) end
         p.values.ENDURANCE=.96; step(p)
-        assert(med.stopped and not queue(p)[1] and not p.data.AutoMindfulLastCompleted)
+        assert(med.stopped and not queue(p)[1] and not p.data.SecondNatureLastCompleted)
         local workout=T.action(p,"UnrelatedFitnessProducer",function() p.values.ENDURANCE=.24 end)
         ISTimedActionQueue.add(workout)
         for _=1,6 do step(p); assertUntouchedFitness(p,workout,workout.action) end
@@ -736,9 +736,9 @@ do
     p.values.ENDURANCE=.61
     local yoga=await(p,"Yoga",bridge)
     assert(bridge.stopped and not bridge.secondNatureFinished and count(p,"Yoga")==1)
-    assert(not p.data.AutoMindfulLastCompleted and C.status(p).cycle.skills.yoga.completed==0)
+    assert(not p.data.SecondNatureLastCompleted and C.status(p).cycle.skills.yoga.completed==0)
     yoga:perform(); await(p,"Meditation")
-    assert(p.data.AutoMindfulLastCompleted=="yoga")
+    assert(p.data.SecondNatureLastCompleted=="yoga")
     C.stop(p); options.minimumTier=original
     print("PASS capped Both serves Yoga after actual recovery openings and exhausted foreign returns")
 end
@@ -759,7 +759,7 @@ do
         ISTimedActionQueue.add(workout)
         step(p)
         local handle=workout.action
-        assert(yoga.stopped and not yoga.secondNatureFinished and not p.data.AutoMindfulLastCompleted)
+        assert(yoga.stopped and not yoga.secondNatureFinished and not p.data.SecondNatureLastCompleted)
         assert(p.yoga[2]<=before,"Native-style early stop erased this pose")
         before=p.yoga[2]
         p.hours=p.hours+12

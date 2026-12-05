@@ -1,5 +1,7 @@
 -- Looks ahead: how long would this last, and what would go wrong first? Reads
 -- the same known stock the Supplies tab shows. Never searches or walks.
+local State = require "SecondNature/Core/Data/State"
+require "SecondNature/Autopilot/Keys"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Danger = require "SecondNature/Autopilot/Danger"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
@@ -183,7 +185,7 @@ function Outlook.read(player, range, state)
     end
     -- A dish on the stove is food on the way, not none at all.
     -- Only while the stove is seen to be on: a ledger left behind is no dinner.
-    local kitchen = player.getModData and player:getModData().AutoMindfulKitchen
+    local kitchen = State.get(player, "Kitchen")
     local ok, Kitchen = pcall(require, "SecondNature/Autopilot/Kitchen")
     local status = kitchen and kitchen.lit and ok and type(Kitchen) == "table" and Kitchen.status(player)
     -- A dish in a stove that is on and powered.

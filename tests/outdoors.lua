@@ -23,6 +23,11 @@ package.loaded["SecondNature/Autopilot/Options"] = {
     searchFloorsDown = function() return setting.down end}
 local now, client = 100000, false
 function getTimestampMs() return now end
+-- What Core/Data/Owner reads to key a survivor: the world's name and saved id, an account-less single player.
+local modData = {}
+ModData = {getOrCreate = function(name) modData[name] = modData[name] or {} return modData[name] end}
+local worldName = "Save"
+function getServerOptions() return {getOptionByName = function() return nil end} end
 function isClient() return client end
 function instanceof(object, kind) return object and object.kind == kind end
 SafeHouse = {isSafehouseAllowInteract = function() return true end, isSafehouseAllowLoot = function() return true end}
@@ -34,6 +39,8 @@ local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local zombies, daylight = {}, 0.9
 local function world()
     W.newWorld(); W.house()
+    local meta = getWorld()
+    function getWorld() return {getMetaGrid = function() return meta:getMetaGrid() end, getWorld = function() return worldName end} end
     local h = W.houseData()
     h.pantryShelf.items, h.kitchenShelf.items, h.bathCabinet.items, h.atticBox.items = {}, {}, {}, {}
     W.edge("door", 9, 7, 10, 7, 0)          -- the front door, from the hall to the yard
@@ -73,6 +80,12 @@ local function person(x, y, z)
     function p:isOnFire() return false end
     p.data = {}
     function p:getModData() return self.data end
+    function p:getUsername() return "" end
+    function p:getPlayerNum() return self.slot or 0 end
+    function p:getDescriptor()
+        local me = self
+        return {getForename = function() return me.forename or "Ann" end, getSurname = function() return "Doe" end}
+    end
     function p:getStats()
         local me = self
         return {getNumChasingZombies = function() return me.chasing end, getNumVeryCloseZombies = function() return 0 end,
@@ -897,14 +910,14 @@ do
 end
 print("PASS two cars of one model are told apart on the ledger")
 
--- The ledger is kept in a file, never sent with the survivor's data, and written only when it changes. Other survivors'
--- lines in the file are kept; an old record whose door is loaded and open is never dropped.
+-- The ledger is kept in a file (Core/Data/Store, one per survivor and world), never sent with the survivor's data, and
+-- written only when it changes. An old record whose door is loaded and open is never dropped.
 do
     world()
     local p = person(9, 7)
     local sent, writes, files = 0, 0, {}
+    modData = {SecondNature = {world = "77"}}
     function p:transmitModData() sent = sent + 1 end
-    client = true
     getFileWriter = function(name)
         local buf = {}
         return {write = function(_, t) buf[#buf + 1] = t end, close = function() files[name] = table.concat(buf); writes = writes + 1 end}
@@ -913,23 +926,25 @@ do
         local text = files[name]
         if not text then return nil end
         local lines = {}
-        for l in text:gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+        for l in text:gmatch("[^\n]+") do lines[#lines + 1] = l end
         local i = 0
         return {readLine = function() i = i + 1; return lines[i] end, close = function() end}
     end
-    files[Outdoors.ledgerFile] = "someone else|x|y\tD\t1:1|2:1|0\t1\t1\t2\t1\t0\t1\t1\t-\t-\n"
+    local Store = require "SecondNature/Core/Data/Store"
+    local key = "autopilot/sp-Save-" .. modData.SecondNature.world .. "/-Ann-Doe-0/opened"
     local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
     door.open = true
     Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
-    assert(writes == 1 and sent == 0 and p.data.SecondNatureOpened == nil, "written, not sent, and nothing put in the survivor's data")
-    assert(files[Outdoors.ledgerFile]:find("someone else", 1, true), "another survivor's line is kept")
+    local written = writes
+    assert(written >= 2 and sent == 0 and p.data.SecondNatureOpened == nil, "written, not sent, and nothing put in the survivor's data")
+    assert(Store.load(key).doors[1].key == "9:7|10:7|0", "in the survivor's own file")
     for _ = 1, 5 do assert(Outdoors.settle(p) == 1) end
     Outdoors.dropDoor(p, "no such door")
-    assert(writes == 1, "a settle or a drop that changes nothing writes nothing")
+    assert(writes == written, "a settle or a drop that changes nothing writes nothing")
     Outdoors.reloadLedger(p)
     assert(#Outdoors.ledger(p).doors == 1 and Outdoors.ledger(p).doors[1].key == "9:7|10:7|0", "read back from the file")
     door.open = false
-    assert(Outdoors.settle(p) == 0 and writes == 2, "one that drops a record writes it")
+    assert(Outdoors.settle(p) == 0 and writes > written, "one that drops a record writes it")
     -- Old and open and loaded: kept. Old and out of sight: let go.
     local hours = 0
     getGameTime = function() return {getWorldAgeHours = function() return hours end} end
@@ -1242,17 +1257,18 @@ print("PASS a neighbour's locked street door is an entrance only for the survivo
 
 -- ======================================================================= sixth round
 local function fileDoubles()
-    local fs = {text = nil, writes = 0, failRead = false, failWrite = false}
-    getFileWriter = function()
+    local fs = {files = {}, writes = 0, failRead = false, failWrite = false}
+    getFileWriter = function(name)
         if fs.failWrite == true then return nil end
         local buf = {}
-        return {write = function(_, t) if fs.failWrite == "throw" then error("disk full") end buf[#buf + 1] = t end, close = function() fs.text = table.concat(buf); fs.writes = fs.writes + 1 end}
+        return {write = function(_, t) if fs.failWrite == "throw" then error("disk full") end buf[#buf + 1] = t end,
+            close = function() fs.files[name] = table.concat(buf); fs.writes = fs.writes + 1 end}
     end
-    getFileReader = function()
+    getFileReader = function(name)
         if fs.failRead then error("cannot read") end
-        if not fs.text then return nil end
+        if not fs.files[name] then return nil end
         local lines = {}
-        for l in fs.text:gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+        for l in fs.files[name]:gmatch("[^\n]+") do lines[#lines + 1] = l end
         local i = 0
         return {readLine = function() i = i + 1; return lines[i] end, close = function() end}
     end
@@ -1260,81 +1276,89 @@ local function fileDoubles()
 end
 local function noFiles() getFileWriter, getFileReader, getTimestamp, getCore, getGameTime = nil, nil, nil, nil, nil end
 
--- Every field is checked as a row is read: a row with a coordinate that is not a number is skipped, not trusted.
+-- Every field is checked as a record is read: one with a coordinate that is not a number is skipped, not trusted.
 do
     world()
+    modData = {SecondNature = {world = "5"}}
     local p = person(9, 7)
     local fs = fileDoubles()
-    local owner = "sp:|" .. "" .. "|?|0"
-    -- the owner this survivor reads under: write one good row and one bad, then read as this survivor
-    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
-    local good = fs.text:match("([^\n]*)\tD\t")
-    fs.text = fs.text .. good .. "\tC\tBase.CarNormal\tTrunkDoor\tabc\t7\t0\t-\t-\t-\n"
-        .. good .. "\tD\tbad\t1\t2\tx\t4\t0\t1\t1\t-\t-\n"
+    local Store = require "SecondNature/Core/Data/Store"
+    local path = "autopilot/sp-Save-5/-Ann-Doe-0/opened"
+    Store.save(path, {
+        doors = {
+            {key = "9:7|10:7|0", ax = 9, ay = 7, bx = 10, by = 7, z = 0, hx = 9, hy = 7, hours = 1, tag = "t"},
+            {key = "bad", ax = 1, ay = 2, bx = "x", by = 4, z = 0, hx = 1, hy = 1},
+        },
+        cars = {{script = "Base.CarNormal", door = "TrunkDoor", x = "abc", y = 7, z = 0}},
+    })
     Outdoors.reloadLedger(p)
     local ledger = Outdoors.ledger(p)
-    assert(#ledger.doors == 1 and #ledger.cars == 0, "the rows with a bad coordinate are skipped: " .. #ledger.doors .. "," .. #ledger.cars)
+    assert(#ledger.doors == 1 and #ledger.cars == 0, "the records with a bad coordinate are skipped: " .. #ledger.doors .. "," .. #ledger.cars)
     noFiles()
 end
-print("PASS a row with a field that is not a number is skipped")
+print("PASS a record with a field that is not a number is skipped")
 
--- Survivors are told apart by save (world and game mode) and by the local player slot.
+-- Survivors are told apart by world and character (Core/Data/Owner): the same names in another save, another forename.
 do
     world()
+    modData = {SecondNature = {world = "5"}}
     local fs = fileDoubles()
-    local mode = "Sandbox"
-    getCore = function() return {getGameMode = function() return mode end} end
     local p = person(9, 7)
-    function p:getPlayerNum() return self.slot or 0 end
     local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0)); door.open = true
     Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
     Outdoors.reloadLedger(p)
     assert(#Outdoors.ledger(p).doors == 1, "the same survivor finds its record")
-    mode = "Apocalypse"; Outdoors.reloadLedger(p)
-    assert(#Outdoors.ledger(p).doors == 0, "another game mode, same names: not its record")
-    mode = "Sandbox"; p.slot = 1; Outdoors.reloadLedger(p)
+    worldName = "Other"; modData = {SecondNature = {world = "6"}}
+    require("SecondNature/Core/Data/Owner").begin()
+    Outdoors.reloadLedger(p)
+    assert(#Outdoors.ledger(p).doors == 0, "another save, same names: not its record")
+    worldName = "Save"; modData = {SecondNature = {world = "5"}}
+    require("SecondNature/Core/Data/Owner").begin()
+    p.forename = "Ben"; Outdoors.reloadLedger(p)
+    assert(#Outdoors.ledger(p).doors == 0, "another survivor in the same world: not its record")
+    p.forename = "Ann"; p.slot = 1; Outdoors.reloadLedger(p)
     assert(#Outdoors.ledger(p).doors == 0, "the second local player: not its record")
     noFiles()
 end
-print("PASS survivors are told apart by save, game mode and local player slot")
+print("PASS survivors are told apart by world, survivor and local player slot")
 
--- Other survivors' rows are kept, unless the survivor has not been seen for thirty real days; a file that could not be
--- read is not rewritten; a write that failed is tried again at the next change.
+-- A file that could not be read is not rewritten (that would drop what was in it) and what was noted meanwhile joins it once
+-- it can be; a write that failed is tried again at the next change.
 do
     world()
+    modData = {SecondNature = {world = "5"}}
     local p = person(9, 7)
     local fs = fileDoubles()
-    local seconds = 100 * 24 * 3600
-    getTimestamp = function() return seconds end
-    fs.text = "old|x|y|0\tT\t" .. (seconds - 40 * 24 * 3600) .. "\nold|x|y|0\tD\t1:1|2:1|0\t1\t1\t2\t1\t0\t1\t1\t-\t-\n"
-        .. "recent|x|y|0\tT\t" .. (seconds - 2 * 24 * 3600) .. "\nrecent|x|y|0\tD\t3:1|4:1|0\t3\t1\t4\t1\t0\t3\t1\t-\t-\n"
+    local Store = require "SecondNature/Core/Data/Store"
+    local path = "autopilot/sp-Save-5/-Ann-Doe-0/opened"
+    Store.save(path, {doors = {{key = "1:1|2:1|0", ax = 1, ay = 1, bx = 2, by = 1, z = 0, hx = 1, hy = 1, hours = 1}}, cars = {}})
     local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0)); door.open = true
-    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
-    assert(not fs.text:find("old|x|y", 1, true), "a survivor not seen for forty days is let go")
-    assert(fs.text:find("recent|x|y", 1, true), "one seen two days ago is kept")
-    -- a failed read: no rewrite, nothing lost
-    local before, writes = fs.text, fs.writes
+    local writes = fs.writes
     fs.failRead = true
-    local door2 = W.square(8, 7, 0)
-    Outdoors.noteDoor(p, {x = 1, y = 1, z = 0}, {x = 2, y = 1, z = 0}, {x = 1, y = 1, z = 0})
-    assert(fs.text == before and fs.writes == writes, "the file could not be read: it is left as it was")
+    Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
     fs.failRead = false
+    assert(fs.writes == writes, "the file could not be read: it is left as it was")
     Outdoors.noteDoor(p, {x = 3, y = 3, z = 0}, {x = 4, y = 3, z = 0}, {x = 3, y = 3, z = 0})
-    assert(fs.text:find("recent|x|y", 1, true) and fs.text:find("3:3|4:3|0", 1, true) and fs.text:find("1:1|2:1|0\t1\t1\t2", 1, true),
-        "the next change writes everything, the one skipped included, and the others' rows are still there")
+    local keys = {}
+    for _, d in ipairs(Store.load(path).doors) do keys[d.key] = true end
+    assert(keys["1:1|2:1|0"] and keys["9:7|10:7|0"] and keys["3:3|4:3|0"],
+        "the next change writes everything: what the file held and what was noted while it could not be read")
     -- a failed write: not counted as written
     fs.failWrite = true
     Outdoors.noteDoor(p, {x = 5, y = 5, z = 0}, {x = 6, y = 5, z = 0}, {x = 5, y = 5, z = 0})
-    assert(not fs.text:find("5:5|6:5|0", 1, true))
     fs.failWrite = "throw"                       -- opened, but the write itself fails
     Outdoors.noteDoor(p, {x = 9, y = 5, z = 0}, {x = 10, y = 5, z = 0}, {x = 9, y = 5, z = 0})
     fs.failWrite = false
+    keys = {}
+    for _, d in ipairs(Store.load(path).doors) do keys[d.key] = true end
+    assert(not keys["5:5|6:5|0"], "nothing of the failed writes is on disk yet")
     Outdoors.dropDoor(p, "no such door")                -- the next time the ledger is looked at, with nothing new in it
-    assert(fs.text:find("5:5|6:5|0", 1, true) and fs.text:find("9:5|10:5|0", 1, true),
-        "the write that failed is tried again, not counted as done")
+    keys = {}
+    for _, d in ipairs(Store.load(path).doors) do keys[d.key] = true end
+    assert(keys["5:5|6:5|0"] and keys["9:5|10:5|0"], "the write that failed is tried again, not counted as done")
     noFiles()
 end
-print("PASS the ledger file keeps others' rows, prunes the long unseen, and survives a failed read or write")
+print("PASS the ledger file survives a failed read or write and keeps what was noted meanwhile")
 
 -- Past the cap the oldest record that is not an open door in sight goes, not the oldest.
 do

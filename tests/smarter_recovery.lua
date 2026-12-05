@@ -26,7 +26,7 @@ end
 local function new(rank,yoga)
     local p=T.playerNew()
     p.meditation,p.yoga,p.sitting=rank or 0,{yoga or 0,0,100},true
-    p.data.AutoMindfulLastCompleted="meditation"
+    p.data.SecondNatureLastCompleted="meditation"
     function p:getPrimaryHandItem() return nil end
     function p:getSecondaryHandItem() return nil end
     local parts={{getStiffness=function() return p.stiffness or 0 end}}
@@ -48,7 +48,7 @@ local function await(p,kind)
     error("Missing "..kind..": "..C.status(p).message)
 end
 local function noLedger(p)
-    assert(C.status(p).active and C.status(p).cycle==nil and p.data.AutoMindfulLastCompleted=="meditation" and #p.cards==0)
+    assert(C.status(p).active and C.status(p).cycle==nil and p.data.SecondNatureLastCompleted=="meditation" and #p.cards==0)
 end
 
 do

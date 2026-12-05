@@ -31,7 +31,6 @@
 -- file with no usable copy at all is taken for empty; Data/Store keeps its damaged copies whole before replacing them.
 -- A value is what Data/Store's tagged codec accepts: strings, finite numbers, booleans and tables of them whose keys are
 -- strings, finite numbers or booleans. One the codec refuses is logged and stays in the mirror only.
--- Built from Autopilot's `Saved`. The owner is always a character: no former user filed values by an owner key alone.
 local Owner = require "SecondNature/Core/Data/Owner"
 local Store = require "SecondNature/Core/Data/Store"
 local Log = require "SecondNature/Core/Runtime/Log"
@@ -39,6 +38,8 @@ local Work = require "SecondNature/Core/Runtime/Work"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
+
+local Schema = require "SecondNature/Core/Data/Schema"
 
 local State = { MAX_WAIT_MS = 15000, RETRY_MS = 5000 }
 
@@ -63,7 +64,14 @@ function State.declare(module, key, opts)
         logger():warn("state.declared", { key = key, by = tostring(was.module), also = tostring(module) })
         return nil
     end
-    declared[key] = { module = module, filed = filed }
+    -- `version` and `upgrade` (`{ [from] = fn(value) -> value }`, see Data/Schema): the shape of the value and the steps from
+    -- older ones. A value is filed with its version; an older one is brought up to date when it is read, a newer one (written
+    -- by a newer Second Nature) is left in the file as it is and never written over.
+    local spec = { version = 1, steps = {} }
+    if type(opts) == "table" and type(opts.version) == "number" and opts.version > 1 then
+        spec.version, spec.steps = opts.version, opts.upgrade or {}
+    end
+    declared[key] = { module = module, filed = filed, spec = spec }
     return PREFIX .. key
 end
 
@@ -118,7 +126,11 @@ local function flushFile(file)
     return false
 end
 
+local VERSIONS = "#v"   -- in a survivor's row: key -> the version of its value, when that is not 1
+local locked = {}        -- ownerKey .. "/" .. key -> true: the file holds a version this code cannot use, so it is not touched
+
 local function put(file, ownerKey, key, value)
+    if locked[ownerKey .. "/" .. key] then return false end
     local mine = file.rows[ownerKey]
     local stored = Tables.copy(value)
     if stored ~= nil then
@@ -131,8 +143,19 @@ local function put(file, ownerKey, key, value)
         if mine and mine[key] == stored and type(stored) ~= "table" then return false end
         if not mine then mine = {} file.rows[ownerKey] = mine end
         mine[key] = stored
+        local version = declared[key].spec.version
+        if version > 1 then
+            mine[VERSIONS] = mine[VERSIONS] or {}
+            mine[VERSIONS][key] = version
+        elseif mine[VERSIONS] then
+            mine[VERSIONS][key] = nil
+        end
     elseif mine and mine[key] ~= nil then
         mine[key] = nil
+        if mine[VERSIONS] then
+            mine[VERSIONS][key] = nil
+            if Tables.isEmpty(mine[VERSIONS]) then mine[VERSIONS] = nil end
+        end
         if Tables.isEmpty(mine) then file.rows[ownerKey] = nil end
     else
         return false
@@ -207,7 +230,27 @@ function State.restore(character)
             if early[key] then
                 put(file, ownerKey, key, data[dataKey])
             elseif mine[key] ~= nil then
-                data[dataKey] = Tables.copy(mine[key])
+                local stored = (mine[VERSIONS] or {})[key] or 1
+                if stored > declaration.spec.version then
+                    -- Written by a newer version: not read, not written over.
+                    locked[ownerKey .. "/" .. key] = true
+                    logger():warn("state.newer", { key = key, version = stored })
+                elseif stored < declaration.spec.version then
+                    local value, why = Schema.upgrade(Tables.copy(mine[key]), stored, declaration.spec)
+                    if value == nil then
+                        locked[ownerKey .. "/" .. key] = true
+                        logger():warn("state.upgrade.failed", { key = key, why = why })
+                    else
+                        data[dataKey] = value
+                        mine[key] = nil -- (so that a value the steps left as it was is still filed with its new version)
+                        -- Filed at the current version: until that is written the old version stays in the file and the
+                        -- steps run again.
+                        put(file, ownerKey, key, value)
+                        logger():event("state.upgraded", { key = key, from = stored, to = declaration.spec.version })
+                    end
+                else
+                    data[dataKey] = Tables.copy(mine[key])
+                end
             elseif data[dataKey] ~= nil then
                 put(file, ownerKey, key, data[dataKey])
             end

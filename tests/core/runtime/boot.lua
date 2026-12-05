@@ -5,7 +5,7 @@ local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/
 S.game()
 local eq, check = S.eq, S.check
 local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
-    "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
+    "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
 
 -- A fresh runtime, an optional world already running, and the declarations the test offers by path.
 local function runtime(offered, world)
@@ -18,7 +18,9 @@ local function runtime(offered, world)
     Log.flush = function(...) calls.flush = calls.flush + 1 return flush(...) end
     Log.flushDue = function(...) calls.due = calls.due + 1 return due(...) end
     Log.session = function(text, ...) calls.session[#calls.session + 1] = text return session(text, ...) end
-    for _, name in ipairs({ "Hooks", "Clock", "Work", "Features", "Boot" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
+    for _, name in ipairs({ "Hooks", "Clock", "Work", "Features" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
+    for _, name in ipairs({ "Store", "Owner", "State", "Settings" }) do S.fresh("SecondNature/Core/Data/" .. name) end
+    S.fresh "SecondNature/Core/Runtime/Boot"
     for _, path in ipairs({ "Autopilot", "Logistics", "Defense", "Map" }) do
         package.loaded["SecondNature/" .. path .. "/Feature"] = nil
         package.preload["SecondNature/" .. path .. "/Feature"] = offered[path]
@@ -39,7 +41,7 @@ end
 -- Loading the entry file subscribes the runtime's own events and nothing else, and loads no module.
 local game, Log, calls = runtime({ Autopilot = feature("autopilot") })
 require "SecondNature"
-local once = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+local once = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1 }
 for _, name in ipairs(EVENTS) do eq(game.count(name), once[name] or 0, "the entry file subscribes " .. name) end
 eq(package.loaded["SecondNature/Autopilot/Feature"], nil, "no module is loaded at load")
@@ -85,13 +87,34 @@ eq(installed, 1, "the next world does not install again")
 game.fire("OnGameStart")
 eq(#calls.session, 1, "a new log session at game start")
 check(calls.session[1]:find("^Second Nature "), "headed with the mod's name")
+-- What the survivors keep is written on save and disconnect and retried every minute; the world's key learns of a new game.
+local State, Owner = require "SecondNature/Core/Data/State", require "SecondNature/Core/Data/Owner"
+local kept = { flush = 0, tick = 0, stamp = 0, began = {} }
+local flush, tick, stamp, begin = State.flush, State.tick, Owner.stamp, Owner.begin
+State.flush = function(...) kept.flush = kept.flush + 1 return flush(...) end
+State.tick = function(...) kept.tick = kept.tick + 1 return tick(...) end
+Owner.stamp = function(...) kept.stamp = kept.stamp + 1 return stamp(...) end
+Owner.begin = function(new) kept.began[#kept.began + 1] = tostring(new) return begin(new) end
+game.fire("OnInitGlobalModData", true)
+eq(kept.began[#kept.began], "true", "the world's mod data loaded: Owner is told it is a new game")
+game.fire("OnInitGlobalModData", false)
+eq(kept.began[#kept.began], "false", "or not")
+game.fire("OnInitWorld")
+eq(kept.began[#kept.began], "nil", "a world starting makes it forget what it learned")
 local before = calls.flush
+game.fire("OnSave")
+eq(kept.flush + kept.stamp, 2, "save writes the survivors' file and stamps the server clock")
+game.fire("OnDisconnect")
+eq(kept.flush + kept.stamp, 4, "so does disconnecting")
+kept.flush, kept.stamp = 0, 0
+before = calls.flush
 game.fire("OnSave")
 game.fire("OnDisconnect")
 game.fire("OnMainMenuEnter")
 eq(calls.flush - before, 3, "flushed on save, disconnect and the main menu")
 game.fire("EveryOneMinute")
 eq(calls.due, 1, "what is due is written every minute")
+eq(kept.tick, 1, "and the survivors' files are looked after")
 
 -- A switch that says off keeps the module from booting and installing; the menu hooks are taken out.
 game, Log, calls = runtime({ Autopilot = feature("autopilot") })
@@ -102,6 +125,48 @@ require "SecondNature"
 game.fire("OnGameBoot")
 game.fire("OnInitWorld")
 eq(booted + installed, 0, "a module that is off neither boots nor installs")
+
+-- The switch is the settings page's `modules.<id>`: the page is built at OnGameBoot from the declarations (the module's own
+-- options in its section), and a world whose switch says off installs nothing.
+PZAPI = nil
+game, Log, calls = runtime({ Autopilot = function()
+    return { id = "autopilot", title = "Autopilot", settings = { { id = "x", kind = "tick", default = true, label = "X" } },
+        boot = function() booted = booted + 1 end, install = function() installed = installed + 1 end }
+end })
+booted, installed = 0, 0
+require "SecondNature"
+local Settings = require "SecondNature/Core/Data/Settings"
+eq(Settings.get("modules.autopilot"), nil, "no page before the game boots")
+game.fire("OnGameBoot")
+eq(Settings.get("modules.autopilot"), true, "the module's switch is on the page, on by default")
+eq(Settings.get("autopilot.x"), true, "and its own option, declared by its Feature.lua")
+eq(booted, 1, "booted while the switch is on")
+Settings.set("modules.autopilot", false)
+game.fire("OnGameBoot")
+eq(booted, 1, "a menu boot after the switch went off does not boot it")
+game.fire("OnInitWorld")
+eq(installed, 0, "a world with the switch off installs nothing")
+Settings.set("modules.autopilot", true)
+game.fire("OnInitWorld")
+eq(installed, 1, "and the next world with it on installs it")
+
+-- The game lists the Lua files it has loaded: a module whose file is not among them is not asked for (a require of a file that is
+-- not there prints a warning in the game's console), and one that is, is declared.
+do
+    game, Log, calls = runtime({ Autopilot = feature("autopilot"), Logistics = feature("logistics") })
+    booted, installed = 0, 0
+    getLoadedLuaCount = function() return 2 end
+    getLoadedLua = function(index)
+        return ({ [0] = "C:\\mods\\SecondNature\\common\\media\\lua\\client\\SecondNature\\Autopilot\\Feature.lua",
+            [1] = "/x/media/lua/client/SecondNature/Core/Runtime/Boot.lua" })[index]
+    end
+    require "SecondNature"
+    game.fire("OnGameBoot")
+    eq(#require("SecondNature/Core/Runtime/Features").status(), 1, "only the module whose file the game loaded is declared")
+    eq(package.loaded["SecondNature/Logistics/Feature"], nil, "the absent one is not required at all")
+    eq(booted, 1, "and the present one boots")
+    getLoadedLuaCount, getLoadedLua = nil, nil
+end
 
 -- A Feature.lua that fails to load is logged; the others still start.
 game, Log, calls = runtime({ Autopilot = function() error("broken feature") end, Logistics = feature("logistics") })

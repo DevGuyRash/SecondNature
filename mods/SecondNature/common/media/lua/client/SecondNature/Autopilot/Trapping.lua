@@ -14,7 +14,8 @@
 local Chores = require "SecondNature/Autopilot/Chores"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Wants = require "SecondNature/Autopilot/Wants"
-local Saved = require "SecondNature/Autopilot/Saved"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 
 local Trapping = {}
 -- Game hours between visits to traps out of the ground the game keeps loaded around the origin.
@@ -48,16 +49,16 @@ function Trapping.baits(trapType)
     return out
 end
 
--- The traps the survivor has seen with an owner, by place: true for its own, false for someone else's (Saved, so a trap out of
+-- The traps the survivor has seen with an owner, by place: true for its own, false for someone else's (State, so a trap out of
 -- the loaded ground, whose owner the game does not send at login, is still known as the survivor's after a load).
-Trapping.key = "AutoMindfulTraps"
+Trapping.key = Keys.Traps
 
 local function remember(player, key, own)
     local data = player:getModData()
     local known = data[Trapping.key] or {}
     if known[key] == own then return end
     known[key] = own
-    Saved.set(player, Trapping.key, known)
+    State.set(player, "Traps", known)
 end
 
 -- The survivor's traps the game knows of: {object, x, y, z, loaded (its square is there), catch, baited, trapType, key}. A

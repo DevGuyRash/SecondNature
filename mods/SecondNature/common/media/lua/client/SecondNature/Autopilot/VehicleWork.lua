@@ -23,19 +23,20 @@
 --
 --   The game's record of those 24 hours is the player's `mechanicsItem` map. addMechanicsItem fills it only where the game
 --   itself awards the XP (single player and a server), so a client's own map stays empty: the survivor keeps a mirror of
---   what it did (Saved), and a part counts as worked when either says so.
+--   what it did (State), and a part counts as worked when either says so.
 local Carry = require "SecondNature/Autopilot/Carry"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Exercise = require "SecondNature/Autopilot/Exercise"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
-local Saved = require "SecondNature/Autopilot/Saved"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 local Wants = require "SecondNature/Autopilot/Wants"
 -- The settings, read when asked (a lighter module that only lists the activities never loads Options with them).
 local Options = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/Options")[key] end})
 
 local VehicleWork = {}
-VehicleWork.key = "AutoMindfulMechanics"
+VehicleWork.key = Keys.Mechanics
 VehicleWork.dayMs = 86400000
 -- Another player this close to the car (tiles) keeps the survivor from working on it.
 VehicleWork.nearTiles = 12
@@ -56,7 +57,7 @@ local function data(player)
     if type(saved.keys) ~= "table" then saved.keys = {} end
     return saved
 end
-local function write(player, saved) Saved.set(player, VehicleWork.key, saved) end
+local function write(player, saved) State.set(player, "Mechanics", saved) end
 
 -- The game's clock, as the game keeps its 24 hours by (the calendar's milliseconds).
 local function gameMs()

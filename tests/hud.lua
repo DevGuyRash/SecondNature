@@ -8,6 +8,8 @@
 -- MoodleStat), the stats' ranges, the ramps' colour stops, BodyRegions' boxes
 -- and the layout rules (16 px text, 7 px a letter in these doubles).
 local D = loadTest and loadTest("hud_doubles.lua") or assert(loadfile("tests/hud_doubles.lua"))()
+local Store = require "SecondNature/Core/Data/Store"
+local function hudFile(n) return Store.load("autopilot/hud-" .. (n or 0)) or {} end
 local player, values, close = D.player, D.values, D.close
 
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
@@ -197,7 +199,7 @@ do
         return table.concat(out, ",")
     end
     assert(survival(0) == "health=left,ENDURANCE=left,HUNGER=left,THIRST=left,FATIGUE=need", survival(0))
-    D.files["AutoMindful/hud-2.txt"] = "settings=2\nneeds=need\ndir.THIRST=left\norder=FATIGUE,HUNGER,THIRST,ENDURANCE,health\n"
+    Store.save("autopilot/hud-2", {settings = 2, needs = "need", ["dir.THIRST"] = "left", order = "FATIGUE,HUNGER,THIRST,ENDURANCE,health"})
     assert(survival(2) == "FATIGUE=need,HUNGER=need,THIRST=left,ENDURANCE=left,health=left", survival(2))
     for _, id in ipairs({"THIRST", "FATIGUE"}) do CharacterStat[id] = nil; table.remove(registered) end
 end
@@ -230,7 +232,7 @@ do
     HudSettings.forget()
     assert(HudSettings.get(0, "width") == 300 and HudSettings.get(0, "theme") == "ember" and HudSettings.mode(0, all.MORALE) == "always")
     assert(HudSettings.warn(0, all.HUNGER) == 0.45 and HudSettings.groupHidden(0, "Mental") and HudSettings.folded(0, "Body"))
-    assert(HudSettings.store(0)["mode.OtherMod:Need"] == "always", D.files["AutoMindful/hud-0.txt"])
+    assert(HudSettings.store(0)["mode.OtherMod:Need"] == "always")
     -- Reset one tab at a time: Style takes the theme only; Warnings the lines;
     -- Stats the modes, order, groups; Layout the width. Places are kept.
     HudSettings.set(0, "vitals.x", 123)
@@ -247,7 +249,7 @@ do
     HudSettings.set(0, "vitals.x", nil)
     -- Settings from before 0.9 had one background for both panels: the
     -- figure's starts from it (once); the Vitals panel keeps it.
-    D.files["AutoMindful/hud-0.txt"] = "opacity=0\nwidth=260\n"
+    Store.save("autopilot/hud-0", {opacity = 0, width = 260})
     HudSettings.forget()
     assert(HudSettings.get(0, "bodyOpacity") == 0 and HudSettings.get(0, "opacity") == 0 and HudSettings.get(0, "width") == 260)
     HudSettings.set(0, "bodyOpacity", 0.5)
@@ -620,7 +622,7 @@ do
     assert(vitals.width == 280 and HudSettings.revision == revision, "a drag is not a settings change")
     D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     tick(vitals)
-    assert(vitals.width == 280 and not vitals.resizing and D.files["AutoMindful/hud-0.txt"]:find("width=280", 1, true))
+    assert(vitals.width == 280 and not vitals.resizing and hudFile().width == 280)
     D.now = D.now + 1000
     vitals:onMouseDown(vitals.width - 4, vitals.height - 4); vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
     D.now = D.now + 200
@@ -638,7 +640,7 @@ do
     assert(HudSettings.get(0, "columns") == 1 and vitals.height == tall, "back where it started mid-drag: one column again")
     D.mouseY = 700 - math.floor(tall / 3) - 2; vitals:update()
     D.button = false; vitals:onMouseUp(vitals.width - 4, vitals.height - 4)
-    assert(D.files["AutoMindful/hud-0.txt"]:find("columns=2", 1, true), "saved on release")
+    assert(hudFile().columns == 2, "saved on release")
     local short = vitals.height
     D.now = D.now + 1000
     D.button, D.mouseX, D.mouseY = true, 700, 700

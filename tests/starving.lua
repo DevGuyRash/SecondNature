@@ -141,7 +141,7 @@ local function survivor(opts)
     p.sitting,p.meditation,p.yoga=false,opts.meditation or 10,{10,0,100}
     p.values.HUNGER,p.hungerMoodle,p.values.BOREDOM=opts.hunger or .4,opts.level or 2,opts.boredom or 100
     p.nativeMeditationBoredomLimit=30
-    p.data.AutoMindfulLastCompleted="meditation"
+    p.data.SecondNatureLastCompleted="meditation"
     p.health=100
     function p:getPrimaryHandItem() return nil end
     function p:getSecondaryHandItem() return nil end

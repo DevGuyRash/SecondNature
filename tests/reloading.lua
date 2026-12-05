@@ -399,7 +399,7 @@ test("the receipt holds only numbers, strings and booleans, and names every borr
     addRounds(pack, M9, 20)
     start(p)
     assert(until_(p, function() return p.rxp >= 7 end, 160))
-    local saved = primitive(p:getModData().AutoMindfulReceipt, "receipt")
+    local saved = primitive(p:getModData().SecondNatureReceipt, "receipt")
     assert(saved.v == 1 and saved.receipts.reloading and saved.receipts.reloading.hands, "the receipt has the hands")
     assert(#saved.loans == 2, "two loans: the magazine and the rounds, got " .. #saved.loans)
     local kinds = {}
@@ -427,12 +427,12 @@ test("quitting in the middle of a load and loading again restores the start stat
         if a then act(a) end
     end
     assert(halfway and gun.count == 6, "the gun is full: the load happened, the unload did not")
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     -- The game goes away. The survivor and the world are saved; nothing of the Controller is.
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     for _ = 1, 400 do
         T.now = T.now + 250
@@ -442,7 +442,7 @@ test("quitting in the middle of a load and loading again restores the start stat
         if not Receipt.owed(after) and #C.loans(after) == 0 and not C.status(after).active then break end
     end
     Options.resumeRecovery = function() return true end
-    local left = after:getModData().AutoMindfulReceipt
+    local left = after:getModData().SecondNatureReceipt
     local st = C.stateFor(after)
     for _, loan in ipairs(st.loans) do print("LOAN", loan.fungible, loan.fullType, loan.count, loan.held, loan.defer, loan.plan, loan.notice) end
     print("STATE", st.active, st.phase, st.pending and #st.pending, st.restoreStep, st.returnNotice, #head_queue(after))
@@ -731,12 +731,12 @@ test("two calibres with no bag: 3 and 4 rounds started, 12 loose of each, are se
     Receipt.save(p, "reloading", record)
     while revolver.count > 0 do revolver.count = revolver.count - 1; addRounds(p.inventory, "Base.Bullets38", 1) end
     while spare.count > 0 do spare.count = spare.count - 1; addRounds(p.inventory, M9, 1) end
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
     T.loadSquare(after, floor.square)
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     local sawFloor, together = {}, false
     for _ = 1, 500 do
@@ -902,7 +902,7 @@ test("a saved loan is written before anything moves, and never charged twice", f
     local sawSaved
     for _ = 1, 20 do
         step(p, 1000)
-        local data = p:getModData().AutoMindfulReceipt
+        local data = p:getModData().SecondNatureReceipt
         if data and #data.loans > 0 and loose(pack, "Base.Bullets38") == 6 then sawSaved = true end
         local a = head(p)
         if a then act(a) end
@@ -933,7 +933,7 @@ test("a load with one shelf loan not yet in the world keeps both records for the
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
-    after.data.AutoMindfulReceipt = copy(saved)
+    after.data.SecondNatureReceipt = copy(saved)
     Options.resumeRecovery = function() return false end
     for _ = 1, 30 do
         T.now = T.now + 1000
@@ -942,7 +942,7 @@ test("a load with one shelf loan not yet in the world keeps both records for the
         if a then act(a) end
     end
     Options.resumeRecovery = function() return true end
-    local left = after:getModData().AutoMindfulReceipt
+    local left = after:getModData().SecondNatureReceipt
     assert(left and #left.loans == 1 and left.loans[1].origin.x == 90, "the shelf loan that could not be found yet is still on record")
 end)
 
@@ -1035,13 +1035,13 @@ test("a save in the middle of setting rounds down on the floor leaves nothing be
         if a then act(a) end
     end
     assert(dropped and #floor.items >= 4, "the first of the extra rounds is down")
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
     function after:getSquare() return self.inventory:getSourceGrid() end
     T.loadSquare(after, floor.square)
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     ISTimedActionQueue.clear(p)
     for _ = 1, 400 do
@@ -1101,11 +1101,11 @@ test("two bags of the same ammunition: a save after one round has moved returns 
         if a then act(a) end
     end
     assert(moved and (loose(bagA, "Base.Bullets38") + loose(bagB, "Base.Bullets38")) == 5, "one round has moved")
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     ISTimedActionQueue.clear(p)
     for _ = 1, 300 do
@@ -1126,7 +1126,7 @@ test("fresh work after a load keeps the loan whose shelf is not in the world yet
     local pack = bag(p, "pack")
     makeGun(p, {type = "Base.Revolver", key = "Base.Bullets38", max = 6, count = 0, chamber = false})
     addRounds(pack, "Base.Bullets38", 6)
-    p.data.AutoMindfulReceipt = {v = 1, receipts = {}, loans = {
+    p.data.SecondNatureReceipt = {v = 1, receipts = {}, loans = {
         {activity = "reloading", fungible = true, fullType = "Base.Bullets38", count = 2, keep = 0, want = "rounds:Base.Bullets38",
             origin = {x = 90, y = 90, z = 0, suffix = ":storage:0:x"}}}}
     Options.resumeRecovery = function() return false end
@@ -1135,7 +1135,7 @@ test("fresh work after a load keeps the loan whose shelf is not in the world yet
     assert(ok)
     Events.OnPlayerUpdate.callback(p)
     assert(until_(p, function() return p.rxp >= 4 end, 200))
-    local saved = p:getModData().AutoMindfulReceipt
+    local saved = p:getModData().SecondNatureReceipt
     local shelf, bagLoan = false, false
     for _, loan in ipairs(saved.loans) do
         if loan.origin.x == 90 then shelf = true end
@@ -1259,12 +1259,12 @@ test("a plan that resumes after a load starts no practice until the rounds it bo
         if a then act(a) end
     end
     assert(halfway and #C.loans(p) >= 1, "borrowed and loaded")
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     local resume = p:getModData().SecondNatureResume
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     after.data.SecondNatureResume = resume
     local old, worked, ordered = nil, false, true
     for _ = 1, 400 do
@@ -1557,12 +1557,12 @@ test("on a multiplayer client rounds set down are picked up by transfers from th
     local ctx = {player = p, now = 0, cache = {}, level = 0}
     Receipt.save(p, "reloading", Firearms.capture(ctx, {gun = revolver, key = "Base.Bullets38"}, nil))
     while revolver.count > 0 do revolver.count = revolver.count - 1; addRounds(p.inventory, "Base.Bullets38", 1) end
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
     T.loadSquare(after, floor.square)
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     T.client = true
     local ok, why = pcall(function()
@@ -1597,7 +1597,7 @@ test("a drop interrupted after the first round and a step to the next tile: each
     local ctx = {player = p, now = 0, cache = {}, level = 0}
     Receipt.save(p, "reloading", Firearms.capture(ctx, {gun = revolver, key = "Base.Bullets38"}, nil))
     while revolver.count > 0 do revolver.count = revolver.count - 1; addRounds(p.inventory, "Base.Bullets38", 1) end
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     local home = p:getSquare()
     local after = survivor(0)
     after.inventory = p.inventory
@@ -1605,7 +1605,7 @@ test("a drop interrupted after the first round and a step to the next tile: each
     T.player = after
     T.loadSquare(after, floor.square)
     T.loadSquare(after, beside)
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     local moved = false
     for _ = 1, 600 do
@@ -1676,12 +1676,12 @@ test("a save after each return transfer, 0 to 6 of them, ends with each bag's ow
             elseif a then act(a) end
             if not Receipt.owed(p) and #C.loans(p) == 0 then break end
         end
-        local raw = p:getModData().AutoMindfulReceipt
+        local raw = p:getModData().SecondNatureReceipt
         local saved = raw and copy(primitive(raw, "receipt"))
         local after = survivor(0)
         after.inventory = p.inventory
         T.player = after
-        after.data.AutoMindfulReceipt = saved
+        after.data.SecondNatureReceipt = saved
         Options.resumeRecovery = function() return false end
         ISTimedActionQueue.clear(p)
         for _ = 1, 300 do
@@ -1726,12 +1726,12 @@ test("a floor that takes only some of the rounds: every reachable round set down
     local ctx = {player = p, now = 0, cache = {}, level = 0}
     Receipt.save(p, "reloading", Firearms.capture(ctx, {gun = revolver, key = "Base.Bullets38"}, nil))
     while revolver.count > 0 do revolver.count = revolver.count - 1; addRounds(p.inventory, "Base.Bullets38", 1) end
-    local saved = copy(primitive(p:getModData().AutoMindfulReceipt, "receipt"))
+    local saved = copy(primitive(p:getModData().SecondNatureReceipt, "receipt"))
     local after = survivor(0)
     after.inventory = p.inventory
     T.player = after
     T.loadSquare(after, floor.square)
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     -- The tile takes one round and then refuses (the game's 50-weight limit on each drop).
     local drop = ISDropWorldItemAction.new

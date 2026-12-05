@@ -470,7 +470,7 @@ end
 -- Every door the survivor opens on the way (the way out, the way into another building, the doors between rooms)
 -- is told apart by watching: a door seen shut beside the survivor, then seen open (the pathfinder opens it a step
 -- before the crossing) or crossed. The ledger is kept with the survivor the way the rest of what a survivor keeps
--- is (Saved.set, which tells a server), so a Stop, a danger that parks the walk home, or a load in the middle does
+-- is (a client file, never sent), so a Stop, a danger that parks the walk home, or a load in the middle does
 -- not forget what is open. A door is the two tiles either side; a car its place, script and door part. A record whose
 -- ground is not loaded is kept for later, not dropped.
 
@@ -479,89 +479,91 @@ local function worldHours()
     return ok and num(hours) or nil
 end
 
--- The ledger is kept in a file on this computer, one record per survivor and server (as the rejoin and the job to resume
--- are), not in the survivor's mod data: sending that table to a server replaces everything in it, other mods' keys included.
-Outdoors.ledgerFile = "AutoMindful/opened.txt"
+-- The ledger is kept in a file on this computer (Core/Data/Store), one per survivor and world:
+-- autopilot/<world key>/<character key>/opened (Core/Data/Owner), not in the survivor's mod data: sending that table to a
+-- server replaces everything in it, other mods' keys included. It is read when the survivor's keys are settled (on a
+-- server the account name can come after the player); what was noted before that is kept and joined to it.
+local Store = require "SecondNature/Core/Data/Store"
+local Owner = require "SecondNature/Core/Data/Owner"
 local ledgers = setmetatable({}, {__mode = "k"})
+local loaded = setmetatable({}, {__mode = "k"})
 local lastWritten = setmetatable({}, {__mode = "k"})
 local MAX_DOORS, MAX_CARS = 60, 20
 
-local function ownerOf(player)
-    local function try(fn) local ok, v = pcall(fn); if ok then return v end end
-    local name = try(function() local d = player:getDescriptor(); return d:getForename() .. " " .. d:getSurname() end) or "?"
-    local user = try(function() return player:getUsername() end) or ""
-    local slot = tostring(try(function() return player:getPlayerNum() end) or 0)
-    local where
-    if isClient and try(isClient) == true then
-        where = "mp:" .. tostring(try(getServerIP) or "") .. ":" .. tostring(try(getServerPort) or "")
-    else
-        -- A save is told apart by its world and its game mode (a Sandbox and an Apocalypse save can share a name).
-        where = "sp:" .. tostring(try(function() return getWorld():getWorld() end) or "") .. ":"
-            .. tostring(try(function() return getCore():getGameMode() end) or "")
-    end
-    return (table.concat({where, user, name, slot}, "|"):gsub("[\t\r\n]", " "))
+local function ledgerPath(player)
+    local world, who = Owner.world(), Owner.character(player)
+    if not (world and who) then return nil end
+    return "autopilot/" .. world .. "/" .. who .. "/opened"
 end
 
-local function field(value) if value == nil then return "-" end return (tostring(value):gsub("[\t\r\n]", " ")) end
-local function unfield(text) if text == nil or text == "-" then return nil end return text end
-
--- All the lines of the file, and whether it could be read (a file that is not there reads as empty and fine).
-local function readLines()
-    local lines = {}
-    local ok = pcall(function()
-        local reader = getFileReader and getFileReader(Outdoors.ledgerFile, false)
-        if not reader then return end
-        local line = reader:readLine()
-        while line do lines[#lines + 1] = line; line = reader:readLine() end
-        reader:close()
-    end)
-    return lines, ok
+-- A record is used only when every field it is read by is the kind it should be.
+local function integer(value) return type(value) == "number" and value == math.floor(value) and value or nil end
+local function parseDoor(d)
+    if type(d) ~= "table" then return nil end
+    local ax, ay, bx, by, z, hx, hy = integer(d.ax), integer(d.ay), integer(d.bx), integer(d.by), integer(d.z), integer(d.hx), integer(d.hy)
+    if not (type(d.key) == "string" and d.key ~= "" and ax and ay and bx and by and z and hx and hy) then return nil end
+    return {key = d.key, ax = ax, ay = ay, bx = bx, by = by, z = z, hx = hx, hy = hy, hours = tonumber(d.hours),
+        tag = d.tag ~= nil and tostring(d.tag) or nil}
+end
+local function parseCar(c)
+    if type(c) ~= "table" then return nil end
+    local x, y, z = integer(c.x), integer(c.y), integer(c.z)
+    if not (type(c.script) == "string" and c.script ~= "" and type(c.door) == "string" and c.door ~= "" and x and y and z) then return nil end
+    return {script = c.script, door = c.door, x = x, y = y, z = z, hours = tonumber(c.hours), keyId = tonumber(c.keyId)}
 end
 
-local function splitTabs(line)
-    local f = {}
-    for part in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = part end
-    return f
-end
-
--- A row is used only when every field it is read by is the kind it should be.
-local function integer(text) local n = tonumber(text); if n and n == math.floor(n) then return n end end
-local function parseDoor(f)
-    local ax, ay, bx, by, z, hx, hy = integer(f[4]), integer(f[5]), integer(f[6]), integer(f[7]), integer(f[8]), integer(f[9]), integer(f[10])
-    if not (type(f[3]) == "string" and f[3] ~= "" and ax and ay and bx and by and z and hx and hy) then return nil end
-    return {key = f[3], ax = ax, ay = ay, bx = bx, by = by, z = z, hx = hx, hy = hy, hours = tonumber(unfield(f[11]) or ""),
-        tag = unfield(f[12])}
-end
-local function parseCar(f)
-    local x, y, z = integer(f[5]), integer(f[6]), integer(f[7])
-    if not (f[3] and f[3] ~= "" and f[4] and f[4] ~= "" and x and y and z) then return nil end
-    return {script = f[3], door = f[4], x = x, y = y, z = z, hours = tonumber(unfield(f[8]) or ""), keyId = tonumber(unfield(f[9]) or "")}
-end
-
-local function parse(player)
+-- What the file holds, and whether it could be read (a file that is not there reads as empty and fine).
+local function readFile(player)
     local ledger = {doors = {}, cars = {}}
-    local owner = ownerOf(player)
-    for _, line in ipairs((readLines())) do
-        local f = splitTabs(line)
-        if f[1] == owner and f[2] == "D" and #f >= 12 then
-            local entry = parseDoor(f)
+    local path = ledgerPath(player)
+    if not path then return ledger, false end
+    local ok, value, info = pcall(Store.load, path)
+    if not ok or type(info) ~= "table" or info.error or info.readOnly then return ledger, false end
+    if type(value) == "table" then
+        for _, d in ipairs(type(value.doors) == "table" and value.doors or {}) do
+            local entry = parseDoor(d)
             if entry then ledger.doors[#ledger.doors + 1] = entry end
-        elseif f[1] == owner and f[2] == "C" and #f >= 10 then
-            local entry = parseCar(f)
+        end
+        for _, c in ipairs(type(value.cars) == "table" and value.cars or {}) do
+            local entry = parseCar(c)
             if entry then ledger.cars[#ledger.cars + 1] = entry end
+        end
+    end
+    return ledger, true
+end
+
+-- What was noted while the file could not be read joins what it holds.
+local function join(ledger, from)
+    local have = {}
+    for _, d in ipairs(ledger.doors) do have[d.key] = true end
+    for _, d in ipairs(from.doors) do
+        if not have[d.key] then ledger.doors[#ledger.doors + 1] = d end
+    end
+    for _, c in ipairs(from.cars) do
+        local same
+        for _, e in ipairs(ledger.cars) do
+            if e.script == c.script and e.door == c.door and math.abs(e.x - c.x) <= 3 and math.abs(e.y - c.y) <= 3 then same = true end
+        end
+        if not same then ledger.cars[#ledger.cars + 1] = c end
+    end
+end
+
+function Outdoors.ledger(player)
+    local ledger = ledgers[player]
+    if not ledger then ledger = {doors = {}, cars = {}}; ledgers[player] = ledger end
+    if not loaded[player] then
+        local stored, readable = readFile(player)
+        if readable then
+            join(stored, ledger)
+            ledger = stored
+            ledgers[player], loaded[player] = ledger, true
         end
     end
     return ledger
 end
 
-function Outdoors.ledger(player)
-    local ledger = ledgers[player]
-    if not ledger then ledger = parse(player); ledgers[player] = ledger end
-    return ledger
-end
-
 -- Forgets what is held in memory, so the next look reads the file again (a new session does).
-function Outdoors.reloadLedger(player) ledgers[player] = nil end
+function Outdoors.reloadLedger(player) ledgers[player], loaded[player], lastWritten[player] = nil, nil, nil end
 
 local function digest(ledger)
     local parts = {}
@@ -590,47 +592,17 @@ local function trim(ledger)
     end
 end
 
-local PRUNE_SECONDS = 30 * 24 * 3600
-
--- Written only when the record changed. Other survivors' lines are kept, except those not seen for thirty real days; a
--- file that could not be read is not rewritten (that would drop what was in it), and a write that failed is tried again
--- at the next change rather than counted as done.
+-- Written only when the record changed. A file that could not be read is not rewritten (that would drop what was in it),
+-- and a write that failed is tried again at the next change rather than counted as done.
 local function commit(player)
     local ledger = Outdoors.ledger(player)
     local ok = pcall(trim, ledger)
     local now = select(2, pcall(digest, ledger))
-    if lastWritten[player] == now then return end
-    pcall(function()
-        if not getFileWriter then return end
-        local owner = ownerOf(player)
-        local lines, readable = readLines()
-        if not readable then return end
-        local seconds = getTimestamp and tonumber(select(2, pcall(getTimestamp))) or nil
-        local seen = {}
-        for _, line in ipairs(lines) do
-            local f = splitTabs(line)
-            if f[2] == "T" then seen[f[1]] = tonumber(f[3]) end
-        end
-        local keep = {}
-        for _, line in ipairs(lines) do
-            local f = splitTabs(line)
-            local mine = f[1] == owner
-            local stale = seconds and seen[f[1]] and seconds - seen[f[1]] > PRUNE_SECONDS
-            if not mine and not stale and #f >= 3 then keep[#keep + 1] = line end
-        end
-        keep[#keep + 1] = table.concat({owner, "T", field(seconds or 0)}, "\t")
-        for _, d in ipairs(ledger.doors) do
-            keep[#keep + 1] = table.concat({owner, "D", d.key, d.ax, d.ay, d.bx, d.by, d.z, d.hx, d.hy, field(d.hours), field(d.tag)}, "\t")
-        end
-        for _, c in ipairs(ledger.cars) do
-            keep[#keep + 1] = table.concat({owner, "C", c.script, c.door, c.x, c.y, c.z, field(c.hours), field(c.keyId), "-"}, "\t")
-        end
-        local writer = getFileWriter(Outdoors.ledgerFile, true, false)
-        if not writer then return end
-        local wrote = pcall(writer.write, writer, table.concat(keep, "\n") .. "\n")
-        writer:close()
-        if wrote then lastWritten[player] = now end
-    end)
+    if lastWritten[player] == now or not loaded[player] then return end
+    local path = ledgerPath(player)
+    if not path then return end
+    local saved, done = pcall(Store.save, path, {doors = ledger.doors, cars = ledger.cars})
+    if saved and done == true then lastWritten[player] = now end
 end
 
 local function doorKey(ax, ay, bx, by, z)

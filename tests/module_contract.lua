@@ -33,7 +33,11 @@ function PZAPI.ModOptions:create(id)
         object.options[key] = option
         return option
     end
+    object.data = {}
     function object:addDescription() end
+    function object:addTitle() end
+    function object:addTextEntry(key, _, value) return add(key, value) end
+    function object:addButton(key) return add(key, nil) end
     function object:apply() end
     function object:getOption(key) return self.options[key] end
     function object:addTickBox(key, _, value) return add(key, value) end
@@ -56,7 +60,7 @@ end
 local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
     "EveryOneMinute", "EveryTenMinutes", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate", "OnPlayerDeath",
     "OnKeyPressed", "OnMouseWheel", "OnFillWorldObjectContextMenu", "OnFillInventoryObjectContextMenu", "OnFETick",
-    "OnConnectionStateChanged", "OnServerWorkshopItems" }
+    "OnConnectionStateChanged", "OnServerWorkshopItems", "OnInitGlobalModData" }
 local subscribed = {}
 Events = {}
 for _, name in ipairs(EVENTS) do
@@ -170,7 +174,7 @@ Events.OnGameStart.Add(function()
     end
 end)
 -- The runtime's own events, subscribed by the entry file (Boot.install), are all there is.
-local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1 }
 for _, name in ipairs(EVENTS) do eq(#subscribed[name], runtime[name] or 0, "after loading every file: " .. name) end
 unchanged("after loading every file")
@@ -186,7 +190,7 @@ eq(Features.on("autopilot"), false, "switched off")
 local c = counts()
 -- The runtime's own: boot, world, session, flush on save, disconnect and menu, the minute, the work tick and, once a
 -- world has started, the clock's tick.
-local started = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+local started = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "Autopilot off: " .. name) end
 unchanged("Autopilot off")
@@ -196,7 +200,7 @@ print("PASS with Autopilot off no handler, wrapper or menu entry is registered")
 Boot.switch = function() return true end
 fire("OnGameBoot")
 local menu = counts()
-local rejoinOnly = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1 + 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+local rejoinOnly = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnFETick = 1, OnConnectionStateChanged = 1,   -- (the clock's tick stays from the world above)
     OnServerWorkshopItems = 1, OnPlayerDeath = 1, OnCreatePlayer = 1 }
 for _, name in ipairs(EVENTS) do eq(menu[name], rejoinOnly[name] or 0, "after OnGameBoot alone: " .. name) end
@@ -219,7 +223,7 @@ local expected = {
     OnFillWorldObjectContextMenu = 3,       -- Autocook, Vehicle work, the world menu
     OnFillInventoryObjectContextMenu = 1,   -- the item menu
     OnPlayerUpdate = 4,                     -- Autocook, the Controller, the shelter, skill decay
-    OnKeyPressed = 3,                       -- the window key, the shelter, the HUD key
+    OnKeyPressed = 4,                       -- presence, the window key, the shelter, the HUD key (the keys through Settings.onKey)
     OnMouseWheel = 1,                       -- presence
     OnGameStart = 1 + 1 + 5,                -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD, completion card
     OnCreatePlayer = 3,                     -- Zen moodle, Rejoin, HUD
@@ -232,7 +236,7 @@ local expected = {
     OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan, completion card
     OnPlayerDeath = 3,                      -- Controller, Rejoin, HUD
     OnFETick = 1, OnConnectionStateChanged = 1, OnServerWorkshopItems = 1,   -- Rejoin
-    OnGameBoot = 1, OnInitWorld = 1,
+    OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1,
 }
 c = counts()
 for _, name in ipairs(EVENTS) do eq(c[name], expected[name] or 0, "Autopilot on: " .. name) end
@@ -248,7 +252,7 @@ local ids = {
     OnFillWorldObjectContextMenu = { "autocook.menu", "vehicle.menu", "world.menu" },
     OnFillInventoryObjectContextMenu = { "item.menu" },
     OnPlayerUpdate = { "autocook.update", "controller.update", "shelter.poll", "skilldecay.update" },
-    OnKeyPressed = { "hud.key", "shelter.key", "window.key" },
+    OnKeyPressed = { "key:autopilot.hudKey", "key:autopilot.openWindow", "presence.key", "shelter.key" },
     OnMouseWheel = { "presence.wheel" },
     OnGameStart = { "completionhud.start", "controller.start", "hud.started", "rejoin.start", "shelter.start" },
     OnCreatePlayer = { "hud.created", "rejoin.created", "zenmoodle.ready" },
@@ -280,7 +284,6 @@ eq(fnOf("autocook.update"), require("SecondNature/Autopilot/Autocook").onPlayerU
 eq(fnOf("vehicle.menu"), require("SecondNature/Autopilot/VehicleWork").fill, "vehicle.menu")
 eq(fnOf("world.menu"), require("SecondNature/Autopilot/WorldMenu").fill, "world.menu")
 eq(fnOf("item.menu"), require("SecondNature/Autopilot/ItemMenu").fill, "item.menu")
-eq(fnOf("hud.key"), require("SecondNature/Autopilot/Hud/Hud").keyPressed, "hud.key")
 eq(fnOf("zenmoodle.ready"), require("SecondNature/Autopilot/ZenMoodle").onPlayerReady, "zenmoodle.ready")
 local Rejoin = require "SecondNature/Autopilot/Rejoin"
 eq(fnOf("rejoin.tick"), Rejoin.tick, "rejoin.tick")
@@ -291,7 +294,7 @@ eq(fnOf("rejoin.workshop"), Rejoin.workshopEvent, "rejoin.workshop")
 eq(fnOf("shelter.start"), require("SecondNature/Autopilot/Shelter").onStart, "shelter.start")
 -- What runs every frame or on input must recover on the next one, never rest for a minute.
 for _, id in ipairs({ "controller.update", "controller.paused", "rejoin.tick", "shelter.poll", "shelter.key", "hud.created",
-        "hud.died", "hud.started", "hud.key", "autocook.update", "skilldecay.update", "completionhud.draw", "zenmoodle.look",
+        "hud.died", "hud.started", "key:autopilot.hudKey", "key:autopilot.openWindow", "autocook.update", "skilldecay.update", "completionhud.draw", "zenmoodle.look",
         "autocook.menu", "vehicle.menu", "world.menu", "item.menu" }) do
     local r = registrations["autopilot:" .. id]
     if not (r.opts and r.opts.rest == false) then error(id .. " must be registered with rest = false") end

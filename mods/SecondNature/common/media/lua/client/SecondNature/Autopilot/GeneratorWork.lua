@@ -6,7 +6,7 @@
 -- asks again before it runs: the last five are still there and the piece it takes is in the main inventory. Stop cancels them all.
 local Chores = require "SecondNature/Autopilot/Chores"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"

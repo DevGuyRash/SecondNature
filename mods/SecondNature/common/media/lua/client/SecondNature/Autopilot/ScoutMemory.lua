@@ -1,7 +1,7 @@
 -- Optional session hints for verified reusable fixtures or typed storage. Caller owns the table for
 -- one local survivor/world and records only after the exact native success receipt.
 -- Hints are never object IDs, permission, path proof, or entries in game ModData.
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Memory = {}
 local MAX_PER_KIND, MAX_ORIGINS, TTL_MS = 4, 4, 2*60*60*1000

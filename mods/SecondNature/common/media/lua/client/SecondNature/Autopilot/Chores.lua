@@ -18,7 +18,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Theme = require "SecondNature/Core/UI/Theme"
 
 local Chores = {}

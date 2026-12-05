@@ -17,7 +17,7 @@
 --   * the words the Start row and the Now tab show.
 -- Nothing here owns the queue, the trips or the loans: the Controller does, through the parts it binds.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 -- Supplies is the heavy one (it needs the game's inventory menus): asked for when first used, so the
 -- windows and menus that only read what Books says load without it.
 local Supplies = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/Supplies")[key] end})

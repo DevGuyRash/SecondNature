@@ -10,7 +10,7 @@ local Fluids = require "SecondNature/Autopilot/Fluids"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Supplies = {}

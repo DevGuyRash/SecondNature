@@ -24,7 +24,7 @@
 local Chores = require "SecondNature/Autopilot/Chores"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Tending = require "SecondNature/Autopilot/Tending"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"

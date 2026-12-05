@@ -1140,7 +1140,7 @@ end)
 test("each piece asks again before it goes in: if the spare piece is gone, the last five stay", function()
     local p, generator = generatorFixture({condition = 96, on = true})
     scrap(p.inventory, 6)
-    assert(require("SecondNature/Autopilot/Wants").get("scrap").bulk, "scrap is fetched a batch at a time")
+    assert(require("SecondNature/Core/Items/Wants").get("scrap").bulk, "scrap is fetched a batch at a time")
     start(p, "generator")
     assert(until_(p, function() return generator.activated == false end, 100), "switched off")
     -- The one spare piece goes elsewhere (the player uses it) after the work was chosen.

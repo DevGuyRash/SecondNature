@@ -13,7 +13,7 @@
 --   * On a client the catch and the XP are the server's: the actions' complete runs there.
 local Chores = require "SecondNature/Autopilot/Chores"
 local Roam = require "SecondNature/Autopilot/Roam"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"

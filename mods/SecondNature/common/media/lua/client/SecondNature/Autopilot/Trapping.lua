@@ -13,7 +13,7 @@
 --     the main inventory: it takes 0.05 of the food's hunger and uses the item up when less than 0.01 is left.
 local Chores = require "SecondNature/Autopilot/Chores"
 local Roam = require "SecondNature/Autopilot/Roam"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Safe = require "SecondNature/Core/Lang/Safe"

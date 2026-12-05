@@ -8,7 +8,7 @@
 -- it binds (Runner.bind). The activities say what is wanted and how, in Activities/<Name>.lua.
 local Registry = require "SecondNature/Autopilot/Registry"
 local Receipt = require "SecondNature/Autopilot/Receipt"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Options = require "SecondNature/Autopilot/Options"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")

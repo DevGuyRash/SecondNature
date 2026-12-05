@@ -10,7 +10,7 @@
 --   * Ejecting and unloading make new items of the same type; the chambered round stays until a rack.
 --   * Inserting racks (chambers a round, may jam) only when no round is chambered and the magazine
 --     holds at least one shot: so a loaded magazine in an unchambered gun is never touched.
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Safe = require "SecondNature/Core/Lang/Safe"

@@ -587,7 +587,7 @@ test("Open opens ammunition boxes and cartons (not nails, not a favourite) into 
     assert(box9:getContainer() == nil and shells:getContainer() == nil and carton:getContainer() == nil)
     assert(count(p.inventory, "Base.Bullets45Box") == 5, "the last five boxes the carton gave stay shut")
     -- What it opens is what Reloading asks for: loose rounds of the gun's kind (the want its plan fetches them by).
-    local want = require("SecondNature/Autopilot/Wants").bind("rounds", "Base.Bullets9mm")
+    local want = require("SecondNature/Core/Items/Wants").bind("rounds", "Base.Bullets9mm")
     local round
     for _, item in ipairs(p.inventory.items) do if item.fullType == "Base.Bullets9mm" then round = item; break end end
     assert(want and round and want.match(p, round), "the opened rounds satisfy the rounds want Reloading uses")

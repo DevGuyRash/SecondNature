@@ -29,7 +29,7 @@
 --     but fills the charge another recipe draws on (glass melted into a crucible for the glass-blowing recipes) is made when that
 --     charge is all that recipe lacks.
 local Chores = require "SecondNature/Autopilot/Chores"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"

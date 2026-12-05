@@ -17,7 +17,7 @@ local Presence = SecondNatureTest.presence
 local Recovery = require "SecondNature/Autopilot/Recovery"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Books = require "SecondNature/Autopilot/Books"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end

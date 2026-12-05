@@ -76,6 +76,10 @@ CORE_SUITES += tuple(("core-ui-" + name.replace("_", "-"), "core/ui/" + name + "
     "tooltip_card_reading", "tooltip_card_rows", "tooltip_card_weapons", "tooltip_card_wearables", "tooltip_lines",
     "tooltip_sections", "tooltip_hook", "tooltip_game", "hud", "marker"))
 
+# World and Items: the services Autopilot and Logistics share (tests/core/world, tests/core/items), in both lanes.
+CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + name + ".lua") for name in ()) + tuple(
+    ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants",))
+
 # Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
 LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + name + ".lua") for name in (
     "app", "area_picker", "auto_needs", "auto_put_away", "carry", "categories", "consume_menu", "container_focus", "dispenser",

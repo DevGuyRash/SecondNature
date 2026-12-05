@@ -1,0 +1,5 @@
+name=KAPackBroken
+id=KAPackBroken
+author=KnoxAtlas
+description=Developer-only snapshot pack for testing KnoxAtlas. Never shipped.
+versionMin=42.0

@@ -95,16 +95,18 @@ end
 local realDerive = ISPanel.derive
 ISPanel.derive = function(...) local class = realDerive(...) local new = class.new class.new = function(...) local o = new(...) panelMethods(o) return o end return class end
 
--- Joining or leaving a server reloads all Lua: the game's screens come back
--- as they were (no hook of ours), and so does this module.
-local originalConnect, originalOnConnected, originalBack = ConnectToServer.connect, ConnectToServer.OnConnected, ConnectToServer.onBackButton
-local originalState, originalFailed = ConnectToServer.OnConnectionStateChanged, ConnectToServer.OnConnectFailed
+-- Joining or leaving a server reloads all Lua (LuaManager.init wipes the environment and package.loaded): the game's
+-- screens come back as the game wrote them, with no hook of ours, and every module, Hooks and Log included, loads anew.
+local pristine = {}
+for key, value in pairs(ConnectToServer) do pristine[key] = value end
 local Rejoin
 local function reload()
-    ConnectToServer.connect, ConnectToServer.OnConnected, ConnectToServer.secondNatureRejoin = originalConnect, originalOnConnected, nil
-    ConnectToServer.onBackButton = originalBack
-    ConnectToServer.OnConnectionStateChanged, ConnectToServer.OnConnectFailed = originalState, originalFailed
-    package.loaded["SecondNature/Autopilot/Rejoin"] = nil
+    local fresh = {}
+    for key, value in pairs(pristine) do fresh[key] = value end
+    ConnectToServer = fresh
+    for _, name in ipairs({"SecondNature/Autopilot/Rejoin", "SecondNature/Core/Runtime/Hooks", "SecondNature/Core/Runtime/Log"}) do
+        package.loaded[name] = nil
+    end
     Rejoin = require "SecondNature/Autopilot/Rejoin"
     Rejoin.install()
 end

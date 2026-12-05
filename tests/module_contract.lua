@@ -87,10 +87,25 @@ local function game(owner, name, label)
 end
 local Class = {}
 function Class:derive(name) return setmetatable({ Type = name }, { __index = self }) end
-for _, n in ipairs({ "ISPanel", "ISButton", "ISCollapsableWindow", "ISToolTip", "ISUIElement" }) do _G[n] = Class:derive(n) end
--- The game's own Lua files, which this suite does not run: whatever the module requires of them is a placeholder.
+for _, n in ipairs({ "ISPanel", "ISButton", "ISCollapsableWindow", "ISToolTip", "ISUIElement", "ISPanelJoypad", "ISLabel", "ISRichTextPanel", "ISTextEntryBox" }) do _G[n] = Class:derive(n) end
+-- The game's own Lua files this suite does not run, listed one by one: the module requires exactly these of the game.
+-- Any other require that cannot be resolved fails the suite.
+local GAME_FILES = { "Fluids/ISFluidContainer", "Fluids/ISFluidTransferAction", "Fluids/ISFluidUtil",
+    "ISMeditation/ZenWellnessContextMenu", "ISUI/ISButton", "ISUI/ISCollapsableWindow", "ISUI/ISContextMenu",
+    "ISUI/ISInventoryPaneContextMenu", "ISUI/ISPanel", "ISUI/ISToolTip", "ISUI/ISToolTipInv", "ISUI/ISWorldObjectContextMenu",
+    "PZAPI/ModOptions", "TimedActions/ISApplyBandage", "TimedActions/ISCleanBurn", "TimedActions/ISComfreyCataplasm",
+    "TimedActions/ISDisinfect", "TimedActions/ISDrinkFluidAction", "TimedActions/ISDropWorldItemAction",
+    "TimedActions/ISEatFoodAction", "TimedActions/ISGarlicCataplasm", "TimedActions/ISInventoryTransferUtil",
+    "TimedActions/ISPlantainCataplasm", "TimedActions/ISQueueActionsAction", "TimedActions/ISReadABook",
+    "TimedActions/ISRemoveBullet", "TimedActions/ISRemoveGlass", "TimedActions/ISSplint", "TimedActions/ISStitch",
+    "TimedActions/ISTakeWaterAction", "TimedActions/ISTimedActionQueue", "TimedActions/ISWaitWhileGettingUp",
+    "TimedActions/ISWearClothing", "TimedActions/LSApplyPerfumeAction", "TimedActions/WalkToTimedAction",
+    "Vehicles/TimedActions/ISPathFindAction", "XpSystem/ISUI/ISCharacterInfo", "XpSystem/ISUI/ISHealthPanel",
+    "XpSystem/ISUI/ISSkillProgressBar", "ISUI/ISLabel", "ISUI/ISPanelJoypad", "ISUI/ISRichTextPanel", "ISUI/ISTextEntryBox" }
+local stubbed = {}
+for _, name in ipairs(GAME_FILES) do stubbed[name] = true end
 package.loaders[#package.loaders + 1] = function(name)
-    if name:sub(1, 13) ~= "SecondNature/" then return function() return true end end
+    if stubbed[name] then return function() return true end end
 end
 ISToolTipInv, ISCharacterInfo, ISHealthPanel, ISNewHealthPanel = {}, {}, {}, {}
 ISSkillProgressBar = Class:derive("ISSkillProgressBar")
@@ -124,6 +139,15 @@ local function unchanged(label)
     eq(ISTimedActionQueue.add, queueAdd, label .. ": ISTimedActionQueue.add")
 end
 
+-- What is registered through Hooks.on, by module and id: the event, the function and the options.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local registrations = {}
+local realOn = Hooks.on
+Hooks.on = function(module, event, fn, id, opts)
+    registrations[module .. ":" .. tostring(id)] = { event = event, fn = fn, opts = opts }
+    return realOn(module, event, fn, id, opts)
+end
+
 -- Loading every client file registers and changes nothing ------------------------------------------------------------
 local p = assert(io.popen("cd mods/SecondNature/common/media/lua/client && find SecondNature -name '*.lua' | sort"))
 local files = {}
@@ -134,9 +158,20 @@ files[#files + 1] = "SecondNature"   -- the entry file, beside the folder
 for _, name in ipairs(files) do
     require(name)
 end
+-- Another mod loaded after this one, and active only when the scenario below says so: at game start it wraps the
+-- tooltip again over whatever is there, as All The Info does.
+local thirdParty = { on = false, order = {} }
+Events.OnGameStart.Add(function()
+    if not thirdParty.on then return end
+    local inner = ISToolTipInv.render
+    ISToolTipInv.render = function(...)
+        thirdParty.order[#thirdParty.order + 1] = "third party"
+        return inner(...)
+    end
+end)
 -- The runtime's own events, subscribed by the entry file (Boot.install), are all there is.
-local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1, OnTickEvenPaused = 1, OnPostUIDraw = 1 }
+local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+    EveryOneMinute = 1 }
 for _, name in ipairs(EVENTS) do eq(#subscribed[name], runtime[name] or 0, "after loading every file: " .. name) end
 unchanged("after loading every file")
 print("PASS loading every client file subscribes only the runtime's own boot events and wraps nothing")
@@ -151,11 +186,29 @@ eq(Features.on("autopilot"), false, "switched off")
 local c = counts()
 -- The runtime's own: boot, world, session, flush on save, disconnect and menu, the minute, the work tick and, once a
 -- world has started, the clock's tick.
-local started = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+local started = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "Autopilot off: " .. name) end
 unchanged("Autopilot off")
 print("PASS with Autopilot off no handler, wrapper or menu entry is registered")
+
+-- The game has booted and no world has started: Rejoin's menu hooks exist, and nothing else of the module ------------
+Boot.switch = function() return true end
+fire("OnGameBoot")
+local menu = counts()
+local rejoinOnly = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1 + 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+    EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnFETick = 1, OnConnectionStateChanged = 1,   -- (the clock's tick stays from the world above)
+    OnServerWorkshopItems = 1, OnPlayerDeath = 1, OnCreatePlayer = 1 }
+for _, name in ipairs(EVENTS) do eq(menu[name], rejoinOnly[name] or 0, "after OnGameBoot alone: " .. name) end
+local menuWraps = { ["ConnectToServer.connect"] = true, ["ConnectToServer.onBackButton"] = true,
+    ["ConnectToServer.OnConnectionStateChanged"] = true, ["ConnectToServer.OnConnectFailed"] = true,
+    ["ConnectToServer.connectCoop"] = true, ["ConnectToServer.OnConnected"] = true, ["disconnect screen"] = true }
+for _, t in ipairs(targets) do
+    eq(t.owner[t.name] ~= t.original, menuWraps[t.label] == true, "after OnGameBoot alone: " .. t.label)
+end
+for _, a in ipairs(added) do eq(a[1][a[2]], nil, "after OnGameBoot alone: nothing added to " .. a[2]) end
+eq(Features.on("autopilot"), false, "and the module is not installed")
+print("PASS after OnGameBoot alone only Rejoin's menu hooks exist")
 
 -- Autopilot on: every former registration, once -------------------------------------------------------------------------
 Boot.switch = function() return true end
@@ -168,7 +221,7 @@ local expected = {
     OnPlayerUpdate = 4,                     -- Autocook, the Controller, the shelter, skill decay
     OnKeyPressed = 3,                       -- the window key, the shelter, the HUD key
     OnMouseWheel = 1,                       -- presence
-    OnGameStart = 1 + 6,                    -- core's session; the module, Controller, Rejoin, shelter, HUD, completion card
+    OnGameStart = 1 + 1 + 5,                -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD, completion card
     OnCreatePlayer = 3,                     -- Zen moodle, Rejoin, HUD
     OnSave = 1 + 1,                         -- core's flush; the module's own log
     OnDisconnect = 1 + 2,                   -- core's flush; Controller, completion card
@@ -190,6 +243,59 @@ for _, t in ipairs(targets) do
 end
 for _, a in ipairs(added) do eq(type(a[1][a[2]]), "function", "added: " .. a[2]) end
 eq(ISTimedActionQueue.add, queueAdd, "ISTimedActionQueue.add is never replaced for good")
+-- Which handler is on which event, by id, before the player is created or the game starts.
+local ids = {
+    OnFillWorldObjectContextMenu = { "autocook.menu", "vehicle.menu", "world.menu" },
+    OnFillInventoryObjectContextMenu = { "item.menu" },
+    OnPlayerUpdate = { "autocook.update", "controller.update", "shelter.poll", "skilldecay.update" },
+    OnKeyPressed = { "hud.key", "shelter.key", "window.key" },
+    OnMouseWheel = { "presence.wheel" },
+    OnGameStart = { "completionhud.start", "controller.start", "hud.started", "rejoin.start", "shelter.start" },
+    OnCreatePlayer = { "hud.created", "rejoin.created", "zenmoodle.ready" },
+    OnSave = { "log.save" }, OnDisconnect = { "completionhud.disconnect", "controller.disconnect" },
+    OnMainMenuEnter = { "controller.menu" },
+    EveryOneMinute = { "kitchen.watchdog", "log.due", "moodleclock.minute" },
+    EveryTenMinutes = { "books.poll", "skilldecay.ten" },
+    OnTickEvenPaused = { "controller.paused" }, OnPostUIDraw = { "completionhud.draw", "zenmoodle.look" },
+    OnPlayerDeath = { "controller.death", "hud.died", "rejoin.death" },
+    OnFETick = { "rejoin.tick" }, OnConnectionStateChanged = { "rejoin.connection" }, OnServerWorkshopItems = { "rejoin.workshop" },
+}
+local byEvent = {}
+for key, r in pairs(registrations) do
+    local module, id = key:match("^(%w+):(.*)$")
+    if module == "autopilot" then
+        byEvent[r.event] = byEvent[r.event] or {}
+        table.insert(byEvent[r.event], id)
+    end
+end
+for _, name in ipairs(EVENTS) do
+    local got = byEvent[name] or {}
+    table.sort(got)
+    eq(table.concat(got, ","), table.concat(ids[name] or {}, ","), "handlers on " .. name)
+end
+-- The ones that are a module's own public function are that function, not another on the same event.
+local function fnOf(id) return registrations["autopilot:" .. id].fn end
+eq(fnOf("autocook.menu"), require("SecondNature/Autopilot/Autocook").fill, "autocook.menu")
+eq(fnOf("autocook.update"), require("SecondNature/Autopilot/Autocook").onPlayerUpdate, "autocook.update")
+eq(fnOf("vehicle.menu"), require("SecondNature/Autopilot/VehicleWork").fill, "vehicle.menu")
+eq(fnOf("world.menu"), require("SecondNature/Autopilot/WorldMenu").fill, "world.menu")
+eq(fnOf("item.menu"), require("SecondNature/Autopilot/ItemMenu").fill, "item.menu")
+eq(fnOf("hud.key"), require("SecondNature/Autopilot/Hud/Hud").keyPressed, "hud.key")
+eq(fnOf("zenmoodle.ready"), require("SecondNature/Autopilot/ZenMoodle").onPlayerReady, "zenmoodle.ready")
+local Rejoin = require "SecondNature/Autopilot/Rejoin"
+eq(fnOf("rejoin.tick"), Rejoin.tick, "rejoin.tick")
+eq(fnOf("rejoin.start"), Rejoin.inGame, "rejoin.start")
+eq(fnOf("rejoin.created"), Rejoin.playerCreated, "rejoin.created")
+eq(fnOf("rejoin.death"), Rejoin.died, "rejoin.death")
+eq(fnOf("rejoin.workshop"), Rejoin.workshopEvent, "rejoin.workshop")
+eq(fnOf("shelter.start"), require("SecondNature/Autopilot/Shelter").onStart, "shelter.start")
+-- What runs every frame or on input must recover on the next one, never rest for a minute.
+for _, id in ipairs({ "controller.update", "controller.paused", "rejoin.tick", "shelter.poll", "shelter.key", "hud.created",
+        "hud.died", "hud.started", "hud.key", "autocook.update", "skilldecay.update", "completionhud.draw", "zenmoodle.look",
+        "autocook.menu", "vehicle.menu", "world.menu", "item.menu" }) do
+    local r = registrations["autopilot:" .. id]
+    if not (r.opts and r.opts.rest == false) then error(id .. " must be registered with rest = false") end
+end
 print("PASS with Autopilot on every former registration is present exactly once")
 
 -- A second boot (the next world, or back to the menu and in again) does not double anything ------------------------
@@ -203,6 +309,24 @@ for _, t in ipairs(targets) do eq(t.owner[t.name], wrapped[t], "a second boot: "
 fire("OnGameStart")
 for _, t in ipairs(targets) do eq(t.owner[t.name], wrapped[t], "game start: " .. t.label .. " keeps its one wrapper") end
 print("PASS a second boot does not register or wrap anything twice")
+
+-- Another mod that wraps the tooltip at game start stays outside Second Nature's wrapper, as it did when the module
+-- put its wrapper in at load: the refresh runs from the runtime's handler, subscribed when the mod loaded, which is
+-- before that mod's own. Return values come back through both.
+do
+    thirdParty.on = true
+    local before = ISToolTipInv.render
+    fire("OnGameStart")
+    if ISToolTipInv.render == before then error("the third party wrapped at game start") end
+    thirdParty.order = {}
+    -- The game's function underneath answers once; the wrappers pass it on.
+    local item = { getName = function() return "tin" end }
+    local result = { ISToolTipInv.render({ item = item }) }
+    eq(thirdParty.order[1], "third party", "the third party is outermost")
+    eq(#thirdParty.order, 1, "and called once")
+    thirdParty.on = false
+end
+print("PASS a mod that wraps at game start stays outside Second Nature's wrapper")
 
 -- Switched off again at the next world: its handlers go, its wrappers pass straight through ---------------------------
 Boot.switch = function(id) return id ~= "autopilot" end

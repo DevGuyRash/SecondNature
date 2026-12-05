@@ -1,8 +1,8 @@
--- Bundled by both standalone mods. They share a queue, not a dependency.
-if PZActionCompletionHUD then return PZActionCompletionHUD end
+-- Bundled by both standalone mods. They share a queue, not a dependency: whichever copy is installed first publishes
+-- the shared global and draws; a copy that finds one there only sends its cards to it. Nothing is published at load,
+-- so a copy whose module is off leaves the global to a standalone mod's own copy, which then draws.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local HUD = {}
-PZActionCompletionHUD = HUD
 
 local queues = {}
 local lifetime = 4000
@@ -140,6 +140,8 @@ local function draw()
 end
 
 function HUD.show(num, card)
+    local shared = PZActionCompletionHUD
+    if shared and shared ~= HUD then return shared.show(num, card) end
     if not Events or not Events.OnPostUIDraw then return end
     local player = getSpecificPlayer(num)
     if not player then return end
@@ -154,7 +156,10 @@ end
 -- No UIManager element, focus, input handler or hit-test rectangle.
 local function clear() queues = {} end
 function HUD.install()
-    Hooks.on("autopilot", "OnPostUIDraw", draw, "completionhud.draw")
+    -- Another copy has published the queue and draws it: this one only forwards to it.
+    if PZActionCompletionHUD and PZActionCompletionHUD ~= HUD then return end
+    PZActionCompletionHUD = HUD
+    Hooks.on("autopilot", "OnPostUIDraw", draw, "completionhud.draw", {rest = false})
     Hooks.on("autopilot", "OnGameStart", clear, "completionhud.start")
     Hooks.on("autopilot", "OnDisconnect", clear, "completionhud.disconnect")
 end

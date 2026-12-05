@@ -246,7 +246,7 @@ end
 -- Called when the module is installed, not only when a player is created: a late install can come after both
 -- the player and the game have started.
 function Zen.watch()
-    Hooks.on("autopilot", "OnPostUIDraw", look, "zenmoodle.look")
+    Hooks.on("autopilot", "OnPostUIDraw", look, "zenmoodle.look", {rest = false})
 end
 
 function Zen.onPlayerReady()

@@ -160,7 +160,7 @@ function SkillDecay.install()
     Hooks.on("autopilot", "EveryTenMinutes", function() if onServer() then SkillDecay.tenMinutes() end end, "skilldecay.ten")
     Hooks.on("autopilot", "OnPlayerUpdate", function(player)
         if onServer() and read(function() return player:isLocalPlayer() end, false) then SkillDecay.watch(player) end
-    end, "skilldecay.update")
+    end, "skilldecay.update", {rest = false})
 end
 
 -- {skill, level, xp, over = XP above the line for this level, losing = losses

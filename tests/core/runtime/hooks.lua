@@ -361,4 +361,24 @@ eq(Pane2.onMouseDown(), "class", "the class is untouched")
 eq(Hooks.original(paneA, "onMouseDown"), Pane2.onMouseDown, "original() of an instance is the class's function")
 check(rawget(paneA, "_secondNatureHooks") ~= nil, "the chain lives on the instance")
 check(rawget(Pane2, "_secondNatureHooks") == nil, "and not on its class")
+-- rest = false: a handler that keeps failing is logged (once per message) and runs again next time, never rested;
+-- an ordinary handler rests after restAfter failures in a row.
+do
+    S.clock(9000)
+    local ran = { steady = 0, ordinary = 0 }
+    Hooks.on("alpha", "OnPlayerUpdate", function() ran.steady = ran.steady + 1 error("bad frame") end, "steady", { rest = false })
+    Hooks.on("alpha", "OnPlayerUpdate", function() ran.ordinary = ran.ordinary + 1 error("bad frame") end, "ordinary")
+    for _ = 1, 30 do game.fire("OnPlayerUpdate") end
+    eq(ran.steady, 30, "a handler registered with rest = false runs every time")
+    eq(ran.ordinary, Log.config.restAfter, "an ordinary one rests after restAfter failures")
+    eq(faults(Log, "alpha", "alpha:OnPlayerUpdate:steady"), 1, "the steady one's failure is logged once, not every frame")
+    -- A frame that works again after failures needs no wait.
+    local broken = true
+    local worked = 0
+    Hooks.on("alpha", "OnTick", function() if broken then error("not yet") end worked = worked + 1 end, "recovering", { rest = false })
+    for _ = 1, 20 do game.fire("OnTick") end
+    broken = false
+    game.fire("OnTick")
+    eq(worked, 1, "and it works on the next frame once the state is right")
+end
 S.pass("runtime/hooks")

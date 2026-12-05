@@ -442,9 +442,9 @@ function Shelter.poll(player)
 end
 
 function Shelter.install()
-    Hooks.on("autopilot", "OnKeyPressed", function() Shelter.key() end, "shelter.key")
+    Hooks.on("autopilot", "OnKeyPressed", function() Shelter.key() end, "shelter.key", {rest = false})
     Hooks.on("autopilot", "OnGameStart", Shelter.onStart, "shelter.start")
-    Hooks.on("autopilot", "OnPlayerUpdate", function(player) Shelter.poll(player) end, "shelter.poll")
+    Hooks.on("autopilot", "OnPlayerUpdate", function(player) Shelter.poll(player) end, "shelter.poll", {rest = false})
 end
 
 return Shelter

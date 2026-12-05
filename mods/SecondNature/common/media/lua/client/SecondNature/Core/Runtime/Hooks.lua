@@ -1,5 +1,7 @@
 -- The only way to subscribe to events or wrap game functions. See docs/core/index.md, "Hooks".
---   Hooks.on(module, event, fn[, id])                guarded handler; a repeated id replaces the earlier registration
+--   Hooks.on(module, event, fn[, id[, opts]])        guarded handler; a repeated id replaces the earlier registration
+--       opts.rest = false  a failure is logged (rate-limited) but the handler is never rested: it runs again next time
+--                          (per-frame, state-critical handlers that must recover on the next frame)
 --   Hooks.off(module) / Hooks.enable(module)         take a module's handlers out and let its wrappers pass through / put them back
 --   Hooks.wrap(module, owner, name, wrapper, opts)   wrapper(nextFn, ...) in a chain
 --       opts.outermost  stay outside wrappers other mods add later (re-checked on the first tick)
@@ -69,7 +71,7 @@ end
 
 -- Each registration has its own guard site, so a healthy handler on the same event never resets (or hides) the
 -- failures of another. An id gives the site a stable name across re-installs.
-function Hooks.on(module, event, fn, id)
+function Hooks.on(module, event, fn, id, opts)
     if isOff(module) or type(fn) ~= "function" then return nil end
     local source = eventOf(event)
     if not source then
@@ -88,9 +90,10 @@ function Hooks.on(module, event, fn, id)
     end
     local site = tostring(module) .. ":" .. tostring(event) .. (key and (":" .. key) or ("#" .. nextSerial()))
     local entry = { event = event, active = false, dead = false }
+    local guard = (opts and opts.rest == false) and Log.guardSteady or Log.guard
     entry.handler = function(...)
         if entry.dead or isOff(module) then return end
-        return Log.guard(site, fn, ...)
+        return guard(site, fn, ...)
     end
     source.Add(entry.handler)
     entry.active = true

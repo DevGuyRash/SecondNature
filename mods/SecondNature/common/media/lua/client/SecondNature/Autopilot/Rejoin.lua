@@ -716,9 +716,9 @@ function Rejoin.hookDisconnect()
     end, {id = "rejoin.disconnect"})
 end
 
--- Everything Rejoin does, at the main menu and in a game. Run when the game boots (it works on the menu and the
--- connect screens, which come before any world) and again when the module installs: every registration is
--- by id, so a second run replaces the first and nothing doubles.
+-- Everything Rejoin does, at the main menu and in a game. Run once at each OnGameBoot (Feature.boot): it works on the
+-- menu and the connect screens, before any world exists, and the game boots again after every Lua reset. Every
+-- registration is by id, so a repeated run replaces the first and nothing doubles.
 function Rejoin.install()
     Rejoin.hook()
     Rejoin.hookDisconnect()
@@ -727,7 +727,7 @@ function Rejoin.install()
     -- settles the join under way).
     if Rejoin.auto == nil then Rejoin.auto = Rejoin.load().pauto == "1" end
     pcall(Rejoin.menuStart)
-    Hooks.on("autopilot", "OnFETick", Rejoin.tick, "rejoin.tick")
+    Hooks.on("autopilot", "OnFETick", Rejoin.tick, "rejoin.tick", {rest = false})
     Hooks.on("autopilot", "OnConnectionStateChanged", function(state)
         -- The server resets Lua after Connected and may not load this mod for OnConnected.
         if state ~= "Connected" or not LuaBuddy or not LuaBuddy.skipClickToStartForExistingPlayer then return end

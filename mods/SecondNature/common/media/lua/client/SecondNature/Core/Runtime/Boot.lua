@@ -5,8 +5,8 @@
 --                  its hooks taken out instead
 --   OnInitWorld    the world starts (before OnCreatePlayer and OnGameStart: IsoWorld.init fires it, the player is made
 --                  at the end of loading): Features.boot reads the switches and installs each module that is on
---   OnGameStart    a new log session; OnSave / OnDisconnect / OnMainMenuEnter flush it; EveryOneMinute writes what is due
---   OnTickEvenPaused, OnPostUIDraw   the work scheduler's frame (the clock's tick is subscribed by Features.boot)
+--   OnGameStart    a new log session and each module's `gameStart` (its re-wraps, in the place this handler has); OnSave / OnDisconnect / OnMainMenuEnter flush it; EveryOneMinute writes what is due
+--   the clock's tick and the work scheduler's frame (OnTickEvenPaused, OnPostUIDraw) are subscribed by Features.boot
 -- Modules are declared by path; one whose Feature.lua is not in this build is skipped.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Features = require "SecondNature/Core/Runtime/Features"
@@ -87,20 +87,27 @@ function Boot.session()
         isClient and isClient() and "multiplayer client" or "singleplayer"))
 end
 
--- Frame budgets for the work scheduler, in milliseconds: what jobs the player waits on may take, and what
--- background jobs may take when none of those waits.
-Boot.FRONT_MS, Boot.BACK_MS = 10, 4
+-- OnGameStart: a new log session, then each installed module's `gameStart` (what it puts in again at the world's
+-- start). This handler is subscribed when the mod loads, so a module's refresh keeps the place it always had among the
+-- other mods' OnGameStart handlers.
+function Boot.gameStart()
+    Boot.session()
+    for _, path in ipairs(PATHS) do
+        local decl = declared[path]
+        if decl and type(decl.gameStart) == "function" and Features.on(decl.id) then
+            Log.guard("boot:" .. decl.id .. ":start", decl.gameStart, core)
+        end
+    end
+end
 
 function Boot.install()
     Hooks.on("core", "OnGameBoot", Boot.gameBoot, "boot")
     Hooks.on("core", "OnInitWorld", Boot.initWorld, "world")
-    Hooks.on("core", "OnGameStart", Boot.session, "log.session")
+    Hooks.on("core", "OnGameStart", Boot.gameStart, "start")
     Hooks.on("core", "OnSave", Log.flush, "log.save")
     Hooks.on("core", "OnDisconnect", Log.flush, "log.disconnect")
     Hooks.on("core", "OnMainMenuEnter", Log.flush, "log.menu")
     Hooks.on("core", "EveryOneMinute", Log.flushDue, "log.due")
-    Hooks.on("core", "OnTickEvenPaused", function() Work.tick(Boot.FRONT_MS, Boot.BACK_MS) end, "work.tick")
-    Hooks.on("core", "OnPostUIDraw", Work.endFrame, "work.frame")
     -- A loader that brings the mod in after the game has booted and a world is running (a server that does not list
     -- it) will not see those events again: boot now.
     local ok, player = pcall(function() return getSpecificPlayer and getSpecificPlayer(0) end)

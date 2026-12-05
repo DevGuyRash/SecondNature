@@ -40,7 +40,7 @@ end
 local game, Log, calls = runtime({ Autopilot = feature("autopilot") })
 require "SecondNature"
 local once = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1, OnTickEvenPaused = 1, OnPostUIDraw = 1 }
+    EveryOneMinute = 1 }
 for _, name in ipairs(EVENTS) do eq(game.count(name), once[name] or 0, "the entry file subscribes " .. name) end
 eq(package.loaded["SecondNature/Autopilot/Feature"], nil, "no module is loaded at load")
 eq(booted + installed, 0, "and none started")
@@ -65,9 +65,15 @@ Work.add("test.background", function() steps = steps + 1 return true end, functi
 eq(steps, 0, "a background job waits for the frame")
 game.fire("OnTickEvenPaused")
 check(steps >= 1 and finished, "the frame's tick runs it")
+eq(game.count("OnTickEvenPaused"), 2, "one tick handler for the clock and one for the work scheduler, once each")
+eq(game.count("OnPostUIDraw"), 1, "and one end of frame")
 local frame = Work.frame
 game.fire("OnPostUIDraw")
 eq(Work.frame, frame + 1, "the end of drawing ends the frame")
+frame = Work.frame
+game.fire("OnTickEvenPaused")
+game.fire("OnPostUIDraw")
+eq(Work.frame, frame + 1, "one tick of the scheduler per frame, not two")
 local at = Clock.now()
 S.clock(5000 + 40)
 game.fire("OnTickEvenPaused")

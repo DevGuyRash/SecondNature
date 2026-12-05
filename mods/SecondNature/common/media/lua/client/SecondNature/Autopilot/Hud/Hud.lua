@@ -211,10 +211,10 @@ function Hud.keyPressed(key)
 end
 
 function Hud.install()
-    Hooks.on("autopilot", "OnCreatePlayer", function(_, player) Hud.sync(player) end, "hud.created")
-    Hooks.on("autopilot", "OnPlayerDeath", function(player) Hud.remove(player:getPlayerNum()) end, "hud.died")
-    Hooks.on("autopilot", "OnGameStart", function() Hud.syncAll() end, "hud.started")
-    Hooks.on("autopilot", "OnKeyPressed", Hud.keyPressed, "hud.key")
+    Hooks.on("autopilot", "OnCreatePlayer", function(_, player) Hud.sync(player) end, "hud.created", {rest = false})
+    Hooks.on("autopilot", "OnPlayerDeath", function(player) Hud.remove(player:getPlayerNum()) end, "hud.died", {rest = false})
+    Hooks.on("autopilot", "OnGameStart", function() Hud.syncAll() end, "hud.started", {rest = false})
+    Hooks.on("autopilot", "OnKeyPressed", Hud.keyPressed, "hud.key", {rest = false})
 end
 
 Hud.brand = Theme.brand

@@ -6923,8 +6923,8 @@ function Controller.install()
                 if strict then strict.sampleAt,strict.launchAt=nil,nil end
             end
         end
-    end,"controller.paused")
-    Hooks.on("autopilot","OnPlayerUpdate",onPlayerUpdate,"controller.update")
+    end,"controller.paused",{rest=false})
+    Hooks.on("autopilot","OnPlayerUpdate",onPlayerUpdate,"controller.update",{rest=false})
     Hooks.on("autopilot","OnPlayerDeath",function(player)
         -- What was borrowed or changed cannot be put back for the dead.
         Receipt.forget(player)

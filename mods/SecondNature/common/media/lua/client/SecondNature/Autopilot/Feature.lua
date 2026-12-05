@@ -18,7 +18,6 @@ end
 function Feature.install()
     local Hooks = require "SecondNature/Core/Runtime/Hooks"
     local Options = require "SecondNature/Autopilot/Options"
-    local Theme = require "SecondNature/Autopilot/Theme"
     local Log = require "SecondNature/Autopilot/Log"
     local Presence = require "SecondNature/Autopilot/Presence"
     local Window = require "SecondNature/Autopilot/Window"
@@ -64,11 +63,11 @@ function Feature.install()
     WorldMenu.install()
 
     local function input() Presence.key(getTimestampMs()) end
-    Hooks.on("autopilot", "OnFillWorldObjectContextMenu", Autocook.fill, "autocook.menu")
-    Hooks.on("autopilot", "OnFillWorldObjectContextMenu", VehicleWork.fill, "vehicle.menu")
-    Hooks.on("autopilot", "OnFillWorldObjectContextMenu", WorldMenu.fill, "world.menu")
-    Hooks.on("autopilot", "OnFillInventoryObjectContextMenu", ItemMenu.fill, "item.menu")
-    Hooks.on("autopilot", "OnPlayerUpdate", Autocook.onPlayerUpdate, "autocook.update")
+    Hooks.on("autopilot", "OnFillWorldObjectContextMenu", Autocook.fill, "autocook.menu", {rest = false})
+    Hooks.on("autopilot", "OnFillWorldObjectContextMenu", VehicleWork.fill, "vehicle.menu", {rest = false})
+    Hooks.on("autopilot", "OnFillWorldObjectContextMenu", WorldMenu.fill, "world.menu", {rest = false})
+    Hooks.on("autopilot", "OnFillInventoryObjectContextMenu", ItemMenu.fill, "item.menu", {rest = false})
+    Hooks.on("autopilot", "OnPlayerUpdate", Autocook.onPlayerUpdate, "autocook.update", {rest = false})
     Hooks.on("autopilot", "OnKeyPressed", function(key)
         input()
         if getCore():isDoingTextEntry() or (ISChat and ISChat.focused) then return end
@@ -81,16 +80,20 @@ function Feature.install()
     -- Autopilot's own log (a later slice moves it onto the core log).
     Hooks.on("autopilot", "OnSave", Log.flush, "log.save")
     Hooks.on("autopilot", "EveryOneMinute", Log.flushDue, "log.due")
-    Hooks.on("autopilot", "OnGameStart", function()
-        Log.start(version("SecondNature"), version("LifestyleHobbies"))
-        Theme.preload()
-        ZenMoodle.onPlayerReady()
-        -- Mods loaded after this one may have replaced these since: wrap what is there now.
-        WorldMenu.install()
-        FoodHover.install()
-        HealthPanel.install()
-        Autocook.hookManual()
-    end, "autopilot.start")
+end
+
+-- At OnGameStart, from the runtime's own handler (registered when the mod loaded, so it keeps the place it had among
+-- other mods' handlers: a mod that wraps the same functions at game start does so after this, as before).
+function Feature.gameStart()
+    local Log = require "SecondNature/Autopilot/Log"
+    Log.start(version("SecondNature"), version("LifestyleHobbies"))
+    require("SecondNature/Autopilot/Theme").preload()
+    require("SecondNature/Autopilot/ZenMoodle").onPlayerReady()
+    -- Mods loaded after this one may have replaced these since: wrap what is there now.
+    require("SecondNature/Autopilot/WorldMenu").install()
+    require("SecondNature/Autopilot/FoodHover").install()
+    require("SecondNature/Autopilot/HealthPanel").install()
+    require("SecondNature/Autopilot/Autocook").hookManual()
 end
 
 return Feature

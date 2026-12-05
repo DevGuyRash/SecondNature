@@ -128,7 +128,7 @@ The design above is being built in small slices, each landing on `main` with pas
 | Lua moved to `SecondNature/`, feature registry, switches, hooks | registry and hooks landed for Autopilot (`Core/Runtime/Boot`, `Autopilot/Feature.lua`); switches pending the settings slice |
 | Core Lang, Runtime, Data | not yet |
 | Core UI | not yet |
-| Logistics on the core | not yet |
+| Logistics on the core | landed: `Logistics/` (its places and item finding stay in the module until the next slice), no migration from the former mod |
 | Core Items and World shared by Autopilot and Logistics | not yet |
 | Core Safety; Defense on the core; fight or flee as a ladder rung | not yet |
 | Map on the core; world memory shared | not yet |

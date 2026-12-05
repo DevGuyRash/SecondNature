@@ -42,4 +42,15 @@ S.check(Tables.list(source) ~= source, "list of a Lua array is a copy")
 S.same(Tables.list({size = function() error("java") end}), {}, "list whose size throws")
 local halfBroken = {size = function() return 3 end, get = function(_, i) if i == 1 then error("java") end return i end}
 S.same(Tables.list(halfBroken), {0, 2}, "list skips an entry whose get throws")
+-- size: a Java list's size (a Java Integer), a Lua array's length, 0 for nil, a throwing list and a bad size.
+S.eq(Tables.size(javaList("a", "b")), 2, "size of a Java list")
+S.eq(Tables.size({"x", "y", "z"}), 3, "size of a Lua array")
+S.eq(Tables.size(nil), 0, "size of nil")
+S.eq(Tables.size({size = function() error("java") end}), 0, "size of a list whose size throws")
+S.eq(Tables.size({size = function() return "x" end}), 0, "size that is not a number")
+-- pack: the count survives a nil in the middle.
+local packed = Tables.pack(1, nil, 3, nil)
+S.eq(packed.n, 4, "pack counts every argument")
+S.eq(packed[3], 3, "pack keeps the positions")
+S.eq(Tables.pack().n, 0, "pack of nothing")
 print("PASS core/lang/tables")

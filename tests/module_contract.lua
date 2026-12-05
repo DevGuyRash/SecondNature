@@ -105,7 +105,13 @@ local GAME_FILES = { "Fluids/ISFluidContainer", "Fluids/ISFluidTransferAction", 
     "TimedActions/ISTakeWaterAction", "TimedActions/ISTimedActionQueue", "TimedActions/ISWaitWhileGettingUp",
     "TimedActions/ISWearClothing", "TimedActions/LSApplyPerfumeAction", "TimedActions/WalkToTimedAction",
     "Vehicles/TimedActions/ISPathFindAction", "XpSystem/ISUI/ISCharacterInfo", "XpSystem/ISUI/ISHealthPanel",
-    "XpSystem/ISUI/ISSkillProgressBar", "ISUI/ISLabel", "ISUI/ISPanelJoypad", "ISUI/ISRichTextPanel", "ISUI/ISTextEntryBox" }
+    "XpSystem/ISUI/ISSkillProgressBar", "ISUI/ISLabel", "ISUI/ISPanelJoypad", "ISUI/ISRichTextPanel", "ISUI/ISTextEntryBox",
+    -- Logistics' files are loaded too (every client file is), and ask the game for these:
+    "ISUI/ISInventoryPane", "TimedActions/ISInventoryTransferUtil", "TimedActions/ISUnequipAction", "TimedActions/ISEquipWeaponAction",
+    "TimedActions/ISClothingExtraAction", "TimedActions/ISAddTakeDispenserBottle", "Entity/TimedActions/ISHandcraftAction",
+    "Vehicles/TimedActions/ISUnlockVehicleDoor", "Vehicles/TimedActions/ISSwitchVehicleSeat", "Vehicles/TimedActions/ISOpenVehicleDoor",
+    "Vehicles/TimedActions/ISLockVehicleDoor", "Vehicles/TimedActions/ISLockDoors", "Vehicles/TimedActions/ISExitVehicle",
+    "Vehicles/TimedActions/ISEnterVehicle", "Vehicles/TimedActions/ISCloseVehicleDoor" }
 local stubbed = {}
 for _, name in ipairs(GAME_FILES) do stubbed[name] = true end
 package.loaders[#package.loaders + 1] = function(name)
@@ -183,7 +189,7 @@ print("PASS loading every client file subscribes only the runtime's own boot eve
 -- Autopilot off: the world starts and nothing of it is registered -------------------------------------------------------
 local Boot = require "SecondNature/Core/Runtime/Boot"
 local Features = require "SecondNature/Core/Runtime/Features"
-Boot.switch = function(id) return id ~= "autopilot" end
+Boot.switch = function() return false end   -- (every module off: this suite is Autopilot's; the others have tests/logistics/module_contract.lua)
 fire("OnGameBoot")
 fire("OnInitWorld")
 eq(Features.on("autopilot"), false, "switched off")
@@ -197,7 +203,7 @@ unchanged("Autopilot off")
 print("PASS with Autopilot off no handler, wrapper or menu entry is registered")
 
 -- The game has booted and no world has started: Rejoin's menu hooks exist, and nothing else of the module ------------
-Boot.switch = function() return true end
+Boot.switch = function(id) return id == "autopilot" end
 fire("OnGameBoot")
 local menu = counts()
 local rejoinOnly = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
@@ -215,7 +221,7 @@ eq(Features.on("autopilot"), false, "and the module is not installed")
 print("PASS after OnGameBoot alone only Rejoin's menu hooks exist")
 
 -- Autopilot on: every former registration, once -------------------------------------------------------------------------
-Boot.switch = function() return true end
+Boot.switch = function(id) return id == "autopilot" end
 fire("OnGameBoot")
 fire("OnInitWorld")
 eq(Features.on("autopilot"), true, "switched on")
@@ -332,7 +338,7 @@ end
 print("PASS a mod that wraps at game start stays outside Second Nature's wrapper")
 
 -- Switched off again at the next world: its handlers go, its wrappers pass straight through ---------------------------
-Boot.switch = function(id) return id ~= "autopilot" end
+Boot.switch = function() return false end   -- (every module off: this suite is Autopilot's; the others have tests/logistics/module_contract.lua)
 fire("OnInitWorld")
 c = counts()
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "switched off again: " .. name) end

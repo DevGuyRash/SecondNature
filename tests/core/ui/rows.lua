@@ -193,7 +193,7 @@ local ok = pcall(function() D.click(list, 100, list.layout[1].y + 5) end)
 check(ok, "a row that throws is caught")
 S.pass("rows: clicks, ticks, right click, failing rows")
 
--- A list-level handler for rows with no run of their own (LootBox's list).
+-- A list-level handler for rows with no run of their own (the former Logistics' list).
 local chosen
 list = fresh(300, 200, { onRun = function(row) chosen = row.title end })
 list:setRows({ { title = "Row A" }, { kind = "head", text = "H" }, { title = "Row B", run = function() chosen = "own" end } })

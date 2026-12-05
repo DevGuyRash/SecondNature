@@ -28,7 +28,7 @@
 -- {x, y, w, h, target} whose target's `onClick(target)` runs on a click; `click = true` makes the row itself clickable.
 --
 -- Built from Autopilot's Rows (declarative kinds, measure and draw), KnoxAtlas's Rows (keyboard, controller, per-row
--- menus, reorder) and LootBox's K.list (check, icon, heading, empty text).
+-- menus, reorder) and the former Logistics' K.list (check, icon, heading, empty text).
 require "ISUI/ISPanelJoypad"
 require "ISUI/ISToolTip"
 local Theme = require "SecondNature/Core/UI/Theme"

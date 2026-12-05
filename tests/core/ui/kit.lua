@@ -563,6 +563,47 @@ do
     eq(slots, 0, "no controller slot is invented for a keyboard player")
 end
 
+-- Split screen: the keyboard is one player's ---------------------------------------------------------------------------------------------------------
+do
+    reset()
+    local Body = require "SecondNature/Core/Body/Body"
+    Body.clear()
+    local function survivor(i) return { isDead = function() return false end, getPlayerNum = function() return i end, isLocalPlayer = function() return true end } end
+    local people = { [0] = survivor(0), [1] = survivor(1) }
+    local savedSpecific, savedActive = getSpecificPlayer, getNumActivePlayers
+    function getSpecificPlayer(i) return people[i] end
+    function getNumActivePlayers() return 2 end
+    D.controller(1)     -- player 2 is on a controller; player 1 has the keyboard and the mouse
+    local function make(num, id, ran)
+        local list
+        local w = Kit.window({ id = id, player = num, width = 520, height = 380, geometry = { load = function() return nil end, save = function() end },
+            build = function(win, body) list = Kit.rows(body, { player = num }); win:setList(list)
+                list:setRows({ { title = "Approve", run = function() ran[#ran + 1] = num end } }) end,
+            layout = function(win, body, w2, h) Kit.place(list, 0, 0, w2, h) end })
+        return w, function() return list end
+    end
+    local ran = {}
+    local pad = make(1, "test.splitpad", ran)
+    pad:show()
+    eq(Rows.focused, nil, "a window of a controller player does not take the keyboard")
+    check(JoypadState.players[2].focus == pad, "it takes that player's controller")
+    -- The keyboard player's Return is not the controller player's.
+    Rows.focused = pad.list
+    eq(D.key(Keyboard.KEY_RETURN), false, "Return from the keyboard is not taken by another player's window")
+    eq(#ran, 0, "and approves nothing in it")
+    eq(pad:attended(), false, "such a window is not attended by the keyboard")
+    pad:close()
+    local own = make(0, "test.splitown", ran)
+    own:show()
+    check(Rows.focused == own.list, "a window of the keyboard's player takes it")
+    check(D.key(Keyboard.KEY_RETURN), "and Return is its own")
+    eq(ran[1], 0, "so the keyboard player's Return runs their own row")
+    own:close()
+    getSpecificPlayer, getNumActivePlayers = savedSpecific, savedActive
+    Body.clear()
+    JoypadState.players = {}
+end
+
 -- Per-window guard sites ---------------------------------------------------------------------------------------------------------------------------
 do
     reset()

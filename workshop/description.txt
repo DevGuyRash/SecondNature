@@ -1,56 +1,54 @@
-Second Nature looks after your survivor: food, water, reading, rest, sleep, the toilet, washing and wounds. [b]Autopilot[/b] does it while you play or step away. With Lifestyle: Hobbies it also trains Meditation and Yoga for you, and at level 10 Autopilot keeps doing the looking after on its own. Lifestyle is optional; without it, right-click your survivor to start Autopilot.
-
-[h2]Jobs[/h2]
-[list]
-[*][b]Yoga[/b], [b]Meditation[/b] or [b]Yoga and Meditation[/b]: train toward level 10 with Lifestyle's own actions and XP, taking care breaks and resuming by itself.
-[*][b]Reach a moodle tier[/b]: practise until a Mindfulness or Zen tier is active, then stop.
-[*][b]Autopilot[/b]: look after the survivor without training. It works at any rank and is what a training job turns into at level 10.
-[*][b]Bags stay safe.[/b] When Lifestyle takes your bags off and the game would drop one, or standing loaded would cost endurance, only the fewest are placed on the floor first (a placed item is never cleaned up, a dropped one can be) and go back on when the job ends.
-[/list]
+Second Nature is one mod that looks after your survivor and your loot, in four modules. Switch any of them off on the one settings page, [b]Options > Mods > Second Nature[/b]; a module that is off adds nothing to the game. A [b]Look[/b] section sets text size and contrast for every window.
 
 [h2]Autopilot[/h2]
+Looks after your survivor while you play or step away, and trains skills.
 [list]
-[*][b]Knows whether you are there.[/b] While you play, a carried bite or sip fits between actions. Full care starts after 15 seconds without input by default. Select [i]I am going AFK[/i] to start it now. [i]Interrupt work for needs while away[/i] lets Autopilot stop queued work for care.
-[*][b]Danger in degrees.[/b] Being chased, touched or on fire: hands off. A zombie in view, a wound or a parked car: it stays where it is but still eats, drinks and bandages.
-[*][b]First aid.[/b] Wounds are treated in the order of the game's doctor menu, the most dangerous first: bleeding, glass and bullets, infections, deep wounds, fractures, burns and dirty dressings. Tweezers, disinfectant, needle and thread, a splint and clean or sterile dressings are fetched first, and stitches and splints come off when the game allows. Between wounds it washes dirty bandages and sterilizes clean ones with alcohol or by boiling them. Everything borrowed goes back where it came from.
-[*][b]One-click first aid.[/b] Treat one wound, or all of them, in one click from the Body tab or the Health tab's right-click menu, or replace a dressing with the clean one you choose. Everything it needs is fetched first.
-[*][b]Looks ahead.[/b] Shows how long known food and drink last in real time and what would go wrong first, warns you as you leave, and plays a sound only you hear when it cannot keep the survivor safe.
-[*][b]Water on the survivor.[/b] Keeps bottles, canteens and water bags full, worn or on a belt too; the game drinks from them by itself.
-[*][b]Sleeps in a bed[/b] in the same building and walks back.
-[*][b]Never quietly gives up.[/b] Only Stop or death ends it. Problems back off and retry, and it carries on after you load in again.
-[*][b]Diet goal.[/b] Auto keeps a healthy weight; or prefer high protein, more or fewer calories, low carb or low fat when choices are close.
-[*][b]Cooks.[/b] When only raw food is left, it cooks on a powered stove, oven, microwave (never anything metal) or propane grill, or, with no power, a fireplace, antique stove, charcoal grill or campfire that it fuels, lights and puts out. Each dish comes out cooked, never burnt, and the heat goes off with the last one. It makes every dish the game has from what is nearby, using the game's crafts too. Rotten food goes in only from Cooking 7, as the game allows. Tools go back to their cupboard, spoiling food cooks in the same batch, leftovers go into a powered fridge or freezer, and frozen food thaws ahead of the next meal.
-[*][b]Fires.[/b] Burns the least valuable fuel first (twigs and scrap before planks and logs), never books, money, clothes or keepsakes, and lights with any starter, petrol, or a notched plank and a stick.
-[*][b]When idle.[/b] Cooks spoiling food for XP (time to next level shown), eats before night, builds Mindfulness ahead, reads skill books.
-[*][b]With Auto All.[/b] While you are away, Autopilot can pause Train Reload for care and resume it afterward. Optional chores wait.
-[*][b]Last resort:[/b] plain unsafe water after a minute of Dying of Thirst with nothing clean left. It never eats rotten or poisonous food.
+[*][b]Care.[/b] Eats, drinks, treats wounds, rests, sleeps and fetches what it needs from nearby containers, then returns what it borrowed.
+[*][b]First aid.[/b] Treats wounds most dangerous first, fetches what each needs, washes or boils dirty bandages. One click from the Body tab or the Health tab.
+[*][b]Cooking.[/b] Cooks raw food on a stove, oven, microwave, grill or a fire it lights, and takes it out before it burns. Autocook watches any oven or microwave.
+[*][b]Training.[/b] With Lifestyle: Hobbies, Yoga and Meditation to level 10 with its own actions and XP. Also Reloading and reaching a Mindfulness or Zen tier.
+[*][b]Looks ahead.[/b] Shows how long known food and drink last and warns you as you leave.
+[*][b]Danger in degrees.[/b] Chased or on fire: hands off. A zombie in view: it stays put but still eats, drinks and bandages.
+[*][b]Window and HUD.[/b] Press [b]0[/b] for the window: Now, Body, Supplies, Kitchen, Log, Guide, HUD, Settings. An on-screen Vitals panel and body figure show every stat, moodle and skill, with wound badges.
+[*][b]Rejoin.[/b] Rejoins your last server after a countdown you can cancel. Never after a kick or ban.
+[*][b]Never quietly gives up.[/b] Only Stop or death ends it, and it carries on after you load in.
 [/list]
-Each of these has a switch under Settings > Autopilot.
+Right-click the ground, open Lifestyle's Wellness menu and choose Second Nature. Without Lifestyle, right-click your survivor.
 
-[h2]Body, food and health at a glance[/h2]
+[h2]Logistics[/h2]
 [list]
-[*][b]Body tab.[/b] Wounds, nutrition, moodles and what is coming up, read live from the game: each wound's next step and the item it needs; the weight on the game's own weight bands and its trend; carbs, fat and protein with the multiplier on every stretch; every moodle showing, other mods' too, with when it changes; a timeline of what comes next, in game and real time.
-[*][b]Food tooltips.[/b] Its own tooltip for food: fresh, stale or rotten and when it turns, cooking and burning times measured as it heats, what eating it does in the game's numbers, and what it does to this survivor's weight and macros. A bait or lure lists the fish it brings in and each one's share of the catch, for your Fishing level.
-[*][b]Autocook.[/b] Right-click an oven or microwave: set from the game's own knobs, each dish taken out the moment it is cooked, off once nothing is left to cook, never burnt. Stoves you turn on yourself are watched too.
-[*][b]On-screen HUD.[/b] Every stat, moodle and skill the game has, and the Knox infection, coloured as each worsens, beside a body figure with a health bar and wound badges (right-click to treat one or all). Hold to move, drag to resize, fold or reorder groups; its own settings window.
-[*][b]Rejoin.[/b] On the main menu, or when a server goes away, it rejoins the last server with the same account after a countdown you can cancel. Never after a kick or ban.
-[*][b]Health tab.[/b] A Second Nature button, the weight trend, and treat, dress and treat all on each body part's right-click menu.
-[*][b]Timers on hover.[/b] Zen and Mindfulness show how long the tier lasts and whether a meditation holds it; Strength and Fitness show when going untrained next costs XP.
+[*][b]Jobs.[/b] Loot runs and hauling between containers, rooms, buildings, vehicles and the floor, with a plan page, saved setups and a job bar. [b]F7[/b] shows the current job or opens the planner.
+[*][b]Storage.[/b] Labels on containers, where each kind of item belongs, putting things away when you come home, remembered bins.
+[*][b]Inventory tools.[/b] Smart Take, Match, Condense, Put Away, and keyboard scrolling of the pane under the pointer.
+[*][b]Item card.[/b] Everything the game knows about an item, plus where your labels say it goes.
+[*][b]Pouring and eating.[/b] Pour between vessels, fill from fixtures, eat or drink until full.
 [/list]
 
-[h2]How to use[/h2]
-Right-click the ground, open Lifestyle's [b]Wellness[/b] menu and choose [b]Second Nature[/b], or press [b]0[/b] for the window. While a job runs, right-click your survivor for Stop, Switch and I am going AFK.
+[h2]Defense[/h2]
+[list]
+[*][b]Keeps your survivor unbitten.[/b] It fights, runs, hides, shelters, climbs and uses windows and doors, on a key or by itself.
+[*][b]Insert[/b] takes control and gives it back. Holding a movement key or aiming gives it back too. A status line and a ground ring show what it sees.
+[*][b]Automatic takeover[/b] when you are asleep or away, busy or idle, or on any danger. Never while you drive. You choose how hard it fights back.
+[*][b]Never stalls the game.[/b] It works in small slices with a short share of each frame, even with a crowd of zombies.
+[/list]
 
-The window has [b]Now[/b] (what it is doing and why), [b]Body[/b] (wounds, nutrition, what is coming up), [b]Supplies[/b] (what it knows of nearby), [b]Kitchen[/b] (every stove, grill and fire nearby and what it needs, food, fridges and freezers), [b]Log[/b] (recent decisions and Copy report), [b]Guide[/b], [b]HUD[/b] and [b]Settings[/b]. Drag a corner to resize; double-click it to fit.
+[h2]Map[/h2]
+[list]
+[*][b]Search[/b] the world map for items, recipes, vehicles, rooms, buildings, streets, saved places and routes, with filters and an explanation of each result.
+[*][b]Memory.[/b] What your survivor saw in each container, what changed since, reminders, a watch list and restock estimates.
+[*][b]Routes and trips.[/b] Multi-stop routes, fuel and daylight checks, a trip strip while driving, vehicle memory.
+[*]Places and routes can be exported and imported.
+[/list]
 
-Under Supplies, choose how far to look: inventory, within reach, or a walk. The default covers connected rooms and floors indoors or 10 tiles outdoors. Borrowed items go back where they came from.
-
-[h2]Logs[/h2]
-Decisions, containers and the survivor's state go to [i]Zomboid/Lua/SecondNature/autopilot/log-N.txt[/i]. If something goes wrong, use Copy report in the Log tab and include it in your report.
+[h2]Settings and key bindings[/h2]
+Module switches at the top, then Look, then a section for each module. Every key binding is here. Defaults: [b]0[/b] Autopilot window, [b]F7[/b] Logistics job, [b]Insert[/b] Defense. The Map key and the HUD key are unassigned.
 
 [h2]Requirements and multiplayer[/h2]
-Project Zomboid Build 42.22+. Yoga and Meditation also need [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858]Lifestyle: Hobbies by Angry[/url] with Wellness enabled; Autopilot works without it. Tested on 42.22.2 with Lifestyle 0.4.0.3. No Lifestyle files are bundled.
+Project Zomboid Build 42.22+. Yoga, Meditation and Mindfulness also need [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858]Lifestyle: Hobbies by Angry[/url] with Wellness enabled; everything else works without it. Tested on 42.22.2 with Lifestyle 0.4.0.3. No Lifestyle files are bundled.
 
-Client Lua plus one small shared file (door and car actions that re-check on a server). On a server it must normally be in the mod list (LuaBuddy loads it without the re-check); the server's rules and, with Lifestyle, its own requirements apply.
+Client Lua plus one small shared file (door and car actions that re-check on a server). It needs no server setup. On a server it should normally be in the mod list (LuaBuddy loads it without the re-check). The server's rules apply.
 
-Mod ID: SecondNature. Coming from the old AutoMindful item? It has been replaced by this one. Subscribe here, then in your save's mods (Load, select the save, More, Mods) turn on Second Nature in place of the missing AutoMindful. Settings and progress carry over. Servers: Mods=SecondNature with this item in WorkshopItems.
+[h2]Your data[/h2]
+Settings, saved data and logs stay on your computer, in Zomboid/Lua/SecondNature/. Nothing is sent anywhere. For a problem, use Copy report in the Log tab.
+
+Mod ID: SecondNature. Servers: Mods=SecondNature, with this item in WorkshopItems.

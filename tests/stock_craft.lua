@@ -332,7 +332,8 @@ end)
 -- The lead-in over the installed recipes ------------------------------------------------------------------------------------------
 
 -- A forge that makes the two coin-loop recipes, in reach, in place of Stations (which looks at the iso world).
-local forge = {title = "Primitive Forge", bench = {makes = {Forge_Coins = true, Forge_Gold_Sheet = true, Forge_Silver_Sheet = true}}, object = {}}
+local forge = {title = "Primitive Forge", bench = {makes = {Forge_Coins = true, Forge_Gold_Sheet = true, Forge_Silver_Sheet = true, Forge_Bar_Half = true}},
+    object = {}}
 local realStations = package.loaded["SecondNature/Autopilot/Stations"]
 local standIn = {near = function() return {forge} end, reach = function() return true end, claim = function() return true end,
     release = function() end, distance = function() return 0 end,
@@ -359,12 +360,17 @@ local function take(player, fullType, n)
     end
 end
 -- The loops' choice now (a skill that trains from loops only), for a plan that has made `made` (full type -> count).
-local function pick(player, made)
+-- A plan that has run `loops` (key -> {count, ran, verified}) is part way through them.
+local optIn = false
+local realOptions = package.loaded["SecondNature/Autopilot/Options"]
+local function pick(player, made, loops, all)
     CraftKit.reset()
     package.loaded["SecondNature/Autopilot/Stations"] = standIn
-    local ok, setup, why = pcall(CraftKit.choose, {player = player, level = 1, cache = {}, plan = {made = made or {}}, state = {loans = {}}}, "Blacksmith",
-        {loopsOnly = true})
-    package.loaded["SecondNature/Autopilot/Stations"] = realStations
+    package.loaded["SecondNature/Autopilot/Options"] = {craftKeepsakes = function() return optIn end, awayMs = function() return math.huge end}
+    local ok, setup, why = pcall(CraftKit.choose, {player = player, level = 1, cache = {}, plan = {made = made or {}, loops = loops}, state = {loans = {}}},
+        "Blacksmith", {loopsOnly = not all})
+    package.loaded["SecondNature/Autopilot/Stations"], package.loaded["SecondNature/Autopilot/Options"] = realStations, realOptions
+    optIn = false
     assert(ok, setup)
     return setup, why
 end
@@ -390,7 +396,7 @@ test("lead-in: gold scrap becomes the sheet the coin loop begins with; the loop 
     take(player, "Base.GoldSheet", 1)
     give(player, "Base.GoldCoin", 10)
     take(player, "Base.Charcoal", 1)
-    setup = pick(player)
+    setup = pick(player, {["Base.GoldCoin"] = 10})
     assert(setup and setup.rec.name == "Forge_Gold_Sheet" and setup.loop, tostring(select(2, pick(player))))
     local anchor = setup.crafts[1].anchor
     assert(anchor:getFullType() == "Base.GoldCoin", "the loop's step starts from the coin, not the scrap: " .. anchor:getFullType())
@@ -401,7 +407,7 @@ test("lead-in: the last five scrap stay, and a favourite or held piece is never 
     local player = smith()
     give(player, "Base.GoldScrap", 14)
     local setup, why = pick(player)
-    assert(setup == nil and why:find("needs 10 GoldCoin of one kind (or GoldScrap to start)", 1, true), "no lead-in with 14 scrap: " .. tostring(why))
+    assert(setup == nil and why:find("needs 10 GoldCoin of one kind (or 15 GoldScrap to start)", 1, true), "no lead-in with 14 scrap: " .. tostring(why))
     -- 15 is enough...
     give(player, "Base.GoldScrap", 1)
     assert(pick(player) ~= nil, "15 scrap")
@@ -432,7 +438,10 @@ test("lead-in: jewellery becomes scrap and the scrap a sheet, a few steps deep, 
     give(player, "Base.Pliers")
     give(player, "Base.BellyButton_RingGold", 15)
     local made = {}
+    -- Rings are jewellery, a keepsake: a loop's lead-in uses them up only when the player allows it.
+    assert(pick(player) == nil, "a ring is not material")
     for turn = 1, 10 do
+        optIn = true
         local setup = pick(player, made)
         assert(setup and setup.rec.name == "Scrap_Gold_Jewellery" and setup.lead and not setup.loop,
             "turn " .. turn .. ": " .. (setup and setup.rec.name or "nothing"))
@@ -441,18 +450,21 @@ test("lead-in: jewellery becomes scrap and the scrap a sheet, a few steps deep, 
         made["Base.GoldScrap"] = (made["Base.GoldScrap"] or 0) + 1
     end
     assert(have(player, "Base.BellyButton_RingGold") == 5 and have(player, "Base.GoldScrap") == 10, "five rings kept, ten scrap made")
+    optIn = true
     local setup = pick(player, made)
     assert(setup and setup.rec.name == "Forge_Gold_Sheet" and setup.lead, setup and setup.rec.name or "nothing")
     take(player, "Base.GoldScrap", 10)
     take(player, "Base.Charcoal", 1)
     give(player, "Base.GoldSheet")
     made["Base.GoldScrap"] = 0
+    optIn = true
     setup = pick(player, made)
     assert(setup and setup.rec.name == "Forge_Coins@Base.GoldCoin" and setup.loop, setup and setup.rec.name or "nothing")
     -- Not with ten rings: only five may go.
     local few = smith()
     give(few, "Base.Pliers")
     give(few, "Base.BellyButton_RingGold", 10)
+    optIn = true
     assert(pick(few) == nil, "ten rings leave the last five: five scrap cannot be a sheet")
 end)
 
@@ -460,11 +472,149 @@ test("lead-in: the row says what the lead-in still lacks, and what the loop lack
     -- Rings and charcoal but no tool to scrap them (item 1 of the saws and pliers, kept): the lead-in lacks the tool, and the row says so.
     local player = smith()
     give(player, "Base.BellyButton_RingGold", 15)
+    optIn = true
     local setup, why = pick(player)
     assert(setup == nil and why:find("needs", 1, true) and why:find("SmallSaw", 1, true), tostring(why))
+    -- Smithing keeps its straight crafts (no loopsOnly): the row says the same, and the scrap it would take: ten and the last five.
+    local smithing = smith()
+    give(smithing, "Base.GoldScrap", 14)
+    setup, why = pick(smithing, nil, nil, true)
+    assert(setup == nil and why:find("15 GoldScrap", 1, true), tostring(why))
     -- With the pliers the same rings are a lead-in: nothing is said to be lacking.
     give(player, "Base.Pliers")
+    optIn = true
     assert(pick(player) ~= nil)
+end)
+
+test("a cycle under way keeps its materials: the coin loop does not take the sheet a gold cup loop has just made", function()
+    -- The cup loop (Scrap_Gold_Object: a cup to ten scrap; Forge_Gold_Sheet: ten scrap to a sheet; Forge_Cup: a sheet to a cup), one of each a cycle,
+    -- has scrapped the cup and forged the sheet: Forge_Cup is next. The coin loop (Forge_Coins on that very sheet) is as good a loop by its
+    -- cost, and first by name, but the cycle under way goes on.
+    local cupLoop = "Forge_Cup@Base.GoldCup+Forge_Gold_Sheet+Scrap_Gold_Object"
+    local player = smith({charcoal = 12})
+    player.levels.Blacksmith = 3
+    world.known.Forge_Cup = true
+    forge.bench.makes.Forge_Cup = true
+    give(player, "Base.GoldSheet")
+    local loops = {[cupLoop] = {count = 2, verified = true, base = {}, ran = {Scrap_Gold_Object = 1, Forge_Gold_Sheet = 1}}}
+    local setup = pick(player, {["Base.GoldSheet"] = 1}, loops)
+    assert(setup and setup.loop and setup.loop.key == cupLoop and setup.rec.name == "Forge_Cup@Base.GoldCup", setup and (setup.rec.name .. " " .. tostring(setup.loop and setup.loop.key)) or "nothing")
+    -- Between cycles (every step has run as often as the others) the coin loop is free to begin on the sheet.
+    loops[cupLoop].ran = {Scrap_Gold_Object = 1, Forge_Gold_Sheet = 1, ["Forge_Cup@Base.GoldCup"] = 1}
+    setup = pick(player, {["Base.GoldSheet"] = 1}, loops)
+    assert(setup and setup.loop and setup.loop.key == "Forge_Coins@Base.GoldCoin+Forge_Gold_Sheet", setup and setup.rec.name or "nothing")
+    forge.bench.makes.Forge_Cup = nil
+end)
+
+test("a loop never gives back what its own steps keep: the tongs loop is not a loop, and no loop makes a tool its own steps keep", function()
+    -- ExtractIronFromMediumItem takes item 1 tags[base:smeltableironmedium] (Base.Tongs among them) mode:destroy, and Forge_Tongs makes Base.Tongs
+    -- while Forge_Bar_Quarter_From_Chunk keeps item 1 tags[base:tongs]: a loop of them would smelt the tongs it works with.
+    local byKey = {}
+    for _, loop in ipairs(CraftKit.loops()) do byKey[loop.key] = loop end
+    assert(not byKey["ExtractIronFromMediumItem+Forge_Bar_Quarter_From_Chunk@Base.IronBarQuarter+Forge_Tongs"], "the tongs loop")
+    for _, loop in ipairs(CraftKit.loops()) do
+        local kept = {}
+        for _, rec in ipairs(loop.recs) do for kind in pairs(rec.tools) do kept[kind] = true end end
+        for _, rec in ipairs(loop.recs) do
+            for _, output in ipairs(rec.outputs) do assert(not kept[output.type], loop.key .. " makes the tool " .. output.type) end
+        end
+    end
+end)
+
+test("bar loops with weighted inputs: two halves are the four of a bar, and a quarter the default result of its half", function()
+    -- Forge_Bar: item 4 charcoal, item 4 [Base.IronChunk;Base.SteelChunk;Base.IronBarQuarter;Base.SteelBarQuarter;2:Base.IronBarHalf;2:Base.SteelBarHalf]
+    -- mappers[metalType]: four chunks or quarters, or two halves, make a bar; itemMapper metalType names IronBar three times (chunk, quarter, half).
+    local bar = kit.byName["Forge_Bar@Base.IronBar"]
+    assert(bar and bar.slots[2].count == 4 and bar.slots[2].per["Base.IronBarHalf"] == 2 and #bar.slots[2].types == 3 and bar.outputs[1].type == "Base.IronBar",
+        "iron bar: chunks, quarters and halves")
+    assert(CraftKit.takes(bar.slots[2], "Base.IronBarHalf") == 2 and CraftKit.takes(bar.slots[2], "Base.IronChunk") == 4)
+    -- Cut_Iron_Bar_Halves (bar to 2 halves, no XP) and Forge_Bar (2 halves and 4 charcoal to a bar, Blacksmith 10): one of each, 4 charcoal.
+    local byKey = {}
+    for _, loop in ipairs(CraftKit.loops()) do byKey[loop.key] = loop end
+    local halves = byKey["Cut_Iron_Bar_Halves@Base.IronBarHalf+Forge_Bar@Base.IronBar"]
+    assert(halves and halves.repeats[1] == 1 and halves.repeats[2] == 1 and halves.uses == 4 and halves.xp.Blacksmith == 10, "halves loop")
+    -- Cut_Iron_Bar_Quarters (a half to 2 quarters: IronBarQuarter = IronBarHalf, default IronBarQuarter) and Forge_Bar_Half (2 charcoal and 2 chunks or
+    -- quarters to a half; the iron half is the default result, so quarters make it): one of each, 2 charcoal.
+    local half = kit.byName["Forge_Bar_Half@Base.IronBarHalf"]
+    assert(#half.slots[2].types == 2 and half.slots[2].types[1] == "Base.IronChunk" and half.slots[2].types[2] == "Base.IronBarQuarter", "chunks, and quarters by the default")
+    local quarters = byKey["Cut_Iron_Bar_Quarters@Base.IronBarQuarter+Forge_Bar_Half@Base.IronBarHalf"]
+    assert(quarters and quarters.repeats[1] == 1 and quarters.repeats[2] == 1 and quarters.uses == 2 and quarters.xp.Blacksmith == 10, "quarters loop")
+    -- The steel half has two lines (chunk and quarter): both are inputs.
+    local steel = kit.byName["Forge_Bar_Half@Base.SteelBarHalf"]
+    assert(#steel.slots[2].types == 2 and steel.slots[2].types[1] == "Base.SteelChunk" and steel.slots[2].types[2] == "Base.SteelBarQuarter")
+    -- What the balance takes for each slot: the halves the first step makes, the bar the second makes.
+    assert(halves.picks[1][1] == "Base.IronBar" and halves.picks[2][2] == "Base.IronBarHalf", "picks")
+end)
+
+test("a loop step supplies the inputs the balance chose: the quarters, never the chunks that lie first", function()
+    -- CutBar (half to 2 quarters, MetalWelding 1, a torch and a welding mask) and Forge_Bar_Half (2 charcoal, 2 chunks or quarters to a half): the steel
+    -- loop. 5 chunks lie in the pack before the 2 quarters; the game would fill the furnace's slot from the chunks.
+    local player = smith({charcoal = 9})
+    player.levels.MetalWelding = 1
+    give(player, "Base.BlowTorch")
+    for _, item in ipairs(player.inventory.items) do if item.fullType == "Base.BlowTorch" then item.uses, item.kind = 20, "DrainableComboItem" end end
+    give(player, "Base.WeldingMask")
+    give(player, "Base.SteelBarHalf")
+    give(player, "Base.SteelChunk", 5)
+    give(player, "Base.SteelBarQuarter", 2)
+    local loops = {}
+    local setup = pick(player, {["Base.SteelBarHalf"] = 1}, loops)
+    assert(setup and setup.loop and setup.loop.key == "CutBar@Base.SteelBarQuarter+Forge_Bar_Half@Base.SteelBarHalf" and setup.rec.name == "Forge_Bar_Half@Base.SteelBarHalf",
+        setup and setup.rec.name or "nothing")
+    local _, inputs = setup.crafts[1].make(player, {player.inventory})
+    local kinds = {}
+    for _, input in ipairs(inputs or {}) do kinds[input:getFullType()] = (kinds[input:getFullType()] or 0) + 1 end
+    assert(kinds["Base.SteelBarQuarter"] == 2 and not kinds["Base.SteelChunk"], "the two quarters, no chunk")
+end)
+
+test("loops and lead-ins leave tools, cookware and keepsakes alone unless the player allows it", function()
+    -- A gold cup is cookware: Scrap_Gold_Object would scrap it (ten scrap), a loop would forge it again, but it is the survivor's own cup.
+    local function cupOwner()
+        local player = smith({charcoal = 12})
+        player.levels.Blacksmith = 3
+        world.known.Forge_Cup = true
+        give(player, "Base.GoldCup")
+        give(player, "Base.Saw")
+        return player
+    end
+    forge.bench.makes.Forge_Cup = true
+    assert(pick(cupOwner()) == nil, "the cup is not material")
+    optIn = true
+    local setup = pick(cupOwner())
+    assert(setup and setup.rec.name == "Scrap_Gold_Object" and setup.loop and setup.loop.key == "Forge_Cup@Base.GoldCup+Forge_Gold_Sheet+Scrap_Gold_Object",
+        setup and setup.rec.name or "nothing")
+    -- What the plan made itself is its own: a cup the cup loop has forged is scrapped for the next cycle.
+    local own = cupOwner()
+    local made = {["Base.GoldCup"] = 1}
+    setup = pick(own, made)
+    assert(setup and setup.rec.name == "Scrap_Gold_Object", "the plan's own cup")
+    forge.bench.makes.Forge_Cup = nil
+    -- Every kind of what a loop takes up that is not material (a tool some recipe keeps; a category that is not Material) is a keepsake, from the scripts.
+    assert(CraftKit.keepsake("Base.Tongs") and CraftKit.keepsake("Base.SmallPunchSet") and CraftKit.keepsake("Base.GoldCup") and CraftKit.keepsake("Base.BellyButton_RingGold")
+        and CraftKit.keepsake("Base.EmptySandbag"), "tools, cookware, jewellery, containers")
+    assert(not CraftKit.keepsake("Base.GoldScrap") and not CraftKit.keepsake("Base.IronChunk") and not CraftKit.keepsake("Base.SteelBar") and not CraftKit.keepsake("Base.GoldSheet"),
+        "metal is material")
+end)
+
+test("a lead-in runs only when its fuel and a whole first cycle's are there: 15 scrap and 7 charcoal begin nothing, 8 do", function()
+    -- The lead-in burns 1 charcoal, the cycle 2 (a coin forge, a sheet forge), and the last 5 stay: 8.
+    local short = smith({charcoal = 7})
+    give(short, "Base.GoldScrap", 15)
+    assert(pick(short) == nil, "7 charcoal")
+    local enough = smith({charcoal = 8})
+    give(enough, "Base.GoldScrap", 15)
+    local setup = pick(enough)
+    assert(setup and setup.lead and setup.rec.name == "Forge_Gold_Sheet", setup and setup.rec.name or "nothing")
+end)
+
+test("a lead-in never melts the coins the loop would use: five coins are not made into scrap", function()
+    -- Scrap_Smallest_Gold_Object makes 1 scrap of a gold coin (a keepsake the player has allowed): the scrap would be for the very slot the coins are counted for.
+    local player = smith({charcoal = 12})
+    give(player, "Base.GoldCoin", 5)
+    give(player, "Base.Saw")
+    optIn = true
+    local setup, why = pick(player)
+    assert(setup == nil, setup and setup.rec.name or "")
 end)
 
 print("PASS " .. passes .. " installed craft cases")

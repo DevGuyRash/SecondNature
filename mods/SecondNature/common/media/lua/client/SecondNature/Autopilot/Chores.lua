@@ -171,8 +171,9 @@ end
 -- made: not known, not skilled, something missing. Also the items it would use up and the tools it keeps. surface: the
 -- recipe is an any-surface craft, which the game starts beside a table or counter within two tiles: true finds one (nil when there
 -- is none), an object is the one already found. station: {bench, object} for a recipe made at a station (the game then checks that
--- the station makes it and that the survivor stands within its reach).
-function Chores.logic(player, recipe, anchor, containers, surface, station)
+-- the station makes it and that the survivor stands within its reach). chosen: {index, items} for the input slots whose items the caller
+-- picks (the game otherwise fills the rest of a slot from whatever its containers hold first).
+function Chores.logic(player, recipe, anchor, containers, surface, station, chosen)
     local logic = read(function() return HandcraftLogic.new(player, station and station.bench or nil, station and station.object or nil) end, nil)
     if not logic then return nil end
     if surface then
@@ -187,6 +188,13 @@ function Chores.logic(player, recipe, anchor, containers, surface, station)
     logic:setRecipe(recipe)
     if not read(function() return logic:isRecipeAvailableForCharacter(recipe) end, false) then return nil end
     if anchor then logic:setRecipeFromContextClick(recipe, anchor) end
+    local scripts = chosen and #chosen > 0 and read(function() return recipe:getInputs() end, nil)
+    for _, row in ipairs(scripts and chosen or {}) do
+        local script = read(function() return scripts:get(row.index - 1) end, nil)
+        local items = ArrayList.new()
+        for _, item in ipairs(row.items) do items:add(item) end
+        if script and not read(function() return logic:setManualInputsFor(script, items) end, false) then return nil end
+    end
     if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
     local inputs = {}
     local all = read(function() return logic:getRecipeData():getAllInputItems() end, nil)

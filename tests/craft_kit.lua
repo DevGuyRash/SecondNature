@@ -68,32 +68,39 @@ end)
 
 -- ------------------------------------------------------------------ mapped outputs
 
-test("a recipe whose mapper picks its result is split into one variant a result, each with the mapped slot narrowed to that result's items", function()
-    -- Press: item 3 [Base.IronOre;Base.SteelOre;Base.Junk] mappers[kind] and a tool kept, item 2 mapper:kind, itemMapper kind {Base.IronBar = Base.IronOre,
-    -- Base.SteelBar = Base.SteelOre, default = Base.Slag}: Slag has no items of its own (it is what the mapper falls back on): no variant.
+test("a recipe whose mapper picks its result is split into one variant a result, each with the mapped slot narrowed to every item that makes it", function()
+    -- Press: item 3 [Base.IronOre;Base.SteelOre;Base.SteelIngot;Base.Junk] mappers[kind], a tool kept, item 2 mapper:kind, itemMapper kind {Base.IronBar =
+    -- Base.IronOre, Base.SteelBar = Base.SteelOre, Base.SteelBar = Base.SteelIngot, default = Base.Slag}. SteelBar is named by two lines: both count
+    -- (the game's own result-to-pattern lookup keeps the last). Junk is named by no line: it falls to the default, Slag.
     local defs = {
         {name = "Press", perks = {Carving = 7}, inHand = true,
-            slots = {{types = {"Base.IronOre", "Base.SteelOre", "Base.Junk"}, count = 3, line = "item 3 [Base.IronOre;Base.SteelOre;Base.Junk] mappers[kind],"},
+            slots = {{types = {"Base.IronOre", "Base.SteelOre", "Base.SteelIngot", "Base.Junk"}, count = 3,
+                line = "item 3 [Base.IronOre;Base.SteelOre;Base.SteelIngot;Base.Junk] mappers[kind],"},
                 {types = {"Base.Tongs"}, keep = true}},
             outputMapper = {count = 2, default = "Base.Slag", entrees = {{result = "Base.IronBar", pattern = {"Base.IronOre"}},
-                {result = "Base.SteelBar", pattern = {"Base.SteelOre"}}}}},
-        -- Two mapped outputs: not split (a variant could not say which result goes with which).
+                {result = "Base.SteelBar", pattern = {"Base.SteelOre"}}, {result = "Base.SteelBar", pattern = {"Base.SteelIngot"}}}}},
+        -- A vague output with no mapper: not split.
         {name = "Twice", perks = {}, inHand = true, slots = {{types = {"Base.A"}}}, vague = true},
     }
     W.install(T, defs)
     CraftKit.reset()
     local kit = CraftKit.catalog()
     local press = kit.byName.Press
-    assert(press.vague and #press.outputs == 0 and press.mapped.count == 2 and #press.mapped.results == 2, "the recipe itself stays vague")
-    assert(#kit.variants == 2 and kit.variants[1].name == "Press@Base.IronBar" and kit.variants[2].name == "Press@Base.SteelBar", "one a result with a pattern")
+    assert(press.vague and #press.outputs == 0 and press.mapped.count == 2 and #press.mapped.results == 3, "the recipe itself stays vague")
+    assert(#kit.variants == 3 and kit.variants[1].name == "Press@Base.IronBar" and kit.variants[2].name == "Press@Base.SteelBar"
+        and kit.variants[3].name == "Press@Base.Slag", "one a result, in the script's order, the default last")
     local iron = kit.byName["Press@Base.IronBar"]
     assert(iron.base == "Press" and not iron.vague and iron.recipe == press.recipe and iron.perks.Carving == 7 and iron.free)
     assert(#iron.outputs == 1 and iron.outputs[1].type == "Base.IronBar" and iron.outputs[1].count == 2 and iron.outputs[1].chance == 1)
     assert(#iron.slots[1].types == 1 and iron.slots[1].types[1] == "Base.IronOre" and iron.slots[1].count == 3 and iron.slots[2].keep)
     assert(iron.consumed["Base.IronOre"] and not iron.consumed["Base.SteelOre"] and not iron.consumed["Base.Junk"] and iron.tools["Base.Tongs"])
-    assert(#press.slots[1].types == 3, "the recipe's own slot is whole")
-    assert(kit.sources["Base.IronBar"][1] == iron and kit.sources["Base.SteelBar"][1] == kit.byName["Press@Base.SteelBar"] and not kit.sources["Base.Slag"])
-    assert(not kit.byName.Twice.mapped and #kit.variants == 2, "a recipe with a vague output of no mapper is not split")
+    local steel = kit.byName["Press@Base.SteelBar"]
+    assert(#steel.slots[1].types == 2 and steel.slots[1].types[1] == "Base.SteelOre" and steel.slots[1].types[2] == "Base.SteelIngot", "both lines")
+    local slag = kit.byName["Press@Base.Slag"]
+    assert(#slag.slots[1].types == 1 and slag.slots[1].types[1] == "Base.Junk", "what no line names resolves through the default")
+    assert(#press.slots[1].types == 4, "the recipe's own slot is whole")
+    assert(kit.sources["Base.IronBar"][1] == iron and kit.sources["Base.Slag"][1] == slag)
+    assert(not kit.byName.Twice.mapped and #kit.variants == 3, "a recipe with a vague output of no mapper is not split")
 end)
 
 test("loops are made of variants, and a loop's first cycle is judged by what it cycles, not by feedstock a slot also takes", function()

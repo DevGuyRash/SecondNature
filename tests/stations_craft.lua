@@ -667,11 +667,12 @@ end)
 
 if SecondNatureStockMedia then
     local stockDefs, stockItems = CW.scripts(SecondNatureStockMedia)
-    local wanted = {Forge_Coins = true, Forge_Gold_Sheet = true, Forge_Silver_Sheet = true, Scrap_Gold_Jewellery = true}
+    local wanted = {Forge_Coins = true, Forge_Gold_Sheet = true, Forge_Silver_Sheet = true, Scrap_Gold_Jewellery = true,
+        Scrap_Gold_Object = true, Forge_Cup = true}
     local function installStock()
         local defs = {}
         for _, def in ipairs(stockDefs) do if wanted[def.name] then defs[#defs + 1] = def end end
-        assert(#defs == 4, "the four installed recipes")
+        assert(#defs == 6, "the six installed recipes")
         world = CW.install(T, defs, stockItems)
         world.known = {}
         world.surface = {}
@@ -685,7 +686,7 @@ if SecondNatureStockMedia then
     local function smithy()
         reset()
         installStock()
-        station(104, 100, "Primitive Forge", {"Forge_Coins", "Forge_Gold_Sheet", "Forge_Silver_Sheet"})
+        station(104, 100, "Primitive Forge", {"Forge_Coins", "Forge_Gold_Sheet", "Forge_Silver_Sheet", "Forge_Cup"})
         local p = survivor({Blacksmith = 1})
         for _, kind in ipairs({"Base.SmithingHammer", "Base.Tongs"}) do add(p.inventory, kind) end
         return p
@@ -710,11 +711,20 @@ if SecondNatureStockMedia then
         assert(CraftKit.blocked(p, COIN_LOOP) == nil, "the loop was not set aside: " .. tostring(CraftKit.blocked(p, COIN_LOOP)))
     end)
 
+    local allowKeepsakes = false
+    Options.craftKeepsakes = function() return allowKeepsakes end
+
     test("installed recipes, Smithing: jewellery to scrap to sheet, then the coin loop, with the last five rings kept", function()
         local p = smithy()
         add(p.inventory, "Base.Pliers")
         add(p.inventory, CHARCOAL, 8)
         add(p.inventory, "Base.BellyButton_RingGold", 15)
+        -- Jewellery is a keepsake: by default no loop or lead-in uses it up.
+        start(p, "smithing")
+        until_(p, function() return false end, 120)
+        stopAll(p)
+        assert((world.crafts or 0) == 0 and count(p.inventory, "Base.BellyButton_RingGold") == 15, "rings left alone: " .. tostring(world.crafts))
+        allowKeepsakes = true
         start(p, "smithing")
         assert(until_(p, function() return (world.made.Forge_Gold_Sheet or 0) >= 2 end, 900), "chain: " .. reason(p) .. " made " .. tostring(world.made.Scrap_Gold_Jewellery))
         until_(p, function() return false end, 80)
@@ -723,6 +733,36 @@ if SecondNatureStockMedia then
         assert(world.made.Scrap_Gold_Jewellery == 10 and world.made.Forge_Gold_Sheet == 2 and world.made.Forge_Coins == 1, "crafts " .. tostring(world.crafts))
         assert(count(p.inventory, "Base.BellyButton_RingGold") == 5 and count(p.inventory, GOLD.scrap) == 0, "five rings kept, no scrap left")
         assert(count(p.inventory, GOLD.sheet) == 1 and count(p.inventory, CHARCOAL) == 5 and p.xpOf.Blacksmith == 25)
+        allowKeepsakes = false
+    end)
+
+    test("installed recipes, Smithing: a gold cup is a keepsake the loops leave alone, and spare tongs are never material", function()
+        local p = smithy()
+        p.levels.Blacksmith = 3 -- Forge_Cup: SkillRequired = Blacksmith:3, NeedToBeLearn = true (AutoLearnAll = Blacksmith:5)
+        world.known.Forge_Cup = true
+        add(p.inventory, "Base.GoldCup")
+        add(p.inventory, "Base.Tongs")
+        add(p.inventory, "Base.Saw")
+        add(p.inventory, CHARCOAL, 12)
+        start(p, "smithing")
+        until_(p, function() return false end, 150)
+        stopAll(p)
+        assert((world.crafts or 0) == 0 and count(p.inventory, "Base.GoldCup") == 1 and count(p.inventory, "Base.Tongs") == 2 and count(p.inventory, CHARCOAL) == 12,
+            "nothing made: " .. tostring(world.crafts))
+        -- Allowed, the cup loop scraps the cup, forges the sheet, and forges the cup again: the cup comes back.
+        allowKeepsakes = true
+        local order = {}
+        world.after = function(def) order[#order + 1] = def.name end
+        start(p, "smithing")
+        assert(until_(p, function() return (world.made.Forge_Cup or 0) >= 2 end, 900), "the cup loop: " .. reason(p))
+        stopAll(p)
+        allowKeepsakes = false
+        assert(count(p.inventory, "Base.Tongs") == 2, "tongs kept")
+        -- Two whole cycles of the cup loop (the cup scrapped, the sheet forged, the cup forged again): the coin loop, which could have minted
+        -- from the sheet between the steps, never began.
+        assert(world.made.Scrap_Gold_Object == 2 and world.made.Forge_Gold_Sheet == 2 and world.made.Forge_Cup == 2 and not world.made.Forge_Coins,
+            "the cycles finished before anything else: " .. table.concat(order, ","))
+        assert(count(p.inventory, "Base.GoldCup") == 1 and count(p.inventory, GOLD.scrap) == 0 and count(p.inventory, GOLD.sheet) == 0, "the cup is back")
     end)
 
     test("installed recipes, Smithing: a loop that begins from a sheet with scrap beside it uses the coins, not the scrap, and is not set aside", function()

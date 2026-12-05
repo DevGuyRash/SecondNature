@@ -645,6 +645,7 @@ function Views.settings(window)
     toggle(window, rows, "firstAidGlass", Theme.game("Item_Glass_Broken"))
     if Options.glassLoop() then choice(window, rows, "firstAidGlassHealth", Theme.moodle("health")) end
     choice(window, rows, "stationFuel", Theme.game("Item_Charcoal"))
+    toggle(window, rows, "craftKeepsakes", Theme.game("Item_Tongs"))
     -- Mechanics: the lowest chance, broken parts left on, and the repair only while they are.
     choice(window, rows, "mechanicsMinChance", Theme.game("Item_Wrench"))
     toggle(window, rows, "mechanicsKeepBroken", Theme.game("Item_EngineDoor"))

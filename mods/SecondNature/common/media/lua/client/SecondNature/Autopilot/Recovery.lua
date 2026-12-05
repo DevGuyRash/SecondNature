@@ -64,8 +64,7 @@ function Recovery.away(player) return Presence.level(Body.of(player)) == "away" 
 function Recovery.otherAutomation(player) return require("SecondNature/Core/Body/Control").external(Body.of(player)) end
 
 -- Milliseconds alone (Core/Body/Presence) before each kind of help may take over; supplies at hand and dying needs never wait.
-Recovery.waitMs = {posture = 10000, topUp = 10000, pressing = 5000, due = 15000, early = 30000, explore = 30000, sleep = 60000,
-    idle = 120000}
+Recovery.waitMs = {posture = 10000, topUp = 10000, pressing = 5000, due = 15000, early = 30000, explore = 30000, sleep = 60000, idle = 120000}
 Recovery.dangerQuietMs = Recovery.waitMs.idle -- optional work waits as long after the last danger as after the player
 
 function Recovery.setAway(player, state, away)
@@ -80,8 +79,7 @@ end
 function Recovery.permit(player, state, what, now, scouting)
     if not state.recovery then return true end
     if state.guard and not (scouting and state.guard.window) then return false end
-    if Recovery.away(player) then return true end
-    return Recovery.aloneMs(player, state, now) >= Recovery.waitMs[what]
+    return Recovery.away(player) or Recovery.aloneMs(player, state, now) >= Recovery.waitMs[what]
 end
 
 -- Walking off with the survivor is the most intrusive thing Recovery does. How

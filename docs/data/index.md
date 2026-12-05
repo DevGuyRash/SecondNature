@@ -4,41 +4,52 @@ Everything Second Nature keeps between sessions, and how a player's data from th
 
 ## Where data lives
 
-All data is local to the client. Nothing is sent to the server, and nothing is written into a save's own files except one world id (below).
+All of it is kept on the client.
 
 | What | Where | Service |
 |---|---|---|
-| Settings | The game's `Zomboid/Lua/ModOptions.ini`, page id `SecondNature`, option ids `<feature>.<name>` | `Core/Data/Settings` |
-| Key bindings | The game's key settings, section `[SecondNature]`, binding names `SecondNature<Name>` | `Core/Data/Keys` |
-| Files | `Zomboid/Lua/SecondNature/`, written through `Core/Data/Store` (two checked copies of each file) | `Core/Data/Store` |
-| Per-character values | Files under `Zomboid/Lua/SecondNature/` keyed by `Core/Data/Owner`, mirrored in the character's local mod data under keys `SecondNature<Name>` | `Core/Data/State` |
-| World id (single player) | `ModData.getOrCreate("SecondNature")`, field `world` | `Core/Data/Owner` |
-| Log | `Zomboid/Lua/SecondNature/log/` | `Core/Runtime/Log` |
+| Settings and key bindings | The game's `Zomboid/Lua/ModOptions.ini`, page id `SecondNature`, option ids `<module>.<name>`. Every key binding is a keybind option on this page | `Core/Data/Settings` |
+| Files | `Zomboid/Lua/SecondNature/`, written through `Core/Data/Store` (two checked copies of each file). World-wide files sit under the world key, a survivor's own files under the world key and the character key (`Core/Data/Owner`) | `Core/Data/Store` |
+| Per-character values | A client file per world, keyed by character, mirrored in the character's local mod data under keys `SecondNature<Name>`. The mod never transmits a character's mod data | `Core/Data/State` |
+| World id (single player) | `ModData.getOrCreate("SecondNature")`, field `world`, saved by the game with the world | `Core/Data/Owner` |
+| Log | `Zomboid/Lua/SecondNature/log/<module>/` | `Core/Runtime/Log` |
 
-Each feature's own files and keys are listed on its module page, under "Saved data".
+Two things are shared with the server on purpose. Autopilot marks a stove it is cooking on (`secondNatureCookAt`, `secondNatureCookBy` in the stove's mod data, sent through the game's own sync) so two watchers on a server do not switch the same stove off and on. And the game's own actions Second Nature queues are carried out by the server as usual.
+
+Each module's own files and keys are listed on its module page, under "Saved data".
 
 ## Migration from the former mods
 
-On first load, `Core/Data/Legacy` copies each former mod's data into the new names, for each feature that is switched on, and records what it copied in `Zomboid/Lua/SecondNature/legacy.txt` so it never copies twice. It never deletes or changes the old copies, so a player who goes back to a former mod still has their data there. A feature whose former mod is still enabled is not migrated until that mod is removed.
+`Core/Data/Legacy` copies each former mod's data into the new names and records what it copied in `Zomboid/Lua/SecondNature/legacy.txt`, after the new copy is written, so nothing is copied twice and an interrupted copy is retried. It never deletes or changes the former files, so a player who goes back to a former mod still has their data there. A module whose former mod is still enabled stays off and is not migrated until that mod is removed.
+
+Migration runs in three steps, each as early as its data allows:
+
+1. **At file load.** The game rewrites `ModOptions.ini` whenever the options screen is saved, and it writes the lines of pages it no longer knows back without line breaks, which corrupts them. The game's key binding file is rewritten the same way. So before anything else runs, Legacy snapshots the former pages' lines from `ModOptions.ini` into `Zomboid/Lua/SecondNature/legacy-options.txt`, and reads the former key bindings through the game's key API. Settings migrate from this snapshot, never from the live file.
+2. **When a world starts.** Settings and key bindings are written to the new page.
+3. **When a character's identity is settled.** Files keyed by world or character migrate once the keys they were saved under can be computed: on a server the username can arrive after the player exists, and the former map module waited for the server's clock before choosing a reset generation. Records are re-keyed as they are copied:
+   - Second Nature's `saved.txt` rows carry an owner column and key names; both are rewritten to the new owner keys and names.
+   - LootBox's per-world folder name was a hex-escaped `world:username:playerNum`; its contents move under the new world and character keys.
+   - KnoxAtlas's world folder (`sp-<save>-<id>`, `mp-<server folder>`, with `-<generation>` after a reset) maps to the new world key; its saved id moves to the new world mod data.
+   - Container records keep their former keys readable (LootBox's `world:x:y:z:#<rank>:<sprite>:<slot>:<type>`, KnoxAtlas's `x,y,z:<type>:<nth>`), and are re-keyed to `Core/Items/ContainerKey` when a live container resolves the old key unambiguously.
 
 What is migrated:
 
 | Former | Kind | Carried to |
 |---|---|---|
-| Second Nature 0.32 and earlier | Mod Options page `AutoMindful`, every option id | page `SecondNature`, ids `autopilot.<id>` |
-| | Key bindings `openWindow`, `hudKey` on page `AutoMindful` | `SecondNatureWindow`, `SecondNatureHud` |
-| | Files under `Zomboid/Lua/AutoMindful/` (`saved.txt`, `window-<n>.txt`, `hud-<n>.txt`, `idle-training.txt`, `rejoin.txt`, `resume.txt`, `shelter.txt`, `opened.txt`) | their autopilot and core equivalents under `Zomboid/Lua/SecondNature/` |
-| | Character mod data keys `AutoMindful<Name>` and `SecondNature<Name>` | `SecondNature<Name>` |
-| LootBox 0.10.13 and earlier | Files under `Zomboid/Lua/LootBox/` (`preferences`, `categories`, `world/<key>`, its `setups` and `recovery`) | logistics files under `Zomboid/Lua/SecondNature/` |
+| Second Nature 0.32 and earlier | Mod Options page `AutoMindful`, every option id, including the keybinds `openWindow` and `hudKey` | page `SecondNature`, ids `autopilot.<id>` |
+| | Files under `Zomboid/Lua/AutoMindful/`: `saved.txt`, `window-<n>.txt`, `hud-<n>.txt`, `idle-training.txt`, `rejoin.txt`, `resume.txt`, `shelter.txt`, `opened.txt` | Autopilot's files under `Zomboid/Lua/SecondNature/` |
+| | Character mod data keys, those in `saved.txt` (`AutoMindfulReceipt`, `AutoMindfulKitchen`, `AutoMindfulLeftovers`, `AutoMindfulSetAside`, `AutoMindfulRecovery`, `AutoMindfulLoops`, `AutoMindfulMechanics`, `AutoMindfulRoam`, `AutoMindfulTraps`, `AutoMindfulGlass`, `AutoMindfulGlassRound`) and those kept only in mod data (`AutoMindfulPreferences`, `AutoMindfulPainCare`, `AutoMindfulReadHistory`, `AutoMindfulLastCompleted`, `SecondNatureBags`, `SecondNatureResume`, `SecondNatureResumeAt`) | `SecondNature<Name>` |
+| LootBox 0.10.13 and earlier | Files under `Zomboid/Lua/LootBox/`: `categories`, `world/<key>` and its `setups` and `recovery` | Logistics' files under `Zomboid/Lua/SecondNature/` |
+| | The `preferences` file (37 settings, each true or false) | options `logistics.<name>` on the settings page |
 | | Mod Options page `LootBox` (`activateClickedContainer`) | `logistics.activateClickedContainer` |
-| | Key bindings `LootBoxCurrentJob`, `LootBoxScrollTop`, `LootBoxScrollBottom`, `LootBoxScrollPageUp`, `LootBoxScrollPageDown` | `SecondNatureCurrentJob`, `SecondNatureScrollTop`, `SecondNatureScrollBottom`, `SecondNatureScrollPageUp`, `SecondNatureScrollPageDown` |
-| ZedWatch 0.1.0 | Mod Options page `ZedWatch`, every option id (including the `toggleKey` binding) | `defense.<id>` |
-| KnoxAtlas 2.7.0 and earlier | Files under `Zomboid/Lua/KnoxAtlas/` (each world's folder, `ids/`, `shared/profiles.txt`) | map files under `Zomboid/Lua/SecondNature/` |
-| | Mod Options page `KnoxAtlas`, every option id | `map.<id>` |
+| | Key bindings `LootBoxCurrentJob`, `LootBoxScrollTop`, `LootBoxScrollBottom`, `LootBoxScrollPageUp`, `LootBoxScrollPageDown` | keybind options `logistics.currentJob`, `logistics.scrollTop`, `logistics.scrollBottom`, `logistics.scrollPageUp`, `logistics.scrollPageDown` |
+| ZedWatch 0.1.0 | Mod Options page `ZedWatch`, every option id, including the keybind `toggleKey` | `defense.<id>` |
+| KnoxAtlas 2.7.0 and earlier | Files under `Zomboid/Lua/KnoxAtlas/`: each world's folder and its generations, `ids/`, `shared/profiles.txt`, and a pending `import.txt` or `import-profiles.txt` | Map's files under `Zomboid/Lua/SecondNature/` |
+| | Mod Options page `KnoxAtlas`, every option id, including the keybind `key` | `map.<id>` |
 | | `ModData.getOrCreate("KnoxAtlas").world` | `ModData.getOrCreate("SecondNature").world` |
 
-The game keeps the lines of a Mod Options page it does not know in `ModOptions.ini` and writes them back, so the former pages' values are still there to read after the former mods are gone. Combo values are carried by the label they meant, not by position, so a reordered list keeps each player's choice.
+Combo values are carried by the label they meant, not by their position, so a list that was reordered keeps each player's choice. Logs of the former mods are not migrated.
 
-Logs of the former mods are not migrated.
+Other mods that ship a snapshot pack for the map at `media/knoxatlas/pack.txt` keep working: Map reads that path as well as `media/secondnature/pack.txt`.
 
-The exact new file names for each feature are fixed by the change that moves that feature onto the core, and this page is updated in the same change.
+The exact new file names for each module are fixed by the change that moves that module onto the core, and this page is updated in the same change.

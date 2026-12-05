@@ -8,7 +8,7 @@ python3 tools/verify.py --game ~/.local/share/Steam/steamapps/common/ProjectZomb
   --autoall ~/.local/share/Steam/steamapps/workshop/content/108600/3777237134/mods/AutoAll/42/media/lua/client
 ```
 
-It builds the package first, then runs every suite, and writes `report.json` in its evidence folder. A run counts only when both `passed` and `sourceStable` are true (`sourceStable` means no source file changed while it ran). Without `--game` it runs the portable lane only (plain Lua 5.1, what CI runs); with `--game` it also reruns the suites inside the game's own Kahlua interpreter and checks the mod against the installed game's Lua. `--lifestyle` and `--autoall` add the suites that read those mods' installed files.
+It builds the package first, then runs every suite, and writes `report.json` in its evidence folder. A run counts only when both `passed` and `sourceStable` are true (`sourceStable` means no source file changed while it ran). Without `--game` it runs the portable lane only (plain Lua 5.1, what CI runs); with `--game` it also reruns the suites inside the game's own Kahlua interpreter, compiles every packaged Lua file with the game's compiler in both its normal and its debug mode (the debug mode allows fewer locals per function, and the game loads every file even for a module that is switched off), and checks the mod against the installed game's Lua. `--lifestyle` and `--autoall` add the suites that read those mods' installed files.
 
 ## How tests are written
 

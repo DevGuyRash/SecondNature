@@ -517,8 +517,6 @@ Planned work: https://github.com/DevGuyRash/SecondNature/issues?q=label%3Aroadma
 
 ### R2 (0.14.0): Reloading
 
-- First, the registry hardening left from R1's final review (no shipped entry is affected): reject self-referencing tables in `define` instead of overflowing; make `get` return copies (or keep `dispatch` in a private set) so a stored entry cannot be edited into a dispatched mode; reserve the Log's built-in phase codes for built-in declarations too and survive a Registry-only reload; Theme's cached Registry must follow a reload.
-
 - `Wants.lua` and the scan arguments, stock loans, `ScoutMemory.resolveStorage`, `Receipt.lua`, `Runner.lua` and the plan slot, `Firearms.lua`, `Activities/Reloading.lua`, `plan:` resume, the item menu, the row, bar and card.
 
 ### R3 (0.15.0): floors and the food forecast

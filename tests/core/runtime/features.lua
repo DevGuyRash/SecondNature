@@ -188,16 +188,14 @@ clock.ms = clock.ms + 40
 game.fire("OnTickEvenPaused")
 eq(Clock.now(), 40, "the clock advances from the runtime's tick")
 
--- The entry file: inert, and only the global.
-Features, Hooks = nil, nil
-for _, name in ipairs({ "SecondNature/Core/Runtime/Features", "SecondNature/Core/Runtime/Hooks" }) do package.loaded[name] = nil end
-game = S.events({ "OnGameStart", "OnTick", "OnPlayerUpdate", "OnTickEvenPaused", "OnPostUIDraw" })
+-- The entry file: the global, and the runtime's own boot events (tests/core/runtime/boot.lua covers those); no module.
+game = S.events({ "OnGameBoot", "OnInitWorld", "OnGameStart", "OnSave", "OnDisconnect", "OnMainMenuEnter",
+    "EveryOneMinute", "OnTick", "OnPlayerUpdate", "OnTickEvenPaused", "OnPostUIDraw" })
 SecondNature = nil
 require "SecondNature"
 check(type(SecondNature) == "table", "the global exists")
-eq(package.loaded["SecondNature/Core/Runtime/Features"], nil, "loading it requires nothing")
-for _, name in ipairs({ "OnGameStart", "OnTick", "OnPlayerUpdate", "OnTickEvenPaused", "OnPostUIDraw" }) do
-    eq(game.count(name), 0, "it subscribes to nothing: " .. name)
+for _, name in ipairs({ "OnTick", "OnPlayerUpdate" }) do
+    eq(game.count(name), 0, "it subscribes to nothing a module would: " .. name)
 end
 eq(SecondNature.status(nil), nil, "no character, no status")
 eq(SecondNature.status({}).owner, nil, "a character nothing holds has no owner (Control fills status in)")

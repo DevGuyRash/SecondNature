@@ -1,0 +1,116 @@
+-- Runtime/Boot: how the entry file wires the runtime to the game's start events, over the real Hooks, Features, Work,
+-- Clock and Log and a recording `Events`. The order of the game's events is read from its Java (IsoWorld.init fires
+-- OnInitWorld during loading; GameLoadingState.exit fires OnCreatePlayer; IngameState.enter fires OnGameStart).
+local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
+S.game()
+local eq, check = S.eq, S.check
+local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
+    "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
+
+-- A fresh runtime, an optional world already running, and the declarations the test offers by path.
+local function runtime(offered, world)
+    S.game()
+    S.clock(5000)
+    local game = S.events(EVENTS)
+    local Log = S.fresh "SecondNature/Core/Runtime/Log"
+    local calls = { flush = 0, due = 0, session = {} }
+    local flush, due, session = Log.flush, Log.flushDue, Log.session
+    Log.flush = function(...) calls.flush = calls.flush + 1 return flush(...) end
+    Log.flushDue = function(...) calls.due = calls.due + 1 return due(...) end
+    Log.session = function(text, ...) calls.session[#calls.session + 1] = text return session(text, ...) end
+    for _, name in ipairs({ "Hooks", "Clock", "Work", "Features", "Boot" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
+    for _, path in ipairs({ "Autopilot", "Logistics", "Defense", "Map" }) do
+        package.loaded["SecondNature/" .. path .. "/Feature"] = nil
+        package.preload["SecondNature/" .. path .. "/Feature"] = offered[path]
+    end
+    getSpecificPlayer = world and function() return {} end or nil
+    SecondNature, package.loaded["SecondNature"] = nil, nil
+    return game, Log, calls
+end
+
+local booted, installed = 0, 0
+local function feature(id)
+    return function()
+        return { id = id, title = id, boot = function(core) booted = booted + 1 check(core.Hooks and core.Work, "boot gets the core") end,
+            install = function(core) installed = installed + 1 check(core.Features, "install gets the core") end }
+    end
+end
+
+-- Loading the entry file subscribes the runtime's own events and nothing else, and loads no module.
+local game, Log, calls = runtime({ Autopilot = feature("autopilot") })
+require "SecondNature"
+local once = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+    EveryOneMinute = 1, OnTickEvenPaused = 1, OnPostUIDraw = 1 }
+for _, name in ipairs(EVENTS) do eq(game.count(name), once[name] or 0, "the entry file subscribes " .. name) end
+eq(package.loaded["SecondNature/Autopilot/Feature"], nil, "no module is loaded at load")
+eq(booted + installed, 0, "and none started")
+
+-- The game boots: modules are declared and the one that works on the main menu boots; absent modules are skipped.
+game.fire("OnGameBoot")
+eq(booted, 1, "the module boots at OnGameBoot")
+eq(installed, 0, "but is not installed before a world")
+local Features = require "SecondNature/Core/Runtime/Features"
+eq(#Features.status(), 1, "only the module that exists is declared")
+eq(#Log.module("boot"):recent(100, "feature.load.failed"), 0, "an absent Feature.lua is not a failure")
+game.fire("OnGameBoot")
+eq(booted, 2, "each boot of the game boots the menu hooks again")
+
+-- A world starts: the module installs once, the clock runs from the runtime's tick, the work scheduler from the same.
+game.fire("OnInitWorld")
+eq(installed, 1, "installed when the world starts")
+check(Features.on("autopilot"), "and on")
+local Clock, Work = require "SecondNature/Core/Runtime/Clock", require "SecondNature/Core/Runtime/Work"
+local steps, finished = 0, false
+Work.add("test.background", function() steps = steps + 1 return true end, function() finished = true end)
+eq(steps, 0, "a background job waits for the frame")
+game.fire("OnTickEvenPaused")
+check(steps >= 1 and finished, "the frame's tick runs it")
+local frame = Work.frame
+game.fire("OnPostUIDraw")
+eq(Work.frame, frame + 1, "the end of drawing ends the frame")
+local at = Clock.now()
+S.clock(5000 + 40)
+game.fire("OnTickEvenPaused")
+eq(Clock.now(), at + 40, "the clock advances from the same tick")
+game.fire("OnInitWorld")
+eq(installed, 1, "the next world does not install again")
+
+-- The game's start, save, disconnect and menu entry write the log.
+game.fire("OnGameStart")
+eq(#calls.session, 1, "a new log session at game start")
+check(calls.session[1]:find("^Second Nature "), "headed with the mod's name")
+local before = calls.flush
+game.fire("OnSave")
+game.fire("OnDisconnect")
+game.fire("OnMainMenuEnter")
+eq(calls.flush - before, 3, "flushed on save, disconnect and the main menu")
+game.fire("EveryOneMinute")
+eq(calls.due, 1, "what is due is written every minute")
+
+-- A switch that says off keeps the module from booting and installing; the menu hooks are taken out.
+game, Log, calls = runtime({ Autopilot = feature("autopilot") })
+booted, installed = 0, 0
+local Boot = require "SecondNature/Core/Runtime/Boot"
+Boot.switch = function() return false end
+require "SecondNature"
+game.fire("OnGameBoot")
+game.fire("OnInitWorld")
+eq(booted + installed, 0, "a module that is off neither boots nor installs")
+
+-- A Feature.lua that fails to load is logged; the others still start.
+game, Log, calls = runtime({ Autopilot = function() error("broken feature") end, Logistics = feature("logistics") })
+booted, installed = 0, 0
+require "SecondNature"
+game.fire("OnGameBoot")
+game.fire("OnInitWorld")
+eq(installed, 1, "the working module installs")
+eq(#Log.module("boot"):recent(100, "feature.load.failed"), 1, "the broken one is logged")
+
+-- A loader that brings the mod in after a world is running boots and installs at once.
+game, Log, calls = runtime({ Autopilot = feature("autopilot") }, true)
+booted, installed = 0, 0
+require "SecondNature"
+eq(booted, 1, "late load: boot")
+eq(installed, 1, "late load: install")
+getSpecificPlayer = nil
+S.pass("runtime/boot")

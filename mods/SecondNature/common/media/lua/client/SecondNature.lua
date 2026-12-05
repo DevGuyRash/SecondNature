@@ -1,5 +1,5 @@
--- The one entry file, and the one Lua global Second Nature defines. Inert for now: it creates the table and nothing
--- else (no event, no wrapper, no file). A later slice wires the boot of the features to the game's start events.
+-- The one entry file, and the one Lua global Second Nature defines. At load it only subscribes the runtime to the
+-- game's start events (Core/Runtime/Boot); each module installs when a world starts and its switch is on.
 SecondNature = SecondNature or {}
 
 -- The modules, each with whether it is on and why (Core/Runtime/Features), read when asked, not at load.
@@ -17,3 +17,5 @@ end
 
 -- One table per feature for state that must survive a Lua reload.
 SecondNature.state = SecondNature.state or {}
+
+require("SecondNature/Core/Runtime/Boot").install()

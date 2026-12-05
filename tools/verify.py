@@ -44,7 +44,8 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-data-store", "core/data/store.lua"), ("core-data-owner", "core/data/owner.lua"),
     ("core-data-state", "core/data/state.lua"),
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
-    ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua"))
+    ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua")) + tuple(
+    ("core-ui-" + name, "core/ui/" + name + ".lua") for name in ("theme", "menu", "toast", "kit", "rows", "dialog"))
 
 
 def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,

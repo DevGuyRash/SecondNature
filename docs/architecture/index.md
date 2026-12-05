@@ -86,7 +86,7 @@ return {
 
 ## Load order
 
-1. The game runs every client and shared file. `SecondNature.lua` defines the global and starts the log. `Core/Data/Legacy` snapshots the former mods' Mod Options lines and reads their key bindings now, before the game's options screen can rewrite those files.
+1. The game runs every client and shared file. `SecondNature.lua` defines the global. `Core/Runtime/Log` does nothing at load: each module logs through its own logger from its first line, and the runtime calls `Log.session` when a world starts and `Log.flush` on save, on disconnect and every minute. `Core/Data/Legacy` snapshots the former mods' Mod Options lines and reads their key bindings now, before the game's options screen can rewrite those files.
 2. At `OnGameBoot` the core registers the settings page and its keybinds. Features that act at the main menu (rejoining a server) register their main-menu hooks, which check the feature's switch each time they run.
 3. When a world starts (`OnInitWorld`), the core reads the switches from the settings page and installs each switched-on feature. Settings-level migration runs here.
 4. At `OnGameStart` the core restores per-character state and starts the work scheduler.

@@ -80,7 +80,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua")):
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"),
+                         ("core-runtime-log", "core/runtime/log.lua")):
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua"):
             suite.append(str(game.expanduser().resolve() / "media"))
@@ -133,7 +134,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         with tempfile.TemporaryDirectory(prefix="automindful-kahlua-") as temporary:
             classes = Path(temporary)
             checks.append(check(evidence, "native-compile", [compiler, "--release", "25", "-cp", str(jar),
-                "-d", str(classes), str(ROOT / "tools/KahluaCheck.java"), str(ROOT / "tools/SteamWorkshopBootstrap.java")]))
+                "-d", str(classes), str(ROOT / "tools/KahluaCheck.java"), str(ROOT / "tools/SteamWorkshopBootstrap.java"),
+                str(ROOT / "tools/NativeLogCheck.java")]))
             if checks[-1]["passed"]:
                 env = {key: value for key, value in os.environ.items() if key not in {
                     "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH", "LD_PRELOAD"}}
@@ -172,7 +174,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-nearby-contracts", "nearby.lua"),
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
-                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua")):
+                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"),
+                                     ("native-core-runtime-log", "core/runtime/log.lua")):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
                     suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua") else reference_root
@@ -181,6 +184,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                     if script == "mindfulness_native.lua":
                         command.append(str(game / "media"))
                     checks.append(check(evidence, name, command, cwd=game, env=env))
+                checks.append(check(evidence, "native-core-runtime-log-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
+                    "-cp", os.pathsep.join((str(classes), str(jar))), "NativeLogCheck", str(ROOT)], cwd=game, env=env))
         native_scope = "Installed Kahlua interpreter. Game, player, queue, mood and XP receiver boundaries are explicit doubles."
     stable = source_before == fingerprint()
     report = {"passed": stable and all(item["passed"] for item in checks), "sourceStable": stable,

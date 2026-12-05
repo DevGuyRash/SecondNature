@@ -13,6 +13,7 @@ local Features = require "SecondNature/Core/Runtime/Features"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Log = require "SecondNature/Core/Runtime/Log"
+local Settings = require "SecondNature/Core/Data/Settings"
 
 local Boot = {}
 
@@ -20,8 +21,9 @@ local Boot = {}
 local PATHS = { "SecondNature/Autopilot/Feature", "SecondNature/Logistics/Feature", "SecondNature/Defense/Feature",
     "SecondNature/Map/Feature" }
 
--- The settings page and the former-mod check come in later slices: every module is on, none in conflict.
-function Boot.switch(id) return true end
+-- A module is on unless its switch on the settings page (`modules.<id>`) says otherwise. The former-mod check comes in a
+-- later slice: none in conflict.
+function Boot.switch(id) return Settings.get("modules." .. tostring(id)) ~= false end
 function Boot.conflict(id) return nil end
 
 local declared = {}
@@ -55,8 +57,21 @@ function Boot.declare()
     end
 end
 
+-- The declarations of the modules this build has, in install order.
+function Boot.declarations()
+    local list = {}
+    for _, path in ipairs(PATHS) do
+        if declared[path] then list[#list + 1] = declared[path] end
+    end
+    return list
+end
+
 function Boot.gameBoot()
     Boot.declare()
+    -- The page is built here, before the game reads the Mod Options values; the values are read now too, so the switches
+    -- below see what the player chose (the game reads them again when it builds its options screen).
+    Settings.register(Boot.declarations())
+    Settings.load()
     for _, path in ipairs(PATHS) do
         local decl = declared[path]
         if decl and type(decl.boot) == "function" then
@@ -73,6 +88,7 @@ end
 
 function Boot.initWorld()
     Boot.declare()
+    Settings.register(Boot.declarations())
     Features.boot({ switch = Boot.switch, conflict = Boot.conflict, core = core })
 end
 

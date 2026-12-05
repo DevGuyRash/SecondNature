@@ -18,7 +18,9 @@ local function runtime(offered, world)
     Log.flush = function(...) calls.flush = calls.flush + 1 return flush(...) end
     Log.flushDue = function(...) calls.due = calls.due + 1 return due(...) end
     Log.session = function(text, ...) calls.session[#calls.session + 1] = text return session(text, ...) end
-    for _, name in ipairs({ "Hooks", "Clock", "Work", "Features", "Boot" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
+    for _, name in ipairs({ "Hooks", "Clock", "Work", "Features" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
+    S.fresh "SecondNature/Core/Data/Settings"
+    S.fresh "SecondNature/Core/Runtime/Boot"
     for _, path in ipairs({ "Autopilot", "Logistics", "Defense", "Map" }) do
         package.loaded["SecondNature/" .. path .. "/Feature"] = nil
         package.preload["SecondNature/" .. path .. "/Feature"] = offered[path]
@@ -102,6 +104,30 @@ require "SecondNature"
 game.fire("OnGameBoot")
 game.fire("OnInitWorld")
 eq(booted + installed, 0, "a module that is off neither boots nor installs")
+
+-- The switch is the settings page's `modules.<id>`: the page is built at OnGameBoot from the declarations (the module's own
+-- options in its section), and a world whose switch says off installs nothing.
+PZAPI = nil
+game, Log, calls = runtime({ Autopilot = function()
+    return { id = "autopilot", title = "Autopilot", settings = { { id = "x", kind = "tick", default = true, label = "X" } },
+        boot = function() booted = booted + 1 end, install = function() installed = installed + 1 end }
+end })
+booted, installed = 0, 0
+require "SecondNature"
+local Settings = require "SecondNature/Core/Data/Settings"
+eq(Settings.get("modules.autopilot"), nil, "no page before the game boots")
+game.fire("OnGameBoot")
+eq(Settings.get("modules.autopilot"), true, "the module's switch is on the page, on by default")
+eq(Settings.get("autopilot.x"), true, "and its own option, declared by its Feature.lua")
+eq(booted, 1, "booted while the switch is on")
+Settings.set("modules.autopilot", false)
+game.fire("OnGameBoot")
+eq(booted, 1, "a menu boot after the switch went off does not boot it")
+game.fire("OnInitWorld")
+eq(installed, 0, "a world with the switch off installs nothing")
+Settings.set("modules.autopilot", true)
+game.fire("OnInitWorld")
+eq(installed, 1, "and the next world with it on installs it")
 
 -- A Feature.lua that fails to load is logged; the others still start.
 game, Log, calls = runtime({ Autopilot = function() error("broken feature") end, Logistics = feature("logistics") })

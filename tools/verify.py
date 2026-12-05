@@ -43,7 +43,7 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-runtime-hooks", "core/runtime/hooks.lua"), ("core-runtime-work", "core/runtime/work.lua"),
     ("core-runtime-features", "core/runtime/features.lua"), ("core-runtime-boot", "core/runtime/boot.lua"),
     ("core-data-store", "core/data/store.lua"), ("core-data-owner", "core/data/owner.lua"),
-    ("core-data-state", "core/data/state.lua"),
+    ("core-data-state", "core/data/state.lua"), ("core-data-settings", "core/data/settings.lua"),
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
     ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua")) + tuple(
     ("core-safety-" + name.replace("_", "-"), "core/safety/" + name + ".lua")
@@ -244,7 +244,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
                          ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua")) + CORE_SUITES:
         suite = [lua, "tests/" + script]
-        if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua"):
+        if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
+                                  "core/data/settings.lua", "core/data/legacy.lua"):
             suite.append(str(game.expanduser().resolve() / "media"))
         elif game and reference_root and script == "hygiene_care.lua":
             suite.extend((str(game.expanduser().resolve() / "media"), str(reference_root)))
@@ -344,7 +345,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua") else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "core/data/settings.lua", "core/data/legacy.lua") else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":

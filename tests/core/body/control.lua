@@ -122,6 +122,22 @@ p.s.forceRun = true
 Control.gait(body, "defense", "walk")
 eq(p.s.forceRun, false, "a force run left on is turned off by walk")
 eq(body.drive.aim, nil, "and the marker")
+-- keepSneak (Autopilot's Movement: the former walk never touched sneaking): a crouch the player made is kept through
+-- run, aim and walk, and nothing is crouched that was not; "sneak" still crouches.
+p.s.sneaking = true
+Control.gait(body, "defense", "run", true)
+eq(p.s.sneaking, true, "keepSneak: a run leaves a crouching survivor crouched")
+eq(p.s.forceRun, true, "and runs")
+Control.gait(body, "defense", "aim", true)
+Control.gait(body, "defense", "walk", true)
+eq(p.s.sneaking, true, "so do aim and walk")
+p.s.sneaking = false
+Control.gait(body, "defense", "walk", true)
+eq(p.s.sneaking, false, "and a standing one stays standing")
+Control.gait(body, "defense", "sneak", true)
+eq(p.s.sneaking, true, "sneak crouches with keepSneak too")
+Control.gait(body, "defense", "walk")
+eq(p.s.sneaking, false, "without keepSneak, walk stands it up as before")
 Control.gait(body, "defense", "sprint")
 Control.move(body, "defense", { dx = 1, dy = 1 })
 eq(Control.stop(body, "autopilot"), false, "a non-owner cannot stop it")

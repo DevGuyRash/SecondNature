@@ -103,6 +103,25 @@ return function(T, C, test, scoutTarget)
             end
         end)
     end)
+    -- Escape a tenth of a second after a paper map opened (inside the quarter second the window scan is kept) closes
+    -- the map: the key looks at the windows again at once, so it is never a stop. Escape with nothing open still is.
+    test("Escape a moment after a paper map opened is no stop",function()
+        withPanels(function(panels)
+            panels.items={}; ISWorldMap_instance=nil
+            local p=T.playerNew()
+            assert(C.start(p,"yoga",false)); T.tick(p,false)
+            SecondNatureTest.presence.touch(p,T.now)
+            local panel=panels:paper(p:getPlayerNum())
+            T.now=T.now+100
+            p.cancelInput=true; C.update(p)
+            panel.visible=false; panels.items={}
+            p.cancelInput=false; T.tick(p,false)
+            assert(C.status(p).active,"Escape that closed a map just opened is no stop: "..tostring(C.status(p).message))
+            T.now=T.now+100
+            p.cancelInput=true; C.update(p); p.cancelInput=false; T.tick(p,false)
+            assert(not C.status(p).active,"Escape with nothing open stops the job")
+        end)
+    end)
     -- The user's report (log of 2026-12-03 04:10-04:13 UTC): with the skills window open, Meditation stopped
     -- after 41 seconds and a new Meditation job never started ("yield cause=inspection-open"). Ordinary
     -- windows (skills, crafting, building, mechanics, an entity's window) are often left open: never a pause.

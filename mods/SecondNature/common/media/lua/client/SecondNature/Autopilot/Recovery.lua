@@ -255,7 +255,8 @@ function Recovery.remembered(player) return Recovery.rememberedJob(player) == "r
 function Recovery.ended(player)
     Fluids.allowTainted = false
     Alerts.forget(player)
-    Presence.pin(Body.of(player), false)
+    -- The job's record of who is at the controls goes with it (its AFK pin too): the next job starts it afresh.
+    Presence.forget(Body.of(player))
     Outdoors.forget(player)
     require("SecondNature/Autopilot/Shelter").forget(player)
 end

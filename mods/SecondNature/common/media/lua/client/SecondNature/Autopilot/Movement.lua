@@ -176,8 +176,9 @@ local function moveClass()
         local body = Body.of(player)
         -- A write refused (Auto All took the survivor over) ends the walk where it stands.
         if not Control.move(body, "autopilot", {dx = dx, dy = dy}) then self:forceStop() return end
-        -- Walking home is a plain walk, so that it stops on the square.
-        Control.gait(body, "autopilot", homing and "walk" or self.want)
+        -- Walking home is a plain walk, so that it stops on the square. A survivor the player left crouched stays
+        -- crouched (keepSneak): the walk never touches sneaking.
+        Control.gait(body, "autopilot", homing and "walk" or self.want, true)
     end
     function class:stop() self:clear(); ISBaseTimedAction.stop(self) end
     function class:perform() self:clear(); ISBaseTimedAction.perform(self) end

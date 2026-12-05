@@ -554,6 +554,18 @@ test("yoga level caps use level changes when XP is not recoverable",function()
     assert(#p.cards==1 and p.cards[1].title=="Yoga session complete")
     assert(p.cards[1].detail:find("Yoga level 9 to 10",1,true) and not p.cards[1].detail:find("XP",1,true))
 end)
+-- A job's end forgets its record of who is at the controls (Core/Body/Presence.forget), the AFK pin with it, as the
+-- former Autopilot did: the next job counts the player from its own start.
+test("a job's end forgets who was at the controls, its AFK pin with it",function()
+    local p=T.playerNew()
+    assert(C.start(p,"meditation",false)); T.tick(p)
+    T.presence.touch(p,T.now); T.presence.pin(p,true)
+    T.now=T.now+30000
+    assert(T.presence.pinned(p) and T.presence.aloneMs(p,T.now)>=30000,"pinned, and 30 s without input")
+    C.stop(p)
+    assert(not T.presence.pinned(p),"the pin goes with the job")
+    assert(T.presence.aloneMs(p,T.now)==0,"and so does the input record: "..T.presence.aloneMs(p,T.now))
+end)
 test("stopping does not invent XP and idle, rejected, or already-capped requests do not show cards",function()
     local p=T.playerNew()
     C.stop(p); assert(not C.start(p,"invalid",false)); C.update(p)

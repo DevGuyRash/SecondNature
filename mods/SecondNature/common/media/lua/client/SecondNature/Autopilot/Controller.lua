@@ -100,6 +100,10 @@ local function sampleInspection(player, state, queue, now)
     if state.pausedReload and not (state.active and state.recovery) then
         state.contextVisible=Presence.attending(body) and Presence.menuOpen(body)
     end
+    -- A new head (a map being read) or Escape looks at the windows again at once: a map opened a moment ago counts
+    -- for the key that closes it.
+    if state.uiQueueHead ~= queue[1] or player:pressedCancelAction() then Presence.refresh(body) end
+    state.uiQueueHead = queue[1]
     local wasInspecting = state.inspectingUI
     state.inspectingUI = Presence.attending(body) and Presence.mapOpen(body)
     -- Escape with a map, a dialog or a menu open closes it, however long it was left open:

@@ -329,6 +329,11 @@ clock.ms = clock.ms + 1000
 eq(Presence.mapOpen(mb), true, "a stock question that is not the registered modal is found by its class")
 list.size = function() return 0 end
 eq(Presence.mapOpen(mb), true, "the scan is remembered for a quarter second")
+Presence.refresh(mb)
+eq(Presence.mapOpen(mb), false, "unless refreshed (Escape, a new queue head): scanned again at once")
+list.size = function() return 1 end
+eq(Presence.mapOpen(mb), false, "that scan is kept in turn")
+list.size = function() return 0 end
 clock.ms = clock.ms + 300
 eq(Presence.mapOpen(mb), false, "and run again after it")
 UIManager = nil

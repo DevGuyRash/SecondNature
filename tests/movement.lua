@@ -253,6 +253,27 @@ test("Sprinting: runs a 6 to 10 tile line indoors with the game's run, stops at 
     assert(p.autoWalk == false and not p.forceRun, "the survivor is left walking normally")
 end)
 
+-- The former walk never touched sneaking: a survivor the player left crouched runs its line crouched (Control.gait's
+-- keepSneak), and is still crouched when the walk ends.
+test("a crouching survivor stays crouched through the run", function()
+    reset()
+    buildWorld(hallway)
+    local p = survivor({x = 2.5})
+    p.sneaking = true
+    function p:isSneaking() return self.sneaking == true end
+    function p:setSneaking(value) self.sneaking = value end
+    start(p, "sprinting")
+    local legs = 0
+    assert(until_(p, function()
+        local a = head(p)
+        if a and a.Type == "SNMoveAction" and a.action and p.running then legs = legs + 1 end
+        return legs >= 10
+    end, 200), "it ran: " .. tostring(C.status(p).message))
+    assert(p.sneaking == true, "still crouched while running the line")
+    stopAll(p)
+    assert(p.sneaking == true, "and when the walk is over")
+end)
+
 test("the player at the controls ends the run and the aimed walk, as the stock path action does", function()
     reset()
     buildWorld(hallway)

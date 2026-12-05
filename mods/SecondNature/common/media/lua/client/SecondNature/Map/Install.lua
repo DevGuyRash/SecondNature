@@ -20,6 +20,7 @@ local Game, Route, Trip, Watch, Vehicles, Memory, Items, World, Picked
 local Select, MapLayer, SearchBox, Dock, TripHud, Actions
 local Menu, Rows, Theme, Words
 local bound = false
+local switchedOff = false
 local function bind()
     if bound then return end
     Game = require "SecondNature/Map/Game"
@@ -533,7 +534,10 @@ local function setHidden(api, hide)
     for _, known in ipairs(touched) do if known.api == api then entry = known end end
     if not entry then
         local ok, was = pcall(api.getBoolean, api, "HideUnvisited")
-        entry = { api = api, was = (ok and type(was) == "boolean") and was or true }
+        -- A false is what the game had when the map showed everything: it is kept as false, not read as missing.
+        local before = true
+        if ok and type(was) == "boolean" then before = was end
+        entry = { api = api, was = before }
         touched[#touched + 1] = entry
     end
     api:setBoolean("HideUnvisited", hide)
@@ -588,6 +592,7 @@ function Install.run(core)
     -- The calls the rest of the module makes to open and move the map.
     Actions.openMap, Actions.centerOn, Actions.showTrip, Actions.nearestFuel = Install.openMap, Install.centerOn, Install.showTrip, Install.nearestFuel
     Actions.install()
+    MapLayer.install()
     addMapEntries()
 
     -- The game's own screens.
@@ -685,6 +690,15 @@ end
 -- other mods have wrapped since.
 function Install.gameStart()
     bind()
+    -- Switched off and on again in one session: the hooks come back by themselves (Hooks.enable), what `off` took away does not.
+    if switchedOff then
+        switchedOff = false
+        Options.watch(onOption)
+        Theme.apply(Options.get("size"), Options.get("contrast"))
+        Memory.LIMIT = Options.get("containers")
+        TripHud.install()
+        MapLayer.install()
+    end
     Log.guard("map.start", function()
         log:event("session", { game = getCore():getVersion(), client = isClient(), map = getWorld():getMap(),
             world = not isClient() and getWorld():getWorld() or nil,
@@ -703,6 +717,8 @@ function Install.off()
     if not bound then return end
     Options.unwatch(onOption)
     TripHud.off()
+    MapLayer.off()
+    switchedOff = true
     for _, entry in ipairs(touched) do
         pcall(entry.api.setBoolean, entry.api, "HideUnvisited", entry.was)
     end
@@ -713,6 +729,15 @@ function Install.off()
     Trip.follow, Trip.playerNum = nil, nil
     local map = ISWorldMap_instance
     if map then
+        -- The search field keeps its results and its strip of picked results on the map itself: they go with it, and the
+        -- keyboard it held goes back.
+        local box = map.mapSearch
+        if box then
+            pcall(box.close, box)
+            for _, part in ipairs({ box.bar, box.panel }) do
+                pcall(function() part:setVisible(false) map:removeChild(part) end)
+            end
+        end
         for _, name in ipairs({ "mapSearch", "mapDock" }) do
             local panel = map[name]
             if panel then

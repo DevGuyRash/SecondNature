@@ -59,8 +59,16 @@ function Game.follower()
     return nil
 end
 
--- The player this adapter speaks to when a call names none: the follower, else the player at the controls.
-function Game.speaker() return Game.follower() or Body.fromInput() end
+-- The player this adapter speaks to when a call names none: the player an action is being run for (`Game.seatNum`, set by the
+-- UI's actions), else the follower, else the player at the controls.
+function Game.speaker()
+    if Game.seatNum ~= nil then
+        for body in Body.locals() do
+            if body.num == Game.seatNum then return body end
+        end
+    end
+    return Game.follower() or Body.fromInput()
+end
 
 -- The active mods in load order (getActivatedMods: what the game loaded, not what is subscribed).
 function Game.activeMods()

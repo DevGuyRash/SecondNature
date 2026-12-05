@@ -410,6 +410,10 @@ local function numberText(n)
         local text = string.format("%." .. digits .. "g", n)
         if tonumber(text) == n then return text end
     end
+    -- Kahlua's "%.17g" can print the last digits of a big number wrongly (1.2345678901234568E20 as ...564e+20, which reads back as
+    -- another number); its tostring is Java's shortest text that reads back as the same number.
+    local own = tostring(n)
+    if tonumber(own) == n and string.find(own, "^%-?%d+%.?%d*[eE]?[%-+]?%d*$") then return own end
     return string.format("%.17g", n)
 end
 

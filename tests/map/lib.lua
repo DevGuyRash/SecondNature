@@ -31,7 +31,9 @@ end
 function T.test(name, fn)
     if only and not name:find(only, 1, true) then return end
     matched = matched + 1
-    local ok, why = xpcall(fn, describe)
+    -- Kahlua has no xpcall: a failure there says its message only.
+    local ok, why
+    if xpcall then ok, why = xpcall(fn, describe) else ok, why = pcall(fn) end
     if ok then
         T.passed = T.passed + 1
     elseif type(why) == "table" and why.skip then
@@ -161,6 +163,128 @@ function T.index()
     while not step() do end
     T.build({ suburbs = { toolstore = { shelves = { rolls = 1, items = { "Nails", 40, "HammerX", 20 } } }, kitchen = { counter = { rolls = 1, items = { "Nails", 1 } } } } })
     town2() Memory.reset() Places.list, Places.routes = {}, {}
+end
+
+-- Loads a module that loads Game, which sets Route.env and Trip.env of its own, and puts back the ones the spec had set.
+function T.loadKeepingEnv(name)
+    local Route, Trip = require "SecondNature/Map/Route", require "SecondNature/Map/Trip"
+    local routeEnv, tripEnv = Route.env, Trip.env
+    local loaded = require(name)
+    Route.env, Trip.env = routeEnv, tripEnv
+    return loaded
+end
+
+-- The game's UI classes and fonts as the core's doubles give them (Kit, Theme and Menu load over them): what a module that
+-- loads Game (which loads the core's Kit) needs. Returns the doubles.
+function T.installUI()
+    return S.load("core/ui/doubles.lua")
+end
+
+-- A seeded pseudo-random source (the game's Kahlua has no math.random or math.randomseed): the same numbers in both lanes.
+-- `r()` is in [0, 1), `r(n)` a whole number in 1..n, `r(lo, hi)` a whole number in lo..hi (Lehmer's 16807 generator, exact in doubles).
+function T.seeded(seed)
+    local state = (seed or 1) % 2147483646 + 1
+    return function(lo, hi)
+        state = (state * 16807) % 2147483647
+        local unit = (state - 1) / 2147483646
+        if lo == nil then return unit end
+        if hi == nil then lo, hi = 1, lo end
+        return lo + math.floor(unit * (hi - lo + 1))
+    end
+end
+
+-- The module's words as a stand-in game gives them: the id without its prefix, the arguments in brackets ("turnIn(a,b)").
+-- Other texts (the game's own) come back as their key.
+function T.keyWords()
+    getTextOrNull = nil
+    getText = function(key, ...)
+        local id = string.match(key, "^UI_SecondNature_map_(.*)$")
+        if not id then return key end
+        local args = { ... }
+        for i = 1, #args do args[i] = tostring(args[i]) end
+        return id .. "(" .. table.concat(args, ",") .. ")"
+    end
+end
+
+-- The mod's own English, as the game's getText gives it (%1 and %2 put in), so that what is checked is what the player reads.
+-- Plain Lua only (the game's Lua has no files): returns the table of strings, or nil in Kahlua.
+function T.englishWords()
+    if not T.isPlain then return nil end
+    local Json = require "SecondNature/Map/Json"
+    local file = assert(io.open("mods/SecondNature/common/media/lua/shared/Translate/EN/UI.json", "r"))
+    local strings = assert(Json.decode(file:read("*a")))
+    file:close()
+    getTextOrNull = function(key) return strings[key] end
+    getText = function(key, ...)
+        local text = strings[key]
+        if text == nil then return key end
+        local args = { ... }
+        return (string.gsub(text, "%%(%d)", function(n) local v = args[tonumber(n)] return v ~= nil and tostring(v) or "" end))
+    end
+    return strings
+end
+
+-- One local player, as the Body service finds it (the character the keyboard and mouse belong to): where it stands and no vehicle,
+-- unless the fields say otherwise.
+function T.localPlayer(fields)
+    require("SecondNature/Core/Body/Body").clear()
+    local p = { x = 0, y = 0, z = 0 }
+    for k, v in pairs(fields or {}) do p[k] = v end
+    p.getX = p.getX or function() return p.x end
+    p.getY = p.getY or function() return p.y end
+    p.getZ = p.getZ or function() return p.z end
+    p.getPlayerNum = p.getPlayerNum or function() return 0 end
+    p.isLocalPlayer = p.isLocalPlayer or function() return true end
+    p.getVehicle = p.getVehicle or function() return nil end
+    p.isDead = p.isDead or function() return false end
+    getNumActivePlayers = function() return 1 end
+    getSpecificPlayer = function(index) if index == 0 then return p end return nil end
+    return p
+end
+
+-- The core's UI doubles with what the Map panels also ask of the game: the text entry's getInternalText (the game's
+-- ISTextEntryBox has it), and the words the player is told above their head (HaloTextHelper) kept in `D.told` (the bad ones in
+-- `D.toldBad`, as the text the game would show). Words are the keys with their arguments ("turnIn(a,b)") until a spec asks for
+-- the mod's English.
+function T.ui()
+    local D = S.load("core/ui/doubles.lua")
+    function ISTextEntryBox:getInternalText() return self.text end
+    function ISUIElement:getBottom() return self.y + self.height end
+    function ISUIElement:getRight() return self.x + self.width end
+    -- The game's core also knows the measurement format the player chose (Metric unless a spec says D.options.units).
+    local core = getCore
+    function getCore()
+        local c = core()
+        c.getOptionMeasurementFormat = function() return D.options.units or "Metric" end
+        c.getVersion = function() return "42.0" end
+        return c
+    end
+    D.told, D.toldBad = {}, {}
+    HaloTextHelper = {
+        addGoodText = function(_, text) D.told[#D.told + 1] = text end,
+        addBadText = function(_, text) D.told[#D.told + 1] = text D.toldBad[#D.toldBad + 1] = text end,
+    }
+    T.keyWords()
+    return D
+end
+
+-- The module's log written down: puts a logger that keeps what it is told in place of `logger`'s four writers (the one
+-- T.quietLog gives) and returns the list of lines (each the event's name, then its fields as key="value") and a function that
+-- puts the logger back. For a spec that checks what the module says about itself.
+function T.captureLog(logger)
+    local lines, saved, levels = {}, {}, { "detail", "event", "warn", "error" }
+    for _, level in ipairs(levels) do
+        saved[level] = rawget(logger, level)
+        logger[level] = function(_, name, fields)
+            local parts = { tostring(name) }
+            local keys = {}
+            for k in pairs(fields or {}) do keys[#keys + 1] = tostring(k) end
+            table.sort(keys)
+            for _, k in ipairs(keys) do parts[#parts + 1] = k .. '="' .. tostring(fields[k]) .. '"' end
+            lines[#lines + 1] = table.concat(parts, " ")
+        end
+    end
+    return lines, function() for _, level in ipairs(levels) do logger[level] = saved[level] end end
 end
 
 return T

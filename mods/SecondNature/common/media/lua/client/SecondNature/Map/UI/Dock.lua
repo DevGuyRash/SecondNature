@@ -829,7 +829,7 @@ function Dock:rebuild()
     if view.trip then
         local ctx = self:context({ surface = "trip" })
         if Route.plan.active then actionButton(add(), { id = "pause", run = function() Route.pause() end }, ctx, t("routePause"))
-        else actionButton(add(), { id = "start", run = function() Route.start() self.nav = true self.version = nil end }, ctx, #Route.pending() == 0 and t("routeRestart") or t("routeStart")) end
+        else actionButton(add(), { id = "start", run = function() Trip.playerNum = self.playerNum Route.start() self.nav = true self.version = nil end }, ctx, #Route.pending() == 0 and t("routeRestart") or t("routeStart")) end
         menuButton(add(), t("more"), function(x, y) Navigate.openMenu(self.list, Actions.routeChildren(), ctx, x, y, true) end)
     elseif view.navigate then
         -- Pause or take up the trip, pass over the stop, and the rest from a menu: reached,

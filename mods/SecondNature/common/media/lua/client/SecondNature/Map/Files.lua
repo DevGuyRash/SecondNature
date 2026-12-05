@@ -58,6 +58,11 @@ end
 
 local function never() return true end
 
+-- The accept function each file was last read with. The core Store looks at the copies it is about to write over with the
+-- codec it is given, and keeps a row that codec refuses in the file of damaged rows; a save with no accept function of its own
+-- would not know a refused row for one, and the next write would lose it.
+local accepting = {}
+
 -- Whether a file of the world has a copy on the disk.
 function Files.exists(name)
     local path = Files.path(name)
@@ -70,6 +75,13 @@ function Files.exists(name)
         end
     end
     return false
+end
+
+-- Whether the core Store will not write this file in this session: a newer version's copy is there, or damaged data it could
+-- not keep (known once a load or a save found it out). What the module does not write again every round.
+function Files.refused(name)
+    local path = Files.path(name)
+    return path ~= nil and (Store.readOnly[path] ~= nil or Store.blocked[path] ~= nil)
 end
 
 -- The plain files ----------------------------------------------------------------------------------------------------
@@ -151,6 +163,7 @@ function Files.loadJob(name, accept)
         out.unknown = true
         return never, out
     end
+    if accept then accepting[path] = accept end
     local step, inner = Store.loadJob(path, codec(accept))
     return function()
         if not step() then return false end
@@ -169,7 +182,7 @@ function Files.saveJob(name, rows, encode, raw)
         out.error = "world unknown"
         return never, out
     end
-    local step, inner = Store.saveJob(path, rows, codec(nil, encode, raw))
+    local step, inner = Store.saveJob(path, rows, codec(accepting[path], encode, raw))
     out.stop = function() if inner.stop then inner.stop() end end
     return function()
         if not step() then return false end

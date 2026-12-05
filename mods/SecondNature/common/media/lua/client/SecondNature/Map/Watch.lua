@@ -9,6 +9,8 @@ local log = Log.module("map")
 local Options = require "SecondNature/Map/Options"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Sort = require "SecondNature/Core/Lang/Sort"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Vehicles = require "SecondNature/Map/Vehicles"
 local Revisit = require "SecondNature/Map/Revisit"
@@ -30,7 +32,7 @@ Watch.visits, Watch.insides = {}, {}
 
 -- A body, whether the caller holds the body or the character.
 local function bodyOf(who)
-    if type(who) == "table" then return who end
+    if type(who) == "table" and who.character ~= nil then return who end
     return Body.of(who)
 end
 
@@ -165,6 +167,24 @@ local function contents(container)
     return counts, items:size(), becomes
 end
 
+-- The container as a line says it, from what the look counted: where it is, how full and what is in it (the most of a kind
+-- first, ties by name, at most SNAPSHOT_KINDS kinds). The list is not read a second time for the line.
+local SNAPSHOT_KINDS = 12
+local function snapshot(container, counts, n)
+    local kinds = {}
+    for kind in pairs(counts) do kinds[#kinds + 1] = kind end
+    Sort.sort(kinds, function(a, b) if counts[a] ~= counts[b] then return counts[a] > counts[b] end return a < b end, nil)
+    local shown = {}
+    for i = 1, math.min(#kinds, SNAPSHOT_KINDS) do shown[i] = counts[kinds[i]] > 1 and (kinds[i] .. "x" .. counts[kinds[i]]) or kinds[i] end
+    if #kinds > SNAPSHOT_KINDS then shown[#shown + 1] = "+more" end
+    local out = { Log.describe.where(container) }
+    if Safe.call(container, "isExplored") == false then out[#out + 1] = "unexplored" end
+    out[#out + 1] = "load=" .. tostring(Safe.call(container, "getContentsWeight") or 0) .. "/" .. tostring(Safe.call(container, "getCapacity") or 0)
+    out[#out + 1] = "items=" .. n
+    if #shown > 0 then out[#out + 1] = "[" .. table.concat(shown, ", ") .. "]" end
+    return "{" .. table.concat(out, " ") .. "}"
+end
+
 -- Only the server is told that something was taken.
 local function looted(container)
     if container:isHasBeenLooted() then return true end
@@ -290,7 +310,7 @@ local function seeCargo(container, why, fresh)
         items = counts, count = n, at = getGameTime():getWorldAgeHours(), change = change or (old and old.change) or nil })
     -- The container's contents as counted just now go to the line: its list is not read a second time for it, nor at all
     -- for a line that would not be written.
-    if (fresh or not old or old.count ~= n) and log:enabled("detailed") then log:detail("seen", { why = why, key = record.key, fresh = fresh, container = Log.describe.container(container), change = change }) end
+    if (fresh or not old or old.count ~= n) and log:enabled("detailed") then log:detail("seen", { why = why, key = record.key, fresh = fresh, container = snapshot(container, counts, n), change = change }) end
     return record, change
 end
 
@@ -299,6 +319,8 @@ local function see(container, why, fresh)
     local key, skip, sq, parent = Watch.key(container)
     if not key then return nil, skip end
     local seen = describe(container, key, sq, parent)
+    -- What it holds as counted for this look (Memory.observe keeps it as a string and lets go of the table), for the log line below.
+    local counts, n = seen.items, seen.count
     local record, change, old, rebased = Memory.observe(seen, fresh)
     -- In multiplayer, was another player seen in or near this building between the two visits (RSP-05)?
     -- "seen": the change may be theirs; "lost": what was seen then was let go; "unseen": not known (a
@@ -348,7 +370,7 @@ local function see(container, why, fresh)
     if log:enabled(change and "normal" or "detailed") then
         local sameAsBefore = not fresh and old and old.count == record.count and not change and Tables.isEmpty((Memory.diff(Memory.itemsOf(old), Memory.itemsOf(record))))
         if fresh or not sameAsBefore then
-            local fields = { why = why, key = key, fresh = fresh, container = Log.describe.container(container), room = record.room, building = record.building,
+            local fields = { why = why, key = key, fresh = fresh, container = snapshot(container, counts, n), room = record.room, building = record.building,
                 hoursSince = old and (record.at - old.at), change = change and { added = change.added, removed = change.removed, became = change.became } or nil, rebased = rebased or nil,
                 others = others, otherAt = otherAt, journal = again, since = again and old and old.at or nil }
             if change then log:event("seen", fields) else log:detail("seen", fields) end

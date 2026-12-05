@@ -112,7 +112,8 @@ Game.KEPT = {
         after = function(m, out)
             local now = getGameTime():getWorldAgeHours()
             local mp = isClient()
-            if out and out.damaged then
+            -- A torn copy beside a whole one (a crash in the write of the ledger) is not that: the whole copy is the ledger.
+            if out and out.damaged and not (out.rows and out.rows[1]) then
                 -- There was a ledger and a line of it cannot be read: nothing says what the files hold. Each is older than the
                 -- memory from the newest hour its own rows prove, to now.
                 m.lost({ journal = journalProof or 0, revisit = 0, others = mp and (Others.newest() or 0) or nil }, 0)

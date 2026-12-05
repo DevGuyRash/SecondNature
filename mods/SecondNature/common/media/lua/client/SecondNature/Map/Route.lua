@@ -1246,7 +1246,7 @@ rawApproachJob = function(input, opts, old, j, joinLength)
         leg.undoTo, leg.prev, leg.redoTo, leg.next = nil, nil, nil, nil
         -- What the map worked out from the old points (its stretches, known or not, and the box around them) is not this
         -- leg's: kept, the map drew the old way, or left the new one out as off the panel.
-        leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.kaBox = nil, nil, nil, nil, nil
+        leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.mapBox = nil, nil, nil, nil, nil
         -- The stretches driven: those up to the join as they were, then the new ones.
         if old.driven and found.driven then
             local driven = {}
@@ -1362,7 +1362,7 @@ rawEntryJob = function(input, opts, old, span)
         leg.undoTo, leg.prev, leg.redoTo, leg.next = nil, nil, nil, nil
         -- What the map worked out from the old points (its stretches, known or not, and the box around them) is not this
         -- leg's: kept, the map drew the old way, or left the new one out as off the panel.
-        leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.kaBox = nil, nil, nil, nil, nil
+        leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.mapBox = nil, nil, nil, nil, nil
         -- The chosen roads it keeps are those the old leg was made with (its spans are theirs), as the plan has them now.
         leg.sig, leg.baseSig, leg.stop, leg.vias = input.sig, input.baseSig, input.stop, rebind(old.vias)
         leg.madeMissing = old.madeMissing or input.missing

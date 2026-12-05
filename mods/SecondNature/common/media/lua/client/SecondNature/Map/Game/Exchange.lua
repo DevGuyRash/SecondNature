@@ -110,7 +110,7 @@ function Game.writeProfiles(withDates, rows, left, version)
         name = n == 1 and string.format("profiles-%d.txt", stamp) or string.format("profiles-%d-%d.txt", stamp, n)
         -- A name taken by a file (whole or not) is passed over; a write to a free name that fails stops the export, so a
         -- failing disk is not left holding a broken file for every name tried.
-        if not Files.exists(name) then
+        if not Files.plainExists(name) then
             ok = Files.writeFile(name, rows)
             break
         end

@@ -72,14 +72,36 @@ LOGISTICS_PLAIN_SUITES = (("logistics-module-contract", "logistics/module_contra
 # Each spec is a check in the plain lane (`lua5.1 tests/map/<name>.lua`) and, with --game, in the native lane (the Kahlua runner
 # KahluaCheck with script `map/<name>.lua`), by map_suites below. The three tables sit with the list so that one place says how
 # a spec runs.
-MAP_SUITES = ()
+MAP_SUITES = (
+    "access_sightings", "catalog_context", "evidence", "explain_keys",
+    "export_whitelist", "final_reviews", "harness", "hypothesis_generations",
+    "index_partitions", "install_off", "review_fixes", "lab_b1_bugs", "lab_b1_fixes", "lab_b2_fixes",
+    "lab_b3_fixes", "lab_b3_rows", "lab_b4_fixes", "lab_b5_fixes",
+    "lab_b6_fixes", "lab_b7_departure", "lab_b7_fixes", "lab_b7_more",
+    "lab_b7_streets", "lab_b8_fixes", "lab_b9a_fixes", "lab_b9a_ui",
+    "lab_oracle", "loot", "map_provenance", "memory",
+    "memory_journal", "module_env", "others", "package_independent",
+    "packs_ledger", "perf_frames", "perf_memory_watch", "perf_search_loot",
+    "perf_trip", "plan_reviews", "privacy", "revisit_restock",
+    "roads_guidance", "route_display_steps", "route_fuel_dusk", "route_oracle",
+    "route_planning", "route_turns", "route_turns_menu", "save_generations",
+    "save_kahlua_pairs", "scale", "search_gaps", "search_query",
+    "search_scopes", "settings_profiles", "stable_sort", "store_files",
+    "tidy_defects", "trip_navigate", "ui_menus", "ui_navigate_rows",
+    "ui_no_pause", "ui_search_field", "ui_sort_order", "util_json",
+    "watch_doors_progress", "wording",
+)
 # Seconds a spec may run where the default (180, see check) is too short: {"spec_name": seconds}.
-MAP_TIMEOUTS = {}
+MAP_TIMEOUTS = {
+    # About 12 minutes in the plain lane (three cases replay a 10,000-point route frame by frame under an instruction clock of
+    # 4,000 instructions a millisecond, counted with debug.sethook); the native lane runs the cases without that count in about 70 s.
+    "route_display_steps": 1800,
+}
 # Specs that need io, os or the debugger (the game's Kahlua has none of them): plain lane only.
-MAP_PLAIN_ONLY = frozenset()
+MAP_PLAIN_ONLY = frozenset(("memory", "scale", "ui_no_pause", "wording"))
 # Specs that read the game's own Lua: they are given the game's media folder (an argument in the plain lane, the reference
 # folder in the native one).
-MAP_GAME_SPECS = frozenset()
+MAP_GAME_SPECS = frozenset(("lab_b3_fixes", "memory", "roads_guidance"))
 
 # The item card reads the game and nothing else: its files name no other mod, ask which mods are active, or read a mod's
 # globals or text keys. tooltip_card_independence checks what the card shows; these check the source that could change it.

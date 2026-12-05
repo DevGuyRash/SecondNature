@@ -75,8 +75,9 @@ end
 function StreetsXml:line(text)
     if self.fallback then return end
     self.lines = self.lines + 1
-    if string.find(text, "[\128-\255]") then return self:giveUp("a byte above 127 (UTF-8 or a byte order mark)") end
     if string.find(text, "\0", 1, true) or string.find(text, "[\1-\8\11\12\14-\31\127]") then return self:giveUp("a control character") end
+    -- Not "[\128-\255]": the game's Lua reads a source file as text, so those escapes are not the bytes in a pattern there and a byte above 127 would pass.
+    if string.find(text, "[^\1-\127]") then return self:giveUp("a byte above 127 (UTF-8 or a byte order mark)") end
     local trimmed = string.match(text, "^%s*(.-)%s*$")
     if trimmed == "" then return end
     local state = self.state

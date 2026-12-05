@@ -44,6 +44,13 @@ function Vehicles.sampleOf(who)
     return d and d.sample or nil
 end
 
+-- Everything the watching keeps for a player (`road`, `stood`, `run`, `hint`...: see the top of the file), or nil before the first
+-- look. For the log's sake and for tests.
+function Vehicles.stateOf(who)
+    local body = type(who) == "table" and who or Body.of(who)
+    return body and drives[body.num] or nil
+end
+
 -- Forgets what the drives learned about the player's vehicles (a new world).
 function Vehicles.reset()
     drives = {}

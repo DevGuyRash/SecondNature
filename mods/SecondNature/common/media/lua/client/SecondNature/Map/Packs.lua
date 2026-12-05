@@ -525,7 +525,7 @@ function Packs.acceptSetting(row)
     if type(row.id) == "string" then
         if optional(row.off, "boolean") and optional(row.mod, "string") and optional(row.workshop, "string") and optional(row.access, "string") and optional(row.firstVersion, "number")
             and (row.since == nil or Num.finite(row.since, 0)) and (row.read == nil or Num.finite(row.read, 0)) and (row.schema == nil or Num.integer(row.schema, 1, 1000))
-            and (row.retention == nil or Num.integer(row.retention, 0, Packs.LONGEST_KEEP)) and (row.approved == nil or Num.finite(row.approved, 0) or row.approved == "earlier")
+            and (row.retention == nil or Num.integer(row.retention, 0, Packs.LONGEST_KEEP)) and (row.approved == nil or Num.finite(row.approved, 0))
             and (row.expired == nil or Num.finite(row.expired, 0)) then return row end
         return nil
     end
@@ -544,10 +544,8 @@ function Packs.applySettings(rows)
             if row.off == true then Packs.settings.off[row.id] = true end
             Packs.known[#Packs.known + 1] = row.id
             if type(row.mod) == "string" then Packs.modOf[row.mod] = row.id end
-            -- A source with no ledger yet was there before there was one: unless the player had turned it
-            -- off, it counts as allowed by having been left on, said so.
             Packs.ledger[row.id] = { mod = row.mod, workshop = row.workshop, since = row.since, read = row.read, firstVersion = row.firstVersion, access = row.access, schema = row.schema,
-                retention = row.retention, approved = row.approved or ((row.since == nil and row.off ~= true) and "earlier" or nil), expired = row.expired }
+                retention = row.retention, approved = row.approved, expired = row.expired }
         elseif type(row.first) == "string" and Packs.settings.first[row.first] and type(row.ids) == "table" then
             for _, id in ipairs(row.ids) do if type(id) == "string" then table.insert(Packs.settings.first[row.first], id) end end
         end

@@ -50,7 +50,7 @@ function Select.resolve(e)
         return b and Targets.building(b)
     elseif kind == "saved" then
         -- The same id, name and position (within a tile; a saved place always has one, so one without both is not it): an id
-        -- alone could be a place made since, or another world's (a collection imported by 2.6.1); a plain export holds those back,
+        -- alone could be a place made since, or another world's (a collection imported earlier); a plain export holds those back,
         -- and the picked list says so.
         for _, place in ipairs(Places.list) do
             if place.id == e.id and place.name == e.title and type(e.x) == "number" and type(e.y) == "number"

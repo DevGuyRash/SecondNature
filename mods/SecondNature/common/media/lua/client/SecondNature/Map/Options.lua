@@ -778,14 +778,18 @@ end
 Options.EXPORT_KIND = "Second Nature map settings profiles"
 -- `withDates`: the date each was saved goes too (the player chooses; Game.exportProfiles asks).
 -- Returns the rows and, for the log, what of the profiles as kept they leave out, counted apart: `settings`, values that are
--- not a number, a choice or yes/no (or not under a name); `fields`, fields of a row this version does not read; `dates`, the dates of
+-- not a number, a choice of a combo or yes/no (or not under a name); `fields`, fields of a row this version does not read; `dates`, the dates of
 -- profiles that have one, when the dates were not chosen.
 function Options.exportRowsCounted(withDates)
     local rows, left = { { kind = Options.EXPORT_KIND, format = 1 } }, { settings = 0, fields = 0, dates = 0 }
     for _, p in ipairs(Options.profiles) do
         local values = {}
         for k, v in pairs(p.values) do
-            if type(k) == "string" and (type(v) == "number" or type(v) == "boolean" or type(v) == "string") then values[k] = v else left.settings = left.settings + 1 end
+            -- A text goes only as the name of a choice of a combo this version has (a combo's value is its choice's name): any other
+            -- text under an id could be anything the file's author put there.
+            local combo = type(k) == "string" and Options.byId[k]
+            local text = type(v) == "string" and combo and combo.kind == "combo" and Options.valid(combo, v)
+            if type(k) == "string" and (type(v) == "number" or type(v) == "boolean" or text) then values[k] = v else left.settings = left.settings + 1 end
         end
         for k in pairs(p.row or {}) do if k ~= "t" and k ~= "name" and k ~= "values" and k ~= "at" then left.fields = left.fields + 1 end end
         if withDates ~= true and p.at ~= nil then left.dates = left.dates + 1 end

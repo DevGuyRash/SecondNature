@@ -53,9 +53,20 @@ local t = Words.t
 
 local function ready() return Game.ready and Game.loaded end
 
+-- A submenu worked out when pointed at is not worked out of an index being built: the entry gives no job then (Index.rebuild has
+-- cancelled what was under way), and the core's menu asks again at the next pointing, of the new index.
+local function whenIndexIdle(job)
+    return function(ctx)
+        if require("SecondNature/Map/Index").busy() then return nil end
+        return job(ctx)
+    end
+end
+
 -- The player an action is being run for (the context's `playerIndex`), so a question it asks is on that player's screen;
 -- nil outside a run, where the player the adapter speaks to is used (Game.speaker).
 local current = nil
+-- Set with the seat, so what Game says above a head (Game.tell) goes to the player the action is run for.
+local function setSeat(num) current = num Game.seatNum = num end
 local function seat()
     if current ~= nil then return current end
     local body = Game.speaker()
@@ -68,9 +79,10 @@ local function keep(fn)
     local mine = seat()
     return function(...)
         local before = current
-        current = mine
-        local a, b, c = fn(...)
-        current = before
+        setSeat(mine)
+        local ran, a, b, c = pcall(fn, ...)
+        setSeat(before)
+        if not ran then error(a, 0) end
         return a, b, c
     end
 end
@@ -130,13 +142,18 @@ local function traced(entry, run)
     return function(ctx)
         ctx = ctx or {}
         local before = current
-        current = ctx.playerIndex
+        setSeat(ctx.playerIndex)
         local trace = log:begin(entry.id or "action", { ctx = Actions.describe(ctx) }, ctx.player)
-        local result, why = run(ctx)
+        local ran, result, why = pcall(run, ctx)
+        if not ran then
+            -- The seat goes back before the failure reaches the menu's guard, which logs it and closes the trace.
+            setSeat(before)
+            error(result, 0)
+        end
         local done = result ~= false
         trace:finish(done and (type(result) == "string" and result or "done") or (why or "nothing changed"),
             { ok = done, after = { ctx = Actions.describe(ctx), selection = Select.describe() } })
-        current = before
+        setSeat(before)
         return result, why
     end
 end
@@ -377,7 +394,7 @@ local function nearestChildren(_, answers)
     end
     return rows
 end
-local nearest = { id = "nearest", job = nearestJob, icon = "map_question", label = function() return t("nearest") end,
+local nearest = { id = "nearest", job = whenIndexIdle(nearestJob), icon = "map_question", label = function() return t("nearest") end,
     when = function(ctx)
         if not ready() then return false, "index not ready" end
         if ctx.target and ctx.target.kind ~= "point" and ctx.surface == "map" and ctx.target.kind ~= "building" then return false, "pointing at something" end
@@ -509,8 +526,8 @@ local function stopChildren(ctx)
     return {
         { id = "first", label = t("stopFirst"), icon = "map_arrownorth", when = function() return not stop.done and first ~= nil and first.id ~= stop.id, "already next" end,
             run = function() return Actions.moveStop(stop, Route.indexOf(first)) end },
-        { id = "up", label = t("stopUp"), icon = "up", when = function() return i ~= nil and i > 1, "first" end, run = function() return Actions.moveStop(stop, Route.indexOf(stop) - 1) end },
-        { id = "down", label = t("stopDown"), icon = "down", when = function() return i ~= nil and i < n, "last" end, run = function() return Actions.moveStop(stop, Route.indexOf(stop) + 1) end },
+        { id = "up", label = t("stopUp"), icon = "up", when = function() return i ~= nil and i > 1, "first" end, run = function() return Actions.moveStop(stop, (Route.indexOf(stop) or 0) - 1) end },
+        { id = "down", label = t("stopDown"), icon = "down", when = function() return i ~= nil and i < n, "last" end, run = function() return Actions.moveStop(stop, (Route.indexOf(stop) or 0) + 1) end },
         { id = "done", label = t("stopDone"), icon = "map_checkmark", when = function() return not stop.done, "already reached" end, run = function() return Route.setDone(stop, true) end },
         { id = "reopen", label = t("stopReopen"), icon = "back", when = function() return stop.done == true, "not reached" end, run = function()
             local ok, why = Route.setDone(stop, false)
@@ -711,9 +728,9 @@ end
 -- `ctx` (optional, a menu's context, for a caller that is not an action's run) names the player the question is for.
 function Actions.preview(label, change, adding, start, edit, ctx)
     local before = current
-    if ctx and ctx.playerIndex ~= nil then current = ctx.playerIndex end
+    if ctx and ctx.playerIndex ~= nil then setSeat(ctx.playerIndex) end
     local ok, why = previewing(label, change, adding, start, edit)
-    current = before
+    setSeat(before)
     return ok, why
 end
 
@@ -744,6 +761,8 @@ end
 
 -- Moves a stop, saying why when the order rules refuse it.
 function Actions.moveStop(stop, to)
+    -- A menu left open while the route was replaced names a stop that is not in this plan any more.
+    if not Route.indexOf(stop) then return false, "gone" end
     local ok, why = Route.moveStop(stop, to)
     if not ok and why == "locked" then Game.tell("stopLocked") elseif not ok and why == "after" then Game.tell("stopOrderRule") end
     return ok, why
@@ -1028,7 +1047,7 @@ local function gasChildren(ctx, out)
         why = "stations are buildings with a gas station room, measured against the route still to go and left out when behind; those in places not discovered are counted, not offered; a pump's fuel is known only where its level is kept, never asked for" })
     return rows
 end
-local gasStations = { id = "gas", job = gasJob, icon = "map_fuel", label = function() return t("gasAlong") end,
+local gasStations = { id = "gas", job = whenIndexIdle(gasJob), icon = "map_fuel", label = function() return t("gasAlong") end,
     when = function(ctx)
         if not Route.exists() or #Route.pending() == 0 then return false, "no route to go" end
         local player = ctx.player
@@ -1201,7 +1220,7 @@ function Actions.settingMenu(id)
             run = function() return Options.set(id, value, scope) and Options.text(id, value) end }
     end
     if s.kind == "tick" then rows[#rows + 1] = choice(true) rows[#rows + 1] = choice(false)
-    elseif s.kind == "combo" then for i = 1, #s.items do rows[#rows + 1] = choice(i) end
+    elseif s.kind == "combo" then for i = 1, #s.items do rows[#rows + 1] = choice(s.items[i]) end
     elseif s.kind == "slider" then
         local steps = math.floor((s.max - s.min) / s.step)
         local every = math.max(1, math.ceil(steps / 10))
@@ -1211,7 +1230,11 @@ function Actions.settingMenu(id)
         offer(s.max) offer(s.default) offer(Options.get(id))
         table.sort(values)
         for _, v in ipairs(values) do rows[#rows + 1] = choice(v) end
-    else rows[#rows + 1] = { id = "page", info = true, icon = "info", label = t("settingOnPage") } end
+    else
+        rows[#rows + 1] = { id = "page", info = true, icon = "info", label = t("settingOnPage") }
+        -- A button has no value to set, reset or keep for a world.
+        if s.kind == "button" then return rows end
+    end
     rows[#rows + 1] = { id = "default", label = t("settingDefault", Options.text(id, s.default)), icon = "back", when = function() return Options.get(id) ~= s.default or scope ~= nil, "already the default" end,
         run = function() return Options.reset(id) end }
     if not s.everywhere then
@@ -1993,8 +2016,7 @@ function Actions.sourceLedger(id)
     local function daysAgoText(n) return t(n == 1 and "daysAgoOne" or "daysAgo", tostring(n or "?")) end
     local function daysText(n) return t(n == 1 and "daysCountOne" or "daysCount", tostring(n or "?")) end
     lines[#lines + 1] = t("source_ledgerFrom", l.mod or "?", l.workshop or "-", daysAgoText(days(l.since)), daysAgoText(days(l.read)))
-    if l.approved == "earlier" then lines[#lines + 1] = t("source_accessEarlier")
-    elseif l.approved then lines[#lines + 1] = t("source_accessAllowed", l.access or "-")
+    if l.approved then lines[#lines + 1] = t("source_accessAllowed", l.access or "-")
     elseif l.access then lines[#lines + 1] = t("source_accessStated", l.access)
     else lines[#lines + 1] = t("source_accessNone") end
     local m = p.manifest
@@ -2102,12 +2124,12 @@ end
 -- Saves what is in the search field under a name.
 function Actions.saveSearch(query, playerNum)
     local before = current
-    current = playerNum
+    setSeat(playerNum)
     Ask.text("search.save", t("saveSearchAsk"), "", function(name)
         local function save() if not Places.saveSearch(name, query, Actions.fingerprint()) then Game.tell("saveFailed") end end
         if Places.find(Places.searches, name) then Ask.confirm("search.replace", t("replaceAsk", name), save) else save() end
     end)
-    current = before
+    setSeat(before)
 end
 
 -- Items --------------------------------------------------------------------
@@ -2142,7 +2164,7 @@ local function findChildren(ctx, job)
     return rows
 end
 Actions.inventory = trace {
-    { id = "find", job = findJob, icon = "map_question", label = function(ctx) return ctx.group and t("find", ctx.group.name) or "" end,
+    { id = "find", job = whenIndexIdle(findJob), icon = "map_question", label = function(ctx) return ctx.group and t("find", ctx.group.name) or "" end,
         when = function(ctx)
             if not ready() then return false, "index not ready" end
             if not ctx.group then return false, "not one kind of item" end

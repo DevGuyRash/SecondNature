@@ -29,7 +29,7 @@ function Hypotheses.new()
     return h
 end
 
--- The eight legacy shares remain a summary only. Expanded intervals belong to the
+-- The eight shares remain a summary only. Expanded intervals belong to the
 -- residual in that summary, rather than being reported as the old largest interval.
 function Hypotheses.project(h)
     for i = 1, Hypotheses.SIZE do h.w[i] = 0 end
@@ -90,8 +90,7 @@ function Hypotheses.observe(h, l, u, found)
     local durationOnly = type(u) == "boolean"
     if durationOnly then found, u, l = u, l, 0 end
     if type(l) ~= "number" or type(u) ~= "number" or l ~= l or u ~= u or l < 0 or u < l or u == math.huge then return h end
-    -- A legacy accumulator has no phase evidence. Retain it separately at migration;
-    -- do not fabricate phase likelihoods from its old eight shares.
+    -- An accumulator without phase evidence is left as it is: no phase likelihoods are made up from its eight shares.
     if not h.c then return h end
     local total = 0
     for i, period in ipairs(h.c) do

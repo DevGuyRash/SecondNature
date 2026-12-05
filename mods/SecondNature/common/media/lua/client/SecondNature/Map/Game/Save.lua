@@ -121,7 +121,7 @@ end
 local function keptFiles(early)
     local list = {}
     for _, k in ipairs(Game.KEPT) do
-        if (k.name == "mechanics") == early and not OWN[k.name] and k.name ~= "drafts" and k.name ~= "watched" and k.module.dirty and not Game.unwritable[k.name] then
+        if (k.name == "mechanics") == early and not OWN[k.name] and k.name ~= "drafts" and k.name ~= "watched" and k.module.dirty and not Game.unwritable[k.name] and not Files.refused(k.name) then
             local file = { name = k.name, module = k.module }
             if k.module.rowsJob then
                 file.rowsStep, file.rowsOut = k.module.rowsJob()
@@ -146,7 +146,7 @@ end
 -- memory's write would read as whole. That costs, for a ledger that never writes (a lock by a sync tool, a disk that reads
 -- back wrong), every container looked at this session: none is saved, the files made from them still are, and a load finds
 -- the containers as they were when it began, the changes found since found again. `holdMemory` says so.
-local function mayWriteMemory(recorded) return recorded or Game.readOnly == true or Game.unwritable["rounds"] == true end
+local function mayWriteMemory(recorded) return recorded or Game.readOnly == true or Game.unwritable["rounds"] == true or Files.refused("rounds") end
 -- The memory is held back this round: said at error level with what waits and for how many rounds, and once a session to the
 -- player.
 local held = { rounds = 0, told = false }
@@ -464,7 +464,7 @@ function Game.save(why)
     for _, k in ipairs(Game.KEPT) do
         -- The mechanics wait for a revisit file that could not be written, as in a round.
         local waitsForRevisit = k.name == "mechanics" and keptModule("revisit").dirty
-        if not OWN[k.name] and not waitsForRevisit and k.module.dirty and not Game.unwritable[k.name] and Files.save(k.name, k.module.rows()) then k.module.dirty = false end
+        if not OWN[k.name] and not waitsForRevisit and k.module.dirty and not Game.unwritable[k.name] and not Files.refused(k.name) and Files.save(k.name, k.module.rows()) then k.module.dirty = false end
     end
     Files.save("age", { { age = hour() } })
     log:detail("save", { why = why, cells = cells, ms = Clock.wallMs() - began })

@@ -23,6 +23,8 @@ local Names = require "SecondNature/Map/Names"
 local Route = require "SecondNature/Map/Route"
 local Loot = require "SecondNature/Map/Loot"
 local Work = require "SecondNature/Core/Runtime/Work"
+local Packs = require "SecondNature/Map/Packs"
+local Index = require "SecondNature/Map/Index"
 local Game = require "SecondNature/Map/Game"
 local Format = require "SecondNature/Map/Format"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -276,10 +278,10 @@ end
 -- Searches over the next frames; what was found before stays until then.
 function SearchBox:runSearch(text)
     local began = getTimestampMs()
-    self.packsSeen = require("SecondNature/Map/Packs").version
+    self.packsSeen = Packs.version
     self.profilesSeen = Options.profilesVersion
     -- The index this search reads: one read again since is searched again (prerender).
-    self.indexEpoch = require("SecondNature/Map/Index").epoch
+    self.indexEpoch = Index.epoch
     -- Whether undiscovered places were left out of it: the full map switched either way asks again.
     self.revealSeen = Options.get("unexplored") == true
     local character = self:character()
@@ -494,7 +496,6 @@ end
 function SearchBox:show(text, job, began)
     -- Facet values kept from earlier answers go when the index is read again (Index.epoch):
     -- not offered from data that has been replaced.
-    local Index = require "SecondNature/Map/Index"
     if self.facetEpoch ~= Index.epoch then self.facetMemo, self.facetEpoch = {}, Index.epoch end
     self.facetMemo = self.facetMemo or {}
     require("SecondNature/Map/UI/FilterMenu").keepFacets(self.facetMemo, job)
@@ -672,7 +673,6 @@ function SearchBox:show(text, job, began)
     -- A trip is judged on the stops that stand in or beside a building; the others are not known.
     if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = self:explained({ title = t(job.unknownStops == 1 and "tripUnknownStopsOne" or "tripUnknownStops", tostring(job.unknownStops)) }, { t(job.unknownStops == 1 and "tripUnknownStopsWhyOne" or "tripUnknownStopsWhy", tostring(job.unknownStops)) }) end
     -- Listed places come only from the sources in use: say which are not.
-    local Packs = require "SecondNature/Map/Packs"
     local missing = #Packs.problems()
     if job.packsBusy then rows[#rows + 1] = { title = t("sourcesBusy"), icon = "map_book" } end
     if job.recipesMissing then rows[#rows + 1] = self:explained({ title = t("recipesMissing") }, { t("recipesMissingWhy") }) end
@@ -683,7 +683,7 @@ function SearchBox:show(text, job, began)
         rows[#rows + 1] = self:explained({ title = t("defsMissing") }, { t("defsMissingWhy", table.concat(kinds, ", ")) })
     end
     -- A part of the index that could not be read is not "nothing there".
-    local failedParts = require("SecondNature/Map/Index").failedNames()
+    local failedParts = Index.failedNames()
     if #failedParts > 0 then rows[#rows + 1] = self:explained({ title = t("indexMissing", table.concat(failedParts, ", ")) }, { t("indexMissingWhy", table.concat(failedParts, ", ")) }) end
     -- Loot off, for a search that asks about the loot tables or found items (Search.job's
     -- lootAsked, the kind facet): no likely place is among them because nothing spawns, which
@@ -742,6 +742,12 @@ end
 
 function SearchBox:frame()
     local m = Theme.metrics()
+    -- The game has one world map for everybody: it is shown to whoever opened it last, and the field and its list follow.
+    if self.map.playerNum ~= nil and self.map.playerNum ~= self.playerNum then
+        self.playerNum = self.map.playerNum
+        self.list.player = self.playerNum
+        if Select.playerNum ~= nil then Select.playerNum = self.playerNum end
+    end
     -- The game has one right-click menu for everything: once the one a chip opened has
     -- closed, a menu opened later elsewhere is not this panel's.
     if self.menuOpen and not Actions.isOpenFrom(self.menuOpen, false) then self.menuOpen = nil end
@@ -782,8 +788,7 @@ function SearchBox:frame()
     end
     if not Game.ready and (self:isTyping() or Text.trim(text) ~= "") then
         -- Someone is waiting for the index.
-        local Index = require "SecondNature/Map/Index"
-        -- Not ready because the roads could not be read, and nothing being built: that is said,
+            -- Not ready because the roads could not be read, and nothing being built: that is said,
         -- not shown as still getting ready.
         local stuck = Index.failed.roads and not Index.busy()
         if Text.trim(text) ~= "" then
@@ -796,7 +801,7 @@ function SearchBox:frame()
             self:closeMenus()
             self:showStart(text)
         end
-    elseif self.packsSeen and self.packsSeen ~= require("SecondNature/Map/Packs").version and Text.trim(text) ~= "" and text == self.lastText then
+    elseif self.packsSeen and self.packsSeen ~= Packs.version and Text.trim(text) ~= "" and text == self.lastText then
         -- A source was turned off, put first or read again: what it gave is not shown as it was.
         self.packsSeen = nil
         self:closeMenus()
@@ -812,7 +817,7 @@ function SearchBox:frame()
         self.revealSeen = nil
         self:closeMenus()
         Log.guard("map.search:run", self.runSearch, self, text)
-    elseif self.indexEpoch and self.indexEpoch ~= require("SecondNature/Map/Index").epoch and Text.trim(text) ~= "" and text == self.lastText and not self.waiting then
+    elseif self.indexEpoch and self.indexEpoch ~= Index.epoch and Text.trim(text) ~= "" and text == self.lastText and not self.waiting then
         -- The index was read again (or what reads it was stopped) between two frames of this
         -- panel, too quickly to be seen not ready (the per-building loot rule takes one step):
         -- what is shown, or was being worked out, is asked again all the same, and a menu opened

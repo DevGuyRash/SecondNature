@@ -373,7 +373,9 @@ def theme_defaults() -> set[str]:
 
 # Keys said through a helper that takes the key after the player (`Game.onWatched` hands "watchedHere" to Game's `say(body, told, key, ...)`),
 # which the call patterns above cannot see: each with where it is said.
-INDIRECT = {"map_watchedHere": "Map/Game.lua, Watch.onWatched through say(body, true, key, ...)"}
+INDIRECT = {"map_watchedHere": "Map/Game.lua, Watch.onWatched through say(body, true, key, ...)",
+            "map_on": "Map/Options.lua, Options.text: Words.t(value and \"on\" or \"off\")",
+            "map_off": "Map/Options.lua, Options.text: Words.t(value and \"on\" or \"off\")"}
 
 
 def text_problems(files=None, root: Path = ROOT, table_path: Path = UI_JSON, dynamic=None, defaults=None) -> list[str]:

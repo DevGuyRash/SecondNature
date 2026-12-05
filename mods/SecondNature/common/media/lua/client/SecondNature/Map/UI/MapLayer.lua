@@ -162,7 +162,7 @@ end
 -- made, those of the zoom next to it if it has them, or for a stretch worked out again, those of the old stretches inside
 -- it; with none, or before the box or the stretches through undiscovered country are known, a straight dotted line from
 -- one end to the other, drawn so it is not taken for the dashes of country not discovered. Such a frame is not kept to be
--- drawn again (`map.kaRouteKey`).
+-- drawn again (`map.mapRouteKey`).
 local BOX_STEP = 320      -- points of a leg looked at a step for its box
 local RUNS_STEP = 32      -- places along a leg asked whether they are discovered (Game.known: the setting looked up and a call to the game each; 40 was 8,848 instructions with the real setting's lookup: the GPT review)
 local SIMPLIFY_STEP = 64  -- points begun and distances from a point to a piece measured a step, simplifying a stretch for a zoom
@@ -343,7 +343,7 @@ local function levelOf(scale)
 end
 
 -- The queue. A task is one question: the box of these points, the stretches of these points as discovered now, a
--- stretch simplified for a level. It is kept on what it is about (leg.kaBoxTask, leg.kaRunsTask, run.lodWant[level]:
+-- stretch simplified for a level. It is kept on what it is about (leg.mapBoxTask, leg.mapRunsTask, run.lodWant[level]:
 -- `t.owner`, `t.key`) while it waits, so it is asked once, and let go from there once over, unless it failed. It is
 -- checked before each step and given up, with a line in the log, when the answer would no longer be the one asked for:
 -- the leg has other points or left the route, the setting or what is discovered changed, the stretches it was
@@ -500,8 +500,11 @@ function MapLayer.dropWork(why)
     log:detail("map", { what = "route drawing: work given up", why = why, tasks = n })
 end
 
--- The route cleared with every map closed: nothing would draw to give its work up.
-Route.onCleared = function() MapLayer.dropWork("the route was cleared") end
+-- The route cleared with every map closed: nothing would draw to give its work up. Put in when the module installs, and taken
+-- away when it is switched off (nothing is set at load).
+local function routeCleared() MapLayer.dropWork("the route was cleared") end
+function MapLayer.install() Route.onCleared = routeCleared end
+function MapLayer.off() if Route.onCleared == routeCleared then Route.onCleared = nil end end
 
 -- Whether a task for the same question is queued (asked for again: kept) or failed less than RETRY_MS ago (not asked again
 -- yet).
@@ -513,18 +516,18 @@ local function asked(t, pts)
 end
 local function failedLately(t, pts, now) return t ~= nil and t.pts == pts and t.failedAt ~= nil and now - t.failedAt < RETRY_MS end
 
-local function applyBox(t) t.leg.kaBox, t.leg.kaBoxPts = t.out.box, t.pts end
+local function applyBox(t) t.leg.mapBox, t.leg.mapBoxPts = t.out.box, t.pts end
 
 -- The box of a leg's points, or nil while it is worked out (queued).
 local function boxOf(leg)
-    if leg.kaBoxPts == leg.pts and leg.kaBox then return leg.kaBox end
-    if not asked(leg.kaBoxTask, leg.pts) then
+    if leg.mapBoxPts == leg.pts and leg.mapBox then return leg.mapBox end
+    if not asked(leg.mapBoxTask, leg.pts) then
         local step, out = boxJob(leg.pts)
-        local t = { kind = "box", leg = leg, pts = leg.pts, step = step, out = out, apply = applyBox, owner = leg, key = "kaBoxTask" }
-        leg.kaBoxTask = t
+        local t = { kind = "box", leg = leg, pts = leg.pts, step = step, out = out, apply = applyBox, owner = leg, key = "mapBoxTask" }
+        leg.mapBoxTask = t
         queue(t)
     end
-    if leg.kaBoxPts == leg.pts then return leg.kaBox end
+    if leg.mapBoxPts == leg.pts then return leg.mapBox end
     return nil
 end
 
@@ -606,7 +609,7 @@ end
 local function runsTask(leg)
     local pts = leg.pts
     local sample, sampled = runsJob(pts)
-    local t = { kind = "runs", leg = leg, pts = pts, epoch = Prep.epoch, check = runsCheck, apply = applyRuns, owner = leg, key = "kaRunsTask" }
+    local t = { kind = "runs", leg = leg, pts = pts, epoch = Prep.epoch, check = runsCheck, apply = applyRuns, owner = leg, key = "mapRunsTask" }
     local matching, runs, old, k, j, fromNew, fromOld, same = false
     local function oldRuns() return leg.runsPts == pts and leg.runsAll == false and leg.runs or nil end
     -- How many places along the leg a stretch adds: all its points, but the one it shares with the stretch before.
@@ -656,10 +659,10 @@ local function runsTask(leg)
 end
 
 local function wantRuns(leg)
-    local t = leg.kaRunsTask
+    local t = leg.mapRunsTask
     if not (asked(t, leg.pts) and t.epoch == Prep.epoch) then
         t = runsTask(leg)
-        leg.kaRunsTask = t
+        leg.mapRunsTask = t
         -- A leg drawn from stretches of its own already is being refreshed: the later lane.
         queue(t, leg.runs ~= nil and leg.runsAll == false and leg.runsPts == leg.pts)
     end
@@ -675,7 +678,7 @@ local function readyRuns(leg, all, refresh)
     if all then
         if not have then
             -- The leg's own box: asked only for a leg found on the panel, so it has one; without it, not ready (dotted).
-            local b = leg.kaBoxPts == leg.pts and leg.kaBox
+            local b = leg.mapBoxPts == leg.pts and leg.mapBox
             if not b then return nil end
             local old = leg.runs
             local run = { known = true, pts = leg.pts, lod = {}, x1 = b[1], y1 = b[2], x2 = b[3], y2 = b[4] }
@@ -1104,8 +1107,8 @@ local LATER = { 0.35, 0.5, 0.75 }
 -- first. What one leaves goes to those after it, and the round's total stays within the budget however many maps draw.
 -- Nothing is kept back from a map drawn alone: a map that comes in drawn after one that needed it the frame before has
 -- what that one left for that one frame (its stand-ins dotted, past the budget), and its share from the next.
-local FINER = { total = 1000, spent = 0, need = 0, before = 0, seen = 0, key = "kaFiner" }
-local ROUGH_DASHES = { total = 600, spent = 0, need = 0, before = 0, seen = 0, key = "kaRough" }
+local FINER = { total = 1000, spent = 0, need = 0, before = 0, seen = 0, key = "mapFiner" }
+local ROUGH_DASHES = { total = 600, spent = 0, need = 0, before = 0, seen = 0, key = "mapRough" }
 -- ROUGH_DASHES is for a panel of 800 x 600: a larger one draws as many more as its width and height are larger (`wide`),
 -- a dash counting for 1 / wide of one, so a coarse piece across a large panel can still be drawn rough.
 local ROUGH_PANEL = 1400
@@ -1153,16 +1156,16 @@ end
 local function drawRouteNow(map, to, scale, mini, view)
     local x, y = Game.position(viewer(map))
     local all, now = Options.get("unexplored") == true, getTimestampMs()
-    if Prep.frame ~= Work.frame or map.kaRound == Prep.round then
+    if Prep.frame ~= Work.frame or map.mapRound == Prep.round then
         Prep.round, Prep.frame, Prep.mapsBefore, Prep.maps, Prep.mapsSeen = Prep.round + 1, Work.frame, Prep.maps, 0, 0
         for _, b in ipairs({ FINER, ROUGH_DASHES }) do b.before, b.need, b.seen, b.spent = b.need, 0, 0, 0 end
         Prep.alongLeft, Prep.sampleLeft = ALONG_POINTS, SAMPLES
     end
-    local drew = map.kaRound == Prep.round - 1
+    local drew = map.mapRound == Prep.round - 1
     local wide = math.max(1, (map.width + map.height) / ROUGH_PANEL)
     local finerLeft, roughLeft, expandLeft = shareOf(FINER, map, drew), shareOf(ROUGH_DASHES, map, drew) * wide, EXPAND
     local standLeft = STANDIN
-    map.kaRound, Prep.maps = Prep.round, Prep.maps + 1
+    map.mapRound, Prep.maps = Prep.round, Prep.maps + 1
     if drew then Prep.mapsSeen = Prep.mapsSeen + 1 end
     local legs = Route.legs
     -- Set when something drawn is not yet what it will be (a leg's line still being worked out).
@@ -1199,15 +1202,15 @@ local function drawRouteNow(map, to, scale, mini, view)
     -- the view (which legs are on the panel) stay the same.
     local still = view and table.concat({ view, math.floor(x), math.floor(y), map.width, map.height, scale }, "|")
     local dueFor = tostring(still) .. ":" .. tostring(Route.version) .. ":" .. tostring(Route.legSerial) .. ":" .. tostring(all) .. ":" .. Prep.epoch
-    if map.kaDueFor ~= dueFor then map.kaNextDue, map.kaDueFor = nil, dueFor end
-    if not (map.kaNextDue and now < map.kaNextDue) then
+    if map.mapDueFor ~= dueFor then map.mapNextDue, map.mapDueFor = nil, dueFor end
+    if not (map.mapNextDue and now < map.mapNextDue) then
         local fresh, due, dueAt, nextDue, unsure, busy = nil, nil, math.huge, math.huge, false, false
         for i, leg in ipairs(legs) do
             if not leg.direct then
                 local p = placeOf(i, leg)
                 if p == "box" then unsure = true
                 elseif p == "on" then
-                    local t = leg.kaRunsTask
+                    local t = leg.mapRunsTask
                     if t and t.live and t.pts == leg.pts and t.epoch == Prep.epoch then
                         wantedNow(t)
                         busy = true
@@ -1224,19 +1227,19 @@ local function drawRouteNow(map, to, scale, mini, view)
             end
         end
         local pick = fresh or (not busy and due)
-        if pick then readyRuns(legs[pick], all, true) map.kaNextDue = nil
+        if pick then readyRuns(legs[pick], all, true) map.mapNextDue = nil
         -- A leg being worked out is kept asked for every frame; one whose box is not known yet may be on the panel: both
         -- looked at again next frame.
-        elseif busy or unsure then map.kaNextDue = nil
-        else map.kaNextDue = nextDue end
+        elseif busy or unsure then map.mapNextDue = nil
+        else map.mapNextDue = nextDue end
     end
     -- The same view, route, position, setting, knowledge of the stretches and second as a
     -- frame before: its calls again. Once a second they are worked out afresh anyway.
     local key = still and table.concat({ still, Route.version, Route.legSerial or 0, #legs, math.floor(now / 1000),
         MapLayer.runsRev, all and 1 or 0 }, "|")
-    if key and map.kaRouteKey == key then
+    if key and map.mapRouteKey == key then
         serve()
-        replay(map, map.kaRouteCalls, map.kaRouteN)
+        replay(map, map.mapRouteCalls, map.mapRouteN)
         MapLayer.preparing = false
         return
     end
@@ -1263,16 +1266,16 @@ local function drawRouteNow(map, to, scale, mini, view)
     end
     if stopped then keepAsked(level, to, w, h) end
     -- Said when this map begins holding zoom work back (enough waits) and when it stops, not every frame between.
-    if (Prep.held > 0) ~= (map.kaHeld == true) then
-        map.kaHeld = Prep.held > 0
+    if (Prep.held > 0) ~= (map.mapHeld == true) then
+        map.mapHeld = Prep.held > 0
         log:detail("map", { what = Prep.held > 0 and "route drawing: zoom work left for later frames, enough waits" or "route drawing: no zoom work held back",
             waiting = Prep.lods, held = Prep.held, level = level })
     end
     serve()
     -- Kept only once the view (not the route) has stayed the same for a frame: while it
     -- moves (following the player) every frame is new, and keeping its calls would be wasted.
-    if still and map.kaLastView == still then REC, RECN = {}, 0 else REC, RECN = nil, 0 end
-    map.kaLastView = still
+    if still and map.mapLastView == still then REC, RECN = {}, 0 else REC, RECN = nil, 0 end
+    map.mapLastView = still
     -- First what to draw, in order (later legs under the next one); then how far apart the
     -- dashes go for how much dashed line is on screen in this view; then the drawing. A line under 2 pixels is left out,
     -- but a dotted one (something still worked out) is a dot of 2 pixels at its middle, so it is not lost zoomed out.
@@ -1707,8 +1710,8 @@ local function drawRouteNow(map, to, scale, mini, view)
             drawRectKept(map, op[1], op[2], 2, 2, STYLES.pending[3], c[1], c[2], c[3])
         else dashed(map, op[1], op[2], op[3], op[4], op[5], period, op[6], op[7]) end
     end
-    if REC and not pending then map.kaRouteKey, map.kaRouteCalls, map.kaRouteN = key, REC, RECN
-    else map.kaRouteKey = nil end
+    if REC and not pending then map.mapRouteKey, map.mapRouteCalls, map.mapRouteN = key, REC, RECN
+    else map.mapRouteKey = nil end
     REC, RECN = nil, 0
     MapLayer.preparing = pending
     -- What this frame spent of STANDIN (read by the tests).
@@ -1738,7 +1741,8 @@ local function pin(map, x, y, icon, c, size, label)
     local half = size / 2
     local jo = map.javaObject
     if jo then
-        local left, top, r, g, b = x - half, y - half, c[1], c[2], c[3]
+        -- A colour is {r, g, b} (saved places, stops) or a palette colour {r =, g =, b =} (a selected pin: Targets.pinColor).
+        local left, top, r, g, b = x - half, y - half, c[1] or c.r, c[2] or c.g, c[3] or c.b
         local shown = not map.isCollapsed
         if shown then jo:DrawTextureScaledColor(nil, left, top, size, size, 0.06, 0.06, 0.07, 0.9) end
         jo:DrawTextureScaledColor(nil, left, top, 1, size, r, g, b, 1)

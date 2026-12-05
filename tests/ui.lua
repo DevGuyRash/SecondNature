@@ -1225,7 +1225,8 @@ do
         CareMenu.dressings(lastMenu, player, part, {dressing("Rag", sameTex), dressing("Sheet", sameTex), dressing("Bandage", nil)})
     end, "dressings")
     opened(function() CareMenu.dressings(lastMenu, player, part, {}) end, "no dressings")
-    opened(function() Hud.quickMenu(player, nil) end, "hud")
+    -- The HUD's right-click: the Vitals panel's entries, as the core's menu puts them (the frame's own are the core suite's).
+    opened(function() require("SecondNature/Core/UI/Menu").fill(lastMenu, Hud.entries(player, "vitals"), {module = "autopilot", playerIndex = 0}) end, "hud")
     assert(checked > 25 and optionsChecked > 100, "walked " .. checked .. " menus, " .. optionsChecked .. " options")
     passed("every menu Second Nature builds gives each option an icon, none twice in one menu (" .. checked .. " menus)")
 end

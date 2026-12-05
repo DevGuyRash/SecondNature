@@ -15,7 +15,6 @@ local TrainingCycle = require "SecondNature/Autopilot/TrainingCycle"
 local Decisions = require "SecondNature/Autopilot/DecisionHistory"
 local PracticeCare = require "SecondNature/Autopilot/PracticeCare"
 local WellnessInfo = require "SecondNature/Autopilot/WellnessInfo"
-require "SecondNature/Autopilot/CompletionHUD"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Nearby = require "SecondNature/Autopilot/Nearby"
 local Places = require "SecondNature/Autopilot/Places"
@@ -349,8 +348,7 @@ local function showSessionEnd(player, state)
     local session = state.session
     if not session then return end
     state.session = nil
-    local hud = PZActionCompletionHUD
-    local detail = {hud.duration((getTimestampMs() - session.startedAt) / 1000)}
+    local detail = {require("SecondNature/Core/UI/Toast").duration((getTimestampMs() - session.startedAt) / 1000)}
     if state.tierGoal and state.endPhase=="complete" then
         detail[#detail+1]=Tiers.label(state.tierGoal.kind,state.tierGoal.target) or "Requested tier"
     end
@@ -383,8 +381,7 @@ local function showSessionEnd(player, state)
         for _, id in ipairs(Runner.ids(plan)) do names[#names + 1] = modeTitle(id) end
         planTitle = table.concat(names, " and ")
     end
-    hud.show(player:getPlayerNum(), {
-        brand=Theme.brandMark, theme="mindful",
+    Alerts.card(player, {
         title=(planTitle or modeTitle(state.mode)) .. (stopped and " session stopped" or " session complete"),
         detail=table.concat(detail, " | "),
         status=state.endPhase, note=stopped and state.endMessage or nil,

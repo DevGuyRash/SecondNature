@@ -51,18 +51,18 @@ for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnGameStart", "OnTick
 function getTimestampMs() return T.now end
 function getGameTime() return {getNightsSurvived=function() return T.nights end} end
 HaloTextHelper = {addBadText=function(player,text) player.halos[#player.halos+1]=text end}
-package.preload["SecondNature/Autopilot/CompletionHUD"] = function()
-    PZActionCompletionHUD = {
-        show=function(slot, card)
-            assert(slot == T.player:getPlayerNum(), "Completion card must use the survivor's local slot")
-            -- A request for help is not the end of a session.
-            local list = card.title == "Autopilot needs you" and "alerts" or "cards"
-            T.player[list][#T.player[list]+1] = card
-        end,
-        duration=function(seconds) return string.format("%ds", math.floor(seconds)) end,
-    }
-    return PZActionCompletionHUD
-end
+-- The end-of-job and alert cards (Core/UI/Toast), recorded per survivor.
+package.loaded["SecondNature/Core/UI/Toast"] = {
+    show=function(slot, card)
+        assert(slot == T.player:getPlayerNum(), "Completion card must use the survivor's local slot")
+        -- A request for help is not the end of a session.
+        local list = card.title == "Autopilot needs you" and "alerts" or "cards"
+        T.player[list][#T.player[list]+1] = card
+        return true
+    end,
+    duration=function(seconds) return string.format("%ds", math.floor(seconds)) end,
+    install=function() return true end,
+}
 function isClient() return T.client end
 function getServerOptions() return {getBoolean=function(_, key) return key == "SleepNeeded" and T.sleepNeeded or key == "SleepAllowed" and T.sleepAllowed end} end
 function getText(key) return key end
@@ -529,7 +529,8 @@ test("one terminal meditation card uses observed XP, elapsed time, and the local
     T.tick(p)
     assert(C.status(p).mode=="recovery" and C.status(p).active and #p.cards==1 and #p.halos==0)
     local card=p.cards[1]
-    assert(card.brand=="SECOND NATURE" and card.theme=="mindful")
+    -- Autopilot's own colour and mark on the core's card (Core/UI/Toast: an accent id and line segments).
+    assert(card.brand=="SECOND NATURE" and card.theme=="autopilot_card" and card.mark==require("SecondNature/Autopilot/Alerts").mark)
     assert(card.title=="Meditation session complete" and card.detail=="2s | +1 Meditation XP")
     C.update(p); C.stop(p)
     assert(#p.cards==1, "Repeated terminal events must not generate another card")

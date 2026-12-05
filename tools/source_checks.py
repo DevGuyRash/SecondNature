@@ -85,10 +85,7 @@ def syntax_problems(files=None, root: Path = ROOT) -> list[str]:
 
 # Globals the Lua may create: the mod's table (any file), the shared server-checked actions (SN... classes in shared/: the
 # game builds a networked timed action on the server by its global class name), and what is listed with its reason.
-CREATED = {
-    ("SecondNature/Autopilot/CompletionHUD", "PZActionCompletionHUD"):
-        "the one table the completion bars of every mod that has them share, so only one draws (read by Autopilot/Controller)",
-}
+CREATED = {}
 
 
 def created_problems(files=None, root: Path = ROOT, shared_dir: Path = src.SHARED) -> list[str]:
@@ -220,7 +217,6 @@ OTHER_MODS = {
 OWN = {
     "SecondNature": "the mod's one table (SecondNature.lua)",
     "SNCloseDoor SNOpenVehicleDoor SNUnlockVehicleDoor": "the shared server-checked actions (shared/SecondNature/Actions.lua)",
-    "PZActionCompletionHUD": "the completion bar table Autopilot shares with other mods (see CREATED)",
 }
 GAME_FUNCTIONS.update(DEFENSE_FUNCTIONS)
 GAME_CLASSES.update(DEFENSE_CLASSES)

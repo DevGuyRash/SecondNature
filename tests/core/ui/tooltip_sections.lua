@@ -1,7 +1,7 @@
 -- Sections: what a module adds to the item card, as data. Expected values are worked by hand from the contract in
 -- Tooltip/Sections and from Card's layout (a character is 6 wide and a line 10 high, the card at least 220 wide with an
--- 8-pixel padding, so its inner width is 204). The rows of Autopilot's food tooltip (spans, a line, a bar of shares, a
--- progress bar, cells and a gap: SecondNature/Autopilot/FoodHover.lua `drawRows`) are written as section data and drawn.
+-- 8-pixel padding, so its inner width is 204). The rows of Autopilot's food section (spans, a line, a bar of shares, a
+-- progress bar, cells and a gap: SecondNature/Autopilot/FoodHover.lua) are written as section data and drawn.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local T = S.load("core/ui/tooltip_support.lua")
 local eq, check = S.eq, S.check

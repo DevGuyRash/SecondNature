@@ -812,7 +812,7 @@ function Views.hud(window)
     rows[#rows + 1] = {kind="setting", label="HUD settings", value="Open", chevron=false,
         tipRich="Every HUD setting: which stats show and in what order, warning lines, layout, look and the body figure, with the panels as a live preview.",
         run=function() Hud.openSettings(player, "stats") end}
-    if HudSettings.store(num).hidden == true then
+    if HudSettings.get(num, "hidden") == true then
         rows[#rows + 1] = {kind="setting", label="Hidden with the HUD key", tipRich="Every panel is hidden until the key is pressed again.",
             value="Show", chevron=false, run=function() changed("hidden", nil) end}
     end

@@ -609,6 +609,128 @@ test("settings come through the caller's load once per survivor and go out throu
     eq(Hud.get(0, "lock"), true, "the setting holds in memory")
 end)
 
+test("a piece's own look, its background, its status on the title bar and the hint under a frame without one", function()
+    Hud.configure({ look = function() return { bg = { r = 0.1, g = 0.2, b = 0.3, a = 0.5 }, accent = { r = 0, g = 1, b = 0 } } end })
+    local status = "All well"
+    Hud.piece("mod", "vitals", vitals({ look = function(character, frame)
+        return { bg = { r = 0.7, g = 0.6, b = 0.5, a = 1 }, shadow = true }
+    end, status = function() return status, { r = 1, g = 0, b = 0 } end }))
+    Hud.piece("mod", "other", figure({ dock = false, home = { 500, 400 } }))
+    Hud.sync(players[0])
+    local frame, other = Hud.frame(0, "mod.vitals"), Hud.frame(0, "mod.other")
+    D.tick()
+    local function background(f, w, h)
+        D.reset()
+        f:prerender()
+        for _, e in ipairs(D.drawn) do if e.kind == "rect" and e.w == w and e.h == h then return e end end
+    end
+    local box = background(frame, 200, 103)
+    check(box.color.r == 0.7 and math.abs(box.color.a - 0.72) < 1e-9, "the piece's own background over the caller's, at the default opacity")
+    -- The title in the caller's accent (the piece's look leaves it), with a dark shadow one pixel down and right.
+    local title, shadow
+    for _, e in ipairs(D.drawn) do
+        if e.text == "Vitals" and e.x == 8 then title = e elseif e.text == "Vitals" and e.x == 9 then shadow = e end
+    end
+    check(title and title.color.g == 1 and shadow and shadow.y == 4 and shadow.color.r == 0, "the title, and its shadow")
+    -- The status on the right of the title bar, in the piece's colour, while the frame is not pointed at: right-aligned at 200 - 8.
+    local function drawn(text)
+        for _, e in ipairs(D.drawn) do if e.kind == "text" and e.text == text and e.color.r + e.color.g + e.color.b > 0 then return e end end
+    end
+    local said = drawn("All well")
+    check(said and said.color.r == 1 and said.x + said.w == 192, "the status at the bar's right")
+    D.pointAt(frame, 100, 50)
+    D.reset()
+    frame:prerender()
+    check(D.find("Right-click") and not D.find("All well"), "pointed at: the hint takes its place")
+    -- The other piece keeps the caller's background.
+    eq(background(other, 150, 83).color.r, 0.1, "another piece: the caller's look")
+    -- Opacity of one piece's own: only its background changes.
+    Hud.set(0, "mod.vitals.opacity", 0.3)
+    check(math.abs(background(frame, 200, 103).color.a - 0.3) < 1e-9, "its own opacity")
+    check(math.abs(background(other, 150, 83).color.a - 0.5 * 0.72) < 1e-9, "the other at the survivor's")
+    eq(Hud.get(0, "mod.vitals.opacity"), 0.3, "a setting of that piece")
+    -- Without its title bar the hint goes just under the frame, right-aligned at its width less 4, while it is pointed at.
+    Hud.set(0, "title", false)
+    D.tick()
+    D.pointAt(frame, 100, 40)
+    D.reset()
+    frame:render()
+    -- (196 pixels of room: the longer wording, 161, fits.)
+    local hint = drawn("Right-click for options")
+    check(hint and hint.y == frame.height + 2 and hint.x + hint.w == 196, "the hint under the frame")
+    D.pointAt(other, 5, 5)
+    D.reset()
+    frame:render()
+    check(D.find("Right-click") == nil, "not while pointed elsewhere")
+end)
+
+test("a piece that keeps its size in a setting of its own is told of the grip's press, drag, release and reset", function()
+    local size, told = 200, {}
+    local resize = {
+        begin = function(frame, character) told[#told + 1] = "begin"; return { size = size } end,
+        drag = function(frame, character, start, dx, dy) size = start.size + dx; told[#told + 1] = "drag " .. dx .. "," .. dy end,
+        done = function(frame, character, start) told[#told + 1] = "done from " .. start.size end,
+        reset = function() size = 200; told[#told + 1] = "reset" end,
+        changed = function() return size ~= 200 end,
+        grip = function() return not told.noGrip end,
+    }
+    Hud.piece("mod", "vitals", vitals({ resize = resize, size = function() return size, 80 end }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    press(frame, 195, 98)
+    check(frame.resizing, "pressed on the grip")
+    moveBy(frame, 50, 30)
+    eq(size, 250, "the piece's setting follows the drag")
+    D.tick()
+    eq(frame.width, 250, "and the frame its size")
+    release(frame)
+    eq(table.concat(told, "|"), "begin|drag 50,30|drag 50,30|done from 200", "begin, each move, then done with what it began from")
+    eq(Hud.get(0, "mod.vitals.w"), nil, "the frame stores no size of its own")
+    check(D.option(rightClick(frame), "Reset size"), "Reset size is offered while the piece says it is changed")
+    getPlayerContextMenu(0):select(D.option(getPlayerContextMenu(0), "Reset size"))
+    eq(size, 200, "and gives the piece's own default back")
+    check(D.option(rightClick(frame), "Reset size") == nil, "not offered once it is the default")
+    -- Double-click on the grip: the piece's reset.
+    told = {}
+    clock.ms = clock.ms + 1000
+    press(frame, frame.width - 5, frame.height - 5); release(frame)
+    clock.ms = clock.ms + 100
+    press(frame, frame.width - 5, frame.height - 5); release(frame)
+    check(told[#told] == "reset", "a double-click resets: " .. table.concat(told, "|"))
+    -- No grip for now: a press there is an ordinary press.
+    told.noGrip = true
+    D.tick()
+    clock.ms = clock.ms + 1000
+    press(frame, frame.width - 5, frame.height - 5)
+    check(not frame.resizing and not frame:inGrip(frame.width - 5, frame.height - 5), "no grip, no resize")
+    release(frame)
+end)
+
+test("a piece answers a right-click with a menu of its own, puts the frame's entries in it, and sees its frame when asked if wanted", function()
+    local mine, seen = false, {}
+    Hud.piece("mod", "vitals", vitals({
+        rightClick = function(frame, character, x, y) seen.at = { x, y }; return mine end,
+        wanted = function(character, frame) seen[#seen + 1] = frame or false; return true end,
+    }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    eq(seen[1], false, "asked first with no frame")
+    Hud.sync(players[0])
+    eq(seen[#seen], frame, "then with the live one")
+    D.tick()
+    local menu = rightClick(frame)
+    check(D.option(menu, "Lock in place"), "the piece said no: the frame's menu")
+    check(seen.at[1] == 5 and seen.at[2] == 5 - 23, "asked at the point in the content's coordinates")
+    getPlayerContextMenu(0):clear()
+    mine = true
+    menu = rightClick(frame)
+    eq(#menu.options, 0, "the piece's own menu: the frame opens none")
+    local ids = {}
+    for _, entry in ipairs(Hud.entries(frame)) do ids[#ids + 1] = entry.id end
+    eq(table.concat(ids, ","), "lock,hide,separate,position,size", "the frame's entries, for the piece's menu")
+end)
+
 test("the caller's look changes the frame's colours, and Hud.refresh makes frames read it again", function()
     local look = { bg = { r = 0.1, g = 0.2, b = 0.3, a = 0.5 } }
     Hud.configure({ look = function() return look end })

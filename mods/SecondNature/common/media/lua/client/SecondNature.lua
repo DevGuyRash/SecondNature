@@ -7,9 +7,12 @@ function SecondNature.features()
     return require("SecondNature/Core/Runtime/Features").status()
 end
 
--- What the character is doing and why. A later core service (Control) fills this in.
+-- Who holds the character and why (Core/Body/Control): { owner, reason, priority, since, external }, with owner nil
+-- while nothing holds it. Nil for no character. Any character, the player's or another's, goes through the same body.
 function SecondNature.status(character)
-    return nil
+    local Body = require("SecondNature/Core/Body/Body")
+    local Control = require("SecondNature/Core/Body/Control")
+    return Control.status(Body.of(character))
 end
 
 -- One table per feature for state that must survive a Lua reload.

@@ -1074,11 +1074,12 @@ do
     do
         local p=fresh(false)
         ISChat={focused=true}
+        function getNumActivePlayers() return 1 end
         begin(p); seconds(p,30)
         p.chasing=1
         seconds(p,60)
         assert(quits==0 and not C.status(p).away,"typing: never away")
-        ISChat=nil
+        ISChat=nil; getNumActivePlayers=nil
     end
     -- Split screen: the game's exit is for everyone, so nobody leaves while another local player is there.
     do

@@ -8,8 +8,6 @@ for _, name in ipairs({"ISApplyBandage", "ISRemoveGlass", "ISRemoveBullet", "ISD
     package.loaded["TimedActions/" .. name] = true
 end
 package.loaded["SecondNature/Autopilot/Fluids"] = {isWater = function() return true end}
-package.loaded["SecondNature/Autopilot/Log"] = {event = function() end}
-package.loaded["SecondNature/Autopilot/Snapshot"] = {item = tostring, object = tostring}
 package.loaded["SecondNature/Autopilot/Alerts"] = {raise = function() end}
 package.loaded["SecondNature/Autopilot/Supplies"] = {transfer = function() return true end}
 package.loaded["SecondNature/Autopilot/Fire"] = {plan = function() return nil end}

@@ -6,7 +6,7 @@
 --       events = function(model) return {{text, minutes, tone}} end, -- the Coming up timeline
 --       rows = function(window, model, rows) ... end}                 -- the card's body
 -- Every part but read is optional. Nothing here draws; Views turns it into rows.
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Dashboard = {cards = {}}
 
 function Dashboard.register(card)
@@ -23,7 +23,7 @@ local function guarded(player, card, part, ...)
     if not fn then return nil end
     local ok, value = pcall(fn, ...)
     if ok then return value end
-    Log.detail(player, "ui.card", "card", card.id, "part", part, "error", tostring(value))
+    log:detail("ui.card", {"card", card.id, "part", part, "error", tostring(value)}, player)
 end
 
 -- What every card has to say now: {card, model, pill, glance, events}.

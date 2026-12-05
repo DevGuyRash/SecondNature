@@ -10,7 +10,7 @@
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Danger = require "SecondNature/Autopilot/Danger"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Theme = require "SecondNature/Autopilot/Theme"
@@ -201,7 +201,7 @@ local function say(player, text, good)
     if HaloTextHelper then
         if good then HaloTextHelper.addGoodText(player, text) else HaloTextHelper.addBadText(player, text) end
     end
-    Log.event(player, "autocook", "say", text)
+    log:event("autocook", {"say", text}, player)
 end
 
 -- The game will not walk anyone on fast-forward (ISWalkToTimedAction:isValid:
@@ -277,8 +277,7 @@ function Autocook.start(player, stove)
     jobs[key] = {stove = stove, kind = plan.kind, player = player, mode = "auto", rates = {}, names = names,
         cookedAtStart = Autocook.cookedNow(plan.foods), startedAt = getTimestampMs()}
     claim(player, stove, true)
-    Log.event(player, "autocook.start", "kind", plan.kind, "items", #plan.foods, "temperature", plan.temperature, "timer", plan.timer,
-        "ready", plan.ready, "burns", plan.burns)
+    log:event("autocook.start", {"kind", plan.kind, "items", #plan.foods, "temperature", plan.temperature, "timer", plan.timer, "ready", plan.ready, "burns", plan.burns}, player)
     say(player, "Autocook: " .. #plan.foods .. (#plan.foods == 1 and " item" or " items") .. ", off when done.", true)
     return true
 end
@@ -290,7 +289,7 @@ end
 
 function Autocook.stop(player, stove, why)
     local key = keyOf(stove)
-    if jobs[key] then finish(player, key, jobs[key]); Log.event(player, "autocook.stop", "why", why) end
+    if jobs[key] then finish(player, key, jobs[key]); log:event("autocook.stop", {"why", why}, player) end
 end
 
 -- What was cooked already when the watch began (leftovers being warmed):
@@ -315,7 +314,7 @@ function Autocook.guard(player, stove)
     jobs[keyOf(stove)] = {stove = stove, kind = Autocook.kindOf(stove), player = player, mode = "guard", rates = {}, names = names,
         cookedAtStart = Autocook.cookedNow(foods), startedAt = getTimestampMs()}
     claim(player, stove, true)
-    Log.event(player, "autocook.guard", "kind", Autocook.kindOf(stove), "items", #Autocook.foods(stove))
+    log:event("autocook.guard", {"kind", Autocook.kindOf(stove), "items", #Autocook.foods(stove)}, player)
 end
 
 -- Walks to a free tile beside the square from which it can be reached (not
@@ -437,7 +436,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
             end
             ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, container, inventory))
             job.takenOut[id] = now
-            Log.event(player, "autocook.takeout", "item", job.names[id] or "food", "resume", job.resume == true)
+            log:event("autocook.takeout", {"item", job.names[id] or "food", "resume", job.resume == true}, player)
         else
             blocked[#blocked + 1] = item
         end
@@ -558,7 +557,7 @@ local function watch(player, key, job, now)
             job.protected, job.resume = true, nil
             if switchOff(player, stove, job, now) then
                 say(player, "Autocook: the " .. what .. " is off before the " .. food .. " burns.", false)
-                Log.event(player, "autocook.protect", "left", uncooked)
+                log:event("autocook.protect", {"left", uncooked}, player)
             elseif not job.toldProtect then
                 job.toldProtect = true
                 say(player, "Turn the " .. what .. " off: the " .. food .. " is about to burn.", false)
@@ -593,7 +592,7 @@ local function watch(player, key, job, now)
         if switchOff(player, stove, job, now) then
             say(player, "Autocook: everything is cooked; the " .. what .. " is off.", true)
             job.saidDone = true
-            Log.event(player, "autocook.done", "taken", #ready)
+            log:event("autocook.done", {"taken", #ready}, player)
         elseif not job.toldOff then
             -- Busy (the food on its way out) or too far: tried again next look.
             job.toldOff = true
@@ -616,14 +615,14 @@ local function watch(player, key, job, now)
         if not plan then
             -- Nothing left to cook, or it cannot be planned: no restart.
             job.resume = nil
-            if why then Log.event(player, "autocook.resume", "failed", why) end
+            if why then log:event("autocook.resume", {"failed", why}, player) end
         else
             job.resumeSince = job.resumeSince or now
             if switchOn(player, stove, plan) then
                 job.resume, job.resumeSince = nil, nil
                 job.wasOn, job.startedAt, job.turningOff = false, now, nil
                 say(player, "Autocook: the " .. what .. " is back on for the rest.", true)
-                Log.event(player, "autocook.resume", "left", uncooked, "timer", plan.timer)
+                log:event("autocook.resume", {"left", uncooked, "timer", plan.timer}, player)
             elseif now - job.resumeSince > 60000 then
                 -- Busy for a minute: the player is told, and the watch ends as the food cools.
                 job.resume, job.resumeSince = nil, nil
@@ -653,7 +652,7 @@ local function watch(player, key, job, now)
             -- Off already (a microwave switches off as its last dish comes out).
             say(player, "Autocook: everything is cooked.", true)
         end
-        Log.event(player, "autocook.end", "burnt", #burnt, "left", uncooked, "wasOn", job.wasOn == true)
+        log:event("autocook.end", {"burnt", #burnt, "left", uncooked, "wasOn", job.wasOn == true}, player)
         finish(player, key, job)
     end
 end
@@ -666,7 +665,7 @@ function Autocook.update(player)
     for key, job in pairs(jobs) do
         if job.player == player then
             local ok, failure = pcall(watch, player, key, job, now)
-            if not ok then finish(player, key, job); Log.error(player, "Autocook.watch", failure) end
+            if not ok then finish(player, key, job); log:error("error", {"where", "Autocook.watch", "message", failure}, player) end
         end
     end
 end

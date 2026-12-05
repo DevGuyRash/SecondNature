@@ -7,7 +7,7 @@ local Restroom = require "SecondNature/Autopilot/RestroomCare"
 local Hygiene = require "SecondNature/Autopilot/HygieneCare"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Care = {}
 local adapters = {restroom=Restroom, hygiene=Hygiene}
 local SCAN_MS, EMPTY_SCAN_MS, COOLDOWN_MS, COOLDOWN_LIMIT_MS = 1000, 10000, 15000, 900000
@@ -106,7 +106,7 @@ function Care.reject(state, target, now)
     local misses = (state.lifestyleMisses[target.key] or 0) + 1
     state.lifestyleMisses[target.key] = misses
     local wait = math.min(COOLDOWN_LIMIT_MS, COOLDOWN_MS * 4 ^ (misses - 1))
-    Log.event(state.player, "lifestyle.reject", "kind", target.kind, "key", target.key, "misses", misses, "waitS", wait / 1000)
+    log:event("lifestyle.reject", {"kind", target.kind, "key", target.key, "misses", misses, "waitS", wait / 1000}, state.player)
     state.lifestyleRejected = state.lifestyleRejected or {}
     state.lifestyleRejected[target.key] = now+wait
     state.lifestyleScan = nil

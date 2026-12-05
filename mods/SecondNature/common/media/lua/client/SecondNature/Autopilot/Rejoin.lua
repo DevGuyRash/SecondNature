@@ -13,7 +13,7 @@
 -- file; the countdown is not.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Store = require "SecondNature/Core/Data/Store"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Theme = require "SecondNature/Autopilot/Theme"
 local colors = Theme.colors
@@ -660,7 +660,7 @@ end
 -- (ServerDisconnectState: Lua events are cleared there, the UI still updates):
 -- the same countdown, then its own "Quit to menu", so the menu can rejoin.
 function Rejoin.disconnectScreen(ui, reason)
-    Log.flush()
+    log:flush()
     if not ui or not Options.autoRejoin() then return end
     local kind = Rejoin.refusal(reason)
     if kind then

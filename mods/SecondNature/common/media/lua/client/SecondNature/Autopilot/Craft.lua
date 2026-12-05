@@ -12,7 +12,7 @@ local Diet = require "SecondNature/Autopilot/Diet"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 
 -- penalty: what a craft
@@ -430,7 +430,7 @@ local function giveBack(player, state, entry)
 end
 
 local function fail(player, state, now, entry, why)
-    Log.event(player, "craft.giveup", "why", why, "stage", entry.stage, "craft", entry.craft)
+    log:event("craft.giveup", {"why", why, "stage", entry.stage, "craft", entry.craft}, player)
     release(state, entry)
     giveBack(player, state, entry)
     state.kitchenSkip = state.kitchenSkip or {}
@@ -449,7 +449,7 @@ local function finish(player, state, entry, new)
     K.write(player, nil)
     -- Look again soon when the craft was for a dish: that dish comes next.
     if entry.forDish then state.kitchenNext, state.preferNext = nil, nil end
-    Log.event(player, "craft.made", "craft", entry.craft, "made", #new)
+    log:event("craft.made", {"craft", entry.craft, "made", #new}, player)
     return false
 end
 
@@ -467,7 +467,7 @@ function Craft.start(player, state, now, best)
         Craft.sources = Craft.sources or {}
         Craft.sources[player] = {entries = vessel.carried and {} or {vessel}}
         K.write(player, entry)
-        Log.event(player, "craft.fill", "craft", option.def.name, "vessel", vessel.item:getFullType(), "amount", entry.amount, "score", math.floor(best.score))
+        log:event("craft.fill", {"craft", option.def.name, "vessel", vessel.item:getFullType(), "amount", entry.amount, "score", math.floor(best.score)}, player)
         if Craft.step(player, state, now, entry) then return true end
         release(state, entry)
         Craft.sources[player] = nil
@@ -505,8 +505,7 @@ function Craft.start(player, state, now, best)
     Craft.sources = Craft.sources or {}
     Craft.sources[player] = {entries = entries, tools = lent}
     K.write(player, entry)
-    Log.event(player, "craft.start", "craft", option.def.name, "inputs", #ids, "fetch", #entries, "makes", table.concat(option.outputs, "+"),
-        "score", math.floor(best.score))
+    log:event("craft.start", {"craft", option.def.name, "inputs", #ids, "fetch", #entries, "makes", table.concat(option.outputs, "+"), "score", math.floor(best.score)}, player)
     if Craft.step(player, state, now, entry) then return true end
     release(state, entry)
     giveBack(player, state, entry)
@@ -543,7 +542,7 @@ function Craft.step(player, state, now, entry)
             release(state, entry)
             Craft.forget(player)
             K.write(player, nil)
-            Log.event(player, "craft.filled", "craft", entry.craft, "litres", water(vessel))
+            log:event("craft.filled", {"craft", entry.craft, "litres", water(vessel)}, player)
             local found = K.scan and K.scan(player, state.kitchenSkip, now)
             for _, option in ipairs(found and Craft.options(player, found, state.kitchenSkip, now) or {}) do
                 if option.def.name == entry.craft then

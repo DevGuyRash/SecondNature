@@ -4,7 +4,7 @@ local Controller = require "SecondNature/Autopilot/Controller"
 local Books = require "SecondNature/Autopilot/Books"
 local Decisions = require "SecondNature/Autopilot/DecisionHistory"
 local Jobs = require "SecondNature/Autopilot/Jobs"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"
 local Progress = require "SecondNature/Autopilot/Progress"
@@ -462,8 +462,8 @@ function Views.log(window)
     }}
     if window.copied then rows[#rows + 1] = {kind="text", text=window.copied, color=colors.good} end
     if Options.logLevel() > 1 then
-        rows[#rows + 1] = {kind="text", text="Full log: Zomboid/Lua/" .. Log.fileName(), color=colors.faint,
-            spans={{"Full log: ", colors.faint}, {"Zomboid/Lua/" .. Log.fileName(), colors.muted}}}
+        rows[#rows + 1] = {kind="text", text="Full log: Zomboid/Lua/" .. log:path(), color=colors.faint,
+            spans={{"Full log: ", colors.faint}, {"Zomboid/Lua/" .. log:path(), colors.muted}}}
     else rows[#rows + 1] = {kind="text", text="The log file is off.", color=colors.faint} end
     local entries = Controller.recentDecisions(window.player)
     head(rows, "Recent decisions")
@@ -742,7 +742,7 @@ function Views.body(window)
                     onClick=function() Preferences.setFolded(player, card.id, not folded); window:invalidate(true) end}
                 if not folded and card.rows then
                     local ok, err = pcall(card.rows, window, entry.model, rows)
-                    if not ok then Log.detail(player, "ui.card", "card", card.id, "part", "rows", "error", tostring(err)) end
+                    if not ok then log:detail("ui.card", {"card", card.id, "part", "rows", "error", tostring(err)}, player) end
                 end
                 gap(rows, 8)
             end
@@ -847,14 +847,14 @@ end
 
 -- A report a player can paste: what it is, what it is doing, what it did.
 function Views.report(player, status)
-    local Snap = require "SecondNature/Autopilot/Snapshot"
+    local Describe = require("SecondNature/Core/Runtime/Log").describe
     local lines = {"Second Nature report", "mode=" .. tostring(status.mode) .. " active=" .. tostring(status.active)
-        .. " phase=" .. tostring(status.phase) .. " message=" .. tostring(status.message), Snap.player(player)}
+        .. " phase=" .. tostring(status.phase) .. " message=" .. tostring(status.message), Describe.player(player)}
     for _, entry in ipairs(Controller.recentDecisions(player)) do
         lines[#lines + 1] = (entry.clock or "") .. " " .. entry.label .. (entry.reason and (" - " .. entry.reason) or "")
             .. (entry.message and (" - " .. entry.message) or "")
     end
-    for _, line in ipairs(Log.recent(player, 80)) do lines[#lines + 1] = line end
+    for _, line in ipairs(log:recent(80, nil, player)) do lines[#lines + 1] = line end
     return table.concat(lines, "\n")
 end
 

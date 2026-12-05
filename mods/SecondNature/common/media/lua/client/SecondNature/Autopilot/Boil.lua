@@ -11,8 +11,8 @@
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Fire = require "SecondNature/Autopilot/Fire"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Log = require "SecondNature/Autopilot/Log"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Dressings = require "SecondNature/Autopilot/Dressings"
 local Alerts = require "SecondNature/Autopilot/Alerts"
@@ -104,7 +104,7 @@ local function homeward(player)
 end
 
 local function close(player, state, now, entry, why)
-    Log.event(player, why == "done" and "boil.done" or "boil.ended", "why", why, "made", entry.made or 0, "count", entry.count)
+    log:event(why == "done" and "boil.done" or "boil.ended", {"why", why, "made", entry.made or 0, "count", entry.count}, player)
     if why ~= "done" and state then
         state.kitchenSkip = state.kitchenSkip or {}
         state.kitchenSkip["boil"] = now + Boil.policy.retryMs
@@ -172,7 +172,7 @@ function Boil.start(player, state, now, count, pots)
     if not heat or not ((fluid and enough(fluid:getAmount())) or tap) then
         state.kitchenSkip = state.kitchenSkip or {}
         state.kitchenSkip["boil"] = now + Boil.policy.retryMs
-        Log.event(player, "boil.cannot", "heat", heat ~= nil, "tap", tap ~= nil, "pots", #pots)
+        log:event("boil.cannot", {"heat", heat ~= nil, "tap", tap ~= nil, "pots", #pots}, player)
         return false
     end
     local square = heat.object:getSquare()
@@ -188,8 +188,7 @@ function Boil.start(player, state, now, count, pots)
     sources[player] = {fetch = fetch, loan = not pot.carried or nil, pot = pot.item, spares = spares,
         taps = taps}
     K.write(player, entry)
-    Log.event(player, "boil.start", "pot", Snap.item(pot.item), "heat", Snap.object(heat.object), "taps", #taps,
-        "count", count, "fire", plan ~= nil)
+    log:event("boil.start", {"pot", Describe.item(pot.item), "heat", Describe.object(heat.object), "taps", #taps, "count", count, "fire", plan ~= nil}, player)
     return true
 end
 

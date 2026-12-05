@@ -7,10 +7,10 @@ require "TimedActions/ISQueueActionsAction"
 local Yield = require "SecondNature/Autopilot/ActionYield"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Danger = require "SecondNature/Autopilot/Danger"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local MaskRestore = require "SecondNature/Autopilot/MaskRestore"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
 
 local Interject = {}
@@ -111,7 +111,7 @@ local function chooser(player, state, kind, receipt)
         local ok, message = pcall(self.addActionsFunction, self.character)
         local added = self:endAddingActions()
         receipt.queued = ok and added
-        if not ok then Log.error(self.character, "Interject", message) end
+        if not ok then log:error("error", {"where", "Interject", "message", message}, self.character) end
         self:forceComplete()
     end
     return action
@@ -131,8 +131,7 @@ function Interject.settle(player, state, queue, now)
     local value = stat(player, receipt.kind)
     local helped = value < receipt.before - Consumables.restoredThreshold
     if not helped and now >= receipt.leftAt and now - receipt.leftAt < confirmMs then return true end
-    Log.event(player, "interject.result", "kind", receipt.kind, "item", Snap.item(receipt.item), "before", receipt.before,
-        "now", value, "helped", helped)
+    log:event("interject.result", {"kind", receipt.kind, "item", Describe.item(receipt.item), "before", receipt.before, "now", value, "helped", helped}, player)
     local interrupted = false
     for _, action in ipairs(receipt.actions) do if action.secondNatureStopped then interrupted = true end end
     if not helped and not interrupted then Supplies.rejectScoutIntake(state.rejected, receipt.item, receipt.kind, true) end
@@ -161,7 +160,7 @@ function Interject.consider(player, state, queue, now, minLevel)
         if not kind and Interject.supply(player, candidate, state.rejected) then kind = candidate end
     end
     if not kind then
-        Log.change(player, "interject.none", table.concat(kinds), "needs", table.concat(kinds, " "), "behind", Snap.action(head))
+        log:change("interject.none", table.concat(kinds), {"needs", table.concat(kinds, " "), "behind", Describe.action(head)}, player)
         return nil
     end
     local receipt = {kind=kind, actions={}}
@@ -169,7 +168,7 @@ function Interject.consider(player, state, queue, now, minLevel)
     if not ISTimedActionQueue.addAfter(head, action) then return nil end
     receipt.action = action
     state.interject = receipt
-    Log.event(player, "interject", "kind", kind, "level", Needs.level(player, kind), "behind", Snap.action(head), "ahead", #queue)
+    log:event("interject", {"kind", kind, "level", Needs.level(player, kind), "behind", Describe.action(head), "ahead", #queue}, player)
     return kind
 end
 

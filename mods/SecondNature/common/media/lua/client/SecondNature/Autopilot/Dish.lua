@@ -10,11 +10,11 @@
 local Diet = require "SecondNature/Autopilot/Diet"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 
 -- ingredients: real ones per dish, at most; spices: on top. rottenLevel: the
 -- Cooking level from which the game takes rotten food, at a fraction of its value.
@@ -408,7 +408,7 @@ end
 
 -- Gives up: nothing stays held back, and the kitchen leaves those ingredients alone for a while.
 local function fail(player, state, now, entry, why)
-    Log.event(player, "dish.giveup", "why", why, "stage", entry.stage, "recipe", entry.recipe)
+    log:event("dish.giveup", {"why", why, "stage", entry.stage, "recipe", entry.recipe}, player)
     putAway(player, entry)
     giveBack(player, state)
     release(state, entry)
@@ -472,8 +472,7 @@ function Dish.start(player, state, now, plan, reason)
     end
     Dish.sources[player] = {base = base, ingredients = plan.items, lent = lent}
     K.write(player, entry)
-    Log.event(player, "dish.start", "recipe", def.name, "reason", reason, "count", #ids, "base", Snap.item(base.item),
-        "heat", entry.heat, "cooked", plan.cook, "score", math.floor(plan.score))
+    log:event("dish.start", {"recipe", def.name, "reason", reason, "count", #ids, "base", Describe.item(base.item), "heat", entry.heat, "cooked", plan.cook, "score", math.floor(plan.score)}, player)
     if Dish.step(player, state, now, entry, heat) then return true end
     -- The first step could not even be queued: nothing stays held back.
     release(state, entry)
@@ -498,7 +497,7 @@ local function finished(player, state, entry, dish)
         if not seen then list[#list + 1] = dish:getID() end
         State.set(player, "Leftovers", list)
     end
-    Log.event(player, "dish.made", "dish", Snap.item(dish), "reason", entry.reason)
+    log:event("dish.made", {"dish", Describe.item(dish), "reason", entry.reason}, player)
     return false
 end
 
@@ -586,7 +585,7 @@ function Dish.step(player, state, now, entry, stove)
             entry.stage, entry.item, entry.items, entry.lit = "ready", entry.base, {entry.base}, nil
             entry.fetched = {[tostring(entry.base)] = true}
             K.write(player, entry)
-            Log.event(player, "dish.ready", "dish", Snap.item(base))
+            log:event("dish.ready", {"dish", Describe.item(base)}, player)
             return K.place(player, state, now, entry, stove)
         end
         entry.adding, entry.addingHunger = nextItem:getID(), nextItem:getHungerChange()

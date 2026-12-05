@@ -5,7 +5,7 @@ require "ISUI/ISContextMenu"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Jobs = require "SecondNature/Autopilot/Jobs"
 local Registry = require "SecondNature/Autopilot/Registry"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Theme = require "SecondNature/Autopilot/Theme"
 local Icons = require "SecondNature/Autopilot/MenuIcons"
 
@@ -14,7 +14,7 @@ local ItemMenu = Handles.ItemMenu or {}
 Handles.ItemMenu = ItemMenu
 
 local function choose(player, id, offer)
-    Log.event(player, "ui.choose", "job", id, "source", "item", "item", offer.item and offer.item:getFullType())
+    log:event("ui.choose", {"job", id, "source", "item", "item", offer.item and offer.item:getFullType()}, player)
     Jobs.launch(player, id, nil, {pin = offer.pin})
 end
 

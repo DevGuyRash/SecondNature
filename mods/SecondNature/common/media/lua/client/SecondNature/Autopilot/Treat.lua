@@ -7,7 +7,7 @@ local Coexist = require "SecondNature/Autopilot/Coexist"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Danger = require "SecondNature/Autopilot/Danger"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"
 local Theme = require "SecondNature/Autopilot/Theme"
@@ -99,8 +99,7 @@ function Treat.request(player, part, choice)
     local ok, reason = Treat.allowed(player)
     if not ok then return false, reason end
     local started, message = Controller.treat(player, part, choice)
-    Log.event(player, "ui.treat", "part", part and FirstAid.partName(part) or "all", "change", choice and choice.change,
-        "started", started, "message", message)
+    log:event("ui.treat", {"part", part and FirstAid.partName(part) or "all", "change", choice and choice.change, "started", started, "message", message}, player)
     local window = Handles.UI and Handles.UI.windows[player:getPlayerNum()]
     if window then
         window.startError = not started and message or nil

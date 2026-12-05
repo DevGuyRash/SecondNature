@@ -18,7 +18,7 @@ local Store = require "SecondNature/Core/Data/Store"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Banner = require "SecondNature/Autopilot/ShelterBanner"
 local Danger = require "SecondNature/Autopilot/Danger"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
 local Presence = require "SecondNature/Autopilot/Presence"
@@ -275,8 +275,7 @@ function Shelter.logOff(player, state, now, why, rung)
     if Shelter.othersHere(player, now) then return false end
     if not m.announced then
         m.announced = true
-        Log.headline(player, "shelter.logoff", "why", why, "rung", rung, "doing", doing(state),
-            "setting", Shelter.setting(), "presence", Presence.level(player, now))
+        log:headline("shelter.logoff", {"why", why, "rung", rung, "doing", doing(state), "setting", Shelter.setting(), "presence", Presence.level(player, now)}, player)
         Alerts.raise(player, "logoff", "Zombies are close and nobody is here. Logging off now to keep the survivor safe.", now, true)
         banner("hide")
     end
@@ -341,7 +340,7 @@ function Shelter.tick(player, state, now)
     local held = Shelter.entryHeld(player, def, now)
     if held and state.plan and state.plan.current and m.heldEntry ~= state.plan.current then
         m.heldEntry = state.plan.current
-        Log.event(player, "shelter.hold", "activity", def.id, "exposure", exposure)
+        log:event("shelter.hold", {"activity", def.id, "exposure", exposure}, player)
         P.pause(player, state, held, "recovery-danger")
     elseif not held then m.heldEntry = nil end
     local engagedMs = m.engagedAt and now - m.engagedAt or 0
@@ -351,7 +350,7 @@ function Shelter.tick(player, state, now)
     local act = decision.act
     -- The player is back, or the danger is gone: whatever was counting down stops.
     if m.countdown and act ~= "countdown" then
-        Log.event(player, "shelter.countdown.over", "why", act == "run" and "clear" or presence == "present" and "present" or "danger eased")
+        log:event("shelter.countdown.over", {"why", act == "run" and "clear" or presence == "present" and "present" or "danger eased"}, player)
         clearCountdown(m)
     end
     if act == "run" then
@@ -372,7 +371,7 @@ function Shelter.tick(player, state, now)
         if not c then
             c = {at = now, after = decision.after, why = decision.why or "zombies came close"}
             m.countdown = c
-            Log.event(player, "shelter.countdown", "after", c.after, "why", c.why)
+            log:event("shelter.countdown", {"after", c.after, "why", c.why}, player)
             Alerts.raise(player, "countdown", "Zombies nearby: press any key within " .. math.floor(Shelter.countdownMs / 1000)
                 .. " seconds or Second Nature will log off.", now, true)
         end
@@ -388,7 +387,7 @@ function Shelter.tick(player, state, now)
     if act == "hide" then
         local origin = Shelter.origin(state)
         if P.hide(player, state, origin) then
-            Log.headline(player, "shelter.hide", "setting", setting, "exposure", exposure)
+            log:headline("shelter.hide", {"setting", setting, "exposure", exposure}, player)
             return true
         end
         act, decision = "logoff", {act = "logoff", why = decision.why or "zombies came into view"}
@@ -426,7 +425,7 @@ function Shelter.poll(player)
     local name = survivorName(player)
     if note.who and name and note.who ~= name then return end
     local text = Shelter.noteText(note)
-    Log.headline(player, "shelter.note", "text", text)
+    log:headline("shelter.note", {"text", text}, player)
     banner("note", text)
 end
 

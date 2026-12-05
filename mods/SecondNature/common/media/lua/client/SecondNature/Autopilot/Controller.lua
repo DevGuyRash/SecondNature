@@ -39,9 +39,9 @@ local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local RouteOutcome = require "SecondNature/Autopilot/RouteOutcome"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local ScoutEgress = require "SecondNature/Autopilot/ScoutEgress"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Alerts = require "SecondNature/Autopilot/Alerts"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Recovery = require "SecondNature/Autopilot/Recovery"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Coexist = require "SecondNature/Autopilot/Coexist"
@@ -189,11 +189,8 @@ local function noteCycle(state, reason, preferred, selected)
     local gate=cycle.gates.yoga
     local med=cycle.gates.meditation
     local yogaGate,medGate=gate and gate.kind or "unknown",med and med.kind or "unknown"
-    Log.change(state.player,"schedule",table.concat({state.mode,cycle.policy,reason,cycle.owed or "none",preferred or "none",
-        selected or "none",yogaGate,medGate,tostring(cycle.bridge==true)},"|"),
-        "mode",state.mode,"policy",cycle.policy,"reason",reason,"due",cycle.owed or "none","preferred",preferred or "none",
-        "next",selected or "none","lastCompleted",cycle.lastCompleted,"yogaGate",yogaGate,"yogaBlock",gate and gate.reason,
-        "meditationGate",medGate,"meditationBlock",med and med.reason,"bridge",cycle.bridge==true)
+    log:change("schedule", table.concat({state.mode,cycle.policy,reason,cycle.owed or "none",preferred or "none",
+        selected or "none",yogaGate,medGate,tostring(cycle.bridge==true)},"|"), {"mode", state.mode, "policy", cycle.policy, "reason", reason, "due", cycle.owed or "none", "preferred", preferred or "none", "next", selected or "none", "lastCompleted", cycle.lastCompleted, "yogaGate", yogaGate, "yogaBlock", gate and gate.reason, "meditationGate", medGate, "meditationBlock", med and med.reason, "bridge", cycle.bridge==true}, state.player)
 end
 
 -- Only a matching owned practice (not its preparation or any foreign action)
@@ -316,7 +313,7 @@ end
 
 local function setPhase(state, phase, message, cause, nativeReason)
     if state.phase ~= phase or state.message ~= message then
-        Log.event(state.player,"phase","from",state.phase,"to",phase,"cause",cause,"native",nativeReason,"message",message)
+        log:event("phase", {"from", state.phase, "to", phase, "cause", cause, "native", nativeReason, "message", message}, state.player)
     end
     state.phase, state.message = phase, message
     Decisions.transition(state, phase, cause, nativeReason)
@@ -332,16 +329,14 @@ end
 local function noteCareWait(state, message)
     if state.careWait ~= message then
         state.careWait = message
-        Log.event(state.player,"care.wait","reason",message)
+        log:event("care.wait", {"reason", message}, state.player)
         Decisions.note(state, message==careMenuWait and "care-menu" or message==careWindowWait and "care-window" or "care-settle")
     end
 end
 
 local function breakForCare(player, state, message, reason)
     local course=state.practiceCare
-    Log.event(player,"care.interrupt","trigger",reason or "unspecified","intent",message,"mode",state.mode,"phase",state.phase,
-        "practice",course and course.kind or state.trainingKind,"practiceMs",state.actionStarted and getTimestampMs()-state.actionStarted,
-        "action",Snap.action(queueFor(player)[1]))
+    log:event("care.interrupt", {"trigger", reason or "unspecified", "intent", message, "mode", state.mode, "phase", state.phase, "practice", course and course.kind or state.trainingKind, "practiceMs", state.actionStarted and getTimestampMs()-state.actionStarted, "action", Describe.action(queueFor(player)[1])}, player)
     yieldPractice(player,state,true)
     state.careHandoff = true
     clearOwned(player, state)
@@ -350,9 +345,9 @@ end
 
 local function showSessionEnd(player, state)
     if state.endPhase == "complete" then
-        Log.headline(player,"job.complete","mode",state.mode,"message",state.endMessage,"tally",Controller.tally(state))
-        if not state.active then Log.endJob(player) end
-        Log.flush()
+        log:headline("job.complete", {"mode", state.mode, "message", state.endMessage, "tally", Controller.tally(state)}, player)
+        if not state.active then Controller.endJobTrace(state, "complete") end
+        log:flush()
     end
     local session = state.session
     if not session then return end
@@ -447,11 +442,10 @@ function Controller.stop(player, reason, cause, nativeReason)
     state.switchTo = nil
     if player:isDead() then Coexist.finishReload(player,state,false) end
     if state.active then
-        Log.headline(player,"job.stop","mode",state.mode,"reason",reason,"cause",cause,"native",nativeReason,"phase",state.phase,
-            "trip",state.excursion and state.excursion.stage,"supply",state.supplyKind,"loans",#state.loans,"tally",Controller.tally(state))
-        Log.endJob(player)
+        log:headline("job.stop", {"mode", state.mode, "reason", reason, "cause", cause, "native", nativeReason, "phase", state.phase, "trip", state.excursion and state.excursion.stage, "supply", state.supplyKind, "loans", #state.loans, "tally", Controller.tally(state)}, player)
+        Controller.endJobTrace(state, reason or "stopped")
         -- A job's end (a death included) is written at once, not with the next batch.
-        Log.flush()
+        log:flush()
     end
     MaskRestore.observe(player,state.maskRestore,queueFor(player))
     if cause ~= "switch" and state.mode ~= "treat" then Recovery.remember(player, false) end
@@ -534,9 +528,7 @@ local function recordHomeStop(player, state, action)
         end
         -- Count and log here, including the final failure, before the stock
         -- stop clears the queue or the next tick disarms this session.
-        Log.event(player,"trip.home-walk-failed","action",tostring(action.Type),"attempt",trip.homeFailures,"limit",homeAttemptLimit,
-            "aim",action.secondNatureHomeAim or "stock-tile","displacementTiles",moved,
-            "to",trip.origin.x..":"..trip.origin.y..":"..trip.origin.z,"homeTile",Snap.square(getCell():getGridSquare(trip.origin.x,trip.origin.y,trip.origin.z)))
+        log:event("trip.home-walk-failed", {"action", tostring(action.Type), "attempt", trip.homeFailures, "limit", homeAttemptLimit, "aim", action.secondNatureHomeAim or "stock-tile", "displacementTiles", moved, "to", trip.origin.x..":"..trip.origin.y..":"..trip.origin.z, "homeTile", Describe.square(getCell():getGridSquare(trip.origin.x,trip.origin.y,trip.origin.z))}, player)
     elseif not state.inspectingUI and not state.contextVisible and (isClient() or getGameSpeed() <= 2) then
         -- Ordinary yielding clears pending before doing its own stop. A
         -- different, unexplained native stop does not authorize another walk.
@@ -648,31 +640,28 @@ end
 -- Outermost wrapper: record the evidence before our own handling changes it
 -- and the outcome after the native callback has applied its effects.
 function Controller.traceAction(player,state,action,method)
-    if not Log.enabled() then return end
+    if not log:enabled() then return end
     -- Adding to an empty queue starts an action before we can observe it.
     if not action.secondNatureTrace and action.isStarted and action:isStarted() then
-        action.secondNatureTrace={at=getTimestampMs(),needs=Snap.needs(player)}
+        action.secondNatureTrace={at=getTimestampMs(),needs=Describe.needs(player)}
     end
     local inner=action[method]
     action[method]=function(self,...)
         local trace=self.secondNatureTrace
         if method=="start" then
-            trace={at=getTimestampMs(),needs=Snap.needs(player)}
+            trace={at=getTimestampMs(),needs=Describe.needs(player)}
             self.secondNatureTrace=trace
         elseif method=="stop" then
             Controller.count(state,"stopped")
-            Log.event(player,"action.stopped","action",Snap.action(self),"phase",state.phase,
-                "by",state.pending==nil and "secondnature-release" or player:pressedMovement(false) and "movement-input"
-                    or player:pressedCancelAction() and "cancel-input" or player:isAiming() and "aim" or "game",
-                "ranMs",trace and getTimestampMs()-trace.at,"needsAtStart",trace and trace.needs)
+            log:event("action.stopped", {"action", Describe.action(self), "phase", state.phase, "by", state.pending==nil and "secondnature-release" or player:pressedMovement(false) and "movement-input"
+                    or player:pressedCancelAction() and "cancel-input" or player:isAiming() and "aim" or "game", "ranMs", trace and getTimestampMs()-trace.at, "needsAtStart", trace and trace.needs}, player)
         end
         local result=inner(self,...)
         if method=="start" then
-            Log.detail(player,"action.start","action",Snap.action(self),"phase",state.phase,"intent",state.message)
+            log:detail("action.start", {"action", Describe.action(self), "phase", state.phase, "intent", state.message}, player)
         elseif method=="perform" then
             Controller.count(state,"done")
-            Log.detail(player,"action.done","action",Snap.action(self),"phase",state.phase,"ranMs",trace and getTimestampMs()-trace.at,
-                "needsAtStart",trace and trace.needs,"needsNow",Snap.needs(player))
+            log:detail("action.done", {"action", Describe.action(self), "phase", state.phase, "ranMs", trace and getTimestampMs()-trace.at, "needsAtStart", trace and trace.needs, "needsNow", Describe.needs(player)}, player)
         end
         return result
     end
@@ -727,7 +716,7 @@ local function ownAction(player, state, action)
                         self.secondNaturePostureBounced=true
                         state.yogaPostureBounces=1+(state.yogaPostureBounces or 0)
                         state.standStableSince=nil
-                        Log.event(player,"posture.bounce","practice","yoga","count",state.yogaPostureBounces,"afterMs",getTimestampMs()-yogaStarted)
+                        log:event("posture.bounce", {"practice", "yoga", "count", state.yogaPostureBounces, "afterMs", getTimestampMs()-yogaStarted}, player)
                     end
                     if pending and state.active and state.recovery and queue[1]==self then
                         return Controller.recoveryNativeStop(player,state,queue,self,original,...)
@@ -743,7 +732,7 @@ local function ownAction(player, state, action)
                         local stoppedAt = getTimestampMs()
                         self.secondNatureNativeStoppedAt = stoppedAt
                         if self.Type == Registry.practiceClass("yoga") and state.actionStarted and stoppedAt-state.actionStarted < 1000 then
-                            Log.event(player,"practice.startup-stop","practice","yoga","afterMs",stoppedAt-state.actionStarted,"started",self:isStarted())
+                            log:event("practice.startup-stop", {"practice", "yoga", "afterMs", stoppedAt-state.actionStarted, "started", self:isStarted()}, player)
                         end
                         sampleInspection(player, state, queue, stoppedAt)
                         if player:pressedMovement(false) then state.walkTakenOver=true end
@@ -828,13 +817,13 @@ end
 local function ownBatch(player, state, phase, message, addActions)
     local held, holder = Controller.holdsBody(player, phase)
     if not held then
-        Log.event(player, "queue.refused", "phase", phase, "intent", message, "why", "the survivor is held by " .. tostring(holder and holder.module or "another"))
+        log:event("queue.refused", {"phase", phase, "intent", message, "why", "the survivor is held by " .. tostring(holder and holder.module or "another")}, player)
         return false
     end
     -- What a receipt covers is on the disk before the action that changes it is queued (Receipt.durable): when the write
     -- failed, nothing is queued and the next try writes it again.
     if not Receipt.durable(player) then
-        Log.event(player, "queue.refused", "phase", phase, "intent", message, "why", "the receipt could not be written")
+        log:event("queue.refused", {"phase", phase, "intent", message, "why", "the receipt could not be written"}, player)
         return false
     end
     local before = {}
@@ -860,10 +849,10 @@ local function ownBatch(player, state, phase, message, addActions)
     state.actionStarted = getTimestampMs()
     local queued=#state.pending>0
     if queued then Controller.count(state,"queued") end
-    if Log.enabled() then
+    if log:enabled() then
         local names={}
-        for _,action in ipairs(state.pending) do names[#names+1]=Snap.action(action) end
-        Log.event(player,queued and "queue" or "queue.refused","phase",phase,"intent",message,"actions",table.concat(names," > "))
+        for _,action in ipairs(state.pending) do names[#names+1]=Describe.action(action) end
+        log:event(queued and "queue" or "queue.refused", {"phase", phase, "intent", message, "actions", table.concat(names," > ")}, player)
     end
     setPhase(state, phase, message, not queued and trainingPhase(phase) and "admission-retry" or nil)
     -- Autopilot's own actions are not the player coming back: Presence still
@@ -957,7 +946,7 @@ function Controller.restoreBags(player, state, now)
     end
     state.bagPark, state.bagNotice = nil, receipt.notice
     BagPark.close(player, receipt)
-    Log.event(player,"bags.restored","notice",receipt.notice)
+    log:event("bags.restored", {"notice", receipt.notice}, player)
     return false
 end
 
@@ -968,7 +957,7 @@ local function loanFor(player, state, item)
     local loan = Supplies.loan(player, item)
     if loan then
         state.loans[#state.loans + 1] = loan
-        Log.event(player,"loan.borrow","item",Snap.item(item),"from",Snap.container(loan.origin),"floor",loan.floor and Snap.square(loan.floor.square),"open",#state.loans)
+        log:event("loan.borrow", {"item", Describe.item(item), "from", Describe.container(loan.origin), "floor", loan.floor and Describe.square(loan.floor.square), "open", #state.loans}, player)
     end
     return loan
 end
@@ -994,7 +983,7 @@ local function returnBorrowed(player, state)
                     state.planStays[fullType] = (state.planStays[fullType] or 0) + loan.count
                 end
             end
-            Log.event(player,"loan.settled","item",Snap.item(loan.original),"notice",loan.notice,"left",#state.loans-1)
+            log:event("loan.settled", {"item", Describe.item(loan.original), "notice", loan.notice, "left", #state.loans-1}, player)
             state.returnNotice = state.returnNotice or loan.notice
             table.remove(state.loans, index)
         elseif action then
@@ -1007,7 +996,7 @@ local function returnBorrowed(player, state)
         else
             if notice and loan.loggedNotice~=notice then
                 loan.loggedNotice=notice
-                Log.event(player,"loan.blocked","item",Snap.item(loan.original),"to",Snap.container(loan.origin),"reason",notice)
+                log:event("loan.blocked", {"item", Describe.item(loan.original), "to", Describe.container(loan.origin), "reason", notice}, player)
             end
             state.returnNotice = state.returnNotice or notice
         end
@@ -1330,7 +1319,7 @@ end
 -- its own. Recovery has none: it keeps watching and tries again later.
 function Controller.postureFailed(player,state,message)
     if not state.recovery then Controller.stop(player,message); return end
-    Log.event(player,"posture.failed","reason",message)
+    log:event("posture.failed", {"reason", message}, player)
     local now=getTimestampMs()
     state.practiceCare,state.practiceCareNext,state.postureRetryAt=nil,now+120000,now+60000
     local goal=state.recoveryTier
@@ -1429,8 +1418,7 @@ local function yieldToPlayer(player, state, unexplained, walking, settling, paus
         Controller.count(state,"yields")
         state.yieldedAt=getTimestampMs()
         if cause=="walking" or cause=="manual-input" then Controller.noteTakeover(state,state.yieldedAt) end
-        Log.event(player,"yield","cause",cause,"reason",pauseReason,"phase",state.phase,"unexplained",unexplained or nil,
-            "walking",walking or nil,"trip",state.excursion and state.excursion.stage,"practice",state.trainingKind,"lostCount",state.unknownPauses)
+        log:event("yield", {"cause", cause, "reason", pauseReason, "phase", state.phase, "unexplained", unexplained or nil, "walking", walking or nil, "trip", state.excursion and state.excursion.stage, "practice", state.trainingKind, "lostCount", state.unknownPauses, "queue", Describe.queue(player)}, player)
         local tier=state.tierGoal or state.turnTier
         if tier then tier.head,tier.sampleAt,tier.waitAt=nil,nil,nil end
         local strict=state.recoveryTier
@@ -1729,20 +1717,16 @@ end
 function Controller.scoutIntakeTrace(player,state,event,reason,detail)
     local trip=state.excursion
     local intake=trip and trip.intake
-    Log.event(player,"supply."..event,"kind",state.supplyKind or intake and intake.kind,"reason",reason,"leg",trip and trip.traceId,
-        "item",Snap.item(state.supplyItem or intake and intake.item),"detail",detail)
+    log:event("supply."..event, {"kind", state.supplyKind or intake and intake.kind, "reason", reason, "leg", trip and trip.traceId, "item", Describe.item(state.supplyItem or intake and intake.item), "detail", detail}, player)
 end
 
 -- The candidates that were weighed, the winner, and why the rest lost.
 function Controller.traceChoice(player,state,kind,entry,explain,collect)
     if not explain then return end
     local item=entry and (entry.item or entry.transfer and entry.transfer.source.item)
-    local chosen=entry and (item and Snap.item(item) or entry.source and Snap.object(entry.source.object)) or "none"
+    local chosen=entry and (item and Describe.item(item) or entry.source and Describe.object(entry.source.object)) or "none"
     local considered=table.concat(explain,"; ")
-    Log.change(player,"supply.choice."..kind,chosen..considered,"kind",kind,"collect",collect,"trip",state.excursion and state.excursion.stage,
-        "chosen",chosen,"via",entry and (entry.source and "drink-in-place" or entry.transfer and "pour-into-vessel" or "carry-and-use"),
-        "utility",entry and entry.plan and entry.plan.utility,"portion",entry and entry.plan and entry.plan.fraction,
-        "candidates",#explain,"considered",considered~="" and considered or nil)
+    log:change("supply.choice."..kind, chosen..considered, {"kind", kind, "collect", collect, "trip", state.excursion and state.excursion.stage, "chosen", chosen, "via", entry and (entry.source and "drink-in-place" or entry.transfer and "pour-into-vessel" or "carry-and-use"), "utility", entry and entry.plan and entry.plan.utility, "portion", entry and entry.plan and entry.plan.fraction, "candidates", #explain, "considered", considered~="" and considered or nil}, player)
 end
 
 function Controller.scoutOwnsIntake(state,item)
@@ -1872,12 +1856,7 @@ function Controller.scoutTrace(player,state,trip,event,reason)
         or target.item and "ground" or "world") or trip.traceSource or "none"
     trip.traceSource,trip.traceStock,trip.traceKey=source,stock,target and target.key or trip.traceKey
     local x,y=player:getX(),player:getY()
-    Log.event(player,"trip."..event,"leg",trip.traceId,"stage",trip.stage,"mode",state.mode,"need",trip.kind or trip.traceKind,
-        "needLevel",(trip.kind=="water" or trip.kind=="food") and Needs.level(player,trip.kind) or nil,
-        "source",source,"stock",stock,"key",trip.traceKey,"reason",reason,"elapsedMs",trip.traceAt and now-trip.traceAt,
-        "home",origin and origin.x..":"..origin.y..":"..origin.z or "unknown",
-        "homeTiles",origin and x and y and string.format("%.1f",math.sqrt((x-origin.x-.5)^2+(y-origin.y-.5)^2)) or nil,
-        "target",target and Snap.target(target) or nil)
+    log:event("trip."..event, {"leg", trip.traceId, "stage", trip.stage, "mode", state.mode, "need", trip.kind or trip.traceKind, "needLevel", (trip.kind=="water" or trip.kind=="food") and Needs.level(player,trip.kind) or nil, "source", source, "stock", stock, "key", trip.traceKey, "reason", reason, "elapsedMs", trip.traceAt and now-trip.traceAt, "home", origin and origin.x..":"..origin.y..":"..origin.z or "unknown", "homeTiles", origin and x and y and string.format("%.1f",math.sqrt((x-origin.x-.5)^2+(y-origin.y-.5)^2)) or nil, "target", target and Describe.target(target) or nil}, player)
 end
 
 local function vehicleTargetAvailable(player, target)
@@ -1924,8 +1903,7 @@ function Controller.rejectScoutPath(state,trip,now,reason)
     local policy=SurvivalRoute.reject(state.travelRejected,trip.target,trip.kind,now)
     local room=(not reason or reason:find("path-failed",1,true) or reason:find("native-failed",1,true))
         and SurvivalRoute.rejectRoom(state.travelRejected,trip.target,resolveOrigin(trip.origin),now)
-    Log.event(state.player,"trip.reject","need",trip.kind,"source",trip.target.key,"reason",reason or "native-path-failed",
-        "retry",policy,"wholeRoom",room or nil)
+    log:event("trip.reject", {"need", trip.kind, "source", trip.target.key, "reason", reason or "native-path-failed", "retry", policy, "wholeRoom", room or nil}, state.player)
 end
 
 -- Reached, but no use. For an unknown container that is all there is to learn
@@ -2084,7 +2062,7 @@ function Controller.shelter(player,state,now)
         local actions=plan and Outdoors.shelterActions(player,plan)
         if actions and #actions>0 then
             shelter.plan=plan
-            Log.event(player,"outdoors.shelter","room",plan.room and plan.room.name,"crossing",plan.crosses)
+            log:event("outdoors.shelter", {"room", plan.room and plan.room.name, "crossing", plan.crosses}, player)
             if ownBatch(player,state,"travelling","Shutting itself in a room with a door: something followed the survivor in.",function()
                 for _,action in ipairs(actions) do ISTimedActionQueue.add(action) end
             end) then return true end
@@ -2109,7 +2087,7 @@ function Controller.hide(player,state,origin)
     local actions=plan and Outdoors.shelterActions(player,plan)
     if not actions or #actions==0 then return false end
     state.shelter={at=getTimestampMs(),present=false,hide=true,origin=origin,walked=true,plan=plan}
-    Log.event(player,"outdoors.shelter","room",plan.room and plan.room.name,"crossing",plan.crosses,"hide",true)
+    log:event("outdoors.shelter", {"room", plan.room and plan.room.name, "crossing", plan.crosses, "hide", true}, player)
     local queued=ownBatch(player,state,"travelling","Hiding in a room with a door: zombies are in view.",function()
         for _,action in ipairs(actions) do ISTimedActionQueue.add(action) end
     end)
@@ -2487,7 +2465,7 @@ function Controller.noteBlindTrip(player,state,trip,now)
         state.travelRejected=state.travelRejected or {}
         SurvivalRoute.aside(state.travelRejected,trip.target,now,Tune.asideMs)
         record.at=now
-        Log.event(player,"trip.aside","need",trip.kind,"key",key,"inARow",record.streak,"waitS",Tune.asideMs/1000)
+        log:event("trip.aside", {"need", trip.kind, "key", key, "inARow", record.streak, "waitS", Tune.asideMs/1000}, player)
         return
     end
     if repeated then return end
@@ -2497,7 +2475,7 @@ function Controller.noteBlindTrip(player,state,trip,now)
         local wait=math.min(blindWaitLimitMs,blindWaitMs*2^(record.count-blindTrips))
         if (trip.kind=="food" or trip.kind=="water") and Needs.level(player,trip.kind)>=Tune.severeLevel then wait=math.min(wait,Tune.severeWaitMs) end
         record.nextAt=now+wait
-        Log.event(player,"trip.backoff","need",trip.kind,"failedTrips",record.count,"waitS",wait/1000)
+        log:event("trip.backoff", {"need", trip.kind, "failedTrips", record.count, "waitS", wait/1000}, player)
     end
 end
 
@@ -2829,7 +2807,7 @@ function Controller.roamHome(player,state,now)
     walk=walk or {}
     state.excursion={origin={x=origin.x,y=origin.y,z=origin.z,pointX=origin.pointX,pointY=origin.pointY},stage="resume-home",kind="roam",roaming=true,
         outdoor=(ok and outside==true) or walk.wasOut or nil,tag=walk.tag,path=walk.path,wasOut=walk.wasOut,doorSeen=walk.doorSeen}
-    Log.event(player,"roam.home","need",need,"x",origin.x,"y",origin.y,"z",origin.z)
+    log:event("roam.home", {"need", need, "x", origin.x, "y", origin.y, "z", origin.z}, player)
     return returnToOrigin(player,state,now)
 end
 
@@ -2910,7 +2888,7 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
         if not source then return false end
         entry = {source=source}
     else
-        local explain = Log.enabled() and {} or nil
+        local explain = log:enabled() and {} or nil
         entry = Supplies.choose(player, kind, collect, state.rejected, onlyWorldWater, exactContainer, explain)
         Controller.traceChoice(player,state,kind,entry,explain,collect)
     end
@@ -3076,7 +3054,7 @@ local function train(player, state, kind, bridge, course)
     for _, placed in ipairs(state.bagPark and state.bagPark.placed or {}) do
         local floor = Controller.floorText(placed.z)
         Decisions.note(state, "bags-placed", "Your " .. placed.name .. " is placed on the floor at " .. placed.at .. floor .. ".")
-        Log.event(player, "bags.settled", "item", placed.name, "at", placed.at, "z", placed.z)
+        log:event("bags.settled", {"item", placed.name, "at", placed.at, "z", placed.z}, player)
     end
     if state.bagPark then state.bagPark.placed = nil end
     if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
@@ -3097,7 +3075,7 @@ local function train(player, state, kind, bridge, course)
             function() receipt = BagPark.queuePlace(player, bags, state.bagPark) end)
         if receipt then
             state.bagPark = receipt
-            Log.event(player,"bags.placed","count",#bags.bags,"why",bags.why,"weight",bags.after,"limit",bags.limit)
+            log:event("bags.placed", {"count", #bags.bags, "why", bags.why, "weight", bags.after, "limit", bags.limit}, player)
             Controller.markCareBags(state)
             return queued
         end
@@ -3243,8 +3221,7 @@ local function queueLifestyle(player, state, target, now, useOnly)
     local queued=ownBatch(player,state,target.kind,name,function()
         course=LifestyleCare.begin(player,target,state,useOnly)
     end)
-    Log.event(player,"lifestyle.begin","kind",target.kind,"queued",queued,"accepted",course~=nil,"key",target.key,
-        "object",target.object and Snap.object(target.object),"item",target.item and Snap.item(target.item),"ground",target.ground)
+    log:event("lifestyle.begin", {"kind", target.kind, "queued", queued, "accepted", course~=nil, "key", target.key, "object", target.object and Describe.object(target.object), "item", target.item and Describe.item(target.item), "ground", target.ground}, player)
     if queued and course then
         state.lifestyleCourse=course
         if target.kind=="restroom" then
@@ -3589,14 +3566,11 @@ end
 local function care(player,state)
     Recovery.prepareCare(player,state,getTimestampMs())
     local acted=chooseCare(player,state)
-    if Log.enabled() then
+    if log:enabled() then
         local water,food=Needs.level(player,"water"),Needs.level(player,"food")
         local outcome=acted and state.phase or "nothing-to-do"
-        Log.change(player,"care",table.concat({water,food,outcome,tostring(state.sleepBlock),tostring(state.noConfirmedFood),
-            tostring(state.supplyMissingReason),tostring(state.careNotice)},"|"),
-            "outcome",outcome,"waterDue",Needs.due(player,"water"),"waterLevel",water,"foodDue",Needs.due(player,"food"),"foodLevel",food,
-            "lowHealth",state.lowHealth,"sleepBlock",state.sleepBlock,"noConfirmedFood",state.noConfirmedFood,
-            "missing",state.supplyMissingReason,"notice",state.careNotice)
+        log:change("care", table.concat({water,food,outcome,tostring(state.sleepBlock),tostring(state.noConfirmedFood),
+            tostring(state.supplyMissingReason),tostring(state.careNotice)},"|"), {"outcome", outcome, "waterDue", Needs.due(player,"water"), "waterLevel", water, "foodDue", Needs.due(player,"food"), "foodLevel", food, "lowHealth", state.lowHealth, "sleepBlock", state.sleepBlock, "noConfirmedFood", state.noConfirmedFood, "missing", state.supplyMissingReason, "notice", state.careNotice}, player)
     end
     return acted
 end
@@ -3724,7 +3698,7 @@ function Controller.observeMindfulness(player,state,head,now)
             if criticalNeed(player,"food") then state.hungerAid.best=readings.HUNGER end
         end
         state.mindfulnessWatch=nil
-        Log.event(player,"relief.observed","target",watch.target,"before",watch.before,"tier",readings.mindTier)
+        log:event("relief.observed", {"target", watch.target, "before", watch.before, "tier", readings.mindTier}, player)
         state.practiceCareNotice="Observed " .. (watch.target=="health" and "health improve" or watch.target .. " ease")
             .. " after native Mindfulness became active."
         state.practiceCareNoticeUntil=now+5000
@@ -3807,11 +3781,8 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
     if preview then return course end
     -- What chooses is the combined readiness: Lifestyle's own gate and the gear
     -- (hands, bags) the practice needs; the raw gates are kept beside it.
-    Log.change(player,"relief",(course and course.kind.."|"..course.need or "none")..(passive and "|passive" or "")
-            ..tostring(m.ready)..tostring(y.ready)..tostring(meditationReady)..tostring(yogaReady)..tostring(reading)..tostring(pain),
-        "chosen",course and course.kind or "none","need",course and course.need,"effect",course and course.target,"passive",passive and passive.target,
-        "meditationReady",meditationReady,"yogaReady",yogaReady,"meditationNative",m.ready,"yogaNative",y.ready,"reading",reading,"painkillers",pain,"hungerOnly",hungerOnly,"healthOnly",healthOnly,
-        "mindTier",readings.mindTier,"withdrawal",readings.withdrawal,"stiffness",readings.stiffness)
+    log:change("relief", (course and course.kind.."|"..course.need or "none")..(passive and "|passive" or "")
+            ..tostring(m.ready)..tostring(y.ready)..tostring(meditationReady)..tostring(yogaReady)..tostring(reading)..tostring(pain), {"chosen", course and course.kind or "none", "need", course and course.need, "effect", course and course.target, "passive", passive and passive.target, "meditationReady", meditationReady, "yogaReady", yogaReady, "meditationNative", m.ready, "yogaNative", y.ready, "reading", reading, "painkillers", pain, "hungerOnly", hungerOnly, "healthOnly", healthOnly, "mindTier", readings.mindTier, "withdrawal", readings.withdrawal, "stiffness", readings.stiffness}, player)
     if passive then Controller.armMindfulnessWatch(player,state,now,passive,readings,
         hungerOnly and not (state.mindfulnessWatch and state.mindfulnessWatch.target=="hunger")) end
     if not course then
@@ -3977,9 +3948,7 @@ function Nearby.onScan(info,player)
     if (info.scanMs or 0)<20 and (info.tiles or 0)<1500 then return end
     if Controller.scanLogAt and now>=Controller.scanLogAt and now-Controller.scanLogAt<20000 then return end
     Controller.scanLogAt=now
-    Log.event(player,"scout.scan","ms",info.scanMs,"tiles",info.tiles,"rooms",info.scope and #info.scope.rooms,
-        "floors",info.scope and #info.scope.floors,"unloaded",info.unloadedSquares,"containers",info.containerCount,
-        "truncated",info.truncated or nil)
+    log:event("scout.scan", {"ms", info.scanMs, "tiles", info.tiles, "rooms", info.scope and #info.scope.rooms, "floors", info.scope and #info.scope.floors, "unloaded", info.unloadedSquares, "containers", info.containerCount, "truncated", info.truncated or nil}, player)
 end
 
 -- Looked into a container that was not explored, waited the bounded time, and it is explored
@@ -4004,8 +3973,7 @@ function Controller.noteLookedEmpty(player,state,trip,now)
     local key=target.key:gsub("^unknown:","")
     if ScoutMemory.lookedEmpty(state.scoutMemory,key,container,now) then
         local _,record=ScoutMemory.verdict(state.scoutMemory,key,container,now)
-        Log.event(player,"trip.looked-empty","need",trip.kind,"key",key,"looks",record and record.looks,
-            "recheckInS",record and record.recheckAt and math.floor((record.recheckAt-now)/1000) or nil)
+        log:event("trip.looked-empty", {"need", trip.kind, "key", key, "looks", record and record.looks, "recheckInS", record and record.recheckAt and math.floor((record.recheckAt-now)/1000) or nil}, player)
         return true
     end
 end
@@ -4054,9 +4022,7 @@ function Controller.exploreSettle(player,state,trip,now)
             if index>6 then list[#list+1]="..."; break end
             list[#list+1]=tostring(room.name~="" and room.name or room.id).."@"..room.z..": "..room.reason
         end
-        Log.event(player,"explore.done","need",trip.kind,"why",why,"rooms",summary.rooms,"floors",summary.floors,
-            "sections",summary.sections,"visited",summary.visited,"legs",summary.legs,"unreached",#summary.unreached,
-            "reasons",#list>0 and table.concat(list," | ") or nil)
+        log:event("explore.done", {"need", trip.kind, "why", why, "rooms", summary.rooms, "floors", summary.floors, "sections", summary.sections, "visited", summary.visited, "legs", summary.legs, "unreached", #summary.unreached, "reasons", #list>0 and table.concat(list," | ") or nil}, player)
     end
     if why=="nothing-left-to-look-at" then
         trip.stage,trip.openedWindow="errands",true
@@ -4206,9 +4172,7 @@ function Controller.readBook(player,state,now,book,opts)
         if item:getContainer()~=player:getInventory() then ISInventoryPaneContextMenu.transferIfNeeded(player,item) end
         ISTimedActionQueue.add(ISReadABook:new(player,item))
     end)
-    Log.event(player,"idle.study","book",Snap.item(item),"skill",book.skill,"level",book.level,"levels",book.from.."-"..book.to,
-        "pagesRead",book.read,"pages",book.pages,"multiplier",book.current,"sets",book.multiplier,"for",state.study.source,
-        "borrowed",loan~=nil,"queued",queued)
+    log:event("idle.study", {"book", Describe.item(item), "skill", book.skill, "level", book.level, "levels", book.from.."-"..book.to, "pagesRead", book.read, "pages", book.pages, "multiplier", book.current, "sets", book.multiplier, "for", state.study.source, "borrowed", loan~=nil, "queued", queued}, player)
     if not queued then
         if loan then loan.defer,loan.held=nil,nil end
         state.study=nil
@@ -4225,9 +4189,7 @@ function Controller.closeStudy(player,state,now,cause)
     if study.loan then study.loan.defer,study.loan.held=nil,nil end
     local Books=require "SecondNature/Autopilot/Books"
     local result=Books.receipt(player,study)
-    Log.event(player,"idle.study.end","book",Snap.item(study.item),"skill",study.skill,"cause",cause,
-        "pagesBefore",study.read,"pagesAfter",result.pagesAfter,"pages",study.pages,"multBefore",result.multBefore,
-        "multAfter",result.multAfter,"finished",result.finished,"progressed",result.progressed,"ranMs",now-study.startedAt)
+    log:event("idle.study.end", {"book", Describe.item(study.item), "skill", study.skill, "cause", cause, "pagesBefore", study.read, "pagesAfter", result.pagesAfter, "pages", study.pages, "multBefore", result.multBefore, "multAfter", result.multAfter, "finished", result.finished, "progressed", result.progressed, "ranMs", now-study.startedAt}, player)
     state.idleStudyEnd={at=now,cause=cause,progressed=result.progressed}
     Books.noted(player,state,study,result,cause,now)
 end
@@ -4307,7 +4269,7 @@ function Controller.endRecoveryTier(state,goal,now,result,reason)
         -- rests a while; refused, much longer. A cancel needs no rest: the idle
         -- permit and Lifestyle's gate already keep it from starting again.
         state.idlePrepareNext=result=="failed" and now+1800000 or result=="met" and now+300000 or nil
-        Log.event(state.player,"idle.prepare.end","result",result,"reason",reason,"target",goal.target,"best",goal.best)
+        log:event("idle.prepare.end", {"result", result, "reason", reason, "target", goal.target, "best", goal.best}, state.player)
     elseif result=="failed" then
         -- Don't immediately reseed the same failed minimum from the same
         -- lingering symptom. Ordinary Recovery keeps looking after needs.
@@ -4435,7 +4397,7 @@ function Controller.prepareTier(player,state,now)
     local current=goal.best
     local target=goal.target
     state.recoveryTier=goal
-    Log.event(player,"idle.prepare","target",target,"current",current,"rank",med)
+    log:event("idle.prepare", {"target", target, "current", current, "rank", med}, player)
     if Controller.resumeRecoveryTier(player,state,now,med,yoga) then return true end
     if state.recoveryTier==goal then Controller.endRecoveryTier(state,goal,now,"failed","Meditation did not start.") end
     return false,"not-started"
@@ -4891,8 +4853,7 @@ local function finishPending(player, state, now)
         local acquired=not failed and realPractice and course.need=="mindfulness" and PracticeCare.acquired(course,readings)
         if acquired then Controller.armMindfulnessWatch(player,state,now,course,readings,true) end
         local improved=not failed and realPractice and course.need~="mindfulness" and PracticeCare.improved(course,readings)
-        Log.change(player,"relief.result",tostring(course.startedAt)..tostring(improved)..tostring(acquired),"practice",course.kind,"need",course.need,
-            "improved",improved,"tierAcquired",acquired,"nativeCompleted",not failed,"realPractice",realPractice,"ranMs",now-course.startedAt)
+        log:change("relief.result", tostring(course.startedAt)..tostring(improved)..tostring(acquired), {"practice", course.kind, "need", course.need, "improved", improved, "tierAcquired", acquired, "nativeCompleted", not failed, "realPractice", realPractice, "ranMs", now-course.startedAt}, player)
         if course.need~="mindfulness" and not improved and not failed and realPractice and isClient()
                 and not criticalNeed(player,"water") and (course.hungerPrerequisite or not criticalNeed(player,"food"))
                 and not sleepAdmitted(sleepReadiness(player,state)) then
@@ -4959,8 +4920,7 @@ local function finishPending(player, state, now)
         state.lifestyleNotice=repair and (prepared and "Toilet cleared, but using it is no longer available. Rechecking needs."
             or "Unclogging was not confirmed. Skipping this toilet.") or
             (not received and "The care action was not confirmed. Continuing without repeating it immediately." or nil)
-        Log.event(player,"lifestyle.result","kind",course.target.kind,"received",received or false,"prepared",prepared or false,
-            "nativeCompleted",not failed,"key",course.target.key)
+        log:event("lifestyle.result", {"kind", course.target.kind, "received", received or false, "prepared", prepared or false, "nativeCompleted", not failed, "key", course.target.key}, player)
         if received then
             if state.lifestyleMisses then state.lifestyleMisses[course.target.key]=nil end
             if course.target.kind=="restroom" then state.restroomToolsTried=nil end
@@ -4993,7 +4953,7 @@ local function finishPending(player, state, now)
     elseif state.supplyKind == "pain" then
         -- A completed client animation is not an authoritative medicine receipt.
         local status, note = PainCare.receipt(player, state, now)
-        Log.change(player,"pain.receipt",tostring(status),"status",status,"note",note)
+        log:change("pain.receipt", tostring(status), {"status", status, "note", note}, player)
         state.painNotice, state.painNoticeUntil = note, now + 8000
         if status == "pending" then
             setPhase(state, "paincare", "Waiting for the game to confirm pain relief.")
@@ -5547,7 +5507,7 @@ function Controller.watchPlan(player,state,queue,now,urgent,bedtime)
     local ms=head and head.secondNatureOwner==state and Controller.stallTime(player,state,work,head,now,false) or 0
     if ms>=Runner.stallBudget(work) then
         work.stalled=true
-        Log.event(player,"plan.stalled","method",work.method,"stillMs",ms,"budgetMs",Runner.stallBudget(work),"progress",work.last)
+        log:event("plan.stalled", {"method", work.method, "stillMs", ms, "budgetMs", Runner.stallBudget(work), "progress", work.last}, player)
         clearOwned(player,state)
         return nil
     end
@@ -5606,31 +5566,34 @@ function Controller.stallTime(player,state,operation,head,now,walking)
 end
 
 function Controller.abandonCare(player,state,course,now)
-    Log.event(player,"lifestyle.stalled","kind",course.target.kind,"key",course.target.key)
+    log:event("lifestyle.stalled", {"kind", course.target.kind, "key", course.target.key}, player)
     LifestyleCare.reject(state,course.target,now)
     state.lifestyleCourse=nil
     state.lifestyleNotice="A care action stopped making progress. Carrying on without it."
     clearOwned(player,state)
 end
 
+-- A job is one trace in the log: begun at its start, finished with how it ended.
+function Controller.endJobTrace(state, outcome)
+    local trace = state.jobTrace
+    if trace then
+        state.jobTrace = nil
+        trace:finish(tostring(outcome))
+    end
+end
+
 function Controller.traceBeat(player,state)
-    if Log.heartbeatDue and not Log.heartbeatDue(player) then return end
+    if not log:heartbeatDue("heartbeat", player) then return end
     local trip,course=state.excursion,state.practiceCare
-    Log.heartbeat(player,"mode",state.mode,"phase",state.phase,"practice",state.trainingKind,"relief",course and course.need,
-        "trip",trip and (tostring(trip.traceId)..":"..tostring(trip.stage)),"supply",state.supplyKind,"loans",#state.loans,
-        "tally",Controller.tally(state))
+    log:heartbeat("heartbeat", {"mode", state.mode, "phase", state.phase, "practice", state.trainingKind, "relief", course and course.need, "trip", trip and (tostring(trip.traceId)..":"..tostring(trip.stage)), "supply", state.supplyKind, "loans", #state.loans, "tally", Controller.tally(state), "me", Describe.player(player)}, player)
 end
 
 function Controller.traceResume(player,state,now,quietMs)
-    Log.event(player,"resume","waitedMs",state.yieldedAt and now-state.yieldedAt,"quietMs",quietMs,
-        "trip",state.excursion and state.excursion.stage)
+    log:event("resume", {"waitedMs", state.yieldedAt and now-state.yieldedAt, "quietMs", quietMs, "trip", state.excursion and state.excursion.stage}, player)
 end
 
 function Controller.traceWalkStop(player,trip,action,nativeFailure)
-    Log.event(player,"trip.walk-stopped","leg",trip.traceId,"stage",trip.stage,"action",tostring(action.Type),
-        "path",nativeFailure and "Failed" or tostring(action.result),"need",trip.kind,
-        "from",trip.origin.x..":"..trip.origin.y..":"..trip.origin.z,
-        "to",trip.target and Snap.square(trip.target.square) or nil,"approaches",action.secondNatureApproaches or "stock")
+    log:event("trip.walk-stopped", {"leg", trip.traceId, "stage", trip.stage, "action", tostring(action.Type), "path", nativeFailure and "Failed" or tostring(action.result), "need", trip.kind, "from", trip.origin.x..":"..trip.origin.y..":"..trip.origin.z, "to", trip.target and Describe.square(trip.target.square) or nil, "approaches", action.secondNatureApproaches or "stock"}, player)
 end
 
 local function takeOverPlan(player,state,now)
@@ -5693,7 +5656,7 @@ function Controller.holdQueue(player,state,queue,now)
     local cleared=#queue
     ISTimedActionQueue.clear(player)
     state.pending=nil
-    Log.event(player,"takeover.hold","cleared",cleared,"head",Snap.action(head),"clears",hold.clears)
+    log:event("takeover.hold", {"cleared", cleared, "head", Describe.action(head), "clears", hold.clears}, player)
     return true
 end
 
@@ -5784,8 +5747,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     state.takeOverWatch={at=now,waitMs=waitMs,queued=queued}
     Controller.count(state,"takeovers")
     local reason=plan=="firstaid" and "away-bleeding" or (food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
-    Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
-        "intakeCleared",intake~=nil and not intake.secondNatureInterject,"nextWaitS",waitMs/1000)
+    log:event("takeover", {"reason", reason, "plan", plan, "food", food, "water", water, "head", Describe.action(head), "cleared", cleared, "intakeCleared", intake~=nil and not intake.secondNatureInterject, "nextWaitS", waitMs/1000}, player)
     Decisions.note(state,"takeover","Autopilot interrupted work to address a need while you are away.")
     return true
 end
@@ -6482,6 +6444,7 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     local planIds, planPolicy, planPin, planGoals = plannedIds(mode, tier, player)
     if not planIds and not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local old = stateFor(player)
+    if not old.active then Controller.endJobTrace(old, "replaced") end
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
     if old.active then return false, "Training is already active. Stop before changing the mode." end
     if old.releasePending and not clearOwned(player, old) then return false, "Waiting for the previous action to settle." end
@@ -6555,12 +6518,8 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     state.startProgress=Progress.snapshot(player)
     local med,yogaRank=levels(player)
     state.shelter,state.leftOpenAt=nil,nil -- a new job is not held in a room by the last one's follower
-    Log.beginJob(player)
-    Log.headline(player,"job.start","mode",mode,"tier",tier,"collect",collectNearby==true,"scout",Options.searchNearby(),
-        "radius",Options.searchRadius(),"outdoor",Outdoors.settings().trips,"quietly",Outdoors.settings().quietly,
-        "vehicles",Outdoors.settings().vehicles,"buildings",Outdoors.settings().buildings,"area",Outdoors.settings().area,"practiceCare",not Options.practiceCare or Options.practiceCare(),"policy",currentCyclePolicy(player),
-        "strictTier",Options.strictRecoveryTier and Options.strictRecoveryTier() or false,"meditation",med,"yoga",yogaRank,
-        "background",state.backgroundPractice==true,"loans",#state.loans,"training",Snap.square(player:getSquare()))
+    state.jobTrace = log:begin("job", nil, player)
+    log:headline("job.start", {"mode", mode, "tier", tier, "collect", collectNearby==true, "scout", Options.searchNearby(), "radius", Options.searchRadius(), "outdoor", Outdoors.settings().trips, "quietly", Outdoors.settings().quietly, "vehicles", Outdoors.settings().vehicles, "buildings", Outdoors.settings().buildings, "area", Outdoors.settings().area, "practiceCare", not Options.practiceCare or Options.practiceCare(), "policy", currentCyclePolicy(player), "strictTier", Options.strictRecoveryTier and Options.strictRecoveryTier() or false, "meditation", med, "yoga", yogaRank, "background", state.backgroundPractice==true, "loans", #state.loans, "training", Describe.square(player:getSquare()), "me", Describe.player(player)}, player)
     if #queueFor(player) > 0 or ActionYield.nativeBusy(player) then yieldToPlayer(player, state) end
     return true, state.message
 end
@@ -6595,7 +6554,7 @@ function Controller.launch(player, mode, collectNearby, tier, options)
     if not ids and state.mode==mode and not tier and not (mode=="recovery" and (state.plan or state.cooking)) then return false, "That is already running." end
     local ready,reason=admission(player,mode,tier,true)
     if not ready then
-        Log.headline(player,"job.refused","mode",mode,"tier",tier,"reason",reason,"running",state.mode)
+        log:headline("job.refused", {"mode", mode, "tier", tier, "reason", reason, "running", state.mode}, player)
         return false,reason
     end
     state.session=nil -- one continuous sitting, not a completed session card
@@ -6618,7 +6577,7 @@ function Controller.continueSwitch(player,state)
     if getTimestampMs()<want.expires then return nil,"Finishing the current action before switching." end
     state.switchTo=nil
     Recovery.remember(player,false)
-    Log.headline(player,"job.refused","mode",want.mode,"tier",want.tier,"reason",message,"during","switch")
+    log:headline("job.refused", {"mode", want.mode, "tier", want.tier, "reason", message, "during", "switch"}, player)
     setPhase(state,"stopped",message)
     return false,message
 end
@@ -6626,7 +6585,7 @@ end
 function Controller.start(player, mode, collectNearby, tier, options)
     stateFor(player).switchTo=nil
     local started,message=begin(player,mode,collectNearby,tier,nil,options)
-    if not started then Log.headline(player,"job.refused","mode",mode,"tier",tier,"reason",message) end
+    if not started then log:headline("job.refused", {"mode", mode, "tier", tier, "reason", message}, player) end
     return started,message
 end
 
@@ -6690,13 +6649,13 @@ function Controller.treat(player, part, choice)
     if state.active then
         if state.aidHeld then if part then state.aidHeld[part]=nil else state.aidHeld=nil end end
         state.aidFocus,state.aidNext,state.aidFinished=focus,nil,nil
-        Log.event(player,"firstaid.asked","part",part and Recovery.partName(part) or "all","running",state.mode)
+        log:event("firstaid.asked", {"part", part and Recovery.partName(part) or "all", "running", state.mode}, player)
         return true,"First aid is next."
     end
     local started,message=Controller.start(player,"treat",Recovery.collectNearby(player))
     if started then
         states[player].aidFocus=focus
-        Log.event(player,"firstaid.asked","part",part and Recovery.partName(part) or "all","running","treat")
+        log:event("firstaid.asked", {"part", part and Recovery.partName(part) or "all", "running", "treat"}, player)
     end
     return started,message
 end
@@ -6825,7 +6784,7 @@ function Controller.resumeAfterLoad(player)
     local ok,started,message=pcall(Controller.start,player,at.mode,Recovery.collectNearby(player),at.tier)
     Controller.resuming, Controller.keepJob = nil, nil
     if not ok then started,message=false,tostring(started) end
-    Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1,"from",at.from)
+    log:headline("job.resumed", {"mode", at.mode, "tier", at.tier, "why", at.why, "started", started, "message", message, "try", at.tries+1, "from", at.from}, player)
     if started then
         resumed[player]=true
         if at.from then
@@ -6877,7 +6836,7 @@ function Controller.handBack(player,state,now)
     Controller.resuming=true
     local ok,started,message=pcall(Controller.launch,player,back.mode,Recovery.collectNearby(player),back.tier)
     Controller.resuming=nil
-    Log.headline(player,"job.handback","mode",back.mode,"tier",back.tier,"started",ok and started,"message",ok and message or tostring(started))
+    log:headline("job.handback", {"mode", back.mode, "tier", back.tier, "started", ok and started, "message", ok and message or tostring(started)}, player)
 end
 
 local bagsLoaded, receiptsLoaded = {}, {}
@@ -6910,7 +6869,7 @@ local function onPlayerUpdate(player)
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end
     local ok, message, trace = pcall(Controller.update, player)
     if not ok then
-        Log.error(player,"Controller.update",message,trace)
+        log:error("error", {"where", "Controller.update", "message", message, "trace", trace, "me", Describe.player(player)}, player)
         local now=getTimestampMs()
         if not state.recovery or state.mode=="treat" or player:isDead() then
             Controller.stop(player,"Second Nature stopped after an error. Use Copy report in the Log tab, or see console.txt.","error")

@@ -233,10 +233,10 @@ local expected = {
     OnMouseWheel = 1,                       -- presence
     OnGameStart = 1 + 1 + 5,                -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD, completion card
     OnCreatePlayer = 3,                     -- Zen moodle, Rejoin, HUD
-    OnSave = 1 + 1,                         -- core's flush; the module's own log
+    OnSave = 1,                             -- core's flush
     OnDisconnect = 1 + 2,                   -- core's flush; Controller, completion card
     OnMainMenuEnter = 1 + 1,                -- core's flush; Controller
-    EveryOneMinute = 1 + 3,                 -- core's flush; the module's log, moodle clock, kitchen watch
+    EveryOneMinute = 1 + 2,                 -- core's flush; moodle clock, kitchen watch
     EveryTenMinutes = 2,                    -- skill decay, books
     OnTickEvenPaused = 2 + 1,               -- core's work and clock; Controller
     OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan, completion card
@@ -262,9 +262,9 @@ local ids = {
     OnMouseWheel = { "presence.wheel" },
     OnGameStart = { "completionhud.start", "controller.start", "hud.started", "rejoin.start", "shelter.start" },
     OnCreatePlayer = { "hud.created", "rejoin.created", "zenmoodle.ready" },
-    OnSave = { "log.save" }, OnDisconnect = { "completionhud.disconnect", "controller.disconnect" },
+    OnSave = {}, OnDisconnect = { "completionhud.disconnect", "controller.disconnect" },
     OnMainMenuEnter = { "controller.menu" },
-    EveryOneMinute = { "kitchen.watchdog", "log.due", "moodleclock.minute" },
+    EveryOneMinute = { "kitchen.watchdog", "moodleclock.minute" },
     EveryTenMinutes = { "books.poll", "skilldecay.ten" },
     OnTickEvenPaused = { "controller.paused" }, OnPostUIDraw = { "completionhud.draw", "zenmoodle.look" },
     OnPlayerDeath = { "controller.death", "hud.died", "rejoin.death" },

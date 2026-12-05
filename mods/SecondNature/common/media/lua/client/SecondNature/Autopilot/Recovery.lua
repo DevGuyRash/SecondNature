@@ -22,7 +22,7 @@ local Fetch = require "SecondNature/Autopilot/Fetch"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local IntakeGuard = require "SecondNature/Autopilot/IntakeGuard"
 local Interject = require "SecondNature/Autopilot/Interject"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Options = require "SecondNature/Autopilot/Options"
 local Outlook = require "SecondNature/Autopilot/Outlook"
@@ -30,7 +30,7 @@ local Outdoors = require "SecondNature/Autopilot/Outdoors"
 local Preferences = require "SecondNature/Autopilot/Preferences"
 local Presence = require "SecondNature/Autopilot/Presence"
 local Receipt = require "SecondNature/Autopilot/Receipt"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local WaterSources = require "SecondNature/Autopilot/WaterSources"
 
@@ -70,7 +70,7 @@ function Recovery.setAway(player, state, away)
     Presence.pin(player, away)
     if not away then Presence.touch(player, getTimestampMs()) end
     state.watchAt = nil -- say now what would go wrong, while there is someone to tell
-    Log.event(player, "presence.pin", "away", away)
+    log:event("presence.pin", {"away", away}, player)
 end
 
 -- scouting: a guard that only says a zombie is in view from a window does not hold back the walk to supplies or the
@@ -268,7 +268,7 @@ end
 function Recovery.kitchenStopped(player)
     local stove = Kitchen.ended(player)
     if stove then
-        Log.headline(player, "kitchen.ended", "result", stove)
+        log:headline("kitchen.ended", {"result", stove}, player)
         Alerts.notice(player, "Kitchen", stove)
     end
 end
@@ -405,7 +405,7 @@ local function aidSettled(player, state, now)
         for _, entry in ipairs(list) do state.rejected[entry.item:getID()] = now + 60000 end
     end
     FirstAid.forget(player)
-    Log.event(player, "firstaid.refused", "step", try.step.kind, "part", FirstAid.partName(part), "count", record.count, "cutShort", try.cut)
+    log:event("firstaid.refused", {"step", try.step.kind, "part", FirstAid.partName(part), "count", record.count, "cutShort", try.cut}, player)
     return true
 end
 
@@ -451,7 +451,7 @@ local function coexisting(player, state, step, other)
     local signature = "coexist:" .. other .. ":" .. FirstAid.partName(step.part) .. ":" .. step.kind
     if state.aidWaiting == signature then return end
     state.aidWaiting = signature
-    Log.event(player, "firstaid.waiting", "why", other, "part", FirstAid.partName(step.part), "next", step.kind, "chain", step.chain)
+    log:event("firstaid.waiting", {"why", other, "part", FirstAid.partName(step.part), "next", step.kind, "chain", step.chain}, player)
 end
 
 -- Said once per change: what waits for safety, so the log shows it.
@@ -460,7 +460,7 @@ local function waiting(player, state, step, why)
     local signature = why .. ":" .. FirstAid.partName(step.part) .. ":" .. step.chain
     if state.aidWaiting == signature then return end
     state.aidWaiting = signature
-    Log.event(player, "firstaid.waiting", "why", why, "part", FirstAid.partName(step.part), "next", step.kind, "chain", step.chain)
+    log:event("firstaid.waiting", {"why", why, "part", FirstAid.partName(step.part), "next", step.kind, "chain", step.chain}, player)
 end
 
 -- Brings what a job takes into the hands, each borrowed until the job is
@@ -585,7 +585,7 @@ function Recovery.firstAid(player, state, now, interrupt)
         if focus then
             state.aidFocus = nil
             state.aidFinished = Recovery.aidOutcome(player, state, focus, missing, now)
-            Log.event(player, "firstaid.asked.done", "parts", state.aidFinished.parts, "left", state.aidFinished.left, "missing", missing)
+            log:event("firstaid.asked.done", {"parts", state.aidFinished.parts, "left", state.aidFinished.left, "missing", missing}, player)
         end
         state.aidBleedSince = nil
         state.aidNotice = missing == "bleeding" and "Bleeding, and there is no bandage within reach."
@@ -650,8 +650,7 @@ function Recovery.firstAid(player, state, now, interrupt)
         end)
     end
     local item = step.item or step.tool or step.thread or step.plank or step.alcohol or step.rag or step.herb
-    Log.event(player, "firstaid", "step", step.kind, "part", FirstAid.partName(step.part), "chain", step.chain,
-        "item", item and Snap.item(item.item), "urgent", step.urgent, "queued", queued)
+    log:event("firstaid", {"step", step.kind, "part", FirstAid.partName(step.part), "chain", step.chain, "item", item and Describe.item(item.item), "urgent", step.urgent, "queued", queued}, player)
     if queued then return true end
     state.aidTry = nil
     state.pending = nil
@@ -687,14 +686,14 @@ local function dressSettled(player, state, now)
     if try.kind == "walk" or try.kind == "take" then
         for _, entry in ipairs(try.entries or {try.entry}) do state.rejected[entry.item:getID()] = now + 60000 end
         FirstAid.forget(player)
-        Log.event(player, "dressing.refused", "step", try.kind, "cutShort", try.cut)
+        log:event("dressing.refused", {"step", try.kind, "cutShort", try.cut}, player)
         return true
     end
     -- Stopped (darkness, the player): tried again later, and not for ever.
     state.dressCuts = try.cut and (state.dressCuts or 0) + 1 or 0
     if not try.cut or state.dressCuts >= 3 then state.rejected[try.id] = now + 600000; state.dressCuts = 0
     else state.dressNext = now + 30000 end
-    Log.event(player, "dressing.refused", "step", try.kind, "cutShort", try.cut)
+    log:event("dressing.refused", {"step", try.kind, "cutShort", try.cut}, player)
     return true
 end
 
@@ -732,7 +731,7 @@ function Recovery.dressings(player, state, now)
     if why == "last-drink" then
         state.dressNext, state.dressBusy = now + 600000, nil
         releaseAid(state, nil, "dressLoans")
-        Log.event(player, "dressing.waiting", "why", why)
+        log:event("dressing.waiting", {"why", why}, player)
         return false
     end
     local uses, far, near = {}, nil, {}
@@ -756,7 +755,7 @@ function Recovery.dressings(player, state, now)
     else
         if not logic then
             state.rejected[job.anchor.item:getID()] = now + 600000
-            Log.event(player, "dressing.cannot", "step", job.kind, "item", Snap.item(job.anchor.item))
+            log:event("dressing.cannot", {"step", job.kind, "item", Describe.item(job.anchor.item)}, player)
             return false
         end
         message = job.kind == "wash" and ("Washing " .. job.anchor.item:getDisplayName() .. ".")
@@ -765,7 +764,7 @@ function Recovery.dressings(player, state, now)
         queued = P.ownBatch(player, state, "firstaid", message, function() Dressings.craft(player, logic) end)
         if not queued then state.dressTry = nil end
     end
-    Log.event(player, "dressing", "step", job.kind, "item", Snap.item(job.anchor.item), "with", Snap.item(job.uses[1].item), "queued", queued)
+    log:event("dressing", {"step", job.kind, "item", Describe.item(job.anchor.item), "with", Describe.item(job.uses[1].item), "queued", queued}, player)
     if queued then return true end
     state.pending = nil
     state.dressNext = now + 30000
@@ -793,7 +792,7 @@ function Recovery.prepareCare(player, state, now)
     end
     if allow ~= (state.lastResort == true) then
         state.lastResort, state.travelScan, state.polls = allow or nil, nil, nil
-        Log.headline(player, "last-resort", "taintedWater", allow)
+        log:headline("last-resort", {"taintedWater", allow}, player)
     end
     Fluids.allowTainted = allow == true
 end
@@ -866,7 +865,7 @@ function Recovery.beforeSleep(player, state, now)
     local bed = Beds.find(player, Options.searchRadius(), state.bedsRejected, now)
     if not bed then return false end
     state.bedTry = {key=Beds.key(bed)}
-    Log.event(player, "bed", "bed", Snap.object(bed), "quality", ISWorldObjectContextMenu.getBedQuality(player, bed))
+    log:event("bed", {"bed", Describe.object(bed), "quality", ISWorldObjectContextMenu.getBedQuality(player, bed)}, player)
     state.excursion = {origin=P.rememberOrigin(player, player:getSquare()), stage="bed", kind="sleep"}
     local queued = P.ownBatch(player, state, "bed", "Going to bed.", function()
         P.prepareWalk(state)
@@ -909,7 +908,7 @@ function Recovery.bedFailed(player, state, now)
     state.bedsRejected[try.key] = now + bedRetryMs
     state.bedFails = (state.bedFails or 0) + 1
     if state.bedFails % 2 == 0 then state.bedsAt = now + bedRetryMs end -- the floor, for a while
-    Log.event(player, "bed.unusable", "bed", try.key, "failed", state.bedFails)
+    log:event("bed.unusable", {"bed", try.key, "failed", state.bedFails}, player)
 end
 
 -- ------------------------------------------------------------------- water
@@ -1014,7 +1013,7 @@ function Recovery.refill(player, state, now, object)
         if player:isSitOnGround() then ISTimedActionQueue.add(ISWaitWhileGettingUp:new(player)) end
         ISTimedActionQueue.add(action)
     end)
-    Log.event(player, "refill", "item", Snap.item(item), "liters", room, "from", Snap.object(source.object), "queued", queued)
+    log:event("refill", {"item", Describe.item(item), "liters", room, "from", Describe.object(source.object), "queued", queued}, player)
     state.refillNext = now + (queued and 5000 or refillRetryMs)
     if not queued then state.pending = nil end
     return queued
@@ -1032,8 +1031,7 @@ function Recovery.setback(player, state, reason, cause)
     state.setbacks = record
     local limit = (Needs.critical(player, "water") or Needs.critical(player, "food")) and 60000 or setbackLimitMs
     state.tripsAt = now + math.min(limit, setbackMs * 2 ^ math.min(record.count - 1, 10))
-    Log.headline(player, "recovery.setback", "reason", reason, "cause", cause, "count", record.count,
-        "noTripsForS", math.floor((state.tripsAt - now) / 1000), "phase", state.phase, "trip", state.excursion and state.excursion.stage)
+    log:headline("recovery.setback", {"reason", reason, "cause", cause, "count", record.count, "noTripsForS", math.floor((state.tripsAt - now) / 1000), "phase", state.phase, "trip", state.excursion and state.excursion.stage}, player)
     state.excursion, state.travelScan, state.failures = nil, nil, 0
     state.stalledSkill, state.unknownPauses, state.lostWithoutAction, state.unconfirmedSince = nil, nil, nil, nil
     P.pause(player, state, (reason or "Something went wrong.") .. " Autopilot stays on and tries again.", "setback")
@@ -1048,7 +1046,7 @@ function Recovery.notePath(state, target, failed)
     if not failed or not record or record.here ~= here then
         record = {here=here, keys={}, count=0}
         state.pathFails = record
-        if state.boxedIn then Log.event(player, "boxed-in.over", "at", here) end
+        if state.boxedIn then log:event("boxed-in.over", {"at", here}, player) end
         state.boxedIn = nil
         if not failed then return end
     end
@@ -1056,7 +1054,7 @@ function Recovery.notePath(state, target, failed)
     if not record.keys[key] then record.keys[key], record.count = true, record.count + 1 end
     if record.count >= boxedAfter and not state.boxedIn then
         state.boxedIn, state.outlookRead = true, nil
-        Log.headline(player, "boxed-in", "at", here, "failedTargets", record.count)
+        log:headline("boxed-in", {"at", here, "failedTargets", record.count}, player)
     end
 end
 
@@ -1076,7 +1074,7 @@ function Recovery.watch(player, state, now)
     local away = Presence.away(player, now)
     if away ~= (state.wasAway == true) then
         state.wasAway = away or nil
-        Log.event(player, "presence", "away", away, "aloneS", math.floor(Presence.aloneMs(player, now) / 1000), "pinned", Presence.pinned(player))
+        log:event("presence", {"away", away, "aloneS", math.floor(Presence.aloneMs(player, now) / 1000), "pinned", Presence.pinned(player)}, player)
         if away then state.farewell = true end
     end
     if player:isAsleep() then return end
@@ -1123,8 +1121,7 @@ function Recovery.watch(player, state, now)
         local outlook = Recovery.outlook(player, state, now, true)
         local names = {}
         for _, issue in ipairs(outlook.issues) do names[#names + 1] = issue.id .. ":" .. issue.severity end
-        Log.event(player, "outlook", "foodH", outlook.foodHours, "waterH", outlook.waterHours, "endlessWater", outlook.endlessWater,
-            "carriedFoodH", outlook.carriedFoodHours, "carriedWaterH", outlook.carriedWaterHours, "issues", table.concat(names, " "), "away", away)
+        log:event("outlook", {"foodH", outlook.foodHours, "waterH", outlook.waterHours, "endlessWater", outlook.endlessWater, "carriedFoodH", outlook.carriedFoodHours, "carriedWaterH", outlook.carriedWaterHours, "issues", table.concat(names, " "), "away", away}, player)
         -- The moment someone leaves is the last one at which telling them helps.
         local worst = outlook.issues[1]
         if not (worst and worst.severity >= 3) then Alerts.clear(player, "farewell")
@@ -1216,7 +1213,7 @@ function Recovery.advance(player, state, now)
     -- what cannot wait from here on. Optional work would hold the queue it waits on.
     local other = Coexist.owner(player)
     if other then
-        if state.coexisting ~= other then Log.event(player, "coexist", "owner", other); state.coexisting = other end
+        if state.coexisting ~= other then log:event("coexist", {"owner", other}, player); state.coexisting = other end
         -- Short and needed: the toilet, leftovers kept cold, frozen food thawed, pain, sleep.
         if P.lifestyleCare(player, state, P.lifestyleReady(player, state, now), now) then return end
         if Kitchen.store(player, state, now) or not state.active then return end
@@ -1231,7 +1228,7 @@ function Recovery.advance(player, state, now)
         P.setPhase(state, "recovery-idle", other .. " is running. Autopilot steps in only for urgent needs.")
         return
     end
-    if state.coexisting then Log.event(player, "coexist", "owner", "none"); state.coexisting = nil end
+    if state.coexisting then log:event("coexist", {"owner", "none"}, player); state.coexisting = nil end
     if Kitchen.store(player, state, now) or not state.active then return end
     if Kitchen.reclaim(player, state, now) or not state.active then return end
     if Kitchen.thaw(player, state, now) or not state.active then return end
@@ -1298,7 +1295,7 @@ function Recovery.fetchWater(player, state, now)
     if not item or carried >= 0.5 then return false end
     state.fetchNext = now + bedRetryMs
     local started = P.fetchWater(player, state)
-    Log.event(player, "refill.trip", "carriedLiters", carried, "started", started)
+    log:event("refill.trip", {"carriedLiters", carried, "started", started}, player)
     return started
 end
 

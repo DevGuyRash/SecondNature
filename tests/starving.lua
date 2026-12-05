@@ -11,7 +11,7 @@ SecondNatureContractHarnessOnly=nil
 local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
 local Options=require "SecondNature/Autopilot/Options"
 local Facts=require "SecondNature/Autopilot/WellnessFacts"
-local Log=require "SecondNature/Autopilot/Log"
+local log=require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Presence=require "SecondNature/Autopilot/Presence"
 local SurvivalRoute=require "SecondNature/Autopilot/SurvivalRoute"
 local enabled=true
@@ -36,7 +36,7 @@ local function count(p,kind)
     return n
 end
 local function logged(p,pattern)
-    for _,line in ipairs(Log.recent(p,400)) do if line:find(pattern) then return line end end
+    for _,line in ipairs(log:recent(400,nil,p)) do if line:find(pattern) then return line end end
 end
 
 -- ------------------------------------------------------------ a body with bags

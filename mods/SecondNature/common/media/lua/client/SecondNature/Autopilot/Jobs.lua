@@ -8,7 +8,7 @@ local Progress = require "SecondNature/Autopilot/Progress"
 local Registry = require "SecondNature/Autopilot/Registry"
 local Tiers = require "SecondNature/Autopilot/TierTargets"
 local Theme = require "SecondNature/Autopilot/Theme"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Books = require "SecondNature/Autopilot/Books"
 local Icons = require "SecondNature/Autopilot/MenuIcons"
 
@@ -255,7 +255,7 @@ function Jobs.launch(player, mode, tier, options)
 end
 
 function Jobs.stop(player, source)
-    Log.event(player, "ui.stop", "source", source)
+    log:event("ui.stop", {"source", source}, player)
     Controller.stop(player, "You stopped Second Nature.", "player")
     local window = Handles.UI and Handles.UI.windows[player:getPlayerNum()]
     if window then window.startError = nil; window:invalidate() end

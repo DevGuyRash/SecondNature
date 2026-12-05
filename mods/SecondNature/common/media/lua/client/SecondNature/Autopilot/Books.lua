@@ -24,7 +24,7 @@ local Supplies = setmetatable({}, {__index = function(_, key) return require("Se
 local Registry = require "SecondNature/Autopilot/Registry"
 local Options = require "SecondNature/Autopilot/Options"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Theme = require "SecondNature/Autopilot/Theme"
 
 local Handles = require "SecondNature/Autopilot/Handles"
@@ -333,7 +333,7 @@ function Books.advance(player, state, now, opts)
                     -- Without a start (travel not yet allowed, no way there) it asks again soon; after one it waits.
                     memo.trips[id] = now + (started and Books.restMs or Books.scanMs)
                     if started then
-                        Log.event(player, "books.trip", "perk", info.perkId, "volume", info.volume, "for", opts.source)
+                        log:event("books.trip", {"perk", info.perkId, "volume", info.volume, "for", opts.source}, player)
                         return true
                     end
                 end
@@ -397,7 +397,7 @@ function Books.noted(player, state, study, result, cause, now)
     -- Put down for a need or by the player: not the book's fault.
     if cause:find("^care") or cause == "stop" or cause == "asleep" or cause == "context-menu" then return end
     memo.aside[id] = {untilMs = now + Books.restMs}
-    Log.event(player, "books.aside", "perk", id, "forS", Books.restMs / 1000)
+    log:event("books.aside", {"perk", id, "forS", Books.restMs / 1000}, player)
 end
 
 -- ------------------------------------------------------------------ the words

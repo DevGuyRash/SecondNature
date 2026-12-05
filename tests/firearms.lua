@@ -10,7 +10,6 @@ package.loaded["SecondNature/Autopilot/Supplies"] = {}
 package.loaded["SecondNature/Autopilot/Options"] = {}
 package.loaded["SecondNature/Autopilot/Coexist"] = {owner = function() return nil end}
 package.loaded["SecondNature/Autopilot/Alerts"] = {notice = function() end}
-package.loaded["SecondNature/Autopilot/Log"] = {event = function() end, error = function() end}
 function instanceof() return false end
 local Firearms = require "SecondNature/Autopilot/Firearms"
 local Runner = require "SecondNature/Autopilot/Runner"

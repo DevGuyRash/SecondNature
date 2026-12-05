@@ -34,7 +34,7 @@ local Danger = require "SecondNature/Autopilot/Danger"
 -- Read when first used: the Registry loads the activity with every other, and FirstAid brings the game's doctor actions with it.
 local FirstAid = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/FirstAid")[key] end})
 local Grid = require "SecondNature/Autopilot/Grid"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Presence = require "SecondNature/Autopilot/Presence"
 local Receipt = require "SecondNature/Autopilot/Receipt"
@@ -117,13 +117,13 @@ end
 function GlassLoop.pick(player, square)
     State.set(player, "Glass", spotOf(square))
     GlassLoop.seen = nil
-    Log.event(player, "glass.chosen", "x", square:getX(), "y", square:getY(), "z", square:getZ())
+    log:event("glass.chosen", {"x", square:getX(), "y", square:getY(), "z", square:getZ()}, player)
 end
 
 function GlassLoop.forget(player)
     State.set(player, "Glass", nil)
     GlassLoop.seen = nil
-    Log.event(player, "glass.forgotten")
+    log:event("glass.forgotten", nil, player)
 end
 
 -- Within the search radius on the survivor's floor, where the safehouse rules let it stand.
@@ -317,7 +317,7 @@ local function latch(player, round, why)
         GlassLoop.seen = nil
     end
     save(player, round)
-    Log.headline(player, "glass.stop", "why", why, "pulls", round.pulls or 0, "health", GlassLoop.health(player), "stage", round.stage)
+    log:headline("glass.stop", {"why", why, "pulls", round.pulls or 0, "health", GlassLoop.health(player), "stage", round.stage}, player)
 end
 
 local function exiting(action) action.glassExit = true; return action end
@@ -350,7 +350,7 @@ local function exitStep(player, state, queue, at, round)
                     ISTimedActionQueue.add(exiting(ISInventoryTransferUtil.newInventoryTransferAction(player, item, item:getContainer(), inventory)))
                 end
                 ISTimedActionQueue.add(exiting(ISWearClothing:new(player, item)))
-                Log.event(player, "glass.exit", "step", "wear", "slot", worn.slot)
+                log:event("glass.exit", {"step", "wear", "slot", worn.slot}, player)
                 return true
             end
         end
@@ -363,7 +363,7 @@ local function exitStep(player, state, queue, at, round)
             round.offTries = (round.offTries or 0) + 1
             save(player, round)
             ISTimedActionQueue.add(exiting(ISWalkToTimedAction:new(player, off)))
-            Log.event(player, "glass.exit", "step", "off", "try", round.offTries)
+            log:event("glass.exit", {"step", "off", "try", round.offTries}, player)
             return true
         end
     end
@@ -371,13 +371,13 @@ local function exitStep(player, state, queue, at, round)
         if not attempt(player, at, "treat") then return true end
         local ok, started, message = pcall(function() return require("SecondNature/Autopilot/Controller").treat(player, nil) end)
         if not (ok and started) then
-            Log.event(player, "glass.exit", "step", "treat", "refused", ok and message or tostring(started))
+            log:event("glass.exit", {"step", "treat", "refused", ok and message or tostring(started)}, player)
             return true
         end
     end
     save(player, nil)
     retryAt[player] = nil
-    Log.headline(player, "glass.done", "why", round.stop, "pulls", round.pulls or 0, "health", GlassLoop.health(player))
+    log:headline("glass.done", {"why", round.stop, "pulls", round.pulls or 0, "health", GlassLoop.health(player)}, player)
     return false
 end
 
@@ -518,7 +518,7 @@ function GlassLoop.step(ctx, setup)
         local round = {stage = "approach", spot = spotOf(setup.glass), beside = spotOf(setup.beside), from = here and spotOf(here) or nil,
             worn = {}, volume = setup.volume, startedAt = now(), pulls = 0}
         save(player, round)
-        Log.headline(player, "glass.start", "x", setup.glass:getX(), "y", setup.glass:getY(), "health", GlassLoop.health(player), "level", ctx.level)
+        log:headline("glass.start", {"x", setup.glass:getX(), "y", setup.glass:getY(), "health", GlassLoop.health(player), "level", ctx.level}, player)
         kind = setup.first
     end
     local round = GlassLoop.round(player)

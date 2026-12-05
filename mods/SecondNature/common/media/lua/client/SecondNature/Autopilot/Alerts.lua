@@ -2,7 +2,7 @@
 -- One problem is announced once, again after a while if it is still there, and
 -- never again once it is over.
 local HUD = require "SecondNature/Autopilot/CompletionHUD"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Theme = require "SecondNature/Autopilot/Theme"
 
@@ -21,7 +21,7 @@ function Alerts.raise(player, id, text, now, audible)
     local count = alert and alert.count + 1 or 1
     mine[id] = {text=text, at=now, since=alert and alert.since or now, count=count,
         nextAt=now + math.min(repeatLimitMs, firstRepeatMs * 2 ^ (count - 1))}
-    Log.headline(player, "alert", "id", id, "text", text, "count", count, "audible", audible == true)
+    log:headline("alert", {"id", id, "text", text, "count", count, "audible", audible == true}, player)
     Alerts.notice(player, "Autopilot needs you", text)
     if HaloTextHelper and HaloTextHelper.addBadText then pcall(HaloTextHelper.addBadText, player, text) end
     if audible and Options.alertSound() then
@@ -41,7 +41,7 @@ function Alerts.clear(player, id)
     local mine = active[player]
     if mine and mine[id] and not mine[id].over then
         mine[id].over = getTimestampMs()
-        Log.event(player, "alert.over", "id", id, "lastedS", math.floor((mine[id].over - mine[id].since) / 1000))
+        log:event("alert.over", {"id", id, "lastedS", math.floor((mine[id].over - mine[id].since) / 1000)}, player)
     end
 end
 

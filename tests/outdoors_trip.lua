@@ -598,11 +598,11 @@ do
     T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
     p.available={crate}
     Outdoors.forget(p)
-    local Log=require "SecondNature/Autopilot/Log"
-    local event,rejections,rejection=Log.event,0,nil
-    Log.event=function(pl,name,...)
-        if name=="trip.reject" then rejections=rejections+1; for i=1,select("#",...),2 do if select(i,...)=="reason" then rejection=select(i+1,...) end end end
-        return event(pl,name,...)
+    local logger=require("SecondNature/Core/Runtime/Log").module("autopilot")
+    local rejections,rejection=0,nil
+    logger.event=function(self,name,fields,pl)
+        if name=="trip.reject" then rejections=rejections+1; for i=1,#fields,2 do if fields[i]=="reason" then rejection=fields[i+1] end end end
+        return getmetatable(self).__index.event(self,name,fields,pl)
     end
     begin(p,true)
     Outdoors.observe(p,T.now); quiet(p,200)
@@ -621,7 +621,7 @@ do
             end
         elseif steps>0 then break end   -- no longer on its way out
     end
-    Log.event=event
+    logger.event=nil
     Options.searchRadius=function() return 10 end
     assert(steps>=8 and y<40,"it set out and was walking away from the crate: "..steps)
     assert(count(p,"eat")==0,"the crate was 5 tiles away by the line and far more by the way: out of reach")

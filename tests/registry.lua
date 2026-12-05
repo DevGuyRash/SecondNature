@@ -164,7 +164,7 @@ end
 
 package.loaded["SecondNature/Autopilot/Options"] = nil -- the window reads the real settings; the Controller keeps the contract stub
 local Registry = require "SecondNature/Autopilot/Registry"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Decisions = require "SecondNature/Autopilot/DecisionHistory"
 local Jobs = require "SecondNature/Autopilot/Jobs"
 local Window = require "SecondNature/Autopilot/Window"
@@ -543,13 +543,13 @@ end
 do
     local registry, history = package.loaded["SecondNature/Autopilot/Registry"], package.loaded["SecondNature/Autopilot/DecisionHistory"]
     package.loaded["SecondNature/Autopilot/Registry"], package.loaded["SecondNature/Autopilot/DecisionHistory"] = nil, nil
-    Log.setLevelSource(function() return 1 end) -- logging Off
+    log:setLevel(1) -- logging Off
     local fresh = require "SecondNature/Autopilot/Registry"
     assert(package.loaded["SecondNature/Autopilot/DecisionHistory"] == nil, "the Log tab's module is not loaded yet")
     local refused = fresh.define({id="late", kind="job", title="Late", phases={sleeping="Napping"}})
     local problem = fresh.rejected[#fresh.rejected].problem
     local worked = fresh.define({id="later", kind="job", title="Later", phases={["later-step"]="Later"}})
-    Log.setLevelSource(function() return 3 end)
+    log:setLevel(3)
     package.loaded["SecondNature/Autopilot/Registry"], package.loaded["SecondNature/Autopilot/DecisionHistory"] = registry, history
     assert(refused == false and problem == "phase code sleeping is already worded" and worked, tostring(problem))
     passed("define knows the Log tab's codes without the Log tab loaded first, with logging Off")

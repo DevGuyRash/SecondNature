@@ -40,8 +40,8 @@ CharacterStat={THIRST="THIRST",HUNGER="HUNGER"}
 local now=100000
 function getTimestampMs() return now end
 local entry,rejected,eaten
-package.loaded["SecondNature/Autopilot/Log"]={event=function() end,change=function() end,error=function(_,where,message) error(where..": "..tostring(message)) end}
-package.loaded["SecondNature/Autopilot/Snapshot"]={item=tostring,action=tostring}
+local logger=require("SecondNature/Core/Runtime/Log").module("autopilot")
+logger.error=function(_,_,fields) error(tostring(fields[2])..": "..tostring(fields[4])) end
 local maskTracked
 package.loaded["SecondNature/Autopilot/MaskRestore"]={capture=function(p) return p.mask end,track=function(mask,batch) maskTracked=#batch; return mask end}
 package.loaded["SecondNature/Autopilot/Danger"]={read=function(p) return p.danger or "clear" end}

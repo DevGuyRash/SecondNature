@@ -11,7 +11,7 @@
 --   plan.out  = the roaming entry whose round is under way: the survivor goes on from where it stands, not home first.
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 
 local Roam = {}
 Roam.key = Keys.Roam
@@ -173,7 +173,7 @@ function Roam.begin(player, plan, here, resuming)
     local origin, set = mine or start, mine and "player" or "start"
     plan.roam = {origin = origin, start = start, set = set}
     save(player, saved and saved.chosen, start, set)
-    Log.event(player, "roam.begin", "x", origin.x, "y", origin.y, "z", origin.z, "set", set, "tiles", Roam.distance())
+    log:event("roam.begin", {"x", origin.x, "y", origin.y, "z", origin.z, "set", set, "tiles", Roam.distance()}, player)
 end
 
 -- A square a survivor can stand on: ground that is not water, nothing solid, no furniture taking it up.
@@ -216,7 +216,7 @@ function Roam.set(player, state, square)
     local saved = record(player)
     if roam then roam.origin, roam.set, roam.homeFrom = origin, "player", nil end
     save(player, origin, roam and roam.start or saved and saved.start, roam and "player" or saved and saved.using)
-    Log.event(player, "roam.set", "x", origin.x, "y", origin.y, "z", origin.z, "running", roam ~= nil)
+    log:event("roam.set", {"x", origin.x, "y", origin.y, "z", origin.z, "running", roam ~= nil}, player)
 end
 
 -- "Roam from where the plan starts": the choice is forgotten; the running plan goes back to its start.
@@ -225,7 +225,7 @@ function Roam.reset(player, state)
     local saved = record(player)
     if roam then roam.origin, roam.set, roam.homeFrom = copy(roam.start), "start", nil end
     save(player, nil, roam and roam.start or saved and saved.start, "start")
-    Log.event(player, "roam.reset", "running", roam ~= nil)
+    log:event("roam.reset", {"running", roam ~= nil}, player)
 end
 
 -- Whether the player chose the origin (the menu offers to put it back then).

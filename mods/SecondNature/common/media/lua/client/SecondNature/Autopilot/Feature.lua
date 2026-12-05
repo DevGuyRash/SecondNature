@@ -5,11 +5,6 @@
 local Options = require "SecondNature/Autopilot/Options"
 local Feature = { id = "autopilot", title = "Autopilot", about = Options.about, settings = Options.schema }
 
-local function version(id)
-    local mod = getModInfoByID and getModInfoByID(id)
-    return mod and mod.getModVersion and mod:getModVersion()
-end
-
 -- At OnGameBoot: Rejoin works at the main menu and on the connect screens, before any world exists. Its
 -- registrations are by id, so a later boot replaces them.
 function Feature.boot()
@@ -19,7 +14,7 @@ end
 function Feature.install()
     local Hooks = require "SecondNature/Core/Runtime/Hooks"
     local Settings = require "SecondNature/Core/Data/Settings"
-    local Log = require "SecondNature/Autopilot/Log"
+    local Log = require "SecondNature/Core/Runtime/Log"
     local Presence = require "SecondNature/Autopilot/Presence"
     local Window = require "SecondNature/Autopilot/Window"
     local WorldMenu = require "SecondNature/Autopilot/WorldMenu"
@@ -40,7 +35,7 @@ function Feature.install()
     require "ISUI/ISToolTipInv"
     require "XpSystem/ISUI/ISHealthPanel"
 
-    Log.setLevelSource(Options.logLevel)
+    Log.module("autopilot"):setLevel(Options.logLevel)
 
     -- What the job runs on: the Controller's events, the kitchen watch, the book poll, the end-of-job card, the
     -- shelter ladder.
@@ -77,16 +72,11 @@ function Feature.install()
     end, {key = Options.windowKey})
     Hooks.on("autopilot", "OnMouseWheel", input, "presence.wheel")
     Hooks.on("autopilot", "OnCreatePlayer", ZenMoodle.onPlayerReady, "zenmoodle.ready")
-    -- Autopilot's own log (a later slice moves it onto the core log).
-    Hooks.on("autopilot", "OnSave", Log.flush, "log.save")
-    Hooks.on("autopilot", "EveryOneMinute", Log.flushDue, "log.due")
 end
 
 -- At OnGameStart, from the runtime's own handler (registered when the mod loaded, so it keeps the place it had among
 -- other mods' handlers: a mod that wraps the same functions at game start does so after this, as before).
 function Feature.gameStart()
-    local Log = require "SecondNature/Autopilot/Log"
-    Log.start(version("SecondNature"), version("LifestyleHobbies"))
     require("SecondNature/Autopilot/Theme").preload()
     require("SecondNature/Autopilot/ZenMoodle").onPlayerReady()
     -- Mods loaded after this one may have replaced these since: wrap what is there now.

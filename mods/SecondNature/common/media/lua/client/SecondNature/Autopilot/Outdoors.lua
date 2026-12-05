@@ -37,10 +37,7 @@ local function num(value)
     return tonumber(tostring(value))
 end
 
-local function log(player, name, ...)
-    local ok, Log = pcall(require, "SecondNature/Autopilot/Log")
-    if ok and type(Log) == "table" and Log.event then pcall(Log.event, player, name, ...) end
-end
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 
 -- Is the player away? Presence needs the game's option screen, so it is read when asked for; if it cannot
 -- be, nobody is trusted to be watching.
@@ -181,7 +178,7 @@ local function note(player, purpose, kind, reason, urgent)
     purpose = purpose .. (urgent and "!" or "")
     if m.noted[purpose] == (kind or true) then return end
     m.noted[purpose] = kind or true
-    log(player, kind and "outdoors.wait" or "outdoors.go", "purpose", purpose, "why", reason)
+    log:event(kind and "outdoors.wait" or "outdoors.go", {"purpose", purpose, "why", reason}, player)
 end
 
 -- May a trip go outside now, for this purpose ("yard", "vehicle" or "building")? True, or false and
@@ -287,7 +284,7 @@ function Outdoors.insidePlace(square) return square ~= nil and Places.at(square)
 function Outdoors.pause(player, now, ms, why)
     local m = mine(player)
     m.pausedUntil = now + (ms or Outdoors.pauseMs)
-    log(player, "outdoors.pause", "forS", math.floor((ms or Outdoors.pauseMs) / 1000), "why", why)
+    log:event("outdoors.pause", {"forS", math.floor((ms or Outdoors.pauseMs) / 1000), "why", why}, player)
 end
 
 function Outdoors.paused(player, now)
@@ -909,7 +906,7 @@ function Outdoors.after(player, now)
     if not followed then return nil end
     local present = not awayNow(player, now)
     Outdoors.pause(player, now, Outdoors.pauseMs, "followed")
-    log(player, "outdoors.followed", "present", present, "why", reason)
+    log:event("outdoors.followed", {"present", present, "why", reason}, player)
     return {present = present, reason = reason, at = now}
 end
 

@@ -4,7 +4,7 @@
 -- cooking time grows by heat / 1.5 a minute, food heats to at most 3, and a
 -- setting's heat is (temperature + 100) / 100.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-for _, name in ipairs({"SecondNature/Autopilot/Kitchen", "SecondNature/Autopilot/Log", "SecondNature/Autopilot/Storage"}) do package.loaded[name] = nil end
+for _, name in ipairs({"SecondNature/Autopilot/Kitchen", "SecondNature/Autopilot/Storage"}) do package.loaded[name] = nil end
 local now, worldHours, speed = 1000, 100, 1
 function getTimestampMs() return now end
 function getGameTime() return {getWorldAgeHours = function() return worldHours end} end
@@ -16,7 +16,9 @@ UIFont = {Small = 1}
 function getTextManager() return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #t * 7 end} end
 package.loaded["SecondNature/Autopilot/Kitchen"] = {metal = function(item) return item.metal == true end}
 local logged = {}
-package.loaded["SecondNature/Autopilot/Log"] = {event = function(_, name) logged[#logged + 1] = name end, error = function(_, _, failure) error(failure) end}
+local logger = require("SecondNature/Core/Runtime/Log").module("autopilot")
+logger.event = function(_, name) logged[#logged + 1] = name end
+logger.error = function(_, _, fields) error(fields[4]) end
 package.loaded["SecondNature/Autopilot/Storage"] = {permitted = function() return true end}
 local guardOn = true
 package.loaded["SecondNature/Autopilot/Options"] = {autocookGuard = function() return guardOn end}

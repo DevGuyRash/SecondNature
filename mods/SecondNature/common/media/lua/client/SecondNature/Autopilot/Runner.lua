@@ -11,7 +11,7 @@ local Receipt = require "SecondNature/Autopilot/Receipt"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Options = require "SecondNature/Autopilot/Options"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Coexist = require "SecondNature/Autopilot/Coexist"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Books = require "SecondNature/Autopilot/Books"
@@ -48,7 +48,7 @@ function Runner.stallBudgetFor(gapMs) return math.max(15000, 4 * (gapMs or 0)) e
 local function guarded(player, name, fn, ...)
     local ok, a, b, c = pcall(fn, ...)
     if ok then return a, b, c end
-    Log.error(player, "Runner." .. name, tostring(a), "")
+    log:error("error", {"where", "Runner." .. name, "message", tostring(a), "trace", ""}, player)
     return nil, "an error was logged"
 end
 
@@ -231,7 +231,7 @@ local function note(player, plan, text)
     if not text then return end
     for _, existing in ipairs(plan.notes) do if existing == text then return end end
     plan.notes[#plan.notes + 1] = text
-    Log.event(player, "plan.note", "text", text)
+    log:event("plan.note", {"text", text}, player)
 end
 
 -- ------------------------------------------------------------------ fetching
@@ -328,7 +328,7 @@ function Runner.collected(player, state, at)
     saveLoans(player, state)
     -- A move that did not arrive (the main inventory is full) is a failed attempt of the work: three in a row end it.
     if state.plan then state.plan.gatherFails = failed and (state.plan.gatherFails or 0) + 1 or nil end
-    Log.event(player, "plan.collected", "loans", #fetch.loans)
+    log:event("plan.collected", {"loans", #fetch.loans}, player)
     return false
 end
 
@@ -378,8 +378,7 @@ local function startWork(player, state, plan, ctx, def, choice, at)
         plan.current.refused = true
         return false, step
     end
-    Log.event(player, "plan.step", "activity", def.id, "method", method.id, "label", setup.label, "level", ctx.level,
-        "progress", before, "unitMs", step.unitMs)
+    log:event("plan.step", {"activity", def.id, "method", method.id, "label", setup.label, "level", ctx.level, "progress", before, "unitMs", step.unitMs}, player)
     return true
 end
 
@@ -478,15 +477,14 @@ function Runner.settle(player, state, at, cut, skipped)
         plan.strikes[blockKey] = 0
     else
         plan.strikes[blockKey] = (plan.strikes[blockKey] or 0) + 1
-        Log.event(player, "plan.strike", "method", work.method, "count", plan.strikes[blockKey], "reason", reason)
+        log:event("plan.strike", {"method", work.method, "count", plan.strikes[blockKey], "reason", reason}, player)
         if plan.strikes[blockKey] >= strikeLimit then
             plan.blocked[blockKey] = {untilMs = at + blockMs, reason = reason or "it did not work three times in a row"}
             note(player, plan, "Set aside " .. (method and method.label or work.method) .. ": " .. plan.blocked[blockKey].reason .. ".")
             plan.strikes[blockKey] = 0
         end
     end
-    Log.event(player, "plan.settled", "method", work.method, "units", units, "xp", gained, "ms", ranMs, "ok", ok, "cut", cut,
-        "reason", reason)
+    log:event("plan.settled", {"method", work.method, "units", units, "xp", gained, "ms", ranMs, "ok", ok, "cut", cut, "reason", reason}, player)
     return false
 end
 
@@ -599,7 +597,7 @@ function Runner.finishRestore(player, state, id, def, record, ctx)
         state.restoreNotes[#state.restoreNotes + 1] = text
         if plan then note(player, plan, text) end
     end
-    Log.headline(player, "plan.restored", "activity", id, "notes", table.concat(notes, " "))
+    log:headline("plan.restored", {"activity", id, "notes", table.concat(notes, " ")}, player)
     state.restoreLast = nil
     -- Said when the loans are back too (Runner.settleNotice): after a Stop the card came first, so the result is its own notice.
     state.restoreDone = {title = def and def.title or "Reloading", notes = notes}
@@ -668,7 +666,7 @@ function Runner.giveUpRestore(player, state, id, def, record, ctx, why)
     for _, loan in ipairs(state.loans) do
         if loan.activity == id then loan.held, loan.defer = nil, nil end
     end
-    Log.headline(player, "plan.restore-failed", "activity", id, "reason", why)
+    log:headline("plan.restore-failed", {"activity", id, "reason", why}, player)
     state.restoreLast = nil
     if not state.plan then pcall(Alerts.notice, player, (def and def.title or "Reloading") .. ": not all put back", text) end
 end
@@ -708,7 +706,7 @@ function Runner.reseat(player, state, at)
             local step = def.restore(context(player, state, state.plan, def, at), record, {quick = true, done = record.done})
             if step and step.queue and not step.blocked then
                 local queued = P.ownBatch(player, state, "reloading-reseat", "Putting the magazine back in the gun.", step.queue)
-                Log.event(player, "plan.reseat", "activity", id, "queued", queued)
+                log:event("plan.reseat", {"activity", id, "queued", queued}, player)
                 return queued
             end
         end
@@ -745,7 +743,7 @@ function Runner.resume(player, state)
         state.loanActivities[held.record.activity or "reloading"] = true
     end
     state.resumedReceipts = true
-    Log.event(player, "plan.resume", "loans", #live, "waiting", #waiting)
+    log:event("plan.resume", {"loans", #live, "waiting", #waiting}, player)
     return true
 end
 
@@ -1125,8 +1123,7 @@ local function settleNative(player, state, plan, at)
     if not course or state.practiceCare == course then return end
     plan.course, plan.current = nil, nil
     local completed = course.finished or (not course.cut and at - course.startedAt >= course.maxMs)
-    Log.event(player, "plan.session", "entry", course.kind, "finished", course.finished, "cut", course.cut, "completed", completed,
-        "ranMs", at - course.startedAt, "rest", course.rest)
+    log:event("plan.session", {"entry", course.kind, "finished", course.finished, "cut", course.cut, "completed", completed, "ranMs", at - course.startedAt, "rest", course.rest}, player)
     if completed then
         -- A rest is no entry's turn. A Yoga session is the turn of every entry it trains (Yoga, and Nimble): their debts are
         -- settled, and the cursor moves past the entry whose turn it was and those right after it that the session trained,
@@ -1225,7 +1222,7 @@ end
 local function endPlan(player, plan, at, reason)
     if plan.ending then return end
     plan.ending, plan.stage, plan.endingAt = true, "restore", at
-    Log.event(player, "plan.ending", "reason", reason)
+    log:event("plan.ending", {"reason", reason}, player)
 end
 
 -- The slot Recovery gives the plan, after every care step: a pending restore first, then one
@@ -1333,7 +1330,7 @@ function Runner.advance(player, state, at)
         if runEntry(player, state, plan, entry, at, false) then
             if id and (not plan.turn or plan.turn.id ~= id) then
                 plan.turn = {id = id, startedAt = at}
-                Log.event(player, "plan.turn", "entry", id, "reason", why, "preferred", preferred, "owed", plan.owed)
+                log:event("plan.turn", {"entry", id, "reason", why, "preferred", preferred, "owed", plan.owed}, player)
             end
             return true
         end
@@ -1378,7 +1375,7 @@ function Runner.drop(player, state, why)
     -- A batch with its own hook is read before the plan goes, so what it made is counted (and goes back with the rest).
     local current = state.plan and state.plan.current
     if current and current.step and current.step.done then guarded(player, "settle", Runner.settle, player, state, now(), true) end
-    if state.plan then Log.headline(player, "plan.drop", "reason", why, "entries", Runner.spec(state.plan)) end
+    if state.plan then log:headline("plan.drop", {"reason", why, "entries", Runner.spec(state.plan)}, player) end
     state.plan = nil
 end
 

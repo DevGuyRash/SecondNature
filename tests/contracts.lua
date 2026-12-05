@@ -875,16 +875,17 @@ test("sleep follows server rules and resumes after waking",function()
     C.stop(p); T.client=false
 end)
 -- What the log was told, before formatting: "event key value key value".
-local Log=require "SecondNature/Autopilot/Log"
-local logOriginals={event=Log.event,headline=Log.headline,detail=Log.detail,state=Log.state}
+local logger=require("SecondNature/Core/Runtime/Log").module("autopilot")
 function captureLog(sink)
-    for name,original in pairs(logOriginals) do
-        Log[name]=sink and function(player,event,...)
-            local out={event}
-            for i=1,select("#",...) do out[#out+1]=tostring((select(i,...))) end
+    for _,name in ipairs({"event","headline","detail"}) do
+        local original=getmetatable(logger).__index[name]
+        logger[name]=sink and function(self,event,fields,...)
+            local out,top={event},0
+            for k in pairs(fields or {}) do if type(k)=="number" and k>top then top=k end end
+            for i=1,top do out[#out+1]=tostring(fields[i]) end
             sink(table.concat(out," ").." ")
-            return original(player,event,...)
-        end or original
+            return original(self,event,fields,...)
+        end or nil
     end
 end
 

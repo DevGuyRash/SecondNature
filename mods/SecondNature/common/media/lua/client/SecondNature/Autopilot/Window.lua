@@ -6,7 +6,7 @@ local Controller = require "SecondNature/Autopilot/Controller"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 local Jobs = require "SecondNature/Autopilot/Jobs"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"
 local Registry = require "SecondNature/Autopilot/Registry"
@@ -208,7 +208,7 @@ function Window:bindHandle(widget, corner)
         window.resize, widget.resizing = nil, false
         widget:setCapture(false)
         if drag and drag.changed then
-            Log.detail(window.player, "ui.resize", "width", window.width, "height", window.height)
+            log:detail("ui.resize", {"width", window.width, "height", window.height}, window.player)
             window:saveGeometry()
         end
         return true
@@ -299,14 +299,14 @@ function Window:stopFromMenu() Jobs.stop(self.player, "window-menu") end
 function Window:resetSize(both)
     if both ~= false then self.geometry.width = nil end
     self.geometry.height = nil
-    Log.detail(self.player, "ui.fit", "width", both ~= false)
+    log:detail("ui.fit", {"width", both ~= false}, self.player)
     self:saveGeometry()
     self:invalidate(true)
 end
 
 function Window:toggleMini()
     self.geometry.mini = not self.geometry.mini or nil
-    Log.detail(self.player, "ui.mini", "on", self.geometry.mini == true)
+    log:detail("ui.mini", {"on", self.geometry.mini == true}, self.player)
     self:saveGeometry()
     self:invalidate(true)
 end
@@ -324,7 +324,7 @@ local function pick(menu, want, label, checked, target, callback, ...)
 end
 
 function Window:chooseJob(job)
-    Log.event(self.player, "ui.choose", "job", job.id, "disabled", job.disabled, "reason", job.reason)
+    log:event("ui.choose", {"job", job.id, "disabled", job.disabled, "reason", job.reason}, self.player)
     if job.id == "tier" then
         Jobs.fillTiers(self:menu(), self.player, job.tiers)
         return
@@ -381,7 +381,7 @@ end
 function Window:nextIdleTrain(id)
     local goal = (IdleTraining.goal(id) + 1) % 11
     IdleTraining.set(id, goal)
-    Log.event(self.player, "ui.setting", "idleTrain." .. id, goal)
+    log:event("ui.setting", {"idleTrain." .. id, goal}, self.player)
     self:invalidate()
 end
 
@@ -414,7 +414,7 @@ end
 function Window:setRange(id)
     Preferences.setRange(self.player, id)
     Controller.setCollectNearby(self.player, Preferences.collectNearby(self.player))
-    Log.event(self.player, "ui.setting", "supplyRange", id)
+    log:event("ui.setting", {"supplyRange", id}, self.player)
     self:lookAgain()
 end
 
@@ -425,7 +425,7 @@ end
 
 function Window:setOption(id, value)
     Options.set(id, value)
-    Log.event(self.player, "ui.setting", id, value)
+    log:event("ui.setting", {id, value}, self.player)
     self:lookAgain()
 end
 
@@ -473,7 +473,7 @@ end
 
 function Window:copyReport()
     local ok = pcall(function() Clipboard.setClipboard(Views.report(self.player, self.status)) end)
-    Log.flush()
+    log:flush()
     self.copied = ok and "Copied." or "The clipboard is not available here."
     self:invalidate()
 end
@@ -505,7 +505,7 @@ end
 
 function Window:show(id)
     if self.view == id then return end
-    Log.detail(self.player, "ui.tab", "view", id)
+    log:detail("ui.tab", {"view", id}, self.player)
     self.view, self.copied = id, nil
     if self.capturing then self:beginCapture() end
     self.body:setYScroll(0)
@@ -548,7 +548,7 @@ function Window:refresh()
     -- The kitchen is looked over only while its tab is open, every two seconds.
     if self.view == "kitchen" and not mini and (not self.kitchenAt or now < self.kitchenAt or now - self.kitchenAt >= 2000) then
         local ok, summary = pcall(Kitchen.summary, player, now)
-        if not ok then Log.detail(player, "ui.kitchen", "error", tostring(summary)) end
+        if not ok then log:detail("ui.kitchen", {"error", tostring(summary)}, player) end
         self.kitchen, self.kitchenAt = ok and summary or nil, now
     end
     if self.wasRunning ~= running then self.wasRunning, self.resetFit = running, true end
@@ -594,7 +594,7 @@ function Window:close()
     if self.resize then self.resize.widget.releaseDrag() end
     self:finishMove()
     self.body:hideTip()
-    Log.detail(self.player, "ui.close")
+    log:detail("ui.close", nil, self.player)
     self:setVisible(false)
     self:removeFromUIManager()
 end
@@ -617,7 +617,7 @@ function Window.open(player)
     window:bringToTop()
     window.forceSupplies, window.resetFit, window.kitchenAt = true, true, nil
     window:refresh()
-    Log.event(player, "ui.open", "view", window.view, "mode", window.status.mode, "active", window.status.active)
+    log:event("ui.open", {"view", window.view, "mode", window.status.mode, "active", window.status.active}, player)
     return window
 end
 

@@ -83,6 +83,8 @@ function W.item(T, fullType, extra)
     function item:getFullType() return self.fullType end
     function item:getType() return self.fullType:match("%.(.+)$") end
     function item:getDisplayName() return self.name or self.fullType end
+    function item:getActualWeight() return W.weights[self.fullType] or 0 end
+    function item:getUnequippedWeight() return W.weights[self.fullType] or 0 end
     function item:isFavorite() return self.favorite or false end
     function item:isEquipped() return self.held or false end
     function item:getAttachedSlot() return -1 end
@@ -145,7 +147,14 @@ end
 -- Installs the game globals the crafting code reads. world: {defs, objects, surface (a table: a counter is within reach),
 -- crafts (how many were made), made = {recipe name -> count}}.
 function W.install(T, defs, items)
-    local world = {defs = defs, objects = {}, list = {}, crafts = 0, made = {}}
+    local world = {defs = defs, objects = {}, list = {}, crafts = 0, made = {}, arriving = {}}
+    -- One late product reaches the survivor's inventory (the server's answer arriving).
+    function world.arrive(player, count)
+        for _ = 1, count or 1 do
+            local made = table.remove(world.arriving, 1)
+            if made then T.add(player.inventory, made) end
+        end
+    end
     ResourceType = {Item = "Item", Fluid = "Fluid"}
     -- The game's floor container: what the loot window shows of the squares around the survivor.
     world.floor = T.container(0, 0)
@@ -209,7 +218,8 @@ function W.install(T, defs, items)
         function logic:canPerformCurrentRecipe() return self:resolve() ~= nil end
         function logic:getRecipeData()
             local inputs = self:resolve() or {}
-            return {getAllInputItems = function() return listOf(inputs) end}
+            local recipe = self.recipe
+            return {getAllInputItems = function() return listOf(inputs) end, getRecipe = function() return recipe end}
         end
         function logic:startCraftAction(action) ISTimedActionQueue.add(action) end
         return logic
@@ -238,7 +248,10 @@ function W.install(T, defs, items)
                         end
                     end
                 elseif item:getContainer() then
-                    T.remove(item:getContainer(), item)
+                    local holder = item:getContainer()
+                    T.remove(holder, item)
+                    -- The loot window's floor container is only refreshed by the pane: an item used up from it still names it.
+                    if world.staleFloor and holder == world.floor then item.container = holder end
                 end
             end
             for _, output in ipairs(def.outputs or {}) do
@@ -247,7 +260,9 @@ function W.install(T, defs, items)
                     -- A drainable is made full: 1 / UseDelta uses (a crucible of glass at 0.25 holds 4).
                     local script = items and items[output.type]
                     local made = script and script.useDelta and W.item(T, output.type, {uses = math.floor(1 / script.useDelta + 0.5)}) or W.item(T, output.type)
-                    T.add(world.dropOutputs and world.floor or player.inventory, made)
+                    -- On a server the products arrive after the craft's action ends: world.late keeps them back until world.arrive.
+                    if world.late then world.arriving[#world.arriving + 1] = made
+                    else T.add(world.dropOutputs and world.floor or player.inventory, made) end
                 end
             end
             -- A recipe that maps what it takes to what it makes (a rabbit to its meat): def.mapped by the full type used up.
@@ -277,6 +292,32 @@ function W.install(T, defs, items)
     end}
     ISInventoryPaneContextMenu = ISInventoryPaneContextMenu or {}
     ISInventoryPaneContextMenu.OnNewCraftComplete = function() end
+    -- The base timed action a client action derives from, and the queue's insert-after (the game's ISTimedActionQueue.addAfter).
+    if not ISBaseTimedAction then
+        ISBaseTimedAction = {}
+        ISBaseTimedAction.__index = ISBaseTimedAction
+        function ISBaseTimedAction:derive(kind)
+            local class = setmetatable({Type = kind}, {__index = self})
+            class.__index = class
+            return class
+        end
+        function ISBaseTimedAction.new(class, character) return setmetatable({character = character, Type = class.Type}, class) end
+        function ISBaseTimedAction:begin() end
+        function ISBaseTimedAction:stop() ISTimedActionQueue.getTimedActionQueue(self.character):resetQueue() end
+        function ISBaseTimedAction:forceCancel() self.cancelled = true end
+        function ISBaseTimedAction:forceStop() self:stop() end
+        function ISBaseTimedAction:forceComplete() self:perform() end
+        function ISBaseTimedAction:isStarted() return true end
+        function ISBaseTimedAction:perform() ISTimedActionQueue.getTimedActionQueue(self.character):onCompleted(self) end
+    end
+    if ISTimedActionQueue and not ISTimedActionQueue.addAfter then
+        function ISTimedActionQueue.addAfter(previous, action)
+            local queue = ISTimedActionQueue.getTimedActionQueue(action.character)
+            for index, entry in ipairs(queue.queue) do
+                if entry == previous then table.insert(queue.queue, index + 1, action); return queue, action end
+            end
+        end
+    end
     return world
 end
 

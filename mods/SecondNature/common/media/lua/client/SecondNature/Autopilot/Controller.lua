@@ -2258,9 +2258,9 @@ end
 
 local function learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
     if not state.scoutMemory then return end
-    return ScoutMemory.choose(state.scoutMemory,kind,square,radius,now,function(_,object,sourceSquare,container,suffix)
-        local key=kind..":"..Grid.key(sourceSquare)..(suffix or "")
-        local target={kind=kind,object=object,square=sourceSquare,key=key,container=container,remembered=true,storageScoped=suffix~=nil}
+    return ScoutMemory.choose(state.scoutMemory,kind,square,radius,now,function(_,object,sourceSquare,container,fixture)
+        local key=kind..":"..(fixture or Grid.key(sourceSquare))
+        local target={kind=kind,object=object,square=sourceSquare,key=key,container=container,remembered=true,storageScoped=fixture~=nil}
         -- What is remembered outside the building still waits on the outdoor rules, as what is found by looking does.
         local purpose=Outdoors.classify(square,sourceSquare)
         if purpose=="forbidden" then return end

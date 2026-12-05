@@ -78,7 +78,7 @@ CORE_SUITES += tuple(("core-ui-" + name.replace("_", "-"), "core/ui/" + name + "
 
 # World and Items: the services Autopilot and Logistics share (tests/core/world, tests/core/items), in both lanes.
 CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + name + ".lua") for name in ("places",)) + tuple(
-    ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants",))
+    ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants", "container_key"))
 
 # Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
 LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + name + ".lua") for name in (
@@ -433,7 +433,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua"), ("receipt-origin", "receipt_origin.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
                                   "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA:
@@ -541,7 +541,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-nearby-contracts", "nearby.lua"),
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
-                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"))\
+                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"), ("native-receipt-origin", "receipt_origin.lua"))\
                                      + tuple(("native-" + name, script) for name, script in CORE_SUITES + LOGISTICS_SUITES) \
                                      + tuple(("native-" + name, script) for name, script in DEFENSE_SUITES) \
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),

@@ -5,15 +5,15 @@
 --   {v = 1,
 --    receipts = {reloading = {startedAt = n, stage = "work", ...whatever the activity records}},
 --    loans = {{fungible = true, fullType = "Base.Bullets9mm", count = 30, activity = "reloading", want = "rounds:Base.Bullets9mm",
---              origin = {x = n, y = n, z = n, suffix = "..."}},
+--              origin = {key = "world:x:y:z:#0:sprite:slot:type"}},
 --             {id = itemId, activity = "reloading", want = "gun", origin = {bag = itemId}}}}
 --
--- Only numbers, strings and booleans are kept: containers as {x, y, z, suffix} (the
--- identity ScoutMemory.storageSuffix gives a shelf), carried bags as {bag = itemId},
+-- Only numbers, strings and booleans are kept: containers as {key = ...} (the container key Core/Items/ContainerKey gives a
+-- fixed shelf; an older save has {x, y, z, suffix}, which Keys brings up to date and resolve still reads), carried bags as {bag = itemId},
 -- an item lying on the ground as {floor = {x, y, z, offX, offY, offZ}}.
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
-local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Receipt = {}
@@ -103,14 +103,6 @@ end
 
 -- ------------------------------------------------------------------ loans
 
-local function square(container)
-    local grid = container.getSourceGrid and container:getSourceGrid()
-    if grid then return grid end
-    local holder = container.getContainingItem and container:getContainingItem()
-    local world = holder and holder.getWorldItem and holder:getWorldItem()
-    return world and world:getSquare()
-end
-
 -- Where a loan came from, as saveable numbers and text; nil when that cannot be said
 -- (then the loan is not saved, and says so).
 function Receipt.origin(player, loan)
@@ -127,10 +119,8 @@ function Receipt.origin(player, loan)
         local bag = origin.getContainingItem and origin:getContainingItem()
         return bag and {bag = bag:getID()} or nil
     end
-    local at = square(origin)
-    local suffix = at and ScoutMemory.storageSuffix(origin, at)
-    if not suffix then return nil end
-    return {x = at:getX(), y = at:getY(), z = at:getZ(), suffix = suffix}
+    local key = ContainerKey.fixture(origin)
+    return key and {key = key} or nil
 end
 
 -- The items a transfer is moving right now, and which way: the ids of a collection not yet seen arrived, or of a
@@ -218,7 +208,13 @@ function Receipt.resolveOrigin(player, origin)
         if inner then return inner end
         return nil, "missing"
     end
-    if origin.suffix then return ScoutMemory.resolveStorage(origin.x, origin.y, origin.z, origin.suffix) end
+    -- A shelf saved before container keys is {x, y, z, suffix}.
+    local key = origin.key or ContainerKey.fromLegacy(origin.x, origin.y, origin.z, origin.suffix)
+    if key then return ContainerKey.resolve(player, key, {unique = true}) end
+    if origin.suffix and type(origin.x) == "number" and type(origin.y) == "number" and type(origin.z) == "number" then
+        local cell = getCell()
+        if not (cell and cell:getGridSquare(origin.x, origin.y, origin.z)) then return nil, "unloaded" end
+    end
     return nil, "missing"
 end
 

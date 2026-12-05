@@ -11,6 +11,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local Places = require "SecondNature/Core/World/Places"
 local Explore = require "SecondNature/Autopilot/Explore"
@@ -140,20 +141,21 @@ local function collector(player, result, wants)
         if not container or seenContainers[container] then return end
         seenContainers[container] = true
         result.containerCount = result.containerCount + 1
-        local suffix=not part and ScoutMemory.storageSuffix(container,square) or nil
-        local scopedKey=key(square)..(suffix or (part and ":vehicle:"..tostring(part:getVehicle():getId())..":"..tostring(part:getIndex()) or ""))
+        -- A fixed container is told by its container key; a car's storage by the car's id this session and its part's index.
+        local fixture=not part and ContainerKey.fixture(container) or nil
+        local scopedKey=fixture or (key(square)..(part and ":vehicle:"..tostring(part:getVehicle():getId())..":"..tostring(part:getIndex()) or ""))
         local items = container:getItems()
         if not container:isExplored() then
             -- Not yet opened through the game's loot path: its contents are unknown.
             result.unknownTargets[#result.unknownTargets + 1] = stamp({
-                square=square,key=scopedKey,container=container,unknown=true,part=part,storageScoped=suffix~=nil,shut=shut})
+                square=square,key=scopedKey,container=container,unknown=true,part=part,storageScoped=fixture~=nil,shut=shut})
         elseif items:size() == 0 then
             -- Explored with nothing in it is empty, on a client too. A looked-empty verdict
             -- (ScoutMemory) may still schedule one later look.
             result.emptyTargets[#result.emptyTargets + 1] = stamp({
-                square=square,key=scopedKey,container=container,part=part,storageScoped=suffix~=nil,shut=shut})
+                square=square,key=scopedKey,container=container,part=part,storageScoped=fixture~=nil,shut=shut})
         end
-        for index=0,items:size()-1 do visitItem(items:get(index),square,container,part,scopedKey,suffix~=nil,shut) end
+        for index=0,items:size()-1 do visitItem(items:get(index),square,container,part,scopedKey,fixture~=nil,shut) end
     end
     local function visitObjects(objects, square, ground)
         local edges=""

@@ -1,5 +1,6 @@
 local Catalog = require "SecondNature/Logistics/Catalog"
 local Places = require "SecondNature/Core/World/Places"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Survey = require "SecondNature/Logistics/Survey"
 local Facts = require "SecondNature/Logistics/Facts"
 local Items = require "SecondNature/Logistics/Items"
@@ -69,82 +70,14 @@ local function squareKey(point)
 end
 local function squareId(square) return squareKey(position(square)) end
 
-local function loaded(square)
-    if not square or not getCell then return false end
-    return call(getCell(), "getGridSquare", call(square, "getX"), call(square, "getY"), call(square, "getZ")) == square
-end
-
-local function vehicleIdentity(vehicle)
-    local keyId, script = call(vehicle, "getKeyId"), call(vehicle, "getScriptName")
-    if not nativeInteger(keyId) or keyId < 0 or type(script) ~= "string" or script == "" then return nil end
-    return keyId, script
-end
-
-local function liveVehicles(hint)
-    local iterator = call(call(getCell and getCell(), "getVehicles"), "iterator")
-    if not iterator then return nil, "Loaded vehicle registry is unavailable" end
-    local result, seen = {}, {}
-    local function add(vehicle)
-        if vehicle and not seen[vehicle] and loaded(call(vehicle, "getSquare"))
-            and call(vehicle, "isRemovedFromWorld") ~= true then
-            seen[vehicle] = true
-            result[#result + 1] = vehicle
-        end
-    end
-    while true do
-        local more = call(iterator, "hasNext")
-        if more == false then break end
-        if more ~= true then return nil, "Loaded vehicle registry changed during lookup" end
-        local vehicle = call(iterator, "next")
-        if not vehicle then return nil, "Loaded vehicle registry changed during lookup" end
-        add(vehicle)
-    end
-    add(hint)
-    return result
-end
-
-local function uniqueVehicle(keyId, script, hint)
-    local vehicles, err = liveVehicles(hint)
-    if not vehicles then return nil, err end
-    local found
-    for _, vehicle in ipairs(vehicles) do
-        local candidateKey, candidateScript = vehicleIdentity(vehicle)
-        if candidateKey == keyId and candidateScript == script then
-            if found then return nil, "Multiple loaded vehicles share this key and model; select a vehicle explicitly" end
-            found = vehicle
-        end
-    end
-    if found then return found end
-    return nil, "Remembered vehicle is not loaded or its key or model changed"
-end
-
--- Looking up one compartment scans every loaded vehicle, so a pass over many
--- containers resolves all identities once. false marks an ambiguous key.
-local function vehicleIdentities()
-    local result = {}
-    for _, vehicle in ipairs(liveVehicles() or {}) do
-        local keyId, script = vehicleIdentity(vehicle)
-        if keyId then
-            local id = keyId .. ":" .. script
-            if result[id] == nil then result[id] = vehicle else result[id] = false end
-        end
-    end
-    return result
-end
-
-local function spriteName(object)
-    return tostring(call(object, "getSpriteName") or call(call(object, "getSprite"), "getName") or "")
-end
+local loaded = ContainerKey.loaded
+local vehicleIdentity, spriteName, isBag = ContainerKey.vehicleIdentity, ContainerKey.spriteName, ContainerKey.isBag
 
 local function permitted(player, square)
     if isClient and isClient() and SafeHouse and SafeHouse.isSafehouseAllowLoot then
         return SafeHouse.isSafehouseAllowLoot(square, player)
     end
     return true
-end
-
-local function isBag(item)
-    return call(item, "getCategory") == "Container" or instance(item, "InventoryContainer")
 end
 
 local function distanceFrom(player)
@@ -178,19 +111,6 @@ local function savedBins(saved)
     if dropped > 0 then log:warn("trash.unreadable", { count = dropped }) end
     return result
 end
-
--- Identical objects on one tile are told apart by their order among themselves.
-local function rankOf(objects, object, sprite)
-    local rank = 0
-    for index = 0, size(objects) - 1 do
-        local other = at(objects, index)
-        if other == object then return rank end
-        if spriteName(other) == sprite then rank = rank + 1 end
-    end
-    return 0
-end
-
-local function objectsOf(square, corpse) return call(square, corpse and "getStaticMovingObjects" or "getObjects") end
 
 function World.new(player, state)
     state.containerLabels = state.containerLabels or {}
@@ -230,10 +150,7 @@ function World:itemId(item)
     return tostring(id)
 end
 
-function World:owns(container)
-    local inventory = call(self.player, "getInventory")
-    return container == inventory or call(container, "getOutermostContainer") == inventory
-end
+function World:owns(container) return ContainerKey.owns(self.player, container) end
 
 function World:canAccess(container)
     local valid = self:valid(container)
@@ -476,98 +393,13 @@ function World:safeStagingContainers()
     return byDistance(self, result)
 end
 
-local function sourceSquare(container, parent)
-    return call(container, "getSourceGrid") or call(container, "getSquare") or call(parent or call(container, "getParent"), "getSquare")
-end
+function World:square(container) return ContainerKey.square(container, self.player) end
 
-function World:square(container)
-    local visited
-    while container and not (visited and visited[container]) do
-        if self:owns(container) then return call(self.player, "getCurrentSquare") or call(self.player, "getSquare") end
-        local item = call(container, "getContainingItem")
-        if item then
-            local square = call(call(item, "getWorldItem"), "getSquare") or call(item, "getSquare")
-            if square then return square end
-            visited = visited or {}
-            visited[container] = true
-            container = call(item, "getContainer")
-        else
-            return sourceSquare(container)
-        end
-    end
-end
-
-function World:valid(container)
-    if not container then return false end
-    if self:owns(container) then return true end
-    if call(container, "getType") == "floor" then
-        local number = call(self.player, "getPlayerNum")
-        return ISInventoryPage and ISInventoryPage.GetFloorContainer
-            and container == ISInventoryPage.GetFloorContainer(number)
-    end
-    local item = call(container, "getContainingItem")
-    if item then
-        if not isBag(item) or call(item, "getInventory") ~= container then return false end
-        local parent = call(item, "getContainer")
-        if parent and parent ~= container and self:valid(parent) and call(parent, "contains", item) == true then return true end
-        local worldItem = call(item, "getWorldItem")
-        local square = call(worldItem, "getSquare")
-        local index = call(worldItem, "getWorldObjectIndex") or -1
-        return worldItem ~= nil and loaded(square) and index >= 0 and call(worldItem, "getItem") == item
-            and at(call(square, "getWorldObjects"), index) == worldItem
-    end
-    local part = call(container, "getVehiclePart")
-    if part then
-        local vehicle = call(part, "getVehicle")
-        return vehicle ~= nil and loaded(call(vehicle, "getSquare")) and call(vehicle, "isRemovedFromWorld") ~= true
-            and call(part, "getItemContainer") == container
-            and call(vehicle, "getPartByIndex", call(part, "getIndex")) == part
-    end
-    local parent = call(container, "getParent")
-    if not parent then return false end
-    local square = sourceSquare(container, parent)
-    if not loaded(square) then return false end
-    local slot = call(parent, "getContainerIndex", container)
-    if slot == nil or slot < 0 or call(parent, "getContainerByIndex", slot) ~= container then return false end
-    if instance(parent, "IsoDeadBody") then return (call(parent, "getStaticMovingObjectIndex") or -1) >= 0 end
-    local index = call(parent, "getObjectIndex")
-    return index ~= nil and index >= 0 and at(call(square, "getObjects"), index) == parent
-end
+function World:valid(container) return ContainerKey.valid(self.player, container) end
 
 function World:_rawKey(container)
-    if not container then return nil, "No container selected" end
-    local bag = call(container, "getContainingItem")
-    if bag then
-        local id = self:itemId(bag)
-        return id and "bag:" .. id or nil, id and nil or "Bag has no stable item ID"
-    end
-    if container == call(self.player, "getInventory") then return "player:" .. tostring(call(self.player, "getPlayerNum") or 0) end
-    local part = call(container, "getVehiclePart")
-    if part then
-        local vehicle = call(part, "getVehicle")
-        if not vehicle then return nil, "Vehicle no longer exists" end
-        local keyId, script = vehicleIdentity(vehicle)
-        if not keyId then return nil, "Vehicle has no usable native key identity" end
-        local resolved, err
-        if self.passing then
-            self.identities = self.identities or vehicleIdentities()
-            resolved, err = self.identities[keyId .. ":" .. script], "Vehicle key is ambiguous or no longer loaded"
-        else resolved, err = uniqueVehicle(keyId, script, vehicle) end
-        if resolved ~= vehicle then return nil, err end
-        return "vehicle:" .. tostring(keyId) .. ":" .. script .. ":" .. tostring(call(part, "getId"))
-    end
-    local kind = call(container, "getType")
-    if kind == "floor" then return nil, "Floor locations cannot carry container labels" end
-    local parent = call(container, "getParent")
-    local square = self:square(container)
-    local point = squareId(square)
-    if not parent or not point then return nil, "Container has no loaded world anchor" end
-    local slot, corpse = call(parent, "getContainerIndex", container), instance(parent, "IsoDeadBody")
-    local index = call(parent, corpse and "getStaticMovingObjectIndex" or "getObjectIndex")
-    if slot == nil or index == nil or slot < 0 or index < 0 then return nil, "Container is no longer in the world" end
-    local sprite = spriteName(parent)
-    return (corpse and "corpse:" or "world:") .. point .. ":#" .. rankOf(objectsOf(square, corpse), parent, sprite) .. ":" .. sprite
-        .. ":" .. tostring(slot) .. ":" .. tostring(kind)
+    if self.passing then self.identities = self.identities or ContainerKey.vehicles() end
+    return ContainerKey.of(self.player, container, {identities = self.passing and self.identities or nil})
 end
 
 function World:key(container)
@@ -987,103 +819,9 @@ function World:locationLoaded(point)
     return point and getCell():getGridSquare(point.x, point.y, point.z) ~= nil
 end
 
-function World:sourceAnchor(container, visited)
-    visited = visited or {}
-    if not container or visited[container] then return nil end
-    visited[container] = true
-    if self:owns(container) then
-        local bag = call(container, "getContainingItem")
-        return {kind = "carried", bagId = bag and self:itemId(bag)}
-    end
-    local bag = call(container, "getContainingItem")
-    if bag then
-        local world = call(bag, "getWorldItem")
-        local anchor = {kind = world and "groundBag" or "bag", itemId = call(bag, "getID"),
-            fullType = tostring(call(bag, "getFullType")), point = position(self:square(container))}
-        if not world then anchor.parent = self:sourceAnchor(call(bag, "getContainer"), visited) end
-        return (world or anchor.parent) and anchor or nil
-    end
-    local part = call(container, "getVehiclePart")
-    if part then
-        local vehicle = call(part, "getVehicle")
-        local keyId, model = vehicleIdentity(vehicle)
-        if not keyId then return {kind = "live", container = container, point = position(call(vehicle, "getSquare"))} end
-        return {kind = "vehicle", keyId = keyId, model = model, partId = call(part, "getId"),
-            vehicleId = call(vehicle, "getId"), point = position(call(vehicle, "getSquare"))}
-    end
-    local parent, square = call(container, "getParent"), self:square(container)
-    if not parent or not square then return nil end
-    local corpse, sprite = instance(parent, "IsoDeadBody"), spriteName(parent)
-    return {kind = corpse and "corpse" or "world", point = position(square), sprite = sprite, parent = parent, square = square,
-        index = call(parent, corpse and "getStaticMovingObjectIndex" or "getObjectIndex"),
-        rank = rankOf(objectsOf(square, corpse), parent, sprite),
-        slot = call(parent, "getContainerIndex", container), containerType = call(container, "getType")}
-end
+function World:sourceAnchor(container) return ContainerKey.anchor(self.player, container) end
 
-local function findObject(square, anchor)
-    local objects, same = objectsOf(square, anchor.kind == "corpse"), {}
-    for index = 0, size(objects) - 1 do
-        local object = at(objects, index)
-        if spriteName(object) == anchor.sprite then
-            -- Saved receipts name the index.
-            if not anchor.rank and index == anchor.index then return object end
-            same[#same + 1] = object
-        end
-    end
-    if anchor.rank then return same[anchor.rank + 1] end
-    return #same == 1 and same[1] or nil
-end
-
-function World:resolveSource(anchor)
-    if not anchor then return nil, "Source has no stable location" end
-    if anchor.kind == "live" then
-        if self:valid(anchor.container) then return anchor.container end
-        return nil, "The unkeyed source vehicle changed or unloaded; select it again"
-    end
-    if anchor.kind == "carried" then
-        local inventory = call(self.player, "getInventory")
-        if not anchor.bagId then return inventory end
-        for _, record in ipairs(self:records(inventory, true)) do
-            if self:itemId(record.item) == anchor.bagId and isBag(record.item) then return call(record.item, "getInventory") end
-        end
-        return nil, "Carried source bag is no longer present"
-    end
-    if anchor.kind == "bag" then
-        local parent, reason = self:resolveSource(anchor.parent)
-        if not parent then return nil, reason end
-        local item = call(parent, "getItemWithID", anchor.itemId)
-        if item and tostring(call(item, "getFullType")) == anchor.fullType and isBag(item) then return call(item, "getInventory") end
-        return nil, "Source bag changed after preview"
-    end
-    if anchor.kind == "vehicle" then
-        local hint = getVehicleById and getVehicleById(anchor.vehicleId)
-        local vehicle, reason = uniqueVehicle(anchor.keyId, anchor.model, hint)
-        if vehicle then
-            local container = call(call(vehicle, "getPartById", anchor.partId), "getItemContainer")
-            if container and self:valid(container) then return container end
-        end
-        if anchor.point and not self:locationLoaded(anchor.point) then return nil, "unloaded" end
-        return nil, reason or "Source vehicle storage is unavailable"
-    end
-    local point = anchor.point
-    local square = point and getCell():getGridSquare(point.x, point.y, point.z)
-    if not square then return nil, "unloaded" end
-    if anchor.kind == "groundBag" then
-        local objects = call(square, "getWorldObjects")
-        for index = 0, size(objects) - 1 do
-            local item = call(at(objects, index), "getItem")
-            if call(item, "getID") == anchor.itemId and tostring(call(item, "getFullType")) == anchor.fullType and isBag(item) then
-                return call(item, "getInventory")
-            end
-        end
-        return nil, "Ground source bag changed after preview"
-    end
-    local object = anchor.square == square and anchor.parent or findObject(square, anchor)
-    local container = object and nativeInteger(anchor.slot) and call(object, "getContainerByIndex", anchor.slot)
-    if container and spriteName(object) == anchor.sprite and call(container, "getType") == anchor.containerType
-        and self:valid(container) then return container end
-    return nil, "That storage was replaced or removed"
-end
+function World:resolveSource(anchor) return ContainerKey.resolve(self.player, anchor) end
 
 function World:sectionTarget(section)
     local best, score
@@ -1189,7 +927,7 @@ function World:_discover()
     end end
     end
     local away
-    for _, vehicle in ipairs(liveVehicles() or {}) do
+    for _, vehicle in ipairs(ContainerKey.liveVehicles() or {}) do
         local square = call(vehicle, "getSquare")
         if permitted(self.player, square) and call(square, "isSeen", playerNum) == true then
             away = away or distanceFrom(self.player)
@@ -1214,9 +952,9 @@ function World:findLabelled(playerNum)
     local keys = {}
     for _, field in ipairs({"containerLabels", "storage"}) do for key in pairs(self.state[field]) do keys[#keys + 1] = key end end
     for _, key in ipairs(keys) do
-        local kind, x, y, floor = tostring(key):match("^([^:]+):([^:]+):([^:]+):([^:]+):")
-        x, y, floor = tonumber(x), tonumber(y), tonumber(floor)
-        if (kind == "world" or kind == "corpse") and nativeInteger(x) and nativeInteger(y) and nativeInteger(floor) then
+        local parsed = ContainerKey.parse(tostring(key))
+        if parsed and (parsed.kind == "world" or parsed.kind == "corpse") then
+            local x, y, floor = parsed.point.x, parsed.point.y, parsed.point.z
             local id = tostring(x) .. ":" .. tostring(y) .. ":" .. tostring(floor)
             if not labeledSquares[id] then
                 labeledSquares[id] = true
@@ -1340,7 +1078,7 @@ function World:rememberVehicle(vehicle)
     local id = call(vehicle, "getId")
     local keyId, script = vehicleIdentity(vehicle)
     if not nativeInteger(id) or not keyId then return nil, "Vehicle has no usable native key identity" end
-    local resolved, err = uniqueVehicle(keyId, script, vehicle)
+    local resolved, err = ContainerKey.vehicle(keyId, script, vehicle)
     if resolved ~= vehicle then return nil, err end
     local point = position(call(vehicle, "getSquare"))
     if not point then return nil, "Vehicle is not in a loaded square" end
@@ -1359,7 +1097,7 @@ function World:vehicle()
     if type(remembered) ~= "table" or not nativeInteger(remembered.id) or not nativeInteger(remembered.keyId) or remembered.keyId < 0
         or type(remembered.script) ~= "string" then return nil, "Remember this vehicle again to confirm its native identity" end
     local hint = getVehicleById and getVehicleById(remembered.id) or self.vehicles[tostring(remembered.id)]
-    local vehicle, err = uniqueVehicle(remembered.keyId, remembered.script, hint)
+    local vehicle, err = ContainerKey.vehicle(remembered.keyId, remembered.script, hint)
     if not vehicle then return nil, err end
     local point, id = position(call(vehicle, "getSquare")), call(vehicle, "getId")
     if not nativeInteger(id) then return nil, "Vehicle has no usable native network ID" end

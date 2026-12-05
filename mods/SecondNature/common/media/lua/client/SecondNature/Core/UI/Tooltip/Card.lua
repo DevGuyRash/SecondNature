@@ -247,9 +247,10 @@ end
 -- Where the card goes: beside everything already drawn around the tooltip
 -- (the tooltip, a box another mod drew next to it, the section boxes), away from
 -- the cursor and the window it hovers: to the right, else above, else to the
--- left, else below, whichever first fits on screen. Without room anywhere it is
+-- left, else below, whichever first fits on screen; rows meant to go below the
+-- tooltip (`prefer` "below") try underneath first. Without room anywhere it is
 -- kept on screen to the right.
-function Card.place(tip, layout)
+function Card.place(tip, layout, prefer)
     local screenW, screenH = getCore():getScreenWidth(), getCore():getScreenHeight()
     local ax, ay = tip:getAbsoluteX(), tip:getAbsoluteY()
     local w, h = layout.width, layout.height
@@ -267,15 +268,16 @@ function Card.place(tip, layout)
     }
     -- Standing in for a tooltip that hangs above its window (a controller's), the card hangs above it too.
     if mine.up then table.insert(spots, 1, table.remove(spots, 2)) end
+    if prefer == "below" then table.insert(spots, 1, table.remove(spots, 4)) end
     for _, spot in ipairs(spots) do
         if fits(spot[1], spot[2]) then return spot[1], spot[2] end
     end
     return clampX(right + Card.GAP), clampY(0)
 end
 
-function Card.draw(tip, model, layout)
+function Card.draw(tip, model, layout, prefer)
     layout = layout or Card.layout(model)
-    local x, y = Card.place(tip, layout)
+    local x, y = Card.place(tip, layout, prefer)
     local b, e = tip.backgroundColor, tip.borderColor
     tip:drawRect(x, y, layout.width, layout.height, math.max(b.a, 0.95), b.r, b.g, b.b)
     tip:drawRectBorder(x, y, layout.width, layout.height, e.a, e.r, e.g, e.b)
@@ -461,8 +463,9 @@ end
 
 local shown = {}
 
--- A card of its own for some groups (a section's "replace" or "below" rows), drawn where the card goes. True once drawn.
-function Card.showGroups(tip, playerIndex, groups)
+-- A card of its own for some groups (a section's "replace" or "below" rows), drawn where the card goes (`prefer` as
+-- Card.place has it). True once drawn.
+function Card.showGroups(tip, playerIndex, groups, prefer)
     if not groups or #groups == 0 then return false end
     if shown.groups ~= groups then
         local chr = getSpecificPlayer(playerIndex)
@@ -470,7 +473,7 @@ function Card.showGroups(tip, playerIndex, groups)
         shown = { groups = groups, model = model,
             layout = Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2, getCore():getScreenWidth() - Card.GAP * 2) }
     end
-    Card.draw(tip, shown.model, shown.layout)
+    Card.draw(tip, shown.model, shown.layout, prefer)
     return true
 end
 

@@ -143,7 +143,7 @@ local function render(nextFn, tip, ...)
     mine.rendering = nil
     if not ok then error(failure, 0) end
     if Log.guard("tooltip.card", Card.show, tip, ownerOf(tip)) ~= true and read and #read.below > 0 then
-        Log.guard("tooltip.below", Card.showGroups, tip, ownerOf(tip), read.below)
+        Log.guard("tooltip.below", Card.showGroups, tip, ownerOf(tip), read.below, "below")
     end
 end
 

@@ -678,6 +678,207 @@ test("the vanilla metal sheet loop runs on one spare sheet, and the torch's rese
     assert(p.xpOf.MetalWelding == 100)
 end)
 
+-- Heavy products (issue #259) ----------------------------------------------------------------------------------------------
+-- The W900 numbers, in kilograms: a Tire - Old and a double tire weigh 15 (media/scripts of workshop mod 3409472393), so the split makes
+-- 30 and the join 15. The game's own rules: a craft's products go into the inventory (Actions.addOrDropItem drops one only past the
+-- inventory's capacity, 50), Heavy Load hurts at 1.5 x what can be carried, and ISDropWorldItemAction:isValid refuses an item once the
+-- square's floor would hold more than 50.
+local function heavySurvivor(p, max, other)
+    local function load()
+        local total = other
+        for _, item in ipairs(p.inventory.items) do total = total + (W.weights[item.fullType] or 0) end
+        return total
+    end
+    function p:getMaxWeight() return max end
+    function p:getInventoryWeight() return load() end
+    function p:isUnlimitedCarry() return false end
+    function p:getCurrentSquare() return self:getSquare() end
+    function p.inventory:hasRoomFor(_, weight) return load() + weight <= 50 end
+    local square = p:getSquare()
+    square.floorContainer = world.floor
+    local function onFloor()
+        local total = 0
+        for _, item in ipairs(world.floor.items) do total = total + (W.weights[item.fullType] or 0) end
+        return total
+    end
+    function square:getTotalWeightOfItemsOnFloor() return onFloor() end
+    local stock = ISDropWorldItemAction
+    ISDropWorldItemAction = {new = function(_, character, item, at)
+        local action = T.action(character, "ISDropWorldItemAction", function()
+            T.remove(character.inventory, item)
+            item.world = T.world(at)
+            T.add(at.floorContainer, item)
+        end)
+        function action:isValid()
+            if at:getTotalWeightOfItemsOnFloor() + (W.weights[item.fullType] or 0) > 50 then return false end
+            return character.inventory:contains(item)
+        end
+        return action
+    end}
+    return load, onFloor, function() ISDropWorldItemAction = stock end
+end
+local function tireWeights()
+    W.weights["Base.OldTire2"], W.weights["Base.DoubleOldTire2"], W.weights["Base.LugWrench"] = 15, 15, 1
+end
+local function noWeights()
+    for _, kind in ipairs({"Base.OldTire2", "Base.DoubleOldTire2", "Base.LugWrench", "Base.Junk", "Base.TestB"}) do W.weights[kind] = nil end
+end
+local function tiresOf(p)
+    return count(world.floor, "Base.OldTire2") + 2 * count(world.floor, "Base.DoubleOldTire2")
+        + mine(p, "Base.OldTire2") + 2 * mine(p, "Base.DoubleOldTire2")
+end
+
+test("a floor loop's heavy products are set down at once: a survivor who carries 20 kg, with 11.8 kg on them, keeps looping and loses no tire", function()
+    reset()
+    install(tires)
+    world.surface = {}
+    tireWeights()
+    local p = survivor({MetalWelding = 2})
+    add(p.inventory, "Base.LugWrench")
+    add(world.floor, "Base.DoubleOldTire2", 1)
+    -- 10.8 kg of other things and the 1 kg wrench: 11.8 kg of 20.
+    local load, onFloor, restore = heavySurvivor(p, 20, 10.8)
+    local worst = 0
+    start(p, "metalworking")
+    local ok = until_(p, function() worst = math.max(worst, load()); return world.crafts >= 6 end, 600)
+    assert(ok, "it kept looping: " .. tostring(C.status(p).message) .. " after " .. world.crafts .. " crafts")
+    -- One craft's products at most are ever carried on top of the 11.8: the split's two tires, 30 kg, make 41.8.
+    assert(worst <= 41.8 + 0.001, "never more than one craft's products carried at once: " .. worst)
+    -- Cut right after a craft, before its products were set down (a care break): 26.8 of 20 are carried. The next step sets them down
+    -- before it makes anything, and the loop goes on.
+    local before = world.crafts
+    ISTimedActionQueue.clear(p)
+    assert(load() > 20, "the cut left the products carried: " .. load())
+    assert(until_(p, function() worst = math.max(worst, load()); return load() <= 20 end, 100), "it set them down: " .. load())
+    assert(world.crafts == before, "before making anything more: " .. world.crafts - before .. " more crafts")
+    assert(until_(p, function() return world.crafts >= before + 2 end, 200), "and the loop goes on: " .. tostring(C.status(p).message))
+    stopAll(p)
+    restore()
+    assert(load() <= 20, "nothing heavy is left carried: " .. load())
+    assert(tiresOf(p) == 2, "no tire was lost: " .. tiresOf(p))
+    assert(onFloor() <= 50, "the square holds no more than 50")
+    noWeights()
+end)
+
+test("a Stop between a craft and its setting down sets the products down too", function()
+    reset()
+    install(tires)
+    world.surface = {}
+    tireWeights()
+    local p = survivor({MetalWelding = 2})
+    add(p.inventory, "Base.LugWrench")
+    add(world.floor, "Base.DoubleOldTire2", 1)
+    local load, _, restore = heavySurvivor(p, 20, 10.8)
+    start(p, "metalworking")
+    -- Until the first craft has made its products: they are carried (41.8 of 20) and the set-down is still queued.
+    assert(until_(p, function() return world.crafts >= 1 end, 200), "a craft was made")
+    assert(load() > 20, "the products are carried past the limit: " .. load())
+    C.stop(p)
+    ISTimedActionQueue.clear(p)
+    stopAll(p)
+    restore()
+    assert(load() <= 20, "the Stop's restore set the products down: " .. load())
+    assert(tiresOf(p) == 2 and mine(p, "Base.OldTire2") == 0, "the tires lie beside the survivor: " .. tiresOf(p))
+    assert(not Receipt.owed(p), "nothing is owed after it")
+    noWeights()
+end)
+
+test("a craft that cannot be done from the floor is not made when its products would hurt: 25 + 10 of 20 kg is refused, 15 + 10 is made", function()
+    reset()
+    install(pair)
+    W.weights["Base.TestB"] = 10
+    local p = survivor({})
+    add(p.inventory, "Base.TestA", 8)
+    local _, _, restore = heavySurvivor(p, 20, 25)
+    start(p, "metalworking")
+    until_(p, function() return false end, 60)
+    -- Heavy Load hurts from 1.5 x 20 = 30 kg; 25 + 10 is 35.
+    assert(world.crafts == 0, "nothing was made at 25 + 10 of 20 kg: " .. world.crafts)
+    local row = C.status(p).plan.entries[1]
+    assert(tostring(row.reason):find("too heavy to carry", 1, true), "the row says why: " .. tostring(row.reason))
+    stopAll(p)
+    restore()
+    -- 15 + 10 is 25: past what is carried, not yet hurting, so it is made.
+    reset()
+    install(pair)
+    W.weights["Base.TestB"] = 10
+    p = survivor({})
+    add(p.inventory, "Base.TestA", 8)
+    _, _, restore = heavySurvivor(p, 20, 15)
+    start(p, "metalworking")
+    assert(until_(p, function() return world.crafts >= 1 end, 100), "made at 15 + 10 of 20 kg")
+    stopAll(p)
+    restore()
+    noWeights()
+end)
+
+test("a floor craft whose products the square cannot take is not made: 45 kg lying there, 30 more would pass the 50", function()
+    reset()
+    install(tires)
+    world.surface = {}
+    tireWeights()
+    W.weights["Base.Junk"] = 10
+    local p = survivor({MetalWelding = 2})
+    add(p.inventory, "Base.LugWrench")
+    add(world.floor, "Base.DoubleOldTire2", 1)
+    add(world.floor, "Base.Junk", 3)
+    local load, _, restore = heavySurvivor(p, 20, 10.8)
+    start(p, "metalworking")
+    until_(p, function() return false end, 80)
+    -- 15 (the double) + 30 (3 Junk) lie on the square: the split's 30 would make 75, and 60 once the double is used up.
+    assert(world.crafts == 0, "nothing was made: " .. world.crafts)
+    assert(load() == 11.8, "nothing is carried: " .. load())
+    local row = C.status(p).plan.entries[1]
+    assert(tostring(row.reason):find("floor", 1, true), "the row says why: " .. tostring(row.reason))
+    stopAll(p)
+    restore()
+    noWeights()
+end)
+
+test("a floor craft is judged by its anchor being neither carried nor beside the survivor, not by a container the game still names", function()
+    reset()
+    install(tires)
+    world.surface = {}
+    world.staleFloor = true
+    local p = survivor({MetalWelding = 2})
+    add(p.inventory, "Base.LugWrench")
+    add(world.floor, "Base.DoubleOldTire2", 1)
+    start(p, "metalworking")
+    assert(until_(p, function() return world.crafts >= 6 end, 400), "it kept looping on what lies on the floor: " .. tostring(C.status(p).message))
+    assert(not CraftKit.blocked(p, "Dismantle_Valu_Double_Tires+Make_Valu_Double_Tires"), "the loop was not set aside as making nothing")
+    stopAll(p)
+    assert(p.xpOf.MetalWelding == 15 * world.crafts, "15 XP a craft")
+end)
+
+test("the set-down action waits for products that arrive late (a server) and then places each one beside the survivor", function()
+    reset()
+    install(tires)
+    tireWeights()
+    local p = survivor({MetalWelding = 2})
+    local _, _, restore = heavySurvivor(p, 20, 10.8)
+    local Carry = require "SecondNature/Autopilot/Carry"
+    local placer = Carry.placer(p, {["Base.OldTire2"] = true}, {})
+    ISTimedActionQueue.add(placer)
+    for _ = 1, 5 do placer:update() end
+    assert(not placer.placed and head(p) == placer, "it waits while nothing has arrived")
+    add(p.inventory, "Base.OldTire2", 2)
+    placer:update()
+    assert(placer.placed, "it found them")
+    local queue = Q.getTimedActionQueue(p).queue
+    assert(#queue == 2 and queue[1].Type == "ISDropWorldItemAction" and queue[2].Type == "ISDropWorldItemAction",
+        "it ended itself and left one place action for each tire")
+    act(head(p)); act(head(p))
+    assert(count(world.floor, "Base.OldTire2") == 2 and mine(p, "Base.OldTire2") == 0, "both are on the floor")
+    -- Nothing ever arriving does not hold the queue for good.
+    local other = Carry.placer(p, {["Base.OldTire2"] = true}, {})
+    ISTimedActionQueue.add(other)
+    local ticks = 0
+    while head(p) == other and ticks < 1000 do other:update(); ticks = ticks + 1 end
+    assert(head(p) ~= other and ticks <= 241, "it gives up after a while: " .. ticks)
+    restore()
+    noWeights()
+end)
+
 test("sharpening and mending, where both inputs are tools, are offered when the game says the item needs it", function()
     reset()
     local dull = true

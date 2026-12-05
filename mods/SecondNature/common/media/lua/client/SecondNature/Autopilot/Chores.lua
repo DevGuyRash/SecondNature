@@ -341,32 +341,57 @@ function Chores.craftStep(ctx, setup, phase, unitMs)
         return count
     end
     -- What the batch makes must fit in the main inventory as each craft ends, or the game puts it on the floor
-    -- (Actions.addOrDropItem): only the crafts whose outputs fit are queued (Carry).
-    local full = false
+    -- (Actions.addOrDropItem), and must not load the survivor past what it can carry (Carry.verdict): a recipe that can be done from
+    -- the floor has its products set down beside the survivor at once, any other is not made when they would hurt.
+    local refused, netOnly
+    local words = require("SecondNature/Autopilot/Carry").words
     return {phase = phase, message = setup.label .. ".", unitMs = unitMs or 1000,
         queue = function()
             local Carry = require "SecondNature/Autopilot/Carry"
             local containers = Chores.carried(player).containers
-            local making = 0
+            local making, placing, kinds = 0, 0, {}
+            refused, netOnly = nil, false
+            -- Products of a floor recipe still carried past the limit (a batch cut between a craft and its setting down) go down first,
+            -- and the crafts wait for the next batch: their inputs are chosen from what is carried now.
+            -- (A loop's other steps count too: the product left carried may be the other step's.)
+            local recs = {}
+            for _, craft in ipairs(setup.crafts) do
+                for _, rec in ipairs(craft.loop and craft.loop.recs or {craft.rec}) do recs[#recs + 1] = rec end
+            end
+            local _, down = Carry.setDown(player, Carry.floorKinds(recs))
+            if down > 0 then netOnly = true; return end
             for _, craft in ipairs(setup.crafts) do
                 local logic
                 if craft.make then logic = craft.make(player, containers)
                 else logic = Chores.logic(player, craft.recipe, craft.anchor, containers) end
                 local weight = logic and Carry.outputWeight(logic) or 0
-                if logic and not Carry.fits(player, making + weight) then
-                    full = true
+                local verdict, why = "carry", nil
+                if logic then verdict, why = Carry.verdict(player, weight, making, placing, craft.rec and craft.rec.floor) end
+                if logic and not verdict then
+                    refused = refused or why
                 -- A craft at a station first holds the station for the survivor (the game's craft action needs that).
                 elseif logic and (not craft.before or craft.before(player)) then
-                    making = making + weight
-                    Chores.queueCraft(player, logic)
+                    if verdict == "place" then
+                        local before = Carry.inventoryIds(player)
+                        Chores.queueCraft(player, logic)
+                        local made = Carry.outputKinds(logic)
+                        ISTimedActionQueue.add(Carry.placer(player, made, before))
+                        placing = placing + weight
+                        for kind in pairs(made) do kinds[kind] = true end
+                    else
+                        making = making + weight
+                        Chores.queueCraft(player, logic)
+                    end
                 end
             end
+            -- What a Stop between a craft and its setting down leaves carried is set down by the restore (CraftKit.restore).
+            if placing > 0 and ctx.entry and ctx.entry.restore then Carry.owe(player, ctx.entry.id, kinds) end
         end,
         progress = gone, units = gone,
-        refusal = function() return full and "no room in the inventory for what it makes (the game would drop it)" or nil end,
+        refusal = function() return refused and words[refused] or nil end,
         settled = function()
-            if gone() > 0 then return true end
-            return false, full and "no room in the inventory for what it makes (the game would drop it)" or "nothing was made"
+            if gone() > 0 or netOnly then return true end
+            return false, refused and words[refused] or "nothing was made"
         end}
 end
 

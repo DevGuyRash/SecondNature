@@ -715,10 +715,17 @@ local function craftOf(s, rec, anchor, leave, loop, spare, station)
         end
         return logic, inputs
     end
-    -- It is done when its anchor is used up (no longer carried and in no container), or, with nothing used up, when the XP comes.
+    -- It is done when its anchor is used up: neither carried nor lying beside the survivor (not by its container, which an item taken
+    -- from the loot window's floor keeps after it is used up), or, with nothing used up, when the XP comes.
     if anchor then
         local id = idOf(anchor)
-        craft.gone = function(player) return not Chores.find(player, id) and try(anchor, "getContainer") == nil end
+        craft.gone = function(player)
+            if Chores.find(player, id) then return false end
+            for _, item in ipairs(hereItems(player, floorOf(player))) do
+                if idOf(item) == id then return false end
+            end
+            return true
+        end
     end
     return craft
 end
@@ -873,13 +880,20 @@ end
 
 -- Whether what every step of a cycle makes fits on the survivor, so that a cycle never begins that cannot finish (two tires made into a
 -- double that fits, whose split then makes a load that does not). The steps' outputs are counted together, as each step's inputs are
--- still carried when its output is added.
+-- still carried when its output is added; a floor recipe's products that are past what the survivor can carry are set down at once,
+-- so they are counted only while they are carried, and need room on the square instead (Carry.verdict).
 local function loopFits(ctx, loop)
     local Carry = require "SecondNature/Autopilot/Carry"
-    local total = 0
+    local held = 0
+    -- What of the floor recipes' kinds is carried past the limit (a batch cut before it was set down) is set down first.
+    local freed = Carry.owedWeight(ctx.player, Carry.floorKinds(loop.recs))
     for n, rec in ipairs(loop.recs) do
-        total = total + Carry.recipeWeight(rec.recipe) * loop.repeats[n]
-        if total > 0 and not Carry.fits(ctx.player, total) then return false end
+        local weight = Carry.recipeWeight(rec.recipe) * loop.repeats[n]
+        if weight > 0 then
+            local verdict, why = Carry.verdict(ctx.player, weight, held, 0, rec.floor, freed)
+            if not verdict then survey(ctx).heavyWhy = Carry.words[why]; return false end
+            if verdict == "carry" then held = held + weight end
+        end
     end
     return true
 end
@@ -1133,6 +1147,7 @@ function CraftKit.why(ctx, perk, options)
     if options and options.loopsOnly then
         local text = "No loop of recipes gives " .. name .. " XP with what is carried and the stations in reach"
         local need = CraftKit.loopNeeds(ctx, s, perk)
+        if s.heavyWhy then text = text .. " (" .. s.heavyWhy .. ")" end
         return need and (text .. ": needs " .. need) or text
     end
     if not level then return "No recipe for " .. name .. " is open at this level" end
@@ -1448,6 +1463,7 @@ function CraftKit.step(ctx, setup)
     step.done = function()
         if setup.rec.station then Stations.release(player) end
         CraftKit.settle(ctx, setup, before, step.units())
+        require("SecondNature/Autopilot/Carry").settleOwed(player, ctx.entry.id)
     end
     return step
 end
@@ -1470,6 +1486,7 @@ function CraftKit.phasesOf(spec)
     local phases = {}
     phases[spec.id .. "-craft"] = spec.phase
     phases[spec.id .. "-walk"] = "Walking to a station"
+    phases[spec.id .. "-restore"] = "Setting down what it made"
     return phases
 end
 
@@ -1487,6 +1504,7 @@ function CraftKit.entry(spec)
             return want, why, limit
         end,
         methods = {CraftKit.method(spec.perk, {loopsOnly = spec.loopsOnly})},
+        restore = function(ctx, record, options) return require("SecondNature/Autopilot/Carry").restoreMade(ctx, record, options) end,
         phases = CraftKit.phasesOf(spec),
     }
     return entry

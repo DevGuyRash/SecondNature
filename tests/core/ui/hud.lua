@@ -806,7 +806,7 @@ test("install puts the events in once: frames come with a player, go with their 
     eq(#D.ui, 0, "the dead survivor's frames go")
 end)
 
-test("Hide this panel can be undone: showing the piece, or the HUD key, brings it back", function()
+test("Hide this panel can be undone by showing the piece; the HUD key's show-again leaves it hidden", function()
     Hud.piece("mod", "vitals", vitals())
     Hud.piece("mod", "figure", figure())
     Hud.sync(players[0])
@@ -816,14 +816,16 @@ test("Hide this panel can be undone: showing the piece, or the HUD key, brings i
     Hud.show(players[0], "mod.vitals")
     check(Hud.frame(0, "mod.vitals") ~= nil, "shown by the module turning the piece on")
     eq(lastSave()["mod.vitals.hidden"], nil, "and the hiding is forgotten")
-    -- The HUD key: hide all, show all; a piece hidden from its menu comes back with the rest.
+    -- The HUD key: hide all, show again; a piece hidden from its own menu stays hidden.
     menu = rightClick(Hud.frame(0, "mod.figure"))
     menu:select(D.option(menu, "Hide this panel"))
     Hud.toggle(players[0])
     eq(#D.ui, 0, "the HUD key hides everything")
     Hud.toggle(players[0])
-    eq(#Hud.frames(0), 2, "and shows everything, the piece hidden from its menu included")
-    -- A module's own switch for the piece turning it on also lifts the HUD key's hiding.
+    check(Hud.frame(0, "mod.vitals") ~= nil, "and shows again what it hid")
+    check(Hud.frame(0, "mod.figure") == nil, "but not the piece hidden from its own menu")
+    eq(lastSave()["mod.figure.hidden"], true, "whose hiding is kept")
+    -- A module's own switch for the piece turning it on brings it back and also lifts the HUD key's hiding.
     Hud.toggle(players[0])
     Hud.show(players[0], "mod.figure")
     check(Hud.frame(0, "mod.figure") ~= nil, "a piece shown while the HUD key had hidden all")

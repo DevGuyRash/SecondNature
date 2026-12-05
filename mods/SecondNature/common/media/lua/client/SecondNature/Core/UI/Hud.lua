@@ -9,7 +9,8 @@
 --                                   no file; the table holds numbers, strings and booleans; `done(ok)`, when given, once the write
 --                                   has ended), look(num) -> a look (below); `Hud.configured` is true once a caller has given them
 --   Hud.sync(character) / Hud.syncAll() / Hud.remove(num)   frames match the pieces, the settings and who is playing
---   Hud.toggle(character)           hides or shows every piece of this survivor (the HUD key's job; the key is the caller's)
+--   Hud.toggle(character)           hides or shows every piece of this survivor (the HUD key's job; the key is the caller's); a
+--                                   piece hidden from its own menu stays hidden
 --   Hud.get(num, key) / Hud.set(num, key, value)   one survivor's frame settings, saved through the caller (defaults below)
 --   Hud.setMany(num, list, done)    several {key, value} at once, saved once; `done()` once a save holding them has ended well
 --   Hud.frame(num, key)             a piece's live frame, or nil; Hud.frames(num) lists them
@@ -944,11 +945,11 @@ function Hud.show(character, key)
     Hud.sync(character)
 end
 
--- The HUD key's job: every piece of this survivor hidden, or back (including the pieces hidden from their menus).
+-- The HUD key's job: every piece of this survivor hidden, or back (a piece hidden from its own menu stays hidden).
 function Hud.toggle(character)
     local body = Body.of(character)
     if not body or body.num == nil then return end
-    if Hud.get(body.num, "hidden") == true then unhide(body.num) else Hud.set(body.num, "hidden", true) end
+    Hud.set(body.num, "hidden", Hud.get(body.num, "hidden") ~= true)
     Hud.sync(character)
 end
 

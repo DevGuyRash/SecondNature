@@ -1,4 +1,4 @@
 version=1
-title=Second Nature - Autopilot and Training [B42]
+title=Second Nature - Autopilot, Logistics, Defense and Map [B42]
 tags=Build 42
 visibility=private

@@ -6,12 +6,12 @@ Second Nature is one Project Zomboid Build 42 client mod that looks after your s
 
 - **Autopilot** keeps your survivor fed, watered, rested and patched up while you play or step away, and trains skills for you. With [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858) it trains Yoga and Meditation to level 10.
 - **Logistics** runs loot and hauling jobs between containers, rooms, buildings and vehicles, keeps labelled storage, puts things away, and adds Smart Take, Match, Condense, an item card, and pouring and eating helpers.
-- **Defense** keeps your survivor unbitten: it fights, runs, hides and shelters, on a key or by itself when you are asleep, away or busy. It never stalls the game.
+- **Defense** keeps your survivor unbitten: it fights, runs, hides and shelters, on a key or by itself when you are asleep, away or busy. It can still be overwhelmed by enough zombies.
 - **Map** adds search to the world map, remembers what you saw in containers, plans routes and trips, and keeps track of vehicles and fuel.
 
 ## Install
 
-1. Subscribe to [Second Nature](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147). For Yoga and Meditation, also subscribe to [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858); everything else works without it.
+1. Subscribe to [Second Nature](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147). For Yoga and Meditation, also subscribe to [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858); everything else works without it, except Autopilot's toilet and hygiene care.
 2. Enable **Second Nature** for your game and restart the client.
 3. For a manual installation, delete any existing `mods/SecondNature` folder in your Zomboid user folder first (old files would load beside the new ones), then copy `mods/SecondNature` into its `mods` directory. Linux normally uses `~/Zomboid/mods/SecondNature`.
 
@@ -26,13 +26,15 @@ Second Nature is client Lua for Build 42.22 and later, plus one small shared fil
 Everything is on one page: **Options > Mods > Second Nature**.
 
 - **Modules:** a tick box for each of Autopilot, Logistics, Defense and Map, all on by default. A module that is off adds nothing to the game: no menu entry, key, window or tooltip, and its settings and key bindings leave the page. A change applies the next time you load a world.
-- **Look:** text size (normal or large) and contrast (normal or high). They apply to every window, card and panel of every module.
+- **Look:** text size (normal or large) and contrast (normal or high). They apply to the windows and cards of every module. Autopilot's HUD panels have their own theme and text size in **HUD settings**.
 - **One section per module** with its own options and buttons.
-- **Key bindings** are options on this page, so the game checks them against its other keys. Defaults: **0** opens the Autopilot window (only while nothing else uses it), **F7** shows the current Logistics job or opens its planner, **Insert** takes control for Defense or gives it back. Map's find key and Autopilot's HUD key are unassigned until you choose one.
+- **Key bindings** you can set are options on this page, so the game checks them against its other keys. Defaults: **0** opens the Autopilot window (only while nothing else uses it), **F7** shows the current Logistics job or opens its planner, **Insert** takes control for Defense or gives it back. Map's find key and Autopilot's HUD key are unassigned until you choose one.
 
 ## Autopilot
 
-Autopilot looks after needs while you play or are away (the [Autopilot guide](docs/modules/autopilot/guide.md) has every detail): it eats, drinks, treats wounds, rests, sleeps, keeps warm and clean, cooks when only raw food is left, and fetches what it needs from nearby containers and returns what it borrowed. Danger comes in degrees: chased, touched or on fire, it stays hands off; a zombie only in view, it stays where it is but still eats, drinks and bandages. It never quietly gives up: only **Stop** or death ends it, and it carries on after you load in again.
+Autopilot looks after needs while you play or are away (the [Autopilot guide](docs/modules/autopilot/guide.md) has every detail): it eats, drinks, treats wounds, rests, sleeps, keeps warm and clean, cooks when only raw food is left, and fetches what it needs from nearby containers and returns what it borrowed. Danger comes in degrees: chased, touched or on fire, it stays hands off; a zombie only in view, it stays where it is but still eats, drinks and bandages. A job you left running starts again when you load in or rejoin (**Carry on after loading**, on by default). A job ends on **Stop**, on death, or when it cannot continue (the Log tab says why).
+
+**Zombies while you are away.** By default (**If zombies come while you are away: Log off**), when zombies come close while you are away, the survivor leaves the game safely: it saves and quits in single player and disconnects on a server, and a note is shown when you load again. You can choose **Hide first, then log off** (it shuts itself in a room with a door if that looks safe) or **Keep still only** (it never logs off). If you are present it never logs you off: it pauses and warns.
 
 ### Start a job
 
@@ -46,7 +48,7 @@ With Lifestyle, right-click and open its **Wellness** menu, then choose **Second
 | Reach a moodle tier | Practise until a Mindfulness or Zen tier is active, then stop. |
 | Autopilot | Look after needs in the background without training. |
 
-A job that is blocked says why. Loading a save or rejoining a server does not start a job.
+A job that is blocked says why. Loading a save or rejoining a server starts no new job, but one that was running resumes (**Carry on after loading**).
 
 ### Here, away and working
 
@@ -58,15 +60,15 @@ You can eat, drink or let another mod run actions while Autopilot is active: it 
 
 ### Care in detail
 
-- **First aid** follows the game's doctor menu, most dangerous wound first, and fetches everything a wound needs before it starts. It washes dirty bandages and sterilizes clean ones, with alcohol or by boiling them. Treat one wound, all of them, or swap a dressing from the Body tab or the Health tab's right-click menu.
-- **Cooking.** It cooks raw food on a powered stove, oven, microwave or grill, or lights a fireplace, antique stove, charcoal grill or campfire when there is no power, burning the least valuable fuel first and never books, money or keepsakes. It makes dishes from the game's recipes, and **Autocook** takes food out of an oven or microwave the moment it is cooked, never burnt.
+- **First aid** follows the game's doctor menu, most dangerous wound first, and fetches everything a wound needs before it starts. It washes dirty bandages, and sterilizes clean ones with alcohol or by boiling them. Treat one wound, all of them, or swap a dressing from the Body tab or the Health tab's right-click menu.
+- **Cooking.** It cooks raw food on a powered stove, oven, microwave or grill, or lights a fireplace, antique stove, charcoal grill or campfire when there is no power, burning the least valuable fuel first and never books, money or keepsakes. It makes dishes from the game's recipes, and **Autocook** (from an oven or microwave's right-click menu, or when you switch one on with raw food inside) watches each item, takes food out when it is cooked, and switches the appliance off when it can, before anything would burn.
 - **Water** bottles, canteens and water bags are kept full, worn ones too. It sleeps in a bed in the same building and walks back.
 - **Looking ahead.** It shows how long known food and drink last in real time and what would go wrong first, and warns you as you leave.
 - **Diet goal.** Auto keeps a healthy weight; you can prefer high protein, more or fewer calories, low carb or low fat.
 - **When idle** it can cook spoiling food for XP, eat before night, build Mindfulness ahead, fill bottles and read skill books, each behind its own switch.
 - **Last resort.** After a minute of Dying of Thirst with nothing clean left, it drinks plain unsafe water. It never eats rotten or poisonous food.
-- **Rejoin.** On the main menu, or when a server goes away, it rejoins your last server after a countdown you can cancel. Never after a kick or a ban.
-- **How far it reaches.** **Look for supplies** is nearby supplies (default), only within reach, or only what you carry, within a radius of 10 tiles outdoors by default, and a whole building indoors. It does not force doors, enter vehicles or break windows. Outdoor trips happen only when it is quiet, or never, as you choose.
+- **Rejoin.** On the main menu, or when a server goes away, it rejoins your last server after a countdown you can cancel. It stops for a ban, a kick that is not a restart, a wrong password or another game version; a kick for a restart, maintenance or an update is retried.
+- **How far it reaches.** **Look for supplies** is nearby supplies (default), only within reach, or only what you carry, within a radius of 10 tiles outdoors by default, and a whole building indoors. It does not force doors, enter vehicles or break windows. **Outdoor trips** are only when it is quiet (default), never, or always, as you choose.
 
 ### The window
 
@@ -81,7 +83,7 @@ Press **0**, or choose **Show window**. Closing it never stops a job.
 | Log | Recent decisions with their reasons, and **Copy report**. |
 | Guide | What Yoga, Meditation, Mindfulness and Zen do at your rank. |
 | HUD | The on-screen panels. |
-| Settings | The same options as the settings page. |
+| Settings | The Autopilot options, applied as you click, with some that are only here (supply preferences, idle training goals). |
 
 Food gets its own tooltip: fresh, stale or rotten and when it turns, cooking and burning times, and what eating it does to this survivor. Hover Lifestyle's Zen or Mindfulness moodle for a live countdown, and Strength or Fitness in the Skills pane for when going untrained next costs XP.
 
@@ -109,12 +111,12 @@ Nothing in Logistics pauses the game or changes its speed. A job gives way to Au
 
 ## Defense
 
-Defense watches every zombie the client knows about, and when it takes over it fights, runs, hides, shelters, climbs, uses windows and doors, and tends to its weapon and wounds.
+Defense watches the zombies that matter around you, and when it takes over it fights, runs, hides, shelters, climbs, uses windows and doors, and tends to its weapon and wounds.
 
 - **Insert** takes control at once and gives it back. Holding a movement key (1.5 seconds by default) or aiming gives it back too. A status line says what Defense is doing, and a ring on the ground shows where the zombies are.
 - **Automatic takeover:** never, when you are asleep or away, when busy, sitting or idle (default), or on any danger. It never takes over while you drive.
 - **Fight back:** never, only when cornered, winnable fights (default), or clear the area.
-- It does its thinking in small slices with a short share of each frame, so a crowd of zombies does not stall the game.
+- It plans in small slices within a per-frame time budget so that it does not freeze the game. It picks the safest option it finds, but a bite can still happen when every option is bad.
 
 ## Map
 
@@ -123,13 +125,13 @@ Defense watches every zombie the client knows about, and when it takes over it f
 - **Routes and trips.** Multi-stop routes on the street graph, turn rules, fuel and daylight checks, a trip strip while driving, vehicle memory, and learned pace and fuel use.
 - Places and routes can be exported and imported as text files.
 
-Nothing leaves your computer, and no account or character name is read.
+Map keeps its data on your computer, sends nothing to a server and reads no account or character name. Besides the key you can set, **Ctrl+F** on the world map opens the search.
 
 ## Lifestyle: Hobbies, multiplayer and your data
 
-- **Lifestyle: Hobbies is optional.** It is needed only for Yoga and Meditation training and the Mindfulness features. No Lifestyle files are bundled. Tested on 42.22.2 with Lifestyle 0.4.0.3.
+- **Lifestyle: Hobbies is optional.** It is needed for Yoga and Meditation training, the Mindfulness features, and Autopilot's toilet and hygiene care. No Lifestyle files are bundled. Tested on 42.22.2 with Lifestyle 0.4.0.3.
 - **Client side.** Servers that do not list Second Nature are fine; see Install for the one shared file.
-- **Saved data and logs** are on your computer, in `Zomboid/Lua/SecondNature/` (settings are in the game's `Zomboid/Lua/ModOptions.ini`). Each module keeps its files in its own folder there; logs are under `log/<module>/`, and Autopilot's are still `autopilot/log-N.txt`. Nothing is sent anywhere. If something goes wrong, the **Log** tab's **Copy report** puts the current state and recent events on the clipboard.
+- **Saved data and logs** are on your computer, in `Zomboid/Lua/SecondNature/` (settings are in the game's `Zomboid/Lua/ModOptions.ini`). Each module keeps its files in its own folder there; logs are under `log/<module>/`, and Autopilot's are still `autopilot/log-N.txt`. Second Nature sends nothing of its own to a server. The one thing shared is a marker on a stove Autopilot is cooking on, so two players on a server do not both switch it. A copy of each survivor's values is also kept in the game's save, as mod data the mod never transmits. If something goes wrong, the **Log** tab's **Copy report** puts the current state and recent events on the clipboard.
 
 ## More
 

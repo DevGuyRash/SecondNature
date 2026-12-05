@@ -4,14 +4,14 @@ Second Nature is one mod that looks after your survivor and your loot, in four m
 Looks after your survivor while you play or step away, and trains skills.
 [list]
 [*][b]Care.[/b] Eats, drinks, treats wounds, rests, sleeps and fetches what it needs from nearby containers, then returns what it borrowed.
-[*][b]First aid.[/b] Treats wounds most dangerous first, fetches what each needs, washes or boils dirty bandages. One click from the Body tab or the Health tab.
-[*][b]Cooking.[/b] Cooks raw food on a stove, oven, microwave, grill or a fire it lights, and takes it out before it burns. Autocook watches any oven or microwave.
+[*][b]First aid.[/b] Treats wounds most dangerous first, fetches what each needs, washes dirty bandages and sterilizes clean ones. One click from the Body tab or the Health tab.
+[*][b]Cooking.[/b] Cooks raw food on a stove, oven, microwave, grill or a fire it lights, and makes dishes from recipes. Autocook watches an oven or microwave you start from its menu or switch on with raw food inside, takes food out when cooked and switches it off when it can, before it burns.
 [*][b]Training.[/b] With Lifestyle: Hobbies, Yoga and Meditation to level 10 with its own actions and XP. Also Reloading and reaching a Mindfulness or Zen tier.
 [*][b]Looks ahead.[/b] Shows how long known food and drink last and warns you as you leave.
-[*][b]Danger in degrees.[/b] Chased or on fire: hands off. A zombie in view: it stays put but still eats, drinks and bandages.
+[*][b]Danger in degrees.[/b] Chased or on fire: hands off. A zombie in view: it stays put but still eats, drinks and bandages. [b]Away, with zombies close, it logs off by default[/b] (saves and quits, or disconnects on a server); you can choose to hide first or only keep still.
 [*][b]Window and HUD.[/b] Press [b]0[/b] for the window: Now, Body, Supplies, Kitchen, Log, Guide, HUD, Settings. An on-screen Vitals panel and body figure show every stat, moodle and skill, with wound badges.
-[*][b]Rejoin.[/b] Rejoins your last server after a countdown you can cancel. Never after a kick or ban.
-[*][b]Never quietly gives up.[/b] Only Stop or death ends it, and it carries on after you load in.
+[*][b]Rejoin.[/b] Rejoins your last server after a countdown you can cancel. Not after a ban, a kick that is not a restart, or a wrong password; restart and update kicks are retried.
+[*][b]Carries on.[/b] A job you left running starts again when you load in. It ends on Stop, on death, or when it cannot continue; the Log tab says why.
 [/list]
 Right-click the ground, open Lifestyle's Wellness menu and choose Second Nature. Without Lifestyle, right-click your survivor.
 
@@ -26,10 +26,10 @@ Right-click the ground, open Lifestyle's Wellness menu and choose Second Nature.
 
 [h2]Defense[/h2]
 [list]
-[*][b]Keeps your survivor unbitten.[/b] It fights, runs, hides, shelters, climbs and uses windows and doors, on a key or by itself.
-[*][b]Insert[/b] takes control and gives it back. Holding a movement key or aiming gives it back too. A status line and a ground ring show what it sees.
+[*][b]Works to keep your survivor unbitten.[/b] It fights, runs, hides, shelters, climbs and uses windows and doors, on a key or by itself.
+[*][b]Insert[/b] takes control and gives it back. Holding a movement key or aiming gives it back too. A status line and a ground ring show what it sees. It can still be overwhelmed.
 [*][b]Automatic takeover[/b] when you are asleep or away, busy or idle, or on any danger. Never while you drive. You choose how hard it fights back.
-[*][b]Never stalls the game.[/b] It works in small slices with a short share of each frame, even with a crowd of zombies.
+[*][b]Light on the frame.[/b] It plans in small slices within a per-frame time budget so that it does not freeze the game.
 [/list]
 
 [h2]Map[/h2]
@@ -41,14 +41,14 @@ Right-click the ground, open Lifestyle's Wellness menu and choose Second Nature.
 [/list]
 
 [h2]Settings and key bindings[/h2]
-Module switches at the top, then Look, then a section for each module. Every key binding is here. Defaults: [b]0[/b] Autopilot window, [b]F7[/b] Logistics job, [b]Insert[/b] Defense. The Map key and the HUD key are unassigned.
+Module switches at the top, then Look, then a section for each module. Every key binding you can set is here; Map's [b]Ctrl+F[/b] on the world map also opens its search. Defaults: [b]0[/b] Autopilot window, [b]F7[/b] Logistics job, [b]Insert[/b] Defense. The Map key and the HUD key are unassigned.
 
 [h2]Requirements and multiplayer[/h2]
-Project Zomboid Build 42.22+. Yoga, Meditation and Mindfulness also need [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858]Lifestyle: Hobbies by Angry[/url] with Wellness enabled; everything else works without it. Tested on 42.22.2 with Lifestyle 0.4.0.3. No Lifestyle files are bundled.
+Project Zomboid Build 42.22+. Yoga, Meditation, Mindfulness and Autopilot's toilet and hygiene care also need [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858]Lifestyle: Hobbies by Angry[/url] with Wellness enabled; everything else works without it. Tested on 42.22.2 with Lifestyle 0.4.0.3. No Lifestyle files are bundled.
 
 Client Lua plus one small shared file (door and car actions that re-check on a server). It needs no server setup. On a server it should normally be in the mod list (LuaBuddy loads it without the re-check). The server's rules apply.
 
 [h2]Your data[/h2]
-Settings, saved data and logs stay on your computer, in Zomboid/Lua/SecondNature/. Nothing is sent anywhere. For a problem, use Copy report in the Log tab.
+Saved data and logs stay on your computer, in Zomboid/Lua/SecondNature/; settings are in the game's Zomboid/Lua/ModOptions.ini. Second Nature sends nothing of its own to a server except a marker on a stove Autopilot is cooking on, so two players do not both switch it. For a problem, use Copy report in the Log tab.
 
 Mod ID: SecondNature. Servers: Mods=SecondNature, with this item in WorkshopItems.

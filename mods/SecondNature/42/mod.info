@@ -1,6 +1,6 @@
 name=Second Nature
 id=SecondNature
 loadModAfter=LifestyleHobbies
-description=Second Nature is one client mod with four modules you can switch off: Autopilot looks after your survivor, Logistics moves and stores your loot, Defense keeps zombies off them, and Map adds search, routes and memory to the world map.
+description=Second Nature is one client mod with four modules you can switch off: Autopilot looks after your survivor, Logistics moves and stores your loot, Defense fights, runs and hides to keep your survivor unbitten, and Map adds search, routes and memory to the world map.
 modversion=1.0.0
 versionMin=42.22

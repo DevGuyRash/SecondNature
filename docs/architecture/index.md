@@ -99,7 +99,7 @@ The four former mods each built something the others needed. In the merged desig
 | Shared service | Built from | Used by |
 |---|---|---|
 | Threat picture (`Core/Safety/Threat`): every zombie's position, class, pursuit and time to contact, and whether the character has seen it | Defense's sensing and threat model | Autopilot's danger checks and outdoor gates, Logistics' pause rules, Defense's planner; Map's quiet-route sightings take only zombies the character has seen |
-| Safety ladder (`Core/Safety/Ladder`): pause, hide, defend, log off | Autopilot's shelter ladder | Every job. Defense adds "fight or flee" as a rung, so jobs can hand the survivor to it instead of only stopping |
+| Safety ladder (`Core/Safety/Ladder`): pause, hide, defend, log off | Autopilot's shelter ladder | Every job. Defense registers "fight or flee" as a rung (200), so jobs hand the survivor to it instead of only stopping or logging off |
 | Control (`Core/Body/Control`): one owner of the survivor at a time | Defense's take and give back, Autopilot's queue ownership | All features: only the owner moves the survivor or sets its gait |
 | World memory (`Core/World/Memory`): what was seen in which container, labels, empty verdicts, each record marked seen, set by the player, or hinted | Map's container memory, Logistics' labels, Autopilot's scout memory | Item finding for Autopilot's supply trips and Logistics' jobs; Map's search and saved memory use only what was seen |
 | Places and buildings (`Core/World`): rooms, floors, buildings, ways in | Logistics' place graph (Autopilot had a copy), Map's building index, Defense's entries | Every feature |
@@ -133,7 +133,7 @@ The design above is being built in small slices, each landing on `main` with pas
 | Core Items and World shared by Autopilot and Logistics | not yet |
 | Core Safety | landed |
 | Defense on the core: per-frame planning budget, relevant zombies only, core-only logging, the module contract | landed |
-| Fight or flee as a rung of the safety ladder | not yet |
+| Fight or flee as a rung of the safety ladder | landed: `Defense/Rung.lua` registers `defense.fight` (order 200); Autopilot's "If zombies come while you are away" gains "Fight or flee first" (the default; Log off with Defense off) |
 | Map on the core (search, routes and trips, its memory kept per world) | landed |
 | World memory with provenance and buildings and ways in shared with the other modules | not yet |
 | One tooltip | not yet |

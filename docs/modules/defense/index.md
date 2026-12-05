@@ -2,13 +2,23 @@
 
 Defense keeps the survivor unbitten. It watches every zombie the client knows about, and when it takes over (on a key, or when the player is away, busy or asleep and danger comes) it fights, runs, hides, shelters, climbs, uses windows and doors, and tends to its weapon and wounds. It plays every option forward under worst-case and usual rules and picks the safest. Zombies that are far and have not noticed the survivor are counted, not simulated.
 
-Its picture of the zombies is the core's [threat picture](../../core/index.md#safety-zombies-and-the-ladder), which every module reads. Fight or flee as a rung of the safety ladder (so jobs hand the survivor to Defense instead of only stopping) is the next slice; until then Defense takes the survivor on its own trigger.
+Its picture of the zombies is the core's [threat picture](../../core/index.md#safety-zombies-and-the-ladder), which every module reads. Fight or flee is also a [rung of the safety ladder](#the-fight-or-flee-rung), so jobs hand the survivor to Defense instead of only stopping or logging off.
 
 ## What the player sees
 
 - The key (`defense.toggleKey`, Insert by default) takes control at once and gives it back. Holding a movement key (1.5 s by default) or aiming gives it back too. The status line at the top of the screen says what Defense is doing and how to take control back; the threat ring on the ground shows where the zombies are.
 - Automatic takeover: never, when the player is asleep or away, when busy, sitting or idle (the default), or on any danger. It never takes over while the player drives.
 - Fight back: never, only when cornered, winnable fights (the default), or clear the area.
+
+## The fight-or-flee rung
+
+`Defense/Rung.lua`, registered from `Feature.install` as `defense.fight` (order 200, `control = "defense"`; a switched-off Defense registers nothing and the ladder is Autopilot's alone). It is the ladder's second step: after Autopilot's pause (100), before hiding (300) and logging off (400).
+
+- **When it is asked.** Danger while nobody is at the controls (the core's presence is not "present"), the work running (Autopilot's "If zombies come while you are away" is "Fight or flee first", the default) wants it, and Defense's own "Automatic takeover" is not "Never". The pause rung comes first and keeps still for work that is still while the zombies are only in view, so Defense is reached when the ladder would otherwise hide or log off: zombies close, or work on the move or outdoors.
+- **What it does.** The ladder claims the survivor for Defense at its priority (Autopilot's care and Logistics' jobs yield to it: their batches and claims are refused while it holds the survivor, and the update is Defense's, so Autopilot's work is paused) and the rung engages the controller (`Controller.engage`): the ordinary engaged behaviour, under the per-frame budget above. A survivor Defense had already taken on its own trigger is adopted the same way, so that the ladder gives it back; one taken on the key is the player's and is never given back by the ladder.
+- **Holding.** While Defense's own picture still shows a threat (or a zombie down within four tiles) the rung holds whatever the game's counts say: a chase reads clear for a moment now and then.
+- **Giving back.** When the danger is clear the ladder releases the claim and Defense stands down (`Controller.release`: its auto-walk, gait and queued actions are undone); Autopilot's work goes on after its quiet spell.
+- **Moving on.** When Defense's plan of the whole picture finds no option safe even at the worst (`Planner.decide`: `safe` false for the best option, a plan that is not the provisional one made meanwhile and not a place to hide from zombies that have not noticed) for a second (`Rung.UNSAFE_S`), the rung cannot act: the survivor is let go and the ladder goes on to hide or log off. Defense then holds off its own takeover of an absent player until the danger is clear, so that it does not take the survivor back; the next danger starts afresh. A moving car (never taken over) and a refused claim (the player's own input, another automation mod) make the rung unable too.
 
 ## Not stalling the game
 
@@ -35,6 +45,7 @@ Defense claims the survivor through `Core/Body/Control` at its own priority (abo
 | File | Does | Built from |
 |---|---|---|
 | `Feature.lua`, `Options.lua` | the declaration and install; the settings schema and the per-think read of the values | the former entry file and `Options` |
+| `Rung.lua` | its rung of the core's safety ladder: when it applies, the engage and give-back, the judgement that every option is unsafe | new |
 | `Controller.lua` | one controller per local survivor: takes and gives back control (`Core/Body/Control`), reclaim by the player's input (`Core/Body/Presence`), the think step on each new picture, the engaged frame | `Controller` |
 | `Tactics.lua`, `Fight.lua`, `Motor.lua` | carrying out the plan: evade, hide, window, climb, tie, throw, shelter, car, chores; close combat and the weapon search; moving and queueing through `Control` and `Actions` | same names |
 | `Planner.lua`, `Rollout.lua`, `Brain.lua`, `Sim.lua`, `Combat.lua`, `Route.lua`, `Climb.lua`, `Gait.lua`, `Trigger.lua`, `Score.lua`, `Tuned.lua` | the pure decision code, played forward in a coarse world and a fine one | same names |
@@ -59,4 +70,4 @@ Not fixed by this change: the fight flip-flop, the weapon re-search, and resting
 
 ## Testing
 
-`tests/defense/` has the former unit suites on the module, `budget.lua` (the 200-zombie scene), `controller.lua` and `module.lua` (the contract); `tests/defense/arena/` the arena (whole fights in a hermetic model of the engine's combat, every scenario at or above its recorded survival: LuaJIT in the portable lane when `luajit` is installed, the game's interpreter in the native lane); `tools/lab/` the Rust lab (`sn-lab`: the game's facts, calibration, tuning, scenarios and real-game sessions). See [testing](../../testing/index.md).
+`tests/defense/` has the former unit suites on the module, `budget.lua` (the 200-zombie scene), `controller.lua` and `module.lua` (the contract), `rung.lua` (the ladder with Defense on and off: order, hand-over, give-back, moving on when every option is unsafe, with the real planner's judgement of a ring of sprinters); `tests/defense/arena/` the arena (whole fights in a hermetic model of the engine's combat, every scenario at or above its recorded survival: LuaJIT in the portable lane when `luajit` is installed, the game's interpreter in the native lane); `tools/lab/` the Rust lab (`sn-lab`: the game's facts, calibration, tuning, scenarios and real-game sessions). See [testing](../../testing/index.md).

@@ -4,7 +4,7 @@ Autopilot looks after the survivor while the player plays or is away, and trains
 
 - **Care**: eats, drinks, treats wounds, rests, sleeps, keeps warm and clean, and fetches what it needs from nearby containers, returning what it borrowed.
 - **Training**: plans that train skills one after another or in turns, with the activities each skill needs (crafting, mechanics, reloading, exercise, chores, first aid practice and more), reading skill books at the right time.
-- **Safety**: when danger comes while the player is away, it climbs the [safety ladder](../../core/index.md#safety-zombies-and-the-ladder): pause, hide, hand over to Defense, log off.
+- **Safety**: when danger comes while the player is away, it climbs the [safety ladder](../../core/index.md#safety-zombies-and-the-ladder): pause, hand over to Defense (fight or flee, when Defense is on and "If zombies come while you are away" is "Fight or flee first", the default), hide, log off. Defense holds the survivor while it fights, so Autopilot's work (and Logistics' jobs) pause and carry on once the zombies are gone; when Defense judges that it cannot keep the survivor safe, the ladder goes on to hiding or logging off. With Defense off "Fight or flee first" is Log off, exactly.
 - **Window and HUD**: the Second Nature window (now, body, supplies, kitchen, log, guide, HUD, settings) and the vitals and body HUD.
 - **Rejoin**: rejoins the last server after a disconnect.
 

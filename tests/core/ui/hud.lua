@@ -609,6 +609,29 @@ test("settings come through the caller's load once per survivor and go out throu
     eq(Hud.get(0, "lock"), true, "the setting holds in memory")
 end)
 
+test("several settings saved once, and the caller told when a save holding them has ended well", function()
+    local ends = {}
+    Hud.configure({ save = function(num, values, done)
+        local copy = {}
+        for k, v in pairs(values) do copy[k] = v end
+        ends[#ends + 1] = { values = copy, done = done }
+    end })
+    local told = 0
+    Hud.setMany(0, { { "lock", true }, { "hold", 400 }, { "mod.vitals.w", 350 } }, function() told = told + 1 end)
+    eq(#ends, 1, "one save for all of them")
+    eq(ends[1].values.lock, true, "the lock is in it")
+    eq(ends[1].values["mod.vitals.w"], 350, "and the width")
+    eq(ends[1].values.hold, nil, "a default is saved as nothing")
+    -- The caller replaced that save with a newer one (another change): the first ends badly, the newer holds the values too.
+    Hud.set(0, "opacity", 0.5)
+    ends[1].done(false)
+    eq(told, 0, "a save that did not end well tells nothing")
+    ends[2].done(true)
+    eq(told, 1, "the newer save that ended well does")
+    Hud.set(0, "opacity", 0.6)
+    eq(ends[3].done, nil, "nothing waits any more")
+end)
+
 test("a piece's own look, its background, its status on the title bar and the hint under a frame without one", function()
     Hud.configure({ look = function() return { bg = { r = 0.1, g = 0.2, b = 0.3, a = 0.5 }, accent = { r = 0, g = 1, b = 0 } } end })
     local status = "All well"
@@ -783,7 +806,7 @@ test("install puts the events in once: frames come with a player, go with their 
     eq(#D.ui, 0, "the dead survivor's frames go")
 end)
 
-test("Hide this panel can be undone: showing the piece, or the HUD key, brings it back", function()
+test("Hide this panel can be undone by showing the piece; the HUD key's show-again leaves it hidden", function()
     Hud.piece("mod", "vitals", vitals())
     Hud.piece("mod", "figure", figure())
     Hud.sync(players[0])
@@ -793,14 +816,16 @@ test("Hide this panel can be undone: showing the piece, or the HUD key, brings i
     Hud.show(players[0], "mod.vitals")
     check(Hud.frame(0, "mod.vitals") ~= nil, "shown by the module turning the piece on")
     eq(lastSave()["mod.vitals.hidden"], nil, "and the hiding is forgotten")
-    -- The HUD key: hide all, show all; a piece hidden from its menu comes back with the rest.
+    -- The HUD key: hide all, show again; a piece hidden from its own menu stays hidden.
     menu = rightClick(Hud.frame(0, "mod.figure"))
     menu:select(D.option(menu, "Hide this panel"))
     Hud.toggle(players[0])
     eq(#D.ui, 0, "the HUD key hides everything")
     Hud.toggle(players[0])
-    eq(#Hud.frames(0), 2, "and shows everything, the piece hidden from its menu included")
-    -- A module's own switch for the piece turning it on also lifts the HUD key's hiding.
+    check(Hud.frame(0, "mod.vitals") ~= nil, "and shows again what it hid")
+    check(Hud.frame(0, "mod.figure") == nil, "but not the piece hidden from its own menu")
+    eq(lastSave()["mod.figure.hidden"], true, "whose hiding is kept")
+    -- A module's own switch for the piece turning it on brings it back and also lifts the HUD key's hiding.
     Hud.toggle(players[0])
     Hud.show(players[0], "mod.figure")
     check(Hud.frame(0, "mod.figure") ~= nil, "a piece shown while the HUD key had hidden all")

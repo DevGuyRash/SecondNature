@@ -30,7 +30,7 @@ Use the directory containing `projectzomboid.jar` and `jre64/bin/java` for `--ga
 
 To check the Train Reload handoff, add `--autoall /path/to/workshop/mods/AutoAll/42/media/lua/client` to that command. The check runs Auto All's installed reload scheduler and the game's timed-action queue in Lua 5.1 with a simulated survivor and inventory.
 
-Supplying the game also runs `tests/stock_queue.lua` against its unmodified queue and base action Lua. The Java character stack in that check is a double; this distinguishes stock Lua handoff behavior from an in-game playtest.
+Supplying the game also runs `tests/core/body/stock_actions.lua` against its unmodified queue and base action Lua. The Java character stack in that check is a double; this distinguishes stock Lua handoff behavior from an in-game playtest.
 
 Each Lua suite runs in a fresh installed Kahlua environment. The core suite can load Lifestyle's actual menu, action, and hidden-skill Lua. The water and fluid-transfer suites use the game's `media` reference root and execute the installed `ISTakeWaterAction.lua` and native fluid wrappers and transfer action respectively. Character, inventory, world, fluid storage, and network receivers remain explicit boundaries in these checks. Real client journeys are still required for rendering, server round trips, and actual resource movement.
 

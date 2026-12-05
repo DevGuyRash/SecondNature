@@ -341,6 +341,46 @@ do
 end
 print("PASS a mod that wraps at game start stays outside Second Nature's wrapper")
 
+-- What the core's lasting handlers would do for Autopilot, watched: its panels asked whether they show (the Vitals panel
+-- reads its setting), its food section asked about an item, its cards drawn. With the module on they are asked (so the
+-- watch sees them); once it is off they must not be.
+local D = assert(loadfile("tests/core/body/double.lua"))()
+local survivor = D.player()
+local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
+local FoodHover = require "SecondNature/Autopilot/FoodHover"
+local watched = { panel = 0, food = 0, drawn = 0 }
+do
+    local get, lines, isBait = HudSettings.get, FoodHover.lines, FoodHover.isBait
+    HudSettings.get = function(...) watched.panel = watched.panel + 1 return get(...) end
+    FoodHover.lines = function(...) watched.food = watched.food + 1 return lines(...) end
+    FoodHover.isBait = function(...) watched.food = watched.food + 1 return isBait(...) end
+end
+UIFont = UIFont or { Small = "small", Medium = "medium", Large = "large" }
+function getRenderer()
+    local function count() watched.drawn = watched.drawn + 1 end
+    return { renderRect = count, renderline = count }
+end
+function getTextManager() return { DrawString = function() watched.drawn = watched.drawn + 1 end, MeasureStringX = function() return 10 end,
+    getFontHeight = function() return 12 end, DrawStringRight = function() watched.drawn = watched.drawn + 1 end } end
+function getPlayerScreenLeft() return 0 end
+function getPlayerScreenTop() return 0 end
+function getPlayerScreenWidth() return 1280 end
+function getPlayerScreenHeight() return 900 end
+local food = { kind = "Food" }
+local Sections = require "SecondNature/Core/UI/Tooltip/Sections"
+local Hud = require "SecondNature/Core/UI/Hud"
+pcall(Hud.sync, survivor)   -- (asked first; the frame itself needs the game's UI, which this suite does not have)
+Sections.groups(food, survivor, {})
+if watched.panel == 0 then error("with Autopilot on, its panel is asked whether it shows") end
+if watched.food == 0 then error("with Autopilot on, its food section is asked about food") end
+Hud.remove(0)
+-- A card Autopilot left (a job that ended), drawn while it is on; it is still waiting when the module is switched off.
+getSpecificPlayer = function(num) return num == 0 and survivor or nil end
+require("SecondNature/Core/UI/Toast").show(0, { brand = "Second Nature", title = "Practicing Yoga" })
+fire("OnPostUIDraw")
+if watched.drawn == 0 then error("with Autopilot on, its card is drawn") end
+getSpecificPlayer = function() return nil end
+
 -- Switched off again at the next world: its handlers go, its wrappers pass straight through ---------------------------
 Boot.switch = function() return false end   -- (every module off: this suite is Autopilot's; the others have tests/logistics/module_contract.lua)
 fire("OnInitWorld")
@@ -349,7 +389,26 @@ c = counts()
 -- which its panels are pieces of) are the runtime's, not the module's: they stay, and draw nothing of a module that is off.
 local stays = { OnGameStart = 4, OnDisconnect = 1, OnPostUIDraw = 1, OnCreatePlayer = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], (started[name] or 0) + (stays[name] or 0), "switched off again: " .. name) end
-print("PASS switching the module off takes its handlers out")
+-- Those that stay act for nobody that is off: a survivor made, a world started, frames drawn, the survivor dying and the
+-- connection ending make no panel of Autopilot's, draw no card, and the item tooltip never asks Autopilot's food section.
+do
+    watched.panel, watched.food, watched.drawn = 0, 0, 0
+    getSpecificPlayer = function(num) return num == 0 and survivor or nil end
+    fire("OnCreatePlayer", 0, survivor)
+    fire("OnGameStart")
+    for _ = 1, 3 do fire("OnPostUIDraw") end
+    eq(#Hud.frames(0), 0, "switched off: no panel of Autopilot's is made")
+    eq(watched.panel, 0, "switched off: its panels are not even asked")
+    eq(watched.drawn, 0, "switched off: no card is drawn")
+    eq(#require("SecondNature/Core/UI/Toast").queue(0), 0, "switched off: no card waits")
+    eq(#Sections.groups(food, survivor, {}), 0, "switched off: the item tooltip has nothing of Autopilot's")
+    eq(watched.food, 0, "switched off: its food section is not asked")
+    fire("OnPlayerDeath", survivor)
+    fire("OnDisconnect")
+    eq(watched.panel + watched.food + watched.drawn, 0, "switched off: death and disconnect do nothing of Autopilot's")
+    getSpecificPlayer = function() return nil end
+end
+print("PASS switching the module off takes its handlers out, and the core's that stay do nothing for it")
 
 -- Autopilot and Defense booted together (the default): one body, one owner ---------------------------------------------------
 -- Expected: Defense (priority 300) outranks Autopilot's care (200) and displaces it; Autopilot's batches and its walks are

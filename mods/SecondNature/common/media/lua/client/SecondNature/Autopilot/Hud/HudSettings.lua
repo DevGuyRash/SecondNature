@@ -184,36 +184,55 @@ end
 
 -- Settings saved before the frames were the core's: what belongs to them moves there once (a place kept in pixels
 -- becomes a share of the survivor's screen, a separated figure stays separated). Settings from before 0.9 had one
--- background for both panels: the figure's starts from it.
+-- background for both panels: the figure's starts from it. Nothing moves before the core keeps its settings (Boot gives it
+-- their file), and this file lets go of what moved only once the core's save of it has ended well.
+local migrating = {}   -- player number -> true while what moved waits for the core's save
+
 local function migrate(playerNum, store)
-    if (tonumber(store.settings) or 0) >= 3 then return store end
+    if (tonumber(store.settings) or 0) >= 3 or migrating[playerNum] then return store end
+    local Hud = core()
+    if not Hud.configured then return store end
     if store.settings == nil and store.bodyOpacity == nil and type(store.opacity) == "number" then store.bodyOpacity = store.opacity end
-    local Hud, moved = core(), false
-    for key in pairs(frame) do
-        if store[key] ~= nil then setFrame(playerNum, key, store[key]); store[key], moved = nil, true end
+    local moves, retired = {}, {"dock", "dockSide"}
+    for key, coreKey in pairs(frame) do
+        if store[key] ~= nil then
+            local entry, value = byKey[key], store[key]
+            if entry and value == entry.default then value = nil end
+            moves[#moves + 1], retired[#retired + 1] = {coreKey, value}, key
+        end
     end
     local left, top, width, height = Hud.screen(playerNum)
     for _, kind in ipairs({"vitals", "body"}) do
         local x, y = tonumber(store[kind .. ".x"]), tonumber(store[kind .. ".y"])
         if x and y and width > 0 and height > 0 then
-            Hud.set(playerNum, "autopilot." .. kind .. ".x", math.floor((x - left) / width * 1000000 + 0.5) / 1000000)
-            Hud.set(playerNum, "autopilot." .. kind .. ".y", math.floor((y - top) / height * 1000000 + 0.5) / 1000000)
-            moved = true
+            moves[#moves + 1] = {"autopilot." .. kind .. ".x", math.floor((x - left) / width * 1000000 + 0.5) / 1000000}
+            moves[#moves + 1] = {"autopilot." .. kind .. ".y", math.floor((y - top) / height * 1000000 + 0.5) / 1000000}
         end
-        store[kind .. ".x"], store[kind .. ".y"] = nil, nil
+        retired[#retired + 1], retired[#retired + 1] = kind .. ".x", kind .. ".y"
     end
-    if store.dock == false then Hud.set(playerNum, "autopilot.body.dock", "none")
-    elseif store.dockSide == "left" then Hud.set(playerNum, "autopilot.body.dock", "autopilot.vitals|left") end
-    moved = moved or store.dock ~= nil or store.dockSide ~= nil
-    store.dock, store.dockSide, store.settings = nil, nil, 3
-    if moved then pcall(Store.save, file(playerNum), store) end
+    if store.dock == false then moves[#moves + 1] = {"autopilot.body.dock", "none"}
+    elseif store.dockSide == "left" then moves[#moves + 1] = {"autopilot.body.dock", "autopilot.vitals|left"} end
+    local function retire()
+        for _, key in ipairs(retired) do store[key] = nil end
+        store.settings, migrating[playerNum] = 3, nil
+    end
+    if #moves == 0 then retire() return store end
+    migrating[playerNum] = true
+    Hud.setMany(playerNum, moves, function()
+        retire()
+        pcall(Store.save, file(playerNum), store)
+    end)
     return store
 end
 
 function HudSettings.store(playerNum)
     playerNum = playerNum or 0
-    stores[playerNum] = stores[playerNum] or migrate(playerNum, load(playerNum))
-    return stores[playerNum]
+    local store = stores[playerNum]
+    if not store then
+        store = load(playerNum)
+        stores[playerNum] = store
+    end
+    return migrate(playerNum, store)
 end
 
 function HudSettings.save(playerNum)
@@ -546,6 +565,6 @@ function HudSettings.tones(playerNum)
         muted = Theme.colors.dim}
 end
 
-function HudSettings.forget() stores, looks = {}, {} end
+function HudSettings.forget() stores, looks, migrating = {}, {}, {} end
 
 return HudSettings

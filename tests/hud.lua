@@ -22,7 +22,7 @@ local Theme = require "SecondNature/Core/UI/Theme"
 local CoreHud = require "SecondNature/Core/UI/Hud"
 local frames = {}
 CoreHud.configure({load = function(num) return frames[num] end,
-    save = function(num, values) local copy = {} for k, v in pairs(values) do copy[k] = v end frames[num] = copy end})
+    save = function(num, values, done) local copy = {} for k, v in pairs(values) do copy[k] = v end frames[num] = copy if done then done(true) end end})
 local function hudFrames(n) return frames[n or 0] or {} end
 
 do

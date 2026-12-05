@@ -7,7 +7,7 @@ SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 SecondNatureContractHarnessOnly = nil
 local T, C = SecondNatureTest, SecondNatureTest.controller
-for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISButton", "ISContextMenu", "ISToolTip", "ISToolTipInv"}) do package.loaded["ISUI/" .. name] = true end
+for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISPanelJoypad", "ISButton", "ISContextMenu", "ISToolTip", "ISToolTipInv", "ISLabel", "ISRichTextPanel", "ISTextEntryBox"}) do package.loaded["ISUI/" .. name] = true end
 package.loaded["PZAPI/ModOptions"] = true
 package.loaded["ISMeditation/ZenWellnessContextMenu"] = true
 package.loaded["XpSystem/ISUI/ISCharacterInfo"] = true
@@ -67,6 +67,11 @@ function Widget:drawRect() end
 function Widget:drawRectBorder() end
 function Widget:drawTextureScaledAspect() end
 function Widget:setWantKeyEvents(v) self.wantsKeys = v end
+function Widget:instantiate() if not self.created and self.createChildren then self.created = true; self:createChildren() end end
+function Widget:noBackground() self.background = false end
+function Widget:isReallyVisible() return self.visible and (not self.parent or self.parent:isReallyVisible()) end
+function Widget:isMouseOver() return false end
+function Widget:drawTextCentre() end
 local drawn
 function Widget:drawText(text, x, y, _, _, _, _, font)
     if drawn then drawn[#drawn + 1] = {text=text, left=x, right=x + getTextManager():MeasureStringX(font, text), y=y, width=self.width} end
@@ -75,6 +80,7 @@ function Widget:drawTextRight(text, x, y, _, _, _, _, font)
     if drawn then drawn[#drawn + 1] = {text=text, left=x - getTextManager():MeasureStringX(font, text), right=x, width=self.width} end
 end
 ISPanel = Widget:derive("ISPanel")
+ISPanelJoypad = ISPanel:derive("ISPanelJoypad")
 ISButton = Widget:derive("ISButton")
 function ISButton:new(x, y, w, h, title, target, callback)
     local o = Widget.new(self, x, y, w, h)
@@ -155,6 +161,8 @@ function ISContextMenu.get() lastMenu = ISContextMenu:new(); return lastMenu end
 function ISContextMenu:addSubMenu(option, menu) option.subOption = menu.id end
 function ISContextMenu:getSubMenu(id) return menus[id] end
 function ISContextMenu:setOptionChecked(option, value) option.checkMark = value end
+function ISContextMenu:bringToTop() end
+function ISContextMenu:hideAndChildren() self.hidden = true end
 
 -- What the screen drew: rectangles with the colour they used.
 local rects
@@ -309,9 +317,7 @@ end
 -- A refused tier goal leaves the Start list and the menus standing ------------------
 do
     assert(Jobs.tiers(p0 or T.playerNew(), {}, "nothing")[1] == nil, "no goal job for a skill: no tiers, no error")
-    local menu = ISContextMenu:new()
-    Jobs.fillTiers(menu, nil, {})
-    assert(#menu.options == 0)
+    assert(#Jobs.tierEntries({}) == 0)
     passed("a missing tier goal job is skipped, not thrown over")
 end
 
@@ -468,14 +474,14 @@ do
     for _, case in ipairs(cases) do
         window.status = {active=true, mode=case[1], cycle=case[2], progress=progress}
         local drawn = {}
-        function window.strip:drawRect(x, y, w, h, a, r, g, b) drawn[#drawn + 1] = {x=x, y=y, w=w, h=h, r=r, g=g, b=b} end
-        window.strip:prerender()
+        function window.window.strip:drawRect(x, y, w, h, a, r, g, b) drawn[#drawn + 1] = {x=x, y=y, w=w, h=h, r=r, g=g, b=b} end
+        window.window.strip:prerender()
         local colour, expected = case[4], case[3]
-        assert(drawn[1].w == 3 and drawn[1].h == window.strip.height and same(drawn[1], colour[1], colour[2], colour[3]), case[1] .. " stripe")
+        assert(drawn[1].w == 3 and drawn[1].h == window.window.strip.height and same(drawn[1], colour[1], colour[2], colour[3]), case[1] .. " stripe")
         local fill
-        for _, rect in ipairs(drawn) do if rect.y == window.strip.height - 3 and rect.h == 3 then fill = rect end end
+        for _, rect in ipairs(drawn) do if rect.y == window.window.strip.height - 3 and rect.h == 3 then fill = rect end end
         if expected then
-            assert(fill and fill.w == (window.strip.width - 3) * progress[expected].fraction and same(fill, colour[1], colour[2], colour[3]),
+            assert(fill and fill.w == (window.window.strip.width - 3) * progress[expected].fraction and same(fill, colour[1], colour[2], colour[3]),
                 case[1] .. " fills " .. expected)
         else
             assert(fill == nil, case[1] .. " has no skill bar")

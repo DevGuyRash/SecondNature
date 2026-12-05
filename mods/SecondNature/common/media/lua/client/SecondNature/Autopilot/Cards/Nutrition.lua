@@ -256,7 +256,7 @@ local function macros(s, rows)
             low = r.low, high = r.high, value = amount, zones = zones, marks = marks,
             color = tone == colors.dim and colors.text or tone, rightSpans = value(m),
             -- A food that adds none of it leaves no hollow marker.
-            ghost = add and add ~= 0 and math.max(r.low, math.min(r.high, amount + add)) or nil, tip = tip}
+            ghost = add and add ~= 0 and math.max(r.low, math.min(r.high, amount + add)) or nil, tipRich = tip}
     end
 end
 
@@ -291,7 +291,7 @@ local function weightScale(s)
     local trend = s.perDay > 0 and 1 or s.perDay < 0 and -1 or 0
     if trend ~= 0 then tip[#tip + 1] = {{"The arrow shows which way your weight is moving: ", colors.faint}, {trendText(s), trendTone(s)}, {".", colors.faint}} end
     return {kind = "meter", label = "Weight band", low = low, high = high, value = s.weight, trend = trend, zones = zones,
-        color = tones[s.band.tone], marks = marks, legend = legend, tip = Theme.rich(tip)}
+        color = tones[s.band.tone], marks = marks, legend = legend, tipRich = Theme.rich(tip)}
 end
 
 local activityNames = {asleep = "Asleep", resting = "Resting", walking = "Walking", running = "Running", sprinting = "Sprinting"}
@@ -303,7 +303,7 @@ local function details(window, s, rows)
             local a, b = when(event.minutes)
             local tone = tones[eventTone(s, event)] or colors.dim
             rows[#rows + 1] = {kind = "event", text = event.text, color = tone, textColor = tone == colors.dim and colors.text or tone,
-                rightSpans = {a, b}, tip = Clock.tip(event.minutes)}
+                rightSpans = {a, b}, tipRich = Clock.tip(event.minutes)}
         end
         rows[#rows + 1] = {kind = "gap", height = 4}
     end
@@ -326,8 +326,8 @@ local function details(window, s, rows)
     rows[#rows + 1] = {kind = "gap", height = 4}
     for _, id in ipairs({"dietGoal", "foodTooltip", "foodHover"}) do
         local entry, text = Options.choice(id), Options.windowText[id]
-        rows[#rows + 1] = {kind = "setting", label = text[1], value = entry.short or entry.label, menu = true,
-            tip = entry.help or text[2], onClick = function() window:openChoiceMenu(id) end}
+        rows[#rows + 1] = {kind = "setting", label = text[1], value = entry.short or entry.label, chevron = true,
+            tipRich = entry.help or text[2], run = function() window:openChoiceMenu(id) end}
     end
 end
 
@@ -351,12 +351,12 @@ function Card.rows(window, s, rows)
     rows[#rows + 1] = {kind = "meter", label = "Calories", legend = legend,
         low = r.low, high = r.high, value = s.calories, zones = zones, color = value, ghost = after,
         marks = {{value = s.lossLine, text = number(s.lossLine)}, {value = s.gainLine, text = number(s.gainLine)}},
-        tip = calorieTip(s, zones)}
+        tipRich = calorieTip(s, zones)}
     rows[#rows + 1] = {kind = "text", spans = advice(s), color = colors.dim}
     macros(s, rows)
     local open = window.cardDetail and window.cardDetail.nutrition
     rows[#rows + 1] = {kind = "setting", label = "Details", value = open and "Hide" or "Show",
-        onClick = function()
+        run = function()
             window.cardDetail = window.cardDetail or {}
             window.cardDetail.nutrition = not open or nil
             window:invalidate(true)

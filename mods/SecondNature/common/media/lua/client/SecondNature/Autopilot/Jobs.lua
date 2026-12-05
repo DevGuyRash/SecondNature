@@ -261,34 +261,60 @@ function Jobs.stop(player, source)
     if window then window.startError = nil; window:invalidate() end
 end
 
--- Fill a context menu with the tiers that can be reached, grouped by practice.
-function Jobs.fillTiers(menu, player, tiers)
-    local Icons = require "SecondNature/Core/UI/Menu"
-    local function leaf(parent, entry)
-        local option = parent:addOption(entry.label, player, Jobs.launch, entry.mode, entry.tier)
-        if option then
-            -- The moodle's picture, tinted by tier: Lifestyle has one picture, so the tint tells the tiers apart.
-            option.iconTexture, option.color = Tiers.texture(entry.kind, entry.tier)
-            if not option.iconTexture then option.color = nil; Icons.give(parent, option) end
-        end
+-- The tiers that can be reached, as UI/Menu entries grouped by practice: each the moodle's picture in its tier's tint
+-- (Lifestyle has one picture, so the tint tells the tiers apart).
+function Jobs.tierEntries(tiers)
+    local function leaf(entry)
+        local texture, tint = Tiers.texture(entry.kind, entry.tier)
+        return {id = entry.mode .. "." .. entry.tier, label = entry.label, icon = texture, tint = texture and tint or nil,
+            run = function(ctx) Jobs.launch(ctx.player, entry.mode, entry.tier) end}
     end
     local groups = {}
     for _, entry in ipairs(Registry.tierModes()) do
         if #(tiers[entry.tierKind] or {}) > 0 then groups[#groups + 1] = entry end
     end
+    local out = {}
     for _, entry in ipairs(groups) do
-        local kind = entry.tierKind
-        local parent = menu
+        local leaves = {}
+        for _, choice in ipairs(tiers[entry.tierKind]) do leaves[#leaves + 1] = leaf(choice) end
         if #groups > 1 then
-            local group = menu:addOption(entry.family, nil, nil)
-            if group then
-                Icons.give(menu, group, Theme.icon(entry.icon))
-                parent = ISContextMenu:getNew(menu)
-                menu:addSubMenu(group, parent)
-            end
+            out[#out + 1] = {id = entry.id, label = entry.family, icon = Theme.icon(entry.icon), children = function() return leaves end}
+        else
+            for _, item in ipairs(leaves) do out[#out + 1] = item end
         end
-        for _, choice in ipairs(tiers[kind]) do leaf(parent, choice) end
     end
+    return out
+end
+
+-- Every job not running, as UI/Menu entries for a "Switch to" menu: each with its icon and what it does as its tooltip;
+-- one that cannot start now is greyed with why (`disabled`). opts.chores = "submenu" puts the chores in one entry of
+-- their own; opts.empty names the line shown when nothing else is listed; opts.unavailable is a line of why some are
+-- missing (Jobs.list's second answer).
+function Jobs.entries(player, status, opts)
+    opts = opts or {}
+    local jobs, unavailable = Jobs.list(player, status)
+    local out, chores = {}, {}
+    local function entry(job)
+        if job.id == "tier" then
+            return {id = "tier", label = job.title, icon = Look.menuIcon("tier"), children = function() return Jobs.tierEntries(job.tiers) end}
+        end
+        return {id = job.id, label = job.title, icon = Theme.icon(job.icon), tooltip = job.sub,
+            disabled = job.disabled and (job.reason or "Cannot start now") or nil,
+            run = function(ctx)
+                log:event("ui.choose", {"job", job.id, "source", "menu"}, ctx.player)
+                Jobs.launch(ctx.player, job.mode)
+            end}
+    end
+    for _, job in ipairs(jobs) do
+        if not job.running then
+            if job.chore and opts.chores == "submenu" then chores[#chores + 1] = entry(job)
+            else out[#out + 1] = entry(job) end
+        end
+    end
+    if #chores > 0 then out[#out + 1] = {id = "chores", label = "Chores", icon = Look.menuIcon("chores"), children = function() return chores end} end
+    if unavailable and opts.unavailable ~= false then out[#out + 1] = {id = "unavailable", label = unavailable, icon = "info", disabled = true} end
+    if #out == 0 and opts.empty then out[#out + 1] = {id = "empty", label = opts.empty, icon = "info", disabled = true} end
+    return out
 end
 
 return Jobs

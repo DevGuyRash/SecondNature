@@ -8,7 +8,7 @@ local Registry = require "SecondNature/Autopilot/Registry"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
-local Icons = require "SecondNature/Core/UI/Menu"
+local Menu = require "SecondNature/Core/UI/Menu"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local ItemMenu = Handles.ItemMenu or {}
@@ -38,7 +38,7 @@ function ItemMenu.fill(playerIndex, context, items)
                 local allowed, reason = Controller.check(player, entry.id)
                 local option = context:addOption(offer.title, player, choose, entry.id, offer)
                 if option then
-                    Icons.give(context, option, Theme.icon(entry.icon))
+                    Menu.give(context, option, Theme.icon(entry.icon))
                     option.notAvailable = not allowed
                     Jobs.tip(context, option, offer.title, allowed and "Autopilot looks after the survivor meanwhile, and the item goes back as it was."
                         or Look.plain(reason), not allowed)

@@ -672,7 +672,7 @@ end
 
 -- The right-click menu on an oven or microwave.
 function Autocook.fill(playerIndex, context, worldobjects)
-    local Icons = require "SecondNature/Core/UI/Menu"
+    local Menu = require "SecondNature/Core/UI/Menu"
     local player = getSpecificPlayer(playerIndex)
     if not player or player:isDead() then return end
     local stove
@@ -687,13 +687,13 @@ function Autocook.fill(playerIndex, context, worldobjects)
     end
     if not stove then return end
     if Autocook.watching(stove) then
-        Icons.give(context, context:addOption(Theme.brand .. ": stop watching the " .. Autocook.kindOf(stove), player, function() Autocook.stop(player, stove, "menu") end), "stop")
+        Menu.give(context, context:addOption(Theme.brand .. ": stop watching the " .. Autocook.kindOf(stove), player, function() Autocook.stop(player, stove, "menu") end), "stop")
         return
     end
     local plan, why = Autocook.plan(player, stove)
     local option = context:addOption(Theme.brand .. ": Autocook", player, function() Autocook.start(player, stove) end)
     if not option then return end
-    Icons.give(context, option, Look.menuIcon("autocook"))
+    Menu.give(context, option, Look.menuIcon("autocook"))
     local tooltip = ISToolTip:new()
     tooltip:initialise()
     tooltip:setName("Autocook")

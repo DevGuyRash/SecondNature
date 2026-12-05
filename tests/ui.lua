@@ -1,7 +1,7 @@
 -- The window and right-click menu as a player meets them, over explicit doubles
 -- for the game's widgets. Rows are measured, drawn and clicked by the real code.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISButton", "ISContextMenu", "ISToolTip"}) do package.loaded["ISUI/" .. name] = true end
+for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISPanelJoypad", "ISButton", "ISContextMenu", "ISToolTip", "ISLabel", "ISRichTextPanel", "ISTextEntryBox"}) do package.loaded["ISUI/" .. name] = true end
 package.loaded["PZAPI/ModOptions"] = true
 package.loaded["ISMeditation/ZenWellnessContextMenu"] = true
 package.loaded["TimedActions/WalkToTimedAction"] = true
@@ -67,6 +67,13 @@ function Widget:drawRect() end
 function Widget:drawRectBorder() end
 function Widget:drawTextureScaledAspect() end
 function Widget:setWantKeyEvents(v) self.wantsKeys = v end
+function Widget:instantiate() if not self.created and self.createChildren then self.created = true; self:createChildren() end end
+function Widget:noBackground() self.background = false end
+function Widget:isReallyVisible() return self.visible and (not self.parent or self.parent:isReallyVisible()) end
+function Widget:isMouseOver()
+    local x, y = mouseX - self:getAbsoluteX(), mouseY - self:getAbsoluteY()
+    return x >= 0 and y >= 0 and x < self.width and y < self.height
+end
 local drawn
 function Widget:drawText(text, x, y, _, _, _, _, font)
     if drawn then drawn[#drawn + 1] = {text=text, left=x, right=x + getTextManager():MeasureStringX(font, text), y=y, width=self.width} end
@@ -74,7 +81,12 @@ end
 function Widget:drawTextRight(text, x, y, _, _, _, _, font)
     if drawn then drawn[#drawn + 1] = {text=text, left=x - getTextManager():MeasureStringX(font, text), right=x, width=self.width} end
 end
+function Widget:drawTextCentre(text, x, y, _, _, _, _, font)
+    local w = getTextManager():MeasureStringX(font, text)
+    if drawn then drawn[#drawn + 1] = {text=text, left=x - w / 2, right=x + w / 2, width=self.width} end
+end
 ISPanel = Widget:derive("ISPanel")
+ISPanelJoypad = ISPanel:derive("ISPanelJoypad")
 ISButton = Widget:derive("ISButton")
 function ISButton:new(x, y, w, h, title, target, callback)
     local o = Widget.new(self, x, y, w, h)
@@ -241,6 +253,8 @@ function ISContextMenu.get() lastMenu = ISContextMenu:new(); return lastMenu end
 function ISContextMenu:addSubMenu(option, menu) option.subOption = menu.id end
 function ISContextMenu:getSubMenu(id) return menus[id] end
 function ISContextMenu:setOptionChecked(option, value) option.checkMark = value end
+function ISContextMenu:bringToTop() end
+function ISContextMenu:hideAndChildren() self.hidden = true end
 local function choose(option) return option.onSelect(option.target, option.param1, option.param2, option.param3) end
 local function named(menu, name) for _, o in ipairs(menu.options) do if o.name == name then return o end end end
 local function names(menu) local out = {}; for _, o in ipairs(menu.options) do out[#out + 1] = o.name end; return table.concat(out, "|") end
@@ -309,11 +323,10 @@ local function click(window, wanted)
     body:prerender()
     -- A row below the fold is scrolled to first, as a player would.
     local function reach(x, y)
-        local scroll = body:getYScroll()
-        if y + scroll < 0 or y + scroll + 10 > body.height then
-            scroll = -math.max(0, math.min(y - 10, (body.contentHeight or 0) - body.height)); body:setYScroll(scroll)
+        if y - body.scroll < 0 or y - body.scroll + 10 > body.height then
+            body.scroll = math.max(0, math.min(y - 10, (body.contentHeight or 0) - body.height))
         end
-        mouseX, mouseY = body:getAbsoluteX() + x, body:getAbsoluteY() + y + scroll
+        mouseX, mouseY = body:getAbsoluteX() + x, body:getAbsoluteY() + y - body.scroll
     end
     for _, entry in ipairs(body.layout) do
         if entry.row == wanted then reach(entry.x + 5, entry.y + 5) end
@@ -322,9 +335,9 @@ local function click(window, wanted)
         end
     end
     body:onMouseMove()
-    assert(body:onMouseDown(), "nothing to press")
+    assert(body:onMouseDown(body:getMouseX(), body:getMouseY()), "nothing to press")
     window:refresh() -- the half-second refresh can land while the button is down
-    body:onMouseUp()
+    body:onMouseUp(body:getMouseX(), body:getMouseY())
 end
 local function button(window, label)
     for _, row in ipairs(rows(window, "buttons")) do for _, b in ipairs(row.buttons) do if b.text == label then return b end end end
@@ -334,7 +347,7 @@ end
 Store.save("autopilot/window-0", {x = 62, y = 25}) -- a window with a place and no size
 local before
 local window = Window.open(player)
-assert(window:getX() == 62 and window:getY() == 25 and window.width < 500 and window.height ~= 828, "The old position carries over, the old size does not")
+assert(window.window:getX() == 62 and window.window:getY() == 25 and window.window.width < 500 and window.window.height ~= 828, "The old position carries over, the old size does not")
 assert(job(window, "Yoga") and job(window, "Meditation") and job(window, "Yoga and Meditation") and job(window, "Autopilot"))
 assert(job(window, "Yoga").sub == "Level 5, 40 of 100 XP" and #rows(window, "title") == 0 and not button(window, "Stop"))
 assert(job(window, "Autopilot").sub:find("while you play or are away", 1, true) and #rows(window, "chips") == 0, "No need, no chips")
@@ -346,7 +359,7 @@ assert(rows(window, "chips")[1].chips[1].text == "Thirsty" and job(window, "Auto
 CharacterStat = {THIRST = {getMaximumValue = function() return 1 end}}
 player.getStats = function() return {get = function(_, stat) return stat == CharacterStat.THIRST and 0.42 or 0 end} end
 window:invalidate()
-local thirstTip = rows(window, "chips")[1].chips[1].tip
+local thirstTip = rows(window, "chips")[1].chips[1].tipRich
 local plainChip = require("SecondNature/Autopilot/Look").plain(thirstTip)
 assert(plainChip:find("Thirsty level 2 of 4", 1, true) and plainChip:find("Could do with a drink.", 1, true)
     and plainChip:find("Endurance regen -20%", 1, true) and plainChip:find("Thirst 42%", 1, true), plainChip)
@@ -354,7 +367,7 @@ assert(thirstTip:find("Could do with a drink. <LINE>", 1, true), "the descriptio
 local chipRows = window.body.layout
 local zones
 for _, entry in ipairs(chipRows) do if entry.row.kind == "chips" then zones = entry.zones end end
-assert(zones and #zones == 2 and zones[1].target.tip == thirstTip, "every chip is its own hover target")
+assert(zones and #zones == 2 and zones[1].target.tipRich == thirstTip, "every chip is its own hover target")
 CharacterStat, player.getStats = nil, nil
 passed("idle shows the jobs that apply, live needs, and nothing else")
 
@@ -442,10 +455,10 @@ local cells = {}
 for _, row in ipairs(rows(window, "columns")) do cells[row.label] = row.cells[1].text .. "/" .. row.cells[2].text end
 assert(cells.Food == "30 min/4 h" and cells.Drink == "1 h/Running tap", cells.Drink)
 assert(text(window):find("It will be bandaged", 1, true))
-assert(setting(window, "Helping while you play").tip:find("after 15 seconds without input; moving or a key ends it.", 1, true))
+assert(setting(window, "Helping while you play").tipRich:find("after 15 seconds without input; moving or a key ends it.", 1, true))
 Options.set("recoveryAway", 1)
 window:invalidate(true)
-assert(setting(window, "Helping while you play").tip:find("after 1 minute without input", 1, true))
+assert(setting(window, "Helping while you play").tipRich:find("after 1 minute without input", 1, true))
 Options.set("recoveryAway", 2)
 click(window, setting(window, "Helping while you play"))
 assert(awayCalls[1] == true and setting(window, "Looking after everything"))
@@ -570,7 +583,7 @@ ISToolTip.addToUIManager = function(self) shown = shown + 1; return addTip(self)
 window.body:prerender()
 for _, entry in ipairs(window.body.layout) do
     if entry.row.label == "Practise for relief" then
-        window.body:setYScroll(0)
+        window.body.scroll = 0
         mouseX, mouseY = window.body:getAbsoluteX() + entry.x + 5, window.body:getAbsoluteY() + entry.y + 5
     end
 end
@@ -609,98 +622,70 @@ window:invalidate(true)
 passed("the search rows follow what is left to decide: floor caps for a building, cars and buildings only when going out")
 
 click(window, setting(window, "Open and close key"))
-assert(window.capturing and window.wantsKeys and window:isKeyConsumed(50))
-window:onKeyRelease(33); assert(window.capturing and setting(window, "Open and close key").value:find("in use", 1, true), "A key another mod uses is refused, visibly")
-window:onKeyRelease(50); assert(not window.capturing and Options.windowKey() == 50)
-assert(window:isKeyConsumed(50) and not window:isKeyConsumed(50))
-click(window, setting(window, "Open and close key")); window:onKeyRelease(Keyboard.KEY_ESCAPE)
+assert(window.capturing and window.window.wantsKeys and window.window:isKeyConsumed(50))
+window.window:onKeyRelease(33); assert(window.capturing and setting(window, "Open and close key").value:find("in use", 1, true), "A key another mod uses is refused, visibly")
+window.window:onKeyRelease(50); assert(not window.capturing and Options.windowKey() == 50)
+assert(window.window:isKeyConsumed(50) and not window.window:isKeyConsumed(50))
+click(window, setting(window, "Open and close key")); window.window:onKeyRelease(Keyboard.KEY_ESCAPE)
 assert(not window.capturing and Options.windowKey() == 50)
 local function press(key) for _, f in ipairs(Events.OnKeyPressed.handlers) do f(key) end end
-press(50); assert(not window:getIsVisible()); press(50); assert(window:getIsVisible(), "The same key opens and closes")
-press(Keyboard.KEY_ESCAPE); assert(window:getIsVisible(), "Escape belongs to the game")
+press(50); assert(not window:isVisible()); press(50); assert(window:isVisible(), "The same key opens and closes")
+press(Keyboard.KEY_ESCAPE); assert(window:isVisible(), "Escape belongs to the game")
 passed("the shortcut can be bound, refuses taken keys, and toggles the window")
 
 -- Size and place ---------------------------------------------------------------
+-- The shell is the core's window (Core/UI/Kit/Window, its own suite): here, what Autopilot keeps of it.
+local frame = window.window
 window:show("now")
-local fitted = window.height
-window:show("supplies"); assert(window.height < fitted, "Fits its contents")
-window:show("now"); assert(window.height == fitted, "And back")
+local fitted = frame.height
+window:show("supplies"); assert(frame.height < fitted, "Fits its contents")
+window:show("now"); assert(frame.height == fitted, "And back")
 -- The Now tab fills the window's tallest height once the chores are listed, so there is no room to drag it taller there: a shorter tab.
 window:show("supplies")
-window.dragOrigin = nil
-window:onMouseDown(); window:setX(300); window:setY(200); window:onMouseUp()
+frame:setX(300); frame:setY(200); frame:update()
 local saved = Store.load("autopilot/window-0")
 assert(saved.x == 300 and saved.y == 200 and saved.width == nil and saved.height == nil and saved.mini == false, "saved when let go")
-window:onMouseDown(); window:setX(420); window:invalidate(); assert(window:getX() == 420, "A refresh does not snatch it back mid-drag")
-window:setX(300); window:onMouseUp()
-assert(window.resizeWidget.x == window.width - 12 and window.resizeWidget.y == window.height - 12
-    and window.resizeWidget2.y == window.height - 12 and window.resizeWidget2.width == window.width - 12, "The handles are where they are drawn")
+frame.moving = true; frame:setX(420); window:invalidate(); assert(frame:getX() == 420, "A refresh does not snatch it back mid-drag")
+frame:setX(300); frame.moving = false; frame:update()
+assert(frame.resizeWidget.x == frame.width - 12 and frame.resizeWidget.y == frame.height - 12
+    and frame.resizeWidget2.y == frame.height - 12 and frame.resizeWidget2.width == frame.width - 12, "The handles are where they are drawn")
 do
-    local corner, edge = window.resizeWidget, window.resizeWidget2
-    local startW, startH = window.width, window.height
-    assert(corner.anchorRight == false and corner.anchorBottom == false and edge.anchorBottom == false, "Nothing else moves the handles")
-    mouseX, mouseY = 600, 400
-    corner:onMouseDown(3, 3); assert(corner.captured)
-    for i = 1, 40 do
-        mouseX, mouseY = 600 + i * 2, 400 + i
-        corner:onMouseMoveOutside(1, 1)
-        assert(window.width == startW + i * 2 and window.height == startH + i, "The corner stays under the mouse")
-        corner:onMouseMove(0, 0); window:invalidate()
-        assert(window.width == startW + i * 2 and window.height == startH + i, "And a refresh during the drag changes nothing")
-    end
-    mouseX, mouseY = -4000, -4000; corner:onMouseMoveOutside(0, 0)
-    local least = window.width
-    mouseX, mouseY = 600, 400; corner:onMouseMoveOutside(0, 0)
-    assert(least < startW and window.width == startW and window.height == startH, "Past the smallest size and back loses nothing")
-    mouseX = 660; corner:onMouseMoveOutside(0, 0); corner:onMouseUpOutside(0, 0)
-    assert(not corner.captured and Store.load("autopilot/window-0").width == startW + 60)
-    mouseX = 900; corner:onMouseMove(0, 0); assert(window.width == startW + 60, "Let go is let go")
-    mouseX, mouseY = 100, 100
-    edge:onMouseDown(3, 3); mouseX, mouseY = 300, 150; edge:onMouseMoveOutside(0, 0); edge:onMouseUp(0, 0)
-    assert(window.width == startW + 60 and window.height == startH + 50, "The bottom edge is height only")
-    edge:onMouseDown(3, 3); edge:onMouseUp(0, 0)
-    assert(window.geometry.height, "One click changes nothing")
-    edge:onMouseDoubleClick(3, 3); edge:onMouseUp(0, 0)
-    assert(window.width == startW + 60 and window.geometry.height == nil and window.geometry.width, "Double click the edge: height fits")
-    corner:onMouseDown(3, 3); corner:onMouseUp(0, 0)
-    corner:onMouseDoubleClick(3, 3); corner:onMouseUp(0, 0); corner:onMouseMove(0, 0)
-    assert(window.geometry.width == nil and window.geometry.height == nil and window.width == startW, "Double click the corner: both fit")
-    assert(Store.load("autopilot/window-0").width == nil and Store.load("autopilot/window-0").height == nil and Store.load("autopilot/window-0").mini == false)
-    local fitted = window.height
-    mouseX, mouseY = 600, 400
-    corner:onMouseDown(0, 0); mouseX = 480; corner:onMouseMoveOutside(0, 0); corner:onMouseUp(0, 0)
-    corner:onMouseDoubleClick(3, 3); window:invalidate()
-    assert(window.width == startW and window.height == fitted, "From a narrow window, too: " .. window.height .. " not " .. fitted)
-    corner:onMouseDown(0, 0); mouseX = 520; corner:onMouseMoveOutside(0, 0)
-    window:close(); assert(not window.resize and not corner.captured, "Closing lets go")
-    window = Window.open(player); startW = window.width
-    mouseX = 900; corner:onMouseMove(0, 0); assert(window.width == startW)
-    corner:onMouseDown(0, 0); corner:onMouseUp(0, 0); corner:onMouseDoubleClick(0, 0); window:invalidate()
-    passed("resizing follows the mouse exactly, and a double click fits the contents")
+    local startW, startH = frame.width, frame.height
+    frame.resizeWidget.resizeFunction(frame, startW + 60, startH + 50); frame:update()
+    local g = Store.load("autopilot/window-0")
+    assert(frame.width == startW + 60 and frame.height == startH + 50 and g.width == startW + 60 and g.height == startH + 50, "A size the player chose is kept")
+    window:invalidate(true); assert(frame.height == startH + 50, "and the rows no longer size the window")
+    frame.resizeWidget2.onMouseDoubleClick(); frame:update()
+    g = Store.load("autopilot/window-0")
+    assert(frame.width == startW + 60 and g.height == nil and g.width == startW + 60, "Double click the edge: height fits, the width stays")
+    frame.resizeWidget.onMouseDoubleClick(); frame:update()
+    g = Store.load("autopilot/window-0")
+    assert(g.width == nil and g.height == nil and g.mini == false and frame.width == startW, "Double click the corner: both fit")
+    assert(frame.height == startH, "and the height is the content's again: " .. frame.height .. " not " .. startH)
+    passed("a size the player chose is kept, and a double click fits the contents")
 end
 window:show("now")
-window:onUserResize(500, 250); window:saveGeometry()
-assert(window.width == 500 and window.height == 250)
-window:show("settings"); assert(window.height == 250 and window.body.contentHeight > window.body.height and window.body.vscroll.visible
-    and window.body.vscroll.height == window.body.height)
-window.body:onMouseWheel(1); assert(window.body:getYScroll() < 0, "Scrolls when the player chose a smaller size")
-window:resetSize(); assert(window.height > 250)
+frame.resizeWidget.resizeFunction(frame, 500, 250); frame:update()
+assert(frame.width == 500 and frame.height == 250)
+window:show("settings"); assert(frame.height == 250 and window.body.contentHeight > window.body.height)
+window.body:onMouseWheel(1); assert(window.body.scroll > 0, "Scrolls when the player chose a smaller size")
+window:resetSize(); assert(frame.height > 250)
 screenW, screenH = 800, 500
 window:invalidate(true)
-assert(window.x + window.width <= 800 and window.y + window.height <= 500, "Always on screen")
+assert(frame.x + frame.width <= 800 and frame.y + frame.height <= 500, "Always on screen")
 screenW, screenH = 1920, 1036
 window:show("now")
 state.active, state.mode, state.phase = true, "yoga", "yoga"
 window:invalidate()
-window:toggleMini(); assert(window.mini and window.height < 60 and window.strip.visible and not window.body.visible)
-drawn = {}; window.strip:prerender(); assert(drawn[1].text == "Stop" and drawn[2].text == "Practicing Yoga"); drawn = nil
-window.strip:onRightMouseUp(); assert(named(lastMenu, "Stop"), "Right-click reaches the window through its parts")
-window.strip.pointer = true
-mouseX = window.strip:getAbsoluteX() + 5; window.strip:onMouseDown(); assert(state.active)
-mouseX = window.strip:getAbsoluteX() + window.strip.width - 12; window.strip:onMouseDown(); assert(not state.active, "Stop stays in reach")
+window:toggleMini(); assert(window.mini and frame.height < 60 and frame.strip.visible and not frame.body.visible)
+drawn = {}; frame.strip:prerender(); assert(drawn[1].text == "Stop" and drawn[2].text == "Practicing Yoga"); drawn = nil
+frame.strip:onRightMouseUp(); assert(named(lastMenu, "Stop"), "Right-click reaches the window through its parts")
+frame.strip.pointer = true
+mouseX = frame.strip:getAbsoluteX() + 5; frame.strip:onMouseDown(); assert(state.active)
+mouseX = frame.strip:getAbsoluteX() + frame.strip.width - 12; frame.strip:onMouseDown(); assert(not state.active, "Stop stays in reach")
 state.active, state.phase = true, "yoga"; window:invalidate()
 state.active = false; window:invalidate()
-assert(not window.mini and window.body.visible, "Nothing to shrink while idle")
+assert(not window.mini and frame.body.visible, "Nothing to shrink while idle")
 before = prepares; window:show("supplies"); click(window, button(window, "Look again"))
 assert(prepares > before, "A remembered strip never hides supplies while idle")
 window:show("now")
@@ -723,8 +708,9 @@ for _, font in ipairs({{5, 13}, {7, 16}, {10, 22}, {14, 30}}) do
             end
             assert(#drawn > 0)
             drawn = nil
-            local last = window.tabs.slots[#window.tabs.slots]
-            assert(last.id == "settings" and last.x + last.w <= window.width, "Every tab fits at font " .. font[2] .. ": " .. (last.x + last.w) .. " of " .. window.width)
+            local tabs = window.window.tabs
+            local last = tabs.slots[#tabs.slots]
+            assert(last.id == "settings" and last.x + last.w <= window.window.width, "Every tab fits at font " .. font[2] .. ": " .. (last.x + last.w) .. " of " .. window.window.width)
         end
     end
 end
@@ -827,7 +813,7 @@ do
     local leg = rows(window, "wound")[1]
     assert(leg.sub == "Next: Take the old dressing off, then 4 more" and leg.buttons[1].text == "Treat")
     local plainTip = require("SecondNature/Autopilot/Look").plain
-    assert(plainTip(leg.buttons[1].tip):find("1. Take the old dressing off", 1, true) and plainTip(leg.tip):find("4 steps, uses Tweezers", 1, true))
+    assert(plainTip(leg.buttons[1].tipRich):find("1. Take the old dressing off", 1, true) and plainTip(leg.tipRich):find("4 steps, uses Tweezers", 1, true))
     local hand = rows(window, "wound")[2]
     assert(hand.sub == "Needs a suture needle, or a needle and thread, none nearby." and hand.buttons[1].text == "Dressing")
     -- The undressed cut: its next step on the row; on hover, the time a
@@ -837,9 +823,9 @@ do
     for _, row in ipairs(rows(window, "wound")) do if (row.title or row.text or ""):find("Left Forearm", 1, true) then forearm = row end end
     assert(forearm and forearm.sub == "Next: Dress it with Rag", forearm and forearm.sub)
     -- (Its bone has its own time, so the heal time is its wounds'.)
-    assert(plainTip(forearm.tip):find("Wounds heal in about %S+ %S+ %(.+ real%) once dressed; %S+ %S+ undressed%."), plainTip(forearm.tip))
+    assert(plainTip(forearm.tipRich):find("Wounds heal in about %S+ %S+ %(.+ real%) once dressed; %S+ %S+ undressed%."), plainTip(forearm.tipRich))
     -- Its broken bone too: the time a splint would give, then as it is, and its own entry in Coming up.
-    assert(plainTip(forearm.tip):find("Bone mends in about %S+ %S+ %(.+ real%) once splinted; %S+ %S+ unsplinted%."), plainTip(forearm.tip))
+    assert(plainTip(forearm.tipRich):find("Bone mends in about %S+ %S+ %(.+ real%) once splinted; %S+ %S+ unsplinted%."), plainTip(forearm.tipRich))
     local boneEvent
     for _, event in ipairs(require("SecondNature/Autopilot/Cards/Wounds").events(wounds)) do
         if event.text == "Bone in the left forearm mends" then boneEvent = event end
@@ -872,7 +858,7 @@ do
     local function legend(row) local out = {} for _, item in ipairs(row.legend) do out[#out + 1] = (item.ghost and "hollow " or "solid ") .. joined(item.spans) end return table.concat(out, "; ") end
     local scale = rows(window, "meter")[1]
     assert(scale.label == "Weight band" and #scale.zones == #Nutrition.bands and scale.ghost == nil and scale.low == 61 and scale.high == 92)
-    assert(scale.trend == -1 and scale.tip:find("-0.40 kg/day", 1, true), "the arrow points down and the tip says how fast")
+    assert(scale.trend == -1 and scale.tipRich:find("-0.40 kg/day", 1, true), "the arrow points down and the tip says how fast")
     assert(marks(scale) == "65,75,85", marks(scale))
     assert(legend(scale) == "solid now 76.4 kg", legend(scale))
     -- The survivor's own lines (-30 and 880) are numbered; the hovered food lifts -640 to 80.
@@ -898,7 +884,7 @@ do
     end
     -- Protein at 30 g sits between the penalty (-300) and the bonus (50): no effect, drawn plain.
     assert(marks(protein) == "-300,50,300" and protein.zones[3].color == colors.good and protein.zones[3].label == "x1.5"
-        and protein.color == colors.text and joined(protein.rightSpans) == "30 g" and protein.tip:find("x1.5", 1, true), marks(protein))
+        and protein.color == colors.text and joined(protein.rightSpans) == "30 g" and protein.tipRich:find("x1.5", 1, true), marks(protein))
     -- The hovered food adds 5 g protein: a hollow marker at 35. A food adding none leaves none.
     assert(protein.ghost == 35)
     local function render()
@@ -1021,9 +1007,9 @@ assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fit
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
--- Why not, in amber.
-assert(named(ours, "Meditation").notAvailable and require("SecondNature/Autopilot/Look").plain(named(ours, "Meditation").toolTip.description) == "Not while zombies are nearby."
-    and named(ours, "Meditation").toolTip.description:find("<RGB:", 1, true))
+-- Greyed, with why as its tooltip (UI/Menu's disabled entry).
+assert(named(ours, "Meditation").notAvailable and named(ours, "Meditation").toolTip.description == "Not while zombies are nearby."
+    and not named(ours, "Meditation").onSelect, "a job that cannot start is shown, greyed, and does nothing when chosen")
 refuse.meditation = nil
 WorldMenu.attach(context, player); WorldMenu.attach(context, player)
 assert(#wellness.options == 2, "Never twice")
@@ -1168,9 +1154,9 @@ local second = Window.open(player2)
 assert(second ~= window and second.player == player2 and Window.windows[1] == second)
 local replacement = survivor(0)
 player = replacement
-assert(Window.open(replacement) ~= window and not window:getIsVisible(), "A new survivor gets a new window")
-replacement.dead = true; now = now + 5000; Window.windows[0]:update()
-assert(not Window.windows[0]:getIsVisible())
+assert(Window.open(replacement) ~= window and not window:isVisible(), "A new survivor gets a new window")
+replacement.dead = true; now = now + 5000; Window.windows[0].window:update()
+assert(not Window.windows[0]:isVisible())
 passed("windows belong to one local survivor")
 -- Every menu Second Nature builds carries an icon on every option, none twice in one menu -----
 do
@@ -1215,9 +1201,10 @@ do
     local w = Window.open(player)
     w:invalidate()
     local function opened(open, where) ISContextMenu.get(); open(); walk(lastMenu, where) end
-    opened(function() w.strip:onRightMouseUp() end, "window")
-    w.geometry.width = 400
-    opened(function() w.strip:onRightMouseUp() end, "window resized")
+    opened(function() w.window.strip:onRightMouseUp() end, "window")
+    w.window.userSized = true
+    opened(function() w.window.strip:onRightMouseUp() end, "window resized")
+    w.window.userSized = false
     state.active = false
     opened(function() w:openSwitchMenu() end, "switch")
     opened(function() w:openRangeMenu() end, "range")

@@ -11,7 +11,6 @@ local Progress = require "SecondNature/Autopilot/Progress"
 local Registry = require "SecondNature/Autopilot/Registry"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
-local Icons = require "SecondNature/Core/UI/Menu"
 local Tiers = require "SecondNature/Autopilot/TierTargets"
 local Wellness = require "SecondNature/Autopilot/WellnessInfo"
 local Clock = require "SecondNature/Autopilot/Clock"
@@ -91,7 +90,7 @@ local function chips(rows, player)
     for _, need in ipairs(Jobs.needs(player)) do
         local tone = need.level >= 3 and colors.bad or need.level == 2 and colors.warn or colors.dim
         list[#list + 1] = {text=need.label, icon=Look.moodle(need.id), color=tone,
-            tip=need.kind and Views.moodleTip(player, need, tone == colors.dim and colors.text or tone) or nil}
+            tipRich=need.kind and Views.moodleTip(player, need, tone == colors.dim and colors.text or tone) or nil}
     end
     if #list > 0 then rows[#rows + 1] = {kind="chips", chips=list} end
 end
@@ -151,7 +150,7 @@ local function planRows(rows, status)
         -- Its skill book, as a chip under it: the volume read and the multiplier it set, or the one to read next.
         if entry.book then
             rows[#rows + 1] = {kind="chips", chips={{text=entry.book.text, color=entry.book.tone or colors.dim,
-                tip="A skill book sets an XP multiplier for the skill's levels: Vol 1 for levels 1 and 2, Vol 2 for 3 and 4, and so on. "
+                tipRich="A skill book sets an XP multiplier for the skill's levels: Vol 1 for levels 1 and 2, Vol 2 for 3 and 4, and so on. "
                     .. "The multiplier ends at the top of the volume's levels. Books are read where they lie and put back."}}}
         end
     end
@@ -255,27 +254,27 @@ function Views.planEditor(window, rows)
     for _, row in ipairs(Jobs.plannable(window.player)) do
         local entry = row.entry
         if row.ok then
-            rows[#rows + 1] = {kind="setting", label=entry.title .. (at[entry.id] and ("  (" .. at[entry.id] .. ")") or ""), tip=entry.summary,
-                icon=Theme.icon(entry.icon), toggle=at[entry.id] ~= nil, onClick=function() window:togglePlanned(entry.id) end}
+            rows[#rows + 1] = {kind="setting", label=entry.title .. (at[entry.id] and ("  (" .. at[entry.id] .. ")") or ""), tipRich=entry.summary,
+                icon=Theme.icon(entry.icon), toggle=at[entry.id] ~= nil, run=function() window:togglePlanned(entry.id) end}
             if at[entry.id] then
                 rows[#rows + 1] = {kind="setting", label="    Train to level", value=tostring(draft.goals[entry.id] or 10),
-                    tip="Click to change: each click goes up one level, from 10 back to 1.",
-                    onClick=function() window:nextPlanGoal(entry.id) end}
+                    tipRich="Click to change: each click goes up one level, from 10 back to 1.",
+                    run=function() window:nextPlanGoal(entry.id) end}
             end
         else
             rows[#rows + 1] = {kind="setting", label=entry.title, value=row.reason or "Cannot be started now", valueColor=colors.warn,
-                icon=Theme.icon(entry.icon), disabled=true, onClick=function() end}
+                icon=Theme.icon(entry.icon), disabled=true}
         end
     end
     if #draft.ids > 1 then
         rows[#rows + 1] = {kind="setting", label="Choose the next by", value=Jobs.policyLabel(draft.policy),
-            tip="Click to change. " .. (function() for _, p in ipairs(Jobs.policies) do if p.id == draft.policy then return p.help end end end)(),
-            onClick=function() window:nextPlanPolicy() end}
+            tipRich="Click to change. " .. (function() for _, p in ipairs(Jobs.policies) do if p.id == draft.policy then return p.help end end end)(),
+            run=function() window:nextPlanPolicy() end}
     end
     gap(rows, 4)
     rows[#rows + 1] = {kind="buttons", buttons={
         {text="Start plan", color=#draft.ids > 0 and colors.good or colors.dim, onClick=function() window:startPlan() end,
-            tip="Autopilot looks after the survivor and trains these when nothing needs doing."},
+            tipRich="Autopilot looks after the survivor and trains these when nothing needs doing."},
         {text="Cancel", color=colors.dim, onClick=function() window:closePlanEditor() end},
     }}
 end
@@ -325,20 +324,20 @@ function Views.now(window)
             gap(rows, 4)
             rows[#rows + 1] = {kind="setting", label=status.away and "Looking after everything" or "Helping while you play",
                 value=status.away and "I am back" or "I am going AFK", valueColor=status.away and colors.warn or colors.accent,
-                onClick=function() Controller.setAway(player, not status.away); window:invalidate() end,
-                tip="Away: it also walks for small needs, practises for relief, sleeps in bed, fills bottles and warns you out loud. "
+                run=function() Controller.setAway(player, not status.away); window:invalidate() end,
+                tipRich="Away: it also walks for small needs, practises for relief, sleeps in bed, fills bottles and warns you out loud. "
                     .. "It starts by itself after " .. Options.awayLabel() .. " without input; moving or a key ends it."}
             -- Beside it: what happens when zombies come while you are away.
             local danger = Options.choice("dangerAway")
-            rows[#rows + 1] = {kind="setting", label=Options.windowText.dangerAway[1], value=danger.short or danger.label, menu=true,
-                tip=danger.help, onClick=function() window:openChoiceMenu("dangerAway") end}
+            rows[#rows + 1] = {kind="setting", label=Options.windowText.dangerAway[1], value=danger.short or danger.label, chevron=true,
+                tipRich=danger.help, run=function() window:openChoiceMenu("dangerAway") end}
         end
         gap(rows, 4)
         rows[#rows + 1] = {kind="buttons", buttons={
             {text="Stop", color=colors.bad, onClick=function() Jobs.stop(player, "window") end,
-                tip="Stops Second Nature and its own action only. Anything you or another mod queued keeps going."},
+                tipRich="Stops Second Nature and its own action only. Anything you or another mod queued keeps going."},
             {text="Switch", menu=true, color=colors.dim, onClick=function() window:openSwitchMenu() end,
-                tip="Change to another job without stopping first."},
+                tipRich="Change to another job without stopping first."},
         }}
         Views.glances(rows, window, false)
         appendNotices(rows, notices(player, status, window.report, window.startError, said))
@@ -368,15 +367,15 @@ function Views.now(window)
                 gap(rows, 5)
             end
             rows[#rows + 1] = {kind="job", title=job.title, sub=job.disabled and job.reason or job.sub,
-                subSpans=not job.disabled and job.subSpans or nil, menu=job.menu,
+                subSpans=not job.disabled and job.subSpans or nil, chevron=job.menu,
                 tone=job.disabled and colors.warn or job.tone and colors[job.tone], disabled=job.disabled, fraction=job.fraction,
                 color=job.color, icon=Theme.icon(job.icon),
-                onClick=function() window:chooseJob(job) end}
+                run=not job.disabled and function() window:chooseJob(job) end or nil}
         end
         if #Jobs.plannable(player) > 1 then
-            rows[#rows + 1] = {kind="setting", label="Plan several activities", value="Choose", menu=true, icon=Theme.icon(Look.defaultIcon),
-                tip="Choose which to train, how far, and in what order. Autopilot runs them when nothing needs doing.",
-                onClick=function() window:openPlanEditor() end}
+            rows[#rows + 1] = {kind="setting", label="Plan several activities", value="Choose", chevron=true, icon=Theme.icon(Look.defaultIcon),
+                tipRich="Choose which to train, how far, and in what order. Autopilot runs them when nothing needs doing.",
+                run=function() window:openPlanEditor() end}
         end
     end
     -- Skills trained by hand lately that it has no practice for: all it can do is read their books.
@@ -387,7 +386,7 @@ function Views.now(window)
         gap(rows, 5)
         for _, skill in ipairs(untrained) do
             rows[#rows + 1] = {kind="job", title=skill.title, sub="No practice for it yet. " .. skill.text, disabled=true,
-                tone=colors.dim, color=colors.dim, icon=Theme.icon(skill.id), onClick=function() end}
+                tone=colors.dim, color=colors.dim, icon=Theme.icon(skill.id)}
         end
     end
     Views.glances(rows, window, false)
@@ -419,14 +418,14 @@ function Views.supplies(window)
             spans={{tostring(report.unknownContainers), colors.text}, {" containers have not been looked into.", colors.dim}}}
     end
     gap(rows, 4)
-    rows[#rows + 1] = {kind="setting", label="Look for supplies", value=Views.rangeLabel(range), menu=true,
-        onClick=function() window:openRangeMenu() end}
+    rows[#rows + 1] = {kind="setting", label="Look for supplies", value=Views.rangeLabel(range), chevron=true,
+        run=function() window:openRangeMenu() end}
     if range == "walk" then
-        rows[#rows + 1] = {kind="setting", label="Search radius", value=Options.searchRadius() .. " tiles", menu=true,
-            onClick=function() window:openRadiusMenu() end}
+        rows[#rows + 1] = {kind="setting", label="Search radius", value=Options.searchRadius() .. " tiles", chevron=true,
+            run=function() window:openRadiusMenu() end}
     end
     rows[#rows + 1] = {kind="buttons", buttons={{text="Look again", onClick=function() window:lookAgain() end,
-        tip="Re-read known contents now. Does not walk, collect or search anything."}}}
+        tipRich="Re-read known contents now. Does not walk, collect or search anything."}}}
     local loans = Controller.loans(player)
     if #loans > 0 then
         head(rows, "Borrowed")
@@ -458,7 +457,7 @@ function Views.log(window)
     local rows = {}
     rows[#rows + 1] = {kind="buttons", buttons={
         {text="Copy report", onClick=function() window:copyReport() end,
-            tip="Copy the current state and recent events to the clipboard for a bug report."},
+            tipRich="Copy the current state and recent events to the clipboard for a bug report."},
         {text="Detail: " .. Options.logLabel(), menu=true, onClick=function() window:openChoiceMenu("logLevel") end},
     }}
     if window.copied then rows[#rows + 1] = {kind="text", text=window.copied, color=colors.good} end
@@ -512,14 +511,14 @@ end
 
 local function toggle(window, rows, id, icon)
     local option, text = Options.option(id), Options.windowText[id]
-    rows[#rows + 1] = {kind="setting", label=text[1], tip=text[2], toggle=option:getValue() == true, icon=icon,
-        onClick=function() Options.set(id, option:getValue() ~= true); window:invalidate() end}
+    rows[#rows + 1] = {kind="setting", label=text[1], tipRich=text[2], toggle=option:getValue() == true, icon=icon,
+        run=function() Options.set(id, option:getValue() ~= true); window:invalidate() end}
 end
 
 local function choice(window, rows, id, icon)
     local entry, text = Options.choice(id), Options.windowText[id]
-    rows[#rows + 1] = {kind="setting", label=text[1], value=entry.short or entry.label, menu=true, icon=icon,
-        tip=entry.help or text[2], onClick=function() window:openChoiceMenu(id) end}
+    rows[#rows + 1] = {kind="setting", label=text[1], value=entry.short or entry.label, chevron=true, icon=icon,
+        tipRich=entry.help or text[2], run=function() window:openChoiceMenu(id) end}
 end
 
 -- Tones (good, warn, bad, muted) are colours of the same name.
@@ -613,8 +612,8 @@ end
 
 local function tiles(window, rows, id, list)
     local value, text = tonumber(Options.option(id):getValue()) or 0, Options.windowText[id]
-    rows[#rows + 1] = {kind="setting", label=text[1], tip=text[2], value=value == 0 and "Off" or (value .. " tiles"), menu=true,
-        onClick=function() window:openTilesMenu(id, list) end}
+    rows[#rows + 1] = {kind="setting", label=text[1], tipRich=text[2], value=value == 0 and "Off" or (value .. " tiles"), chevron=true,
+        run=function() window:openTilesMenu(id, list) end}
 end
 
 -- Where a walking search looks: shown only when walking for supplies is on, and each row only when
@@ -652,16 +651,16 @@ function Views.settings(window)
     toggle(window, rows, "mechanicsKeepBroken", Theme.game("Item_EngineDoor"))
     if Options.keepBroken() then toggle(window, rows, "mechanicsRepairFirst", Theme.game("Item_BlowTorch")) end
     for _, group in ipairs(Options.minimumGroups()) do
-        rows[#rows + 1] = {kind="setting", label=group.label, value=group.summary, menu=true, tip=group.help,
-            onClick=function() window:openMinimumMenu(group.id) end}
+        rows[#rows + 1] = {kind="setting", label=group.label, value=group.summary, chevron=true, tipRich=group.help,
+            run=function() window:openMinimumMenu(group.id) end}
     end
     head(rows, "Care")
     local range = Preferences.range(player)
-    rows[#rows + 1] = {kind="setting", label="Look for supplies", value=Views.rangeLabel(range), menu=true,
-        onClick=function() window:openRangeMenu() end}
+    rows[#rows + 1] = {kind="setting", label="Look for supplies", value=Views.rangeLabel(range), chevron=true,
+        run=function() window:openRangeMenu() end}
     if range == "walk" then
-        rows[#rows + 1] = {kind="setting", label="Search radius", value=Options.searchRadius() .. " tiles", menu=true,
-            onClick=function() window:openRadiusMenu() end}
+        rows[#rows + 1] = {kind="setting", label="Search radius", value=Options.searchRadius() .. " tiles", chevron=true,
+            run=function() window:openRadiusMenu() end}
         Views.searchRows(window, rows)
     end
     toggle(window, rows, "practiceCare")
@@ -688,8 +687,8 @@ function Views.settings(window)
         for _, entry in ipairs(offered) do
             local goal = IdleTraining.goal(entry.id)
             rows[#rows + 1] = {kind="setting", label=entry.title, value=goal == 0 and "Off" or ("To level " .. goal),
-                valueColor=goal > 0 and colors.good or nil, tip="Click to change: off, then level 1 up to 10. " .. (entry.summary or ""),
-                onClick=function() window:nextIdleTrain(entry.id) end}
+                valueColor=goal > 0 and colors.good or nil, tipRich="Click to change: off, then level 1 up to 10. " .. (entry.summary or ""),
+                run=function() window:nextIdleTrain(entry.id) end}
         end
     end
     head(rows, "Body")
@@ -698,8 +697,8 @@ function Views.settings(window)
     head(rows, "Window and menu")
     rows[#rows + 1] = {kind="setting", label="Open and close key", value=window.capturing and (window.keyTaken and (window.keyTaken .. " is in use. Try another") or "Press a key, Esc to cancel")
         or Options.windowKeyLabel(),
-        valueColor=window.capturing and colors.warn or nil, onClick=function() window:beginCapture() end,
-        tip="Right click menus keep working without a key."}
+        valueColor=window.capturing and colors.warn or nil, run=function() window:beginCapture() end,
+        tipRich="Right click menus keep working without a key."}
     toggle(window, rows, "defaultWindowKey")
     toggle(window, rows, "generalContextMenu")
     head(rows, "Multiplayer")
@@ -740,7 +739,7 @@ function Views.body(window)
                 rows[#rows + 1] = {kind="card", title=card.title, collapsed=folded,
                     pill=pill and {text=pill.text, color=tones[pill.tone] or colors.dim},
                     color=pill and tones[pill.tone] or colors.dim, label=card.id,
-                    onClick=function() Preferences.setFolded(player, card.id, not folded); window:invalidate(true) end}
+                    run=function() Preferences.setFolded(player, card.id, not folded); window:invalidate(true) end}
                 if not folded and card.rows then
                     local ok, err = pcall(card.rows, window, entry.model, rows)
                     if not ok then log:detail("ui.card", {"card", card.id, "part", "rows", "error", tostring(err)}, player) end
@@ -760,11 +759,11 @@ function Views.body(window)
             if index <= 5 then
                 local game, realTime = Clock.parts(event.minutes)
                 rows[#rows + 1] = {kind="event", text=event.text, rightSpans={{game, colors.text}, {" (" .. realTime .. " real)", colors.faint}},
-                    color=tones[event.tone] or colors.dim, tip=Clock.tip(event.minutes)}
+                    color=tones[event.tone] or colors.dim, tipRich=Clock.tip(event.minutes)}
             end
         end
         if #events > 5 then
-            rows[#rows + 1] = {kind="text", text="And " .. (#events - 5) .. " more.", color=colors.dim, tip=Theme.rich(all)}
+            rows[#rows + 1] = {kind="text", text="And " .. (#events - 5) .. " more.", color=colors.dim, tipRich=Theme.rich(all)}
         end
         gap(rows, 6)
     end
@@ -790,10 +789,10 @@ local function glances(rows, window, urgent)
     if not urgent then gap(rows, 4); head(rows, "Body") end
     for _, entry in ipairs(list) do
         local g = entry.glance
-        local buttons = {{text="Open", color=colors.dim, tip="See it in the Body tab.",
+        local buttons = {{text="Open", color=colors.dim, tipRich="See it in the Body tab.",
             onClick=function() window.focusCard = entry.card.id; window:show("body") end}}
         -- Something to do about it, right here (stop the bleeding).
-        if g.action then table.insert(buttons, 1, {text=g.action.text, color=tones[g.tone], tip=g.action.tip,
+        if g.action then table.insert(buttons, 1, {text=g.action.text, color=tones[g.tone], tipRich=g.action.tipRich,
             disabled=g.action.disabled, onClick=g.action.onClick}) end
         rows[#rows + 1] = {kind="wound", title=g.text, titleSpans=g.spans, color=tones[g.tone], buttons=buttons}
     end
@@ -815,27 +814,28 @@ function Views.hud(window)
     local num = player:getPlayerNum()
     local function changed(key, value) Hud.set(player, key, value); window:invalidate() end
     head(rows, "On screen")
-    rows[#rows + 1] = {kind="setting", label="HUD settings", value="Open", menu=false,
-        tip="Every HUD setting: which stats show and in what order, warning lines, layout, look and the body figure, with the panels as a live preview.",
-        onClick=function() Hud.openSettings(player, "stats") end}
+    rows[#rows + 1] = {kind="setting", label="HUD settings", value="Open", chevron=false,
+        tipRich="Every HUD setting: which stats show and in what order, warning lines, layout, look and the body figure, with the panels as a live preview.",
+        run=function() Hud.openSettings(player, "stats") end}
     if HudSettings.store(num).hidden == true then
-        rows[#rows + 1] = {kind="setting", label="Hidden with the HUD key", tip="Every panel is hidden until the key is pressed again.",
-            value="Show", menu=false, onClick=function() changed("hidden", nil) end}
+        rows[#rows + 1] = {kind="setting", label="Hidden with the HUD key", tipRich="Every panel is hidden until the key is pressed again.",
+            value="Show", chevron=false, run=function() changed("hidden", nil) end}
     end
     for _, key in ipairs({"vitals", "body", "onlyProblems", "lock"}) do
         local entry = HudSettings.byKey[key]
         local value = HudSettings.get(num, key)
         if entry.kind == "toggle" then
-            rows[#rows + 1] = {kind="setting", label=entry.label, tip=entry.tip, toggle=value == true,
-                onClick=function() changed(key, value ~= true) end}
+            rows[#rows + 1] = {kind="setting", label=entry.label, tipRich=entry.tip, toggle=value == true,
+                run=function() changed(key, value ~= true) end}
         else
-            rows[#rows + 1] = {kind="setting", label=entry.label, tip=entry.tip, value=HudSettings.label(key, value), menu=true,
-                onClick=function()
-                    local menu = window:menu()
+            rows[#rows + 1] = {kind="setting", label=entry.label, tipRich=entry.tip, value=HudSettings.label(key, value), chevron=true,
+                run=function()
+                    local entries = {}
                     for _, choice in ipairs(entry.choices) do
-                        local option = Icons.give(menu, menu:addOption(choice[2], nil, function() changed(key, choice[1]) end))
-                        if option and choice[1] == value then menu:setOptionChecked(option, true) end
+                        entries[#entries + 1] = {id=key .. "." .. tostring(choice[1]), label=choice[2], checked=choice[1] == value,
+                            run=function() changed(key, choice[1]) end}
                     end
+                    window:choose(entries)
                 end}
         end
     end

@@ -43,7 +43,7 @@ function Card.glance(m)
     if m.care == 0 then return nil end
     local bleeding = first.part:bleeding() and not first.part:bandaged()
     local player = m.player
-    local action = first.plan and first.plan.count > 0 and {text = "Treat", disabled = not m.allowed, tip = m.allowed and Treat.tip(first.plan) or m.why,
+    local action = first.plan and first.plan.count > 0 and {text = "Treat", disabled = not m.allowed, tipRich = m.allowed and Treat.tip(first.plan) or m.why,
         onClick = function()
             if m.care > 1 and not bleeding then Treat.request(player, nil) else Treat.request(player, first.part) end
         end}
@@ -164,14 +164,14 @@ function Card.rows(window, m, rows)
             local tip = Treat.tip(plan, bleeder and "Any wound that is bleeding is dressed first." or nil)
             tips[#tips + 1] = wound.name .. ": " .. Treat.cost(plan)
             buttons[#buttons + 1] = {text = wound.treating and "Treating" or "Treat", color = tones[tone] or colors.accent,
-                disabled = not m.allowed or wound.treating, tip = tip, onClick = function() Treat.request(player, wound.part) end}
+                disabled = not m.allowed or wound.treating, tipRich = tip, onClick = function() Treat.request(player, wound.part) end}
         end
         if wound.covered or (plan and plan.count > 0) then
             -- Quiet until it matters: shown on hover unless the dressing is dirty or soaking through.
             local due = wound.covered and (wound.part:isBandageDirty() or (wound.dirtyIn and wound.dirtyIn < 180))
             buttons[#buttons + 1] = {text = "Dressing", menu = true, color = colors.dim, disabled = not m.allowed,
                 hoverOnly = not due and not (plan and plan.count > 0),
-                tip = wound.covered and "Choose a fresh dressing for this part." or "Choose what to dress it with.",
+                tipRich = wound.covered and "Choose a fresh dressing for this part." or "Choose what to dress it with.",
                 onClick = function() dressingMenu(window, player, wound) end}
         end
         local detail = {}
@@ -201,16 +201,16 @@ function Card.rows(window, m, rows)
             detail[#detail + 1] = {{"The dressing soaks through", colors.warn}, {" in about ", colors.dim}, a, b, {".", colors.dim}}
         end
         rows[#rows + 1] = {kind = "wound", title = wound.name, tags = tags, sub = sub, subSpans = subSpans, subColor = subColor,
-            color = tones[tone], buttons = buttons, tip = #detail > 0 and Theme.rich(detail) or nil}
+            color = tones[tone], buttons = buttons, tipRich = #detail > 0 and Theme.rich(detail) or nil}
     end
     if treatable > 1 then
         rows[#rows + 1] = {kind = "buttons", buttons = {{text = "Treat all " .. treatable, color = colors.bad, disabled = not m.allowed,
-            tip = "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> "),
+            tipRich = "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> "),
             onClick = function() Treat.request(player, nil) end}}}
     end
     local option, text = Options.option("recoveryFirstAid"), Options.windowText.recoveryFirstAid
-    rows[#rows + 1] = {kind = "setting", label = "Autopilot treats wounds by itself", tip = text and text[2], toggle = option:getValue() == true,
-        onClick = function() Options.set("recoveryFirstAid", option:getValue() ~= true); window:invalidate() end}
+    rows[#rows + 1] = {kind = "setting", label = "Autopilot treats wounds by itself", tipRich = text and text[2], toggle = option:getValue() == true,
+        run = function() Options.set("recoveryFirstAid", option:getValue() ~= true); window:invalidate() end}
 end
 
 return Card

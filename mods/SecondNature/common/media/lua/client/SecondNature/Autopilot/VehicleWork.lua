@@ -813,13 +813,13 @@ function VehicleWork.fill(playerIndex, context, worldobjects, test)
     if not player or try(player, "isDead") == true or try(player, "getVehicle") then return end
     local vehicle = pick(player, playerIndex)
     if not vehicle or wreck(vehicle) then return end
-    local Icons, Theme, Look = require "SecondNature/Core/UI/Menu", require "SecondNature/Core/UI/Theme", require "SecondNature/Autopilot/Look"
+    local Menu, Theme, Look = require "SecondNature/Core/UI/Menu", require "SecondNature/Core/UI/Theme", require "SecondNature/Autopilot/Look"
     local car = VehicleWork.designated(player)
     local mine = car ~= nil and car.id == number(try(vehicle, "getMechanicalID"))
     local label = Theme.brand .. (mine and ": stop using this car for Mechanics" or ": use this car for Mechanics")
     local option = context:addOption(label, player, mine and VehicleWork.forget or VehicleWork.designate, vehicle)
     if not option then return end
-    Icons.give(context, option, mine and "stop" or Look.menuIcon("car"))
+    Menu.give(context, option, mine and "stop" or Look.menuIcon("car"))
     local tooltip = ISToolTip:new()
     tooltip:initialise()
     tooltip:setName("Mechanics")

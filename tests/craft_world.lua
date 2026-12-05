@@ -147,7 +147,14 @@ end
 -- Installs the game globals the crafting code reads. world: {defs, objects, surface (a table: a counter is within reach),
 -- crafts (how many were made), made = {recipe name -> count}}.
 function W.install(T, defs, items)
-    local world = {defs = defs, objects = {}, list = {}, crafts = 0, made = {}}
+    local world = {defs = defs, objects = {}, list = {}, crafts = 0, made = {}, arriving = {}}
+    -- One late product reaches the survivor's inventory (the server's answer arriving).
+    function world.arrive(player, count)
+        for _ = 1, count or 1 do
+            local made = table.remove(world.arriving, 1)
+            if made then T.add(player.inventory, made) end
+        end
+    end
     ResourceType = {Item = "Item", Fluid = "Fluid"}
     -- The game's floor container: what the loot window shows of the squares around the survivor.
     world.floor = T.container(0, 0)
@@ -253,7 +260,9 @@ function W.install(T, defs, items)
                     -- A drainable is made full: 1 / UseDelta uses (a crucible of glass at 0.25 holds 4).
                     local script = items and items[output.type]
                     local made = script and script.useDelta and W.item(T, output.type, {uses = math.floor(1 / script.useDelta + 0.5)}) or W.item(T, output.type)
-                    T.add(world.dropOutputs and world.floor or player.inventory, made)
+                    -- On a server the products arrive after the craft's action ends: world.late keeps them back until world.arrive.
+                    if world.late then world.arriving[#world.arriving + 1] = made
+                    else T.add(world.dropOutputs and world.floor or player.inventory, made) end
                 end
             end
             -- A recipe that maps what it takes to what it makes (a rabbit to its meat): def.mapped by the full type used up.

@@ -137,35 +137,125 @@ end
 -- ------------------------------------------------------------------ heavy products
 --
 -- A craft's products go into the main inventory (Actions.addOrDropItem drops one only past the inventory's own capacity, 50), so a
--- craft can load the survivor far past getMaxWeight. A recipe that can be done from the floor therefore has its products set down
--- on the survivor's square as soon as they are carried, placed with the game's own ISDropWorldItemAction (never dropped, which
--- world cleanup would take), and the next step takes them from the floor. A square holds 50 of weight (ISDropWorldItemAction:isValid).
+-- craft can load the survivor far past getMaxWeight. A heavy product of a recipe that can be done from the floor (and that no
+-- carried-only recipe needs next, CraftKit's rec.setDown) is therefore set down on the survivor's square as soon as it is carried,
+-- placed with the game's own ISDropWorldItemAction (never dropped, which world cleanup would take); the next step takes it from the
+-- floor. A square holds 50 of weight (ISDropWorldItemAction:isValid), checked again when each product is placed.
+--
+-- The activity's receipt (Receipt, under its own id) says what is owed: {kinds, before (ids the survivor carried that are its own),
+-- pending (products promised by queued crafts that have not been seen), placed (kind -> how many were set down)}. A product is a
+-- carried item of those kinds whose id is not in `before`: exact, so the survivor's own items of the same kinds are left alone. It is
+-- cleared only when nothing is pending and nothing owed is carried.
 Carry.floorLimit = 50
+-- A product is heavy when it alone is more than this share of what the survivor can carry.
+Carry.heavyShare = 0.5
+-- How long a placing action waits for products to arrive (a server sends them after the craft ends): frames, and for a restore, ms.
+Carry.arrivalTicks, Carry.arrivalMs = 600, 5000
 
--- What lies on the survivor's own square, by weight.
-function Carry.floorWeight(player)
+local function weightOf(item)
+    return tonumber(read(function() return item:getUnequippedWeight() end, nil)) or tonumber(read(function() return item:getActualWeight() end, 0)) or 0
+end
+local function key(item)
+    local id = read(function() return item:getID() end, nil)
+    return id and string.format("%d", tonumber(tostring(id)) or 0) or nil
+end
+
+function Carry.floorOf(player)
+    return read(function() return ISInventoryPage.GetFloorContainer(player:getPlayerNum()) end, nil)
+end
+
+-- The items lying beside the survivor: the floor container's (the loot window's), and whatever lies on its own square (products
+-- placed before the loot window has looked). Each once.
+function Carry.hereItems(player, floor)
+    local list, seen = {}, {}
+    local function add(item)
+        local id = item and key(item)
+        if id and not seen[id] then seen[id] = true; list[#list + 1] = item end
+    end
+    floor = floor or Carry.floorOf(player)
+    local held = floor and read(function() return floor:getItems() end, nil)
+    for index = 0, held and held:size() - 1 or -1 do add(held:get(index)) end
     local square = read(function() return player:getCurrentSquare() end, nil)
+    local objects = square and read(function() return square:getWorldObjects() end, nil)
+    for index = 0, objects and objects:size() - 1 or -1 do add(read(function() return objects:get(index):getItem() end, nil)) end
+    return list
+end
+
+-- What lies on a square, by weight.
+function Carry.floorWeight(square)
     return square and tonumber(read(function() return square:getTotalWeightOfItemsOnFloor() end, 0)) or 0
 end
 
--- How a craft's products meet the survivor, given the weight of products still carried from earlier crafts (held) and the weight
--- about to be set down (placed), with `freed` of what is carried about to go down first (Carry.setDown): "carry" (they stay in the inventory), "place" (past what can be carried, from the floor: set down at
--- once), or nil and why: "room" (the game would drop them), "load" (they would reach the hurting tier), "floor" (nowhere to set them).
+-- The survivor's own square, then the open squares around it: where a product may be set down.
+function Carry.squares(player)
+    local here = read(function() return player:getCurrentSquare() end, nil)
+    if not here then return {} end
+    local list = {here}
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local square = (dx ~= 0 or dy ~= 0) and read(function() return getCell():getGridSquare(here:getX() + dx, here:getY() + dy, here:getZ()) end, nil)
+            if square and read(function() return square:isFree(false) and not square:isBlockedTo(here) end, false) == true then list[#list + 1] = square end
+        end
+    end
+    return list
+end
+
+-- What a craft's own inputs weigh that it uses up, from the square beside the survivor (floor) and from what is carried: the game
+-- adds a craft's products before it takes the inputs away, but once it has, that much less is carried or lies there.
+function Carry.credit(player, rec)
+    local floor, carried = 0, 0
+    if not rec then return floor, carried end
+    local here = Carry.hereItems(player)
+    local used = {}
+    local Chores = require "SecondNature/Autopilot/Chores"
+    local items = Chores.carried(player).items
+    for _, slot in ipairs(rec.slots or {}) do
+        if not slot.keep and not slot.uses then
+            local set = {}
+            for _, kind in ipairs(slot.types) do set[kind] = true end
+            local need = slot.count or 1
+            for _, item in ipairs(here) do
+                local id = key(item)
+                if need > 0 and not used[id] and set[read(function() return item:getFullType() end, "")] then
+                    used[id], need, floor = true, need - 1, floor + weightOf(item)
+                end
+            end
+            for _, row in ipairs(items) do
+                local item = row.item
+                local id = key(item)
+                if need > 0 and id and not used[id] and set[read(function() return item:getFullType() end, "")] then
+                    used[id], need, carried = true, need - 1, carried + weightOf(item)
+                end
+            end
+        end
+    end
+    return floor, carried
+end
+
 Carry.words = {room = "no room in the inventory for what it makes (the game would drop it)",
     load = "what it makes is too heavy to carry without getting hurt",
     floor = "no room on the floor beside the survivor to set down what it makes"}
 
-function Carry.verdict(player, weight, held, placed, floorRecipe, freed)
+-- How a craft's products meet the survivor. `held`: weight of products still carried from earlier crafts of the batch; `placed`:
+-- weight of the batch's products about to be set down; `freed`: what is carried that is about to go down first; `rec`: the recipe's
+-- record, whose `setDown` says the products may be set down where `allowed` (the entry can restore them). The game adds products before it takes inputs, so room is judged with
+-- the inputs still carried; what hurts and what is heavy, after they are gone (Carry.credit).
+-- "carry" (they stay in the inventory), "place" (heavy, past what can be carried: set down at once), or nil and why: "room" (the
+-- game would drop them), "load" (they would reach the hurting tier), "floor" (they would hurt and there is nowhere to set them).
+function Carry.verdict(player, weight, held, placed, rec, freed, allowed)
     freed = freed or 0
     if not Carry.fits(player, held + weight, nil, freed) then return nil, "room" end
     if read(function() return player:isUnlimitedCarry() end, false) == true then return "carry" end
     local max = tonumber(read(function() return player:getMaxWeight() end, 0)) or 0
-    local after = (tonumber(read(function() return player:getInventoryWeight() end, 0)) or 0) - freed + held + weight
-    if floorRecipe and max > 0 and after > max + 0.001 then
-        if Carry.floorWeight(player) + placed + weight > Carry.floorLimit then return nil, "floor" end
-        return "place"
+    local floorCredit, carriedCredit = Carry.credit(player, rec)
+    local after = (tonumber(read(function() return player:getInventoryWeight() end, 0)) or 0) - freed - carriedCredit + held + weight
+    local noRoom
+    if allowed and rec and rec.setDown and max > 0 and after > max + 0.001 and (weight > max * Carry.heavyShare or Carry.strains(player, after)) then
+        local square = read(function() return player:getCurrentSquare() end, nil)
+        if Carry.floorWeight(square) - floorCredit + placed + weight <= Carry.floorLimit then return "place" end
+        noRoom = true
     end
-    if Carry.strains(player, after) then return nil, "load" end
+    if Carry.strains(player, after) then return nil, noRoom and "floor" or "load" end
     return "carry"
 end
 
@@ -187,157 +277,227 @@ function Carry.recipeKinds(recipe, data)
     return kinds
 end
 
--- What the floor recipes among these recipe records ({recipe, floor}) make: the kinds a cut batch may have left carried.
-function Carry.floorKinds(recs)
-    local kinds = {}
-    for _, rec in ipairs(recs) do
-        if rec.floor then for kind in pairs(Carry.recipeKinds(rec.recipe)) do kinds[kind] = true end end
-    end
-    return kinds
-end
-
 function Carry.outputKinds(logic)
     local data = read(function() return logic:getRecipeData() end, nil)
     return Carry.recipeKinds(data and read(function() return data:getRecipe() end, nil), data)
 end
 
--- The main inventory's item ids, as a set.
-function Carry.inventoryIds(player)
+-- How many items a craft makes (each output's amount).
+function Carry.outputCount(logic)
+    local data = read(function() return logic:getRecipeData() end, nil)
+    local recipe = data and read(function() return data:getRecipe() end, nil)
+    local outputs = recipe and read(function() return recipe:getOutputs() end, nil)
+    local total = 0
+    for index = 0, outputs and outputs:size() - 1 or -1 do
+        total = total + math.max(1, tonumber(read(function() return outputs:get(index):getIntAmount() end, 1)) or 1)
+    end
+    return total
+end
+
+-- The ids of the main inventory's items, as a set.
+local function carriedIds(player)
     local ids = {}
     local items = read(function() return player:getInventory():getItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
-        local id = read(function() return items:get(index):getID() end, nil)
-        if id then ids[tonumber(tostring(id))] = true end
+        local id = key(items:get(index))
+        if id then ids[id] = true end
     end
     return ids
 end
 
--- The game's place action for an item, on the survivor's own square.
-local function placeAction(player, item, square)
-    local x, y = player:getX(), player:getY()
-    return ISDropWorldItemAction:new(player, item, square, x - math.floor(x), y - math.floor(y), 0, 0, false)
+local function receipt(player, id)
+    return require("SecondNature/Autopilot/Receipt").get(player, id)
 end
 
--- The carried items of these kinds (that are not favourites, worn or held), heaviest first, that are not in `skip` (ids).
-function Carry.carriedOf(player, kinds, skip)
+-- The products owed to the floor that are carried now: items of the receipt's kinds the survivor did not already have.
+function Carry.owedItems(player, id)
+    local record = receipt(player, id)
+    if not (record and record.kinds) then return {} end
     local Chores = require "SecondNature/Autopilot/Chores"
     local found = {}
     local items = read(function() return player:getInventory():getItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
         local kind = read(function() return item:getFullType() end, nil)
-        local id = read(function() return item:getID() end, nil)
-        if kind and kinds[kind] and not (skip and id and skip[tonumber(tostring(id))]) and not Chores.guarded(item) then found[#found + 1] = item end
+        if kind and record.kinds[kind] and not (record.before or {})[key(item)] and not Chores.guarded(item) then found[#found + 1] = item end
     end
     return found
 end
 
--- What is carried of these kinds that is owed to the floor: while the survivor is past what it can carry, all of it. {} when nothing is
--- owed; nil and "floor" when the square cannot take it (ISDropWorldItemAction:isValid refuses past 50).
-function Carry.owedDown(player, kinds)
-    if read(function() return player:isUnlimitedCarry() end, false) == true then return {} end
-    local max = tonumber(read(function() return player:getMaxWeight() end, 0)) or 0
-    local carried = tonumber(read(function() return player:getInventoryWeight() end, 0)) or 0
-    if max <= 0 or carried <= max + 0.001 then return {} end
-    local found = Carry.carriedOf(player, kinds)
-    local weight = 0
-    for _, item in ipairs(found) do weight = weight + (tonumber(read(function() return item:getUnequippedWeight() end, 0)) or 0) end
-    if #found > 0 and Carry.floorWeight(player) + weight > Carry.floorLimit then return nil, "floor" end
-    return found
-end
-
--- The weight of what Carry.owedDown names (0 when nothing, or no room for it).
-function Carry.owedWeight(player, kinds)
-    local weight = 0
-    for _, item in ipairs(Carry.owedDown(player, kinds) or {}) do
-        weight = weight + (tonumber(read(function() return item:getUnequippedWeight() end, 0)) or 0)
+-- Whether the square beside the survivor can take these (weighed together) now: the weight of what they are, or nil.
+function Carry.canSetDown(player, items)
+    local total = 0
+    for _, item in ipairs(items) do total = total + weightOf(item) end
+    for _, square in ipairs(Carry.squares(player)) do
+        if Carry.floorWeight(square) + total <= Carry.floorLimit then return total end
     end
-    return weight
+    return nil
 end
 
--- Queues setting down what is owed to the floor (Carry.owedDown): true and how many, or false when there is nowhere to put it.
-function Carry.setDown(player, kinds)
-    local found = Carry.owedDown(player, kinds)
-    if not found then return false, 0 end
-    local square = read(function() return player:getCurrentSquare() end, nil)
-    if not square then return #found == 0, 0 end
-    for _, item in ipairs(found) do ISTimedActionQueue.add(placeAction(player, item, square)) end
-    return true, #found
+local function placeAction(player, item, square)
+    local x, y, z = 0.5, 0.5, 0
+    if square == read(function() return player:getCurrentSquare() end, nil) then
+        x, y = player:getX(), player:getY()
+        x, y = x - math.floor(x), y - math.floor(y)
+    end
+    return ISDropWorldItemAction:new(player, item, square, x, y, z, 0, false)
 end
 
--- A craft that sets its products down writes their kinds on the entry's receipt before the craft is queued, so that a Stop between the
--- craft and the setting down is put right by the entry's restore (Carry.restoreMade); the entry clears it once nothing is owed.
-function Carry.owe(player, id, kinds)
+-- Sets products down on the first square around the survivor that can take each (the game refuses an item once the square would hold
+-- more than 50, so it is asked again here, at the moment of placing): `queue(action)` puts each place action in the queue. What no
+-- square can take stays owed. The receipt says what was set down. Returns how many were queued.
+function Carry.setDownItems(player, id, items, queue)
+    local squares, added, record, queued = Carry.squares(player), {}, receipt(player, id), 0
+    for _, item in ipairs(items) do
+        local weight = weightOf(item)
+        for _, square in ipairs(squares) do
+            if Carry.floorWeight(square) + (added[square] or 0) + weight <= Carry.floorLimit then
+                added[square] = (added[square] or 0) + weight
+                queue(placeAction(player, item, square))
+                queued = queued + 1
+                if record then
+                    record.placed = record.placed or {}
+                    local kind = read(function() return item:getFullType() end, "")
+                    record.placed[kind] = (record.placed[kind] or 0) + 1
+                end
+                break
+            end
+        end
+    end
+    if record and queued > 0 then require("SecondNature/Autopilot/Receipt").save(player, id, record) end
+    return queued
+end
+
+-- A craft that will set products down writes it on the entry's receipt before it is queued: what the survivor carries now is its own,
+-- and `expect` products are to come. A Stop between the craft and the setting down is put right by the entry's restore.
+function Carry.owe(player, id, kinds, expect)
     local Receipt = require "SecondNature/Autopilot/Receipt"
     local record = Receipt.get(player, id) or {v = 1, startedAt = getTimestampMs()}
-    record.kinds = record.kinds or {}
+    local old = record.kinds or {}
+    record.kinds, record.before, record.pending = old, record.before or {}, record.pending or 0
+    local items = read(function() return player:getInventory():getItems() end, nil)
+    for index = 0, items and items:size() - 1 or -1 do
+        local item = items:get(index)
+        local kind = read(function() return item:getFullType() end, nil)
+        -- A product of an earlier craft that is still carried stays owed.
+        if not (kind and old[kind] and not record.before[key(item)]) then record.before[key(item)] = true end
+    end
     for kind in pairs(kinds) do record.kinds[kind] = true end
+    record.pending = record.pending + expect
     Receipt.save(player, id, record)
 end
 
--- The receipt is done with when nothing it names is owed to the floor.
+-- The receipt is done with once no product is awaited and none owed is carried.
 function Carry.settleOwed(player, id)
-    local Receipt = require "SecondNature/Autopilot/Receipt"
-    local record = Receipt.get(player, id)
+    local record = receipt(player, id)
     if not (record and record.kinds) then return end
-    local found = Carry.owedDown(player, record.kinds)
-    if found and #found == 0 then Receipt.clear(player, id) end
+    if (record.pending or 0) <= 0 and #Carry.owedItems(player, id) == 0 then
+        require("SecondNature/Autopilot/Receipt").clear(player, id)
+    end
 end
 
--- An entry's restore step for such a receipt: what a craft made and a Stop left carried past the limit is set down beside the survivor.
-function Carry.restoreMade(ctx, record, options)
-    if options and options.quick then return nil end
-    local player, id = ctx.player, ctx.entry.id
-    local kinds = record and record.kinds or {}
-    local found = Carry.owedDown(player, kinds)
-    if found and #found == 0 then return nil end
-    local step = {phase = id .. "-restore", key = "setdown", kind = "setdown"}
-    if not found then step.blocked = "there is no room on the floor here to set down what it made"; return step end
-    step.message = "Setting down what it made."
-    step.queue = function() Carry.setDown(player, kinds) end
-    return step
-end
-
--- The action that follows a craft in the queue and sets its products down: it waits a moment for them (on a server they arrive
--- after the craft's action ends), then queues a place action for each right after itself.
+-- The action that follows a craft in the queue and sets its products down: it waits for them (on a server they arrive after the
+-- craft's action ends, one by one), then queues a place action for each right after itself, from its own perform so that the plan
+-- owns them. It does not place from a square the survivor has left.
 local Placer
-function Carry.placer(player, kinds, before)
+function Carry.placer(player, id, expect, adopt)
     if not Placer then
         require "TimedActions/ISBaseTimedAction"
         Placer = ISBaseTimedAction:derive("SNSetDownMade")
-        function Placer:new(character, made, seen)
+        function Placer:new(character, entry, count, take)
             local o = ISBaseTimedAction.new(self, character)
-            o.kinds, o.before, o.ticks, o.maxTime = made, seen, 0, -1
+            o.id, o.expect, o.adopt, o.ticks, o.maxTime = entry, count, take, 0, -1
+            o.known = carriedIds(character)
+            o.square = read(function() return character:getCurrentSquare() end, nil)
             o.stopOnWalk, o.stopOnRun = false, false
             return o
         end
         function Placer:isValid() return true end
-        -- True once the products were found and set down (once).
-        function Placer:place()
-            if self.placed then return true end
-            local found = Carry.carriedOf(self.character, self.kinds, self.before)
-            if #found == 0 then return false end
-            local square = read(function() return self.character:getCurrentSquare() end, nil)
-            if not square then return false end
-            self.placed = true
-            local after = self
-            for _, item in ipairs(found) do
-                local action = placeAction(self.character, item, square)
-                ISTimedActionQueue.addAfter(after, action)
-                after = action
+        -- The products that came since the craft was queued.
+        function Placer:arrived()
+            local count = 0
+            for _, item in ipairs(Carry.owedItems(self.character, self.id)) do
+                if not self.known[key(item)] then count = count + 1 end
             end
-            return true
+            return count
         end
         function Placer:update()
             self.ticks = self.ticks + 1
-            if self:place() or self.ticks > 240 then self:forceComplete() end
+            if self:arrived() >= self.expect or self.ticks > Carry.arrivalTicks then self:forceComplete() end
+        end
+        function Placer:place()
+            if self.placed then return end
+            self.placed = true
+            local record = receipt(self.character, self.id)
+            if record then
+                record.pending = math.max(0, (record.pending or 0) - self:arrived())
+                require("SecondNature/Autopilot/Receipt").save(self.character, self.id, record)
+            end
+            if read(function() return self.character:getCurrentSquare() end, nil) ~= self.square then return end
+            local last = self
+            Carry.setDownItems(self.character, self.id, Carry.owedItems(self.character, self.id), function(action)
+                if self.adopt then self.adopt(action) end
+                ISTimedActionQueue.addAfter(last, action)
+                last = action
+            end)
         end
         function Placer:perform()
             self:place()
             ISBaseTimedAction.perform(self)
         end
     end
-    return Placer:new(player, kinds, before)
+    return Placer:new(player, id, expect, adopt)
+end
+
+-- An entry's restore step for such a receipt: what a craft made and a Stop left carried is set down beside the survivor, and a
+-- product still to arrive is waited for a moment.
+function Carry.restoreMade(ctx, record, options)
+    if options and options.quick then return nil end
+    local player, id = ctx.player, ctx.entry.id
+    local items = Carry.owedItems(player, id)
+    local step = {phase = id .. "-restore", key = "setdown", kind = "setdown"}
+    if #items > 0 then
+        if not Carry.canSetDown(player, items) then
+            step.wait, step.message = true, "There is no room on the floor here to set down what it made"
+            return step
+        end
+        step.message = "Setting down what it made."
+        step.queue = function() Carry.setDownItems(player, id, items, ISTimedActionQueue.add) end
+        return step
+    end
+    if (record.pending or 0) > 0 then
+        local now = getTimestampMs()
+        record.since = record.since or now
+        if now - record.since < Carry.arrivalMs then
+            step.wait, step.message = true, "Waiting for what it made to arrive"
+            return step
+        end
+        record.pending = 0
+    end
+    return nil
+end
+
+-- What the restore tells the player: the products set down are on the square (a note on the card, and what the restore says).
+function Carry.differences(record)
+    local parts = {}
+    for kind, count in pairs(record and record.placed or {}) do
+        local name = type(getItemDisplayName) == "function" and getItemDisplayName(kind) or kind
+        parts[#parts + 1] = count .. " " .. name
+    end
+    table.sort(parts)
+    if #parts == 0 then return {} end
+    return {"Set down on the square beside the survivor, too heavy to carry: " .. table.concat(parts, ", ") .. "."}
+end
+
+-- A plan's own note about what was set down by the batch that just ended, once.
+function Carry.noteSetDown(ctx)
+    local record = receipt(ctx.player, ctx.entry.id)
+    local texts = ctx.plan and record and Carry.differences(record) or {}
+    if #texts == 0 then return end
+    ctx.plan.notes = ctx.plan.notes or {}
+    for _, text in ipairs(texts) do ctx.plan.notes[#ctx.plan.notes + 1] = text end
+    record.placed = nil
+    require("SecondNature/Autopilot/Receipt").save(ctx.player, ctx.entry.id, record)
 end
 
 -- What a recipe's outputs weigh with no craft under way: each output's first possible item times the most it can make.

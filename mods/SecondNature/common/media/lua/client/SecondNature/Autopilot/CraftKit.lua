@@ -191,6 +191,18 @@ function CraftKit.catalog()
             end
         end
     end
+    -- A recipe's products may be set down on the floor (Carry) when it can be done from the floor and no recipe that is not done from
+    -- the floor uses them up and pays XP (a rider, such as Carving on planks, works from what is carried and would not find them).
+    for _, rec in ipairs(built.list) do
+        rec.setDown = rec.floor
+        for _, output in ipairs(rec.outputs) do
+            for _, taker in ipairs(built.takers[output.type] or {}) do
+                local pays = false
+                for _, amount in pairs(taker.perks) do if amount > 0 then pays = true end end
+                if not taker.floor and pays then rec.setDown = false end
+            end
+        end
+    end
     -- A drainable that holds no more uses than the reserve when full (a sandbag: 4) could never keep that reserve: such a slot is guarded
     -- by the last five bags instead, as whole items are. A charge a station fills is not (it is used to the end).
     for _, rec in ipairs(built.list) do
@@ -465,26 +477,10 @@ end
 
 local function drainable(item) return instanceof(item, "DrainableComboItem") == true end
 
--- The game's floor container for this survivor (what the loot window shows of the squares around), or nil.
-local function floorOf(player)
-    return read(function() return ISInventoryPage.GetFloorContainer(player:getPlayerNum()) end)
-end
-
--- The items lying beside the survivor: the floor container's, and whatever lies on its own square (a craft that was too heavy to
--- carry drops its outputs there before the loot window has looked). Each once.
-local function hereItems(player, floor)
-    local list, seen = {}, {}
-    local function add(item)
-        local id = item and idOf(item)
-        if id and not seen[id] then seen[id] = true; list[#list + 1] = item end
-    end
-    local held = floor and try(floor, "getItems")
-    for index = 0, held and held:size() - 1 or -1 do add(held:get(index)) end
-    local square = try(player, "getCurrentSquare")
-    local objects = square and try(square, "getWorldObjects")
-    for index = 0, objects and objects:size() - 1 or -1 do add(try(objects:get(index), "getItem")) end
-    return list
-end
+-- The game's floor container for this survivor (what the loot window shows of the squares around), and the items lying beside the
+-- survivor: its items and whatever lies on its own square (Carry).
+local function floorOf(player) return require("SecondNature/Autopilot/Carry").floorOf(player) end
+local function hereItems(player, floor) return require("SecondNature/Autopilot/Carry").hereItems(player, floor) end
 
 -- What the survivor holds of each full type, carried and beside it: what a loop's first cycle is judged by.
 local function holdings(player)
@@ -715,11 +711,14 @@ local function craftOf(s, rec, anchor, leave, loop, spare, station)
         end
         return logic, inputs
     end
-    -- It is done when its anchor is used up: neither carried nor lying beside the survivor (not by its container, which an item taken
-    -- from the loot window's floor keeps after it is used up), or, with nothing used up, when the XP comes.
+    -- It is done when the game's craft action ran (craft.performed, set where it is queued) and its anchor is used up: neither carried
+    -- nor lying beside the survivor (not by its container, which an item taken from the loot window's floor keeps after it is used
+    -- up); or, with nothing used up, when the XP comes. A survivor who has walked off leaves an untouched anchor behind: that is not a
+    -- craft made.
     if anchor then
         local id = idOf(anchor)
         craft.gone = function(player)
+            if craft.performed == false then return false end
             if Chores.find(player, id) then return false end
             for _, item in ipairs(hereItems(player, floorOf(player))) do
                 if idOf(item) == id then return false end
@@ -880,17 +879,18 @@ end
 
 -- Whether what every step of a cycle makes fits on the survivor, so that a cycle never begins that cannot finish (two tires made into a
 -- double that fits, whose split then makes a load that does not). The steps' outputs are counted together, as each step's inputs are
--- still carried when its output is added; a floor recipe's products that are past what the survivor can carry are set down at once,
--- so they are counted only while they are carried, and need room on the square instead (Carry.verdict).
+-- still carried when its output is added; a floor recipe's heavy products are set down at once, so they are counted only while they
+-- are carried, and need room on the square instead (Carry.verdict, with the inputs a step uses up credited). Products a cut batch
+-- left carried are set down first.
 local function loopFits(ctx, loop)
     local Carry = require "SecondNature/Autopilot/Carry"
-    local held = 0
-    -- What of the floor recipes' kinds is carried past the limit (a batch cut before it was set down) is set down first.
-    local freed = Carry.owedWeight(ctx.player, Carry.floorKinds(loop.recs))
+    local held, freed = 0, 0
+    local owed = ctx.entry and Carry.owedItems(ctx.player, ctx.entry.id) or {}
+    if #owed > 0 then freed = Carry.canSetDown(ctx.player, owed) or 0 end
     for n, rec in ipairs(loop.recs) do
         local weight = Carry.recipeWeight(rec.recipe) * loop.repeats[n]
         if weight > 0 then
-            local verdict, why = Carry.verdict(ctx.player, weight, held, 0, rec.floor, freed)
+            local verdict, why = Carry.verdict(ctx.player, weight, held, 0, rec, freed, true)
             if not verdict then survey(ctx).heavyWhy = Carry.words[why]; return false end
             if verdict == "carry" then held = held + weight end
         end
@@ -1463,7 +1463,9 @@ function CraftKit.step(ctx, setup)
     step.done = function()
         if setup.rec.station then Stations.release(player) end
         CraftKit.settle(ctx, setup, before, step.units())
-        require("SecondNature/Autopilot/Carry").settleOwed(player, ctx.entry.id)
+        local Carry = require "SecondNature/Autopilot/Carry"
+        Carry.noteSetDown(ctx)
+        Carry.settleOwed(player, ctx.entry.id)
     end
     return step
 end
@@ -1505,6 +1507,7 @@ function CraftKit.entry(spec)
         end,
         methods = {CraftKit.method(spec.perk, {loopsOnly = spec.loopsOnly})},
         restore = function(ctx, record, options) return require("SecondNature/Autopilot/Carry").restoreMade(ctx, record, options) end,
+        differences = function(record) return require("SecondNature/Autopilot/Carry").differences(record) end,
         phases = CraftKit.phasesOf(spec),
     }
     return entry

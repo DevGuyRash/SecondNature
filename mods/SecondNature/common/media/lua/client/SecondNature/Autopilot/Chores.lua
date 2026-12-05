@@ -211,9 +211,17 @@ function Chores.inputsOf(logic)
 end
 
 -- Queues the game's own craft action for a logic made by Chores.logic.
-function Chores.queueCraft(player, logic)
+function Chores.queueCraft(player, logic, craft)
     local action = ISEntityUI.HandcraftStart(player, logic, false, true)
     if not action then return false end
+    -- That the game's craft action ran is the evidence the craft was made (craft.performed), whatever happened to its inputs.
+    if craft then
+        local perform = action.perform
+        action.perform = function(self, ...)
+            craft.performed = true
+            return perform(self, ...)
+        end
+    end
     action:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete, logic)
     logic:startCraftAction(action)
     return true
@@ -349,43 +357,43 @@ function Chores.craftStep(ctx, setup, phase, unitMs)
         queue = function()
             local Carry = require "SecondNature/Autopilot/Carry"
             local containers = Chores.carried(player).containers
-            local making, placing, kinds = 0, 0, {}
+            local making, placing, kinds, expect = 0, 0, {}, 0
             refused, netOnly = nil, false
-            -- Products of a floor recipe still carried past the limit (a batch cut between a craft and its setting down) go down first,
-            -- and the crafts wait for the next batch: their inputs are chosen from what is carried now.
-            -- (A loop's other steps count too: the product left carried may be the other step's.)
-            local recs = {}
-            for _, craft in ipairs(setup.crafts) do
-                for _, rec in ipairs(craft.loop and craft.loop.recs or {craft.rec}) do recs[#recs + 1] = rec end
+            -- Products still carried that were to be set down (a batch cut between a craft and its setting down) go down first, and
+            -- the crafts wait for the next batch: their inputs are chosen from what is carried now.
+            local id = ctx.entry and ctx.entry.id
+            local owed = id and Carry.owedItems(player, id) or {}
+            if #owed > 0 and Carry.canSetDown(player, owed) then
+                netOnly = Carry.setDownItems(player, id, owed, ISTimedActionQueue.add) > 0
+                if netOnly then return end
             end
-            local _, down = Carry.setDown(player, Carry.floorKinds(recs))
-            if down > 0 then netOnly = true; return end
+            -- A craft sets its products down only where the entry restores them after a Stop; the set-down actions belong to the plan
+            -- (ctx.adopt), so that nothing reads them as the player's own.
+            local allowed = ctx.entry and ctx.entry.restore ~= nil
             for _, craft in ipairs(setup.crafts) do
                 local logic
                 if craft.make then logic = craft.make(player, containers)
                 else logic = Chores.logic(player, craft.recipe, craft.anchor, containers) end
                 local weight = logic and Carry.outputWeight(logic) or 0
                 local verdict, why = "carry", nil
-                if logic then verdict, why = Carry.verdict(player, weight, making, placing, craft.rec and craft.rec.floor) end
+                if logic then verdict, why = Carry.verdict(player, weight, making, placing, craft.rec, 0, allowed) end
                 if logic and not verdict then
                     refused = refused or why
                 -- A craft at a station first holds the station for the survivor (the game's craft action needs that).
                 elseif logic and (not craft.before or craft.before(player)) then
+                    craft.performed = false
                     if verdict == "place" then
-                        local before = Carry.inventoryIds(player)
-                        Chores.queueCraft(player, logic)
-                        local made = Carry.outputKinds(logic)
-                        ISTimedActionQueue.add(Carry.placer(player, made, before))
+                        local made, count = Carry.outputKinds(logic), Carry.outputCount(logic)
+                        Carry.owe(player, id, made, count)
+                        Chores.queueCraft(player, logic, craft)
+                        ISTimedActionQueue.add(Carry.placer(player, id, count, ctx.adopt))
                         placing = placing + weight
-                        for kind in pairs(made) do kinds[kind] = true end
                     else
                         making = making + weight
-                        Chores.queueCraft(player, logic)
+                        Chores.queueCraft(player, logic, craft)
                     end
                 end
             end
-            -- What a Stop between a craft and its setting down leaves carried is set down by the restore (CraftKit.restore).
-            if placing > 0 and ctx.entry and ctx.entry.restore then Carry.owe(player, ctx.entry.id, kinds) end
         end,
         progress = gone, units = gone,
         refusal = function() return refused and words[refused] or nil end,

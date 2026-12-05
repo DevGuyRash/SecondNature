@@ -663,4 +663,100 @@ test("in the dark a craft the game would stop (no CanBeDoneInDark tag) is not be
     assert(setup == nil and why:find("Too dark", 1, true), tostring(why))
 end)
 
+-- Loops with a lead-in, over the installed recipes (run with the game's media directory: tests/stock_stations_craft.lua) ------------------------
+
+if SecondNatureStockMedia then
+    local stockDefs, stockItems = CW.scripts(SecondNatureStockMedia)
+    local wanted = {Forge_Coins = true, Forge_Gold_Sheet = true, Forge_Silver_Sheet = true, Scrap_Gold_Jewellery = true}
+    local function installStock()
+        local defs = {}
+        for _, def in ipairs(stockDefs) do if wanted[def.name] then defs[#defs + 1] = def end end
+        assert(#defs == 4, "the four installed recipes")
+        world = CW.install(T, defs, stockItems)
+        world.known = {}
+        world.surface = {}
+        world.inReach = function(object)
+            local p = T.player
+            return math.sqrt((object.square.x + 0.5 - p:getX()) ^ 2 + (object.square.y + 0.5 - p:getY()) ^ 2) < 3
+        end
+        CraftKit.reset()
+    end
+    local GOLD = {scrap = "Base.GoldScrap", sheet = "Base.GoldSheet", coin = "Base.GoldCoin"}
+    local function smithy()
+        reset()
+        installStock()
+        station(104, 100, "Primitive Forge", {"Forge_Coins", "Forge_Gold_Sheet", "Forge_Silver_Sheet"})
+        local p = survivor({Blacksmith = 1})
+        for _, kind in ipairs({"Base.SmithingHammer", "Base.Tongs"}) do add(p.inventory, kind) end
+        return p
+    end
+    local COIN_LOOP = "Forge_Coins@Base.GoldCoin+Forge_Gold_Sheet"
+
+    test("installed recipes, Smithing: 17 gold scrap are made into a sheet first, then the coin loop runs on the sheet and gives it back", function()
+        local p = smithy()
+        -- 8 charcoal (the last five stay): 3 spare, which cover the lead-in's 1; the 2 left cover one cycle's 2 (a coin forge and a sheet forge),
+        -- and the 5 left after it are the last five, so nothing more burns.
+        add(p.inventory, CHARCOAL, 8)
+        add(p.inventory, GOLD.scrap, 17)
+        start(p, "smithing")
+        assert(until_(p, function() return (world.made.Forge_Gold_Sheet or 0) >= 2 end, 600), "lead-in, loop: " .. reason(p) .. " made " .. tostring(world.made.Forge_Gold_Sheet))
+        until_(p, function() return false end, 80)
+        stopAll(p)
+        -- Forge_Gold_Sheet from 10 scrap (the lead-in: no XP), Forge_Coins (25 XP, ten coins from the sheet), Forge_Gold_Sheet from the ten coins.
+        assert(world.made.Forge_Coins == 1 and world.made.Forge_Gold_Sheet == 2 and (world.crafts or 0) == 3, "crafts " .. tostring(world.crafts) .. " coins " .. tostring(world.made.Forge_Coins) .. " sheets " .. tostring(world.made.Forge_Gold_Sheet) .. " scrap " .. count(p.inventory, GOLD.scrap) .. " sheet " .. count(p.inventory, GOLD.sheet) .. " coin " .. count(p.inventory, GOLD.coin) .. " charcoal " .. count(p.inventory, CHARCOAL))
+        assert(p.xpOf.Blacksmith == 25, "25 XP, one coin forge: " .. tostring(p.xpOf.Blacksmith))
+        assert(count(p.inventory, GOLD.sheet) == 1 and count(p.inventory, GOLD.coin) == 0, "the metal came back as the sheet")
+        assert(count(p.inventory, GOLD.scrap) == 7 and count(p.inventory, CHARCOAL) == 5, "scrap " .. count(p.inventory, GOLD.scrap) .. " charcoal " .. count(p.inventory, CHARCOAL))
+        assert(CraftKit.blocked(p, COIN_LOOP) == nil, "the loop was not set aside: " .. tostring(CraftKit.blocked(p, COIN_LOOP)))
+    end)
+
+    test("installed recipes, Smithing: jewellery to scrap to sheet, then the coin loop, with the last five rings kept", function()
+        local p = smithy()
+        add(p.inventory, "Base.Pliers")
+        add(p.inventory, CHARCOAL, 8)
+        add(p.inventory, "Base.BellyButton_RingGold", 15)
+        start(p, "smithing")
+        assert(until_(p, function() return (world.made.Forge_Gold_Sheet or 0) >= 2 end, 900), "chain: " .. reason(p) .. " made " .. tostring(world.made.Scrap_Gold_Jewellery))
+        until_(p, function() return false end, 80)
+        stopAll(p)
+        -- Ten rings scrapped (15 less the last five) make the ten scrap one sheet takes; then one coin cycle: 25 XP.
+        assert(world.made.Scrap_Gold_Jewellery == 10 and world.made.Forge_Gold_Sheet == 2 and world.made.Forge_Coins == 1, "crafts " .. tostring(world.crafts))
+        assert(count(p.inventory, "Base.BellyButton_RingGold") == 5 and count(p.inventory, GOLD.scrap) == 0, "five rings kept, no scrap left")
+        assert(count(p.inventory, GOLD.sheet) == 1 and count(p.inventory, CHARCOAL) == 5 and p.xpOf.Blacksmith == 25)
+    end)
+
+    test("installed recipes, Smithing: a loop that begins from a sheet with scrap beside it uses the coins, not the scrap, and is not set aside", function()
+        local p = smithy()
+        add(p.inventory, GOLD.scrap, 17)
+        add(p.inventory, GOLD.sheet)
+        add(p.inventory, CHARCOAL, 9)
+        start(p, "smithing")
+        -- 9 charcoal: 4 spare, two cycles of 2. The sheet step must not eat the scrap lying beside the coins.
+        assert(until_(p, function() return (world.made.Forge_Gold_Sheet or 0) >= 2 end, 600), "two cycles: " .. reason(p))
+        until_(p, function() return false end, 80)
+        stopAll(p)
+        assert(world.made.Forge_Coins == 2 and world.made.Forge_Gold_Sheet == 2 and p.xpOf.Blacksmith == 50, "crafts " .. tostring(world.crafts) .. " XP " .. tostring(p.xpOf.Blacksmith))
+        assert(count(p.inventory, GOLD.scrap) == 17 and count(p.inventory, GOLD.sheet) == 1 and count(p.inventory, GOLD.coin) == 0, "the scrap is untouched")
+        assert(CraftKit.blocked(p, COIN_LOOP) == nil, "not set aside: " .. tostring(CraftKit.blocked(p, COIN_LOOP)))
+    end)
+
+    test("installed recipes, Smithing: protected scrap, a favourite or held piece, is never feedstock, and the last five stay", function()
+        local p = smithy()
+        add(p.inventory, CHARCOAL, 9)
+        local scrap = add(p.inventory, GOLD.scrap, 15)
+        for index = 1, 3 do scrap[index].favorite = true end
+        for index = 4, 6 do scrap[index].held = true end
+        start(p, "smithing")
+        until_(p, function() return false end, 120)
+        stopAll(p)
+        assert((world.crafts or 0) == 0 and count(p.inventory, GOLD.scrap) == 15 and count(p.inventory, CHARCOAL) == 9, "nothing was made of protected scrap: " .. tostring(world.crafts))
+        -- The same fifteen with nothing protected: ten go into the sheet, the last five stay.
+        for _, item in ipairs(scrap) do item.favorite, item.held = nil, nil end
+        start(p, "smithing")
+        assert(until_(p, function() return (world.made.Forge_Gold_Sheet or 0) >= 1 end, 300), "unprotected scrap is feedstock: " .. reason(p))
+        stopAll(p)
+        assert(count(p.inventory, GOLD.scrap) == 5 and count(p.inventory, GOLD.sheet) >= 1, "ten used, five kept: " .. count(p.inventory, GOLD.scrap))
+    end)
+end
+
 print("PASS " .. passes .. " station craft and mining cases (" .. tostring(W.rules) .. " pickaxe action)")

@@ -1,12 +1,12 @@
 -- What to eat when there is a choice: the survivor's diet goal nudges food
 -- choice by at most a sixth. It never overrides what the need itself calls for.
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Diet = {nudge = 0.15}
 
 local function number(item, method)
-    local read = item[method]
-    local ok, value = pcall(read, item)
-    return ok and type(value) == "number" and value or 0
+    local value = Safe.call(item, method)
+    return type(value) == "number" and value or 0
 end
 
 local function weight(player)

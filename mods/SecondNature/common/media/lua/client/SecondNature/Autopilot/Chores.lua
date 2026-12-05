@@ -19,6 +19,7 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Theme = require "SecondNature/Autopilot/Theme"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Chores = {}
 
@@ -246,9 +247,7 @@ function Chores.inputTypes(name)
             break
         end
     end
-    local any = false
-    for _ in pairs(set) do any = true; break end
-    if any then typeSets[name] = set end
+    if not Tables.isEmpty(set) then typeSets[name] = set end
     return set
 end
 function Chores.reset() typeSets = {} end

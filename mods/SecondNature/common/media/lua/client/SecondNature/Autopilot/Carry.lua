@@ -15,6 +15,7 @@
 --     part is back, after a Stop, after a load); Controller.restoreBags does it once nothing is owed and the work did not begin.
 local BagPark = require "SecondNature/Autopilot/BagPark"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Carry = {}
 
@@ -152,7 +153,7 @@ local function weightOf(item)
 end
 local function key(item)
     local id = Safe.read(function() return item:getID() end, nil)
-    return id and string.format("%d", tonumber(tostring(id)) or 0) or nil
+    return id and string.format("%d", Num.of(id, 0)) or nil
 end
 
 function Carry.floorOf(player)

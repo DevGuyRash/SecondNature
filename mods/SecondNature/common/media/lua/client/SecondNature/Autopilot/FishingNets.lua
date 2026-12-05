@@ -17,6 +17,7 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local FishingNets = {}
 FishingNets.net, FishingNets.chum = "Base.FishingNet", "Base.Chum"
@@ -26,12 +27,6 @@ FishingNets.shore, FishingNets.lookMs = 5, 3000
 
 Wants.define{id = "chum", label = "chum", stock = true, bulk = true, match = function(_, item) return Safe.call(item, "getFullType") == FishingNets.chum end}
 Wants.define{id = "fishing-net", label = "a fishing net", stock = true, bulk = true, match = function(_, item) return Safe.call(item, "getFullType") == FishingNets.net end}
-
-local function list(value)
-    local out = {}
-    for index = 0, value and Num.of(Safe.call(value, "size"), 0) - 1 or -1 do out[#out + 1] = value:get(index) end
-    return out
-end
 
 local function waterFloor(square)
     local floor = square and Safe.call(square, "getFloor")
@@ -51,7 +46,7 @@ local function shore(square)
 end
 
 local function netOn(square)
-    for _, object in ipairs(list(Safe.call(square, "getObjects"))) do
+    for _, object in ipairs(Tables.list(Safe.call(square, "getObjects"))) do
         if Safe.call(object, "getName") == "FishingNet" then return object end
     end
 end
@@ -64,7 +59,7 @@ end
 -- Whole hours since the net was last checked (the stock menu's own sum).
 function FishingNets.hours(net)
     local data = Safe.call(Safe.call(net, "getSquare"), "getModData")
-    local stamp = data and tonumber(tostring(data.fishingNetTS))
+    local stamp = data and Num.of(data.fishingNetTS)
     if not stamp then return 0 end
     return math.floor((nowMs() - stamp) / 60000 / 60)
 end

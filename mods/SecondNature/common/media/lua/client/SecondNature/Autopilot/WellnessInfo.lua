@@ -2,20 +2,15 @@
 -- timed action, read another survivor, initialize moodles, or grant any XP.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Info = {}
 local gap = " <LINE><LINE> "
 local lineGap = " <LINE> "
 local changeSeparator = " to "
 local mindfulName
 
-local function safe(fn, ...)
-    if type(fn) ~= "function" then return nil end
-    local ok, value = pcall(fn, ...)
-    if ok then return value end
-end
-
 local function supported()
-    return safe(function()
+    return Safe.read(function()
         local mod = getModInfoByID and getModInfoByID("LifestyleHobbies")
         return mod and tostring(mod:getModVersion()) == Facts.version
     end) == true
@@ -30,7 +25,7 @@ end
 
 local function rawText(key)
     local translate = getTextOrNull or getText
-    local value = safe(translate, key)
+    local value = Safe.try(translate, key)
     if type(value) == "string" and #value <= 2048 and value ~= key and value:match("%S") then return value end
 end
 
@@ -116,13 +111,13 @@ local function addRankNotes(lines, skill, rank, native, verified)
     local stem = prefix .. "_" .. rank
     local function decorate(line) return noteText(line, skill, verified) end
     addNotes(lines, native or rawText(stem) or rawText(prefix .. rank), decorate)
-    if safe(isClient) == true then
+    if Safe.read(isClient) == true then
         addNotes(lines, rawText(stem .. "_mp") or rawText(prefix .. rank .. "_mp"), decorate)
     end
 end
 
 local function playerData(player)
-    return safe(function()
+    return Safe.read(function()
         if not player or not player.hasModData or not player:hasModData() then return nil end
         local data = player:getModData()
         return type(data) == "table" and data or nil
@@ -160,7 +155,7 @@ mindfulName = function(index)
 end
 
 local function hasTrait(player, name)
-    return safe(function()
+    return Safe.read(function()
         local trait = CharacterTrait and CharacterTrait[name]
         if player and trait and player.hasTrait then return player:hasTrait(trait) end
     end)
@@ -246,7 +241,7 @@ local function yogaRankChanges(lines, rank)
     end
     if rank == 10 then
         appendNote(lines, "Early-stop penalty: Yoga XP and Zen deductions" .. changeSeparator .. "none")
-        if safe(isClient) == true then appendNote(lines, "Can teach Yoga to another survivor in multiplayer") end
+        if Safe.read(isClient) == true then appendNote(lines, "Can teach Yoga to another survivor in multiplayer") end
     end
 end
 
@@ -268,8 +263,8 @@ end
 local function addSessionChange(lines, rank, player)
     local before, after = Facts.meditationLengths[rank - 1], Facts.meditationLengths[rank]
     if before == after then return end
-    local day = safe(function() return getGameTime():getMinutesPerDay() end)
-    local instant = safe(function() return player:isTimedActionInstant() end)
+    local day = Safe.read(function() return getGameTime():getMinutesPerDay() end)
+    local instant = Safe.read(function() return player:isTimedActionInstant() end)
     if instant == true then return end
     if real(day) and day > 0 then
         -- Stock ISReadABook/ISResearchRecipe convert each world minute to
@@ -325,7 +320,7 @@ local function meditationRankChanges(lines, rank, player)
         local function calm(level) return percent(100 * t[6] * ((2 + trait + level / t[3]) * scale + t[5])) end
         addDelta(lines, "Early stress relief (boredom at most " .. t[4] .. ")", calm(rank - 1), calm(rank), " per tick")
     end
-    if rank == 10 and safe(isClient) == true then appendNote(lines, "Can teach Meditation to another survivor in multiplayer") end
+    if rank == 10 and Safe.read(isClient) == true then appendNote(lines, "Can teach Meditation to another survivor in multiplayer") end
 end
 
 local function compactMeditation(bar, cell)
@@ -358,7 +353,7 @@ function Info.installMeditationTooltip(class)
     if not class or type(class.updateTooltip) ~= "function" then return end
     Hooks.wrap("autopilot", class, "updateTooltip", function(previous, bar, cell, ...)
         local function finish(...)
-            local message = safe(compactMeditation, bar, cell)
+            local message = Safe.try(compactMeditation, bar, cell)
             if message then bar.message = message end
             return ...
         end
@@ -393,7 +388,7 @@ local function mindfulnessTier(value)
 end
 
 local function perkLevel(player, key)
-    return safe(function()
+    return Safe.read(function()
         local perk = Perks and Perks[key]
         if player and perk then return player:getPerkLevel(perk) end
     end)
@@ -405,7 +400,7 @@ function Info.zenXPForPlayer(player, tier)
     if meditation and (perkLevel(player, "Meditation") or 0) >= caps[3] then meditation = nil end
     -- Fitness and Nimble still benefit from successful Yoga poses at Yoga cap.
     if pose and (perkLevel(player, "Fitness") or 0) >= caps[5] and (perkLevel(player, "Nimble") or 0) >= caps[6] then
-        local yoga = safe(function() return HiddenSkills.getLevel(player, "Yoga") end)
+        local yoga = Safe.read(function() return HiddenSkills.getLevel(player, "Yoga") end)
         if real(yoga) and yoga >= caps[4] then pose = nil end
     end
     return meditation, pose

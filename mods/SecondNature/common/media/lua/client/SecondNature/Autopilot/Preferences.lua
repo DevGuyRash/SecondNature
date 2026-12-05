@@ -1,6 +1,7 @@
 -- Per-survivor choices that are not global Mod Options, and where this
 -- computer last put the window. Screen position is local, never character data.
 local Options = require "SecondNature/Autopilot/Options"
+local Num = require "SecondNature/Core/Lang/Num"
 local Preferences = {}
 
 local function saved(player)
@@ -44,7 +45,7 @@ end
 
 -- The window's place, in a file on this computer (Core/Data/Store: autopilot/window-<player number>), never character data.
 local Store = require "SecondNature/Core/Data/Store"
-local function file(player) return "autopilot/window-" .. string.format("%d", tonumber(tostring(player:getPlayerNum())) or 0) end
+local function file(player) return "autopilot/window-" .. string.format("%d", Num.of(player:getPlayerNum(), 0)) end
 
 local function integer(value, minimum)
     if type(value) == "number" and value >= minimum and value <= 65535 then return math.floor(value + 0.5) end

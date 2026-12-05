@@ -28,6 +28,7 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Animals = {}
 Animals.lookMs = 3000
@@ -38,12 +39,6 @@ Animals.goods = {["Base.Egg"] = true, ["Base.TurkeyEgg"] = true, ["Base.WoolRaw"
 
 Wants.define{id = "animal-feed", label = "animal feed", match = function(_, item) local kind = Safe.call(item, "getAnimalFeedType"); return kind ~= nil and kind ~= "" end}
 Wants.define{id = "shears", label = "shears", match = function(_, item) return Chores.tag(item, "SHEAR") end}
-
-local function list(value)
-    local out = {}
-    for index = 0, value and Num.of(Safe.call(value, "size"), 0) - 1 or -1 do out[#out + 1] = value:get(index) end
-    return out
-end
 
 local function stat(animal, name)
     local stats = Safe.call(animal, "getStats")
@@ -84,10 +79,10 @@ function Animals.scan(player, origin)
         if not ok or not zones or not cell then return result end
         local floors, seen = {}, {}
         for _, z in ipairs(Roam.floors(origin)) do floors[z] = true end
-        for _, zone in ipairs(list(zones)) do
+        for _, zone in ipairs(Tables.list(zones)) do
             if zoneNear(zone, origin, floors) then
                 result.zones = result.zones + 1
-                for _, animal in ipairs(list(Safe.call(zone, "getAnimalsConnected"))) do
+                for _, animal in ipairs(Tables.list(Safe.call(zone, "getAnimalsConnected"))) do
                     local square, x, y, z = at(animal)
                     local key = "animal:" .. tostring(Safe.call(animal, "getAnimalID") or tostring(animal))
                     if square and not seen[key] and Safe.call(animal, "isWild") ~= true and Safe.call(animal, "isExistInTheWorld") ~= false
@@ -96,7 +91,7 @@ function Animals.scan(player, origin)
                         result.animals[#result.animals + 1] = {animal = animal, x = x, y = y, z = z, key = key}
                     end
                 end
-                for _, hutch in ipairs(list(Safe.call(zone, "getHutchsConnected"))) do
+                for _, hutch in ipairs(Tables.list(Safe.call(zone, "getHutchsConnected"))) do
                     local square, x, y, z = at(hutch)
                     local key = square and ("hutch:" .. x .. ":" .. y .. ":" .. z)
                     if square and not seen[key] and Safe.call(hutch, "isSlave") ~= true and floors[z] and Roam.inside(origin, x, y)
@@ -113,7 +108,7 @@ function Animals.scan(player, origin)
                         local square = not seen[key] and Roam.inside(origin, x, y) and cell:getGridSquare(x, y, z)
                         if square then
                             seen[key] = true
-                            for _, world in ipairs(list(Safe.call(square, "getWorldObjects"))) do
+                            for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do
                                 if Animals.goods[Safe.call(Safe.call(world, "getItem"), "getFullType")] and Tending.mine(player, square, x, y) then
                                     result.goods[#result.goods + 1] = {square = square, x = x, y = y, z = z, key = key}
                                     break
@@ -156,7 +151,7 @@ end
 -- Spare feed this animal eats from the hand, as a carried row.
 local function feedFor(animal, feed)
     local eats = {}
-    for _, kind in ipairs(list(Safe.call(animal, "getEatTypePossibleFromHand"))) do eats[tostring(kind)] = true end
+    for _, kind in ipairs(Tables.list(Safe.call(animal, "getEatTypePossibleFromHand"))) do eats[tostring(kind)] = true end
     for _, entry in ipairs(feed) do
         if eats[tostring(Safe.call(entry.item, "getAnimalFeedType"))] then return entry end
     end
@@ -185,10 +180,10 @@ local function milkContainer(player, animal)
     local milk = breed and Safe.call(breed, "getMilkType")
     local inventory = player:getInventory()
     local found = milk and Safe.call(inventory, "getAvailableFluidContainer", milk)
-    for _, item in ipairs(list(found)) do
+    for _, item in ipairs(Tables.list(found)) do
         local kind = Safe.call(item, "getFullType")
         if kind ~= Tending.can and not Chores.inUse(item) then
-            for _, other in ipairs(list(Safe.call(inventory, "getItemsFromFullType", kind))) do
+            for _, other in ipairs(Tables.list(Safe.call(inventory, "getItemsFromFullType", kind))) do
                 if Chores.inUse(other) then return nil end
             end
             return item
@@ -250,7 +245,7 @@ end
 -- The eggs and wool lying on a square, as rows of item and world object.
 local function goodsOn(square)
     local out = {}
-    for _, world in ipairs(list(Safe.call(square, "getWorldObjects"))) do
+    for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do
         local item = Safe.call(world, "getItem")
         if Animals.goods[Safe.call(item, "getFullType")] then out[#out + 1] = {item = item, world = world} end
     end

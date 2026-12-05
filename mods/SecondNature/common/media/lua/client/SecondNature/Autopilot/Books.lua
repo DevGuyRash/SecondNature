@@ -29,6 +29,7 @@ local Theme = require "SecondNature/Autopilot/Theme"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local Books = {}
 Handles.Books = Books
 local P -- the Controller's parts, bound once it has loaded
@@ -179,7 +180,7 @@ end
 -- (IsoGameCharacter.XP.AddXP: none x0.25, one x1, two x1.33, three or more x1.66). For a rate that is
 -- only the game's own timings, not yet measured; a measured rate already has it.
 function Books.seedFactor(player, perk)
-    local boost = Safe.read(function() return tonumber(tostring(player:getXp():getPerkBoost(perk))) end, nil)
+    local boost = Num.of(Safe.read(function() return player:getXp():getPerkBoost(perk) end))
     return boost == nil and 1 or boost <= 0 and 0.25 or boost == 1 and 1 or boost == 2 and 1.33 or 1.66
 end
 

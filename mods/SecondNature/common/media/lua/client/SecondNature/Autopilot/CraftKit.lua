@@ -320,7 +320,7 @@ function CraftKit.catalog()
         for _, slot in ipairs(rec.slots) do
             if slot.uses then
                 for _, kind in ipairs(slot.types) do
-                    local delta = not built.makers[kind] and tonumber(tostring(Safe.read(function() return getScriptManager():getItem(kind):getUseDelta() end, 0)))
+                    local delta = not built.makers[kind] and Num.of(Safe.read(function() return getScriptManager():getItem(kind):getUseDelta() end, 0))
                     if delta and delta > 0 and 1 / delta <= CraftKit.reserve + 0.001 then
                         slot.whole = slot.whole or {}
                         slot.whole[kind], rec.consumed[kind] = true, true

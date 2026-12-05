@@ -19,6 +19,9 @@ local Shelter = require "SecondNature/Autopilot/Shelter"
 local TrainingCycle = require "SecondNature/Autopilot/TrainingCycle"
 local Chain = require "SecondNature/Autopilot/Chain"
 local Roam = require "SecondNature/Autopilot/Roam"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Runner = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -156,8 +159,7 @@ end
 local function xpOf(player, perk) return perk and player:getXp():getXP(perk) or 0 end
 
 local function multiplier(player, perk)
-    local ok, value = pcall(function() return player:getXp():getMultiplier(perk) end)
-    value = ok and tonumber(tostring(value)) or 1
+    local value = Num.of(Safe.read(function() return player:getXp():getMultiplier(perk) end), 1)
     return value > 1 and value or 1
 end
 
@@ -255,7 +257,7 @@ function Runner.collect(player, state, entries, message, activity)
         local loan
         -- A magazine is stock whichever way it was asked for (the game makes a new one when it is ejected).
         local single = entry.item
-        local magazine = single and type(single.getMaxAmmo) == "function" and (tonumber(tostring(single:getMaxAmmo())) or 0) > 0
+        local magazine = single and type(single.getMaxAmmo) == "function" and Num.of(single:getMaxAmmo(), 0) > 0
             and not instanceof(single, "HandWeapon")
         if want and (want.bulk or want.stock or magazine) then
             -- Rounds an earlier loan of the type still holds are not the survivor's own.
@@ -506,8 +508,7 @@ function Runner.restore(player, state, at, keep, only)
     -- That is waiting, not having nothing to do: the caller holds everything else meanwhile.
     local receipts = Receipt.read(player).receipts
     if Coexist.owner(player) then
-        local owed = false
-        for _ in pairs(receipts) do owed = true end
+        local owed = not Tables.isEmpty(receipts)
         for _, loan in ipairs(state.loans) do if loan.plan and loan.held then owed = true end end
         state.restoreWaiting = owed and "Auto All's own job has the survivor: what was changed goes back when it lets go." or nil
         return owed, owed or nil
@@ -780,8 +781,7 @@ function Runner.keep(player, state)
     for _, loan in ipairs(state.loans) do
         if loan.plan then
             Supplies.pollStock(player, loan)
-            local gone = 0
-            for _ in pairs(loan.sentGone or {}) do gone = gone + 1 end
+            local gone = Tables.count(loan.sentGone or {})
             signature = signature .. (loan.count or 0) .. "/" .. #(loan.sent or {}) .. "/" .. gone .. "/" .. #(loan.fetching or {}) .. ";"
         end
     end

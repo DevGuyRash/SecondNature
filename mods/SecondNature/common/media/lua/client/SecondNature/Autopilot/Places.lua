@@ -10,6 +10,8 @@
 --
 -- The place model is the 8x8 room sections, the floor penalty and the frontier walk. Everything reads
 -- the game through pcall: a missing value is "not known", never an error.
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local Places = {}
 
 local MAX_RECORDS, MAX_ROOMS, CACHE_MS = 24, 800, 20000
@@ -18,30 +20,17 @@ local EXPLORE_TTL_MS, MAX_HOPS = 30 * 60 * 1000, 6
 
 local graphs = {}
 
-local function call(object, method, ...)
-    local fn = object and object[method]
-    if type(fn) ~= "function" then return nil end
-    local ok, value = pcall(fn, object, ...)
-    if ok then return value end
-end
-
--- Java ints can arrive as userdata.
-local function num(value)
-    if type(value) == "number" then return value end
-    if value == nil then return nil end
-    return tonumber(tostring(value))
-end
-
+-- A whole number within a Java int, or nil (Java ints can arrive as userdata).
 local function integer(value)
-    value = num(value)
-    if value and value == value and value == math.floor(value) and math.abs(value) < 2147483647 then return value end
+    value = Num.of(value)
+    if Num.integer(value, Num.INT_MIN, Num.INT_MAX) then return value end
 end
 
 local function now() return getTimestampMs() end
 
 local function roomOf(square)
-    local room = call(square, "getRoom")
-    return room and call(room, "getRoomDef") or nil
+    local room = Safe.call(square, "getRoom")
+    return room and Safe.call(room, "getRoomDef") or nil
 end
 
 -- A missing tile is out of sight only where the ground under it is too; over loaded
@@ -53,12 +42,12 @@ end
 -- ------------------------------------------------------------------ the graph
 
 local function rectsOf(def)
-    local result, list = {}, call(def, "getRects")
+    local result, list = {}, Safe.call(def, "getRects")
     local minX, minY, maxX, maxY
-    for index = 0, (list and num(call(list, "size")) or 0) - 1 do
-        local rect = call(list, "get", index)
-        local x, y = integer(call(rect, "getX")), integer(call(rect, "getY"))
-        local w, h = integer(call(rect, "getW")), integer(call(rect, "getH"))
+    for index = 0, (list and Num.of(Safe.call(list, "size")) or 0) - 1 do
+        local rect = Safe.call(list, "get", index)
+        local x, y = integer(Safe.call(rect, "getX")), integer(Safe.call(rect, "getY"))
+        local w, h = integer(Safe.call(rect, "getW")), integer(Safe.call(rect, "getH"))
         if x and y and w and h and w > 0 and h > 0 then
             result[#result + 1] = {x = x, y = y, x2 = x + w, y2 = y + h}
             minX, minY = math.min(minX or x, x), math.min(minY or y, y)
@@ -76,8 +65,8 @@ local function stacked(grid, first)
         local def = order[cursor]
         cursor = cursor + 1
         near:clear()
-        call(grid, "getBuildingsIntersecting", (integer(call(def, "getX")) or 0) - 1, (integer(call(def, "getY")) or 0) - 1,
-            (integer(call(def, "getW")) or 0) + 2, (integer(call(def, "getH")) or 0) + 2, near)
+        Safe.call(grid, "getBuildingsIntersecting", (integer(Safe.call(def, "getX")) or 0) - 1, (integer(Safe.call(def, "getY")) or 0) - 1,
+            (integer(Safe.call(def, "getW")) or 0) + 2, (integer(Safe.call(def, "getH")) or 0) + 2, near)
         for index = 0, near:size() - 1 do
             local other = near:get(index)
             if other and not found[other] and #order < MAX_RECORDS then found[other] = true; order[#order + 1] = other end
@@ -89,19 +78,19 @@ end
 local function collect(defs)
     local rooms = {}
     for _, def in ipairs(defs) do
-        local list = call(def, "getRooms")
-        local count = list and num(call(list, "size")) or 0
+        local list = Safe.call(def, "getRooms")
+        local count = list and Num.of(Safe.call(list, "size")) or 0
         for index = 0, count - 1 do
             if #rooms >= MAX_ROOMS then break end
-            local native = call(list, "get", index)
-            local z = integer(call(native, "getZ"))
+            local native = Safe.call(list, "get", index)
+            local z = integer(Safe.call(native, "getZ"))
             if native and z then
                 local rects, x, y, x2, y2 = rectsOf(native)
-                local name = call(native, "getName")
-                local id = call(native, "getIDString") or call(native, "getID")
+                local name = Safe.call(native, "getName")
+                local id = Safe.call(native, "getIDString") or Safe.call(native, "getID")
                 rooms[#rooms + 1] = {def = native, building = def, z = z, name = type(name) == "string" and name or "",
                     id = tostring(id or ("room:" .. #rooms + 1)), rects = rects, x = x, y = y, x2 = x2, y2 = y2,
-                    area = integer(call(native, "getArea")) or 0, index = #rooms + 1}
+                    area = integer(Safe.call(native, "getArea")) or 0, index = #rooms + 1}
             end
         end
     end
@@ -133,14 +122,14 @@ end
 -- a barricaded one, one its sprite says is forceLocked, a padlocked one and one with a mod lock (mod data CustomLock)
 -- all stay walls here.
 local function sealed(from, to, between)
-    local door = call(from, "getDoorTo", to)
+    local door = Safe.call(from, "getDoorTo", to)
     if not door then return false end
-    if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true then return true end
+    if Safe.call(door, "isBarricaded") == true or Safe.call(door, "isLockedByPadlock") == true then return true end
     -- Between rooms a locked door is a wall; the building's own way out stays one (the game opens it from inside).
-    if between and (call(door, "isLocked") == true or call(door, "isLockedByKey") == true) then return true end
-    local props = call(door, "getProperties")
-    if props and (call(props, "has", "forceLocked") == true or call(props, "Is", "forceLocked") == true) then return true end
-    local data = call(door, "getModData")
+    if between and (Safe.call(door, "isLocked") == true or Safe.call(door, "isLockedByKey") == true) then return true end
+    local props = Safe.call(door, "getProperties")
+    if props and (Safe.call(props, "has", "forceLocked") == true or Safe.call(props, "Is", "forceLocked") == true) then return true end
+    local data = Safe.call(door, "getModData")
     if type(data) == "table" and data.CustomLock then return true end
     return false
 end
@@ -158,9 +147,9 @@ local function between(cell, a, b)
             local from = cell:getGridSquare(x1, y1, z)
             local to = from and cell:getGridSquare(x2, y2, z)
             if not to then unknown = unknown or unseen(cell, x1, y1, z) or unseen(cell, x2, y2, z)
-            elseif call(from, "isDoorTo", to) == true then
+            elseif Safe.call(from, "isDoorTo", to) == true then
                 if sealed(from, to, true) then blocked = true else walked = true end
-            elseif not (call(from, "isWallTo", to) == true or call(from, "isWindowTo", to) == true) then
+            elseif not (Safe.call(from, "isWallTo", to) == true or Safe.call(from, "isWindowTo", to) == true) then
                 walked, open = true, true
                 return
             end
@@ -195,8 +184,8 @@ end
 -- they go, and nil with true when part of the flight is out of sight.
 local function landing(cell, x, y, z, square)
     local dx, dy = 0, 0
-    if call(square, "HasStairsNorth") == true then dy = -1
-    elseif call(square, "HasStairsWest") == true then dx = -1
+    if Safe.call(square, "HasStairsNorth") == true then dy = -1
+    elseif Safe.call(square, "HasStairsWest") == true then dx = -1
     else return nil end
     for _ = 1, 3 do
         local step = cell:getGridSquare(x + dx, y + dy, z)
@@ -204,7 +193,7 @@ local function landing(cell, x, y, z, square)
             if unseen(cell, x + dx, y + dy, z) then return nil, nil, true end
             break
         end
-        if not ((dy ~= 0 and call(step, "HasStairsNorth") == true) or (dx ~= 0 and call(step, "HasStairsWest") == true)) then break end
+        if not ((dy ~= 0 and Safe.call(step, "HasStairsNorth") == true) or (dx ~= 0 and Safe.call(step, "HasStairsWest") == true)) then break end
         x, y = x + dx, y + dy
     end
     return x + dx, y + dy
@@ -227,7 +216,7 @@ local function stairsUp(cell, room, nearby)
             for y = y1 + (3 - (x + y1) % 3) % 3, y2, 3 do
                 local square = cell:getGridSquare(x, y, room.z)
                 if not square then unknown = unknown or unseen(cell, x, y, room.z)
-                elseif call(square, "HasStairs") == true then
+                elseif Safe.call(square, "HasStairs") == true then
                     local lx, ly, hidden = landing(cell, x, y, room.z, square)
                     unknown = unknown or hidden == true
                     for _, other in ipairs(nearby) do
@@ -384,13 +373,13 @@ end
 -- the game's records say nothing.
 function Places.at(square)
     if not square then return nil, "no square" end
-    local def = call(call(square, "getRoom"), "getRoomDef")
+    local def = Safe.call(Safe.call(square, "getRoom"), "getRoomDef")
     if not def then return nil, "outdoors" end
-    local record = call(def, "getBuilding")
+    local record = Safe.call(def, "getBuilding")
     if not record then return nil, "no building record" end
     local graph = fresh(record)
     if not graph then
-        local grid = getWorld and call(getWorld(), "getMetaGrid")
+        local grid = getWorld and Safe.call(getWorld(), "getMetaGrid")
         if not grid then return nil, "no map" end
         local ok, built = pcall(graphOf, grid, record)
         if not ok then return nil, "could not be read" end
@@ -407,7 +396,7 @@ end
 function Places.together(a, b)
     local place = Places.at(a)
     if not place or not b then return false end
-    local def = call(call(b, "getRoom"), "getRoomDef")
+    local def = Safe.call(Safe.call(b, "getRoom"), "getRoomDef")
     return def ~= nil and place.byDef[def] ~= nil
 end
 
@@ -440,7 +429,7 @@ end
 function Places.scopeOf(place, mine, settings)
     settings = settings or Places.settings()
     local mode = settings.mode == "floor" and "floor" or settings.mode == "room" and "room" or "building"
-    local up, down = num(settings.up), num(settings.down)
+    local up, down = Num.of(settings.up), Num.of(settings.down)
     local memo = mine.id .. "/" .. mode .. "/" .. tostring(up) .. "/" .. tostring(down)
     place.scopes = place.scopes or {}
     if place.scopes[memo] then return place.scopes[memo] end
@@ -478,7 +467,7 @@ end
 -- The tiles of one room (its RoomDef) as {x, y, z}, up to a cap.
 function Places.roomTiles(def, cap)
     local tiles = {}
-    local z = integer(call(def, "getZ")) or 0
+    local z = integer(Safe.call(def, "getZ")) or 0
     for _, rect in ipairs(rectsOf(def)) do
         for y = rect.y, rect.y2 - 1 do
             for x = rect.x, rect.x2 - 1 do
@@ -506,17 +495,17 @@ function Places.doors(place)
         if not outside or roomOf(outside) then return end
         local id = x .. ":" .. y .. ":" .. ox .. ":" .. oy .. ":" .. room.z
         if seen[id] then return end
-        if call(inside, "isDoorTo", outside) == true then
+        if Safe.call(inside, "isDoorTo", outside) == true then
             if not sealed(inside, outside) then
                 seen[id] = true
                 -- Locked: opened from inside, but from the street only with its key (keyId, for those who carry it).
-                local object = call(inside, "getDoorTo", outside)
-                local locked = object ~= nil and (call(object, "isLocked") == true or call(object, "isLockedByKey") == true)
+                local object = Safe.call(inside, "getDoorTo", outside)
+                local locked = object ~= nil and (Safe.call(object, "isLocked") == true or Safe.call(object, "isLockedByKey") == true)
                 doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, locked = locked or nil,
-                    keyId = locked and num(call(object, "getKeyId")) or nil}
+                    keyId = locked and Num.of(Safe.call(object, "getKeyId")) or nil}
             end
-        elseif call(inside, "isWallTo", outside) == false and call(inside, "isWindowTo", outside) == false
-                and call(inside, "isHoppableTo", outside) ~= true then
+        elseif Safe.call(inside, "isWallTo", outside) == false and Safe.call(inside, "isWindowTo", outside) == false
+                and Safe.call(inside, "isHoppableTo", outside) ~= true then
             -- A gap with no wall at all (a garage, an open frame) is a way out too, with no door to shut.
             seen[id] = true
             doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, gap = true}
@@ -553,7 +542,7 @@ function Places.roomDoors(room)
         local inside, other = cell:getGridSquare(x, y, room.z), cell:getGridSquare(ox, oy, room.z)
         if not inside or not other or roomOf(other) == room.def then return end
         local id = x .. ":" .. y .. ":" .. ox .. ":" .. oy
-        if not seen[id] and call(inside, "isDoorTo", other) == true and not sealed(inside, other, roomOf(other) ~= nil) then
+        if not seen[id] and Safe.call(inside, "isDoorTo", other) == true and not sealed(inside, other, roomOf(other) ~= nil) then
             seen[id] = true
             doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, interior = roomOf(other) ~= nil}
         end
@@ -596,16 +585,16 @@ function Places.openFromOutside(door, canEnter)
     local cell = getCell and getCell()
     local inside = cell and cell:getGridSquare(door.x, door.y, door.z)
     local outside = inside and cell:getGridSquare(door.ox, door.oy, door.z)
-    local object = inside and outside and call(inside, "getDoorTo", outside)
+    local object = inside and outside and Safe.call(inside, "getDoorTo", outside)
     if not object then return not door.locked or (canEnter ~= nil and canEnter(door)) end
-    if call(object, "isLocked") ~= true and call(object, "isLockedByKey") ~= true then return true end
-    return canEnter ~= nil and canEnter({keyId = num(call(object, "getKeyId"))}) == true
+    if Safe.call(object, "isLocked") ~= true and Safe.call(object, "isLockedByKey") ~= true then return true end
+    return canEnter ~= nil and canEnter({keyId = Num.of(Safe.call(object, "getKeyId"))}) == true
 end
 
 function Places.around(points, home, distance, settings, limit, canEnter)
     if not points or #points == 0 or not distance or distance <= 0 then return {} end
     settings = settings or Places.settings()
-    local grid = getWorld and call(getWorld(), "getMetaGrid")
+    local grid = getWorld and Safe.call(getWorld(), "getMetaGrid")
     local cell = getCell()
     if not grid or not cell then return {} end
     local graphs, seenGraph, list = {}, {}, {}
@@ -621,7 +610,7 @@ function Places.around(points, home, distance, settings, limit, canEnter)
     local near = ArrayList and ArrayList.new and ArrayList.new()
     if near then
         near:clear()
-        call(grid, "getBuildingsIntersecting", minX - distance, minY - distance,
+        Safe.call(grid, "getBuildingsIntersecting", minX - distance, minY - distance,
             maxX - minX + 2 * distance + 1, maxY - minY + 2 * distance + 1, near)
         for index = 0, math.min(near:size(), MAX_RECORDS) - 1 do
             local record = near:get(index)
@@ -690,7 +679,7 @@ end
 -- Whether a square lies in the scope's rooms (so the walk to it stays inside the place).
 function Places.contains(scope, square)
     if not scope or not square then return false end
-    local def = call(call(square, "getRoom"), "getRoomDef")
+    local def = Safe.call(Safe.call(square, "getRoom"), "getRoomDef")
     return def ~= nil and scope.byDef[def] ~= nil
 end
 
@@ -781,7 +770,7 @@ local function look(cell, section, permitted)
             local square = cell:getGridSquare(x, y, section.z)
             if not square then
                 if unseen(cell, x, y, section.z) then unloaded = unloaded + 1 end
-            elseif call(square, "isFree", false) ~= false and (not permitted or permitted(square)) then
+            elseif Safe.call(square, "isFree", false) ~= false and (not permitted or permitted(square)) then
                 local value = (x - cx) ^ 2 + (y - cy) ^ 2
                 if not score or value < score then best, score = square, value end
             end
@@ -833,7 +822,7 @@ local function frontier(cell, scope, point, here, seen, permitted)
                     local key = x .. ":" .. y .. ":" .. level
                     if not seen[key] and not (level == hz and remaining + 9 >= before) then
                         local square = cell:getGridSquare(x, y, level)
-                        if square and call(square, "isFree", false) ~= false and (not permitted or permitted(square)) then
+                        if square and Safe.call(square, "isFree", false) ~= false and (not permitted or permitted(square)) then
                             local score = remaining + ((x - hx) ^ 2 + (y - hy) ^ 2) * 0.05
                             if not bestScore or score < bestScore then best, bestScore = square, score end
                         end

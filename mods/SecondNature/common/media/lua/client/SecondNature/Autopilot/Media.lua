@@ -33,7 +33,7 @@ Media.codes = {SPR = "Sprinting", LFT = "Lightfoot", NIM = "Nimble", SNE = "Snea
 
 -- The server's cutoff: no media XP at or above this level.
 function Media.cutoff()
-    local value = SandboxVars and tonumber(tostring(SandboxVars.LevelForMediaXPCutoff))
+    local value = SandboxVars and Num.of(SandboxVars.LevelForMediaXPCutoff)
     return value or 3
 end
 

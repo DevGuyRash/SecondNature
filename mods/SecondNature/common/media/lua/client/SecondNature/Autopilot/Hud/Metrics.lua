@@ -25,6 +25,8 @@
 -- the bar the progress, both on the game's own XP lines (getTotalXpForLevel).
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Metrics = {}
 
@@ -445,11 +447,10 @@ local function addBoosts(best, list, keep, order)
         local map = keep(def) and Safe.read(function() return transformIntoKahluaTable(def:getXpBoosts()) end, nil)
         local tex = map and textureName(Safe.read(function() return def:getTexture() end, nil))
         if tex then
-            local count = 0
-            for _ in pairs(map) do count = count + 1 end
+            local count = Tables.count(map)
             for perk, amount in pairs(map) do
                 -- (A Java Integer reaches Lua as userdata: tonumber alone gives nil.)
-                local value, key = tonumber(tostring(amount)), plain(Safe.read(function() return perk:getId() end, perk))
+                local value, key = Num.of(amount), plain(Safe.read(function() return perk:getId() end, perk))
                 local have = best[key]
                 if value and value > 0 and (not have or value > have.amount or (value == have.amount
                         and (count < have.count or (count == have.count and order < have.order)))) then
@@ -485,7 +486,7 @@ local function gameIcons()
         local cats = Safe.read(function() return tostring(item:getWeaponCategories()) end, nil)
         if cats and cats ~= "[]" then
             local shown = Safe.read(function() return item:getDisplayCategory() end, nil)
-            local damage = tonumber(tostring(Safe.read(function() return item:getMaxDamage() end, 0))) or 0
+            local damage = Num.of(Safe.read(function() return item:getMaxDamage() end), 0)
             local name = Safe.read(function() return item:getName() end, "")
             local rank = (shown == "BrokenWeapon" and 4) or (cats:find("improvised", 1, true) and 3)
                 or (shown == "Weapon" and 0) or (shown == "WeaponCrafted" and 2) or 1
@@ -518,13 +519,11 @@ local function gameIcons()
     end
     local generic, most = nil, 1
     for tex, keys in pairs(owners) do
-        local n = 0
-        for _ in pairs(keys) do n = n + 1 end
+        local n = Tables.count(keys)
         if n > most then generic, most = tex, n end
     end
     for _, cover in ipairs(covers) do
-        local n = 0
-        for _ in pairs(owners[cover.tex]) do n = n + 1 end
+        local n = Tables.count(owners[cover.tex])
         if n == 1 and (not low[cover.key] or cover.level < low[cover.key]) then books[cover.key], low[cover.key] = cover.tex, cover.level end
     end
     local boosts = {}

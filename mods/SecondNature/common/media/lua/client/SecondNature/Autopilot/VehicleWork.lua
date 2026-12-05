@@ -34,6 +34,7 @@ local Keys = require "SecondNature/Autopilot/Keys"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 -- The settings, read when asked (a lighter module that only lists the activities never loads Options with them).
 local Options = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/Options")[key] end})
 
@@ -61,9 +62,7 @@ local function write(player, saved) State.set(player, "Mechanics", saved) end
 
 -- The game's clock, as the game keeps its 24 hours by (the calendar's milliseconds).
 local function gameMs()
-    local ok, value = pcall(function() return getGameTime():getCalender():getTimeInMillis() end)
-    value = ok and tonumber(tostring(value)) or nil
-    return value or now()
+    return Num.of(Safe.read(function() return getGameTime():getCalender():getTimeInMillis() end)) or now()
 end
 
 -- The key the game files an operation under: the part item's id, the car's mechanical id, then 0 (off) or 1 (on).
@@ -74,7 +73,7 @@ end
 -- How long (game milliseconds) the game will still call this operation worked, or nil when it would pay now.
 local function lockedMs(player, key, at)
     local game = Safe.call(player, "getMechanicsItem", key)
-    local latest = game and tonumber(tostring(game)) or 0
+    local latest = game and Num.of(game, 0) or 0
     local mine = data(player).keys[key]
     if type(mine) == "number" and mine > latest then latest = mine end
     if latest <= 0 then return nil end
@@ -195,7 +194,7 @@ local function chanceOf(player, part, which)
     local tbl = Safe.call(part, "getTable", which)
     if not tbl or not (VehicleUtils and VehicleUtils.calculateInstallationSuccess) then return 0 end
     local ok, success = pcall(VehicleUtils.calculateInstallationSuccess, tbl.skills, player)
-    return ok and tonumber(tostring(success)) or 0
+    return ok and Num.of(success, 0) or 0
 end
 
 -- A part's chance of success: the lower of its two tables (the timed actions roll the install table's for both operations, the
@@ -262,10 +261,7 @@ local function rowsOf(tbl)
     local rows = {}
     local items = tbl and tbl.items
     if type(items) ~= "table" then return rows end
-    local keys = {}
-    for key in pairs(items) do keys[#keys + 1] = key end
-    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
-    for _, key in ipairs(keys) do
+    for _, key in ipairs(Tables.sortedKeys(items)) do
         local row = items[key]
         if type(row) == "table" then
             local tags = {}

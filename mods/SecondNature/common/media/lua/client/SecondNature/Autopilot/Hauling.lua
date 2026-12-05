@@ -15,6 +15,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Hauling = {}
 Hauling.types = {["Base.Log"] = true, ["Base.LogStacks2"] = true, ["Base.LogStacks3"] = true, ["Base.LogStacks4"] = true}
@@ -25,12 +26,6 @@ Hauling.floorLimit, Hauling.lookMs = 50, 3000
 
 local function weightOf(item) return Num.of(Safe.call(item, "getActualWeight") or Safe.call(item, "getWeight"), 0) end
 
-local function list(value)
-    local out = {}
-    for index = 0, value and Num.of(Safe.call(value, "size"), 0) - 1 or -1 do out[#out + 1] = value:get(index) end
-    return out
-end
-
 local function isLog(item) return item ~= nil and Hauling.types[Safe.call(item, "getFullType")] == true end
 
 -- The logs lying in the circle, away from the origin and not in someone else's safehouse, as {item, world, square, x, y, z}.
@@ -40,7 +35,7 @@ function Hauling.scan(player, origin)
         Roam.squares(origin, function(square, x, y, z)
             if z == origin.z and math.abs(x - origin.x) <= Hauling.home and math.abs(y - origin.y) <= Hauling.home then return end
             if not Storage.permitted(player, square) then return end
-            for _, world in ipairs(list(Safe.call(square, "getWorldObjects"))) do
+            for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do
                 local item = Safe.call(world, "getItem")
                 if isLog(item) then logs[#logs + 1] = {item = item, world = world, square = square, x = x, y = y, z = z, weight = weightOf(item), key = x .. ":" .. y .. ":" .. z} end
             end
@@ -81,7 +76,7 @@ end
 local function outsideText(player, origin)
     local tiles = Roam.cached("logs-outside", player, origin, 10000, function()
         return Roam.nearestOutside(origin, function(square)
-            for _, world in ipairs(list(Safe.call(square, "getWorldObjects"))) do if isLog(Safe.call(world, "getItem")) then return true end end
+            for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do if isLog(Safe.call(world, "getItem")) then return true end end
             return false
         end) or false
     end)
@@ -125,7 +120,7 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
         for y = origin.y - reach, origin.y + reach do
             local square = cell:getGridSquare(x, y, origin.z)
             if square and Storage.permitted(player, square) then
-                for _, object in ipairs(list(Safe.call(square, "getObjects"))) do
+                for _, object in ipairs(Tables.list(Safe.call(square, "getObjects"))) do
                     local container = Safe.call(object, "getContainer")
                     if container and not instanceof(object, "IsoWorldInventoryObject") and not cooks(object, container)
                             and Safe.call(container, "isItemAllowed", items[1]) ~= false and Safe.call(container, "hasRoomFor", player, total) == true then

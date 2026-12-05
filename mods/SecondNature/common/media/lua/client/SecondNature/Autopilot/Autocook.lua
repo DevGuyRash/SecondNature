@@ -16,6 +16,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 local Theme = require "SecondNature/Autopilot/Theme"
 local Icons = require "SecondNature/Autopilot/MenuIcons"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local colors = Theme.colors
 
 local Autocook = {}
@@ -741,12 +742,9 @@ function Autocook.settlePending(player)
     Autocook.pending = keep
 end
 
--- Kahlua has no next(): any job at all, by looking.
-local function anyJob() for _ in pairs(jobs) do return true end return false end
-
 function Autocook.onPlayerUpdate(player)
     Autocook.settlePending(player)
-    if anyJob() then Autocook.update(player) end
+    if not Tables.isEmpty(jobs) then Autocook.update(player) end
 end
 
 return Autocook

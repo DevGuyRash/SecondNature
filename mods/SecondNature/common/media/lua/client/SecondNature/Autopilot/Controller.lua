@@ -46,7 +46,6 @@ local Recovery = require "SecondNature/Autopilot/Recovery"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Coexist = require "SecondNature/Autopilot/Coexist"
 local Presence = require "SecondNature/Autopilot/Presence"
-local Danger = require "SecondNature/Autopilot/Danger"
 local Interject = require "SecondNature/Autopilot/Interject"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
 require "TimedActions/WalkToTimedAction"
@@ -2007,8 +2006,8 @@ end
 -- watch a radius-bound walk against its limit. Stands up again (only a crouch it set) when the trip ends.
 function Controller.outdoorTick(player,state)
     local now=getTimestampMs()
-    -- Watching starts and stops with the job: what is not watched is not known to be quiet (Outdoors.observe).
-    if state.active then Outdoors.observe(player,now) end
+    -- Watching starts and stops with the job: what is not watched is not known to be quiet (Safety/Danger.quietFor).
+    if state.active then require("SecondNature/Core/Safety/Danger").quietFor(require("SecondNature/Core/Body/Body").of(player),now) end
     Outdoors.quietly(player,state,now)
     local trip=state.active and state.excursion
     -- A round out in the roaming area notes the doors it opens as a trip does, so the walk home shuts them.
@@ -2228,7 +2227,7 @@ function Controller.closeLeftOpen(player,state,now)
     end
     if state.closing then return true end
     if not state.recovery or state.pending or state.excursion or state.shelter or state.guard or #queueFor(player)>0
-            or player:isAsleep() or Danger.read(player)~="clear" or not Recovery.permit(player,state,"explore",now) then return false end
+            or player:isAsleep() or Recovery.danger(player)~="clear" or not Recovery.permit(player,state,"explore",now) then return false end
     if state.leftOpenAt and now<state.leftOpenAt then return false end
     state.leftOpenAt=now+30000
     if Outdoors.settle(player)==0 then return false end
@@ -4003,7 +4002,7 @@ function Controller.exploreSettle(player,state,trip,now)
     outing.exploreLegs=(outing.exploreLegs or 0)+1
     local why
     if not scope then why="the-place-could-not-be-read"
-    elseif Danger.read(player)~="clear" then why="danger"
+    elseif Recovery.danger(player)~="clear" then why="danger"
     elseif outing.exploreLegs>=exploreLegLimit then why="leg-limit"
     else
         trip.stage="errands"
@@ -4071,7 +4070,7 @@ function Controller.continueErrands(player,state,now)
     if urgentWater or urgentFood then
         if intake(urgentWater,urgentFood,true) then return true end
         -- Only continue a blind search already admitted for the critical need.
-        if trip.stage=="errands" and trip.target and trip.target.unknown and Danger.read(player)=="clear" and not trip.outdoor
+        if trip.stage=="errands" and trip.target and trip.target.unknown and Recovery.danger(player)=="clear" and not trip.outdoor
                 and ((trip.kind=="food" and urgentFood and not full) or (trip.kind=="water" and urgentWater)) then
             return beginExcursion(player,state,trip.kind,trip.kind=="water" and full)
         end
@@ -4112,7 +4111,7 @@ function Controller.continueErrands(player,state,now)
     local boredom=(state.recovery or meditation or bedtime) and not served.literature and not player:tooDarkToRead()
         and stat(player,"BOREDOM") or 0
     if boredom>=(state.recovery and recoveryPolicy.readAt or 20) and stock("literature") then return true end
-    return Danger.read(player)=="clear" and Controller.lookInside(player,state,boredom)
+    return Recovery.danger(player)=="clear" and Controller.lookInside(player,state,boredom)
 end
 
 -- Use an unopened container or an unvisited room only for an outstanding need.
@@ -5625,7 +5624,7 @@ function Controller.takeOverBlocked(player,state,now)
     return player:isAsleep() or Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
         or (player:isPlayerMoving() and not ActionYield.foreignMoving(player,queueFor(player),state)) or state.walkTakenOver
         or state.aimStarted or player:isAiming() or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse()
-        or Danger.read(player)=="engaged"
+        or Recovery.danger(player)=="engaged"
 end
 
 -- After a takeover that freed the queue: a mod that queues its next action whenever the

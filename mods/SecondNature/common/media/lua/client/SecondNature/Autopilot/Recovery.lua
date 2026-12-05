@@ -10,9 +10,9 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Store = require "SecondNature/Core/Data/Store"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
-local Shelter = require "SecondNature/Autopilot/Shelter"
+local Body = require "SecondNature/Core/Body/Body"
 local Beds = require "SecondNature/Autopilot/Beds"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local GlassLoop = require "SecondNature/Autopilot/GlassLoop"
 local Idle = require "SecondNature/Autopilot/Idle"
@@ -46,7 +46,7 @@ local foodFirst = {"food", "water"}
 
 function Recovery.bind(parts)
     P = parts
-    Shelter.bind(parts)
+    require("SecondNature/Autopilot/Shelter").bind(parts)
     Kitchen.bind(parts)
     Idle.bind(parts, {permit=Recovery.permit, away=Recovery.away, backingOff=Recovery.backingOff,
         bottle=function(player, state) return Recovery.idleBottle(player, state) end})
@@ -261,7 +261,7 @@ function Recovery.ended(player)
     Alerts.forget(player)
     Presence.forget(player)
     Outdoors.forget(player)
-    Shelter.forget(player)
+    require("SecondNature/Autopilot/Shelter").forget(player)
 end
 
 -- After Stop has cleared its own actions, so the switch-off is not cleared with them.
@@ -282,7 +282,7 @@ function Recovery.alerts(player) return Alerts.list(player) end
 function Recovery.collectNearby(player) return Preferences.collectNearby(player) end
 function Recovery.partName(part) return FirstAid.partName(part) end
 
-function Recovery.danger(player) return Danger.read(player) end
+function Recovery.danger(player) return Danger.read(Body.of(player)) end
 
 -- A trip cannot go on from here, and nothing may wait for its end. The way back
 -- is kept for when it is safe again, and it is the first one that counts.
@@ -313,7 +313,7 @@ function Recovery.followed(player, state, now, trip)
     local found = Outdoors.after(player, now)
     if not found then return false end
     -- Being chased already is the player's to handle (hands off, as for any chase): no room is walked to.
-    local chased = Danger.read(player) == "engaged"
+    local chased = Danger.read(Body.of(player)) == "engaged"
     state.shelter = {at = now, present = found.present, reason = found.reason, origin = trip and trip.origin, walked = chased or nil}
     Alerts.raise(player, "followed", chased and ("Something followed the survivor and is after it (" .. found.reason .. "). It needs you.")
         or found.present
@@ -333,7 +333,7 @@ end
 
 -- Sets state.guard: what is wrong, and therefore what is still allowed.
 function Recovery.readGuard(player, state)
-    local level, reason = Danger.read(player)
+    local level, reason = Danger.read(Body.of(player))
     state.guard = nil
     -- Zombies or fire, whichever path handles them: optional work waits a while after the last of it.
     if level ~= "clear" then state.dangerSeenAt = getTimestampMs() end
@@ -342,7 +342,7 @@ function Recovery.readGuard(player, state)
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
     elseif level == "wary" then state.guard = {level="wary", reason=reason, window=Outdoors.sightedFromInside(player) or nil}
     -- A glass round's feet bleed by design, and any other bleeding ends the round, which then patches everything (GlassLoop.lua).
-    elseif Danger.bleeding(player) and not GlassLoop.round(player) then state.guard = {level="bleeding", reason="the survivor is bleeding"} end
+    elseif Danger.bleeding(Body.of(player)) and not GlassLoop.round(player) then state.guard = {level="bleeding", reason="the survivor is bleeding"} end
     return state.guard and state.guard.level or "clear", state.guard and state.guard.reason
 end
 
@@ -1082,12 +1082,12 @@ function Recovery.watch(player, state, now)
     local function report(id, problem, text)
         if problem then Alerts.raise(player, id, text, now, away or problem == "dying") else Alerts.clear(player, id) end
     end
-    local level = Danger.read(player)
+    local level = Danger.read(Body.of(player))
     report("danger", away and level == "engaged", "Zombies have found the survivor.")
     -- Hands off: say what state the practice left the gun in.
     local gunText = level == "engaged" and P.planNotice and P.planNotice(player, state) or nil
     report("gun", gunText ~= nil, gunText)
-    report("bleeding", Danger.bleeding(player) and state.aidNotice ~= nil, "Bleeding, and there is no bandage within reach.")
+    report("bleeding", Danger.bleeding(Body.of(player)) and state.aidNotice ~= nil, "Bleeding, and there is no bandage within reach.")
     state.needSince = state.needSince or {}
     for _, kind in ipairs(waterFirst) do
         local need = Needs.level(player, kind)
@@ -1135,11 +1135,11 @@ end
 function Recovery.observe(player, state, now)
     Presence.observe(player, now)
     Recovery.watch(player, state, now)
-    return Shelter.tick(player, state, now)
+    return require("SecondNature/Autopilot/Shelter").tick(player, state, now)
 end
 
 -- A shelter taken after something followed the survivor in is held until the danger has passed (Shelter.holdOver).
-function Recovery.shelterOver(shelter, player, now) return Shelter.holdOver(shelter, player, now) end
+function Recovery.shelterOver(shelter, player, now) return require("SecondNature/Autopilot/Shelter").holdOver(shelter, player, now) end
 
 function Recovery.between(player, state, queue, now, minLevel)
     return Interject.consider(player, state, queue, now, minLevel)
@@ -1269,7 +1269,7 @@ function Recovery.advance(player, state, now)
             and Idle.advance(player, state, now, "train") then return end
     if not state.active then return end
     -- What the player chose to train (Reloading, for one): after every care step above, so it can never take their place.
-    if (state.plan or Receipt.owed(player)) and not (state.plan and Shelter.afterDanger(state, now)) and P.plan(player, state, now) then return end
+    if (state.plan or Receipt.owed(player)) and not (state.plan and require("SecondNature/Autopilot/Shelter").afterDanger(state, now)) and P.plan(player, state, now) then return end
     -- Practice walks to the cupboards: the same permission as any other look around.
     -- The Cooking job the player started goes at once, whether or not scouting is on or the player is at the controls;
     -- everything above it (care) has already had its turn.

@@ -3,7 +3,8 @@
 local State = require "SecondNature/Core/Data/State"
 require "SecondNature/Autopilot/Keys"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Nearby = require "SecondNature/Autopilot/Nearby"
@@ -177,9 +178,9 @@ function Outlook.read(player, range, state)
         unknown=held.unknown, issues={}, mindfulHours=mind and mind.minutes > 0 and food - hoursLeft(player, "food", held.food) or nil,
         cookHours=held.cookFood and held.cookFood > 0 and held.cookFood / Outlook.rate(player, "food") or nil}
     local function issue(id, severity, text) result.issues[#result.issues + 1] = {id=id, severity=severity, text=text} end
-    local danger, reason = Danger.read(player)
+    local danger, reason = Danger.read(Body.of(player))
     if danger ~= "clear" then issue("danger", 3, "Not safe here: " .. reason .. ".") end
-    if Danger.bleeding(player) then
+    if Danger.bleeding(Body.of(player)) then
         issue("bleeding", 3, FirstAid.bandagesWithin(player, range == "walk" and Options.searchRadius() or range ~= "carried" and 2 or 0) and "Bleeding. It will be bandaged."
             or "Bleeding, and there is no bandage within reach.")
     end

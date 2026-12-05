@@ -30,7 +30,8 @@
 -- (Controller.treat). Refused steps are tried again; the shoes and the ask are never given up. While a round exists Autopilot's first
 -- aid and the bleeding guard leave the feet to it, and its care breaks wait for anything short of critical.
 local Chores = require "SecondNature/Autopilot/Chores"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 -- Read when first used: the Registry loads the activity with every other, and FirstAid brings the game's doctor actions with it.
 local FirstAid = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/FirstAid")[key] end})
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -291,7 +292,7 @@ function GlassLoop.stopReason(player, round, state, at)
     if not running(state) then return "First Aid is not running any more" end
     if not Options.glassLoop() then return "the glass loop was turned off" end
     if Presence.away(player, at) then return "you are away from the controls" end
-    local level, why = Danger.read(player)
+    local level, why = Danger.read(Body.of(player))
     if level ~= "clear" then return why end
     local health = GlassLoop.health(player)
     if health <= Options.glassHealth() then return "health is down to " .. math.floor(health) end
@@ -429,7 +430,7 @@ function GlassLoop.ready(player, at)
     -- Turned off: no reason of its own, so the card tells what the other practice waits for.
     if not Options.glassLoop() then return nil end
     if Presence.away(player, at) then return nil, "The glass loop runs only while you are at the controls" end
-    local level, why = Danger.read(player)
+    local level, why = Danger.read(Body.of(player))
     if level ~= "clear" then return nil, "Waits: " .. why end
     if CharacterTrait and CharacterTrait.HEMOPHOBIC and player:hasTrait(CharacterTrait.HEMOPHOBIC) then
         return nil, "Not for a survivor who is afraid of blood (Hemophobic)"

@@ -6,7 +6,8 @@
 require "TimedActions/ISQueueActionsAction"
 local Yield = require "SecondNature/Autopilot/ActionYield"
 local Consumables = require "SecondNature/Autopilot/Consumables"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local MaskRestore = require "SecondNature/Autopilot/MaskRestore"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
@@ -57,7 +58,7 @@ local function due(player, minLevel)
 end
 
 local function allowed(player, state)
-    return state.active and state.recovery and Danger.read(player) ~= "engaged" and not player:isAiming()
+    return state.active and state.recovery and Danger.read(Body.of(player)) ~= "engaged" and not player:isAiming()
         and not player:isAttacking() and not player:isDraggingCorpse()
 end
 

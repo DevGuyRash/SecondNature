@@ -5,7 +5,8 @@
 local Handles = require "SecondNature/Autopilot/Handles"
 local Coexist = require "SecondNature/Autopilot/Coexist"
 local Controller = require "SecondNature/Autopilot/Controller"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
@@ -81,7 +82,7 @@ function Treat.allowed(player)
     local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
     if speed and speed:getCurrentGameSpeed() == 0 and not (getDebug and getDebug()) then return false, "The game is paused." end
     if Coexist.owner(player) then return false, "Auto All is looking after the survivor now." end
-    local level, reason = Danger.read(player)
+    local level, reason = Danger.read(Body.of(player))
     if level == "engaged" then return false, "Waits: " .. (reason or "danger is close") .. "." end
     return true, level == "wary" and "Zombies are in view: only a dressing where the survivor stands, until they are gone." or nil
 end

@@ -7,6 +7,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Num = require "SecondNature/Core/Lang/Num"
 local Schema = require "SecondNature/Core/Data/Schema"
+local Loans = require "SecondNature/Core/Items/Loans"
 local Recovery = {}
 Recovery.__index = Recovery
 
@@ -17,13 +18,8 @@ local copy = Tables.copy
 
 local function integer(value) return Num.integer(value, -9007199254740990, 9007199254740990) end
 
-local function identity(item)
-    return {id = item:getID(), fullType = tostring(item:getFullType())}
-end
-
-local function matches(item, entry)
-    return item and item:getID() == entry.id and tostring(item:getFullType()) == entry.fullType
-end
+-- What the receipt names is the very item: its id and full type (Core/Items/Loans).
+local identity, matches = Loans.identity, Loans.matches
 
 local function locationName(value)
     return tostring(call(value, "getId") or value)

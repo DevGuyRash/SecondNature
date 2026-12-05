@@ -906,6 +906,7 @@ passed("stopped Autopilot hands a parked trainer back after manual work")
 -- seconds for someone who may be there; a present player is never logged off.
 do
     local okShelter,Shelter=pcall(require,"SecondNature/Autopilot/Shelter")
+    if okShelter then Shelter.install() end
     local okBanner,Banner=pcall(require,"SecondNature/Autopilot/ShelterBanner")
     local Recovery=require "SecondNature/Autopilot/Recovery"
     local files,quits,who={},0,nil

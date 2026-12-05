@@ -11,6 +11,7 @@
 -- Joining and leaving a server both reload all Lua, so what must outlast that
 -- (the server, the join under way, tries in a row, a dead character) is in the
 -- file; the countdown is not.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
 local Theme = require "SecondNature/Autopilot/Theme"
@@ -212,10 +213,8 @@ end
 -- The game's connect: what is being joined, kept until it connects.
 -- OnConnected: remembered, or (our try, no character any more) stop.
 function Rejoin.hook()
-    if not ConnectToServer or ConnectToServer.secondNatureRejoin then return end
-    ConnectToServer.secondNatureRejoin = true
-    local connect = ConnectToServer.connect
-    ConnectToServer.connect = function(self, previousScreen, serverName, userName, password, ip, localIP, port, ...)
+    if not ConnectToServer then return end
+    Hooks.wrap("autopilot", ConnectToServer, "connect", function(connect, self, previousScreen, serverName, userName, password, ip, localIP, port, ...)
         -- Ours only when this connect is the one our join started; the player's own otherwise.
         Rejoin.auto, Rejoin.joining = Rejoin.joining == true, nil
         local data = Rejoin.load()
@@ -224,46 +223,41 @@ function Rejoin.hook()
         data.pat, data.pok = tostring(getTimestampMs()), nil
         Rejoin.save(data)
         return connect(self, previousScreen, serverName, userName, password, ip, localIP, port, ...)
-    end
+    end, {id = "rejoin.connect"})
     -- Back (or Abort): ours when Rejoin presses it on a failed try; the player
     -- aborting our try while it connects is a no, kept like Cancel.
-    local back = ConnectToServer.onBackButton
-    if back then ConnectToServer.onBackButton = function(self, ...)
+    Hooks.wrap("autopilot", ConnectToServer, "onBackButton", function(back, self, ...)
         if Rejoin.auto and self.connecting and not Rejoin.pressingBack and not Rejoin.workshopQuit then pcall(Rejoin.cancel) end
         Rejoin.workshopQuit = nil
         -- A join given up on is not the server to remember.
         if self.connecting then pcall(Rejoin.dropPending) end
         Rejoin.auto = false
         return back(self, ...)
-    end end
+    end, {id = "rejoin.back"})
     -- The game's word on the join under way: connected (evidence for menuStart),
     -- or failed (it is dropped; whether it was ours stays, for the retry).
-    local stateChanged = ConnectToServer.OnConnectionStateChanged
-    if stateChanged then ConnectToServer.OnConnectionStateChanged = function(self, state, ...)
+    Hooks.wrap("autopilot", ConnectToServer, "OnConnectionStateChanged", function(stateChanged, self, state, ...)
         if state == "Connected" then pcall(function()
             local data = Rejoin.load()
             if data.pip then data.pok = "1"; Rejoin.save(data) end
         end) end
         return stateChanged(self, state, ...)
-    end end
-    local failed = ConnectToServer.OnConnectFailed
-    if failed then ConnectToServer.OnConnectFailed = function(self, ...)
+    end, {id = "rejoin.state"})
+    Hooks.wrap("autopilot", ConnectToServer, "OnConnectFailed", function(failed, self, ...)
         pcall(Rejoin.dropPending)
         return failed(self, ...)
-    end end
+    end, {id = "rejoin.failed"})
     -- A co-op join (a Steam host) is not a server to rejoin: whatever was under way is not it.
-    local coop = ConnectToServer.connectCoop
-    if coop then ConnectToServer.connectCoop = function(self, ...)
+    Hooks.wrap("autopilot", ConnectToServer, "connectCoop", function(coop, self, ...)
         Rejoin.auto, Rejoin.joining = false, nil
         pcall(Rejoin.dropPending)
         pcall(function() local data = Rejoin.load(); data.joinedAuto, data.dropped = nil, nil; Rejoin.save(data) end)
         return coop(self, ...)
-    end end
-    local onConnected = ConnectToServer.OnConnected
-    ConnectToServer.OnConnected = function(self, ...)
+    end, {id = "rejoin.coop"})
+    Hooks.wrap("autopilot", ConnectToServer, "OnConnected", function(onConnected, self, ...)
         pcall(Rejoin.connected)
         return onConnected(self, ...)
-    end
+    end, {id = "rejoin.connected"})
 end
 
 -- A join that did not connect: not the server to remember.
@@ -715,17 +709,16 @@ function Rejoin.disconnectScreen(ui, reason)
 end
 
 function Rejoin.hookDisconnect()
-    local original = ISServerDisconnectUI_OnServerDisconnectUI
-    if type(original) ~= "function" or Rejoin.disconnectHooked == original then return end
-    local wrapped = function(reason, ...)
+    Hooks.wrap("autopilot", _G, "ISServerDisconnectUI_OnServerDisconnectUI", function(original, reason, ...)
         local result = original(reason, ...)
         pcall(Rejoin.disconnectScreen, ISServerDisconnectUI and ISServerDisconnectUI.instance, reason)
         return result
-    end
-    Rejoin.disconnectHooked = wrapped
-    ISServerDisconnectUI_OnServerDisconnectUI = wrapped
+    end, {id = "rejoin.disconnect"})
 end
 
+-- Everything Rejoin does, at the main menu and in a game. Run once at each OnGameBoot (Feature.boot): it works on the
+-- menu and the connect screens, before any world exists, and the game boots again after every Lua reset. Every
+-- registration is by id, so a repeated run replaces the first and nothing doubles.
 function Rejoin.install()
     Rejoin.hook()
     Rejoin.hookDisconnect()
@@ -734,33 +727,19 @@ function Rejoin.install()
     -- settles the join under way).
     if Rejoin.auto == nil then Rejoin.auto = Rejoin.load().pauto == "1" end
     pcall(Rejoin.menuStart)
-    if Rejoin.installed then return end
-    Rejoin.installed = true
-    if Events.OnFETick then
-        Events.OnFETick.Add(function()
-            local ok, failure = pcall(Rejoin.tick)
-            if not ok and not Rejoin.logged then
-                Rejoin.logged = true
-                print("[SecondNature] Rejoin skipped: " .. tostring(failure))
-            end
-        end)
-    end
-    if Events.OnConnectionStateChanged then
-        Events.OnConnectionStateChanged.Add(function(state)
-            -- The server resets Lua after Connected and may not load this mod for OnConnected.
-            if state ~= "Connected" or not LuaBuddy or not LuaBuddy.skipClickToStartForExistingPlayer then return end
-            local pending = Rejoin.load()
-            if pending.pip and pending.pauto == "1" and not pending.held and Rejoin.wantsStart() then
-                pcall(LuaBuddy.skipClickToStartForExistingPlayer, 600)
-            end
-        end)
-    end
-    Events.OnGameStart.Add(Rejoin.inGame)
-    if Events.OnServerWorkshopItems then
-        Events.OnServerWorkshopItems.Add(function(flag, a, b) pcall(Rejoin.workshopEvent, flag, a, b) end)
-    end
-    if Events.OnPlayerDeath then Events.OnPlayerDeath.Add(function(player) pcall(Rejoin.died, player) end) end
-    if Events.OnCreatePlayer then Events.OnCreatePlayer.Add(function(index, player) pcall(Rejoin.playerCreated, index, player) end) end
+    Hooks.on("autopilot", "OnFETick", Rejoin.tick, "rejoin.tick", {rest = false})
+    Hooks.on("autopilot", "OnConnectionStateChanged", function(state)
+        -- The server resets Lua after Connected and may not load this mod for OnConnected.
+        if state ~= "Connected" or not LuaBuddy or not LuaBuddy.skipClickToStartForExistingPlayer then return end
+        local pending = Rejoin.load()
+        if pending.pip and pending.pauto == "1" and not pending.held and Rejoin.wantsStart() then
+            pcall(LuaBuddy.skipClickToStartForExistingPlayer, 600)
+        end
+    end, "rejoin.connection")
+    Hooks.on("autopilot", "OnGameStart", Rejoin.inGame, "rejoin.start")
+    Hooks.on("autopilot", "OnServerWorkshopItems", Rejoin.workshopEvent, "rejoin.workshop")
+    Hooks.on("autopilot", "OnPlayerDeath", Rejoin.died, "rejoin.death")
+    Hooks.on("autopilot", "OnCreatePlayer", Rejoin.playerCreated, "rejoin.created")
 end
 
 return Rejoin

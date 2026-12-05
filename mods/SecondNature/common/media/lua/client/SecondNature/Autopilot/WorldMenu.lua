@@ -2,6 +2,7 @@
 --   idle            under Lifestyle's own Wellness entry, beside its actions
 --   on a yoga mat   "practise here", because that is what the mat is for
 --   a job running   on your survivor, because Wellness hides itself then
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 require "ISUI/ISContextMenu"
 require "ISUI/ISToolTip"
 require "ISMeditation/ZenWellnessContextMenu"
@@ -212,17 +213,14 @@ end
 
 function Menu.install()
     if not ZenWellnessContextMenu or type(ZenWellnessContextMenu.doBuildMenu) ~= "function" then return end
-    if ZenWellnessContextMenu.doBuildMenu == Menu.wrapper then return end
-    local original = ZenWellnessContextMenu.doBuildMenu
-    Menu.wrapper = function(playerIndex, menu, ...)
+    Hooks.wrap("autopilot", ZenWellnessContextMenu, "doBuildMenu", function(original, playerIndex, menu, ...)
         local worldobjects = ...
         local function finish(...)
             Menu.attach(menu, getSpecificPlayer(playerIndex), type(worldobjects) == "table" and worldobjects or nil)
             return ...
         end
         return finish(original(playerIndex, menu, ...))
-    end
-    ZenWellnessContextMenu.doBuildMenu = Menu.wrapper
+    end, {id = "worldmenu.wellness"})
 end
 
 -- Lifestyle accepts a mat only with both halves in place: each half, its other
@@ -314,5 +312,4 @@ function Menu.fill(playerIndex, context, worldobjects, test)
     end
 end
 
-Menu.install()
 return Menu

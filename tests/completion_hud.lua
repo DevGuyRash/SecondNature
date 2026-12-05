@@ -38,9 +38,28 @@ function getTextManager() return tm end
 function getRenderer() return sr end
 
 local hud = require(moduleName)
-assert(PZActionCompletionHUD == hud)
+assert(PZActionCompletionHUD == nil, "loading the file publishes nothing, so a standalone mod's own copy can draw instead")
+local loaded = 0
+for _ in pairs(handlers) do loaded = loaded + 1 end
+assert(loaded == 0, "loading the file subscribes to nothing")
+-- A standalone mod's copy published first and draws: this one subscribes to nothing and sends its cards to it.
+local forwarded = {}
+local standalone = {show = function(num, card) forwarded[#forwarded + 1] = card end}
+PZActionCompletionHUD = standalone
+hud.install()
+loaded = 0
+for _ in pairs(handlers) do loaded = loaded + 1 end
+assert(loaded == 0 and PZActionCompletionHUD == standalone, "an installed copy elsewhere is left to draw")
+hud.show(0, {title = "forwarded"})
+assert(forwarded[1] and forwarded[1].title == "forwarded", "and receives this copy's cards")
+-- With none there, installing publishes the queue and subscribes to the draw.
+PZActionCompletionHUD = nil
+hud.install()
+assert(PZActionCompletionHUD == hud and handlers.OnPostUIDraw, "installed: published, and drawing")
 package.loaded[moduleName] = nil
-assert(require(moduleName) == hud, "loading a second bundled copy must reuse the same queue")
+local second = require(moduleName)
+second.install()
+assert(PZActionCompletionHUD == hud, "loading a second bundled copy must reuse the same queue")
 assert(hud.duration(384.9) == "6m 24s" and hud.duration(18) == "18s")
 assert(hud.duration(-1) == "0s" and hud.duration(3720) == "1h 2m")
 local function paint(ms)

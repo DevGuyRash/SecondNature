@@ -690,7 +690,7 @@ local function failure(state, site, err, serial)
         logger:warn("guard.fault.repeat", { site = site, message = message, count = count })
     end
     closeSince(logger, serial, message)
-    if state.fails >= config.restAfter then
+    if state.fails >= config.restAfter and not state.steady then
         state.off = now() + config.restMs
         logger:warn("guard.rest", { site = site, failures = state.fails, restMs = config.restMs })
         if not state.told then
@@ -726,6 +726,18 @@ function Log.guard(site, fn, ...)
     local owner = loggers[state.prefix]
     local serial = owner and owner.traceCount or 0
     return finish(state, site, serial, pcall(fn, ...))
+end
+
+-- Like Log.guard, but the site never rests: every failure is still logged (once per message, then every repeatEvery-th
+-- time), and the next call runs. For what must recover on the next frame, as a per-frame handler does.
+function Log.guardSteady(site, fn, ...)
+    local state = sites[site]
+    if not state then
+        state = { prefix = tostring(site):match("^([^%.:/]+)"), fails = 0, seen = {}, distinct = 0 }
+        sites[site] = state
+    end
+    state.steady = true
+    return Log.guard(site, fn, ...)
 end
 
 -- fn wrapped so it can be handed to an event or stored as a method.

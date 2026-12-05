@@ -7,6 +7,7 @@
 -- with the game's own actions, the least wasteful way there is: tinder and the
 -- cheapest starter (matches before a lighter), else petrol and a starter, else
 -- a notched plank worked with a stick. Put out only if lit here.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local BagPark = require "SecondNature/Autopilot/BagPark"
 local Grid = require "SecondNature/Autopilot/Grid"
 
@@ -319,14 +320,16 @@ function Fire.start(player, object, plan, dish, lit)
             -- The game's campfire plank queues its own next go, unowned and
             -- with any stick: ours instead, a few at most.
             local add, result, args = ISTimedActionQueue.add, nil, {...}
+            local function run() result = perform(self, (table.unpack or unpack)(args)) end
+            local ok, failure
             if method == "kindle" then
-                ISTimedActionQueue.add = function(next)
+                ok, failure = Hooks.swap(ISTimedActionQueue, "add", function(next)
                     if next and next.Type == "ISLightFromKindle" then return nil end
                     return add(next)
-                end
+                end, run)
+            else
+                ok, failure = pcall(run)
             end
-            local ok, failure = pcall(function() result = perform(self, (table.unpack or unpack)(args)) end)
-            ISTimedActionQueue.add = add
             if not ok then error(failure) end
             -- Ours only if it caught: rubbing a plank may well fail.
             if method ~= "kindle" or Fire.lit(object) then credit() end

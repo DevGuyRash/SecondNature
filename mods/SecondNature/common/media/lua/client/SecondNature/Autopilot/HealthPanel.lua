@@ -4,6 +4,7 @@
 -- Every hook calls the game's (and other mods') version first; nothing is shown while the panel is looking after someone else.
 require "ISUI/ISButton"
 require "ISUI/ISToolTip"
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
 local Theme = require "SecondNature/Autopilot/Theme"
@@ -187,17 +188,15 @@ local function blankMenu(panel)
     CareMenu.treatAll(menu, player)
 end
 
--- Wraps a method so the game's (and other mods') version always runs
--- first, and ours runs once however many times it was wrapped since.
+-- Wraps a method so the game's (and other mods') version always runs first. Put in again at game start, the
+-- wrapper goes back outside whatever another mod put over it, and ours runs once however often that happened.
 local function chain(class, name, after, key)
     key = key or name
-    if class[name] ~= nil and class[name] == shared[key] then return end
-    local original = class[name] or function() end
     shared.depth = shared.depth or {}
-    local wrapper = function(self, ...)
+    Hooks.wrap("autopilot", class, name, function(nextFn, self, ...)
         local depth = shared.depth
         depth[key] = (depth[key] or 0) + 1
-        local ok, err = pcall(original, self, ...)
+        local ok, err = pcall(nextFn, self, ...)
         depth[key] = depth[key] - 1
         if not ok then error(err, 0) end
         if depth[key] == 0 then
@@ -207,9 +206,7 @@ local function chain(class, name, after, key)
                 print("[SecondNature] Health panel " .. name .. " skipped: " .. tostring(failure))
             end
         end
-    end
-    shared[key] = wrapper
-    class[name] = wrapper
+    end, {add = true, id = "healthpanel:" .. key})
 end
 
 function Panel.install()

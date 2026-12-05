@@ -1,4 +1,5 @@
 -- Augment the existing Lifestyle HUD, not the player's moodle state.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Info = require "SecondNature/Autopilot/WellnessInfo"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
@@ -173,15 +174,14 @@ local attached = 0
 -- Shared by every load of this file in one Lua state, so a reload neither wraps
 -- a widget or factory twice nor leaves an old scan running.
 local Handles = require "SecondNature/Autopilot/Handles"
-local shared = Handles.zenMoodle or {widgets=setmetatable({}, {__mode="k"}), factories=setmetatable({}, {__mode="k"})}
+local shared = Handles.zenMoodle or {widgets=setmetatable({}, {__mode="k"})}
 Handles.zenMoodle = shared
-local wrappedWidgets, wrappedFactories = shared.widgets, shared.factories
+local wrappedWidgets = shared.widgets
 
 local function attach(ui, player)
     if type(ui) ~= "table" or type(ui.mouseOverMoodle) ~= "function"
         or type(ui.level) ~= "function" or wrappedWidgets[ui] == ui.mouseOverMoodle then return end
-    local originalHover = ui.mouseOverMoodle
-    local function hover(self, hovered, title, description)
+    local function hover(originalHover, self, hovered, title, description)
         if (hovered ~= "Zen" and hovered ~= "MindfulState") or type(title) ~= "string" or type(description) ~= "string" then
             return originalHover(self, hovered, title, description)
         end
@@ -194,8 +194,8 @@ local function attach(ui, player)
             return originalHover(self, hovered, title, description)
         end
     end
-    ui.mouseOverMoodle = hover
-    wrappedWidgets[ui] = hover
+    wrappedWidgets[ui] = Hooks.wrap("autopilot", ui, "mouseOverMoodle", hover, {instance = true, id = "zenmoodle.hover"})
+    if not wrappedWidgets[ui] then return end
     attached = attached + 1
     if attached == 1 then print("[SecondNature] Zen tooltip attached to Lifestyle's HUD.") end
 end
@@ -220,16 +220,11 @@ end
 function Zen.install()
     local manager = LSMoodleManager
     if type(manager) ~= "table" or type(manager.newType) ~= "function" then return end
-    local original = manager.newType
-    if not wrappedFactories[original] then
-        local function factory(player, name, ...)
-            local ui = original(player, name, ...)
-            if name == "Zen" or name == "MindfulState" then attach(ui, player) end
-            return ui
-        end
-        wrappedFactories[factory] = true
-        manager.newType = factory
-    end
+    shared.factory = Hooks.wrap("autopilot", manager, "newType", function(original, player, name, ...)
+        local ui = original(player, name, ...)
+        if name == "Zen" or name == "MindfulState" then attach(ui, player) end
+        return ui
+    end, {id = "zenmoodle.factory"})
     attachExisting()
 end
 
@@ -241,21 +236,17 @@ local function look()
     -- Both widgets wrapped and Lifestyle's factory hooked: any it makes later
     -- (after a death) pass through the hook, so there is nothing to look for.
     local manager = LSMoodleManager
-    if attached >= 2 and type(manager) == "table" and wrappedFactories[manager.newType] then return end
+    if attached >= 2 and type(manager) == "table" and shared.factory and manager.newType == shared.factory then return end
     local now = getTimestampMs and getTimestampMs() or 0
     if lookedAt and now >= lookedAt and now - lookedAt < lookMs then return end
     lookedAt = now
     Zen.install()
 end
 
--- Called when the file loads, not only when a player is created: a late load
--- can come after both the player and the game have started.
+-- Called when the module is installed, not only when a player is created: a late install can come after both
+-- the player and the game have started.
 function Zen.watch()
-    local postDraw = Events and Events.OnPostUIDraw
-    if not postDraw then return end
-    if shared.look then postDraw.Remove(shared.look) end
-    shared.look = look
-    postDraw.Add(look)
+    Hooks.on("autopilot", "OnPostUIDraw", look, "zenmoodle.look", {rest = false})
 end
 
 function Zen.onPlayerReady()

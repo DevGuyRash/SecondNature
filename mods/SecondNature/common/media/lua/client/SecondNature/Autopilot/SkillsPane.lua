@@ -1,4 +1,5 @@
 -- Let the stock Skills pane lay out one extra read-only row. Lifestyle owns Yoga's XP.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Handles = require "SecondNature/Autopilot/Handles"
 local Skills = Handles.SkillsPane or {}
@@ -87,6 +88,7 @@ local function render(pane, original, yogaBar, ...)
         state.bar = nil
     end
     local perks, width, stockNew = pane.perks, pane.txtLen, barClass.new
+    local swapNew
     state.last, state.rendering = slot, true
     if slot then
         -- Only the one pane sees this private list, and only while its stock
@@ -94,7 +96,7 @@ local function render(pane, original, yogaBar, ...)
         -- order now all come from the same unmodified stock layout calculation.
         pane.perks, pane.txtLen = slot.view, slot.width
         if rebuild then
-            barClass.new = function(class, x, y, w, h, playerNum, perk, owner, ...)
+            swapNew = function(class, x, y, w, h, playerNum, perk, owner, ...)
                 if class == barClass and perk == state.row and owner == pane then
                     local neighbor = pane.progressBars[#pane.progressBars]
                     if neighbor and neighbor.perk ~= slot.meditation then neighbor = nil end
@@ -110,7 +112,6 @@ local function render(pane, original, yogaBar, ...)
         -- Restore before returning or propagating an unrelated stock/mod error.
         if slot then
             pane.perks, pane.txtLen = perks, width
-            if rebuild then barClass.new = stockNew end
         end
         state.rendering = nil
         if not ok then pane.reloadSkillBar = true; error((...), 0) end
@@ -125,17 +126,18 @@ local function render(pane, original, yogaBar, ...)
         end
         return ...
     end
+    -- The stock bar constructor is replaced only while the stock render runs, and put back whatever it does.
+    if swapNew then return finish(Hooks.swap(barClass, "new", swapNew, original, pane, ...)) end
     return finish(pcall(original, pane, ...))
 end
 
 function Skills.install()
     local class = ISCharacterInfo
-    if not class or not class.render or Skills.hookedClass == class then return end
+    if not class or not class.render then return end
     local yogaBar = require "SecondNature/Autopilot/YogaSkillBar"
     require("SecondNature/Autopilot/WellnessInfo").installMeditationTooltip(ISSkillProgressBar)
-    local original = class.render
-    class.render = function(pane, ...) return render(pane, original, yogaBar, ...) end
-    Skills.hookedClass = class
+    Hooks.wrap("autopilot", class, "render", function(original, pane, ...) return render(pane, original, yogaBar, ...) end,
+        {id = "skillspane"})
 end
 
 return Skills

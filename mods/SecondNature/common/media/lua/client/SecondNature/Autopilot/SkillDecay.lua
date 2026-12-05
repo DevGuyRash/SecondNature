@@ -17,6 +17,7 @@
 -- 3000 for every rise in the skill's XP the client receives, and set to the
 -- line just crossed whenever the skill loses XP to it (the server's timer is
 -- then just past a multiple of 1200). That forecast is an estimate, and says so.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Autopilot/Clock"
 
 local SkillDecay = {}
@@ -156,19 +157,10 @@ function SkillDecay.watch(player)
 end
 
 function SkillDecay.install()
-    local old = SkillDecay.hooks
-    if old then
-        Events.EveryTenMinutes.Remove(old.ten)
-        Events.OnPlayerUpdate.Remove(old.update)
-    end
-    SkillDecay.hooks = {
-        ten = function() if onServer() then pcall(SkillDecay.tenMinutes) end end,
-        update = function(player)
-            if onServer() and read(function() return player:isLocalPlayer() end, false) then pcall(SkillDecay.watch, player) end
-        end,
-    }
-    if Events and Events.EveryTenMinutes then Events.EveryTenMinutes.Add(SkillDecay.hooks.ten) end
-    if Events and Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(SkillDecay.hooks.update) end
+    Hooks.on("autopilot", "EveryTenMinutes", function() if onServer() then SkillDecay.tenMinutes() end end, "skilldecay.ten")
+    Hooks.on("autopilot", "OnPlayerUpdate", function(player)
+        if onServer() and read(function() return player:isLocalPlayer() end, false) then SkillDecay.watch(player) end
+    end, "skilldecay.update", {rest = false})
 end
 
 -- {skill, level, xp, over = XP above the line for this level, losing = losses
@@ -259,9 +251,8 @@ SkillDecay.card = {id = "skillDecay", title = "Strength and Fitness", order = 90
     events = function(list) return list end}
 
 function SkillDecay.installTooltip(class)
-    if not class or type(class.updateTooltip) ~= "function" or SkillDecay.tooltipClass == class then return end
-    local previous = class.updateTooltip
-    class.updateTooltip = function(bar, ...)
+    if not class or type(class.updateTooltip) ~= "function" then return end
+    Hooks.wrap("autopilot", class, "updateTooltip", function(previous, bar, ...)
         local function finish(...)
             local id = read(function() return bar.perk:getId() end, nil)
             if SkillDecay.skills[id] and type(bar.message) == "string" then
@@ -271,8 +262,7 @@ function SkillDecay.installTooltip(class)
             return ...
         end
         return finish(previous(bar, ...))
-    end
-    SkillDecay.tooltipClass = class
+    end, {id = "skilldecay.tooltip"})
 end
 
 return SkillDecay

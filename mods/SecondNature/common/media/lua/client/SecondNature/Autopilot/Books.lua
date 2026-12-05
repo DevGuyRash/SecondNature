@@ -16,6 +16,7 @@
 --     does not change;
 --   * the words the Start row and the Now tab show.
 -- Nothing here owns the queue, the trips or the loans: the Controller does, through the parts it binds.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Wants = require "SecondNature/Autopilot/Wants"
 -- Supplies is the heavy one (it needs the game's inventory menus): asked for when first used, so the
 -- windows and menus that only read what Books says load without it.
@@ -245,17 +246,13 @@ end
 -- The game's own clock calls this for every local survivor, so a perk trained by hand is noticed
 -- whether or not Autopilot is running.
 function Books.install()
-    if not (Events and Events.EveryTenMinutes) then return end
-    if Books.hook then Events.EveryTenMinutes.Remove(Books.hook) end
-    Books.hook = function()
+    Hooks.on("autopilot", "EveryTenMinutes", function()
         for index = 0, 3 do
             local player = read(function() return getSpecificPlayer(index) end, nil)
             if player and read(function() return player:isLocalPlayer() end, false) then pcall(Books.poll, player, getTimestampMs()) end
         end
-    end
-    Events.EveryTenMinutes.Add(Books.hook)
+    end, "books.poll")
 end
-Books.install()
 
 -- ------------------------------------------------------------------ the perks wanted
 

@@ -6899,8 +6899,16 @@ local function onPlayerUpdate(player)
     end
 end
 
-if Events.OnTickEvenPaused then
-    Events.OnTickEvenPaused.Add(function()
+local function releasePausedReloads()
+    for player,state in pairs(states) do
+        if state.pausedReload then Coexist.finishReload(player,state,false) end
+    end
+end
+
+-- The Controller's events, subscribed when the module installs (never at load), each under its own id.
+function Controller.install()
+    local Hooks = require "SecondNature/Core/Runtime/Hooks"
+    Hooks.on("autopilot","OnTickEvenPaused",function()
         -- A native inspection panel can open and pause single-player before
         -- the next player update. Observe UI only; never queue while paused.
         if getGameSpeed() ~= 0 then return end
@@ -6915,31 +6923,26 @@ if Events.OnTickEvenPaused then
                 if strict then strict.sampleAt,strict.launchAt=nil,nil end
             end
         end
-    end)
+    end,"controller.paused")
+    Hooks.on("autopilot","OnPlayerUpdate",onPlayerUpdate,"controller.update")
+    Hooks.on("autopilot","OnPlayerDeath",function(player)
+        -- What was borrowed or changed cannot be put back for the dead.
+        Receipt.forget(player)
+        if states[player] then
+            states[player].scoutMemory=nil
+            states[player].maskRestore=nil
+            BagPark.forget(player, states[player].bagPark)
+            states[player].bagPark=nil
+            Controller.stop(player, "Stopped because the survivor died.", "died")
+        end
+    end,"controller.death")
+    Hooks.on("autopilot","OnDisconnect",releasePausedReloads,"controller.disconnect")
+    Hooks.on("autopilot","OnMainMenuEnter",releasePausedReloads,"controller.menu")
+    Hooks.on("autopilot","OnGameStart",function()
+        releasePausedReloads()
+        states, resumed, bagsLoaded, receiptsLoaded = {}, {}, {}, {}
+    end,"controller.start")
 end
-Events.OnPlayerUpdate.Add(onPlayerUpdate)
-Events.OnPlayerDeath.Add(function(player)
-    -- What was borrowed or changed cannot be put back for the dead.
-    Receipt.forget(player)
-    if states[player] then
-        states[player].scoutMemory=nil
-        states[player].maskRestore=nil
-        BagPark.forget(player, states[player].bagPark)
-        states[player].bagPark=nil
-        Controller.stop(player, "Stopped because the survivor died.", "died")
-    end
-end)
-local function releasePausedReloads()
-    for player,state in pairs(states) do
-        if state.pausedReload then Coexist.finishReload(player,state,false) end
-    end
-end
-if Events.OnDisconnect then Events.OnDisconnect.Add(releasePausedReloads) end
-if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(releasePausedReloads) end
-Events.OnGameStart.Add(function()
-    releasePausedReloads()
-    states, resumed, bagsLoaded, receiptsLoaded = {}, {}, {}, {}
-end)
 
 -- An action a running action made (the insert set) becomes this session's own, as if it had been queued with the batch.
 local function adopt(player, state, action)

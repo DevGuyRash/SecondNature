@@ -41,6 +41,10 @@ local hud = require(moduleName)
 assert(PZActionCompletionHUD == hud)
 package.loaded[moduleName] = nil
 assert(require(moduleName) == hud, "loading a second bundled copy must reuse the same queue")
+local loaded = 0
+for _ in pairs(handlers) do loaded = loaded + 1 end
+assert(loaded == 0, "loading the file subscribes to nothing")
+hud.install()
 assert(hud.duration(384.9) == "6m 24s" and hud.duration(18) == "18s")
 assert(hud.duration(-1) == "0s" and hud.duration(3720) == "1h 2m")
 local function paint(ms)

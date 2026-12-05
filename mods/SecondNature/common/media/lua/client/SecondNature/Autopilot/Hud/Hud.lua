@@ -1,6 +1,7 @@
 -- The on-screen HUD: one set of panels per local survivor (split-screen
 -- included), made when the survivor is, gone when they die, shown and hidden
 -- by the settings or the HUD key.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Theme = require "SecondNature/Autopilot/Theme"
 local Icons = require "SecondNature/Autopilot/MenuIcons"
@@ -210,18 +211,10 @@ function Hud.keyPressed(key)
 end
 
 function Hud.install()
-    local hooks = {created = "OnCreatePlayer", died = "OnPlayerDeath", started = "OnGameStart", key = "OnKeyPressed"}
-    local old = Hud.events
-    if old then
-        for name, event in pairs(hooks) do if Events[event] then Events[event].Remove(old[name]) end end
-    end
-    Hud.events = {
-        created = function(_, player) pcall(Hud.sync, player) end,
-        died = function(player) pcall(function() Hud.remove(player:getPlayerNum()) end) end,
-        started = function() pcall(Hud.syncAll) end,
-        key = function(key) pcall(Hud.keyPressed, key) end,
-    }
-    for name, event in pairs(hooks) do if Events[event] then Events[event].Add(Hud.events[name]) end end
+    Hooks.on("autopilot", "OnCreatePlayer", function(_, player) Hud.sync(player) end, "hud.created")
+    Hooks.on("autopilot", "OnPlayerDeath", function(player) Hud.remove(player:getPlayerNum()) end, "hud.died")
+    Hooks.on("autopilot", "OnGameStart", function() Hud.syncAll() end, "hud.started")
+    Hooks.on("autopilot", "OnKeyPressed", Hud.keyPressed, "hud.key")
 end
 
 Hud.brand = Theme.brand

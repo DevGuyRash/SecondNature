@@ -2,6 +2,7 @@
 -- on a powered stove, takes it out once cooked, and turns the stove off. It
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
 local Snap = require "SecondNature/Autopilot/Snapshot"
@@ -1342,14 +1343,14 @@ function Kitchen.watchdog(player, now)
     Alerts.notice(player, "Kitchen", detail)
 end
 
-if Events and Events.EveryOneMinute then
-    Events.EveryOneMinute.Add(function()
+function Kitchen.install()
+    Hooks.on("autopilot", "EveryOneMinute", function()
         local now = getTimestampMs()
         for index = 0, getNumActivePlayers() - 1 do
             local player = getSpecificPlayer(index)
             if player then pcall(Kitchen.watchdog, player, now) end
         end
-    end)
+    end, "kitchen.watchdog")
 end
 
 -- What the Kitchen tab shows: each heat source nearby and what it needs, the

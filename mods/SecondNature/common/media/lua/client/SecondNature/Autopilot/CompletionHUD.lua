@@ -1,5 +1,6 @@
 -- Bundled by both standalone mods. They share a queue, not a dependency.
 if PZActionCompletionHUD then return PZActionCompletionHUD end
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local HUD = {}
 PZActionCompletionHUD = HUD
 
@@ -151,8 +152,10 @@ function HUD.show(num, card)
 end
 
 -- No UIManager element, focus, input handler or hit-test rectangle.
-if Events and Events.OnPostUIDraw then Events.OnPostUIDraw.Add(draw) end
 local function clear() queues = {} end
-if Events and Events.OnGameStart then Events.OnGameStart.Add(clear) end
-if Events and Events.OnDisconnect then Events.OnDisconnect.Add(clear) end
+function HUD.install()
+    Hooks.on("autopilot", "OnPostUIDraw", draw, "completionhud.draw")
+    Hooks.on("autopilot", "OnGameStart", clear, "completionhud.start")
+    Hooks.on("autopilot", "OnDisconnect", clear, "completionhud.disconnect")
+end
 return HUD

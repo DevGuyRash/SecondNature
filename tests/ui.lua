@@ -178,6 +178,7 @@ local state = {active=false, phase="idle", message="Choose a training mode to be
     progress={meditation={level=3, current=25, required=200, fraction=0.125}, yoga={level=5, current=40, required=100, fraction=0.4}}}
 local gates = {meditation={ready=true, kind="ready"}, yoga={ready=true, kind="ready"}}
 local launches, stops, prepares, loans, refuse = {}, {}, 0, {}, {}
+function Controller.install() end
 function Controller.status() return state end
 function Controller.gates() return gates end
 function Controller.check(_, mode) return refuse[mode] == nil, refuse[mode] end
@@ -273,9 +274,9 @@ local summaries = 0
 local kitchenSummary = {radius=10, soonDays=3, crafts={"Prepare Omelette"},
     dishes={{name="Soup", base="Cooking Pot", count=3, heat="stove"}, {name="Salad", base="Bowl", count=1}}, raw=3, ready=1, frozen=2, soon=1, fridges=1, freezers=0, wood=4, tinder=1, starters=0,
     heats={{name="stove", state="No power", tone="bad", tiles=2}, {name="fireplace", state="Not lit: needs a lighter or matches", tone="warn", tiles=5, fueled=true}}}
-package.loaded["SecondNature/Autopilot/Kitchen"] = {summary=function() summaries = summaries + 1; return kitchenSummary end, lookAgain=function() end}
-require "SecondNature/Autopilot/Main"
-assert(zenWatched, "The Zen hover watch starts when the file loads, not only when a player is created")
+package.loaded["SecondNature/Autopilot/Kitchen"] = {install=function() end, summary=function() summaries = summaries + 1; return kitchenSummary end, lookAgain=function() end}
+require("SecondNature/Autopilot/Feature").install()
+assert(zenWatched, "The Zen hover watch starts when the module installs, not only when a player is created")
 if not SecondNature.autopilot.UI then error("window did not load") end
 local Window, WorldMenu, Options = SecondNature.autopilot.UI, SecondNature.autopilot.WorldMenu, require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"

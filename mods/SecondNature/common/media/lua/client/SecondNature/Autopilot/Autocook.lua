@@ -7,6 +7,7 @@
 -- with food inside (the "guard"), as long as the setting allows. Settings
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Danger = require "SecondNature/Autopilot/Danger"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local Log = require "SecondNature/Autopilot/Log"
@@ -701,11 +702,11 @@ function Autocook.fill(playerIndex, context, worldobjects)
     option.notAvailable = plan == nil
 end
 
--- The player switching a stove on themselves: from its menu or its settings window.
+-- The player switching a stove on themselves: from its menu or its settings window. Put in again at game start,
+-- so what another mod has put over these goes under ours again.
 function Autocook.hookManual()
-    if ISToggleStoveAction and not ISToggleStoveAction.secondNatureGuard then
-        local perform = ISToggleStoveAction.perform
-        ISToggleStoveAction.perform = function(self, ...)
+    if ISToggleStoveAction then
+        Hooks.wrap("autopilot", ISToggleStoveAction, "perform", function(perform, self, ...)
             local wasOn = self.object and self.object.Activated and self.object:Activated()
             local result = perform(self, ...)
             if self.object and not wasOn and self.character and self.character:isLocalPlayer() then
@@ -714,23 +715,21 @@ function Autocook.hookManual()
                 Autocook.pending[#Autocook.pending + 1] = {player = self.character, stove = self.object, at = getTimestampMs()}
             end
             return result
-        end
-        ISToggleStoveAction.secondNatureGuard = true
+        end, {id = "autocook.toggle"})
     end
-    for _, class in ipairs({ISOvenUI, ISMicrowaveUI}) do
-        if class and not class.secondNatureGuard then
-            local onClick = class.onClick
-            class.onClick = function(self, button, ...)
-                local result = onClick(self, button, ...)
-                if button and button.internal == "OK" and self.oven and not self.oven:Activated() then
-                    Autocook.pending = Autocook.pending or {}
-                    Autocook.pending[#Autocook.pending + 1] = {player = self.character, stove = self.oven, at = getTimestampMs()}
-                end
-                return result
+    local function watchOk(class, id)
+        if not class then return end
+        Hooks.wrap("autopilot", class, "onClick", function(onClick, self, button, ...)
+            local result = onClick(self, button, ...)
+            if button and button.internal == "OK" and self.oven and not self.oven:Activated() then
+                Autocook.pending = Autocook.pending or {}
+                Autocook.pending[#Autocook.pending + 1] = {player = self.character, stove = self.oven, at = getTimestampMs()}
             end
-            class.secondNatureGuard = true
-        end
+            return result
+        end, {id = id})
     end
+    watchOk(ISOvenUI, "autocook.oven")
+    watchOk(ISMicrowaveUI, "autocook.microwave")
 end
 
 -- Stoves switched on by the player a moment ago: guarded once they are on.

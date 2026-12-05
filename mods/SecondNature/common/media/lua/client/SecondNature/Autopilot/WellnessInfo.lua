@@ -1,5 +1,6 @@
 -- Display-only advice from the dependent Lifestyle mod. Never construct a
 -- timed action, read another survivor, initialize moodles, or grant any XP.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
 local Info = {}
 local gap = " <LINE><LINE> "
@@ -354,17 +355,15 @@ local function compactMeditation(bar, cell)
 end
 
 function Info.installMeditationTooltip(class)
-    if not class or type(class.updateTooltip) ~= "function" or Info.meditationClass == class then return end
-    local previous = class.updateTooltip
-    class.updateTooltip = function(bar, cell, ...)
+    if not class or type(class.updateTooltip) ~= "function" then return end
+    Hooks.wrap("autopilot", class, "updateTooltip", function(previous, bar, cell, ...)
         local function finish(...)
             local message = safe(compactMeditation, bar, cell)
             if message then bar.message = message end
             return ...
         end
         return finish(previous(bar, cell, ...))
-    end
-    Info.meditationClass = class
+    end, {id = "wellnessinfo.meditation"})
 end
 
 local function mindfulnessAmounts(rank, tier, traitSlot, settingScale, healFactor)

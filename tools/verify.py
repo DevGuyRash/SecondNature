@@ -40,7 +40,7 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
                     for name in ("safe", "num", "sort", "tables", "text", "geom")) + (
     ("core-runtime-log", "core/runtime/log.lua"), ("core-runtime-clock", "core/runtime/clock.lua"),
     ("core-runtime-hooks", "core/runtime/hooks.lua"), ("core-runtime-work", "core/runtime/work.lua"),
-    ("core-runtime-features", "core/runtime/features.lua"),
+    ("core-runtime-features", "core/runtime/features.lua"), ("core-runtime-boot", "core/runtime/boot.lua"),
     ("core-data-store", "core/data/store.lua"), ("core-data-owner", "core/data/owner.lua"),
     ("core-data-state", "core/data/state.lua"),
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
@@ -86,7 +86,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("progress-contracts", "progress.lua"),
                          ("skills-pane-contracts", "skills_pane.lua"), ("yoga-bar-contracts", "yoga_bar.lua"),
                          ("wellness-guide-contracts", "wellness.lua"), ("zen-moodle", "zen_moodle.lua"),
-                         ("completion-hud-contracts", "completion_hud.lua"),
+                         ("completion-hud-contracts", "completion_hud.lua"), ("module-contract", "module_contract.lua"),
                          ("consumable-contracts", "consumables.lua"), ("supply-policy-contracts", "supply_policy.lua"),
                          ("water-source-contracts", "water_sources.lua"), ("fluid-transfer-contracts", "fluid_transfers.lua"),
                          ("pain-policy", "pain_care.lua"), ("pain-supplies", "pain_supplies.lua"),

@@ -13,6 +13,7 @@
 -- disconnect on a server (GameClient.doDisconnect "exiting"), save, and the main menu.
 --
 -- Never decides how to pause or walk itself: the Controller's parts do (Shelter.bind).
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Banner = require "SecondNature/Autopilot/ShelterBanner"
 local Danger = require "SecondNature/Autopilot/Danger"
@@ -440,10 +441,10 @@ function Shelter.poll(player)
     banner("note", text)
 end
 
-if Events then
-    if Events.OnKeyPressed then Events.OnKeyPressed.Add(function() pcall(Shelter.key) end) end
-    if Events.OnGameStart then Events.OnGameStart.Add(Shelter.onStart) end
-    if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(function(player) pcall(Shelter.poll, player) end) end
+function Shelter.install()
+    Hooks.on("autopilot", "OnKeyPressed", function() Shelter.key() end, "shelter.key")
+    Hooks.on("autopilot", "OnGameStart", Shelter.onStart, "shelter.start")
+    Hooks.on("autopilot", "OnPlayerUpdate", function(player) Shelter.poll(player) end, "shelter.poll")
 end
 
 return Shelter

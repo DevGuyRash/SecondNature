@@ -4,6 +4,7 @@
 -- fast each moves comes from watching the value behind it a game minute at a
 -- time. The lines between tiers are the game's own (MoodleStat in Build 42),
 -- copied here because the game does not expose that table to Lua.
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
 
@@ -214,9 +215,7 @@ function MoodleClock.read(player)
 end
 
 function MoodleClock.install()
-    if MoodleClock.installed or not Events or not Events.EveryOneMinute then return end
-    MoodleClock.installed = true
-    Events.EveryOneMinute.Add(function()
+    Hooks.on("autopilot", "EveryOneMinute", function()
         local players = {}
         for index = 0, 3 do
             local player = getSpecificPlayer and getSpecificPlayer(index)
@@ -226,7 +225,7 @@ function MoodleClock.install()
             end
         end
         MoodleClock.keep(players)
-    end)
+    end, "moodleclock.minute")
 end
 
 return MoodleClock

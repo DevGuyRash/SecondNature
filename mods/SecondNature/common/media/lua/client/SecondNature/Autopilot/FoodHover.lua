@@ -7,6 +7,7 @@
 -- or fall, where the energy comes from and how it suits the diet goal. Or the
 -- game's tooltip with that last part under it. A bait or lure also lists the
 -- fish it brings in. Chains ISToolTipInv.render (other mods wrap or replace it).
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
 local Options = require "SecondNature/Autopilot/Options"
@@ -719,13 +720,11 @@ function Hover.renderFull(tip)
     drawRows(tip, lines, pad, pad, w - pad * 2, font)
 end
 
--- Wrapped once per load. Another mod may wrap this wrapper, or replace it and
--- be wrapped again at game start; only the outermost of ours draws.
+-- Wrapped through Hooks: put in again at game start, it goes back outside whatever another mod put over it.
 function Hover.install()
     local class = ISToolTipInv
-    if not class or type(class.render) ~= "function" or class.render == shared.wrapper then return end
-    local original = class.render
-    local function render(self, ...)
+    if not class or type(class.render) ~= "function" then return end
+    Hooks.wrap("autopilot", class, "render", function(original, self, ...)
         -- Food: ours in place of the game's, unless it fails (then the game's, said once).
         if shared.depth == 0 and Hover.replaces(self.item) then
             local drawn, failure = pcall(Hover.renderFull, self)
@@ -746,9 +745,7 @@ function Hover.install()
                 print("[SecondNature] Food tooltip skipped: " .. tostring(failure))
             end
         end
-    end
-    shared.wrapper = render
-    class.render = render
+    end, {id = "foodhover"})
 end
 
 return Hover

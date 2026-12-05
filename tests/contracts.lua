@@ -462,6 +462,9 @@ for _, kind in ipairs({"Yoga", "Meditation"}) do
 end
 local C = require "SecondNature/Autopilot/Controller"
 T.controller = C
+-- A module registers nothing at load: the Controller subscribes its events when the module installs.
+-- (tests/module_contract.lua installs the whole module itself.)
+if not SecondNatureModuleContract then C.install() end
 do
     local policy = require("SecondNature/Autopilot/Presence").policy
     T.presencePolicy = {}

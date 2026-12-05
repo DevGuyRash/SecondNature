@@ -276,5 +276,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("changed after verification", result.stderr)
 
 
+class WorkflowTests(unittest.TestCase):
+    def test_every_test_file_a_workflow_runs_exists(self):
+        import re
+        named = 0
+        for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            for script in re.findall(r"\btests/[\w/]+\.(?:lua|py)\b", workflow.read_text(encoding="utf-8")):
+                named += 1
+                self.assertTrue((ROOT / script).is_file(), f"{workflow.name} runs {script}, which does not exist")
+        self.assertGreater(named, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

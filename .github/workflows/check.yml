@@ -32,8 +32,8 @@ jobs:
             /client/XpSystem/ISUI/ISSkillProgressBar.lua
       - name: Replay stock menu and action lifecycles
         run: |
-          lua5.1 tests/stock_queue.lua .stock-aim
-          lua5.1 tests/stock_queue.lua .stock-aim --kahlua-queue-lookup
+          lua5.1 tests/core/body/stock_actions.lua .stock-aim
+          lua5.1 tests/core/body/stock_actions.lua .stock-aim --kahlua-queue-lookup
           lua5.1 tests/stock_aim.lua .stock-aim
           lua5.1 tests/stock_pain.lua .stock-aim
           lua5.1 tests/stock_menu.lua .stock-aim

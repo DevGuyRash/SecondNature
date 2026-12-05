@@ -230,9 +230,9 @@ local expected = {
     OnPlayerUpdate = 4,                     -- Autocook, the Controller, the shelter, skill decay
     OnKeyPressed = 4,                       -- presence, the window key, the shelter, the HUD key (the keys through Settings.onKey)
     OnMouseWheel = 1,                       -- presence
-    OnGameStart = 1 + 1 + 5 + 2,            -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD; the core's card (Toast);
-                                            -- the core's item card wrap and its links (Tooltip, which the food section goes on)
-    OnCreatePlayer = 3,                     -- Zen moodle, Rejoin, HUD
+    OnGameStart = 1 + 1 + 4 + 3,            -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, the core's card (Toast);
+                                            -- the core's item card wrap and its links (Tooltip, which the food section goes on), the core's HUD
+    OnCreatePlayer = 3,                     -- Zen moodle, Rejoin; the core's HUD (which the panels are pieces of)
     OnSave = 1,                             -- core's flush
     OnDisconnect = 1 + 2,                   -- core's flush; Controller; the core's card (Toast)
     OnMainMenuEnter = 1 + 1,                -- core's flush; Controller
@@ -240,7 +240,7 @@ local expected = {
     EveryTenMinutes = 2,                    -- skill decay, books
     OnTickEvenPaused = 2 + 1,               -- core's work and clock; Controller
     OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan; the core's card (Toast)
-    OnPlayerDeath = 3,                      -- Controller, Rejoin, HUD
+    OnPlayerDeath = 3,                      -- Controller, Rejoin; the core's HUD
     OnFETick = 1, OnConnectionStateChanged = 1, OnServerWorkshopItems = 1,   -- Rejoin
     OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1,
 }
@@ -260,14 +260,14 @@ local ids = {
     OnPlayerUpdate = { "autocook.update", "controller.update", "shelter.poll", "skilldecay.update" },
     OnKeyPressed = { "key:autopilot.hudKey", "key:autopilot.openWindow", "presence.key", "shelter.key" },
     OnMouseWheel = { "presence.wheel" },
-    OnGameStart = { "controller.start", "hud.started", "rejoin.start", "shelter.start" },
-    OnCreatePlayer = { "hud.created", "rejoin.created", "zenmoodle.ready" },
+    OnGameStart = { "controller.start", "rejoin.start", "shelter.start" },
+    OnCreatePlayer = { "rejoin.created", "zenmoodle.ready" },
     OnSave = {}, OnDisconnect = { "controller.disconnect" },
     OnMainMenuEnter = { "controller.menu" },
     EveryOneMinute = { "kitchen.watchdog", "moodleclock.minute" },
     EveryTenMinutes = { "books.poll", "skilldecay.ten" },
     OnTickEvenPaused = { "controller.paused" }, OnPostUIDraw = { "zenmoodle.look" },
-    OnPlayerDeath = { "controller.death", "hud.died", "rejoin.death" },
+    OnPlayerDeath = { "controller.death", "rejoin.death" },
     OnFETick = { "rejoin.tick" }, OnConnectionStateChanged = { "rejoin.connection" }, OnServerWorkshopItems = { "rejoin.workshop" },
 }
 local byEvent = {}
@@ -299,8 +299,7 @@ eq(fnOf("rejoin.death"), Rejoin.died, "rejoin.death")
 eq(fnOf("rejoin.workshop"), Rejoin.workshopEvent, "rejoin.workshop")
 eq(fnOf("shelter.start"), require("SecondNature/Autopilot/Shelter").onStart, "shelter.start")
 -- What runs every frame or on input must recover on the next one, never rest for a minute.
-for _, id in ipairs({ "controller.update", "controller.paused", "rejoin.tick", "shelter.poll", "shelter.key", "hud.created",
-        "hud.died", "hud.started", "key:autopilot.hudKey", "key:autopilot.openWindow", "autocook.update", "skilldecay.update", "zenmoodle.look",
+for _, id in ipairs({ "controller.update", "controller.paused", "rejoin.tick", "shelter.poll", "shelter.key", "key:autopilot.hudKey", "key:autopilot.openWindow", "autocook.update", "skilldecay.update", "zenmoodle.look",
         "autocook.menu", "vehicle.menu", "world.menu", "item.menu" }) do
     local r = registrations["autopilot:" .. id]
     if not (r.opts and r.opts.rest == false) then error(id .. " must be registered with rest = false") end
@@ -340,9 +339,9 @@ print("PASS a mod that wraps at game start stays outside Second Nature's wrapper
 Boot.switch = function() return false end   -- (every module off: this suite is Autopilot's; the others have tests/logistics/module_contract.lua)
 fire("OnInitWorld")
 c = counts()
--- The core's services Autopilot put in (the card and the item card's wrap, which its food section goes on) are the
--- runtime's, not the module's: they stay, and draw nothing of a module that is off.
-local stays = { OnGameStart = 3, OnDisconnect = 1, OnPostUIDraw = 1 }
+-- The core's services Autopilot put in (the card, the item card's wrap, which its food section goes on, and the HUD,
+-- which its panels are pieces of) are the runtime's, not the module's: they stay, and draw nothing of a module that is off.
+local stays = { OnGameStart = 4, OnDisconnect = 1, OnPostUIDraw = 1, OnCreatePlayer = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], (started[name] or 0) + (stays[name] or 0), "switched off again: " .. name) end
 print("PASS switching the module off takes its handlers out")
 

@@ -42,8 +42,7 @@ function Studio:new(player)
     local width = math.floor(500 * math.max(1, line / 16) + 0.5)
     local height = math.floor(640 * math.max(1, line / 16) + 0.5)
     -- On the survivor's part of the screen (split-screen too).
-    local Panel = require "SecondNature/Autopilot/Hud/Panel"
-    local left, top, sw, sh = Panel.screen(num)
+    local left, top, sw, sh = require("SecondNature/Core/UI/Hud").screen(num)
     height = math.min(height, sh - 40)
     local x = tonumber(HudSettings.get(num, "studio.x")) or (left + math.floor((sw - width) / 2))
     local y = tonumber(HudSettings.get(num, "studio.y")) or (top + math.floor((sh - height) / 2))

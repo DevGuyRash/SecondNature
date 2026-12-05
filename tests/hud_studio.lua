@@ -17,6 +17,14 @@ local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local Hud = require "SecondNature/Autopilot/Hud/Hud"
 local Studio = require "SecondNature/Autopilot/Hud/Studio"
+-- The panels are pieces of the core's HUD (as Hud.install puts them), whose own settings go to a file of the core's.
+local CoreHud = require "SecondNature/Core/UI/Hud"
+local frames = {}
+CoreHud.configure({load = function(num) return frames[num] end,
+    save = function(num, values) local copy = {} for k, v in pairs(values) do copy[k] = v end frames[num] = copy end})
+CoreHud.piece("autopilot", "vitals", require("SecondNature/Autopilot/Hud/Vitals").piece())
+CoreHud.piece("autopilot", "body", require("SecondNature/Autopilot/Hud/Body").piece())
+local function vitalsState() return require("SecondNature/Autopilot/Hud/Vitals").stateOf(player) end
 
 -- Before any setting changes (a game just loaded), the revision caches are stamped with is already a number.
 assert(HudSettings.revision == 0, tostring(HudSettings.revision))
@@ -40,10 +48,10 @@ do
     local vitals = item(function(it) return it.entry and it.entry.key == "vitals" end)
     assert(vitals.y == 38 and vitals.h == 28, vitals.y)
     click(100, 60 + 38 + 10)
-    assert(HudSettings.get(0, "vitals") == false and Hud.panels[0].vitals == nil)
+    assert(HudSettings.get(0, "vitals") == false and Hud.frame(0, "vitals") == nil)
     frame()
     click(100, 60 + 38 + 10)
-    assert(HudSettings.store(0).vitals == nil and Hud.panels[0].vitals)
+    assert(HudSettings.store(0).vitals == nil and Hud.frame(0, "vitals"))
     -- Hold to move: its buttons from x 183 (36% of 472, after the 14 px edge),
     -- each its text plus 16, 4 apart: Instant 183, Short 252, Normal 307, Long 369.
     frame()
@@ -53,7 +61,7 @@ do
     assert(HudSettings.get(0, "hold") == 700)
     -- Right-click a row: back to its default.
     studio:onRightMouseUp(100, screenY(hold, 8))
-    assert(HudSettings.store(0).hold == nil and HudSettings.get(0, "hold") == 400)
+    assert(HudSettings.isDefault(0, "hold") and HudSettings.get(0, "hold") == 400)
     -- The width slider: from 183, 251 wide (to leave "600 px" and its gap).
     -- Half way is 375, on 10 px steps 380; the panel follows at once.
     local width = item(function(it) return it.entry and it.entry.key == "width" end)
@@ -64,13 +72,13 @@ do
     D.button = true
     studio:onMouseDown(183 + 251 * 0.5, screenY(width, 10))
     studio:update()
-    -- Live while dragged, written to the file only when let go.
-    assert(HudSettings.get(0, "width") == 380 and hudFile().width ~= 380)
+    -- Live while dragged, and kept: the panel's size is a setting of its frame in the core's HUD, which saves as it goes.
+    assert(HudSettings.get(0, "width") == 380)
     D.button = false
     studio:onMouseUp(183 + 251 * 0.5, screenY(width, 10))
-    assert(HudSettings.get(0, "width") == 380 and hudFile().width == 380)
-    Hud.panels[0].vitals.nextRefresh = 0; Hud.panels[0].vitals:update()
-    assert(Hud.panels[0].vitals.width == 380)
+    assert(HudSettings.get(0, "width") == 380 and frames[0]["autopilot.vitals.width"] == 380)
+    vitalsState().nextRefresh = 0; Hud.frame(0, "vitals"):update()
+    assert(Hud.frame(0, "vitals").width == 380)
     -- Every row says what it does, and what its default is.
     studio:render()
     local tip = studio:tipText(width)
@@ -80,7 +88,7 @@ do
     HudSettings.set(0, "theme", "ember")
     frame()
     click(studio.resetTab[1] + 4, studio.resetTab[2] + 4)
-    assert(HudSettings.store(0).width == nil and HudSettings.get(0, "theme") == "ember")
+    assert(HudSettings.isDefault(0, "width") and HudSettings.get(0, "theme") == "ember")
     -- Reset everything: the first click asks, the second within 3 s does it.
     frame()
     click(studio.resetAll[1] + 4, studio.resetAll[2] + 4)
@@ -121,9 +129,9 @@ do
         error("No Needs count choice " .. label)
     end
     local function hunger(text, fraction)
-        local panel = Hud.panels[0].vitals
+        local panel = vitalsState()
         panel.nextRefresh = 0
-        panel:update()
+        Hud.frame(0, "vitals"):update()
         for _, row in ipairs(panel.rows) do
             if row.metric and row.metric.id == "HUNGER" then
                 assert(row.text == text and close(row.fraction, fraction), row.text)

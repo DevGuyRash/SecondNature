@@ -7,7 +7,10 @@
 -- Per stat: how it shows (mode), which way it counts (direction) and where it
 -- starts to count as a problem (warn). Per group: hidden, or folded on the
 -- panel, and the order of the groups (and of the skill categories inside
--- Skills). The panels' places, sizes and docking are saved the same way.
+-- Skills). What belongs to the panels' frames (lock, hold, clicks through,
+-- title bar, hint, the HUD key's hiding, each panel's background and size) is
+-- kept with the core HUD's settings (Core/UI/Hud, HudSettings.frame); the
+-- panels' places and docking are only the core's.
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 
@@ -152,14 +155,19 @@ local stores = {}
 local Store = require "SecondNature/Core/Data/Store"
 local function file(playerNum) return "autopilot/hud-" .. string.format("%d", tonumber(tostring(playerNum)) or 0) end
 
--- Settings from before 0.9 had one background for both panels: the figure's
--- starts from it.
-local function migrate(store)
-    if store.settings == nil then
-        if store.bodyOpacity == nil and type(store.opacity) == "number" then store.bodyOpacity = store.opacity end
-        store.settings = 2
-    end
-    return store
+-- The settings kept with the core HUD's (its own settings, or the setting of one of Autopilot's pieces there), by
+-- their key here. The core's defaults for its own are this schema's.
+HudSettings.frame = {lock = "lock", hold = "hold", clickThrough = "clickThrough", title = "title", hint = "hint", hidden = "hidden",
+    opacity = "autopilot.vitals.opacity", bodyOpacity = "autopilot.body.opacity", width = "autopilot.vitals.width",
+    bodySize = "autopilot.body.size"}
+local frame = HudSettings.frame
+local function core() return require "SecondNature/Core/UI/Hud" end
+
+-- A setting kept with the core HUD's: the default is stored as nothing there too.
+local function setFrame(playerNum, key, value)
+    local entry = byKey[key]
+    if entry and value == entry.default then value = nil end
+    core().set(playerNum or 0, frame[key], value)
 end
 
 local function load(playerNum)
@@ -173,9 +181,37 @@ local function load(playerNum)
     return store
 end
 
+-- Settings saved before the frames were the core's: what belongs to them moves there once (a place kept in pixels
+-- becomes a share of the survivor's screen, a separated figure stays separated). Settings from before 0.9 had one
+-- background for both panels: the figure's starts from it.
+local function migrate(playerNum, store)
+    if (tonumber(store.settings) or 0) >= 3 then return store end
+    if store.settings == nil and store.bodyOpacity == nil and type(store.opacity) == "number" then store.bodyOpacity = store.opacity end
+    local Hud, moved = core(), false
+    for key in pairs(frame) do
+        if store[key] ~= nil then setFrame(playerNum, key, store[key]); store[key], moved = nil, true end
+    end
+    local left, top, width, height = Hud.screen(playerNum)
+    for _, kind in ipairs({"vitals", "body"}) do
+        local x, y = tonumber(store[kind .. ".x"]), tonumber(store[kind .. ".y"])
+        if x and y and width > 0 and height > 0 then
+            Hud.set(playerNum, "autopilot." .. kind .. ".x", math.floor((x - left) / width * 1000000 + 0.5) / 1000000)
+            Hud.set(playerNum, "autopilot." .. kind .. ".y", math.floor((y - top) / height * 1000000 + 0.5) / 1000000)
+            moved = true
+        end
+        store[kind .. ".x"], store[kind .. ".y"] = nil, nil
+    end
+    if store.dock == false then Hud.set(playerNum, "autopilot.body.dock", "none")
+    elseif store.dockSide == "left" then Hud.set(playerNum, "autopilot.body.dock", "autopilot.vitals|left") end
+    moved = moved or store.dock ~= nil or store.dockSide ~= nil
+    store.dock, store.dockSide, store.settings = nil, nil, 3
+    if moved then pcall(Store.save, file(playerNum), store) end
+    return store
+end
+
 function HudSettings.store(playerNum)
     playerNum = playerNum or 0
-    stores[playerNum] = stores[playerNum] or migrate(load(playerNum))
+    stores[playerNum] = stores[playerNum] or migrate(playerNum, load(playerNum))
     return stores[playerNum]
 end
 
@@ -186,37 +222,64 @@ end
 
 -- Bumped by every change; starts at 0 so a cache stamped with it is never taken as current before it is filled.
 HudSettings.revision = HudSettings.revision or 0
-local function changed() HudSettings.revision = HudSettings.revision + 1 end
+-- (The core's frames read the pieces' look again too.)
+local function changed()
+    HudSettings.revision = HudSettings.revision + 1
+    core().refresh()
+end
 
 -- A setting's value: the player's, else the schema's default.
 function HudSettings.get(playerNum, key)
-    local value = HudSettings.store(playerNum)[key]
+    -- (The player's own settings are read first, so what an older save kept for the frames has moved over.)
+    local store = HudSettings.store(playerNum)
+    local value
+    if frame[key] then value = core().get(playerNum or 0, frame[key]) else value = store[key] end
     if value ~= nil then return value end
     local entry = byKey[key]
     return entry and entry.default
 end
 
 function HudSettings.set(playerNum, key, value)
-    HudSettings.store(playerNum)[key] = value
-    HudSettings.save(playerNum)
+    HudSettings.store(playerNum)
+    if frame[key] then setFrame(playerNum, key, value) else
+        HudSettings.store(playerNum)[key] = value
+        HudSettings.save(playerNum)
+    end
     changed()
 end
 
 -- During a drag (a slider, a grip): the value takes effect at once, saved when let go (save()).
 function HudSettings.preview(playerNum, key, value)
-    HudSettings.store(playerNum)[key] = value
+    HudSettings.store(playerNum)
+    if frame[key] then setFrame(playerNum, key, value) else HudSettings.store(playerNum)[key] = value end
     changed()
+end
+
+-- A grip's drag: the value takes effect at once, and nothing that reads the settings hears of it until the drag ends.
+function HudSettings.live(playerNum, key, value)
+    HudSettings.store(playerNum)
+    if frame[key] then setFrame(playerNum, key, value) else HudSettings.store(playerNum)[key] = value end
 end
 
 -- Several at once, saved once: a list of {key, value} (value nil clears it).
 function HudSettings.setMany(playerNum, list)
     local store = HudSettings.store(playerNum)
-    for _, pair in ipairs(list) do store[pair[1]] = pair[2] end
+    for _, pair in ipairs(list) do
+        if frame[pair[1]] then setFrame(playerNum, pair[1], pair[2]) else store[pair[1]] = pair[2] end
+    end
     HudSettings.save(playerNum)
     changed()
 end
 
-function HudSettings.isDefault(playerNum, key) return HudSettings.store(playerNum)[key] == nil end
+function HudSettings.isDefault(playerNum, key)
+    if frame[key] then
+        HudSettings.store(playerNum)
+        local entry = byKey[key]
+        local value = core().get(playerNum or 0, frame[key])
+        return value == nil or (entry ~= nil and value == entry.default)
+    end
+    return HudSettings.store(playerNum)[key] == nil
+end
 
 function HudSettings.label(key, value)
     local entry = byKey[key]
@@ -250,7 +313,9 @@ function HudSettings.reset(playerNum, tab)
         if tab == "all" or t.id == tab then for _, s in ipairs(t.sections or {}) do sections[s] = true end end
     end
     for _, entry in ipairs(HudSettings.schema) do
-        if sections[entry.section] then store[entry.key] = nil end
+        if sections[entry.section] then
+            if frame[entry.key] then setFrame(playerNum, entry.key, nil) else store[entry.key] = nil end
+        end
     end
     for key in pairs(store) do
         local stats = key == "order" or key == "groupOrder" or key == "skillOrder" or key:find("^show%.") or key:find("^pin%.") or key:find("^mode%.")
@@ -260,7 +325,7 @@ function HudSettings.reset(playerNum, tab)
         end
     end
     -- Everything back means the panels showing too, not still hidden by the HUD key.
-    if tab == "all" then store.hidden = nil end
+    if tab == "all" then setFrame(playerNum, "hidden", nil) end
     HudSettings.save(playerNum)
     changed()
 end

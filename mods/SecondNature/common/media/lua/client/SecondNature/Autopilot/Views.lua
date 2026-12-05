@@ -817,7 +817,7 @@ function Views.hud(window)
     rows[#rows + 1] = {kind="setting", label="HUD settings", value="Open", menu=false,
         tip="Every HUD setting: which stats show and in what order, warning lines, layout, look and the body figure, with the panels as a live preview.",
         onClick=function() Hud.openSettings(player, "stats") end}
-    if HudSettings.store(num).hidden == true then
+    if HudSettings.get(num, "hidden") == true then
         rows[#rows + 1] = {kind="setting", label="Hidden with the HUD key", tip="Every panel is hidden until the key is pressed again.",
             value="Show", menu=false, onClick=function() changed("hidden", nil) end}
     end

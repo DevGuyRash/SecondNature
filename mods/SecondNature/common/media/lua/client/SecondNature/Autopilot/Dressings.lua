@@ -4,6 +4,7 @@
 -- Judgement only: Recovery queues the steps and checks what each changed.
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Capacity = require "SecondNature/Core/Items/Capacity"
+local Recipes = require "SecondNature/Core/Items/Recipes"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 
@@ -154,8 +155,7 @@ end
 -- Queues the craft; true when the game's action was queued.
 function Dressings.craft(player, logic)
     -- What it makes must fit as it is made, or the game puts it on the floor (Actions.addOrDropItem).
-    local Carry = require "SecondNature/Autopilot/Carry"
-    if not Capacity.fits(player, Carry.outputWeight(logic)) then return false end
+    if not Capacity.fits(player, Recipes.weight(Recipes.ofLogic(logic))) then return false end
     local action = ISEntityUI.HandcraftStart(player, logic, false, true)
     if not action then return false end
     action:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete, logic)

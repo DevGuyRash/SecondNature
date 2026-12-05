@@ -988,7 +988,7 @@ test("a craft's output is weighed as the item its chosen input makes, not the re
     local output = {getPossibleResultItems = function() return T.list({nine, fortyFive}) end, getIntAmount = function() return 50 end,
         getIntMaxAmount = function() return 50 end, getItem = function(_, given) return given == data and fortyFive or nil end}
     data = {getRecipe = function() return {getOutputs = function() return T.list({output}) end} end}
-    local weight = require("SecondNature/Autopilot/Carry").outputWeight({getRecipeData = function() return data end})
+    local weight = require("SecondNature/Core/Items/Recipes").weight(require("SecondNature/Core/Items/Recipes").ofLogic({getRecipeData = function() return data end}))
     assert(math.abs(weight - 1.25) < 1e-9, tostring(weight))
 end)
 

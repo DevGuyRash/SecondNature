@@ -83,30 +83,6 @@ function Carry.restore(ctx, phase)
     return nil
 end
 
--- What a craft makes, by weight: each output's item for the inputs the logic chose (OutputScript.getItem, which follows the
--- recipe's mapping: a box of .45 makes .45 rounds, not the first kind the recipe lists), else its first possible item, times the
--- most it can make.
-function Carry.outputWeight(logic)
-    local data = Safe.read(function() return logic:getRecipeData() end, nil)
-    local recipe = data and Safe.read(function() return data:getRecipe() end, nil)
-    local outputs = recipe and Safe.read(function() return recipe:getOutputs() end, nil)
-    local total = 0
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        local output = outputs:get(index)
-        local item = Safe.read(function() return output:getItem(data) end, nil)
-        if not item then
-            local items = Safe.read(function() return output:getPossibleResultItems() end, nil)
-            item = items and items:size() > 0 and items:get(0) or nil
-        end
-        if item then
-            local amount = math.max(1, tonumber(Safe.read(function() return output:getIntAmount() end, 1)) or 1,
-                tonumber(Safe.read(function() return output:getIntMaxAmount() end, 1)) or 1)
-            total = total + (tonumber(Safe.read(function() return item:getActualWeight() end, 0)) or 0) * amount
-        end
-    end
-    return total
-end
-
 -- ------------------------------------------------------------------ heavy products
 --
 -- A craft's products go into the main inventory (Actions.addOrDropItem drops one only past the inventory's own capacity, 50), so a
@@ -230,41 +206,6 @@ function Carry.verdict(player, weight, held, placed, rec, freed, allowed)
     end
     if Capacity.strains(player, after) then return nil, noRoom and "floor" or "load" end
     return "carry"
-end
-
--- The full types a recipe makes, as a set: each output's possible items, and (with the craft's data) the item it picked.
-function Carry.recipeKinds(recipe, data)
-    local outputs = recipe and Safe.read(function() return recipe:getOutputs() end, nil)
-    local kinds = {}
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        local output = outputs:get(index)
-        local picked = data and Safe.read(function() return output:getItem(data) end, nil)
-        local list = {picked}
-        local items = Safe.read(function() return output:getPossibleResultItems() end, nil)
-        for i = 0, items and items:size() - 1 or -1 do list[#list + 1] = items:get(i) end
-        for _, item in ipairs(list) do
-            local kind = Safe.read(function() return item:getFullName() end, nil)
-            if kind then kinds[kind] = true end
-        end
-    end
-    return kinds
-end
-
-function Carry.outputKinds(logic)
-    local data = Safe.read(function() return logic:getRecipeData() end, nil)
-    return Carry.recipeKinds(data and Safe.read(function() return data:getRecipe() end, nil), data)
-end
-
--- How many items a craft makes (each output's amount).
-function Carry.outputCount(logic)
-    local data = Safe.read(function() return logic:getRecipeData() end, nil)
-    local recipe = data and Safe.read(function() return data:getRecipe() end, nil)
-    local outputs = recipe and Safe.read(function() return recipe:getOutputs() end, nil)
-    local total = 0
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        total = total + math.max(1, tonumber(Safe.read(function() return outputs:get(index):getIntAmount() end, 1)) or 1)
-    end
-    return total
 end
 
 -- The ids of the main inventory's items, as a set.
@@ -471,23 +412,6 @@ function Carry.noteSetDown(ctx)
     for _, text in ipairs(texts) do ctx.plan.notes[#ctx.plan.notes + 1] = text end
     record.placed = nil
     require("SecondNature/Autopilot/Receipt").save(ctx.player, ctx.entry.id, record)
-end
-
--- What a recipe's outputs weigh with no craft under way: each output's first possible item times the most it can make.
-function Carry.recipeWeight(recipe)
-    local outputs = Safe.read(function() return recipe:getOutputs() end, nil)
-    local total = 0
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        local output = outputs:get(index)
-        local items = Safe.read(function() return output:getPossibleResultItems() end, nil)
-        local item = items and items:size() > 0 and items:get(0) or nil
-        if item then
-            local amount = math.max(1, tonumber(Safe.read(function() return output:getIntAmount() end, 1)) or 1,
-                tonumber(Safe.read(function() return output:getIntMaxAmount() end, 1)) or 1)
-            total = total + (tonumber(Safe.read(function() return item:getActualWeight() end, 0)) or 0) * amount
-        end
-    end
-    return total
 end
 
 return Carry

@@ -16,6 +16,7 @@
 --   * A recipe starts from one of its inputs (setRecipeFromContextClick), which is how a chore says which item goes in.
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Recipes = require "SecondNature/Core/Items/Recipes"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Wants = require "SecondNature/Core/Items/Wants"
@@ -366,7 +367,7 @@ function Chores.craftStep(ctx, setup, phase, unitMs)
                 local logic
                 if craft.make then logic = craft.make(player, containers)
                 else logic = Chores.logic(player, craft.recipe, craft.anchor, containers) end
-                local weight = logic and Carry.outputWeight(logic) or 0
+                local weight = logic and Recipes.weight(Recipes.ofLogic(logic)) or 0
                 local verdict, why = "carry", nil
                 if logic then verdict, why = Carry.verdict(player, weight, making, placing, craft.rec, 0, allowed) end
                 if logic and not verdict then
@@ -375,7 +376,8 @@ function Chores.craftStep(ctx, setup, phase, unitMs)
                 elseif logic and (not craft.before or craft.before(player)) then
                     craft.performed = false
                     if verdict == "place" then
-                        local made, count = Carry.outputKinds(logic), Carry.outputCount(logic)
+                        local recipe, data = Recipes.ofLogic(logic)
+                        local made, count = Recipes.kinds(recipe, data), Recipes.count(recipe)
                         Carry.owe(player, id, made, count)
                         Chores.queueCraft(player, logic, craft)
                         ISTimedActionQueue.add(Carry.placer(player, id, count, ctx.adopt))

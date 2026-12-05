@@ -13,7 +13,7 @@ local W = {}
 local function listOf(items)
     return {size = function() return #items end, get = function(_, index) return items[index + 1] end, isEmpty = function() return #items == 0 end}
 end
--- W.weights: full type -> kilograms an output weighs (Carry.recipeWeight reads it from the script item).
+-- W.weights: full type -> kilograms an output weighs (Recipes.weight reads it from the script item).
 W.weights = {}
 local function scriptItem(full) return {getFullName = function() return full end, full = full, getActualWeight = function() return W.weights[full] or 0 end} end
 W.listOf = listOf

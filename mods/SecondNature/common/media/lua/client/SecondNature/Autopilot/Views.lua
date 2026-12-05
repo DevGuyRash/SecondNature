@@ -17,6 +17,7 @@ local Clock = require "SecondNature/Autopilot/Clock"
 local Dashboard = require "SecondNature/Autopilot/Dashboard"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Text = require "SecondNature/Core/Lang/Text"
 Dashboard.register(require "SecondNature/Autopilot/Cards/Wounds")
 Dashboard.register(require "SecondNature/Autopilot/Cards/Nutrition")
 Dashboard.register(require "SecondNature/Autopilot/Cards/Moodles")
@@ -526,8 +527,6 @@ local function count(rows, label, value, color)
         cells={{text=""}, {text=tostring(value or 0), color=some and (color or colors.text) or colors.faint}}}
 end
 
-local function capital(text) return (text:gsub("^%l", string.upper)) end
-
 -- The kitchen at a glance: what can cook, what there is to cook, where it keeps.
 function Views.kitchen(window)
     local player, status, summary, rows = window.player, window.status or {}, window.kitchen, {}
@@ -561,8 +560,8 @@ function Views.kitchen(window)
         fires = fires or heat.fueled
         local where = ", " .. heat.tiles .. (heat.tiles == 1 and " tile" or " tiles") .. ": "
         rows[#rows + 1] = {kind="text", bullet=true, color=tones[heat.tone] or colors.text,
-            text=capital(heat.name) .. where .. heat.state,
-            spans={{capital(heat.name), colors.text}, {where, colors.muted}, {heat.state, tones[heat.tone] or colors.text}}}
+            text=Text.capital(heat.name) .. where .. heat.state,
+            spans={{Text.capital(heat.name), colors.text}, {where, colors.muted}, {heat.state, tones[heat.tone] or colors.text}}}
     end
     head(rows, "Food")
     count(rows, "Raw, to cook", summary.raw)

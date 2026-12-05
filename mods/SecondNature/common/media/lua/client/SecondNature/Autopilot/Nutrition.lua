@@ -4,6 +4,7 @@
 -- projection runs them forward instead of guessing a trend. Reads only.
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Num = require "SecondNature/Core/Lang/Num"
 local Nutrition = {}
 
 -- The game's constants. Rates are per in-game second.
@@ -167,8 +168,6 @@ function Nutrition.read(player)
     return s
 end
 
-local function clamp(value, range) return math.max(range.low, math.min(range.high, value)) end
-
 -- What happens if the survivor eats nothing more and rests: the next time
 -- each line is crossed, in in-game minutes. Runs the game's rules forward
 -- in ten-minute steps for up to `days` in-game days. Also returns the
@@ -195,10 +194,10 @@ function Nutrition.project(s, days)
     local top, bottom = edges(index)
     while t < limit do
         local burn = Nutrition.burn("resting", w, s.warmth)
-        cal = clamp(cal - burn * step, calories)
-        carbs = clamp(carbs - decay.carbs * step, macros)
-        fat = clamp(fat - decay.fat * step, macros)
-        protein = clamp(protein - decay.protein * step, macros)
+        cal = Num.clamp(cal - burn * step, calories.low, calories.high)
+        carbs = Num.clamp(carbs - decay.carbs * step, macros.low, macros.high)
+        fat = Num.clamp(fat - decay.fat * step, macros.low, macros.high)
+        protein = Num.clamp(protein - decay.protein * step, macros.low, macros.high)
         local rate = Nutrition.rate(w, cal, carbs, fat, s.slow, s.fast)
         w = math.max(rules.weight.floor, w + rate * step)
         t = t + step

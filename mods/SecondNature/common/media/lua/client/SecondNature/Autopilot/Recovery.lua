@@ -33,6 +33,7 @@ local Receipt = require "SecondNature/Autopilot/Receipt"
 local Snap = require "SecondNature/Autopilot/Snapshot"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local WaterSources = require "SecondNature/Autopilot/WaterSources"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Recovery = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -172,24 +173,19 @@ local resumeKey = Keys.Resume
 -- its last save, or none.
 Recovery.jobFile = "autopilot/resume"
 
-local function readValue(fn)
-    local ok, value = pcall(fn)
-    if ok then return value end
-end
-
 -- Who the job belongs to on a server: the server, the account and the survivor.
 function Recovery.jobOwner(player)
-    if not (isClient and readValue(isClient) == true) then return nil end
+    if not (isClient and Safe.read(isClient) == true) then return nil end
     -- The server the game says it is connected to; the one Rejoin last joined if it cannot say.
-    local ip = getServerIP and readValue(getServerIP)
-    local port = getServerPort and readValue(getServerPort)
+    local ip = getServerIP and Safe.read(getServerIP)
+    local port = getServerPort and Safe.read(getServerPort)
     if not ip or ip == "" then
-        local Rejoin = readValue(function() return require "SecondNature/Autopilot/Rejoin" end)
-        local data = Rejoin and readValue(Rejoin.load) or {}
+        local Rejoin = Safe.read(function() return require "SecondNature/Autopilot/Rejoin" end)
+        local data = Rejoin and Safe.read(Rejoin.load) or {}
         ip, port = data.ip, data.port
     end
-    local user = readValue(function() return player:getUsername() end)
-    local name = readValue(function()
+    local user = Safe.read(function() return player:getUsername() end)
+    local name = Safe.read(function()
         local d = player:getDescriptor()
         return d:getForename() .. " " .. d:getSurname()
     end)
@@ -197,8 +193,8 @@ function Recovery.jobOwner(player)
     return (table.concat({tostring(ip), tostring(port or ""), user, name}, "|"):gsub("[\r\n=]", " "))
 end
 
-local function nowSeconds() return getTimestamp and readValue(getTimestamp) or 0 end
-local function hoursSurvived(player) return readValue(function() return player:getHoursSurvived() end) or 0 end
+local function nowSeconds() return getTimestamp and Safe.read(getTimestamp) or 0 end
+local function hoursSurvived(player) return Safe.read(function() return player:getHoursSurvived() end) or 0 end
 
 local function readJobFile()
     local out = {}

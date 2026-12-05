@@ -17,6 +17,7 @@ local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
 local Style = require "SecondNature/Autopilot/Hud/Style"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local colors = Theme.colors
 
 local Body = Panel:derive("SecondNatureBody")
@@ -35,12 +36,6 @@ Body.styles = {
     solid = {fill = 0.45, outline = 0.55, hurt = 0.95, healing = 0.60},
 }
 
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 -- The figure's height in pixels: the chosen size, grown with a larger font.
 local function heightFor(num)
@@ -61,7 +56,7 @@ function Body:sizeDelta(press, dx, dy)
     return across + dy
 end
 
-local function figureOf(player) return read(function() return player:isFemale() end, false) and "female" or "male" end
+local function figureOf(player) return Safe.read(function() return player:isFemale() end, false) and "female" or "male" end
 
 -- Textures per figure and part, found once (a texture still loading is asked for again).
 local textures = {}
@@ -110,7 +105,7 @@ function Body:readWounds(now)
             if tag.glyph and #glyphs < 2 and not glyphs:find(tag.glyph, 1, true) then glyphs = glyphs .. tag.glyph end
         end
         wound.glyph = glyphs ~= "" and glyphs or nil
-        wound.bleeding = read(function() return wound.part:bleeding() end, false)
+        wound.bleeding = Safe.read(function() return wound.part:bleeding() end, false)
         if regions[wound.type] then byType[wound.type] = wound else others[#others + 1] = wound end
         hurt = hurt or needsCare(wound)
         sign[#sign + 1] = wound.type .. wound.tone .. #wound.tags .. (wound.glyph or "")
@@ -180,7 +175,7 @@ function Body:layout()
     self.badgesOn = HudSettings.get(num, "badges") == true
     -- The health bar: its own row above or below the figure.
     local barAt = HudSettings.get(num, "healthBar")
-    local health = read(function() return self.player:getBodyDamage():getHealth() end, 100)
+    local health = Safe.read(function() return self.player:getBodyDamage():getHealth() end, 100)
     self.health = health
     self.healthText = math.floor(health + 0.5) .. "%"
     local barRow = barAt ~= "off" and (line + 4) or 0
@@ -279,8 +274,8 @@ function Body:part(typeName)
     local wound = self.byType[typeName]
     if wound then return wound.part end
     for _, other in ipairs(self.others) do if other.type == typeName then return other.part end end
-    local kind = BodyPartType and BodyPartType.FromString and read(function() return BodyPartType.FromString(typeName) end, nil)
-    return kind and read(function() return self.player:getBodyDamage():getBodyPart(kind) end, nil)
+    local kind = BodyPartType and BodyPartType.FromString and Safe.read(function() return BodyPartType.FromString(typeName) end, nil)
+    return kind and Safe.read(function() return self.player:getBodyDamage():getBodyPart(kind) end, nil)
 end
 
 function Body:prerender()
@@ -380,7 +375,7 @@ function Body:tipFor(typeName)
     end
     local text = Theme.rich(lines)
     if part and wound and needsCare(wound) then
-        local plan = read(function() return Treat.plan(self.player, part) end, nil)
+        local plan = Safe.read(function() return Treat.plan(self.player, part) end, nil)
         if plan and plan.count > 0 then
             text = text .. " <LINE> " .. Theme.rich({{{Theme.brand .. " would: ", c.muted}, {Treat.cost(plan), c.text}}})
                 .. " <LINE> " .. Treat.tip(plan)

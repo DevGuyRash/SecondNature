@@ -16,29 +16,25 @@
 -- ends or the plan stops, never taken from another player (or from the survivor's own open station window).
 local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Stations = {}
 -- How long a look at the circle is kept (ms); how close the survivor must stand (the game's workstationInteractDistance).
 Stations.lookMs, Stations.range = 5000, 3
 
 local function number(value) return tonumber(tostring(value)) or 0 end
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 -- The station an object is, or nil: its bench and the names of the recipes the bench makes.
 function Stations.of(object)
     local kind = ComponentType and ComponentType.CraftBench
-    local bench = kind and read(function() return object:getComponent(kind) end)
+    local bench = kind and Safe.read(function() return object:getComponent(kind) end)
     if not bench then return nil end
-    local recipes, list = {}, read(function() return bench:getRecipes() end)
+    local recipes, list = {}, Safe.read(function() return bench:getRecipes() end)
     for index = 0, list and number(list:size()) - 1 or -1 do
-        local name = read(function() return list:get(index):getName() end)
+        local name = Safe.read(function() return list:get(index):getName() end)
         if name then recipes[name] = true end
     end
-    local title = read(function() return object:getEntityDisplayName() end) or read(function() return object:getName() end) or "station"
+    local title = Safe.read(function() return object:getEntityDisplayName() end) or Safe.read(function() return object:getName() end) or "station"
     return {object = object, bench = bench, recipes = recipes, title = tostring(title)}
 end
 
@@ -49,7 +45,7 @@ function Stations.near(player, state)
     local plan = state and state.plan
     local origin = plan and (plan.roam and plan.roam.origin or plan.stationOrigin)
     if not origin then
-        origin = read(function() return Roam.origin(player, state) end)
+        origin = Safe.read(function() return Roam.origin(player, state) end)
         if plan and origin then plan.stationOrigin = {x = origin.x, y = origin.y, z = origin.z} end
     end
     if not origin then return {} end
@@ -57,7 +53,7 @@ function Stations.near(player, state)
         local list = {}
         Roam.squares(origin, function(square, x, y, z, inside)
             if not inside then return end
-            local objects = read(function() return square:getObjects() end)
+            local objects = Safe.read(function() return square:getObjects() end)
             for index = 0, objects and number(objects:size()) - 1 or -1 do
                 local station = Stations.of(objects:get(index))
                 if station and Storage.permitted(player, square, true) then
@@ -72,7 +68,7 @@ end
 
 -- Distance from the survivor to a station's square, as the game measures it (IsoGridSquare.DistToProper).
 function Stations.distance(player, station)
-    local d = read(function() return station.square:DistToProper(player) end)
+    local d = Safe.read(function() return station.square:DistToProper(player) end)
     if d then return number(d) end
     local dx, dy = number(player:getX()) - station.x - 0.5, number(player:getY()) - station.y - 0.5
     return math.sqrt(dx * dx + dy * dy)
@@ -85,7 +81,7 @@ end
 
 -- Whether another player holds it (its window is open, or they are crafting there).
 function Stations.taken(player, station)
-    local user = read(function() return station.object:getUsingPlayer() end)
+    local user = Safe.read(function() return station.object:getUsingPlayer() end)
     return user ~= nil and user ~= player
 end
 
@@ -104,7 +100,7 @@ end
 -- The using player, held for a craft: only when nobody holds it. Remembered so that only what this module took is given back.
 local held = {}
 function Stations.claim(player, object)
-    local user = read(function() return object:getUsingPlayer() end)
+    local user = Safe.read(function() return object:getUsingPlayer() end)
     if user == player then return true end
     if user ~= nil then return false end
     if not pcall(function() object:setUsingPlayer(player) end) then return false end
@@ -117,7 +113,7 @@ function Stations.release(player)
     local keep = {}
     for _, row in ipairs(held) do
         if row.player == player then
-            if read(function() return row.object:getUsingPlayer() end) == player then pcall(function() row.object:setUsingPlayer(nil) end) end
+            if Safe.read(function() return row.object:getUsingPlayer() end) == player then pcall(function() row.object:setUsingPlayer(nil) end) end
         else
             keep[#keep + 1] = row
         end

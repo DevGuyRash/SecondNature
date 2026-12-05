@@ -6,13 +6,8 @@
 local Clock = require "SecondNature/Autopilot/Clock"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local HealRates = require "SecondNature/Autopilot/HealRates"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Wounds = {}
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 -- Where each part sits on the body map: column, row, width, height in a
 -- 12 x 24 grid, seen from the front (the survivor's left on the right).
@@ -57,7 +52,7 @@ function Wounds.tags(player, part)
     end
     if covered and not part:isBandageDirty() then tag("Dressed", "good") end
     if part:getAlcoholLevel() > 0 then tag("Disinfected", "good") end
-    if read(function() return part:getPlantainFactor() > 0 or part:getComfreyFactor() > 0 or part:getGarlicFactor() > 0 end, false) then
+    if Safe.read(function() return part:getPlantainFactor() > 0 or part:getComfreyFactor() > 0 or part:getGarlicFactor() > 0 end, false) then
         tag("Poultice", "good")
     end
     table.sort(tags, function(a, b) return rank[a.tone] > rank[b.tone] end)
@@ -72,10 +67,10 @@ local sampleHours = 1 / 6
 
 local function sample(part, hours, covered)
     -- A splint changes the bone's rate as a dressing changes a wound's, and comfrey adds its own.
-    covered = tostring(covered) .. "/" .. tostring(read(function() return part:getSplintFactor() > 0 end, false))
-        .. "/" .. tostring(read(function() return part:getComfreyFactor() > 0 end, false))
+    covered = tostring(covered) .. "/" .. tostring(Safe.read(function() return part:getSplintFactor() > 0 end, false))
+        .. "/" .. tostring(Safe.read(function() return part:getComfreyFactor() > 0 end, false))
     local now = {}
-    for key, method in pairs(timers) do now[key] = read(function() return part[method](part) end, 0) end
+    for key, method in pairs(timers) do now[key] = Safe.read(function() return part[method](part) end, 0) end
     local seen = samples[part]
     -- Dressed or undressed heals at another rate: measured again from here.
     if not seen or seen.covered ~= covered then samples[part] = {at = hours, values = now, covered = covered}; return nil end
@@ -111,7 +106,7 @@ end
 -- faster with one), bone and boneSplinted (an unsplinted broken bone: minutes
 -- as it is, and once splinted at the survivor's Doctor level), dirtyIn}.
 function Wounds.read(player)
-    local parts = read(function() return player:getBodyDamage():getBodyParts() end, nil)
+    local parts = Safe.read(function() return player:getBodyDamage():getBodyParts() end, nil)
     if not parts then return {} end
     local list = {}
     for index = 0, parts:size() - 1 do
@@ -126,16 +121,16 @@ function Wounds.read(player)
             -- under stitches), with no comfrey speeding it: its own time, apart
             -- from the wounds', and what a splint at the survivor's Doctor level
             -- would make of it. Any other break stays in the heal time.
-            local comfrey = read(function() return part:getComfreyFactor() > 0 end, false)
+            local comfrey = Safe.read(function() return part:getComfreyFactor() > 0 end, false)
             if times.fracture and FirstAid.fractured(part) and not FirstAid.wound.stitched(part) and not comfrey then
                 bone = times.fracture
                 local s = HealRates.splint
-                local factor = (read(function() return player:getPerkLevel(Perks.Doctor) end, 0) + s.doctorAdd) / s.doctorDivide
+                local factor = (Safe.read(function() return player:getPerkLevel(Perks.Doctor) end, 0) + s.doctorAdd) / s.doctorDivide
                 boneSplinted = bone * s.open / (s.splinted * factor)
             end
             -- The game holds a deep wound short of healing while it is undressed
             -- or has glass in it: no heal time then (stitches end it anyway).
-            local held = read(function() return part:getDeepWoundTime() > 0 end, false) and (not covered or part:haveGlass())
+            local held = Safe.read(function() return part:getDeepWoundTime() > 0 end, false) and (not covered or part:haveGlass())
             if not held then
                 for _, key in ipairs({"deep", "bite", "cut", "scratch", "burn", "fracture"}) do
                     if times[key] and not (key == "fracture" and bone) then
@@ -147,16 +142,16 @@ function Wounds.read(player)
                 end
             end
             -- A poultice adds its own speed under a dressing: no telling then.
-            local poultice = read(function() return part:getPlantainFactor() > 0 end, false)
+            local poultice = Safe.read(function() return part:getPlantainFactor() > 0 end, false)
             if not heal or poultice or healDressed >= heal - 1 then healDressed = nil end
             local tone = tags[1].tone
-            list[#list + 1] = {part = part, type = tostring(read(function() return part:getType():toString() end, "")),
+            list[#list + 1] = {part = part, type = tostring(Safe.read(function() return part:getType():toString() end, "")),
                 name = FirstAid.partName(part), tags = tags, tone = tone, danger = danger, covered = covered,
                 -- An infection soaks a dressing faster: unknown, it must not show in the countdown.
                 heal = heal, healDressed = healDressed, bone = bone, boneSplinted = boneSplinted, dirtyIn = covered and not part:isBandageDirty()
-                    and (FirstAid.infectionKnown(player, part) or not read(function() return part:isInfectedWound() end, false))
+                    and (FirstAid.infectionKnown(player, part) or not Safe.read(function() return part:isInfectedWound() end, false))
                     and times.dressing or nil,
-                health = read(function() return part:getHealth() end, 100)}
+                health = Safe.read(function() return part:getHealth() end, 100)}
         end
     end
     table.sort(list, function(a, b)

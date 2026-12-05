@@ -20,6 +20,7 @@ local Facts = require "SecondNature/Autopilot/WellnessFacts"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local BagPark = {}
 -- Steps each bag may take (pick up, place or walk, wear, each with a retry)
@@ -30,12 +31,6 @@ local maxSteps = 6
 local placedIds = {}
 local saveKey = "SecondNatureBags"
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 -- Whether Lifestyle will take worn bags off before this kind of session.
 -- At a given rank: Lifestyle's own rule, read from its source at build time.
 function BagPark.stripsAt(kind, rank)
@@ -45,13 +40,13 @@ function BagPark.stripsAt(kind, rank)
 end
 
 function BagPark.strips(player, kind)
-    return BagPark.stripsAt(kind, kind == "meditation" and read(function() return player:getPerkLevel(Perks.Meditation) end, 0) or nil)
+    return BagPark.stripsAt(kind, kind == "meditation" and Safe.read(function() return player:getPerkLevel(Perks.Meditation) end, 0) or nil)
 end
 
 -- The worn bags: {item, slot}.
 local function wornBags(player)
     local list = {}
-    local worn = read(function() return player:getWornItems() end, nil)
+    local worn = Safe.read(function() return player:getWornItems() end, nil)
     for index = 0, worn and worn:size() - 1 or -1 do
         local entry = worn:get(index)
         local item = entry:getItem()
@@ -80,7 +75,7 @@ function BagPark.weightAfter(player, kind, bags, kept)
         if secondary and secondary ~= primary then leaving[#leaving + 1] = secondary end
     end
     for _, item in ipairs(leaving) do weight = weight - item:getEquippedWeight() + item:getUnequippedWeight() end
-    return weight, read(function() return player:getMaxWeight() end, nil) or inventory:getMaxWeight()
+    return weight, Safe.read(function() return player:getMaxWeight() end, nil) or inventory:getMaxWeight()
 end
 
 -- Sessions the survivor sits through: Lifestyle starts Meditation only sat on
@@ -112,11 +107,11 @@ function BagPark.plan(player, kind)
     local everyone = {}
     for index = 1, #bags do everyone[index] = true end
     -- Unlimited carry: nothing to set down, but they still come off, and go back on after.
-    if read(function() return player:isUnlimitedCarry() end, false) then
+    if Safe.read(function() return player:isUnlimitedCarry() end, false) then
         return {bags = {}, keep = bags, kept = everyone, after = BagPark.weightAfter(player, kind, bags), limit = nil}
     end
     local inventory = player:getInventory()
-    local room = read(function() return inventory:getEffectiveCapacity(player) end, nil)
+    local room = Safe.read(function() return inventory:getEffectiveCapacity(player) end, nil)
     local lines = loadLines()
     local standing = not BagPark.seated[kind]
     local carried = inventory:getCapacityWeight()
@@ -183,22 +178,22 @@ end
 -- plant is hard to see). Walls, doors and windows on its edges, grass, and
 -- items lying there do not count.
 function BagPark.clutter(square)
-    local objects = read(function() return square:getObjects() end, nil)
-    local floor = read(function() return square:getFloor() end, nil)
+    local objects = Safe.read(function() return square:getObjects() end, nil)
+    local floor = Safe.read(function() return square:getFloor() end, nil)
     local worst = 0
     for index = 0, objects and objects:size() - 1 or -1 do
         local object = objects:get(index)
-        local kind = read(function() return object:getType() end, nil)
-        local name = tostring(read(function() return object:getSprite():getName() end, "")):lower()
+        local kind = Safe.read(function() return object:getType() end, nil)
+        local name = tostring(Safe.read(function() return object:getSprite():getName() end, "")):lower()
         local edge = instanceof(object, "IsoDoor") or instanceof(object, "IsoWindow")
-            or (instanceof(object, "IsoThumpable") and read(function() return object:isDoor() or object:isWindow() end, false))
+            or (instanceof(object, "IsoThumpable") and Safe.read(function() return object:isDoor() or object:isWindow() end, false))
             or (IsoObjectType ~= nil and (kind == IsoObjectType.wall or kind == IsoObjectType.doorFrN or kind == IsoObjectType.doorFrW))
         -- Grass is ground, not something in the way; items lying there are not either.
         local ground = object == floor or name:find("grass", 1, true) ~= nil or instanceof(object, "IsoWorldInventoryObject")
         if not edge and not ground then
-            local props = read(function() return object:getProperties() end, nil)
+            local props = Safe.read(function() return object:getProperties() end, nil)
             if instanceof(object, "IsoTree") or name:find("vegetation", 1, true) or name:find("plant", 1, true) or name:find("bush", 1, true)
-                    or (props ~= nil and read(function() return props:has(IsoFlagType.vegitation) end, false)) then
+                    or (props ~= nil and Safe.read(function() return props:has(IsoFlagType.vegitation) end, false)) then
                 return 2
             end
             worst = 1
@@ -253,7 +248,7 @@ local function slotName(slot) return slot ~= nil and tostring(slot) or nil end
 
 -- Whether this bag is worn, and what else is worn where it goes.
 local function wornState(player, entry)
-    local worn = read(function() return player:getWornItems() end, nil)
+    local worn = Safe.read(function() return player:getWornItems() end, nil)
     local occupant
     for index = 0, worn and worn:size() - 1 or -1 do
         local slot = worn:get(index)
@@ -271,7 +266,7 @@ end
 -- The receipt lives in the survivor's mod data too, so a reload still puts the
 -- bags back on and keeps them safe from the fire.
 function BagPark.save(player, receipt)
-    local data = read(function() return player:getModData() end, nil)
+    local data = Safe.read(function() return player:getModData() end, nil)
     if not data then return end
     local bags = {}
     for _, entry in ipairs(receipt and receipt.bags or {}) do
@@ -284,7 +279,7 @@ end
 
 -- keepLeft: bags already left to the player stay closed (not tried again).
 function BagPark.load(player, keepLeft)
-    local data = read(function() return player:getModData() end, nil)
+    local data = Safe.read(function() return player:getModData() end, nil)
     local saved = data and data[saveKey]
     if type(saved) ~= "table" or type(saved.bags) ~= "table" or #saved.bags == 0 then return nil end
     local receipt = {bags = {}, carry = saved.carry}
@@ -384,7 +379,7 @@ local function finished(action)
     if action.secondNatureStopped ~= true then return false end
     -- A light bag (a fanny pack) places in under a tick: its progress never moves.
     if (tonumber(action.maxTime) or 1) < 1 then return true end
-    return read(function() return action.action:getJobDelta() end, 0) >= 0.99
+    return Safe.read(function() return action.action:getJobDelta() end, 0) >= 0.99
 end
 BagPark.finished = finished
 
@@ -481,13 +476,13 @@ end
 
 function BagPark.placed(item)
     if not item then return false end
-    local id = read(function() return item:getID() end, nil)
+    local id = Safe.read(function() return item:getID() end, nil)
     if id ~= nil and placedIds[id] then return true end
     -- Or inside one: the planks in a pack set down are not fuel.
     -- (An item on the floor is in no container: asked without a nil to index, which the game logs as an error.)
-    local container = read(function() return item:getContainer() end, nil)
-    local holder = container and read(function() return container:getContainingItem() end, nil)
-    local outer = holder and read(function() return holder:getID() end, nil)
+    local container = Safe.read(function() return item:getContainer() end, nil)
+    local holder = container and Safe.read(function() return container:getContainingItem() end, nil)
+    local outer = holder and Safe.read(function() return holder:getID() end, nil)
     return outer ~= nil and placedIds[outer] == true
 end
 
@@ -524,9 +519,9 @@ local function step(player, entry, strict)
         return "left", "Your bag is still on the floor at " .. where(square) .. ", out of reach."
     end
     -- Picked up, a bag weighs its full weight until it is worn: never into Heavy Load's damaging tier (1.5 x what the survivor can carry).
-    local max = read(function() return player:getMaxWeight() end, 0)
-    local strains = strict and max > 0 and not read(function() return player:isUnlimitedCarry() end, false)
-        and read(function() return player:getInventoryWeight() end, 0) + item:getUnequippedWeight() >= max * 1.5
+    local max = Safe.read(function() return player:getMaxWeight() end, 0)
+    local strains = strict and max > 0 and not Safe.read(function() return player:isUnlimitedCarry() end, false)
+        and Safe.read(function() return player:getInventoryWeight() end, 0) + item:getUnequippedWeight() >= max * 1.5
     if not inventory:hasRoomFor(player, item) or strains then
         return "left", "Your bag is still on the floor at " .. where(square) .. ": too heavy to pick up with what you carry."
     end

@@ -17,6 +17,7 @@
 local Grid = require "SecondNature/Autopilot/Grid"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Theme = require "SecondNature/Autopilot/Theme"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Chores = {}
 
@@ -157,14 +158,8 @@ end
 
 -- ------------------------------------------------------------------ the game's crafting logic
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 function Chores.recipe(name)
-    return read(function() return getScriptManager():getCraftRecipe(name) end, nil)
+    return Safe.read(function() return getScriptManager():getCraftRecipe(name) end, nil)
 end
 
 -- The game's logic for this recipe started from this item, with the survivor's own containers, or nil when it cannot be
@@ -174,11 +169,11 @@ end
 -- the station makes it and that the survivor stands within its reach). chosen: {index, items} for the input slots whose items the caller
 -- picks (the game otherwise fills the rest of a slot from whatever its containers hold first).
 function Chores.logic(player, recipe, anchor, containers, surface, station, chosen)
-    local logic = read(function() return HandcraftLogic.new(player, station and station.bench or nil, station and station.object or nil) end, nil)
+    local logic = Safe.read(function() return HandcraftLogic.new(player, station and station.bench or nil, station and station.object or nil) end, nil)
     if not logic then return nil end
     if surface then
         local object = surface
-        if surface == true then object = read(function() return logic:findCraftSurface(player, 2) end, nil) end
+        if surface == true then object = Safe.read(function() return logic:findCraftSurface(player, 2) end, nil) end
         if not object then return nil end
         logic:setIsoObject(object)
     end
@@ -186,25 +181,25 @@ function Chores.logic(player, recipe, anchor, containers, surface, station, chos
     for _, container in ipairs(containers) do list:add(container) end
     logic:setContainers(list)
     logic:setRecipe(recipe)
-    if not read(function() return logic:isRecipeAvailableForCharacter(recipe) end, false) then return nil end
+    if not Safe.read(function() return logic:isRecipeAvailableForCharacter(recipe) end, false) then return nil end
     if anchor then logic:setRecipeFromContextClick(recipe, anchor) end
-    local scripts = chosen and #chosen > 0 and read(function() return recipe:getInputs() end, nil)
+    local scripts = chosen and #chosen > 0 and Safe.read(function() return recipe:getInputs() end, nil)
     for _, row in ipairs(scripts and chosen or {}) do
-        local script = read(function() return scripts:get(row.index - 1) end, nil)
+        local script = Safe.read(function() return scripts:get(row.index - 1) end, nil)
         local items = ArrayList.new()
         for _, item in ipairs(row.items) do items:add(item) end
-        if script and not read(function() return logic:setManualInputsFor(script, items) end, false) then return nil end
+        if script and not Safe.read(function() return logic:setManualInputsFor(script, items) end, false) then return nil end
     end
-    if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+    if not Safe.read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
     local inputs = {}
-    local all = read(function() return logic:getRecipeData():getAllInputItems() end, nil)
+    local all = Safe.read(function() return logic:getRecipeData():getAllInputItems() end, nil)
     for index = 0, all and all:size() - 1 or -1 do inputs[#inputs + 1] = all:get(index) end
     -- The game's craft action is built from the logic's chosen inputs (ISHandcraftAction.FromLogic passes them on as a table; with none
     -- chosen it passes false, which fails): a craft that names no item of its own (a pour from a crucible, sharpening) starts from the
     -- first item the game picked, as the inventory menu starts a craft from the item clicked.
     if not anchor and inputs[1] then
         logic:setRecipeFromContextClick(recipe, inputs[1])
-        if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+        if not Safe.read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
         inputs = Chores.inputsOf(logic)
     end
     return logic, inputs
@@ -213,7 +208,7 @@ end
 -- The items a logic would use (tools included).
 function Chores.inputsOf(logic)
     local inputs = {}
-    local all = read(function() return logic:getRecipeData():getAllInputItems() end, nil)
+    local all = Safe.read(function() return logic:getRecipeData():getAllInputItems() end, nil)
     for index = 0, all and all:size() - 1 or -1 do inputs[#inputs + 1] = all:get(index) end
     return inputs
 end
@@ -249,13 +244,13 @@ function Chores.inputTypes(name)
     if typeSets[name] then return typeSets[name] end
     local set = {}
     local recipe = Chores.recipe(name)
-    local inputs = recipe and read(function() return recipe:getInputs() end, nil)
+    local inputs = recipe and Safe.read(function() return recipe:getInputs() end, nil)
     for index = 0, inputs and inputs:size() - 1 or -1 do
         local input = inputs:get(index)
-        if read(function() return input:getResourceType() == ResourceType.Item end, false) then
-            local list = read(function() return input:getPossibleInputItems() end, nil)
+        if Safe.read(function() return input:getResourceType() == ResourceType.Item end, false) then
+            local list = Safe.read(function() return input:getPossibleInputItems() end, nil)
             for k = 0, list and list:size() - 1 or -1 do
-                local full = read(function() return list:get(k):getFullName() end, nil)
+                local full = Safe.read(function() return list:get(k):getFullName() end, nil)
                 if full then set[full] = true end
             end
             break

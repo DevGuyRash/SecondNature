@@ -16,6 +16,7 @@ local Wellness = require "SecondNature/Autopilot/WellnessInfo"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Dashboard = require "SecondNature/Autopilot/Dashboard"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local Safe = require "SecondNature/Core/Lang/Safe"
 Dashboard.register(require "SecondNature/Autopilot/Cards/Wounds")
 Dashboard.register(require "SecondNature/Autopilot/Cards/Nutrition")
 Dashboard.register(require "SecondNature/Autopilot/Cards/Moodles")
@@ -53,18 +54,13 @@ local function activity(status)
     return label, detail, tone
 end
 
-local function read(fn)
-    local ok, value = pcall(fn)
-    if ok then return value end
-end
-
 -- A moodle's hover: the game's own name and description for this level (a
 -- mod such as AllInfo may write what it does into that description), how
 -- strong it is, and the stat behind it as a share of that stat's range.
 function Views.moodleTip(player, need, tone)
     local moodles = player:getMoodles()
     local lines = {{{need.label, tone}, {"  level " .. need.level .. " of 4", colors.faint}}}
-    local description = read(function() return moodles:getMoodleDescriptionString(need.kind) end)
+    local description = Safe.read(function() return moodles:getMoodleDescriptionString(need.kind) end)
     -- Its own line breaks kept: a mod may list what the moodle does, a line each.
     if type(description) == "string" then
         for piece in (description:gsub("<[Bb][Rr]%s*/?>", "\n"):gsub("<LINE>", "\n") .. "\n"):gmatch("(.-)\n") do
@@ -73,14 +69,14 @@ function Views.moodleTip(player, need, tone)
         end
     end
     local stat = need.stat and CharacterStat and CharacterStat[need.stat]
-    local value = stat and read(function() return player:getStats():get(stat) end)
-    local top = stat and read(function() return stat:getMaximumValue() end)
+    local value = stat and Safe.read(function() return player:getStats():get(stat) end)
+    local top = stat and Safe.read(function() return stat:getMaximumValue() end)
     if type(value) == "number" and type(top) == "number" and top > 0 then
         local name = need.stat:sub(1, 1) .. need.stat:sub(2):lower()
         lines[#lines + 1] = {{name .. " ", colors.muted}, {string.format("%d%%", math.floor(value / top * 100 + 0.5)), tone},
             {need.stat == "ENDURANCE" and " left" or "", colors.muted}}
     end
-    local good = read(function() return moodles:getGoodBadNeutral(need.kind) end)
+    local good = Safe.read(function() return moodles:getGoodBadNeutral(need.kind) end)
     if good == 2 then lines[#lines + 1] = {{"Second Nature looks after this need while Autopilot runs.", colors.faint}} end
     return Theme.rich(lines)
 end

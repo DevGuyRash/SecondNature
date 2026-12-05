@@ -12,22 +12,17 @@ local Style = require "SecondNature/Autopilot/Hud/Style"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Vitals = Panel:derive("SecondNatureVitals")
 Vitals.metricsMs = 10000
 Vitals.sizeKey, Vitals.sizeAxis = "width", "x"
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 local textures = {}
 Vitals.textures = textures
 local function texture(path)
     if not path then return nil end
-    if textures[path] == nil then textures[path] = (getTexture and read(function() return getTexture(path) end, false)) or false end
+    if textures[path] == nil then textures[path] = (getTexture and Safe.read(function() return getTexture(path) end, false)) or false end
     return textures[path] or nil
 end
 
@@ -638,12 +633,12 @@ function Vitals:tipFor(row)
     local lines = {{{row.label, c.text}, {"  " .. row.text, valueColor}}}
     if metric.about then lines[#lines + 1] = {{metric.about, c.muted}} end
     if metric.moodle then
-        local moodles = read(function() return player:getMoodles() end, nil)
+        local moodles = Safe.read(function() return player:getMoodles() end, nil)
         local kind = MoodleType and MoodleType[metric.moodle]
-        local level = moodles and kind and read(function() return moodles:getMoodleLevel(kind) end, 0) or 0
+        local level = moodles and kind and Safe.read(function() return moodles:getMoodleLevel(kind) end, 0) or 0
         if level > 0 then
-            local name = read(function() return moodles:getMoodleDisplayString(kind) end, nil)
-            local about = read(function() return moodles:getMoodleDescriptionString(kind) end, nil)
+            local name = Safe.read(function() return moodles:getMoodleDisplayString(kind) end, nil)
+            local about = Safe.read(function() return moodles:getMoodleDescriptionString(kind) end, nil)
             if name then lines[#lines + 1] = {{name .. ", tier " .. level .. " of 4", valueColor}} end
             if about and about ~= "" then lines[#lines + 1] = {{Theme.plain(about) or about, c.muted}} end
         end

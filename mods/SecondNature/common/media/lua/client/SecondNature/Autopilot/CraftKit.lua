@@ -30,6 +30,7 @@
 --     charge is all that recipe lacks.
 local Chores = require "SecondNature/Autopilot/Chores"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local CraftKit = {}
 local number, try, idOf = Chores.number, Chores.try, Chores.idOf
@@ -40,24 +41,18 @@ CraftKit.reserve, CraftKit.maxRepeat, CraftKit.depth, CraftKit.budget = 5, 6, 3,
 -- Milliseconds a unit of a recipe's time takes (the same as the Tailoring loop's).
 CraftKit.msPerTime = 33
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 -- ------------------------------------------------------------------ the catalogue
 
 local function names(list)
     local out = {}
     for index = 0, list and list:size() - 1 or -1 do
-        local name = read(function() return list:get(index):getFullName() end)
+        local name = Safe.read(function() return list:get(index):getFullName() end)
         if name then out[#out + 1] = name end
     end
     return out
 end
 
-local function isItem(script) return read(function() return script:getResourceType() == ResourceType.Item end, false) end
+local function isItem(script) return Safe.read(function() return script:getResourceType() == ResourceType.Item end, false) end
 
 -- One recipe as plain data, or nil when it cannot be reasoned about (it takes fluid or energy).
 --   slots   {types, count, keep (a tool, kept), uses (takes uses of a drainable)}
@@ -68,10 +63,10 @@ local function isItem(script) return read(function() return script:getResourceTy
 --           (OutputMapper.getPatternForResult keeps only the last line of a result named twice, and its entrees cannot be read from Lua),
 --           or nil
 local function mapping(recipe, slots)
-    local bodies = read(function() return recipe:getLoadedScriptBodies() end)
+    local bodies = Safe.read(function() return recipe:getLoadedScriptBodies() end)
     local text
     for index = 0, bodies and bodies:size() - 1 or -1 do
-        local body = tostring(read(function() return bodies:get(index) end, ""))
+        local body = tostring(Safe.read(function() return bodies:get(index) end, ""))
         if body:find("itemMapper", 1, true) then text = body end
     end
     local name = text and text:match("mapper:([%w_]+)")
@@ -106,46 +101,46 @@ local function mapping(recipe, slots)
 end
 
 function CraftKit.read(recipe)
-    local name = read(function() return recipe:getName() end)
+    local name = Safe.read(function() return recipe:getName() end)
     if not name then return nil end
     local rec = {recipe = recipe, name = name, perks = {}, levels = {}, slots = {}, outputs = {},
-        title = read(function() return recipe:getTranslationName() end, name),
-        time = number(read(function() return recipe:getTime() end, 100))}
-    for index = 0, number(read(function() return recipe:getXPAwardCount() end, 0)) - 1 do
-        local award = read(function() return recipe:getXPAward(index) end)
-        local id = award and read(function() return award:getPerk():getId() end)
-        if id then rec.perks[id] = (rec.perks[id] or 0) + number(read(function() return award:getAmount() end, 0)) end
+        title = Safe.read(function() return recipe:getTranslationName() end, name),
+        time = number(Safe.read(function() return recipe:getTime() end, 100))}
+    for index = 0, number(Safe.read(function() return recipe:getXPAwardCount() end, 0)) - 1 do
+        local award = Safe.read(function() return recipe:getXPAward(index) end)
+        local id = award and Safe.read(function() return award:getPerk():getId() end)
+        if id then rec.perks[id] = (rec.perks[id] or 0) + number(Safe.read(function() return award:getAmount() end, 0)) end
     end
-    for index = 0, number(read(function() return recipe:getRequiredSkillCount() end, 0)) - 1 do
-        local need = read(function() return recipe:getRequiredSkill(index) end)
-        local id = need and read(function() return need:getPerk():getId() end)
-        if id then rec.levels[id] = number(read(function() return need:getLevel() end, 0)) end
+    for index = 0, number(Safe.read(function() return recipe:getRequiredSkillCount() end, 0)) - 1 do
+        local need = Safe.read(function() return recipe:getRequiredSkill(index) end)
+        local id = need and Safe.read(function() return need:getPerk():getId() end)
+        if id then rec.levels[id] = number(Safe.read(function() return need:getLevel() end, 0)) end
     end
-    local tags = read(function() return recipe:getTags() end)
+    local tags = Safe.read(function() return recipe:getTags() end)
     for index = 0, tags and tags:size() - 1 or -1 do
-        local tag = read(function() return tags:get(index) end)
+        local tag = Safe.read(function() return tags:get(index) end)
         if tag == "InHandCraft" then rec.inHand = true end
         if tag == "CanBeDoneInDark" then rec.dark = true end
     end
-    rec.surface = read(function() return recipe:isAnySurfaceCraft() end, false) == true
+    rec.surface = Safe.read(function() return recipe:isAnySurfaceCraft() end, false) == true
     -- Some crafts are done from the items lying on the floor beside the survivor (the game's floor container).
-    rec.floor = read(function() return recipe:isCanBeDoneFromFloor() end, false) == true
+    rec.floor = Safe.read(function() return recipe:isCanBeDoneFromFloor() end, false) == true
     -- No workbench, furnace or station: a craft in the hands or on any surface.
     rec.free = rec.inHand == true or rec.surface
     -- Made at a station whose bench lists it (the game's own test of the recipe's tags).
-    rec.station = not rec.free and read(function() return recipe:requiresSpecificWorkstation() end, false) == true
-    local inputs = read(function() return recipe:getInputs() end)
+    rec.station = not rec.free and Safe.read(function() return recipe:requiresSpecificWorkstation() end, false) == true
+    local inputs = Safe.read(function() return recipe:getInputs() end)
     for index = 0, inputs and inputs:size() - 1 or -1 do
         local input = inputs:get(index)
         if isItem(input) then
-            local possible = read(function() return input:getPossibleInputItems() end)
-            local keep = read(function() return input:isKeep() or input:isTool() end, false) == true
+            local possible = Safe.read(function() return input:getPossibleInputItems() end)
+            local keep = Safe.read(function() return input:isKeep() or input:isTool() end, false) == true
             -- A slot takes uses of a drainable only when every item it allows is one; a slot that also allows whole items (tape or
             -- a roll, thread or twine) uses those up, which the last-five rule then guards.
             local types = names(possible)
             local partial, uses = {}, not keep and possible ~= nil and possible:size() > 0
             for k = 0, (not keep and possible) and possible:size() - 1 or -1 do
-                if read(function() return input:isUsesPartialItem(possible:get(k)) end, false) == true then
+                if Safe.read(function() return input:isUsesPartialItem(possible:get(k)) end, false) == true then
                     if types[k + 1] then partial[types[k + 1]] = true end
                 else
                     uses = false
@@ -153,16 +148,16 @@ function CraftKit.read(recipe)
             end
             -- Fuel, by the line's tags: charcoal or fire fuel burnt, or a fire starter (which also makes the recipe one that lights a
             -- fire).
-            local line = tostring(read(function() return input:getOriginalLine() end, ""))
+            local line = tostring(Safe.read(function() return input:getOriginalLine() end, ""))
             local fire = line:find("startfire", 1, true) ~= nil
             local fuel = not keep and (fire or line:find("charcoal", 1, true) ~= nil or line:find("firefuel", 1, true) ~= nil)
             if fire then rec.fire = true end
             -- How many items of each kind the slot takes (getAmount of the kind): a line with kinds of their own amounts ("item 4 [Base.A;2:Base.B]")
             -- takes 4 of A or 2 of B, and no amount of its own.
-            local per, count = nil, math.max(1, number(read(function() return input:getIntAmount() end, 1)))
+            local per, count = nil, math.max(1, number(Safe.read(function() return input:getIntAmount() end, 1)))
             local amounts = {}
             for _, kind in ipairs(keep and {} or types) do
-                amounts[kind] = number(read(function() return input:getAmount(kind) end, count))
+                amounts[kind] = number(Safe.read(function() return input:getAmount(kind) end, count))
                 count = math.max(count, amounts[kind])
             end
             for kind, each in pairs(amounts) do
@@ -174,19 +169,19 @@ function CraftKit.read(recipe)
             rec.skip = true
         end
     end
-    local outputs = read(function() return recipe:getOutputs() end)
+    local outputs = Safe.read(function() return recipe:getOutputs() end)
     for index = 0, outputs and outputs:size() - 1 or -1 do
         local output = outputs:get(index)
         if isItem(output) then
-            local kinds = names(read(function() return output:getPossibleResultItems() end))
+            local kinds = names(Safe.read(function() return output:getPossibleResultItems() end))
             if #kinds == 1 then
-                rec.outputs[#rec.outputs + 1] = {type = kinds[1], count = math.max(1, number(read(function() return output:getIntAmount() end, 1))),
-                    chance = number(read(function() return output:getChance() end, 1))}
+                rec.outputs[#rec.outputs + 1] = {type = kinds[1], count = math.max(1, number(Safe.read(function() return output:getIntAmount() end, 1))),
+                    chance = number(Safe.read(function() return output:getChance() end, 1))}
             else
                 -- One mapped output can be split into a variant a result; with two, the results go with each other: left vague.
                 local results = not rec.vague and mapping(recipe, rec.slots)
-                rec.mapped = results and {count = math.max(1, number(read(function() return output:getIntAmount() end, 1))),
-                    chance = number(read(function() return output:getChance() end, 1)), results = results} or nil
+                rec.mapped = results and {count = math.max(1, number(Safe.read(function() return output:getIntAmount() end, 1))),
+                    chance = number(Safe.read(function() return output:getChance() end, 1)), results = results} or nil
                 rec.vague = true
             end
         end
@@ -251,7 +246,7 @@ local catalog
 function CraftKit.catalog()
     if catalog then return catalog end
     local built = {list = {}, byName = {}, takers = {}, makers = {}, variants = {}, sources = {}, count = 0}
-    local all = read(function() return getScriptManager():getAllCraftRecipes() end)
+    local all = Safe.read(function() return getScriptManager():getAllCraftRecipes() end)
     for index = 0, all and all:size() - 1 or -1 do
         local rec = CraftKit.read(all:get(index))
         if rec then
@@ -275,7 +270,7 @@ function CraftKit.catalog()
                         table.insert(built.makers[output.type], rec)
                         -- What the charge turns back into when it is used up (a crucible of glass is an empty crucible again) is not
                         -- used up by making it.
-                        local back = read(function() return getScriptManager():getItem(output.type):getReplaceOnDeplete() end)
+                        local back = Safe.read(function() return getScriptManager():getItem(output.type):getReplaceOnDeplete() end)
                         if type(back) == "string" and back ~= "" then
                             if not back:find(".", 1, true) then back = (output.type:match("^(.-)%.") or "Base") .. "." .. back end
                             rec.consumed[back] = nil
@@ -325,7 +320,7 @@ function CraftKit.catalog()
         for _, slot in ipairs(rec.slots) do
             if slot.uses then
                 for _, kind in ipairs(slot.types) do
-                    local delta = not built.makers[kind] and tonumber(tostring(read(function() return getScriptManager():getItem(kind):getUseDelta() end, 0)))
+                    local delta = not built.makers[kind] and tonumber(tostring(Safe.read(function() return getScriptManager():getItem(kind):getUseDelta() end, 0)))
                     if delta and delta > 0 and 1 / delta <= CraftKit.reserve + 0.001 then
                         slot.whole = slot.whole or {}
                         slot.whole[kind], rec.consumed[kind] = true, true
@@ -648,7 +643,7 @@ local function survey(ctx)
     local s = {carried = carried, have = {}, free = {}, here = {}, hereFree = {}, stock = {}, made = ctx.plan and ctx.plan.made or {},
         floor = floorOf(player)}
     -- The craft surface within two tiles, found once for every recipe that wants one.
-    s.surface = read(function() return HandcraftLogic.new(player, nil, nil):findCraftSurface(player, 2) end)
+    s.surface = Safe.read(function() return HandcraftLogic.new(player, nil, nil):findCraftSurface(player, 2) end)
     local function count(item, have, free)
         local kind = try(item, "getFullType")
         if not kind then return end
@@ -672,7 +667,7 @@ local function survey(ctx)
     -- What lies at the source of stock borrowed for this plan counts toward the last five.
     for _, loan in ipairs(ctx.state and ctx.state.loans or {}) do
         if loan.plan and loan.fungible and loan.origin then
-            local held = read(function() return loan.origin:getItems() end)
+            local held = Safe.read(function() return loan.origin:getItems() end)
             local n = 0
             for index = 0, held and held:size() - 1 or -1 do
                 if try(held:get(index), "getFullType") == loan.fullType then n = n + 1 end
@@ -746,9 +741,9 @@ local function available(ctx, rec)
     local player, at = ctx.player, getTimestampMs()
     local row = CraftKit.available[rec.name]
     if row and row.level == ctx.level and row.player == player and at >= row.at and at - row.at < 20000 then return row.ok end
-    local logic = read(function() return HandcraftLogic.new(player, nil, nil) end)
+    local logic = Safe.read(function() return HandcraftLogic.new(player, nil, nil) end)
     -- Known and skilled, whatever is carried (the game's isRecipeAvailableForCharacter also asks that the inputs are at hand).
-    local ok = logic ~= nil and read(function() return logic:isValidRecipeForCharacter(rec.recipe) end, false) == true
+    local ok = logic ~= nil and Safe.read(function() return logic:isValidRecipeForCharacter(rec.recipe) end, false) == true
     CraftKit.available[rec.name] = {ok = ok, at = at, level = ctx.level, player = player}
     return ok
 end
@@ -830,7 +825,7 @@ function CraftKit.keepsake(kind)
     if keepsakes[kind] ~= nil then return keepsakes[kind] end
     local result = CraftKit.catalog().toolKinds[kind] == true
     if not result then
-        local category = read(function() return getScriptManager():getItem(kind):getDisplayCategory() end)
+        local category = Safe.read(function() return getScriptManager():getItem(kind):getDisplayCategory() end)
         result = type(category) == "string" and category ~= "" and category ~= "Material" and category ~= "MaterialWeapon"
     end
     keepsakes[kind] = result
@@ -937,7 +932,7 @@ local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider, lead)
     if rec.surface and not s.surface then
         -- Away from the table it worked at before a walk to a station: back to that table, when what it needs is at hand.
         local at = ctx.plan and ctx.plan.craftSurface
-        local square = at and getCell and read(function() return getCell():getGridSquare(at.x, at.y, at.z) end)
+        local square = at and getCell and Safe.read(function() return getCell():getGridSquare(at.x, at.y, at.z) end)
         if not square or rider or not (spare and stockedSpare(s, rec) or not spare and stockedCount(s, rec)) then return nil end
         return {walk = {square = square, x = at.x, y = at.y, z = at.z, title = "work surface it used before"}, rec = rec}
     end
@@ -1105,7 +1100,7 @@ function CraftKit.weightOf(rec)
     if not rec.base then return require("SecondNature/Autopilot/Carry").recipeWeight(rec.recipe) end
     local total = 0
     for _, output in ipairs(rec.outputs) do
-        total = total + output.count * number(read(function() return getScriptManager():getItem(output.type):getActualWeight() end, 0))
+        total = total + output.count * number(Safe.read(function() return getScriptManager():getItem(output.type):getActualWeight() end, 0))
     end
     return total
 end
@@ -1439,7 +1434,7 @@ function CraftKit.pick(ctx, perk, options)
         setup.walk, setup.crafts = best.craft.walk, {}
         -- The table it stands at now, to come back to for the surface crafts after the station.
         local here = survey(ctx).surface
-        local square = here and read(function() return here:getSquare() end)
+        local square = here and Safe.read(function() return here:getSquare() end)
         if square then setup.surfaceAt = {x = square:getX(), y = square:getY(), z = square:getZ()} end
         setup.label = "Walking to the " .. tostring(best.craft.walk.title) .. " to make " .. label
     end
@@ -1448,8 +1443,8 @@ end
 
 -- An item kind as the player knows it: its script's DisplayName.
 local function kindName(kind)
-    local name = read(function() return getScriptManager():getItem(kind):getDisplayName() end, nil)
-        or (type(getItemDisplayName) == "function" and read(function() return getItemDisplayName(kind) end, nil))
+    local name = Safe.read(function() return getScriptManager():getItem(kind):getDisplayName() end, nil)
+        or (type(getItemDisplayName) == "function" and Safe.read(function() return getItemDisplayName(kind) end, nil))
     return name or tostring(kind):gsub("^.*%.", "")
 end
 

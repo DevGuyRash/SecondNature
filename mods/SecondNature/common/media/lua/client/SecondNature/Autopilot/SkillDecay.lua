@@ -19,6 +19,7 @@
 -- then just past a multiple of 1200). That forecast is an estimate, and says so.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Autopilot/Clock"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local SkillDecay = {}
 SkillDecay.skills = {
@@ -30,14 +31,8 @@ SkillDecay.start, SkillDecay.every, SkillDecay.reset, SkillDecay.fresh, SkillDec
 -- How far ahead to replay: two full idle cycles of ten-minute steps.
 local horizon = 2 * (31000 + 50000) / 10
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 local function tick(timer)
-    local value = getLoosingXpTick and read(function() return getLoosingXpTick(timer) end, nil)
+    local value = getLoosingXpTick and Safe.read(function() return getLoosingXpTick(timer) end, nil)
     return type(value) == "number" and value > 0 and value or 10
 end
 
@@ -89,18 +84,18 @@ end
 -- [skill] = {timer, mod, xp}}.
 SkillDecay.mirrors = {}
 
-local function onServer() return isClient and read(function() return isClient() end, false) == true end
+local function onServer() return isClient and Safe.read(function() return isClient() end, false) == true end
 
 local function xpOf(player, skill)
-    return read(function() return player:getXp():getXP(Perks[skill]) end, nil)
+    return Safe.read(function() return player:getXp():getXP(Perks[skill]) end, nil)
 end
 
 function SkillDecay.mirror(player)
-    local num = read(function() return player:getPlayerNum() end, 0)
+    local num = Safe.read(function() return player:getPlayerNum() end, 0)
     local mirror = SkillDecay.mirrors[num]
     if mirror and mirror.player == player then return mirror end
     -- Joined (or a new survivor in the slot): from the timer the client was given.
-    local data = read(function() return player:getModData() end, nil) or {}
+    local data = Safe.read(function() return player:getModData() end, nil) or {}
     mirror = {player = player}
     for skill, keys in pairs(SkillDecay.skills) do
         mirror[skill] = {timer = tonumber(data[keys.timer]) or SkillDecay.fresh, mod = tonumber(data[keys.mod]) or 0, xp = xpOf(player, skill)}
@@ -159,7 +154,7 @@ end
 function SkillDecay.install()
     Hooks.on("autopilot", "EveryTenMinutes", function() if onServer() then SkillDecay.tenMinutes() end end, "skilldecay.ten")
     Hooks.on("autopilot", "OnPlayerUpdate", function(player)
-        if onServer() and read(function() return player:isLocalPlayer() end, false) then SkillDecay.watch(player) end
+        if onServer() and Safe.read(function() return player:isLocalPlayer() end, false) then SkillDecay.watch(player) end
     end, "skilldecay.update", {rest = false})
 end
 
@@ -169,7 +164,7 @@ end
 function SkillDecay.forecast(player, skill)
     local keys, perk = SkillDecay.skills[skill], Perks and Perks[skill]
     if not keys or not perk or not player then return nil end
-    local data = read(function() return player:getModData() end, nil)
+    local data = Safe.read(function() return player:getModData() end, nil)
     if not data then return nil end
     local timer = tonumber(data[keys.timer]) or SkillDecay.fresh
     local mod = tonumber(data[keys.mod]) or 0
@@ -178,12 +173,12 @@ function SkillDecay.forecast(player, skill)
         local m = SkillDecay.mirror(player)[skill]
         timer, mod = m.timer, m.mod
     end
-    local level = read(function() return player:getPerkLevel(perk) end, 0)
-    local xp = read(function() return player:getXp():getXP(perk) end, 0)
-    local line = level >= 1 and read(function() return PerkFactory.getPerk(perk):getTotalXpForLevel(level) end, nil) or nil
+    local level = Safe.read(function() return player:getPerkLevel(perk) end, 0)
+    local xp = Safe.read(function() return player:getXp():getXP(perk) end, 0)
+    local line = level >= 1 and Safe.read(function() return PerkFactory.getPerk(perk):getTotalXpForLevel(level) end, nil) or nil
     local out = {skill = skill, level = level, xp = xp, timer = timer, over = line and math.max(0, xp - line) or nil}
     out.estimated = server
-    out.held = skill == "Fitness" and read(function() return not player:getNutrition():canAddFitnessXp() end, false) == true
+    out.held = skill == "Fitness" and Safe.read(function() return not player:getNutrition():canAddFitnessXp() end, false) == true
     if xp <= 0 or out.held then return out end
     out.next = SkillDecay.replay(timer, mod, 1, Clock.untilTick(10))[1]
     -- Losing: past the line with the next loss a step of 1200 away at most (not
@@ -237,7 +232,7 @@ end
 function SkillDecay.events(player, within)
     local list = {}
     for _, skill in ipairs({"Strength", "Fitness"}) do
-        local f = read(function() return SkillDecay.forecast(player, skill) end, nil)
+        local f = Safe.read(function() return SkillDecay.forecast(player, skill) end, nil)
         if f and f.next and f.next <= (within or math.huge) then
             list[#list + 1] = {text = f.skill .. " loses XP (untrained" .. (f.estimated and ", estimated" or "") .. ")", minutes = f.next, tone = f.over and f.over < 10 and "warn" or "muted"}
         end
@@ -254,9 +249,9 @@ function SkillDecay.installTooltip(class)
     if not class or type(class.updateTooltip) ~= "function" then return end
     Hooks.wrap("autopilot", class, "updateTooltip", function(previous, bar, ...)
         local function finish(...)
-            local id = read(function() return bar.perk:getId() end, nil)
+            local id = Safe.read(function() return bar.perk:getId() end, nil)
             if SkillDecay.skills[id] and type(bar.message) == "string" then
-                local text = read(function() return SkillDecay.tooltip(SkillDecay.forecast(bar.char, id)) end, nil)
+                local text = Safe.read(function() return SkillDecay.tooltip(SkillDecay.forecast(bar.char, id)) end, nil)
                 if text then bar.message = bar.message .. " <LINE><LINE> " .. text end
             end
             return ...

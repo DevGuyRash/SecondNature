@@ -9,6 +9,13 @@ if package and package.path and package.path ~= "" then
 end
 
 -- A failed check stops the suite with the message: the exit status (plain Lua) or the exception (Kahlua) says so.
+
+-- Loads a file under tests/ in either lane.
+function S.load(name)
+    if loadTest then return loadTest(name) end
+    return assert(loadfile("tests/" .. name))()
+end
+
 function S.check(condition, message)
     if not condition then error(message or "check failed", 2) end
 end
@@ -86,6 +93,38 @@ function S.game()
         return out
     end
     return game
+end
+
+-- The game's event objects: Events.<Name>.Add(fn) / .Remove(fn); an event this build lacks is nil, as in the game.
+-- `fire(name, ...)` runs the handlers added so far, in order, over a copy of the list.
+function S.events(names)
+    local list, fired = {}, {}
+    Events = {}
+    for _, name in ipairs(names) do
+        local handlers = {}
+        list[name] = handlers
+        Events[name] = {
+            Add = function(fn) handlers[#handlers + 1] = fn end,
+            Remove = function(fn)
+                for i = #handlers, 1, -1 do if handlers[i] == fn then table.remove(handlers, i) end end
+            end,
+        }
+    end
+    function fired.fire(name, ...)
+        local copy = {}
+        for i, fn in ipairs(list[name]) do copy[i] = fn end
+        for _, fn in ipairs(copy) do fn(...) end
+    end
+    function fired.count(name) return #list[name] end
+    return fired
+end
+
+-- The game's millisecond clock and pause flag, moved by hand.
+function S.clock(start)
+    local c = { ms = start or 1000000, paused = false }
+    getTimestampMs = function() return c.ms end
+    isGamePaused = function() return c.paused end
+    return c
 end
 
 return S

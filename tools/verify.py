@@ -38,7 +38,9 @@ def check(evidence: Path, name: str, command: list[str], *, cwd: Path = ROOT, en
 # Core suites under tests/core/, named by package and service; they run in both lanes.
 CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
                     for name in ("safe", "num", "sort", "tables", "text", "geom")) + (
-    ("core-runtime-log", "core/runtime/log.lua"),)
+    ("core-runtime-log", "core/runtime/log.lua"), ("core-runtime-clock", "core/runtime/clock.lua"),
+    ("core-runtime-hooks", "core/runtime/hooks.lua"), ("core-runtime-work", "core/runtime/work.lua"),
+    ("core-runtime-features", "core/runtime/features.lua"))
 
 
 def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,

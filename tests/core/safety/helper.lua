@@ -1,4 +1,4 @@
--- The former ZedWatch unit-test helper (tests/unit/helper.lua), kept for the suites ported with Safety: cases named and
+-- The former Defense unit-test helper (tests/unit/helper.lua), kept for the suites ported with Safety: cases named and
 -- counted, `near` for the hand-worked numbers. The planner's grid world double stays with the Defense module.
 local T = {}
 

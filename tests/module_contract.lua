@@ -96,7 +96,7 @@ for _, n in ipairs({ "ISPanel", "ISButton", "ISCollapsableWindow", "ISToolTip", 
 -- Any other require that cannot be resolved fails the suite.
 local GAME_FILES = { "Fluids/ISFluidContainer", "Fluids/ISFluidTransferAction", "Fluids/ISFluidUtil",
     "ISMeditation/ZenWellnessContextMenu", "ISUI/ISButton", "ISUI/ISCollapsableWindow", "ISUI/ISContextMenu",
-    "ISUI/ISInventoryPaneContextMenu", "ISUI/ISPanel", "ISUI/ISToolTip", "ISUI/ISToolTipInv", "ISUI/ISWorldObjectContextMenu",
+    "ISUI/ISInventoryPaneContextMenu", "ISUI/ISPanel", "ISUI/ISUIElement", "ISUI/ISToolTip", "ISUI/ISToolTipInv", "ISUI/ISWorldObjectContextMenu",
     "PZAPI/ModOptions", "TimedActions/ISApplyBandage", "TimedActions/ISCleanBurn", "TimedActions/ISComfreyCataplasm",
     "TimedActions/ISDisinfect", "TimedActions/ISDrinkFluidAction", "TimedActions/ISDropWorldItemAction",
     "TimedActions/ISEatFoodAction", "TimedActions/ISGarlicCataplasm", "TimedActions/ISInventoryTransferUtil",
@@ -343,3 +343,32 @@ fire("OnInitWorld")
 c = counts()
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "switched off again: " .. name) end
 print("PASS switching the module off takes its handlers out")
+
+-- Autopilot and Defense booted together (the default): one body, one owner ---------------------------------------------------
+-- Expected: Defense (priority 300) outranks Autopilot's care (200) and displaces it; Autopilot's batches and its walks are
+-- refused while Defense holds the survivor, and come back when Defense lets go (Core/Body/Control, the contract).
+Boot.switch = function() return true end
+fire("OnInitWorld")
+eq(Features.on("autopilot"), true, "Autopilot on beside Defense")
+eq(Features.on("defense"), true, "Defense on beside Autopilot")
+eq(Features.on("logistics"), true, "and Logistics: all three boot together")
+do
+    local D = assert(loadfile("tests/core/body/double.lua"))()
+    local Body = require "SecondNature/Core/Body/Body"
+    local Control = require "SecondNature/Core/Body/Control"
+    local Autopilot = require "SecondNature/Autopilot/Controller"
+    local player = D.player()
+    local body = Body.of(player)
+    eq(Autopilot.holdsBody(player, "eating"), true, "a free survivor is Autopilot's to queue for")
+    eq(Control.owner(body).module, "autopilot", "and Autopilot holds it, at care")
+    eq(Control.claim(body, "defense", "defense", "zombies"), true, "Defense displaces it")
+    local ok, holder = Autopilot.holdsBody(player, "eating")
+    eq(ok, false, "Autopilot's batch is refused while Defense holds the survivor")
+    eq(holder.module, "defense", "and told who")
+    eq(Control.claim(body, "logistics", "jobs", "hauling"), false, "Logistics (jobs) is refused while Defense holds the survivor")
+    eq(Control.release(body, "defense"), true, "Defense lets go")
+    eq(Autopilot.holdsBody(player, "eating"), true, "Autopilot's batches are admitted again")
+    eq(Control.claim(body, "logistics", "jobs", "hauling"), false, "and Logistics still waits behind Autopilot's care")
+    Control.release(body, "autopilot")
+end
+print("PASS Autopilot, Logistics and Defense booted together hand the survivor over both ways")

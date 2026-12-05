@@ -59,6 +59,13 @@ public final class KahluaCheck {
             environment.rawset("loadStockLua", (JavaFunction) (frame, count) -> frame.push(
                     evaluate(thread, environment, within(stock, (String) frame.get(0)))));
         }
+        // Timing for the suites that measure (the Defense weapon and arena suites): a monotonic clock in seconds, and the
+        // interpreter thread's CPU seconds where the JVM offers them.
+        environment.rawset("clock", (JavaFunction) (frame, count) -> frame.push(System.nanoTime() / 1e9));
+        java.lang.management.ThreadMXBean cpu = java.lang.management.ManagementFactory.getThreadMXBean();
+        if (cpu.isCurrentThreadCpuTimeSupported() && cpu.isThreadCpuTimeEnabled()) {
+            environment.rawset("cpuClock", (JavaFunction) (frame, count) -> frame.push(cpu.getCurrentThreadCpuTime() / 1e9));
+        }
         if (script.equals("ui.lua")) {
             environment.rawset("nativeKeyRecord", (JavaFunction) (frame, count) -> frame.push(
                     new zombie.core.Core.KeyBinding((String) frame.get(0), ((Number) frame.get(1)).intValue(),

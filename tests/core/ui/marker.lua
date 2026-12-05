@@ -2,7 +2,7 @@
 -- removePlayerHomingPoint, addGridSquareMarker, removeGridSquareMarker, a marker's own remove) and of a world object's
 -- outline highlight (IsoObject.setOutlineHighlight / setOutlineHighlightCol, per player number). Expected values are the
 -- arguments those game calls take, and the one-at-a-time, arrival and expiry rules of the former Logistics' former "show me" (20 s, 5 s of
--- outline after arriving) and ZedWatch's ground markers.
+-- outline after arriving) and Defense's ground markers.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local eq, check = S.eq, S.check
 S.game()

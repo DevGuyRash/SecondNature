@@ -1,4 +1,4 @@
--- Safety/Assess (the pure half of the threat picture), ported from ZedWatch's test_threat.lua with its expected values.
+-- Safety/Assess (the pure half of the threat picture), ported from Defense's test_threat.lua with its expected values.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local T = (loadTest and loadTest("core/safety/helper.lua")) or assert(loadfile("tests/core/safety/helper.lua"))()
 local Model = require "SecondNature/Core/Safety/Model"

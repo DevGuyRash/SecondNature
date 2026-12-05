@@ -16,8 +16,8 @@ end
 check(Theme.accent("tier") and Theme.accent("route"), "the two accents whose meaning belongs to no one module")
 check(Theme.colors.tier == nil and Theme.colors.route == nil, "module-specific colours are not in the shared set")
 check(Theme.levels.error == Theme.colors.bad and Theme.levels.noise == Theme.colors.dim, "levels use the palette's own tables")
-eq(Theme.activity.attack.rank, 6, "ZedWatch's activity ranks: attack is the loudest")
-eq(Theme.activity.idle.shape, "mark", "ZedWatch's idle is a mark")
+eq(Theme.activity.attack.rank, 6, "Defense's activity ranks: attack is the loudest")
+eq(Theme.activity.idle.shape, "mark", "Defense's idle is a mark")
 -- A module registers its own colour once, and again in place.
 local job = Theme.setAccent("carpentry", { r = 0.76, g = 0.56, b = 0.34, a = 1 })
 eq(Theme.accent("carpentry"), job, "registered accent is found")

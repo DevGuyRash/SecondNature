@@ -19,7 +19,8 @@ def fingerprint() -> str:
     digest = hashlib.sha256()
     for directory in ("mods", "tests", "tools", "workshop", ".github"):
         for path in sorted((ROOT / directory).rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts:
+            # (Build output of the lab, which `sn-lab facts --check` writes while verify runs, is not source: tools/lab/target.)
+            if path.is_file() and "__pycache__" not in path.parts and path.relative_to(ROOT).parts[:3] != ("tools", "lab", "target"):
                 digest.update(path.relative_to(ROOT).as_posix().encode())
                 digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -121,6 +122,13 @@ MAP_PLAIN_ONLY = frozenset(("memory", "scale", "ui_no_pause", "wording"))
 # folder in the native one).
 MAP_GAME_SPECS = frozenset(("lab_b3_fixes", "memory", "roads_guidance"))
 
+# Defense (tests/defense): the unit suites of the module, in both lanes. The weapon suite reads the game's own
+# Lua, so it runs only with --game (and its native run takes the game's media folder as the reference root). The arena has
+# its own runners: LuaJIT in the portable lane when luajit is installed, the game's interpreter in the native lane.
+DEFENSE_SUITES = tuple(("defense-" + name.replace("_", "-"), "defense/" + name + ".lua") for name in (
+    "brain", "climb", "combat", "endurance", "gait", "hide_sense", "hide_tactics", "motor", "options", "planner", "ring",
+    "rollout", "route", "score", "sim", "sound", "status", "trigger", "budget", "controller", "module", "tactics", "frame"))
+
 # The item card reads the game and nothing else: its files name no other mod, ask which mods are active, or read a mod's
 # globals or text keys. tooltip_card_independence checks what the card shows; these check the source that could change it.
 # (The module's own paths, SecondNature/Core/..., are not another mod.)
@@ -169,6 +177,44 @@ def card_names_no_mod(evidence: Path) -> dict:
     log.write_text("\n".join(found or [f"No other mod is named in the {len(CARD_FILES)} item card files."]) + "\n", encoding="utf-8")
     print(f"card-names-no-mod: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "card-names-no-mod", "passed": not found, "exitCode": 1 if found else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
+
+# Defense logs through the core only and depends on the core only: no print, no file of its own, no other module's files, no
+# direct event subscription (Hooks installs them), and no former mod's name.
+DEFENSE_DIR = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Defense"
+DEFENSE_FORBIDDEN = [(re.compile(pattern), why) for pattern, why in (
+    (r"(?<![\w.])print\s*\(", "print: log through Core/Runtime/Log"),
+    (r"getFileWriter|getFileReader", "a file of its own: Core/Data/Store and Core/Runtime/Log own files"),
+    (r"SecondNature/(Autopilot|Logistics|Map)/", "another module's files"),
+    (r"\bEvents\.", "an event subscription outside Core/Runtime/Hooks"),
+    (r"ZedWatch|zedwatch|zw-lab", "a former mod's name"))]
+
+
+def defense_source(evidence: Path) -> dict:
+    started = time.monotonic()
+    found, files = [], sorted(DEFENSE_DIR.glob("*.lua"))
+    for path in files:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("--", 1)[0]
+            for pattern, why in DEFENSE_FORBIDDEN:
+                if pattern.search(code):
+                    found.append(f"{path.relative_to(ROOT)}:{number}: {why}: {line.strip()}")
+    # The old names are in no tool or test of Defense either (this file and the card check list them to look for them).
+    names = re.compile(DEFENSE_FORBIDDEN[-1][0].pattern)
+    for base in (ROOT / "tools", ROOT / "tests/defense"):
+        for path in sorted(base.rglob("*")):
+            if (not path.is_file() or "target" in path.parts or path.name in ("verify.py", "test_card_checks.py")
+                    or path.suffix not in (".py", ".java", ".rs", ".toml", ".lua", ".txt", ".md", ".json")):
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if names.search(line):
+                    found.append(f"{path.relative_to(ROOT)}:{number}: a former mod's name: {line.strip()}")
+    log = evidence / "defense-source.log"
+    log.write_text("\n".join(found or [f"The {len(files)} Defense files log, store and subscribe through the core only."]) + "\n", encoding="utf-8")
+    print(f"defense-source: {'PASS' if not found else 'FAIL'}", flush=True)
+    return {"name": "defense-source", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
@@ -356,6 +402,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     checks.append(card_names_no_mod(evidence))
     checks.append(former_names(evidence))
     checks += run_source_checks(evidence, game.expanduser().resolve() if game else None)
+    checks.append(defense_source(evidence))
     if lifestyle:
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",
@@ -380,7 +427,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES:
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
                                   "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA:
@@ -403,6 +450,12 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     checks.append(check(evidence, "map-bench-selftest", [sys.executable, "tools/bench.py", "--selftest"]))
     checks.append(check(evidence, "release-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_release.py"]))
     checks.append(check(evidence, "build-recovery", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_build_recovery.py"]))
+    if shutil.which("luajit"):
+        checks.append(check(evidence, "defense-arena-luajit", [shutil.which("luajit"), "tests/defense/arena/run.lua"], timeout=1800))
+    else:
+        print("defense-arena-luajit: SKIPPED (luajit is not installed; the native lane plays the arena)", flush=True)
+        checks.append({"name": "defense-arena-luajit", "passed": True, "skipped": "luajit is not installed",
+                       "exitCode": 0, "elapsedSeconds": 0, "log": ""})
     native_scope = "not requested"
     if game:
         game = game.expanduser().resolve()
@@ -434,6 +487,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "stock-skills-pane", [lua, "tests/stock_skills_pane.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-core-body-actions", [lua, "tests/core/body/stock_actions.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-logistics-pour-stacks", [lua, "tests/logistics/stock_pour_stacks.lua", str(game / "media")]))
+        checks.append(check(evidence, "defense-weapon", [lua, "tests/defense/weapon.lua", str(game / "media")]))
         java, jar = game / "jre64/bin/java", game / "projectzomboid.jar"
         compiler = shutil.which("javac")
         if not java.is_file() or not jar.is_file() or not compiler:
@@ -445,7 +499,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
             checks.append(check(evidence, "native-compile", [compiler, "--release", "25", "-cp", str(jar),
                 "-d", str(classes), str(ROOT / "tools/KahluaCheck.java"), str(ROOT / "tools/SteamWorkshopBootstrap.java"),
                 str(ROOT / "tools/NativeLogCheck.java"), str(ROOT / "tools/NativeStoreCheck.java"),
-                str(ROOT / "tools/NativeTooltipCheck.java")]))
+                str(ROOT / "tools/NativeTooltipCheck.java"), str(ROOT / "tools/NativeCompileCheck.java"), str(ROOT / "tools/KahluaArena.java")]))
             if checks[-1]["passed"]:
                 env = {key: value for key, value in os.environ.items() if key not in {
                     "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH", "LD_PRELOAD"}}
@@ -486,16 +540,40 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
                                      ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"))\
                                      + tuple(("native-" + name, script) for name, script in CORE_SUITES + LOGISTICS_SUITES) \
+                                     + tuple(("native-" + name, script) for name, script in DEFENSE_SUITES) \
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),
-                                        ("native-logistics-stock-pour-stacks", "logistics/stock_pour_stacks.lua")):
+                                        ("native-logistics-stock-pour-stacks", "logistics/stock_pour_stacks.lua"),
+                                        ("native-defense-weapon", "defense/weapon.lua")):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua", "defense/weapon.lua") + LOGISTICS_GAME_MEDIA else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":
                         command.append(str(game / "media"))
                     checks.append(check(evidence, name, command, cwd=game, env=env))
+                # The game compiles every client and shared file whatever is switched on, and a -debug session keeps a line for each
+                # local a function declares (200 at most): a file the compiler refuses there stops the whole mod.
+                checks.append(check(evidence, "native-compile-debug-mode", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
+                    "-cp", os.pathsep.join((str(classes), str(jar))), "NativeCompileCheck", str(ROOT / "mods/SecondNature")], cwd=game, env=env))
+                # The facts the decision code takes from the game (tools/lab: `sn-lab facts --check`): the committed generated files
+                # must match the installed game. A few seconds; the lab is built into the evidence folder, never into the source tree.
+                cargo = shutil.which("cargo")
+                if cargo:
+                    lab_env = dict(env, CARGO_TARGET_DIR=str(evidence / "lab-target"))
+                    checks.append(check(evidence, "lab-build", [cargo, "build", "--offline", "--manifest-path", str(ROOT / "tools/lab/Cargo.toml")],
+                                        env=lab_env, timeout=900))
+                    if checks[-1]["passed"]:
+                        checks.append(check(evidence, "lab-facts-check", [str(evidence / "lab-target/debug/sn-lab"), "--game", str(game), "facts", "--check"],
+                                            env=lab_env, timeout=600))
+                else:
+                    print("lab-facts-check: skipped (no cargo); run `cargo run --offline --manifest-path tools/lab/Cargo.toml -- facts --check`", flush=True)
+                # The arena in the game's interpreter, one interpreter per worker thread, each scenario played once: every one must
+                # be at or above its recorded survival (tests/defense/arena/baseline.lua).
+                workers = max(1, min(8, (os.cpu_count() or 2) - 1))
+                checks.append(check(evidence, "native-defense-arena", [str(java), "-Xmx2g", f"-Dsn.workers={workers}",
+                    "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))), "KahluaArena", str(ROOT)],
+                    cwd=game, env=env, timeout=3600))
                 checks.append(check(evidence, "native-core-runtime-log-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeLogCheck", str(ROOT)], cwd=game, env=env))
                 checks.append(check(evidence, "native-core-ui-tooltip-layout", [str(java), "-Xmx512m", "-Djava.awt.headless=true",

@@ -1,0 +1,3 @@
+{"pack":1,"providerId":"gamma","name":"Gamma Notes","lineageId":"gamma-notes","version":1,"license":"CC0-1.0","attribution":"Notes from the Gamma test team","domains":["places"],"builds":["42"],"maps":["*"]}
+{"id":"g1","name":"Gamma Well","x":10846,"y":10138,"z":0,"cat":"water"}
+{"end":1}

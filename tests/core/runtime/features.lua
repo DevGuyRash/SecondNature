@@ -1,7 +1,20 @@
--- Runtime/Features with the real Hooks over game-like Events and a stand-in Log. Expected values are worked by hand from
+-- Runtime/Features with the real Hooks over game-like Events and the real Log. Expected values are worked by hand from
 -- the contract: fixed install order, switches, conflicts, failures, and a second boot at the next world.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
-local Log = S.load("core/runtime/standin.lua")()
+S.game()
+local LOG = "SecondNature/Core/Runtime/Log"
+-- Lines the real Log kept in memory for a logger, counted by a needle.
+local function count(id, needle, Log)
+    return #Log.module(id):recent(1000, needle)
+end
+local function faults(Log, id, site)
+    local n = 0
+    for _, line in ipairs(Log.module(id):recent(1000, "site=" .. site)) do
+        if line:find(" guard.fault ", 1, true) then n = n + 1 end
+    end
+    return n
+end
+local Log = S.fresh(LOG)
 local game = S.events({ "OnGameStart", "OnPlayerUpdate" })
 local Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
 local Features = S.fresh "SecondNature/Core/Runtime/Features"
@@ -60,9 +73,9 @@ handled = {}
 game.fire("OnPlayerUpdate")
 eq(handled.logistics, nil, "its handler no longer runs")
 eq(handled.map, 1, "the others do")
-check(Log.count("event", "feature off") == 1, "the change is logged once")
+check(count("feature", " I feature.off ", Log) == 1, "the change is logged once")
 Features.boot({ core = core, switch = switch })
-eq(Log.count("event", "feature off"), 1, "and not again while it stays off")
+eq(count("feature", " I feature.off ", Log), 1, "and not again while it stays off")
 switches.logistics = nil
 Features.boot({ core = core, switch = function(id) return true end })
 eq(Features.on("logistics"), true, "switched back on")
@@ -72,7 +85,8 @@ eq(handled.logistics, 1, "its handler is back")
 eq(#installed, 0, "without a second install")
 
 -- A fresh registry for first-boot cases.
-Log = S.load("core/runtime/standin.lua")()
+S.game()
+Log = S.fresh(LOG)
 game = S.events({ "OnGameStart", "OnPlayerUpdate" })
 Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
 Features = S.fresh "SecondNature/Core/Runtime/Features"
@@ -94,7 +108,7 @@ eq(Features.status()[4].why, "off while KnoxAtlas is enabled", "conflict reason 
 eq(Hooks.on("map", "OnGameStart", function() end), nil, "an off module cannot subscribe")
 eq(game.count("OnGameStart"), 0, "nothing is subscribed")
 Features.boot(options)
-eq(Log.count("event", "feature off"), 2, "each reason is logged once (defense and map), not on every boot")
+eq(count("feature", " I feature.off ", Log), 2, "each reason is logged once (defense and map), not on every boot")
 
 -- The conflict clears at the next world: the module installs then.
 options.conflict = nil
@@ -103,7 +117,8 @@ check(Features.on("map"), "map installs once the former mod is gone")
 eq(installed[#installed], "map", "installed once")
 
 -- An install that throws leaves its module off, removes what it had registered, and does not stop the others.
-Log = S.load("core/runtime/standin.lua")()
+S.game()
+Log = S.fresh(LOG)
 game = S.events({ "OnGameStart", "OnPlayerUpdate" })
 Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
 Features = S.fresh "SecondNature/Core/Runtime/Features"
@@ -118,8 +133,8 @@ Features.boot({ core = core })
 check(Features.on("autopilot") and Features.on("map"), "the others installed")
 eq(Features.on("logistics"), false, "the failing module is off")
 eq(Features.status()[2].why, "install failed, see the log", "with a reason")
-eq(Log.faults[1], "feature:logistics:install", "the fault is logged")
-eq(Log.count("error", "feature install failed"), 1, "as an error line")
+eq(faults(Log, "feature", "feature:logistics:install"), 1, "the fault is logged")
+eq(count("feature", " E feature.install.failed ", Log), 1, "as an error line")
 game.fire("OnPlayerUpdate")
 eq(handled.logistics, nil, "its partial registrations were taken out")
 Features.boot({ core = core })
@@ -144,4 +159,4 @@ eq(SecondNature.state.autopilot.kept, 1, "feature state survives running the fil
 local list = SecondNature.features()
 eq(type(list), "table", "the feature list is read on demand")
 eq(#list, 0, "empty before any module is declared")
-print("PASS runtime/features")
+S.pass("runtime/features")

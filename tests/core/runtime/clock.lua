@@ -77,4 +77,4 @@ getTimestampMs, isGamePaused = nil, nil
 local bare = S.fresh "SecondNature/Core/Runtime/Clock"
 S.eq(bare.now(), 0, "no clock: now")
 S.eq(bare.wall(), 0, "no clock: wall")
-print("PASS runtime/clock")
+S.pass("runtime/clock")

@@ -1,7 +1,20 @@
 -- Runtime/Work with a hand-moved millisecond clock: each step costs a stated number of milliseconds, and the expected
 -- step counts are worked by hand from the budgets in the contract.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
-local Log = S.load("core/runtime/standin.lua")()
+S.game()
+local LOG = "SecondNature/Core/Runtime/Log"
+-- Lines the real Log kept in memory for a logger, counted by a needle.
+local function count(id, needle, Log)
+    return #Log.module(id):recent(1000, needle)
+end
+local function faults(Log, id, site)
+    local n = 0
+    for _, line in ipairs(Log.module(id):recent(1000, "site=" .. site)) do
+        if line:find(" guard.fault ", 1, true) then n = n + 1 end
+    end
+    return n
+end
+local Log = S.fresh(LOG)
 local game = S.clock(5000)
 local eq, check = S.eq, S.check
 
@@ -36,18 +49,18 @@ Work.tick(15, 4)
 eq(a.n, 10, "the last two steps")
 eq(finished, 1, "done ran once")
 check(not Work.busy("index") and not Work.busy(), "no longer busy")
-eq(Log.count("event", "job"), 1, "a background job's end is logged once")
+eq(count("work", " I job ", Log), 1, "a background job's end is logged once")
 Work.tick(15, 4)
 eq(finished, 1, "and it is not run again")
 
 -- routine: the same, but its end is not logged.
 Work = fresh()
-local before = Log.count("event", "job")
+local before = count("work", " I job ", Log)
 local r = steps(1, 0)
 Work.routine("save", r.step)
 Work.tick(15, 4)
 eq(r.n, 1, "routine ran")
-eq(Log.count("event", "job"), before, "a routine's end is not logged")
+eq(count("work", " I job ", Log), before, "a routine's end is not logged")
 
 -- now: the first slice runs at once, 3 ms of it; the rest waits in the front lane and runs on ticks, ahead of background.
 Work = fresh()
@@ -74,7 +87,7 @@ local quick, got = steps(2, 1), nil
 Work.now("quick", quick.step, function() got = "done" end)
 eq(got, "done", "done ran inside the call")
 check(not Work.busy("quick"), "and nothing is left waiting")
-eq(Log.count("event", "job"), 1, "front work's end is not logged (the one line is the earlier background job)")
+eq(count("work", " I job ", Log), 1, "front work's end is not logged (the one line is the earlier background job)")
 
 -- now with the same key replaces an unfinished job, which is never stepped again.
 Work = fresh()
@@ -115,8 +128,8 @@ Work.add("good", okRan.step)
 Work.tick(15, 4)
 eq(failedRan, 1, "failed callback ran")
 eq(okRan.n, 1, "the next job still ran in the same tick")
-eq(Log.faults[#Log.faults], "work:bad", "the fault is logged against the job")
-eq(Log.count("warn", "job failed"), 1, "and its end is a warning")
+eq(faults(Log, "work", "work:bad"), 1, "the fault is logged against the job")
+eq(count("work", " W job.failed ", Log), 1, "and its end is a warning")
 check(not Work.busy(), "failed job is gone")
 
 -- A job cancelled from inside its own step ends there: no done, and its hold is let go.
@@ -165,4 +178,4 @@ eq(timed(), true, "10 ms of 10")
 local idle = Work.slice(1)
 idle()
 eq(idle(), false, "no time passed: not over")
-print("PASS runtime/work")
+S.pass("runtime/work")

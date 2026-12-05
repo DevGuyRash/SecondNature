@@ -24,7 +24,7 @@ local state = {}       -- id -> { on, why, installed }
 
 local log
 local function logger()
-    if not log then log = Log.module("features") end
+    if not log then log = Log.module("feature") end
     return log
 end
 
@@ -63,6 +63,7 @@ end
 
 function Features.boot(opts)
     opts = opts or {}
+    logger()
     local switch, conflict = opts.switch, opts.conflict
     for _, id in ipairs(installOrder()) do
         local decl = declared[id]
@@ -76,14 +77,14 @@ function Features.boot(opts)
         if not wanted or reason then
             Hooks.off(id)
             local why = reason and ("off while " .. tostring(reason) .. " is enabled") or "switched off in the settings"
-            if settle(id, false, why) then logger().event("feature off", { id = id, why = why }) end
+            if settle(id, false, why) then logger():event("feature.off", { id = id, why = why }) end
         elseif s and s.installed then
             Hooks.enable(id)
             if s.failed then
                 -- Installing failed earlier this session: it is not tried again until the game restarts.
                 Hooks.off(id)
             elseif settle(id, true, "on") then
-                logger().event("feature on", { id = id })
+                logger():event("feature.on", { id = id })
             end
         else
             Hooks.enable(id)
@@ -96,10 +97,10 @@ function Features.boot(opts)
             state[id].installed = true
             state[id].failed = not done
             if done then
-                logger().event("feature on", { id = id })
+                logger():event("feature.on", { id = id })
             else
                 Hooks.off(id)
-                logger().error("feature install failed", { id = id })
+                logger():error("feature.install.failed", { id = id })
             end
         end
     end

@@ -1,7 +1,22 @@
 -- Runtime/Hooks against doubles that behave like the game's tables: Events objects with Add/Remove, plain function
 -- owners, and a class-metatable table like __classmetatables. Expected values are worked by hand from the contract.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
-local Log = S.load("core/runtime/standin.lua")()
+S.game()
+local LOG = "SecondNature/Core/Runtime/Log"
+-- Lines the real Log kept in memory for a logger, counted by a needle.
+local function count(id, needle, Log)
+    return #Log.module(id):recent(1000, needle)
+end
+local function faults(Log, id, site)
+    local n = 0
+    for _, line in ipairs(Log.module(id):recent(1000, "site=" .. site)) do
+        if line:find(" guard.fault ", 1, true) then n = n + 1 end
+    end
+    return n
+end
+local Log = S.fresh(LOG)
+-- A module has used its logger before its hooks fault, so faults are written to it (not to "core").
+for _, id in ipairs({ "alpha", "delta" }) do Log.module(id) end
 local game = S.events({ "OnGameStart", "OnTick", "OnPlayerUpdate" })
 local Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
 local eq, check = S.eq, S.check
@@ -13,11 +28,11 @@ check(h ~= nil, "handler registered")
 game.fire("OnGameStart", 1, 2)
 eq(seen[1], "12", "handler gets the event's arguments")
 eq(Hooks.on("alpha", "OnNoSuchEvent", function() end), nil, "an event this build lacks is skipped quietly")
-eq(#Log.faults, 0, "and is not a fault")
+eq(faults(Log, "alpha", "alpha:OnNoSuchEvent"), 0, "and is not a fault")
 
 Hooks.on("alpha", "OnPlayerUpdate", function() error("boom") end)
 game.fire("OnPlayerUpdate")
-eq(Log.faults[1], "alpha:OnPlayerUpdate", "a throwing handler is logged against module and event")
+eq(faults(Log, "alpha", "alpha:OnPlayerUpdate"), 1, "a throwing handler is logged against module and event")
 local healthy = 0
 Hooks.on("beta", "OnPlayerUpdate", function() healthy = healthy + 1 end)
 game.fire("OnPlayerUpdate")
@@ -80,10 +95,10 @@ Hooks.wrap("delta", Fault, "f", function(nextFn, ...) error("wrapper bug") end)
 eq(Fault.f(7, 8), "game", "a throwing wrapper falls back to the game's function")
 eq(got, "7,8", "with the same arguments")
 eq(ran, 1, "once")
-eq(Log.faults[#Log.faults], "delta:f", "and the fault is logged against the module and function")
+eq(faults(Log, "delta", "delta:f"), 1, "and the fault is logged against the module and function")
 -- Rested: after three failures the guard stops calling the wrapper; the game still works.
-Fault.f(1); Fault.f(2); Fault.f(3)
-eq(Log.rested["delta:f"], true, "the site rests")
+for i = 1, 10 do Fault.f(i) end
+eq(Log.resting("delta:f"), true, "the site rests after repeated failures")
 ran = 0
 eq(Fault.f(9), "game", "a rested wrapper passes straight through")
 eq(ran, 1, "and the game's function ran once")
@@ -219,4 +234,4 @@ eq(instance.greet(), "class", "the class function still answers")
 local Pane = { MAX = 50 }
 Hooks.swap(Pane, "MAX", 1000, function() eq(Pane.MAX, 1000, "field swapped") end)
 eq(Pane.MAX, 50, "field restored")
-print("PASS runtime/hooks")
+S.pass("runtime/hooks")

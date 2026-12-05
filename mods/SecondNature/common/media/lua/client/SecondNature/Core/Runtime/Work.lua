@@ -88,6 +88,8 @@ end
 
 -- Runs jobs from one list until the time is used up.
 local function run(list, budgetMs, quiet)
+    -- The logger exists before the first fault, so a fault at `work:...` is written to it.
+    logger()
     local deadline = Clock.wallMs() + budgetMs
     while list[1] do
         local j, from = list[1], Clock.wallMs()
@@ -109,9 +111,9 @@ local function run(list, budgetMs, quiet)
             table.remove(list, 1)
             local fields = { job = j.name, ok = ran, ms = j.ms, slices = j.slices, longest = j.longest }
             if not ran then
-                logger().warn("job failed", fields)
+                logger():warn("job.failed", fields)
             elseif not (quiet or j.quiet) then
-                logger().event("job", fields)
+                logger():event("job", fields)
             end
             if ran and j.done then Log.guard("work:" .. j.name .. ":done", j.done)
             elseif not ran and j.failed then Log.guard("work:" .. j.name .. ":failed", j.failed) end

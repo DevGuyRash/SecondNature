@@ -4,7 +4,7 @@
 -- window, or when the player moves something in or out of it. The last contents
 -- seen are the baseline; the next time it is opened, differences are recorded as
 -- a change that happened in between. Only the latest change is kept.
-local Store = require "SecondNature/Map/Store"
+local Files = require "SecondNature/Map/Files"
 local Json = require "SecondNature/Map/Json"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
@@ -912,7 +912,7 @@ function Memory.loadJob()
             return false
         end
         if i <= #order then
-            if not step then step, out = Store.loadJob(order[i], ACCEPT[order[i]]) end
+            if not step then step, out = Files.loadJob(order[i], ACCEPT[order[i]]) end
             if step() then taking, t, step = out.rows or {}, 1, nil end
             return false
         end
@@ -920,7 +920,7 @@ function Memory.loadJob()
             if probe >= 80 * 80 then probe = nil return false end
             local key = tostring(probe % 80) .. "_" .. tostring(math.floor(probe / 80))
             probe = probe + 1
-            if not cellNamed[key] and Store.exists("seen-" .. key) then
+            if not cellNamed[key] and Files.exists("seen-" .. key) then
                 cellNamed[key] = true
                 seenCells[#seenCells + 1] = key
             end
@@ -998,7 +998,7 @@ function Memory.loadJob()
         cell, fileCell = {}, key
         Memory.cells[key] = cell
         Memory.cellNames[key] = true
-        step, out = Store.loadJob("seen-" .. key, restored)
+        step, out = Files.loadJob("seen-" .. key, restored)
         return false
     end
 end
@@ -1127,7 +1127,7 @@ function Memory.saveJob(frozen)
                         end
                         if all then Memory.dirty = false end
                     end
-                elseif Store.readOnly or Store.blocked[current] then
+                elseif out.readOnly or out.blocked then
                     -- Not written because it may not be (a newer version's file, or one that could not be put aside, which the
                     -- store has said): not a cut that did not reach the disk, so not a gap at every load. It stays marked.
                     result.blocked = result.blocked + 1
@@ -1213,7 +1213,7 @@ function Memory.saveJob(frozen)
                 if held then key, first, held = heldKey, heldValue, false else key, first = iter(walk, ctl) end
                 if key == nil then
                     state.kept[current] = nil
-                    step, out = Store.saveJob(current, lines, nil, true)
+                    step, out = Files.saveJob(current, lines, nil, true)
                     lines = nil
                     n = n + 1
                     budget, result.work = budget - 1, result.work + 1

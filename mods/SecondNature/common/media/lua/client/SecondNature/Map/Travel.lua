@@ -10,15 +10,7 @@ local Travel = { fuel = {}, eta = nil, dirty = false,
     -- The trip whose legs are being added up, as { trip, e, a, legs }: expected and actual seconds.
     pending = nil,
     -- How the intervals shown for trips not yet driven did: { n, hit }, held-out, newest forty.
-    cover = { n = 0, hit = 0 },
-    -- What was kept before trips were told apart from legs: per-leg samples, kept as they were and not used.
-    legacy = nil,
-    -- The rows of the estimate as 2.3.1 and earlier made it (per-trip statistics, the intervals' coverage and a trip
-    -- waiting), as they were read: kept exactly, written back exactly, and never used. The estimate now counts the speed
-    -- of each road (Route.timeOf), so what was learned against the plain one is another kind of number; an older version
-    -- reads and writes these rows as its own. The statistics of this estimate are in a file of their own
-    -- (Travel.Road, "roadtravel"), which an older version does not read.
-    kept = {} }
+    cover = { n = 0, hit = 0 } }
 
 Travel.CAP = 50
 -- Bumped whenever fuel statistics change (learned or loaded): what a priced route is cached against (Vehicles.assess).
@@ -259,45 +251,36 @@ function Travel.reset() Travel.load({}) end
 
 local function offRow(key, o) return { t = "off", key = key, n = o.n, x = o.x, y = o.y, dismissed = o.dismissed } end
 local function fuelRow(key, s) return { t = "fuel", key = key, n = s.n, mean = s.mean, m2 = s.m2 } end
--- The same rows as a job for the periodic save (Files.rowsJob): step, and a table that then holds `rows`. What an older version wrote and the
--- estimate of plain distance are a few rows, added at the end.
+-- The same rows as a job for the periodic save (Files.rowsJob): step, and a table that then holds `rows`.
 function Travel.rowsJob()
-    local step, out = require("SecondNature/Map/Files").rowsJob({ { tbl = Travel.offs, make = offRow }, { tbl = Travel.fuel, make = fuelRow } })
-    return function()
-        if not step() then return false end
-        local rows = out.rows
-        if Travel.legacy then rows[#rows + 1] = { t = "eta", n = Travel.legacy.n, mean = Travel.legacy.mean, m2 = Travel.legacy.m2 } end
-        for _, row in ipairs(Travel.kept) do rows[#rows + 1] = row end
-        return true
-    end, out
+    return require("SecondNature/Map/Files").rowsJob({ { tbl = Travel.offs, make = offRow }, { tbl = Travel.fuel, make = fuelRow } })
 end
 function Travel.rows()
     local rows = {}
     for key, o in pairs(Travel.offs) do rows[#rows + 1] = offRow(key, o) end
     for key, s in pairs(Travel.fuel) do rows[#rows + 1] = fuelRow(key, s) end
-    if Travel.legacy then rows[#rows + 1] = { t = "eta", n = Travel.legacy.n, mean = Travel.legacy.mean, m2 = Travel.legacy.m2 } end
-    -- What an older version wrote of the estimate: as it was.
-    for _, row in ipairs(Travel.kept) do rows[#rows + 1] = row end
     return rows
 end
 
 local function finite(v) return require("SecondNature/Core/Lang/Num").finite(v) end
 local function ok(row) return type(row.n) == "number" and row.n == math.floor(row.n) and row.n >= 0 and row.n <= Travel.CAP and finite(row.mean) and finite(row.m2) and row.m2 >= 0 end
--- For Store.load: a row that makes no sense is set aside, not dropped.
+-- For Files.load: a row that makes no sense is set aside, not dropped.
 function Travel.accept(row)
     if row.t == "fuel" and type(row.key) == "string" and ok(row) and row.mean >= 0 then return row end
+    if row.t == "off" and type(row.key) == "string" and finite(row.n) and finite(row.x) and finite(row.y) then return row end
+    return nil
+end
+-- A row of the road estimate (Travel.Road).
+local function roadRow(row)
     -- A log ratio past 5 is a leg 150 times longer or shorter than expected: not a reading.
-    if row.t == "eta" and ok(row) and math.abs(row.mean) <= 5 and (row.by == nil or row.by == "trip") then return row end
-    -- A row of another estimator's (a marker this version does not know): kept as it is, never read as ours.
-    if row.t == "eta" and type(row.by) == "string" and row.by ~= "trip" then return row end
+    if row.t == "eta" and row.by == "trip" and ok(row) and math.abs(row.mean) <= 5 then return row end
     if row.t == "pending" and type(row.trip) == "string" and finite(row.e) and row.e > 0 and finite(row.a) and row.a > 0 and finite(row.legs) and row.legs >= 1 then return row end
     if row.t == "cover" and finite(row.n) and row.n >= 0 and row.n <= Travel.COVER and finite(row.hit) and row.hit >= 0 and row.hit <= row.n then return row end
-    if row.t == "off" and type(row.key) == "string" and finite(row.n) and finite(row.x) and finite(row.y) then return row end
     return nil
 end
 function Travel.load(rows)
     Travel.version = Travel.version + 1
-    Travel.fuel, Travel.eta, Travel.offs, Travel.pending, Travel.legacy, Travel.kept = {}, nil, {}, nil, nil, {}
+    Travel.fuel, Travel.eta, Travel.offs, Travel.pending = {}, nil, {}, nil
     Travel.cover = { n = 0, hit = 0 }
     local contexts = 0
     for _, row in ipairs(rows or {}) do
@@ -307,36 +290,24 @@ function Travel.load(rows)
         if row.t == "fuel" and type(row.key) == "string" and ok(row) and contexts < Travel.CONTEXTS then
             Travel.fuel[row.key] = { n = row.n, mean = row.mean, m2 = row.m2 }
             contexts = contexts + 1
-        elseif row.t == "eta" and ok(row) and row.by == nil then
-            -- From before trips were told apart from legs, the samples were legs, not independent of each other, and
-            -- are only kept.
-            Travel.legacy = { n = row.n, mean = row.mean, m2 = row.m2 }
-        elseif (row.t == "eta" or row.t == "pending" or row.t == "cover") and Travel.accept(row) then
-            -- The estimate of plain distance, as an older version learned it: kept as read, not used.
-            Travel.kept[#Travel.kept + 1] = row
         end
     end
     Travel.dirty = false
 end
 
 -- The statistics of the estimate that counts the speed of each road: a file of its own ("roadtravel", Game.KEPT), a row
--- of the same shapes (`eta` by trip, `cover`, `pending`). An older version has no such file and leaves it alone, as
--- this version leaves the rows an older one wrote (Travel.kept). Read after the main file, which clears them.
+-- of the shapes `eta` by trip, `cover` and `pending`. Read after the main file, which clears them.
 Travel.Road = { dirty = false }
-function Travel.Road.accept(row)
-    if row.t == "eta" and row.by == "trip" then return Travel.accept(row) end
-    if row.t == "pending" or row.t == "cover" then return Travel.accept(row) end
-    return nil
-end
+function Travel.Road.accept(row) return roadRow(row) end
 function Travel.Road.load(rows)
     Travel.eta, Travel.pending = nil, nil
     Travel.cover = { n = 0, hit = 0 }
     for _, row in ipairs(rows or {}) do
         if row.t == "eta" and row.by == "trip" and ok(row) then Travel.eta = { n = row.n, mean = row.mean, m2 = row.m2 }
-        elseif row.t == "pending" and Travel.accept(row) then
+        elseif row.t == "pending" and roadRow(row) then
             -- `seeded`: a leg of it was expected with the prior pace, so it ends as no sample, also after a restart.
             Travel.pending = { trip = row.trip, e = row.e, a = row.a, legs = row.legs, seeded = row.seeded == true or nil }
-        elseif row.t == "cover" and Travel.accept(row) then Travel.cover = { n = row.n, hit = row.hit } end
+        elseif row.t == "cover" and roadRow(row) then Travel.cover = { n = row.n, hit = row.hit } end
     end
     Travel.Road.dirty = false
 end
@@ -347,22 +318,11 @@ function Travel.Road.rows()
     if Travel.cover.n > 0 then rows[#rows + 1] = { t = "cover", n = Travel.cover.n, hit = Travel.cover.hit } end
     return rows
 end
--- An older version ran since the road estimate's file was written (the preferences are without the road pace it keeps): a trip
--- waiting in it may have been driven on by that version, which this one never saw, so it is not known to be whole and ends
--- as no sample. The file is written again with the mark. Returns the trip's name, or nil when none was waiting.
-function Travel.Road.olderRan()
-    local waiting = Travel.pending
-    if not waiting then return nil end
-    waiting.seeded = true
-    Travel.Road.dirty = true
-    return waiting.trip
-end
 function Travel.Road.reset() Travel.Road.load({}) end
 
 -- Fuel per tile of a vehicle context on one class of road (TEL-05), learned beside Travel.fuel from the same drives but not in
 -- the same way. Kept in a file of its own ("roadfuel", Game.KEPT) a row each, `{ t = "fuel", key = context .. "|road:" .. class,
--- n, mean, m2 }`, which an older version does not know and leaves alone, so what it keeps of the contexts is untouched by these
--- (and never crowded out of its own limit by them).
+-- n, mean, m2 }`; the contexts of Travel.fuel are not crowded out of their own limit by these.
 --
 -- The unit of the statistic is the drive, not the sample: one long drive on one road gives many samples that are not independent
 -- of each other (the same driver, the same traffic and weather), and fed one by one they would let that drive stand for all the
@@ -370,7 +330,7 @@ function Travel.Road.reset() Travel.Road.load({}) end
 -- tiles, in the running mean and spread; `n` is the number of drives. A drive is what Vehicles counts (`Vehicles.driveNo`: it
 -- ends when the player leaves the vehicle or the vehicle stands still for Vehicles.STOP seconds). The drive in progress is `cur`;
 -- it counts as the last of the drives when a rate is asked for (RoadFuel.get) or written (rows), and is closed into the mean when
--- a sample of another drive comes. Travel.fuel, which an older version reads and writes, stays as it was: a value for each sample.
+-- a sample of another drive comes. Travel.fuel stays a value for each sample.
 -- A class is not used for an estimate until it has Travel.ROAD_DRIVES drives (Travel.priceRoute).
 --
 -- At most ROAD_CONTEXTS of them. When one more is wanted the least recently learned is let go, and the add says which, for the

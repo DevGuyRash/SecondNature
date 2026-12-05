@@ -1,4 +1,4 @@
--- Why a result is on the list (PRD QRY-08): for every condition of the query, what it
+-- Why a result is on the list: for every condition of the query, what it
 -- matched; the evidence class of the result; and how long ago it was seen, where that is
 -- known. Plain Lua: `say(key, ...)` is the translation (UI_SecondNature_map_<key>) and `ago(hours)`
 -- the way a span is written, so tests can stand in for the game's.

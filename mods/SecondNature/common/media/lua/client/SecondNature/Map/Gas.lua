@@ -1,7 +1,6 @@
 -- Gas stations near the route still to go, and what is known of their pumps.
 --
--- Where the game has fuel pumps, from what the engine and the index hold (read from the engine,
--- see docs/developing.md):
+-- Where the game has fuel pumps, from what the engine and the index hold (read from the engine):
 --   a station is a building with a room of a kind the game names for one (Names.categories, the
 --   "Gas station" kind), from the index, loaded or not;
 --   a pump is an object whose sprite has the property `fuelAmount` (what IsoObject.getPipedFuelAmount
@@ -24,7 +23,7 @@
 -- It is a job in steps, each a count of units, a unit being about 300 Lua VM instructions (counted with
 -- debug.sethook: 16 points taken in about 2,400, 16 blocks' boxes about 350, a block of 32 segments
 -- measured about 1,800), so a step costs about the same wherever it lands and none grows with the
--- length of the line (tests/spec/route_fuel_dusk.lua counts the busiest step at 800, 4,000 and 12,000 points):
+-- length of the line (tests/map/route_fuel_dusk.lua counts the busiest step at 800, 4,000 and 12,000 points):
 --   the line is taken in a few points at a time, with its length so far and a box for every block of
 --   32 segments;
 --   a station is measured by the distance to every block's box, then exactly in the nearest block and

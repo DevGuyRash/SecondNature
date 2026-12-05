@@ -15,7 +15,7 @@
 --              without the mod), "unsynced" (a container's contents never arrived) or "world" (the
 --              world was generated differently, so the old baseline no longer applies). A gap of an "unrecorded"
 --              kind may have a `cause` of "unsaved": the file was older than the container memory (Rounds), said
---              in words of its own; versions that do not know the field read it as any such gap.
+--              in words of its own.
 -- In multiplayer a change and a transform also say what this client saw of other players between the
 -- two visits (`others`, from Others.near): "seen" (one was in or near the building: possibly theirs),
 -- "unseen" (none seen, which does not rule one out) or "lost" (what was seen then was let go). Single
@@ -43,14 +43,7 @@ function Journal.prune(now, days)
     for _, e in ipairs(Journal.entries) do
         if not days or now - e.at <= days * 24 then keep[#keep + 1] = e end
     end
-    -- Gaps shown from unsaved.txt (transient) are not entries of the journal: they do not count
-    -- toward MOST, and never push a real entry out.
-    local real = 0
-    for _, e in ipairs(keep) do if not e.transient then real = real + 1 end end
-    local i = 1
-    while real > Journal.MOST and keep[i] do
-        if keep[i].transient then i = i + 1 else table.remove(keep, i) real = real - 1 end
-    end
+    while #keep > Journal.MOST do table.remove(keep, 1) end
     if #keep ~= #Journal.entries then
         Journal.entries = keep
         Journal.dirty = true
@@ -131,26 +124,16 @@ Journal.GAP_HOURS = 1
 -- which incident it is of (a string, made by the caller to be unique to one: round numbers start again when a ledger is
 -- lost, so it holds the hour too). One of that name already there is widened to this span, never added again; the
 -- journal is marked changed when it was. A gap of another name is never taken over, whatever its span: it is another
--- incident and gets an entry of its own. A gap with no name (one an older version wrote the row of without the field) of
--- the same span and cause is the same incident: it is given the name.
+-- incident and gets an entry of its own.
 function Journal.gapOf(info, now, days)
     for _, e in ipairs(Journal.entries) do
-        if e.kind == "gap" and e.of == info.of and not e.transient then
+        if e.kind == "gap" and e.of == info.of then
             local since, at = math.min(e.since, info.since), math.max(e.at, info.at)
             if since ~= e.since or at ~= e.at then
                 e.since, e.at = since, at
                 Journal.dirty = true
                 Journal.version = Journal.version + 1
             end
-            return e
-        end
-    end
-    for _, e in ipairs(Journal.entries) do
-        if e.kind == "gap" and e.of == nil and not e.transient and not e.key and e.why == info.why and e.cause == info.cause
-            and math.abs(e.since - info.since) < 1e-6 and math.abs(e.at - info.at) < 1e-6 then
-            e.of = info.of
-            Journal.dirty = true
-            Journal.version = Journal.version + 1
             return e
         end
     end
@@ -175,7 +158,7 @@ function Journal.gap(info, now, days)
             return e
         end
     end
-    return push({ kind = "gap", of = info.of, at = info.at, since = info.since, why = info.why, key = info.key, x = info.x, y = info.y, z = info.z, name = info.name, cause = info.cause, transient = info.transient }, now, days)
+    return push({ kind = "gap", of = info.of, at = info.at, since = info.since, why = info.why, key = info.key, x = info.x, y = info.y, z = info.z, name = info.name, cause = info.cause }, now, days)
 end
 
 -- A session starts: the world age this client last stamped on the world's record, and now.
@@ -277,9 +260,7 @@ end
 function Journal.rows()
     local rows = {}
     for _, e in ipairs(Journal.entries) do
-        -- A gap shown from unsaved.txt (a 2.3.x file, see Game.KEPT) is not written here: it comes back from that
-        -- file at each load, and 2.3.0 would not know its kind.
-        if not e.transient then rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why, cause = e.cause, others = e.others, of = e.of } end
+        rows[#rows + 1] = { t = e.kind or "change", at = e.at, since = e.since, key = e.key, x = e.x, y = e.y, z = e.z, name = e.name, added = e.added, removed = e.removed, became = e.became, why = e.why, cause = e.cause, others = e.others, of = e.of }
     end
     for _, r in ipairs(Journal.reminders) do rows[#rows + 1] = { t = "remind", id = r.id, name = r.name, x = r.x, y = r.y, due = r.due, text = r.text, told = r.told } end
     return rows
@@ -289,7 +270,7 @@ local function reminderOf(row)
     return row.t == "remind" and num(row.id) and num(row.x) and num(row.y) and num(row.due) and type(row.name) == "string"
 end
 
--- For Store.load: a row that makes no sense is set aside, not dropped.
+-- For Files.load: a row that makes no sense is set aside, not dropped.
 function Journal.accept(row)
     if entryOf(row) or reminderOf(row) then return row end
     return nil

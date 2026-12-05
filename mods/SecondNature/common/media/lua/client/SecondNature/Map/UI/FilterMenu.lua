@@ -2,19 +2,36 @@
 -- of each condition in use (remove, leave out, either this or the one before, change).
 -- Each choice is turned into query text and goes through the same parser as typing
 -- (Query.add), so clicking and typing always mean the same and show the same text.
+-- The lists are entries of the core's UI/Menu (`id, label, icon, when, run, children`); a typed value is asked with the core's
+-- dialog on the screen of the player the menu was opened for (`ctx.playerIndex`).
 local Query = require "SecondNature/Map/Query"
 local Places = require "SecondNature/Map/Places"
 local Route = require "SecondNature/Map/Route"
-local Ask = require "SecondNature/Map/UI/Ask"
-local Theme = require "SecondNature/Map/UI/Theme"
+local Kit = require "SecondNature/Core/UI/Kit"
+local Words = require "SecondNature/Map/Words"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Game = require "SecondNature/Map/Game"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Text = require "SecondNature/Core/Lang/Text"
-local t = Theme.t
+local t = Words.t
 
 local FilterMenu = {}
+
+-- A value typed by the player: asked in a dialog of the core's, on the screen of the player whose menu it was.
+local function ask(ctx, intent, text, fn, default)
+    return Kit.ask({ intent = intent, module = "map", text = text, default = default or "", player = ctx and ctx.playerIndex, longest = 200, ok = fn })
+end
+
+-- The icon of each kind of choice (the game's own map glyphs, registered by Targets.install; names of Menu.icons for the
+-- general meanings). No two rows of one menu share one: the core's menu would give the second a step of its ladder.
+local ICON = { kind = "map_asterisk", cat = "map_columns", mod = "map_gears", evidence = "map_eye", fresh = "map_sun", state = "map_lightbulb",
+    detour = "map_arrowsoutheast", region = "map_waves", access = "map_door", floor = "map_ladder", makes = "map_hammer", needs = "map_wrench",
+    ["in"] = "map_lock", seen = "map_checkmark", saved = "map_star", age = "map_moon", weight = "map_anvil", count = "map_triangle",
+    along = "map_arroweast", tag = "map_diamond", folder = "map_tent", source = "map_book", unknown = "map_question", words = "map_bird",
+    any = "map_satellite", building = "map_skyscraper", room = "map_bed", container = "map_key", area = "map_target", trip = "map_steeringwheel",
+    typed = "Item_Pencil" }
+FilterMenu.ICON = ICON
 
 -- Sizes of an area offered as choices, in tiles.
 FilterMenu.RADII = { 50, 100, 250, 500 }
@@ -105,7 +122,7 @@ function FilterMenu.add(tree, job, apply)
         apply(out)
         return text
     end
-    local function row(id, label, text) return { id = id, label = label, run = function() return adding(text) end } end
+    local function row(id, label, text, icon) return { id = id, label = label, icon = icon, run = function() return adding(text) end } end
     -- A field a result has one value of (one kind, one category): a second value widens
     -- it (kind:item,place) rather than asking for both, which nothing could be.
     local SINGLE = { kind = true, cat = true, mod = true, folder = true, source = true, evidence = true, fresh = true, state = true, region = true, detour = true, access = true }
@@ -117,9 +134,9 @@ function FilterMenu.add(tree, job, apply)
         end }
     end
     -- A value typed by the player, for a field and how it compares.
-    local function typed(id, label, ask, make)
-        return { id = id, label = label, run = function()
-            Ask.text("filter." .. id, ask, "", function(v)
+    local function typed(id, label, question, make, icon)
+        return { id = id, label = label, icon = icon, run = function(ctx)
+            ask(ctx, "filter." .. id, question, function(v)
                 local text = make(v)
                 local ok = text and adding(text)
                 if not ok then
@@ -143,15 +160,15 @@ function FilterMenu.add(tree, job, apply)
         return out
     end
     local rows = {}
-    rows[#rows + 1] = { id = "kind", label = t("flt_kind"), children = function()
+    rows[#rows + 1] = { id = "kind", label = t("flt_kind"), icon = ICON.kind, children = function()
         return listed("kind", FilterMenu.KINDS, function(k) return t("kind_" .. k) end)
     end }
-    rows[#rows + 1] = { id = "cat", label = t("flt_cat"), children = function()
+    rows[#rows + 1] = { id = "cat", label = t("flt_cat"), icon = ICON.cat, children = function()
         local r = listed("cat", sortedKeys(facets.cat), function(c) return (job.labels and job.labels[c]) or c end)
         r[#r + 1] = typed("catTyped", t("flt_typed"), t("flt_catAsk"), function(v) return term("cat", v) end)
         return r
     end }
-    rows[#rows + 1] = { id = "mod", label = t("flt_mod"), children = function()
+    rows[#rows + 1] = { id = "mod", label = t("flt_mod"), icon = ICON.mod, children = function()
         local r = listed("mod", sortedKeys(facets.mod), function(m) return m end)
         r[#r + 1] = typed("modTyped", t("flt_typed"), t("flt_modAsk"), function(v) return term("mod", v) end)
         return r
@@ -170,14 +187,14 @@ function FilterMenu.add(tree, job, apply)
         return all
     end
     local function facet(field, title, fixed, labelOf)
-        return { id = field, label = title, children = function()
+        return { id = field, label = title, icon = ICON[field], children = function()
             local counts = facets[field] or {}
             local r = {}
             for _, v in ipairs(fixed or sortedKeys(openValues(field, counts))) do
                 local n = counts[v]
                 r[#r + 1] = choose(field .. tostring(v), labelOf(v) .. (n and ("  " .. tostring(n)) or ""), field, v)
             end
-            r[#r + 1] = row(field .. "unknown", t("flt_unknown_" .. field) .. (none[field] and ("  " .. tostring(none[field])) or ""), field .. ":?")
+            r[#r + 1] = row(field .. "unknown", t("flt_unknown_" .. field) .. (none[field] and ("  " .. tostring(none[field])) or ""), field .. ":?", ICON.unknown)
             return r
         end }
     end
@@ -187,7 +204,7 @@ function FilterMenu.add(tree, job, apply)
     rows[#rows + 1] = facet("state", t("flt_state"), Query.FIELDS.state.order, function(v) return t("facet_state_" .. v) end)
     -- How far off the route (bands of the distance from the line still to drive), counted over
     -- the results that have a point; with no route there is none to measure.
-    rows[#rows + 1] = { id = "detour", label = t("flt_detour"), when = function() return Route.exists(), "no route" end, children = function()
+    rows[#rows + 1] = { id = "detour", label = t("flt_detour"), icon = ICON.detour, when = function() return Route.exists(), "no route" end, children = function()
         local counts, r = facets.detour or {}, {}
         for _, v in ipairs({ "near", "short", "long", "far" }) do
             local n = counts[v]
@@ -199,28 +216,28 @@ function FilterMenu.add(tree, job, apply)
     -- The ways into a building as seen (doors and windows): one open, or every one seen closed;
     -- the last row finds those none of whose ways in was seen.
     rows[#rows + 1] = facet("access", t("flt_access"), { "open", "closed" }, function(v) return t("facet_access_" .. v) end)
-    rows[#rows + 1] = { id = "floor", label = t("flt_floor"), children = function()
+    rows[#rows + 1] = { id = "floor", label = t("flt_floor"), icon = ICON.floor, children = function()
         local counts, list, r = facets.floor or {}, {}, {}
         for f in pairs(openValues("floor", counts)) do list[#list + 1] = f end
         Sort.sort(list, Sort.lower)
         for _, f in ipairs(list) do
-            r[#r + 1] = { id = "floor" .. tostring(f), label = Theme.floor(f, true) .. (counts[f] and ("  " .. tostring(counts[f])) or ""), checked = function() return Query.hasNumber(tree, "floor", f) end,
+            r[#r + 1] = { id = "floor" .. tostring(f), label = Words.floor(f, true) .. (counts[f] and ("  " .. tostring(counts[f])) or ""), checked = function() return Query.hasNumber(tree, "floor", f) end,
                 run = function() apply(Query.toggleNumber(tree, "floor", f)) return "floor=" .. tostring(f) end }
         end
-        r[#r + 1] = row("floorunknown", t("flt_unknown_floor") .. (none.floor and ("  " .. tostring(none.floor)) or ""), "floor:?")
+        r[#r + 1] = row("floorunknown", t("flt_unknown_floor") .. (none.floor and ("  " .. tostring(none.floor)) or ""), "floor:?", ICON.unknown)
         return r
     end }
-    rows[#rows + 1] = typed("makes", t("flt_makes"), t("flt_makesAsk"), function(v) return term("makes", v) end)
-    rows[#rows + 1] = typed("needs", t("flt_needs"), t("flt_needsAsk"), function(v) return term("needs", v) end)
-    rows[#rows + 1] = typed("in", t("flt_in"), t("flt_inAsk"), function(v) return term("in", v) end)
-    rows[#rows + 1] = row("seen", t("flt_isSeen"), "is:seen")
-    rows[#rows + 1] = row("saved", t("flt_isSaved"), "is:saved")
-    local function numbers(field, presets, ask, unit)
+    rows[#rows + 1] = typed("makes", t("flt_makes"), t("flt_makesAsk"), function(v) return term("makes", v) end, ICON.makes)
+    rows[#rows + 1] = typed("needs", t("flt_needs"), t("flt_needsAsk"), function(v) return term("needs", v) end, ICON.needs)
+    rows[#rows + 1] = typed("in", t("flt_in"), t("flt_inAsk"), function(v) return term("in", v) end, ICON["in"])
+    rows[#rows + 1] = row("seen", t("flt_isSeen"), "is:seen", ICON.seen)
+    rows[#rows + 1] = row("saved", t("flt_isSaved"), "is:saved", ICON.saved)
+    local function numbers(field, presets, question, unit)
         return function()
             local r = {}
             for _, p in ipairs(presets) do r[#r + 1] = row(field .. p[1] .. p[2], p[3], field .. p[1] .. p[2]) end
-            r[#r + 1] = { id = field .. "Between", label = t("flt_between"), run = function()
-                Ask.text("filter." .. field, ask .. " " .. t("flt_betweenAsk"), "", function(v)
+            r[#r + 1] = { id = field .. "Between", label = t("flt_between"), icon = ICON.typed, run = function(ctx)
+                ask(ctx, "filter." .. field, question .. " " .. t("flt_betweenAsk"), function(v)
                     local text = rangeText(field, v)
                     -- Kept together, so it is one chip and stays a range.
                     local out = text and Query.addGroup(tree, text)
@@ -232,32 +249,33 @@ function FilterMenu.add(tree, job, apply)
                 return "asked"
             end }
             for _, cmp in ipairs({ "<", ">" }) do
-                r[#r + 1] = typed(field .. "typed" .. cmp, cmp == "<" and t("flt_under") or t("flt_over"), ask, function(v) return field .. cmp .. (numberWord(v) or "?") .. unit end)
+                r[#r + 1] = typed(field .. "typed" .. cmp, cmp == "<" and t("flt_under") or t("flt_over"), question, function(v) return field .. cmp .. (numberWord(v) or "?") .. unit end,
+                    cmp == "<" and "down" or "up")
             end
             return r
         end
     end
-    rows[#rows + 1] = { id = "age", label = t("flt_age"), children = numbers("age", {
+    rows[#rows + 1] = { id = "age", label = t("flt_age"), icon = ICON.age, children = numbers("age", {
         { "<", "24", t("flt_ageDay") }, { "<", "48", t("flt_age2Days") }, { "<", "168", t("flt_ageWeek") }, { ">", "168", t("flt_ageOld") } }, t("flt_ageAsk"), "") }
-    rows[#rows + 1] = { id = "weight", label = t("flt_weight"), children = numbers("weight", {
+    rows[#rows + 1] = { id = "weight", label = t("flt_weight"), icon = ICON.weight, children = numbers("weight", {
         { "<", "1", t("flt_kgUnder", "1") }, { "<", "5", t("flt_kgUnder", "5") }, { "<", "10", t("flt_kgUnder", "10") }, { ">", "10", t("flt_kgOver", "10") } }, t("flt_weightAsk"), "") }
-    rows[#rows + 1] = { id = "count", label = t("flt_count"), children = numbers("seen", {
+    rows[#rows + 1] = { id = "count", label = t("flt_count"), icon = ICON.count, children = numbers("seen", {
         { ">=", "1", t("flt_seenAtLeast", "1") }, { ">=", "2", t("flt_seenAtLeast", "2") }, { ">=", "5", t("flt_seenAtLeast", "5") } }, t("flt_countAsk"), "") }
-    rows[#rows + 1] = { id = "along", label = t("flt_along"), when = function() return Route.exists(), "no route" end, children = numbers("along", {
+    rows[#rows + 1] = { id = "along", label = t("flt_along"), icon = ICON.along, when = function() return Route.exists(), "no route" end, children = numbers("along", {
         { "<", "100", t("flt_within", "100") }, { "<", "200", t("flt_within", "200") }, { "<", "500", t("flt_within", "500") } }, t("flt_alongAsk"), "") }
-    rows[#rows + 1] = { id = "tag", label = t("flt_tag"), when = function() return #Places.list > 0, "no saved places" end, children = function()
+    rows[#rows + 1] = { id = "tag", label = t("flt_tag"), icon = ICON.tag, when = function() return #Places.list > 0, "no saved places" end, children = function()
         local tags, seen = {}, {}
         for _, p in ipairs(Places.list) do for _, tag in ipairs(p.tags or {}) do if not seen[tag] then seen[tag] = true tags[#tags + 1] = tag end end end
         Sort.sort(tags, Sort.lower)
         return listed("tag", tags, function(x) return x end)
     end }
-    rows[#rows + 1] = { id = "folder", label = t("flt_folder"), when = function() return #Places.folders() > 0, "no folders" end, children = function()
+    rows[#rows + 1] = { id = "folder", label = t("flt_folder"), icon = ICON.folder, when = function() return #Places.folders() > 0, "no folders" end, children = function()
         return listed("folder", Places.folders(), function(x) return x end)
     end }
-    rows[#rows + 1] = { id = "source", label = t("flt_source"), when = function() return #require("SecondNature/Map/Packs").list > 0, "no sources" end, children = function()
+    rows[#rows + 1] = { id = "source", label = t("flt_source"), icon = ICON.source, when = function() return #require("SecondNature/Map/Packs").list > 0, "no sources" end, children = function()
         return listed("source", require("SecondNature/Map/Packs").list, function(x) return x end)
     end }
-    rows[#rows + 1] = { id = "unknown", label = t("flt_unknown"), children = function()
+    rows[#rows + 1] = { id = "unknown", label = t("flt_unknown"), icon = ICON.unknown, children = function()
         local r = {}
         for _, f in ipairs({ "cat", "mod", "weight", "age", "evidence", "fresh", "state", "region", "floor", "tag", "access" }) do
             r[#r + 1] = row("unknown" .. f, t("flt_unknown_" .. f), f .. ":?")
@@ -265,7 +283,7 @@ function FilterMenu.add(tree, job, apply)
         end
         return r
     end }
-    rows[#rows + 1] = { id = "words", label = t("flt_words"), children = function()
+    rows[#rows + 1] = { id = "words", label = t("flt_words"), icon = ICON.words, children = function()
         return {
             typed("word", t("flt_word"), t("flt_wordAsk"), function(v)
                 -- Each word on its own, so close spellings count for each; a word that cannot
@@ -276,21 +294,21 @@ function FilterMenu.add(tree, job, apply)
                     else out[#out + 1] = '"' .. w .. '"' end
                 end
                 return #out > 0 and table.concat(out, " ") or nil
-            end),
+            end, ICON.typed),
             typed("exact", t("flt_exact"), t("flt_exactAsk"), function(v)
                 local w = Text.trim((string.gsub(tostring(v), '"', "")))
                 return w ~= "" and ('"' .. w .. '"') or nil
-            end),
+            end, "map_asterisk"),
             typed("leaveOut", t("flt_leaveOut"), t("flt_leaveOutAsk"), function(v)
                 local w = Text.trim((string.gsub(tostring(v), '"', "")))
                 return w ~= "" and ('NOT "' .. w .. '"') or nil
-            end),
-            typed("pattern", t("flt_pattern"), t("flt_patternAsk"), function(v) return "/" .. pattern(v) .. "/" end),
+            end, "stop"),
+            typed("pattern", t("flt_pattern"), t("flt_patternAsk"), function(v) return "/" .. pattern(v) .. "/" end, "map_gears"),
         }
     end }
     -- Every field of the search language, generated from its own list, with every way of
     -- comparing it: nothing that can be typed is out of reach of a click.
-    rows[#rows + 1] = { id = "any", label = t("flt_any"), children = function()
+    rows[#rows + 1] = { id = "any", label = t("flt_any"), icon = ICON.any, children = function()
         local names = {}
         for name in pairs(Query.FIELDS) do names[#names + 1] = name end
         table.sort(names)
@@ -332,13 +350,13 @@ function FilterMenu.add(tree, job, apply)
     end
     local function enough() return parts >= 2, "fewer than two conditions" end
     for _, scope in ipairs({ "building", "room", "container" }) do
-        rows[#rows + 1] = { id = "allof" .. scope, label = t("flt_allOf_" .. scope), when = enough, run = together(scope) }
+        rows[#rows + 1] = { id = "allof" .. scope, label = t("flt_allOf_" .. scope), icon = ICON[scope], when = enough, run = together(scope) }
     end
-    rows[#rows + 1] = { id = "allofarea", label = t("flt_allOf_area"), when = enough, children = function()
+    rows[#rows + 1] = { id = "allofarea", label = t("flt_allOf_area"), icon = ICON.area, when = enough, children = function()
         local r = {}
         for _, n in ipairs(FilterMenu.RADII) do r[#r + 1] = { id = "allofarea" .. n, label = t("flt_tiles", tostring(n)), run = together("area", n) } end
-        r[#r + 1] = { id = "allofareaTyped", label = t("flt_typed"), run = function()
-            Ask.text("filter.area", t("flt_areaAsk"), "", function(v)
+        r[#r + 1] = { id = "allofareaTyped", label = t("flt_typed"), icon = ICON.typed, run = function(ctx)
+            ask(ctx, "filter.area", t("flt_areaAsk"), function(v)
                 local n = tonumber(Text.trim(tostring(v)))
                 local out = n and Query.allOf(tree, "area", n)
                 -- Through the parser, so a size it would not read is refused here too.
@@ -348,7 +366,7 @@ function FilterMenu.add(tree, job, apply)
         end }
         return r
     end }
-    rows[#rows + 1] = { id = "alloftrip", label = t("flt_allOf_trip"), when = function()
+    rows[#rows + 1] = { id = "alloftrip", label = t("flt_allOf_trip"), icon = ICON.trip, when = function()
         if parts < 2 then return false, "fewer than two conditions" end
         return Route.exists(), "no route"
     end, run = together("trip") }
@@ -359,38 +377,38 @@ end
 function FilterMenu.part(tree, part, apply)
     local node = part.node
     local rows = {
-        { id = "remove", label = t("flt_remove"), run = function() apply(Query.without(tree, part.index)) return "removed" end },
-        { id = "negate", label = node.op == "not" and t("flt_want") or t("flt_not"), run = function() apply(Query.negate(tree, part.index)) return "negated" end },
-        { id = "or", label = t("flt_or"), when = function() return part.index > 1, "first condition" end,
+        { id = "remove", label = t("flt_remove"), icon = "close", run = function() apply(Query.without(tree, part.index)) return "removed" end },
+        { id = "negate", label = node.op == "not" and t("flt_want") or t("flt_not"), icon = "stop", run = function() apply(Query.negate(tree, part.index)) return "negated" end },
+        { id = "or", label = t("flt_or"), icon = "switch", when = function() return part.index > 1, "first condition" end,
             run = function() apply(Query.orPrevious(tree, part.index)) return "or" end },
-        { id = "group", label = t("flt_group"), when = function() return part.index > 1, "first condition" end,
+        { id = "group", label = t("flt_group"), icon = "fold", when = function() return part.index > 1, "first condition" end,
             run = function() apply(Query.groupPrevious(tree, part.index)) return "group" end },
-        { id = "split", label = t("flt_split"), when = function() return node.op == "or", "not an either" end,
+        { id = "split", label = t("flt_split"), icon = "unfold", when = function() return node.op == "or", "not an either" end,
             run = function() apply(Query.splitOr(tree, part.index)) return "split" end },
-        { id = "ungroup", label = t("flt_ungroup"), when = function() return node.op == "and" and #node.list > 1, "not kept together" end,
+        { id = "ungroup", label = t("flt_ungroup"), icon = "separate", when = function() return node.op == "and" and #node.list > 1, "not kept together" end,
             run = function() apply(Query.splitOr(tree, part.index)) return "ungrouped" end },
     }
     -- A range (one field, at least and at most) is changed as a range.
     local a, b = node.op == "and" and node.list[1], node.op == "and" and node.list[2]
     if a and b and #node.list == 2 and a.op == "cmp" and b.op == "cmp" and a.field == b.field and a.cmp == ">=" and b.cmp == "<=" then
-        rows[#rows + 1] = { id = "changeRange", label = t("flt_changeRange"), run = function()
-            Ask.text("filter.change", t("flt_changeAsk", a.field) .. " " .. t("flt_betweenAsk"), tostring(a.value) .. " to " .. tostring(b.value), function(v)
+        rows[#rows + 1] = { id = "changeRange", label = t("flt_changeRange"), icon = "settings", run = function(ctx)
+            ask(ctx, "filter.change", t("flt_changeAsk", a.field) .. " " .. t("flt_betweenAsk"), function(v)
                 local text = rangeText(a.field, v)
                 local out = text and Query.replace(tree, part.index, "(" .. text .. ")")
                 if out then apply(out) else
                     log:warn("filter", { what = "range not read", field = a.field, typed = v })
                     Game.tell("filterBad")
                 end
-            end)
+            end, tostring(a.value) .. " to " .. tostring(b.value))
             return "asked"
         end }
     end
     if node.op == "cmp" then
-        rows[#rows + 1] = { id = "change", label = t("flt_change"), run = function()
-            Ask.text("filter.change", t("flt_changeAsk", node.field), tostring(node.value), function(v)
+        rows[#rows + 1] = { id = "change", label = t("flt_change"), icon = "map_wrench", run = function(ctx)
+            ask(ctx, "filter.change", t("flt_changeAsk", node.field), function(v)
                 local out = Query.replace(tree, part.index, node.field .. node.cmp .. (numberWord(v) or "?"))
                 if out then apply(out) else Game.tell("filterBad") end
-            end)
+            end, tostring(node.value))
             return "asked"
         end }
     end
@@ -401,10 +419,10 @@ end
 -- area, or one part taken out.
 function FilterMenu.allOf(tree, apply)
     local function now(scope, radius) return Query.allOf(Query.unAllOf(tree), scope, radius) end
-    local rows = { { id = "plain", label = t("flt_allOfUndo"), run = function() apply(Query.unAllOf(tree)) return "plain" end } }
+    local rows = { { id = "plain", label = t("flt_allOfUndo"), icon = "back", run = function() apply(Query.unAllOf(tree)) return "plain" end } }
     for _, scope in ipairs({ "building", "room", "container", "area", "trip" }) do
         if scope ~= tree.scope then
-            rows[#rows + 1] = { id = "scope" .. scope, label = t("flt_allOf_" .. scope), when = function()
+            rows[#rows + 1] = { id = "scope" .. scope, label = t("flt_allOf_" .. scope), icon = ICON[scope], when = function()
                 if scope == "trip" then return Route.exists(), "no route" end
                 return true
             end, run = function() apply(now(scope, tree.radius)) return scope end }

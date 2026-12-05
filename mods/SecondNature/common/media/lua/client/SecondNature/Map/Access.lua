@@ -427,7 +427,7 @@ function Access.accept(row)
     return row
 end
 
--- The rows as Store.loadJob gives them, each already taken by Access.accept (a line a step):
+-- The rows as Files.loadJob gives them, each already taken by Access.accept (a line a step):
 -- nothing is parsed again here, so a whole world's worth goes in at once. A row without its
 -- time (`at`) has it worked out from its ways.
 function Access.load(rows)

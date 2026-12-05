@@ -5,6 +5,7 @@
 -- kind = item | place | street | saved | vehicle | route | building | room | container | fixture
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Picked = { list = {}, byKey = {}, version = 0, snapshot = nil, clears = 0, cleared = nil }
@@ -36,7 +37,7 @@ function Picked.count() return #Picked.list end
 
 local function changed(what, n)
     Picked.version = Picked.version + 1
-    log:event("picked" .. what, { count = n, total = #Picked.list })
+    log:event("picked." .. what, { count = n, total = #Picked.list })
     if Picked.onChange then Picked.onChange() end
 end
 
@@ -82,7 +83,7 @@ end
 -- Clearing keeps the list once, so it can be brought back.
 function Picked.clear()
     local n = #Picked.list
-    if n > 0 then Picked.cleared = { list = Picked.list, snapshot = Picked.snapshot, at = getTimestampMs and getTimestampMs() or 0 } end
+    if n > 0 then Picked.cleared = { list = Picked.list, snapshot = Picked.snapshot, at = Clock.wallMs() } end
     Picked.list, Picked.byKey, Picked.snapshot = {}, {}, nil
     Picked.clears = Picked.clears + 1
     changed("cleared", n)
@@ -95,7 +96,7 @@ function Picked.bringBack()
     local n = 0
     for _, e in ipairs(was.list) do if put(e) then n = n + 1 end end
     Picked.snapshot = #Picked.list == n and was.snapshot or nil
-    changed("brought back", n)
+    changed("restored", n)
     return n
 end
 

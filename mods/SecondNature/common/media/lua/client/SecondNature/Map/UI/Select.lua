@@ -1,5 +1,8 @@
 -- What the player is looking at. The dock shows it and the map pins it. Answers take a
 -- few frames; sel.ready and sel.version say when they have arrived.
+-- A pin is { target, color (a palette colour { r, g, b, a }), label?, seen?, row? }. Whose position the answers are worked out
+-- from is `Select.playerNum` (the player whose map or card asked; the route's follower, else the player at the controls, when
+-- none is set). `Select.install()` puts the slots in that the game's index calls (nothing is put in at load).
 local Search = require "SecondNature/Map/Search"
 local World = require "SecondNature/Map/World"
 local Loot = require "SecondNature/Map/Loot"
@@ -9,7 +12,8 @@ local Work = require "SecondNature/Core/Runtime/Work"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Targets = require "SecondNature/Map/UI/Targets"
-local Theme = require "SecondNature/Map/UI/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Words = require "SecondNature/Map/Words"
 local Picked = require "SecondNature/Map/Picked"
 local Places = require "SecondNature/Map/Places"
 local Memory = require "SecondNature/Map/Memory"
@@ -17,7 +21,21 @@ local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Options = require "SecondNature/Map/Options"
-local Select = { current = nil, pins = {} }
+local Body = require "SecondNature/Core/Body/Body"
+local t = Words.t
+local Select = { current = nil, pins = {}, playerNum = nil }
+
+-- The local player's character of that number (a map, a card and a menu belong to one), nil when there is none.
+function Select.characterOf(num)
+    if num == nil then return nil end
+    for body in Body.locals() do
+        if body.num == num then return body.character end
+    end
+    return nil
+end
+
+-- The character answers are worked out for: the player of `Select.playerNum`, nil when none is set.
+function Select.character() return Select.characterOf(Select.playerNum) end
 
 -- The place a picked entry stands for, or nil for things that are not in one place
 -- (an item, a kind of room, a saved route).
@@ -74,17 +92,17 @@ local function pickedJob(entries, x, y, accept)
         out[#out + 1] = found
         found.target = Select.resolve(e)
         if found.target then
-            found.pins[1] = { target = found.target, color = Theme.accent }
+            found.pins[1] = { target = found.target, color = Targets.pinColor() }
         elseif e.kind == "item" and Items.byType[e.id] then
             inner = Search.whereJob(Items.byType[e.id], x, y, accept, 3)
             take = function(job)
-                for k, row in ipairs(job.result.seen) do if k <= 2 then found.pins[#found.pins + 1] = { target = Targets.container(row.record), color = Theme.good } end end
-                for _, row in ipairs(job.result.likely) do found.pins[#found.pins + 1] = { target = Targets.building(row.building), color = Theme.accent } end
+                for k, row in ipairs(job.result.seen) do if k <= 2 then found.pins[#found.pins + 1] = { target = Targets.container(row.record), color = Theme.colors.good } end end
+                for _, row in ipairs(job.result.likely) do found.pins[#found.pins + 1] = { target = Targets.building(row.building), color = Targets.pinColor() } end
             end
             return false
         elseif e.kind == "place" then
             inner = World.withRoomsJob({ e.id }, x, y, 3, accept)
-            take = function(job) for _, row in ipairs(job.list) do found.pins[#found.pins + 1] = { target = Targets.building(row.building), color = Theme.accent } end end
+            take = function(job) for _, row in ipairs(job.list) do found.pins[#found.pins + 1] = { target = Targets.building(row.building), color = Targets.pinColor() } end end
             return false
         end
         i = i + 1
@@ -214,14 +232,14 @@ local function pinsFor(sel)
         local most = mostPins()
         for i, row in ipairs(sel.where.seen) do
             if i > most then break end
-            pins[#pins + 1] = { target = Targets.container(row.record), color = Theme.good, label = "x" .. tostring(row.count), seen = true }
+            pins[#pins + 1] = { target = Targets.container(row.record), color = Theme.colors.good, label = "x" .. tostring(row.count), seen = true }
         end
         for i, row in ipairs(sel.where.likely) do
             if #pins >= most then break end
-            pins[#pins + 1] = { target = Targets.building(row.building), color = Theme.accent, row = row }
+            pins[#pins + 1] = { target = Targets.building(row.building), color = Targets.pinColor(), row = row }
         end
     elseif sel.kind == "rooms" and sel.list then
-        for i = 1, math.min(#sel.list, mostPins()) do pins[#pins + 1] = { target = Targets.building(sel.list[i].building), color = Theme.accent } end
+        for i = 1, math.min(#sel.list, mostPins()) do pins[#pins + 1] = { target = Targets.building(sel.list[i].building), color = Targets.pinColor() } end
     elseif sel.kind == "picked" and sel.found then
         -- What the setting leaves out is counted, for the card to say.
         sel.unpinned = 0
@@ -235,7 +253,7 @@ local function pinsFor(sel)
             if taken < #found.pins then sel.unpinned = sel.unpinned + 1 end
         end
     elseif sel.kind == "target" and sel.target.kind ~= "stop" then
-        pins[1] = { target = sel.target, color = Theme.accent }
+        pins[1] = { target = sel.target, color = Targets.pinColor() }
     end
     return pins
 end
@@ -284,7 +302,7 @@ end
 local function build(sel, done)
     -- Asked again before it was answered, it still does what was wanted of the first.
     sel.after = done or sel.after
-    local x, y = Game.position()
+    local x, y = Game.position(Select.character())
     local step, finish
     local accept = Game.discovered()
     if sel.kind == "item" then
@@ -356,12 +374,12 @@ function Select.rooms(title, rooms, icon, regions, done, keep)
     if type(regions) == "function" then regions, done = nil, regions end
     Select.set({ kind = "rooms", title = title, rooms = rooms, icon = icon, regions = regions, keep = keep }, "rooms", done)
 end
-function Select.memory() Select.set({ kind = "memory", title = Theme.t("memory") }, "memory") end
-function Select.picked() Select.set({ kind = "picked", title = Theme.t("picked") }, "picked") end
-function Select.compare() Select.set({ kind = "compare", title = Theme.t("compare") }, "compare") end
+function Select.memory() Select.set({ kind = "memory", title = t("memory") }, "memory") end
+function Select.picked() Select.set({ kind = "picked", title = t("picked") }, "picked") end
+function Select.compare() Select.set({ kind = "compare", title = t("compare") }, "compare") end
 function Select.target(target) Select.set({ kind = "target", title = target.name, target = target }, "target") end
 -- What a panel that has nothing to show yet says.
-function Select.waitText(sel) return Theme.t(sel.failed and "searchFailed" or "working") end
+function Select.waitText(sel) return t(sel.failed and "searchFailed" or "working") end
 -- What is cleared is not gone back to either.
 function Select.clear()
     Select.last = nil
@@ -382,7 +400,7 @@ end
 -- The index is being read again (Index, DAT-05): its running job was cancelled, and what was worked
 -- out from the old data is not shown or pinned as if it were current. When it is ready the
 -- selection is worked out again, from its building or item as the new index has it.
-Game.onIndexStale = function()
+local function indexStale()
     local sel = Select.current
     if not sel then return end
     sel.ready, sel.where, sel.list, sel.total, sel.hidden, sel.found, sel.compare, sel.memory, sel.contents = false, nil, nil, nil, nil, nil, nil, nil, nil
@@ -390,7 +408,7 @@ Game.onIndexStale = function()
     log:event("selection.waits", { title = sel.title, kind = sel.kind })
     if Select.onChange then Select.onChange() end
 end
-Game.onIndexFresh = function()
+local function indexFresh()
     local sel = Select.current
     if not sel then return end
     if sel.kind == "target" and sel.target.kind == "building" then
@@ -405,7 +423,14 @@ Game.onIndexFresh = function()
     Select.refresh()
 end
 
-Snap.extra.selection = function()
+-- The slots the game's index calls when it is read again. Called by the module's install (Actions.install), never at load.
+function Select.install()
+    Game.onIndexStale = indexStale
+    Game.onIndexFresh = indexFresh
+end
+
+-- What is selected, for the log: its kind, title and how many pins it has.
+function Select.describe()
     local s = Select.current
     return s and { kind = s.kind, title = s.title, pins = #Select.pins } or nil
 end

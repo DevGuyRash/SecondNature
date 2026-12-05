@@ -2,7 +2,8 @@
 -- the minimap, and answers "what is under the cursor". All of this happens every frame
 -- the map is open, so lines are simplified to what the zoom can show and everything
 -- off screen is left out early.
-local Theme = require "SecondNature/Map/UI/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Words = require "SecondNature/Map/Words"
 local Targets = require "SecondNature/Map/UI/Targets"
 local Select = require "SecondNature/Map/UI/Select"
 local Route = require "SecondNature/Map/Route"
@@ -22,6 +23,49 @@ local MapLayer = { hits = {} }
 
 local SIZE = 22
 local OWN_VEHICLE = { 0.6, 0.85, 1 }
+
+-- The map symbols the game itself ships (media/ui/LootableMaps/map_*.png) are the module's icons: a row, a menu entry or a pin
+-- asks for one by its name through Theme.icon, which finds it through the stock fallback set here (once, from `installIcons`,
+-- which the dock, the trip strip and the wiring call; nothing at load).
+local SYMBOLS = { "arrownorth", "arroweast", "arrowsoutheast", "apple", "book", "checkmark", "columns", "cross", "diamond", "door", "exclamation",
+    "eye", "fuel", "gun", "hammer", "house", "knifefork", "leaf", "lightning", "lock", "medcross", "police", "question", "shirt", "skull",
+    "skyscraper", "star", "steeringwheel", "target", "tent", "wrench", "x" }
+local iconsInstalled = false
+function MapLayer.installIcons()
+    if iconsInstalled then return end
+    iconsInstalled = true
+    for _, name in ipairs(SYMBOLS) do Theme.setStock("map_" .. name, "media/ui/LootableMaps/map_" .. name .. ".png") end
+end
+
+-- The palette as the drawing wants it: {r, g, b} arrays (a frame draws hundreds of calls), read again when the look changes.
+local palette = { version = -1 }
+local function shades()
+    if palette.version ~= Theme.version then
+        local function array(c) return { c.r, c.g, c.b } end
+        palette.version = Theme.version
+        palette.route, palette.text, palette.dim, palette.accent = array(Theme.accent("route")), array(Theme.colors.text), array(Theme.colors.dim), array(Theme.colors.accent)
+    end
+    return palette
+end
+
+-- A label readable on the light map paper, drawn on the panel's Java object as ISUIElement's drawRect and drawText do (nothing
+-- on a collapsed panel), without their Lua calls: the map draws one for every saved place on show. Returns its width.
+local function chip(ui, text, x, y, c, centred)
+    local m = Theme.metrics()
+    local w = Theme.width(text, m.small) + 8
+    if centred then x = x - w / 2 end
+    local jo = ui.javaObject
+    if jo and not ui.isCollapsed then
+        jo:DrawTextureScaledColor(nil, x, y, w, m.smallH + 2, 0.05, 0.05, 0.06, 0.78)
+        jo:DrawText(m.small, text, x + 4, y + 1, c[1], c[2], c[3], 1)
+    end
+    return w
+end
+
+-- The player a map or minimap is shown to (nil where it names none): the one whose position, menus and context it uses.
+local function viewer(map)
+    return Select.characterOf(map.playerNum)
+end
 
 -- World to screen for this frame. The map's own projection is a straight scaling and
 -- turning, so three points give all of it; asking the engine for each point costs far
@@ -1107,7 +1151,7 @@ local function needs(b, map)
 end
 
 local function drawRouteNow(map, to, scale, mini, view)
-    local x, y = Game.position()
+    local x, y = Game.position(viewer(map))
     local all, now = Options.get("unexplored") == true, getTimestampMs()
     if Prep.frame ~= Work.frame or map.kaRound == Prep.round then
         Prep.round, Prep.frame, Prep.mapsBefore, Prep.maps, Prep.mapsSeen = Prep.round + 1, Work.frame, Prep.maps, 0, 0
@@ -1507,7 +1551,7 @@ local function drawRouteNow(map, to, scale, mini, view)
     end
     for i = #legs, 1, -1 do
         local leg = legs[i]
-        local c = i == 1 and Theme.route or LATER
+        local c = i == 1 and shades().route or LATER
         local pts = leg.pts
         local n = #pts
         if leg.direct then
@@ -1702,7 +1746,10 @@ local function pin(map, x, y, icon, c, size, label)
         jo:DrawTextureScaledColor(nil, left + size - 1, top, 1, size, r, g, b, 1)
         jo:DrawTextureScaledColor(nil, left + 1, top + size - 1, size - 2, 1, r, g, b, 1)
         if icon then jo:DrawTextureScaledAspect(Theme.icon(icon), left + 3, top + 3, size - 6, size - 6, r, g, b, 1)
-        elseif label and shown then jo:DrawTextCentre(Theme.small, label, x, y - Theme.smallH / 2, 1, 1, 1, 1) end
+        elseif label and shown then
+            local m = Theme.metrics()
+            jo:DrawTextCentre(m.small, label, x, y - m.smallH / 2, 1, 1, 1, 1)
+        end
     end
     return { x1 = x - half, y1 = y - half, x2 = x + half, y2 = y + half }
 end
@@ -1873,6 +1920,7 @@ end
 
 -- Full map: called after the map is drawn and before its panels.
 function MapLayer.draw(map)
+    MapLayer.installIcons()
     local hits = {}
     MapLayer.hits = hits
     local scale = map.mapAPI:getWorldScale()
@@ -1911,7 +1959,7 @@ function MapLayer.draw(map)
     end
     for _, g in ipairs(order) do
         local rect = pin(map, g.x, g.y, g.pin.target.icon, g.pin.color, SIZE)
-        if g.n > 1 and rect then Theme.chip(map, tostring(g.n), rect.x2 - 4, rect.y1 - 6, Theme.text) end
+        if g.n > 1 and rect then chip(map, tostring(g.n), rect.x2 - 4, rect.y1 - 6, shades().text) end
         hit(rect, g.pin.target)
     end
 
@@ -1928,9 +1976,9 @@ function MapLayer.draw(map)
                 local rect = pin(map, x, y, place.icon, Places.color(place), SIZE)
                 if rect then
                     -- The map is flat: a place on another floor says which.
-                    local floor = Theme.floor(place.z)
+                    local floor = Words.floor(place.z)
                     local label = floor and (place.name .. "  (" .. floor .. ")") or place.name
-                    if scale > 0.5 and labels then Theme.chip(map, label, x, rect.y2 + 2, Theme.text, true) end
+                    if scale > 0.5 and labels then chip(map, label, x, rect.y2 + 2, shades().text, true) end
                     hit(rect, Targets.saved(place))
                 end
             end
@@ -1949,9 +1997,9 @@ function MapLayer.draw(map)
         for _, stop in ipairs(Route.plan.stops) do
             if not stop.done then number = number + 1 end
             local x, y = to(stop.x, stop.y)
-            local rect = pin(map, x, y, stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, stop.done and Theme.dim or { 0.55, 0.75, 1 }, SIZE, not stop.done and tostring(number) or nil)
+            local rect = pin(map, x, y, stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, stop.done and shades().dim or { 0.55, 0.75, 1 }, SIZE, not stop.done and tostring(number) or nil)
             if rect then
-                if not stop.done and scale > 0.3 and labels then Theme.chip(map, stop.name, x, rect.y2 + 2, Theme.text, true) end
+                if not stop.done and scale > 0.3 and labels then chip(map, stop.name, x, rect.y2 + 2, shades().text, true) end
                 hit(rect, Targets.stop(stop))
             end
         end
@@ -1968,15 +2016,17 @@ function MapLayer.draw(map)
     end
 
     -- Name whatever is under the cursor, unless a panel or menu is.
-    if not map:isMouseOverChild() and not (getPlayerContextMenu(0) and getPlayerContextMenu(0):isAnyVisible()) then
+    local menu = map.playerNum ~= nil and getPlayerContextMenu(map.playerNum) or nil
+    if not map:isMouseOverChild() and not (menu and menu:isAnyVisible()) then
         local target = MapLayer.hitTest(map:getMouseX(), map:getMouseY())
-        if target then Theme.chip(map, target.name, map:getMouseX() + 16, map:getMouseY() + 10, Theme.accent) end
+        if target then chip(map, target.name, map:getMouseX() + 16, map:getMouseY() + 10, shades().accent) end
     end
 end
 
 -- Minimap: only what helps while moving.
 function MapLayer.drawMini(map)
     if not Options.get("minimap") then return end
+    MapLayer.installIcons()
     if #Route.legs == 0 and #Select.pins == 0 then return end
     local to, view = projector(map)
     if #Route.legs > 0 then drawRoute(map, to, map.mapAPI:getWorldScale(), true, view) else MapLayer.dropWork("there is no route") end
@@ -2014,7 +2064,7 @@ function MapLayer.context(map, x, y)
             local edge, hit = Roads.at(wx, wy, math.max(4, 10 / map.mapAPI:getWorldScale()))
             ctx.road = edge and Game.known(hit.x, hit.y) and edge or nil
         end
-        ctx.target = ctx.known and Targets.point(wx, wy) or { kind = "point", name = Theme.t("unexplored"), x = wx, y = wy, z = 0, icon = "map_target" }
+        ctx.target = ctx.known and Targets.point(wx, wy) or { kind = "point", name = Words.t("unexplored"), x = wx, y = wy, z = 0, icon = "map_target" }
     end
     return ctx
 end

@@ -15,7 +15,7 @@ local SLACK = 2.5
 local MERGE = 3
 -- The overlap scan's units a step (Roads.builder): a candidate compared, a grid cell entered, a stretch moved in the sort or
 -- merged. Each is a fixed amount of work: in standard Lua 5.1 a step of one unit costs under 200 instructions, the step's own cost
--- included, so a step of 40 stays under 8,000 (tests/spec/map_provenance.lua asserts both, for 100 and 4,000 stretches of one pair,
+-- included, so a step of 40 stays under 8,000 (tests/map/map_provenance.lua asserts both, for 100 and 4,000 stretches of one pair,
 -- and prints what it measured). The step that ends the scan also starts the search for connected parts, 40 nodes a step: its
 -- cost is in the 8,000 asserted.
 Roads.OVERLAP_UNITS = 40
@@ -1278,7 +1278,7 @@ local function trace(out, found, from, to)
 end
 
 -- The active-rule assembler emits at most twelve geometry samples per step. It
--- scans even a long curved stretch incrementally, and keeps the legacy assembler intact.
+-- scans even a long curved stretch incrementally.
 local function edgeEmitter(out, edge, from, to)
     local index, i = #out.pts / 2 + 1, from <= to and 1 or #edge.cum
     local x, y = Roads.pointAlong(edge.pts, edge.cum, from)
@@ -1407,7 +1407,7 @@ local function plainRouteJob(x1, y1, x2, y2, opts, vias, dirs, intervals, headin
     local nearFrom, nearTo
     local function begin()
         if not from then
-            nearFrom = nearFrom or Roads.nearJob(x1, y1)
+            nearFrom = nearFrom or Roads.nearJob(x1, y1, nil, nil)
             if not nearFrom.step() then return false end
             -- The end of a road kept as it was (Route's approach only and way to a road, `opts.keptEnd`, or a start given the
             -- heading it is travelled with) goes on as a junction does, not as a stop, and from the road it is on only: as the
@@ -1439,7 +1439,7 @@ local function plainRouteJob(x1, y1, x2, y2, opts, vias, dirs, intervals, headin
             end
             return false
         end
-        nearTo = nearTo or Roads.nearJob(x2, y2)
+        nearTo = nearTo or Roads.nearJob(x2, y2, nil, nil)
         if not nearTo.step() then return false end
         to = { x = x2, y = y2, hits = nearTo.hits }
         if #from.hits == 0 or #to.hits == 0 then out.why = "no road nearby" return true end
@@ -1575,7 +1575,7 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
 end
 
 function Roads.route(x1, y1, x2, y2, opts, vias)
-    local step, out = Roads.routeJob(x1, y1, x2, y2, opts, vias)
+    local step, out = Roads.routeJob(x1, y1, x2, y2, opts, vias, nil, nil, nil)
     while not step() do end
     return out.route, out.why
 end

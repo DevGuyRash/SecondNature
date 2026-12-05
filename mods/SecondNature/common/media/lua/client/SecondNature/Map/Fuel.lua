@@ -23,12 +23,11 @@ Fuel.FLOOR = 0.25
 --   tank      what the tank holds now (nil: cannot be read), capacity what it can hold (or nil)
 --   n, mean, sd   the learned rate (fuel per tile), how many drives it rests on, and its spread
 --                 (sd only with `min` drives or more); mean nil or 0 is not learned
---   from      "context", "vehicle" or "legacy": where the rate was learned
+--   from      "context" or "vehicle": where the rate was learned
 --   scope     where the route ahead was priced by its roads, Travel.priceRoute's answer (mean and sd are then its own); see Fuel.scope
 --   other     true when it was learned without the load the vehicle carries now
 --   towing    true when the vehicle tows something now
 --   working   true when a leg of the route is still being worked out
---   (n is nil for a rate kept from an older version: how many drives it came from is not known)
 -- Returns { state, need = { lo, est, hi }, reach = { lo, est, hi } (tiles the tank goes at the
 -- high, mean and low rate), tank, capacity, tiles, n, min, from, other, towing, mean }.
 function Fuel.assess(input)
@@ -73,11 +72,10 @@ Fuel.amount = amount
 -- rate; the rest of the route, the classes that have not and what is on no road found (straight legs, the gaps), at the rate of any
 -- road. The line says which classes are which and, when part of the route is at the any-road rate, how much; the sentence says the
 -- share and the number of drives asked. Nil where there was no mix to price by, or nothing of the route lies on a class (nothing is
--- claimed of a scope that was not tried: the rate is the context's on any road), and for a rate kept from before the statistics
--- were told apart by road.
+-- claimed of a scope that was not tried: the rate is the context's on any road).
 function Fuel.scope(a, say)
     local sc = a.scope
-    if not sc or a.from == "legacy" or (#sc.used == 0 and #sc.fell == 0) then return nil end
+    if not sc or (#sc.used == 0 and #sc.fell == 0) then return nil end
     local function names(list)
         local out = {}
         for i, e in ipairs(list) do out[i] = say("roadClass_" .. e.class) end
@@ -145,10 +143,8 @@ function Fuel.lines(a, say, distance)
     else out.title = say("fuelTitleEstimate") end
     lines[1] = say("fuelRow", needText, have)
     -- With no range (too few drives) the one estimate says how many drives it rests on.
-    -- (A rate from an older version has no count of drives to say: the line about it says what it is.)
-    if not n.lo and a.from ~= "legacy" then lines[#lines + 1] = say("fuelNoRange", tostring(a.n or 0), tostring(a.min)) end
+    if not n.lo then lines[#lines + 1] = say("fuelNoRange", tostring(a.n or 0), tostring(a.min)) end
     if a.other then lines[#lines + 1] = say("fuelOtherLoad") end
-    if a.from == "legacy" then lines[#lines + 1] = say("fuelLegacy") end
     -- Which drives the figure rests on: this class of road, or any road (and why not the class: too few drives, or the road
     -- under the car is not known).
     local scope = Fuel.scope(a, say)
@@ -161,9 +157,8 @@ function Fuel.lines(a, say, distance)
     elseif a.state == "short" then why[#why + 1] = say("fuelWhyShort", amount(a, n.lo, say))
     elseif a.state == "unsure" and n.lo then why[#why + 1] = say("fuelWhyUnsure", amount(a, n.lo, say), amount(a, n.hi, say))
     elseif a.state == "fits" then why[#why + 1] = say("fuelWhyFits", amount(a, n.hi, say))
-    elseif a.from ~= "legacy" then why[#why + 1] = say("fuelWhyOneEstimate", tostring(a.n or 0), tostring(a.min)) end
+    else why[#why + 1] = say("fuelWhyOneEstimate", tostring(a.n or 0), tostring(a.min)) end
     if a.other then why[#why + 1] = say("fuelWhyOther") end
-    if a.from == "legacy" then why[#why + 1] = say("fuelWhyLegacy") end
     if scope then why[#why + 1] = scope.why end
     why[#why + 1] = say("fuelWhyRange")
     return out

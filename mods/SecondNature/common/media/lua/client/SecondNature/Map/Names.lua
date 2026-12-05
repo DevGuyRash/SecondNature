@@ -1,6 +1,8 @@
 -- Readable names for the room ids the map is built from, and the place
 -- categories offered in menus. Unknown ids (mod maps) are still readable and
 -- searchable through the generic splitter; nothing depends on this list.
+local Sort = require "SecondNature/Core/Lang/Sort"
+
 local Names = {}
 
 local WORDS = { "bedroom", "bathroom", "stockroom", "storeroom", "elementary", "university", "secondary", "restaurant", "electronics", "gardening", "clothing", "factory", "furniture", "optometrist",
@@ -10,7 +12,7 @@ local WORDS = { "bedroom", "bathroom", "stockroom", "storeroom", "elementary", "
     "store", "room", "house", "shop", "motel", "gun", "gas", "tool", "book", "music", "gift", "candy", "comic", "pawn", "army", "bank", "bar", "hall",
     "cafe", "farm", "fire", "golf", "gym", "lab", "party", "pizza", "post", "radio", "shoe", "soda", "spiffo", "sport", "sushi", "taco", "whiskey", "ice", "cream",
     "food", "court", "deposit", "boxes", "evidence", "server", "control", "waiting", "meeting", "change", "break", "bed", "bath", "living", "kids" }
-table.sort(WORDS, function(a, b) if #a ~= #b then return #a > #b end return a < b end)
+Sort.sort(WORDS, function(a, b) if #a ~= #b then return #a > #b end return a < b end, nil)
 
 local FIXED = {
     all = "Anywhere", gasstore = "Gas station", gas2go = "Gas 2 Go", fossoil = "Fossoil", zippeestore = "Zippee Market", gigamart = "Gigamart",

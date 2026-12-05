@@ -1,11 +1,13 @@
--- One small field at the top of the map. It is the only thing the atlas keeps on
--- screen, and results appear under it only while something is typed.
+-- One small field at the top of the map. It is the only thing the map keeps on screen, and results appear under it only
+-- while something is typed. The field and its results are panels on the world map (`map`, whose `playerNum` is the player
+-- they are for), never a modal window: nothing here pauses or slows the game. The results are the core's row list; a result's
+-- menu is a list of the core's menu entries (Actions). Test seams: `field-state` is plain fields (`lastText`, `shownFor`,
+-- `shown`, `waiting`, `chooseWhenReady`, `list.rows`), and `SearchBox:show(text, job, began)` takes a finished search.
 require "ISUI/ISPanelJoypad"
-require "ISUI/ISTextEntryBox"
-local Theme = require "SecondNature/Map/UI/Theme"
-local Rows = require "SecondNature/Map/UI/Rows"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Kit = require "SecondNature/Core/UI/Kit"
+local Words = require "SecondNature/Map/Words"
 local Recipes = require "SecondNature/Map/Recipes"
-local Menus = require "SecondNature/Map/UI/Menus"
 local Actions = require "SecondNature/Map/UI/Actions"
 local Select = require "SecondNature/Map/UI/Select"
 local Targets = require "SecondNature/Map/UI/Targets"
@@ -30,40 +32,47 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 
 local SearchBox = ISPanelJoypad:derive("SecondNatureMapSearch")
-local t = Theme.t
+local t = Words.t
+-- Between the parts of a result's subtitle.
+local SEP = "  -  "
 
+-- A map's player number (the world map belongs to one local player).
 function SearchBox:new(map)
-    local o = ISPanelJoypad.new(self, 0, 0, 260, Theme.button + 8)
+    local m = Theme.metrics()
+    local o = ISPanelJoypad.new(self, 0, 0, 260, m.button + 8)
+    local c = Theme.colors.window
     o.map = map
-    o.backgroundColor, o.borderColor = { r = Theme.bg.r, g = Theme.bg.g, b = Theme.bg.b, a = Theme.bg.a }, Theme.line
+    o.playerNum = map.playerNum or 0
+    o.backgroundColor, o.borderColor = { r = c.r, g = c.g, b = c.b, a = c.a }, Theme.colors.border
     o.lastText, o.results = "", {}
     return o
 end
 
+-- The character this field is for.
+function SearchBox:character() return Select.characterOf(self.playerNum) end
+
 function SearchBox:createChildren()
-    self.entry = ISTextEntryBox:new("", 28, 4, self.width - 32, Theme.button)
-    self.entry:initialise()
-    self.entry:instantiate()
+    local guard = function(site, fn) return function(...) return Log.guard(site, fn, ...) end end
+    self.entry = Kit.entry(self, t("searchHint"), nil, { id = "map.search" })
+    self.entry:setX(28)
+    self.entry:setY(4)
     self.entry.backgroundColor = { r = 0, g = 0, b = 0, a = 0 }
     self.entry.borderColor = { r = 0, g = 0, b = 0, a = 0 }
-    self.entry:setClearButton(true)
-    self.entry:setPlaceholderText(t("searchHint"))
-    self.entry.onCommandEntered = Log.guarded("search:enter", function() self:choose(self.list.index > 0 and self.list.index or self:firstRow()) end)
-    self.entry.onPressDown = function() self.list:step(1) end
-    self.entry.onPressUp = function() self.list:step(-1) end
-    self.entry.onOtherKey = function(_, key)
+    self.entry.onCommandEntered = guard("map.search:enter", function() self:choose(self.list.index > 0 and self.list.index or self:firstRow()) end)
+    self.entry.onPressDown = guard("map.search:down", function() self.list:step(1) end)
+    self.entry.onPressUp = guard("map.search:up", function() self.list:step(-1) end)
+    self.entry.onOtherKey = guard("map.search:key", function(_, key)
         if key == Keyboard.KEY_ESCAPE then self:close()
         elseif key == Keyboard.KEY_INSERT then
-            -- Ticks the highlighted result without leaving the keyboard.
+            -- Picks or unpicks the highlighted result without leaving the keyboard.
             local row = self.list.rows[self.list.index]
-            if row and row.tick then row.tick.flip(row) end
+            if row and row.flip then row.flip(row) end
         -- The menu key opens the highlighted row's menu, as in a list that has the keyboard (Rows.onKey).
         elseif key == Keyboard.KEY_APPS or (key == Keyboard.KEY_F10 and isShiftKeyDown()) then
             if self.list.index > 0 then self.list:openMenu(self.list.index) end
         end
-    end
+    end)
     self.entry.onMouseWheel = function(_, del) return self.list:onMouseWheel(del) end
-    self:addChild(self.entry)
 
     -- What is picked, and what can be done with it, while anything is.
     self.bar = Chips:new(0, 0, 100)
@@ -73,7 +82,7 @@ function SearchBox:createChildren()
 
     self.panel = ISPanelJoypad:new(0, 0, 100, 100)
     self.panel:initialise()
-    self.panel.backgroundColor, self.panel.borderColor = Theme.bg, Theme.line
+    self.panel.backgroundColor, self.panel.borderColor = Theme.colors.window, Theme.colors.border
     self.panel:setVisible(false)
     self.panel.onMouseDown = function() return true end
     self.panel.onMouseUp = function() return true end
@@ -82,13 +91,10 @@ function SearchBox:createChildren()
     self.chips = Chips:new(0, 4, 98)
     self.chips:initialise()
     self.panel:addChild(self.chips)
-    self.list = Rows:new(1, 4, 98, 92)
-    self.list:initialise()
-    self.list.onBack = function() self:close() end
-    -- The menu of a row's explanation is tracked like the menus of results (openRowMenu).
-    self.list.surface = "results"
-    self.list.openActions = function(actions, ctx, sx, sy) return self:openRowMenu(actions, ctx, sx, sy) end
-    self.panel:addChild(self.list)
+    -- The rows' menus are opened by the rows themselves (openRowMenu), so each opening is known to this panel.
+    self.list = Kit.rows(self.panel, { id = "map.search", module = "map", player = self.playerNum, onBack = function() self:close() end })
+    self.list:setX(1)
+    self.list:setY(4)
 end
 
 function SearchBox:onMouseDown() return true end
@@ -102,6 +108,7 @@ function SearchBox:isOpen() return self.panel:isVisible() end
 
 function SearchBox:open()
     if not Game.ready then log:event("search", { what = "opened before the index was ready", jobs = #Work.queue }) end
+    Select.playerNum = self.playerNum
     self.entry:focus()
 end
 
@@ -116,13 +123,14 @@ function SearchBox:close()
     self.list:setRows({})
     self.chips:setChips({})
     self.panel:setVisible(false)
-    if self.list.joyfocus then setJoypadFocus(0, self.map) end
+    if self.list.joyfocus then setJoypadFocus(self.playerNum, self.map) end
 end
 
 local KIND_ICON = { recipe = "map_hammer", room = "map_house", stop = "map_target", setting = "map_wrench", search = "map_question", collection = "map_star", place = "map_skyscraper", building = "map_skyscraper", container = "map_lock", fixture = "map_lock", street = "map_arroweast", saved = "map_star", vehicle = "map_steeringwheel", model = "map_steeringwheel", fluid = "map_fuel", trait = "map_diamond", profession = "map_shirt", skill = "map_book", route = "map_target", listed = "map_diamond", source = "map_book" }
 
 function SearchBox:pick(result, how)
-    local trace = Log.begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score })
+    Select.playerNum = self.playerNum
+    local trace = log:begin("search.pick", { how = how, query = self.lastText, kind = result.kind, title = result.title, score = result.score }, self:character())
     if result.kind == "item" then
         Select.item(result.group, function(sel)
             local w = sel.where
@@ -146,17 +154,17 @@ function SearchBox:pick(result, how)
         -- A recipe is looked at from its own menu, opened where the result was: what it
         -- makes and needs, each as a search.
         self:openRowMenu(Actions.recipeMenu(result.recipe, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
-        trace:finish(true, "menu")
+        trace:finish("menu")
         return
     elseif result.kind == "model" then
         -- A vehicle model is looked at from its own menu, opened where the result was.
         self:openRowMenu(Actions.modelMenu(result, function(text) self.entry:setText(text) self.entry:focus() end), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
-        trace:finish(true, "menu")
+        trace:finish("menu")
         return
     elseif result.def then
         -- A fluid, trait, profession or skill has no place: it is looked at from its own menu, opened where the result was.
         self:openRowMenu(Actions.definitionMenu(result), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
-        trace:finish(true, "menu")
+        trace:finish("menu")
         return
     elseif result.kind == "container" then
         Select.target(Targets.container(result.record))
@@ -175,7 +183,7 @@ function SearchBox:pick(result, how)
         if not Actions.sameMade(result.search.made) then Game.tell("searchOtherMods") end
         self.entry:setText(result.search.query)
         self.entry:focus()
-        trace:finish(true, "query restored")
+        trace:finish("query restored")
         return
     elseif result.kind == "collection" then
         Actions.openCollection(result.collection)
@@ -183,18 +191,18 @@ function SearchBox:pick(result, how)
         -- A setting is changed from its own menu, opened where the result was.
         local list = self.list
         self:openRowMenu(Actions.settingMenu(result.setting), { surface = "results", focus = list }, getMouseX(), getMouseY())
-        trace:finish(true, "menu")
+        trace:finish("menu")
         return
     elseif result.kind == "listed" then
         Select.target(Targets.listed(result.listed))
         Actions.centerOn(result.x, result.y)
     elseif result.kind == "profile" then
         self:openRowMenu(Actions.profileMenu(result.profile), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
-        trace:finish(true, "menu")
+        trace:finish("menu")
         return
     elseif result.kind == "source" then
         self:openRowMenu(Actions.sourceMenu(result.source), { surface = "results", focus = self.list }, getMouseX(), getMouseY())
-        trace:finish(true, "menu")
+        trace:finish("menu")
         return
     elseif result.kind == "route" and Game.loaded then
         Route.load(result.route)
@@ -202,7 +210,7 @@ function SearchBox:pick(result, how)
         Actions.showTrip()
     end
     self:close()
-    trace:finish(true, "shown")
+    trace:finish("shown")
 end
 
 function SearchBox:firstRow()
@@ -222,8 +230,8 @@ function SearchBox:choose(i)
     end
     local row = self.list.rows[i]
     if row and row.result then self:pick(row.result, "keyboard")
-    elseif row and row.run then Log.guard("search:command", row.run, row)
-    elseif row and row.explain and not row.menu then self.list:openMenu(i) end
+    elseif row and row.run then Log.guard("map.search:command", row.run, row)
+    elseif row and row.explain then self.list:openMenu(i) end
 end
 
 -- Every setting with its name and the words of its explanation, for search.
@@ -232,7 +240,7 @@ local function settingNames()
     for _, s in ipairs(Options.schema) do
         -- Its state: as shipped, changed on the Mod Options page, or kept for this world only.
         local source = Options.source(s.id)
-        out[#out + 1] = { id = s.id, name = getText("UI_SecondNature_map_opt_" .. s.id), tip = getText("UI_SecondNature_map_opt_" .. s.id .. "_tip"),
+        out[#out + 1] = { id = s.id, name = Options.label(s.id), tip = Options.tip(s.id),
             state = source == "session" and "session" or (source == "world" and "world" or (source == "page" and "changed" or "default")) }
     end
     return out
@@ -249,17 +257,18 @@ end
 
 -- What a recipe is to this player: free to anyone, learned (from a book or magazine), or not
 -- yet. Not known without a player.
-local function recipeState(script)
-    local player = Game.player()
-    if not player then return nil end
-    if not script:needToBeLearn() then return "free" end
-    return script:hasPlayerLearned(player) and "learned" or "locked"
+local function recipeStateOf(player)
+    return function(script)
+        if not player then return nil end
+        if not script:needToBeLearn() then return "free" end
+        return script:hasPlayerLearned(player) and "learned" or "locked"
+    end
 end
 
--- Everything a search may ask of the game, the same for the field and for picking all.
-local function searchEnv(extra)
+-- Everything a search may ask of the game, the same for the field and for picking all: for the player of this field.
+local function searchEnv(player, extra)
     local env = { known = Game.known, knownBuilding = Game.discovered(), now = getGameTime():getWorldAgeHours(), typos = Options.get("typos"), settings = settingNames(), profiles = Options.profiles, along = Route.along,
-        stops = tripStops, recipeState = recipeState }
+        stops = tripStops, recipeState = recipeStateOf(player) }
     for k, v in pairs(extra or {}) do env[k] = v end
     return env
 end
@@ -271,10 +280,11 @@ function SearchBox:runSearch(text)
     self.profilesSeen = Options.profilesVersion
     -- The index this search reads: one read again since is searched again (prerender).
     self.indexEpoch = require("SecondNature/Map/Index").epoch
-    -- Whether undiscovered places were left out of it: the full atlas switched either way asks again.
+    -- Whether undiscovered places were left out of it: the full map switched either way asks again.
     self.revealSeen = Options.get("unexplored") == true
-    local x, y = Game.position()
-    local job = Search.job(text, x, y, Options.get("results"), searchEnv(nil))
+    local character = self:character()
+    local x, y = Game.position(character)
+    local job = Search.job(text, x, y, Options.get("results"), searchEnv(character, nil))
     -- Set first: an answer that comes at once replaces it.
     if #self.list.rows == 0 then self.list:setRows({ { title = t("working") } }) end
     Work.now("search", job.step, function() if self.lastText == text then self:show(text, job, began) end end,
@@ -286,33 +296,39 @@ local function agoText(newest) return Actions.ago(getGameTime():getWorldAgeHours
 
 -- What a result says about itself: for each condition what it matched, then where the
 -- evidence comes from and how long ago it was seen (QRY-08).
--- The parts of a row's subtitle: what the caller gave, what each condition matched, and its evidence and age. Also which of them are states
--- (a value not known or known, the evidence) and the shorter wording of the evidence, for Rows.subText, which keeps the states whole.
-local function why(result, parts, states, short)
-    states, short = states or {}, short or {}
-    local reasons, codes, shorts = Why.reasons(result.why, t)
-    for i, text in ipairs(reasons) do
-        parts[#parts + 1] = text
-        if codes[i] == "unknown" or codes[i] == "known" then states[#parts], short[#parts] = true, shorts[i] end
-    end
-    local full, brief = Why.evidenceParts(result, t, agoText), Why.evidenceParts(result, t, agoText, true)
-    for i, text in ipairs(full or {}) do
-        parts[#parts + 1] = text
-        states[#parts], short[#parts] = true, brief[i]
-    end
-    return parts, states, short
+-- The parts of a row's subtitle: what the caller gave, what each condition matched, and its evidence and age.
+local function why(result, parts)
+    local reasons = Why.reasons(result.why, t)
+    for _, text in ipairs(reasons) do parts[#parts + 1] = text end
+    for _, text in ipairs(Why.evidenceParts(result, t, agoText) or {}) do parts[#parts + 1] = text end
+    return parts
 end
--- A row's subtitle from them.
-local function subtitle(row, parts, states, short)
-    row.sub, row.subParts, row.subState, row.subShort = table.concat(parts, Rows.SUB_SEP), parts, states, short
+-- A row's subtitle from them: said in full under the title, broken to the room the row has.
+local function subtitle(row, parts)
+    row.lines = { table.concat(parts, SEP) }
 end
 
 -- A menu of a result, or of what picking one opens: which opening it was is kept (rowMenu), so
 -- that only it is closed once the results it came from are no longer shown (showWaiting).
 function SearchBox:openRowMenu(actions, ctx, sx, sy)
-    local ok = Menus.open(actions, ctx, sx, sy, nil)
-    if ok then self.rowMenu = Menus.opened end
-    return ok
+    ctx.playerIndex = self.playerNum
+    local menu, opening = Actions.open(actions, ctx, sx, sy, nil)
+    if menu then self.rowMenu = opening end
+    return menu ~= nil
+end
+
+-- Lets go of the menus this panel opened that are still on screen: what they act on is not what is shown any more.
+function SearchBox:closeMenus()
+    Actions.isOpenFrom(self.menuOpen, true)
+    Actions.isOpenFrom(self.rowMenu, true)
+    self.menuOpen, self.rowMenu = nil, nil
+end
+
+-- A row that says more in a menu of information rows (a notice's full sentences): by its menu key, right click, or a click.
+function SearchBox:explained(row, sentences)
+    row.explain = sentences
+    row.menu = function(_, sx, sy, list) self:openRowMenu(Actions.explainActions(sentences), { surface = "results", focus = list }, sx, sy) end
+    return row
 end
 
 -- The index is not ready for `text`: the field says so ("Reading the map...", or that the
@@ -322,12 +338,10 @@ end
 function SearchBox:showWaiting(text, stuck)
     self.waiting, self.waitingStuck = true, stuck
     self.lastText, self.shownFor, self.shown = text, nil, nil
-    if stuck then self.list:setRows({ { title = t("roadsMissing"), explain = { t("roadsMissingWhy") } } })
+    if stuck then self.list:setRows({ self:explained({ title = t("roadsMissing") }, { t("roadsMissingWhy") }) })
     else self.list:setRows({ { title = t("gettingReady") } }) end
     self.chips:setChips({})
-    Menus.isOpenFrom(self.menuOpen, true)
-    Menus.isOpenFrom(self.rowMenu, true)
-    self.menuOpen, self.rowMenu = nil, nil
+    self:closeMenus()
 end
 
 -- What an empty field shows: how to start, and + Filter.
@@ -362,9 +376,10 @@ function SearchBox:showChips(job, text)
     local list = self.list
     local function apply(out) self:setQuery(out, text) end
     -- While a chip's menu is open, the panel it came from stays. menuOpen is which opening it
-    -- was (Menus.isOpenFrom), so no other menu is taken for it.
+    -- was (Actions.isOpenFrom), so no other menu is taken for it.
     local function menu(rows)
-        self.menuOpen = Menus.open(rows, { surface = "results", focus = list }, getMouseX(), getMouseY()) and Menus.opened or nil
+        local opened, opening = Actions.open(rows, { surface = "results", focus = list, playerIndex = self.playerNum }, getMouseX(), getMouseY())
+        self.menuOpen = opened and opening or nil
     end
     -- An ALL_OF query is one chip, even when it found nothing: back to plain conditions,
     -- the other scope, or one part taken out.
@@ -411,7 +426,7 @@ function SearchBox:showChips(job, text)
     offer("fresh", job.facets.fresh, function(v) return t("facet_fresh_" .. v) end, 3)
     offer("state", job.facets.state, function(v) return t("facet_state_" .. v) end, 3)
     offer("region", job.facets.region, Text.capital, 3)
-    offer("floor", job.facets.floor, function(v) return Theme.floor(v, true) end, 3)
+    offer("floor", job.facets.floor, function(v) return Words.floor(v, true) end, 3)
     offer("source", job.facets.source, function(v) return v end, 3)
     offer("detour", job.facets.detour, function(v) return t("facet_detour_" .. v) end, 3)
     offer("access", job.facets.access, function(v) return t("facet_access_" .. v) end, 3)
@@ -424,9 +439,10 @@ end
 local MOST = 2000
 function SearchBox:pickAll(text, total)
     if total > MOST then Game.tell("pickTooMany", tostring(MOST)) return end
-    local x, y = Game.position()
+    local character = self:character()
+    local x, y = Game.position(character)
     local clears = Picked.clears
-    local job = Search.job(text, x, y, total, searchEnv({ collect = true }))
+    local job = Search.job(text, x, y, total, searchEnv(character, { collect = true }))
     -- The search, then its results made into picks a few at a time.
     local entries, i, searching = {}, 1, true
     Work.now("pickAll", function()
@@ -503,8 +519,8 @@ function SearchBox:show(text, job, began)
             end }
         problem = nil
     end
-    if problem == "pattern" then rows[#rows + 1] = { title = t("searchBad"), sub = job.detail or "" }
-    elseif problem == "slow" then rows[#rows + 1] = { title = t("searchSlow"), explain = { t("searchSlowWhy") } }
+    if problem == "pattern" then rows[#rows + 1] = { title = t("searchBad"), lines = { job.detail or "" } }
+    elseif problem == "slow" then rows[#rows + 1] = self:explained({ title = t("searchSlow") }, { t("searchSlowWhy") })
     elseif problem == "field" then rows[#rows + 1] = { title = t("searchBadField", job.detail or ""), lines = { t("searchFields") } }
     elseif problem == "value" then
         -- A field that takes only some words (detour: near, short, long, far) says which, whatever was given it.
@@ -516,28 +532,31 @@ function SearchBox:show(text, job, began)
         else rows[#rows + 1] = { title = t("searchBadValue", job.detail or "") } end
     elseif problem == "syntax" then rows[#rows + 1] = { title = t("searchBadSyntax", job.detail or "") }
     elseif problem == "nothing" then rows[#rows + 1] = { title = t("searchNothingCalled", job.detail or "") }
-    elseif problem == "broad" then rows[#rows + 1] = { title = t("searchTooBroad", job.detail or ""), explain = { t("searchTooBroadWhy", job.detail or "") } }
+    elseif problem == "broad" then rows[#rows + 1] = self:explained({ title = t("searchTooBroad", job.detail or "") }, { t("searchTooBroadWhy", job.detail or "") })
     elseif problem == "notrip" then rows[#rows + 1] = { title = t("searchNoTrip") }
     elseif problem == "uncovered" then
         -- Some part no stop could supply: unknown stops are said, not counted as "no".
         local unknown = (job.unknownStops or 0) > 0
-        rows[#rows + 1] = { title = t("searchUncovered", job.detail or ""), sub = unknown and t(job.unknownStops == 1 and "searchUncoveredUnknownOne" or "searchUncoveredUnknown", tostring(job.unknownStops)) or nil,
-            explain = unknown and { t(job.unknownStops == 1 and "searchUncoveredUnknownWhyOne" or "searchUncoveredUnknownWhy", tostring(job.unknownStops)) } or nil }
+        local row = { title = t("searchUncovered", job.detail or ""), lines = unknown and { t(job.unknownStops == 1 and "searchUncoveredUnknownOne" or "searchUncoveredUnknown", tostring(job.unknownStops)) } or nil }
+        rows[#rows + 1] = unknown and self:explained(row, { t(job.unknownStops == 1 and "searchUncoveredUnknownWhyOne" or "searchUncoveredUnknownWhy", tostring(job.unknownStops)) }) or row
     elseif problem then rows[#rows + 1] = { title = t("searchMoreLetters") }
     elseif #results == 0 and not cx then rows[#rows + 1] = { title = t("searchNone"), lines = { t("searchHelp") } } end
     self:showChips(job, text)
     self.shown = results
     for _, result in ipairs(results) do
-        local row = { title = result.title, result = result, run = function() self:pick(result, "mouse") end }
+        local row = { title = result.title, result = result, key = tostring(#rows) .. ":" .. result.kind .. ":" .. tostring(result.title), run = function() self:pick(result, "mouse") end }
         -- Every result's menu ends with "Why this result": all of its reasons, evidence and age.
         local function open(actions, ctx, sx, sy) return self:openRowMenu(Actions.withWhy(actions, result), ctx, sx, sy) end
         -- A saved search or collection is opened, not picked.
         local entry = Picked.entry(result)
         if entry then
-            row.tick = { on = function() return Picked.has(entry.key) end, flip = function() Picked.toggle(entry) end }
+            -- A tick box: `check` is kept up to date with the picks (SearchBox:syncChecks), whoever changes them.
+            row.pickKey = entry.key
+            row.check = Picked.has(entry.key)
+            row.flip = function() Picked.toggle(entry) row.check = Picked.has(entry.key) end
         end
         if result.kind == "item" then
-            row.script = result.group.script
+            row.icon = Targets.scriptIcon(result.group.script)
             -- Why it is here: its kind, then what each condition matched, then its evidence
             -- and age.
             subtitle(row, why(result, { Items.categoryName(result.group) or t("kind_item") }))
@@ -549,21 +568,14 @@ function SearchBox:show(text, job, began)
             local bits = {}
             if result.kind == "stop" then bits[1] = t("stopSupplies", table.concat(result.here, ", "))
             else
-                -- Whether they were seen together or could be, and how likely, is a state; which they are is what goes first.
+                -- Whether they were seen together or could be, and how likely; which they are goes first.
                 bits[1] = result.seenHere and t("seenTogether") or t("couldTogether", t("chance" .. Loot.word(result.chance)))
                 bits[2] = table.concat(result.parts, ", ")
             end
             if result.radius then bits[#bits + 1] = t("withinTiles", tostring(result.radius), tostring(math.floor(result.apart or 0))) end
             if result.seenParts and result.seenParts > 0 and not result.seenHere then bits[#bits + 1] = t("seenOfParts", tostring(result.seenParts), tostring(#result.parts)) end
-            -- What is together, whether it was seen, and its evidence are states; how near together is what goes first.
-            local states, short = { true }, {}
-            if result.seenParts and result.seenParts > 0 and not result.seenHere then states[#bits] = true end
-            local full, brief = Why.evidenceParts(result, t, agoText), Why.evidenceParts(result, t, agoText, true)
-            for i, text in ipairs(full or {}) do
-                bits[#bits + 1] = text
-                states[#bits], short[#bits] = true, brief[i]
-            end
-            subtitle(row, bits, states, short)
+            for _, text in ipairs(Why.evidenceParts(result, t, agoText) or {}) do bits[#bits + 1] = text end
+            subtitle(row, bits)
             if result.d then row.right = Game.distance(result.d) end
         else
             row.icon = result.kind == "saved" and result.place.icon or KIND_ICON[result.kind]
@@ -575,7 +587,7 @@ function SearchBox:show(text, job, began)
                 local category = Names.category(result.room)
                 if category then row.icon = category.icon end
             elseif result.kind == "search" then
-                row.sub, row.subParts = result.search.query, nil
+                row.lines = { result.search.query }
                 -- Made with other mods, another version or language, the same words may mean other things.
                 if not Actions.sameMade(result.search.made) then row.right = t("otherMods") end
                 row.menu = function(_, sx, sy, list) open(Actions.savedSearch(result.search), { surface = "results", focus = list }, sx, sy) end
@@ -594,28 +606,26 @@ function SearchBox:show(text, job, began)
                 end
             elseif result.kind == "setting" then
                 local id = result.setting
-                local parts = { t("kind_setting"), t("opt_group_" .. Options.byId[id].group) }
-                local states = {}
-                if Options.source(id) == "world" then parts[#parts + 1] = t("settingThisWorld") states[#parts] = true
-                elseif Options.source(id) == "session" then parts[#parts + 1] = t("settingThisSession") states[#parts] = true end
-                subtitle(row, why(result, parts, states))
+                local parts = { t("kind_setting"), Options.groupLabel(id) }
+                if Options.source(id) == "world" then parts[#parts + 1] = t("settingThisWorld")
+                elseif Options.source(id) == "session" then parts[#parts + 1] = t("settingThisSession") end
+                subtitle(row, why(result, parts))
                 row.right = Options.text(id)
                 row.menu = function(_, sx, sy, list) open(Actions.settingMenu(id), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "listed" then
                 local v = result.listed
-                -- The kind (which is its evidence class: listed, not seen, not likely) and the age are states, said whole; the category is
-                -- the first to go where the line does not fit, and then the two are said short (Rows.subText). Which sources, whether they
+                -- The kind (which is its evidence class: listed, not seen, not likely) and the age. Which sources, whether they
                 -- agree and the dates they give are in Why this result.
                 local parts = { t("kind_listed"), Why.listedTag(v, getTimestamp(), t) }
                 if v.cat then parts[#parts + 1] = v.cat end
-                subtitle(row, parts, { true, true }, { t("kind_listedShort"), Why.listedTagShort(v, getTimestamp(), t) })
+                subtitle(row, parts)
                 row.right = Game.distance(result.d)
                 row.menu = function(_, sx, sy, list)
                     local target = Targets.listed(v)
                     open(Actions.place, { surface = "results", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
                 end
             elseif result.kind == "source" then
-                subtitle(row, why(result, { t("kind_source"), Actions.sourceState(result.source) }, { [2] = true }, { [2] = Actions.sourceState(result.source, true) }))
+                subtitle(row, why(result, { t("kind_source"), Actions.sourceState(result.source) }))
                 row.menu = function(_, sx, sy, list) open(Actions.sourceMenu(result.source), { surface = "results", focus = list }, sx, sy) end
             elseif result.kind == "profile" then
                 local p = result.profile
@@ -655,32 +665,32 @@ function SearchBox:show(text, job, began)
         end
     end
     if total and total > #results then rows[#rows + 1] = { title = t("searchMore", tostring(total - #results)) } end
-    if not problem and #results > 0 and Game.loaded then rows[#rows + 1] = { title = t("saveSearch"), icon = "map_star", run = function() Actions.saveSearch(text) end } end
+    if not problem and #results > 0 and Game.loaded then rows[#rows + 1] = { title = t("saveSearch"), icon = "map_star", run = function() Actions.saveSearch(text, self.playerNum) end } end
     -- Unknown is not no: say how many were left out for want of a value.
     if job.unknown and job.unknown > 0 then rows[#rows + 1] = { title = t(job.unknown == 1 and "searchUnknownOne" or "searchUnknown", tostring(job.unknown)), sub = t("searchUnknownHelp") } end
     if job.hidden and job.hidden > 0 then rows[#rows + 1] = { title = t("unexploredMore", tostring(job.hidden)) } end
     -- A trip is judged on the stops that stand in or beside a building; the others are not known.
-    if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = { title = t(job.unknownStops == 1 and "tripUnknownStopsOne" or "tripUnknownStops", tostring(job.unknownStops)), explain = { t(job.unknownStops == 1 and "tripUnknownStopsWhyOne" or "tripUnknownStopsWhy", tostring(job.unknownStops)) } } end
+    if not problem and (job.unknownStops or 0) > 0 then rows[#rows + 1] = self:explained({ title = t(job.unknownStops == 1 and "tripUnknownStopsOne" or "tripUnknownStops", tostring(job.unknownStops)) }, { t(job.unknownStops == 1 and "tripUnknownStopsWhyOne" or "tripUnknownStopsWhy", tostring(job.unknownStops)) }) end
     -- Listed places come only from the sources in use: say which are not.
     local Packs = require "SecondNature/Map/Packs"
     local missing = #Packs.problems()
     if job.packsBusy then rows[#rows + 1] = { title = t("sourcesBusy"), icon = "map_book" } end
-    if job.recipesMissing then rows[#rows + 1] = { title = t("recipesMissing"), explain = { t("recipesMissingWhy") } } end
-    if job.modelsMissing then rows[#rows + 1] = { title = t("modelsMissing"), explain = { t("modelsMissingWhy") } } end
+    if job.recipesMissing then rows[#rows + 1] = self:explained({ title = t("recipesMissing") }, { t("recipesMissingWhy") }) end
+    if job.modelsMissing then rows[#rows + 1] = self:explained({ title = t("modelsMissing") }, { t("modelsMissingWhy") }) end
     if job.defsMissing then
         local kinds = {}
         for _, kind in ipairs(job.defsMissingKinds or {}) do kinds[#kinds + 1] = t("kind_" .. kind) end
-        rows[#rows + 1] = { title = t("defsMissing"), explain = { t("defsMissingWhy", table.concat(kinds, ", ")) } }
+        rows[#rows + 1] = self:explained({ title = t("defsMissing") }, { t("defsMissingWhy", table.concat(kinds, ", ")) })
     end
     -- A part of the index that could not be read is not "nothing there".
     local failedParts = require("SecondNature/Map/Index").failedNames()
-    if #failedParts > 0 then rows[#rows + 1] = { title = t("indexMissing", table.concat(failedParts, ", ")), explain = { t("indexMissingWhy", table.concat(failedParts, ", ")) } } end
+    if #failedParts > 0 then rows[#rows + 1] = self:explained({ title = t("indexMissing", table.concat(failedParts, ", ")) }, { t("indexMissingWhy", table.concat(failedParts, ", ")) }) end
     -- Loot off, for a search that asks about the loot tables or found items (Search.job's
     -- lootAsked, the kind facet): no likely place is among them because nothing spawns, which
     -- "nothing found" alone hides. A street or saved place found by name says nothing of loot.
     local itemsFound = job.facets and job.facets.kind and (job.facets.kind.item or 0) > 0
     local off = (job.lootAsked or itemsFound) and Search.lootOff() or nil
-    if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), explain = { Why.lootOff(off, t) } } end
+    if off then rows[#rows + 1] = self:explained({ title = Why.lootOffShort(off, t) }, { Why.lootOff(off, t) }) end
     -- Shown when nothing was found, and whenever the query could have had listed places among its
     -- results (Search.job's listedAsked): a source not in use may have given one that is not here.
     if missing > 0 and (#results == 0 or job.listedAsked) then
@@ -711,6 +721,15 @@ function SearchBox:layoutAgain()
     if self.bar.all then self.bar:setChips(self.bar.all) end
 end
 
+-- The tick boxes of the results follow what is picked, however it was picked (a row, "pick all", the card, a collection).
+function SearchBox:syncChecks()
+    if self.picksSeen == Picked.version then return end
+    self.picksSeen = Picked.version
+    for _, row in ipairs(self.list.rows) do
+        if row.pickKey ~= nil then row.check = Picked.has(row.pickKey) end
+    end
+end
+
 local SEARCH_ICON = nil
 -- An element moved or sized only where it is to be somewhere else: each set is a call into Java (vanilla setWidth also
 -- sends the x again), and most frames nothing has moved.
@@ -721,23 +740,25 @@ local function place(el, x, y, w, h)
     if h and el.height ~= h then el:setHeight(h) end
 end
 
-function SearchBox:prerender()
+function SearchBox:frame()
+    local m = Theme.metrics()
     -- The game has one right-click menu for everything: once the one a chip opened has
     -- closed, a menu opened later elsewhere is not this panel's.
-    if self.menuOpen and not Menus.isOpenFrom(self.menuOpen, false) then self.menuOpen = nil end
+    if self.menuOpen and not Actions.isOpenFrom(self.menuOpen, false) then self.menuOpen = nil end
     -- Between the native legend and symbol panels, whatever their size.
     local left = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getRight() or 0
     local right = self.map.symbolsUI and self.map.symbolsUI:isVisible() and self.map.symbolsUI.x or self.map.width
     -- Wide while typing, while there is a search, and while its panel is in use (a click
     -- on + Filter takes focus from the field; the box must not move under the pointer).
-    local active = self:isTyping() or self.lastText ~= "" or (self.panel:isVisible() and (self.panel:isMouseOver() or Menus.isOpenFrom(self.menuOpen, false))) or false
+    local active = self:isTyping() or self.lastText ~= "" or (self.panel:isVisible() and (self.panel:isMouseOver() or Actions.isOpenFrom(self.menuOpen, false))) or false
     local w = math.min(active and 460 or 260, right - left - 24)
     -- Set only when it is another (each set is a call into Java, and most frames nothing has moved). Text size can change
     -- while the map is open.
-    local x, h = math.floor((left + right - w) / 2), Theme.button + 8
+    local x, h = math.floor((left + right - w) / 2), m.button + 8
     place(self, nil, nil, w, nil)
     place(self, x, 10, nil, h)
-    place(self.entry, nil, nil, w - 32, Theme.button)
+    place(self.entry, nil, nil, w - 32, m.entry)
+    place(self.entry, 28, 4, nil, nil)
     -- What was laid out by the font it had (the rows' heights and lines broken to fit, where each chip goes) is laid out again
     -- when the text size changes (Theme.apply, from the option's watcher): until then the rows and chips of an answer on show
     -- kept the sizes of the old font, until the text or the width changed.
@@ -745,10 +766,14 @@ function SearchBox:prerender()
         self.themeSeen = Theme.version
         self:layoutAgain()
     end
+    -- The palette changes in place (contrast); the panel's own copy of the window colour follows it.
+    local window = Theme.colors.window
+    self.backgroundColor.r, self.backgroundColor.g, self.backgroundColor.b = window.r, window.g, window.b
     self.backgroundColor.a = (active or self:isMouseOver()) and 0.92 or 0.75
     ISPanelJoypad.prerender(self)
-    if not SEARCH_ICON then SEARCH_ICON = getTexture("media/ui/Search_Icon_On.png") end
-    self:drawTextureScaledAspect(SEARCH_ICON, 7, (self.height - 16) / 2, 16, 16, 0.9, 1, 1, 1)
+    if not SEARCH_ICON then SEARCH_ICON = Theme.game("media/ui/Search_Icon_On.png") end
+    if SEARCH_ICON then self:drawTextureScaledAspect(SEARCH_ICON, 7, (self.height - 16) / 2, 16, 16, 0.9, 1, 1, 1) end
+    self:syncChecks()
 
     local text = self.entry:getInternalText()
     local now = getTimestampMs()
@@ -757,7 +782,6 @@ function SearchBox:prerender()
     end
     if not Game.ready and (self:isTyping() or Text.trim(text) ~= "") then
         -- Someone is waiting for the index.
-        Game.hurry = now
         local Index = require "SecondNature/Map/Index"
         -- Not ready because the roads could not be read, and nothing being built: that is said,
         -- not shown as still getting ready.
@@ -769,47 +793,37 @@ function SearchBox:prerender()
             -- menu one of its chips opened).
             -- An Enter pressed for those words is not for whatever is typed next.
             self.waiting, self.lastText, self.chooseWhenReady = false, text, false
-            Menus.isOpenFrom(self.menuOpen, true)
-            Menus.isOpenFrom(self.rowMenu, true)
-            self.menuOpen, self.rowMenu = nil, nil
+            self:closeMenus()
             self:showStart(text)
         end
     elseif self.packsSeen and self.packsSeen ~= require("SecondNature/Map/Packs").version and Text.trim(text) ~= "" and text == self.lastText then
         -- A source was turned off, put first or read again: what it gave is not shown as it was.
         self.packsSeen = nil
-        Menus.isOpenFrom(self.menuOpen, true)
-        Menus.isOpenFrom(self.rowMenu, true)
-        self.menuOpen, self.rowMenu = nil, nil
-        Log.guard("search:run", self.runSearch, self, text)
+        self:closeMenus()
+        Log.guard("map.search:run", self.runSearch, self, text)
     elseif self.profilesSeen and self.profilesSeen ~= Options.profilesVersion and Text.trim(text) ~= "" and text == self.lastText and not self.waiting then
         -- A profile was saved, renamed, deleted, applied or undone (lab batch 13: a row still said "applied" after the undo).
         self.profilesSeen = nil
-        Menus.isOpenFrom(self.menuOpen, true)
-        Menus.isOpenFrom(self.rowMenu, true)
-        self.menuOpen, self.rowMenu = nil, nil
-        Log.guard("search:run", self.runSearch, self, text)
+        self:closeMenus()
+        Log.guard("map.search:run", self.runSearch, self, text)
     elseif self.revealSeen ~= nil and self.revealSeen ~= (Options.get("unexplored") == true) and Text.trim(text) ~= "" and text == self.lastText and not self.waiting then
-        -- The full atlas was switched on or off since this answer: what it left out or took in
+        -- The full map was switched on or off since this answer: what it left out or took in
         -- of the places not discovered is asked again, and a menu opened from the old answer closed.
         self.revealSeen = nil
-        Menus.isOpenFrom(self.menuOpen, true)
-        Menus.isOpenFrom(self.rowMenu, true)
-        self.menuOpen, self.rowMenu = nil, nil
-        Log.guard("search:run", self.runSearch, self, text)
+        self:closeMenus()
+        Log.guard("map.search:run", self.runSearch, self, text)
     elseif self.indexEpoch and self.indexEpoch ~= require("SecondNature/Map/Index").epoch and Text.trim(text) ~= "" and text == self.lastText and not self.waiting then
         -- The index was read again (or what reads it was stopped) between two frames of this
         -- panel, too quickly to be seen not ready (the per-building loot rule takes one step):
         -- what is shown, or was being worked out, is asked again all the same, and a menu opened
         -- from the old answer is closed (its entries act on what was replaced).
-        Menus.isOpenFrom(self.menuOpen, true)
-        Menus.isOpenFrom(self.rowMenu, true)
-        self.menuOpen, self.rowMenu = nil, nil
-        Log.guard("search:run", self.runSearch, self, text)
+        self:closeMenus()
+        Log.guard("map.search:run", self.runSearch, self, text)
     elseif text ~= self.lastText and now - self.pendingAt >= Options.get("delay") or self.waiting then
         self.waiting = false
         self.lastText = text
         if Text.trim(text) == "" then self:showStart(text)
-        else Log.guard("search:run", self.runSearch, self, text) end
+        else Log.guard("map.search:run", self.runSearch, self, text) end
     end
     -- An empty field being typed in offers + Filter, to build a search by clicking.
     if Text.trim(text) == "" and self.entry:isFocused() and #self.list.rows == 0 then self:showStart(text) end
@@ -819,14 +833,14 @@ function SearchBox:prerender()
     -- (and while the mouse is on the panel, so a click on + Filter is not lost when the
     -- field gives up focus).
     -- A boolean: the game's setVisible does not take nil.
-    local show = (#self.list.rows > 0 and (Text.trim(self.lastText) ~= "" or self.entry:isFocused() or (self.panel:isVisible() and self.panel:isMouseOver()) or Menus.isOpenFrom(self.menuOpen, false))) and true or false
+    local show = (#self.list.rows > 0 and (Text.trim(self.lastText) ~= "" or self.entry:isFocused() or (self.panel:isVisible() and self.panel:isMouseOver()) or Actions.isOpenFrom(self.menuOpen, false))) and true or false
     if show then
-        local h = math.min(self.list.total + 8, self.map.height * 0.6)
+        local h = math.min(self.list.contentHeight + 8, self.map.height * 0.6)
         place(self.panel, self.x, self:getBottom() + 2 + (barH > 0 and barH + 2 or 0), w, nil)
         place(self.chips, nil, nil, w - 2, nil)
         local top = self.chips.height + 4
         -- However many chips there are, two rows of results stay visible.
-        h = math.max(math.min(h + top, self.map.height * 0.6), top + Theme.row * 2 + 4)
+        h = math.max(math.min(h + top, self.map.height * 0.6), top + (m.smallH * 2 + 12) * 2 + 4)
         place(self.panel, nil, nil, nil, h)
         place(self.list, nil, top, w - 2, h - top - 4)
         self.list:clamp()
@@ -837,6 +851,9 @@ function SearchBox:prerender()
     end
 end
 
-SearchBox.prerender = Log.guarded("search:draw", SearchBox.prerender)
+-- Every frame, and it recovers on the next one if it failed (Log.guardSteady).
+function SearchBox:prerender()
+    Log.guardSteady("map.search:draw", self.frame, self)
+end
 
 return SearchBox

@@ -15,12 +15,30 @@ local Revisit = require "SecondNature/Map/Revisit"
 local Others = require "SecondNature/Map/Others"
 local Items = require "SecondNature/Map/Items"
 local Watched = require "SecondNature/Map/Watched"
-local Watch = { visit = nil }
+local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Body = require "SecondNature/Core/Body/Body"
+local function pack(...) return { n = select("#", ...), ... } end
+local Watch = { visit = nil, inside = nil }
 
-function Watch.reset() Watch.visit, Watch.visits, Watch.inside, Watch.recheck, Watch.was, Watch.asked, Watch.askedCount = nil, {}, nil, nil, {}, {}, 0 end
--- Each local player's look into a container (split screen: players 1 to 3 have loot windows too);
--- Watch.visit is player 0's, for the log.
-Watch.visits = {}
+function Watch.reset()
+    Watch.visit, Watch.visits, Watch.inside, Watch.insides, Watch.recheck, Watch.was, Watch.asked, Watch.askedCount = nil, {}, nil, {}, nil, {}, {}, 0
+end
+-- Each local player's look into a container (split screen: players 1 to 3 have loot windows too), by player number;
+-- Watch.visit is player 0's and Watch.inside the building player 0 is in, for the log. A function that works for one
+-- player takes that player's body (Body.of(character), or one from Body.locals()).
+Watch.visits, Watch.insides = {}, {}
+
+-- A body, whether the caller holds the body or the character.
+local function bodyOf(who)
+    if type(who) == "table" then return who end
+    return Body.of(who)
+end
+
+-- Whether the character is one of the local players.
+local function isLocal(character)
+    local body = character ~= nil and Body.of(character) or nil
+    return body ~= nil and body.isLocal == true
+end
 
 -- In multiplayer contents arrive a moment after the container is first shown.
 local SETTLE_SP, SETTLE_MP = 150, 1200
@@ -74,25 +92,14 @@ function Watch.forget(container)
 end
 
 -- Follows the game's requests for a container's contents (see Watch.asked). The method is the engine's
--- (ItemContainer), reached through its class's metatable, the table every Lua call of it goes through; the
--- wrapper calls the original with the same argument first, so the request is the game's own.
+-- (ItemContainer), reached through its class's metatable by Hooks.wrapClass; the game's request runs first, unchanged.
 function Watch.installAsking()
-    if Watch.askingHooked then return end
-    local metas = __classmetatables
-    local class = ItemContainer and ItemContainer.class
-    local index = metas and class and metas[class] and metas[class].__index
-    local original = type(index) == "table" and index.requestServerItemsForContainer or nil
-    if not original then
-        log:warn("seen", { why = "cannot follow the game's requests for contents; on a server a container may be looked at before they arrive", metas = metas ~= nil, class = class ~= nil, index = type(index) })
-        return
-    end
-    Watch.askingHooked = true
-    index.requestServerItemsForContainer = function(self, ...)
-        local result = original(self, ...)
-        Log.guard("seen:asked", Watch.noteAsked, self)
-        return result
-    end
-    log:event("seen", { what = "following the game's requests for contents" })
+    local wrapped = Hooks.wrapClass("map", ItemContainer, "requestServerItemsForContainer", function(nextFn, self, ...)
+        local result = pack(nextFn(self, ...))
+        Log.guard("map.asked", Watch.noteAsked, self)
+        return unpack(result, 1, result.n)
+    end, { id = "map.asking" })
+    if wrapped then log:event("seen", { what = "following the game's requests for contents" }) end
 end
 
 -- Only things that stay put can be remembered by position.
@@ -283,7 +290,7 @@ local function seeCargo(container, why, fresh)
         items = counts, count = n, at = getGameTime():getWorldAgeHours(), change = change or (old and old.change) or nil })
     -- The container's contents as counted just now go to the line: its list is not read a second time for it, nor at all
     -- for a line that would not be written.
-    if (fresh or not old or old.count ~= n) and Snap.wanted("D") then log:detail("seen", { why = why, key = record.key, fresh = fresh, container = Log.describe.container(container, nil, counts, n), change = change }) end
+    if (fresh or not old or old.count ~= n) and log:enabled("detailed") then log:detail("seen", { why = why, key = record.key, fresh = fresh, container = Log.describe.container(container), change = change }) end
     return record, change
 end
 
@@ -292,8 +299,6 @@ local function see(container, why, fresh)
     local key, skip, sq, parent = Watch.key(container)
     if not key then return nil, skip end
     local seen = describe(container, key, sq, parent)
-    -- What it holds as counted for this look (Memory.observe keeps it as a string and lets go of the table), for the log line below.
-    local counts, n = seen.items, seen.count
     local record, change, old, rebased = Memory.observe(seen, fresh)
     -- In multiplayer, was another player seen in or near this building between the two visits (RSP-05)?
     -- "seen": the change may be theirs; "lost": what was seen then was let go; "unseen": not known (a
@@ -340,13 +345,13 @@ local function see(container, why, fresh)
         end
     end
     -- A look at one already on screen that found it as before says nothing; what the line says is only worked out when it is written.
-    local level = change and "I" or "D"
-    if Snap.wanted(level) then
+    if log:enabled(change and "normal" or "detailed") then
         local sameAsBefore = not fresh and old and old.count == record.count and not change and Tables.isEmpty((Memory.diff(Memory.itemsOf(old), Memory.itemsOf(record))))
         if fresh or not sameAsBefore then
-            Log.write(level, "seen", { why = why, key = key, fresh = fresh, container = Log.describe.container(container, nil, counts, n), room = record.room, building = record.building,
+            local fields = { why = why, key = key, fresh = fresh, container = Log.describe.container(container), room = record.room, building = record.building,
                 hoursSince = old and (record.at - old.at), change = change and { added = change.added, removed = change.removed, became = change.became } or nil, rebased = rebased or nil,
-                others = others, otherAt = otherAt, journal = again, since = again and old and old.at or nil })
+                others = others, otherAt = otherAt, journal = again, since = again and old and old.at or nil }
+            if change then log:event("seen", fields) else log:detail("seen", fields) end
         end
     end
     return record, change
@@ -426,25 +431,21 @@ end
 -- trade what they carry, so the piece on the square keeps its own history.
 Watch.rotating = {}
 function Watch.installMoves()
-    if Watch.moveHooked or not ISMoveableSpriteProps then return end
-    local pick, place = ISMoveableSpriteProps.pickUpMoveableInternal, ISMoveableSpriteProps.placeMoveableInternal
-    if not pick or not place then return end
-    Watch.moveHooked = true
-    local function mine(character) return character ~= nil and instanceof(character, "IsoPlayer") and character:isLocalPlayer() end
-    ISMoveableSpriteProps.pickUpMoveableInternal = function(self, character, square, object, sprInstance, spriteName, createItem, rotating)
+    if not ISMoveableSpriteProps then return end
+    Hooks.wrap("map", ISMoveableSpriteProps, "pickUpMoveableInternal", function(nextFn, self, character, square, object, sprInstance, spriteName, createItem, rotating)
         local parts = nil
         -- A child sprite (a mirror, a poster) leaves its object where it is.
-        Log.guard("move:before", function() if mine(character) and sprInstance == nil then parts = partsOf(object) end end)
-        local item = pick(self, character, square, object, sprInstance, spriteName, createItem, rotating)
+        Log.guard("map.move", function() if isLocal(character) and sprInstance == nil then parts = partsOf(object) end end)
+        local item = nextFn(self, character, square, object, sprInstance, spriteName, createItem, rotating)
         if not rotating then Watch.rotating = {} end
         if parts and item then
-            Log.guard("move:lift", Watch.lifted, item, parts)
+            Log.guard("map.move", Watch.lifted, item, parts)
             if rotating then Watch.rotating[#Watch.rotating + 1] = item end
         end
         return item
-    end
-    ISMoveableSpriteProps.placeMoveableInternal = function(self, character, square, item, spriteName)
-        local object = place(self, character, square, item, spriteName)
+    end, { id = "map.moves.pickup" })
+    Hooks.wrap("map", ISMoveableSpriteProps, "placeMoveableInternal", function(nextFn, self, character, square, item, spriteName)
+        local object = nextFn(self, character, square, item, spriteName)
         -- Pieces lifted to rotate are matched by the put downs that follow them, and no others:
         -- once one is put down, a later put down is not part of the rotation.
         local lifted = Watch.rotating
@@ -453,46 +454,44 @@ function Watch.installMoves()
             if it == item then table.remove(lifted, i) found = true break end
         end
         if not found then Watch.rotating = {} end
-        if object and mine(character) then
-            Log.guard("move:rotated", function()
+        if object and isLocal(character) then
+            Log.guard("map.move", function()
                 -- One piece lifted to rotate, and another like it put down in its place: they trade.
                 if not found and #lifted == 1 then
                     log:event("move", { what = "rotated onto another piece carried", swapped = true })
                     Memory.swapCarried(lifted[1], item)
                 end
             end)
-            Log.guard("move:lower", Watch.lowered, item, object)
+            Log.guard("map.move", Watch.lowered, item, object)
         end
         return object
-    end
+    end, { id = "map.moves.place" })
 end
 
 -- "Remove all" on a container the game lets the player empty (ISInventoryPane:onConfirmDelete sends the server
 -- command emptyTrash, which is not a transfer): after the player says yes, the container is looked at once it
 -- is empty.
 function Watch.installEmptying()
-    if Watch.emptyingHooked or not ISInventoryPane or not ISInventoryPane.onConfirmDelete then return end
-    Watch.emptyingHooked = true
-    local original = ISInventoryPane.onConfirmDelete
-    ISInventoryPane.onConfirmDelete = function(self, button)
+    if not ISInventoryPane then return end
+    Hooks.wrap("map", ISInventoryPane, "onConfirmDelete", function(nextFn, self, button)
         local container = nil
-        Log.guard("empty:before", function()
+        Log.guard("map.empty", function()
             if button and button.internal == "YES" and self.inventory and Watch.key(self.inventory) then container = self.inventory end
         end)
-        local result = original(self, button)
+        local result = pack(nextFn(self, button))
         if container then
-            Log.guard("empty:after", function()
+            Log.guard("map.empty", function()
                 log:event("transfer", { what = "emptying", key = Watch.key(container), items = container:getItems():size() })
                 Watch.expect(container, "emptied", function() return container:getItems():size() == 0 and "all" or "none" end, isClient() and 1000 or 300, 5000)
             end)
         end
-        return result
-    end
+        return unpack(result, 1, result.n)
+    end, { id = "map.emptying" })
 end
 
 -- The container whose contents are on screen for this player, if any.
-function Watch.shown(playerNum)
-    local page = getPlayerLoot(playerNum)
+function Watch.shown(body)
+    local page = body:loot()
     if not page or not page:isReallyVisible() or page.isCollapsed then return nil end
     local pane = page.inventoryPane
     return pane and pane.inventory, page
@@ -540,11 +539,13 @@ function Watch.heldBack(visit, now)
 end
 
 -- Called a few times a second.
-function Watch.tick(player)
-    local pn = player:getPlayerNum()
+function Watch.tick(who)
+    local body = bodyOf(who)
+    if not body then return end
+    local player, pn = body.character, body.num
     local function setVisit(v) Watch.visits[pn] = v if pn == 0 then Watch.visit = v end end
     if not Options.get("remember") or player:isDead() or player:isAsleep() then setVisit(nil) return end
-    local container = Watch.shown(player:getPlayerNum())
+    local container = Watch.shown(body)
     local visit = Watch.visits[pn]
     local now = getTimestampMs()
     if not container then
@@ -568,7 +569,7 @@ function Watch.tick(player)
         -- several seconds: this client could not see it, which the journal says rather than leave out.
         if isClient() and not visit.unsynced and now - visit.began > UNSYNC_MS then
             visit.unsynced = true
-            Log.guard("unsynced", Watch.unsynced, container, visit.key)
+            Log.guard("map.unsynced", Watch.unsynced, container, visit.key)
         end
         return
     end
@@ -597,7 +598,7 @@ function Watch.tick(player)
     local first = not visit.counted
     local record, change = see(container, first and "opened" or "still open", first)
     visit.counted, visit.items, visit.checked = true, size, now
-    if first and record then Log.guard("watched", Watch.watchedHere, record, visit, pn) end
+    if first and record then Log.guard("map.watched", Watch.watchedHere, record, visit, pn) end
     if first and record and record.building then
         Memory.markBuilding(record.building, "last", record.at)
         local state = Memory.building(record.building)
@@ -607,21 +608,26 @@ function Watch.tick(player)
 end
 
 -- Marks buildings as entered.
-function Watch.position(player)
-    local sq = player:getCurrentSquare()
+function Watch.position(who)
+    local body = bodyOf(who)
+    if not body then return end
+    local pn = body.num
+    local sq = body:square()
     local building = sq and sq:getBuilding()
     local b = building and World.fromDef(building:getDef()) or nil
-    if b == Watch.inside then return end
+    local inside = Watch.insides[pn]
+    local function set(v) Watch.insides[pn] = v if pn == 0 then Watch.inside = v end end
+    if b == inside then return end
     if b then
         local state = Memory.building(b.id)
         local first = not (state and state.entered)
         Memory.markBuilding(b.id, "entered", (state and state.entered) or getGameTime():getWorldAgeHours())
         Watch.survey(sq)
         log:detail("building", { what = "entered", first = first, title = World.title(b), id = b.id, rooms = World.roomTotal(b), known = state and state.known, seen = state and state.seen })
-    elseif Watch.inside then
-        log:detail("building", { what = "left", title = World.title(Watch.inside), id = Watch.inside.id })
+    elseif inside then
+        log:detail("building", { what = "left", title = World.title(inside), id = inside.id })
     end
-    Watch.inside = b
+    set(b)
 end
 
 local function moving(action)
@@ -644,61 +650,81 @@ end
 -- options), so both ends are looked at again once the game says it is done. The
 -- log follows each one from start to done or stopped. On a server the move may
 -- already have happened when `perform` runs, so counts are "as of" each line.
+local transferNumber = 0
+
+local function stamp(action)
+    if not action.mapTransfer then
+        transferNumber = transferNumber + 1
+        action.mapTransfer = "t" .. tostring(transferNumber)
+    end
+    return action.mapTransfer
+end
+
+local function mineTransfer(action)
+    return action.srcContainer ~= nil and action.destContainer ~= nil and action.item ~= nil and isLocal(action.character)
+end
+
+local function transferLine(action, what, fields)
+    fields.what, fields.id = what, action.mapTransfer
+    for k, v in pairs(ends(action)) do fields[k] = v end
+    log:detail("transfer", fields)
+end
+
+-- One method of the transfer action: `before(action)` (guarded) gives a note, the game's own method runs, then
+-- `after(action, note)` (guarded). Only the local players' own transfers are looked at.
+local function transferWrap(name, before, after)
+    Hooks.wrap("map", ISInventoryTransferAction, name, function(nextFn, self, ...)
+        local note = nil
+        Log.guard("map.transfer", function() if mineTransfer(self) then note = before(self) end end)
+        local result = pack(nextFn(self, ...))
+        if note and after then Log.guard("map.transfer", after, self, note) end
+        return unpack(result, 1, result.n)
+    end, { id = "map.transfer." .. name })
+end
+
 function Watch.installTransfers()
-    if Watch.transferHooked or not ISInventoryTransferAction then return end
-    Watch.transferHooked = true
-    local number = 0
-    local function mine(action)
-        return action.srcContainer and action.destContainer and action.item and action.character and action.character:isLocalPlayer()
-    end
-    local function wrap(name, before, after)
-        local original = ISInventoryTransferAction[name]
-        ISInventoryTransferAction[name] = function(self, ...)
-            local note
-            Log.guard("transfer:" .. name, function() if mine(self) then note = before(self) end end)
-            local result = original(self, ...)
-            if note and after then Log.guard("transfer:" .. name .. ":after", after, self, note) end
-            return result
-        end
-    end
-    local function line(action, what, fields)
-        fields.what, fields.id = what, action.mapTransfer
-        for k, v in pairs(ends(action)) do fields[k] = v end
-        log:detail("transfer", fields)
-    end
-    wrap("start", function(action)
-        number = number + 1
-        action.mapTransfer = "t" .. tostring(number)
-        line(action, "started", { items = moving(action), waiting = action.queueList and #action.queueList or 0, player = Log.describe.player(action.character) })
+    if not ISInventoryTransferAction then return end
+    transferWrap("start", function(action)
+        stamp(action)
+        transferLine(action, "started", { items = moving(action), waiting = action.queueList and #action.queueList or 0, player = Log.describe.player(action.character) })
+        return true
     end)
-    wrap("stop", function(action) line(action, "stopped", { items = moving(action), player = Log.describe.player(action.character) }) end)
+    transferWrap("stop", function(action)
+        transferLine(action, "stopped", { items = moving(action), player = Log.describe.player(action.character) })
+        return nil
+    end)
     -- The game folds equal transfers waiting behind this one into it and wipes them.
-    local merge = ISInventoryTransferAction.checkQueueList
-    ISInventoryTransferAction.checkQueueList = function(self, ...)
+    Hooks.wrap("map", ISInventoryTransferAction, "checkQueueList", function(nextFn, self, ...)
         local waiting = {}
-        Log.guard("transfer:merge", function()
-            if not mine(self) then return end
-            for _, action in ipairs(ISTimedActionQueue.getTimedActionQueue(self.character).queue) do
-                if action ~= self and action.mapLog then waiting[#waiting + 1] = { action = action, id = action.mapLog } end
+        Log.guard("map.transfer", function()
+            if not mineTransfer(self) then return end
+            local queue = Body.of(self.character):queue()
+            for _, action in ipairs(queue and queue.queue or {}) do
+                if action ~= self and action.Type == "ISInventoryTransferAction" then waiting[#waiting + 1] = { action = action, id = stamp(action) } end
             end
         end)
-        merge(self, ...)
-        Log.guard("transfer:merged", function()
+        local result = pack(nextFn(self, ...))
+        Log.guard("map.transfer", function()
+            local queue = {}
+            local body = Body.of(self.character)
+            local current = body and body:queue()
+            for _, action in ipairs(current and current.queue or {}) do queue[action] = true end
             local ids = {}
-            for _, w in ipairs(waiting) do if w.action.mapLog ~= w.id then ids[#ids + 1] = w.id end end
-            if #ids > 0 then log:detail("action", { id = self.mapLog, what = "merged", merged = ids }) end
+            for _, w in ipairs(waiting) do if not queue[w.action] then ids[#ids + 1] = w.id end end
+            if #ids > 0 then log:detail("transfer", { id = self.mapTransfer, what = "merged", merged = ids }) end
             -- In singleplayer this runs inside perform, before the first group moves.
-            if not isClient() and mine(self) then self.atlasMoving = { items = moving(self), group = self.queueList and self.queueList[1] and self.queueList[1].items } end
+            if not isClient() and mineTransfer(self) then self.mapMoving = { items = moving(self), group = self.queueList and self.queueList[1] and self.queueList[1].items } end
         end)
-    end
-    wrap("perform", function(action)
-        action.atlasMoving = nil
+        return unpack(result, 1, result.n)
+    end, { id = "map.transfer.merge" })
+    transferWrap("perform", function(action)
+        action.mapMoving = nil
         return { src = action.srcContainer, dest = action.destContainer, items = moving(action), group = action.queueList and action.queueList[1] and action.queueList[1].items or { action.item } }
     end, function(action, note)
-        local moved = action.atlasMoving or note
+        local moved = action.mapMoving or note
         local arrived = 0
         for _, item in ipairs(moved.group or note.group) do if note.dest:contains(item) then arrived = arrived + 1 end end
-        line(action, "done", { items = moved.items, arrived = arrived, waiting = action.queueList and #action.queueList or 0, player = Log.describe.player(action.character) })
+        transferLine(action, "done", { items = moved.items, arrived = arrived, waiting = action.queueList and #action.queueList or 0, player = Log.describe.player(action.character) })
         -- Both ends are looked at again once the items are where they were sent (see Watch.expect).
         local group = moved.group or note.group
         local function ready() return Watch.arrival(note.dest, group) end
@@ -734,8 +760,8 @@ function Watch.rechecks()
         if r.due > now then
             left[container] = r
         else
-            local ok, state = Log.guard("recheck:ready", r.ready)
-            if not ok then
+            local state = Log.guard("map.recheck", r.ready)
+            if state == nil then
                 log:event("seen", { why = r.why .. " could not be confirmed" })
             elseif state == "all" or (state == "some" and now >= r.deadline) then
                 -- A container nobody has looked into yet may not have its contents here.
@@ -894,10 +920,12 @@ end
 -- a window is the character sliding across it (ClimbThroughWindowState.slideX and slideY), so the square
 -- changes as it does for a step. Not yet run in the game.
 Watch.was = {}
-function Watch.passage(player)
-    local pn = player:getPlayerNum()
+function Watch.passage(who)
+    local body = bodyOf(who)
+    if not body then return end
+    local player, pn = body.character, body.num
     local sq = nil
-    if Options.get("remember") and World.ready and not player:isDead() and not player:getVehicle() then sq = player:getCurrentSquare() end
+    if Options.get("remember") and World.ready and not player:isDead() and not player:getVehicle() then sq = body:square() end
     local was = Watch.was[pn]
     if not sq then Watch.was[pn] = nil return end
     local x, y, z = sq:getX(), sq:getY(), sq:getZ()
@@ -975,9 +1003,11 @@ end
 -- the probes' cost (the cost of a probe is the squares it asks the game about: 3, and 2 each). PROBES, NEAR and the stages are
 -- not timed in the game: a stage is plain Lua, the engine calls are the scan's and the probes'.
 Watch.REACH, Watch.STEP, Watch.PROBES, Watch.NEAR = 20, 48, 16, 64
-function Watch.waysJob(player)
+function Watch.waysJob(who)
     local Access = require "SecondNature/Map/Access"
-    local cell, pn = getCell(), player:getPlayerNum()
+    local body = bodyOf(who)
+    local player = body.character
+    local cell, pn = getCell(), body.num
     local cx, cy, z = math.floor(player:getX()), math.floor(player:getY()), 0
     local x0, y0, x1, y1 = cx - Watch.REACH, cy - Watch.REACH, cx + Watch.REACH, cy + Watch.REACH
     local x, y, found, order, squares, seen = x0, y0, {}, {}, 0, 0
@@ -1214,9 +1244,13 @@ end
 function Watch.wayRemoved(object)
     if not Options.get("remember") or not World.ready or not wayCode(object) then return end
     local sq = object:getSquare()
-    local player = getSpecificPlayer(0)
-    if not sq or not player then return end
-    local b, way = Watch.wayOf(object, sq, getCell(), player:getPlayerNum())
+    if not sq then return end
+    -- A removal is the world's: it counts when any local player could see the way.
+    local b, way = nil, nil
+    for body in Body.locals() do
+        b, way = Watch.wayOf(object, sq, getCell(), body.num)
+        if b then break end
+    end
     if not b or way.z ~= 0 then return end
     if doubleDoor(object) then
         log:detail("access", { what = "way in not taken as removed", why = "a double door's leaf leaves its square when the door is opened or shut", id = b.id,

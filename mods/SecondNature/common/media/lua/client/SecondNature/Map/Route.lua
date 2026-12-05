@@ -3,10 +3,12 @@
 -- which is thrown away and rebuilt whenever the intent changes.
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Random = require "SecondNature/Map/Random"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Roads = require "SecondNature/Map/Roads"
 local Log = require "SecondNature/Core/Runtime/Log"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local log = Log.module("map")
 local Order = require "SecondNature/Map/Order"
 local Route = { plan = nil, legs = {}, undo = {}, redo = {}, pace = { drive = 11, walk = 1.6, plain = 11, prior = 1 }, version = 0 }
@@ -93,7 +95,7 @@ local function options()
     end
     for _, k in ipairs(Roads.ready and plan.avoid or {}) do bind(k, k.soft and soft or avoid, k.soft and "s" or "a") end
     for _, k in ipairs(Roads.ready and plan.prefer or {}) do bind(k, prefer, "p") end
-    table.sort(list)
+    Sort.sort(list, Sort.lower, nil)
     local hard = false
     for _ in pairs(avoid) do hard = true end
     local areas = {}
@@ -213,7 +215,7 @@ local function startHeading()
     if not (Route.env.heading and Route.env.driving()) then return nil end
     local dx, dy = Route.env.heading()
     if type(dx) ~= "number" or type(dy) ~= "number" or not (math.abs(dx) < math.huge and math.abs(dy) < math.huge) or (dx == 0 and dy == 0) then return nil end
-    -- 0 to 359 written out: Kahlua's % keeps the sign of the left side, so -90 % 360 would stay -90 (docs/developing.md).
+    -- 0 to 359 written out: Kahlua's % keeps the sign of the left side, so -90 % 360 would stay -90.
     local deg = math.floor(math.atan2(dy, dx) * 180 / math.pi + 0.5)
     deg = deg - 360 * math.floor(deg / 360)
     local r = deg * math.pi / 180
@@ -260,7 +262,7 @@ local function rawLegJob(input, opts)
         if a.hard and (Geom.dist(a.x, a.y, input.tx, input.ty) <= a.r or Geom.dist(a.x, a.y, input.x, input.y) <= a.r) then return only("inside a no-go area") end
     end
     local jobOpts = searchOptions(opts, input.incoming)
-    local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, jobOpts, input.vias, input.dirs, input.intervals)
+    local step, result = Roads.routeJob(input.x, input.y, input.tx, input.ty, jobOpts, input.vias, input.dirs, input.intervals, nil)
     return function()
         if not step() then return false end
         local found = result.route
@@ -447,7 +449,7 @@ function Route.calculate(reason, scope)
         if Route.onCleared then Route.onCleared() end
         return
     end
-    local began = getTimestampMs and getTimestampMs() or 0
+    local began = Clock.wallMs()
     local x, y = Route.env.position()
     Route.originX, Route.originY = x, y
     -- With turn rules the first leg starts with the way the vehicle is going (not known on foot or standing).
@@ -574,10 +576,10 @@ function Route.calculate(reason, scope)
                 if older then older.prev = nil end
             end
             if item.approach and item.approach.entry then
-                log:event(out.failed and "way to road: whole leg worked out again" or "way to road recalculated", { stop = item.input.stop.name, road = item.approach.street, why = out.failed })
+                log:event(out.failed and "way.to.road.whole.leg.again" or "way.to.road.recalculated", { stop = item.input.stop.name, road = item.approach.street, why = out.failed })
                 if Route.onEntry then Route.onEntry(item.input.stop, out.failed) end
             elseif item.approach then
-                log:event(out.failed and "approach: whole leg worked out again" or "approach recalculated", { stop = item.input.stop.name, why = out.failed })
+                log:event(out.failed and "approach.whole.leg.again" or "approach.recalculated", { stop = item.input.stop.name, why = out.failed })
                 if Route.onApproach then Route.onApproach(item.input.stop, out.failed) end
             end
             out.leg.missing = item.input.missing
@@ -596,7 +598,7 @@ function Route.calculate(reason, scope)
             for _, r in ipairs(l.roads) do if names[#names] ~= r.street.name then names[#names + 1] = r.street.name end end
             rows[n] = { to = l.stop.name, length = Num.round(l.length), direct = l.direct and l.why or nil, roads = names, gapStart = Num.round(l.startGap), gapEnd = Num.round(l.endGap) }
         end
-        log:event("route.calculated", { reason = reason, ms = (getTimestampMs and getTimestampMs() or 0) - began, from = { math.floor(Route.originX), math.floor(Route.originY) }, kept = kept, lost = #Route.lostRoads(), legs = rows })
+        log:event("route.calculated", { reason = reason, ms = Clock.wallMs() - began, from = { math.floor(Route.originX), math.floor(Route.originY) }, kept = kept, lost = #Route.lostRoads(), legs = rows })
         -- No leg left to go (every stop reached): as good as no route for whoever holds work for the old legs.
         if #Route.legs == 0 and Route.onCleared then Route.onCleared() end
         if Route.onChange then Route.onChange(reason) end
@@ -709,7 +711,7 @@ local function changed(reason)
     Route.dirty = true
     if Route.plan and #Route.plan.stops == 0 then Route.plan = nil end
     Route.previewing = nil -- a preview of an older route is not applied over this one
-    Route.calculate(reason)
+    Route.calculate(reason, nil)
 end
 
 -- Reaching a stop is not an edit: undo and redo bring back the plan, not the trip, so
@@ -1110,7 +1112,7 @@ function Route.apply(p)
         log:event("route.preview.applied", { length = Num.round(Route.length or 0), revision = Route.version, kept = "the legs on screen" })
         if Route.onChange then Route.onChange("preview applied") end
         -- Reached or driven while the preview was worked out: the legs on screen were for the way before.
-        if progressed then Route.calculate("progress while previewing") end
+        if progressed then Route.calculate("progress while previewing", nil) end
         return true
     end
     Route.legs = p.legs
@@ -1121,7 +1123,7 @@ function Route.apply(p)
     log:event("route.preview.applied", { length = Num.round(p.length), revision = Route.version, progressed = progressed or nil })
     if Route.onChange then Route.onChange("preview applied") end
     -- Reached or driven while the preview was worked out: its legs were for the way before.
-    if progressed then Route.calculate("progress while previewing") end
+    if progressed then Route.calculate("progress while previewing", nil) end
     return true
 end
 
@@ -1635,7 +1637,7 @@ function Route.previewBestVia(edge, how, done)
         end, function(p, problem)
             if p then p.tried, p.stop, p.reordered = result.tried, best, result.reordered or false end
             done(p, problem)
-        end, serial)
+        end, serial, nil)
         if not ok then done(nil, why) end
     end
     local function failed() done(nil, "failed") end
@@ -2030,7 +2032,7 @@ function Route.optimise()
     local px, py = Route.env.position()
     local step, out = Route.orderJob(plan.stops, { x = px, y = py })
     while not step() do end
-    log:event(out.order and "order optimised" or "order not optimised", { why = out.why, before = out.before and Num.round(out.before), after = out.after and Num.round(out.after), stops = #plan.stops })
+    log:event(out.order and "order.optimised" or "order.not.optimised", { why = out.why, before = out.before and Num.round(out.before), after = out.after and Num.round(out.after), stops = #plan.stops })
     return applyOrder(plan, out)
 end
 
@@ -2056,7 +2058,7 @@ function Route.previewOrder(done)
             return
         end
         if not out.order then done(nil, out.why) return end
-        local ok, why = Route.preview(function() return applyOrder(Route.plan, out) end, done, serial)
+        local ok, why = Route.preview(function() return applyOrder(Route.plan, out) end, done, serial, nil)
         if not ok then done(nil, why) end
     end
     -- The same key as other previews: asking for another stops this one.
@@ -2685,13 +2687,13 @@ end
 -- this player plus a few seconds a turn; and the time at the speed now, only when the
 -- vehicle is moving steadily (nil otherwise), which ignores stops and turns ahead.
 Route.TURN_SECONDS = 3
--- The driving pace (`pace.drive`) is in tiles as the time takes them (Roads.REFERENCE_SPEED). It starts as the plain
--- pace an older version saved, a prior, and each driving sample (weight min(seconds / 45, 0.2), so 1/45 for a one-second
+-- The driving pace (`pace.drive`) is in tiles as the time takes them (Roads.REFERENCE_SPEED). It starts as a prior,
+-- and each driving sample (weight min(seconds / 45, 0.2), so 1/45 for a one-second
 -- sample) takes that share of it away: `pace.prior` is what is left of the prior's share, 1 to start, times (1 - weight)
 -- for each sample. The pace is the player's own once the prior's share is at most PRIOR_MAX (5%), which by hand is
 -- ln(0.05) / ln(44/45) = 133.3, so 134 one-second samples (about two minutes at the wheel); a trip expected before that is
--- not a sample for the statistics of how the estimate does (Travel.addLeg). `pace.plain` is the old plain pace, learned as
--- before and kept for an older version, which reads it as its own.
+-- not a sample for the statistics of how the estimate does (Travel.addLeg). `pace.plain` is the plain pace, the same samples
+-- averaged without the prior.
 Route.PRIOR_MAX = 0.05
 -- `timed` is the distance as the time takes it (Route.timeOf: when driving, a slow road counts for more,
 -- a fast one for less); without it the distance is taken as it is. The steady time keeps the
@@ -2778,7 +2780,7 @@ function Route.Drafts.load(rows)
         if #Route.drafts < Route.DRAFTS and Route.Drafts.valid and Route.Drafts.valid(plan) then Route.drafts[#Route.drafts + 1] = plan
         else dropped = dropped + 1 end
     end
-    if dropped > 0 then log:warn("drafts", { what = "not loaded", dropped = dropped, why = "did not read as a route, or more than " .. Route.DRAFTS }) end
+    if dropped > 0 then log:warn("drafts.not.loaded", { dropped = dropped, why = "did not read as a route, or more than " .. Route.DRAFTS }) end
     Route.Drafts.dirty = false
 end
 function Route.Drafts.rows()

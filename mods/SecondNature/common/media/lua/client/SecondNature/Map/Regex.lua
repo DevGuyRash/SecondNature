@@ -16,6 +16,7 @@
 -- `work` is all the work every test so far took, in the units of BUDGET (one position
 -- followed, a character read, a new set of positions): what a caller charges for its tests
 -- is the difference across them. A test also returns its own work after its answer.
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Regex = { MAX_LENGTH = 120, MAX_PROGRAM = 400, MAX_WORK = 4000, BUDGET = 1500, work = 0 }
 
 local function byteOf(c) return string.byte(c) end
@@ -349,7 +350,7 @@ local function settle(self, starts, first)
             else list[#list + 1] = pc end
         end
     end
-    table.sort(list)
+    Sort.sort(list, Sort.lower, nil)
     local key = table.concat(list, ",") .. (match and "!" or "")
     local state = self.states[key]
     if not state then

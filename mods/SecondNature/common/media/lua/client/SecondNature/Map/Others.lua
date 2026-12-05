@@ -360,7 +360,7 @@ local function cellOrBuilding(k) return is(k, "^c" .. AREA) or is(k, "^b.") end
 local function regionOrBuilding(k) return is(k, "^r" .. AREA) or is(k, "^b.") end
 local function wide(k) return is(k, "^w" .. AREA) end
 
--- For Store.load: a row that makes no sense is set aside, not dropped.
+-- For Files.load: a row that makes no sense is set aside, not dropped.
 function Others.accept(row)
     if not spansOk(row.s) then return nil end
     if row.t == "place" and cellOrBuilding(row.k) and regionOrBuilding(row.l) and wide(row.w)

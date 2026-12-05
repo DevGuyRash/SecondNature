@@ -5,7 +5,9 @@ local Num = require "SecondNature/Core/Lang/Num"
 local Route = require "SecondNature/Map/Route"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
-local Trip = { view = nil, version = -1 }
+-- `playerNum` is the number of the player who is following the route: Install sets it from the event that starts following
+-- (there is one follower). Trip reads no player itself: Game gives the position to `update`.
+local Trip = { view = nil, version = -1, playerNum = nil }
 
 -- offMs: how long off the route before a new way is worked out.
 Trip.env = { now = function() return 0 end, arrive = function() return 15 end, offMs = function() return 2500 end }
@@ -141,7 +143,7 @@ local function locate(leg, x, y)
                 end
             end
         else
-            -- The plain scan, as it was before the boxes (inlined: never dearer than it).
+            -- The plain scan, for a leg without boxes (inlined: never dearer than it).
             for i = 1, last do
                 if i ~= first then
                     local o = i * 2
@@ -163,7 +165,7 @@ local function locate(leg, x, y)
     return Geom.dist(x, y, px, py), at, px, py
 end
 
--- Only the tests (tests/spec/perf_trip.lua) call this, to compare it with the full scan it replaced.
+-- Only the tests (tests/map/perf_trip.lua) call this, to compare it with the full scan it replaced.
 Trip.locate = locate
 
 -- A departure from the planned way (TEL-08) is counted once. It is open from the reroute that counted it until the player has followed
@@ -237,7 +239,7 @@ function Trip.update(x, y, z)
     if not stop then Trip.view, Trip.departure = nil, nil return nil end
     local now = Trip.env.now()
     if arrived(stop, x, y, z) then
-        local trace = Log.begin("trip.arrive", { stop = stop.name, at = { math.floor(x), math.floor(y), z } })
+        local trace = log:begin("trip.arrive", { stop = stop.name, at = { math.floor(x), math.floor(y), z } }, nil)
         local reached = Route.plan.stops[Route.indexOf(stop)]
         reached.done = true
         local current = Route.legs[1]
@@ -271,14 +273,14 @@ function Trip.update(x, y, z)
         local following = Route.nextStop()
         if not following then Route.plan.active = false end
         Route.dirty = true
-        Route.calculate("arrived")
-        trace:finish(true, following and "continuing" or "finished", { next = following and following.name })
+        Route.calculate("arrived", nil)
+        trace:finish(following and "continuing" or "finished", { next = following and following.name })
         if Trip.onArrive then Trip.onArrive(stop, following) end
         if not following then Trip.view = nil return nil end
         stop = following
     end
     local leg = Route.legs[1]
-    if not leg or leg.stop.id ~= stop.id then Route.calculate("leg missing") leg = Route.legs[1] end
+    if not leg or leg.stop.id ~= stop.id then Route.calculate("leg missing", nil) leg = Route.legs[1] end
     -- No leg (the route could not be worked out): nothing to guide by, so no view rather than the last one.
     if not leg or leg.stop.id ~= stop.id then Trip.view = nil return nil end
     if Trip.leg ~= leg then Trip.leg, Trip.turns, Trip.offSince = leg, Trip.maneuvers(leg), nil end
@@ -315,13 +317,13 @@ function Trip.update(x, y, z)
             local lastOn = Trip.lastOn
             local was = lastOn and lastOn.leg == leg
             local counted = not Trip.departure and was and true or false
-            local trace = Log.begin("trip.reroute", { off = Num.round(off), from = { math.floor(x), math.floor(y) }, left = was and { math.floor(lastOn.x), math.floor(lastOn.y) } or nil, stop = stop.name,
-                counted = counted, notCounted = not counted and (Trip.departure and "the same departure" or "the player was never on this leg") or nil })
+            local trace = log:begin("trip.reroute", { off = Num.round(off), from = { math.floor(x), math.floor(y) }, left = was and { math.floor(lastOn.x), math.floor(lastOn.y) } or nil, stop = stop.name,
+                counted = counted, notCounted = not counted and (Trip.departure and "the same departure" or "the player was never on this leg") or nil }, nil)
             if counted then require("SecondNature/Map/Travel").leftRoute(lastOn.x, lastOn.y) end
-            Route.calculate("left the route")
+            Route.calculate("left the route", nil)
             -- A departure is open only where one was counted (or already open): a leg never joined opens none.
             Trip.departure = (counted or Trip.departure) and { version = Route.version } or nil
-            trace:finish(true, "rerouted", { length = Num.round(Route.length), counted = counted })
+            trace:finish("rerouted", { length = Num.round(Route.length), counted = counted })
             leg = Route.legs[1]
             Trip.leg, Trip.turns = leg, Trip.maneuvers(leg)
             off, at, plannedX, plannedY = locate(leg, x, y)

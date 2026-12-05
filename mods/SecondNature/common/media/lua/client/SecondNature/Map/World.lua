@@ -9,8 +9,8 @@ local Work = require "SecondNature/Core/Runtime/Work"
 local World = { env = {}, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
 
 -- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Format.packCounts) where it can be:
--- a table of them was a table and a field each in the game, about a quarter of what a building cost (docs/developing.md, Memory
--- budget). A table stays where a name or count cannot be kept in one, so a building may hold either; these three read both.
+-- a table of them was a table and a field each in the game, about a quarter of what a building cost.
+-- A table stays where a name or count cannot be kept in one, so a building may hold either; these three read both.
 -- World.roomsOf is a table for the question that needs the whole, to be thrown away and not changed.
 function World.roomsOf(b)
     local rooms = b.rooms

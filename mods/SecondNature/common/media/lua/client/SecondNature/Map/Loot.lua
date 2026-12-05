@@ -217,7 +217,7 @@ function Loot.builder(env)
     -- `walker(t)` gives the entries of a table one call at a time, in the order `pairs` gives them (Kahlua has no `next`).
     -- Kahlua's `pairs` copies the table's key set when the walk opens (KahluaTableImpl.iterator, keySet().toArray(): javap), so a
     -- walk is of the keys the table had then. A distribution entry that another mod replaces while the build runs is read
-    -- when the build reaches it (the tables used to be captured whole at the start): that difference is accepted.
+    -- when the build reaches it, not as it was when the build began.
     local function walker(t)
         local iter, walk, ctl = pairs(t)
         return function()
@@ -384,7 +384,7 @@ function Loot.inRoomJob(room, limit)
                 at = Loot.some(list, at, 60, function(item, chance)
                     if share > 0 and chance * share > (best[item] or 0) then best[item] = chance * share end
                     if special > 0 and chance * special > (fixture[item] or 0) then fixture[item] = chance * special end
-                end)
+                end, nil)
             else at = nil end
             if not at then i = i + 1 end
             return false

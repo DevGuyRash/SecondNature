@@ -14,6 +14,8 @@
 -- across enough buildings and windows, and the forecasts beat the baseline. Until then
 -- the answer is words, or no answer at all.
 local Hypotheses = require "SecondNature/Map/Hypotheses"
+local Log = require "SecondNature/Core/Runtime/Log"
+local log = Log.module("map")
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Json = require "SecondNature/Map/Json"
@@ -30,14 +32,12 @@ local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 
     -- How many groups each scope (generation and mode) has: a scope with none keeps no scores.
     scopeGroups = {} }
 
--- Kept in a file older versions never open: adding row kinds or fields to revisit.txt
--- would be lost on downgrade. Four generations, in creation order; oldest goes first.
+-- Kept in a file of their own (`mechanics`). Four generations, in creation order; oldest goes first.
 Revisit.MOST_HYPOTHESES = 4
 -- `scopes`: the scopes (rules generation and mode, Revisit.scopeOf) whose counted revisits the
--- hypotheses weighed (Revisit.weigh), the only counts the pairing with revisit.txt is made of.
+-- hypotheses weighed (Revisit.weigh), the only counts the pairing with the revisit file is made of.
 local Mechanics = { entries = {}, dirty = false, scopes = {} }
 Revisit.Mechanics = Mechanics
-local legacyHypo = { w = { 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125 }, n = 0 }
 
 local function hypothesisId()
     return Revisit.generation(Revisit.rulesSeen) .. "/s" .. Revisit.rulesSerial .. "/w" .. Revisit.worldEpoch
@@ -46,7 +46,7 @@ end
 local function keepHypothesis(id, h)
     if #Mechanics.entries >= Revisit.MOST_HYPOTHESES then
         local old = table.remove(Mechanics.entries, 1)
-        require("SecondNature/Core/Runtime/Log").info("revisit", { what = "hypothesis generation let go", generation = old.id, why = "oldest at generation limit" })
+        log:event("revisit.hypothesis", { what = "hypothesis generation let go", generation = old.id, why = "oldest at generation limit" })
     end
     Mechanics.entries[#Mechanics.entries + 1] = { id = id, h = h }
     Mechanics.dirty = true
@@ -99,18 +99,12 @@ local function proofList(text)
     return list
 end
 
--- `line`, when Store gives it, is the text the row was read from: a null in it is an entry the decoder dropped, so the row
+-- `line`, when Files gives it, is the text the row was read from: a null in it is an entry the decoder dropped, so the row
 -- is not what was written.
 function Mechanics.accept(row, _, line)
     if type(line) == "string" and Json.hasNull(line) then return nil end
-    if (row.proof ~= nil and not proofList(row.proof)) or (row.weighed ~= nil and not proofList(row.weighed)) or type(row.id) ~= "string" or type(row.h) ~= "table" or not Num.integer(row.h.n, 0, 1e12) then return nil end
+    if (row.proof ~= nil and not proofList(row.proof)) or type(row.id) ~= "string" or type(row.h) ~= "table" or not Num.integer(row.h.n, 0, 1e12) then return nil end
     local h = row.h
-    if not h.c then
-        if row.id ~= "unknown legacy" and string.sub(row.id, 1, 7) ~= "legacy/" then return nil end
-        if type(h.w) ~= "table" or #h.w ~= Hypotheses.SIZE then return nil end
-        local sum = shares(h.w, Hypotheses.SIZE)
-        return sum and sum > 0 and row or nil
-    end
     if type(h.c) ~= "table" or #h.c < 2 or #h.c > Hypotheses.MAX_PERIODS or type(h.phase) ~= "table" or #h.phase ~= #h.c * Hypotheses.PHASES
         or not Num.finite(h.never, 0, 1) or not Num.finite(h.other, 0, 1) then return nil end
     for i = 1, #h.c do
@@ -122,7 +116,7 @@ function Mechanics.accept(row, _, line)
     return row
 end
 
--- The sidecar and revisit.txt are separate atomic writes. A different cut of the
+-- The sidecar and the revisit file are separate atomic writes. A different cut of the
 -- revisit counts cannot certify which baselines the sidecar already learned from.
 -- Retain that support apart on load rather than applying an observation twice.
 -- The proof is the count of each scope the hypotheses may have learned from, as [[scope, count], ...]
@@ -130,22 +124,9 @@ end
 -- rule, the ones whose interval could not be read (fallbackScope), weighed yet or not, so that one
 -- first weighed in a round whose sidecar was not written still unpairs it. A revisit counted in a
 -- scope whose interval was read is not learned from, and changing its count does not unpair the
--- sidecar. It is written as `weighed`, a field older versions do not read; `proof` stays what
--- they compare as a whole, every scope's count (allProof), so that the sidecar is written again
--- whenever any count changes and an older version reading it finds it paired. A row with no
--- `weighed` (an older version's) is checked on the fallback scopes of its `proof` only, the ones an
--- older version weighs (Watch weighs a revisit only when the interval could not be read): a revisit
--- counted under readable rules after going back to it does not set its support aside.
+-- sidecar. It is written as `proof`.
 local function fallbackScope(id)
     return string.sub(id, 1, 2) == "?|" or string.sub(id, 1, 4) == "nil/"
-end
-
-local function allProof()
-    local ids, proof = {}, {}
-    for id in pairs(Revisit.scores) do ids[#ids + 1] = id end
-    table.sort(ids)
-    for _, id in ipairs(ids) do proof[#proof + 1] = { id, Revisit.scores[id].n } end
-    return Json.encode(proof)
 end
 
 local function revisitProof()
@@ -162,19 +143,16 @@ end
 
 -- Whether every count a saved proof lists is the count loaded (a scope with no scores counts 0),
 -- and every fallback scope loaded that it does not list has none; and the scopes it lists. A proof
--- that cannot be read pairs nothing. `fallbackOnly`: only the fallback scopes it lists are compared
--- (an older version's every-scope proof).
-local function provenBy(text, fallbackOnly)
+-- that cannot be read pairs nothing.
+local function provenBy(text)
     local list = proofList(text)
     if not list then return false end
     local listed = {}
     for i = 1, #list do
         local p = list[i]
-        if not fallbackOnly or fallbackScope(p[1]) then
-            local sc = Revisit.scores[p[1]]
-            if (sc and sc.n or 0) ~= p[2] then return false end
-            listed[p[1]] = true
-        end
+        local sc = Revisit.scores[p[1]]
+        if (sc and sc.n or 0) ~= p[2] then return false end
+        listed[p[1]] = true
     end
     for id, sc in pairs(Revisit.scores) do
         if fallbackScope(id) and not listed[id] and sc.n ~= 0 then return false end
@@ -185,7 +163,7 @@ end
 function Mechanics.rowsJob()
     local out, rows, i = {}, {}, 1
     -- At most four small states; snapshot now so later updates cannot change the cut.
-    local entries, proof, weighed = {}, allProof(), revisitProof()
+    local entries, proof = {}, revisitProof()
     for _, entry in ipairs(Mechanics.entries) do
         local h, copy = entry.h, { n = entry.h.n, w = {} }
         for k, v in ipairs(h.w) do copy.w[k] = v end
@@ -194,7 +172,7 @@ function Mechanics.rowsJob()
             for k, v in ipairs(h.c) do copy.c[k] = v end
             for k, v in ipairs(h.phase) do copy.phase[k] = v end
         end
-        entries[#entries + 1] = { id = entry.id, h = copy, proof = proof, weighed = weighed }
+        entries[#entries + 1] = { id = entry.id, h = copy, proof = proof }
     end
     return function()
         if entries[i] then rows[#rows + 1] = entries[i] i = i + 1 return false end
@@ -215,31 +193,22 @@ function Mechanics.load(rows)
     for _, row in ipairs(rows or {}) do
         -- Every argument passed: the game's Lua can hand a parameter not passed a stale value (docs/developing.md).
         if Mechanics.accept(row, false, false) then
-            if row.h.c then
-                -- Legacy shares are derived from validated phase support, not trusted input.
-                row.h.w = {}
-                Hypotheses.project(row.h)
-            end
+            -- The shares are derived from the validated phase support, not trusted input.
+            row.h.w = {}
+            Hypotheses.project(row.h)
             local id = row.id
-            if row.h.c and string.sub(id, 1, 9) ~= "unpaired/" then
-                local paired, listed = provenBy(row.weighed or row.proof, row.weighed == nil)
+            if string.sub(id, 1, 9) ~= "unpaired/" then
+                local paired, listed = provenBy(row.proof)
                 if paired then
-                    -- The scopes it learned from stay in the proof the next save writes. (An older version's proof lists
-                    -- every scope; of those, the ones it weighed are the fallback scopes, which every proof holds.)
-                    if row.weighed then for _, p in ipairs(listed) do Mechanics.scopes[p[1]] = true end end
+                    -- The scopes it learned from stay in the proof the next save writes.
+                    for _, p in ipairs(listed) do Mechanics.scopes[p[1]] = true end
                 else
                     id = "unpaired/" .. id
-                    require("SecondNature/Core/Runtime/Log").warn("revisit", { what = "hypothesis support kept apart", generation = row.id, why = "saved revisit counts do not match", proof = row.weighed or row.proof })
+                    log:warn("revisit.hypothesis", { what = "hypothesis support kept apart", generation = row.id, why = "saved revisit counts do not match", proof = row.proof })
                 end
             end
             keepHypothesis(id, row.h)
         end
-    end
-    -- A single accumulator may already contain earlier generations. Its current rules
-    -- are knowable only with no recorded changes; even then it has no phase history.
-    if #Mechanics.entries == 0 and legacyHypo.n > 0 then
-        local known = Revisit.rulesSeen and Revisit.world and Revisit.rulesSerial == 0 and Revisit.rulesEpoch == 0 and Revisit.worldEpoch == 0
-        keepHypothesis(known and ("legacy/" .. hypothesisId()) or "unknown legacy", legacyHypo)
     end
     Mechanics.dirty = #Mechanics.entries > 0
     activateHypothesis()
@@ -461,8 +430,7 @@ end
 
 -- What says that a revisit from this container's baseline was counted: the container's key and the
 -- baseline's time as Json writes it (eight decimals), so one read back from disk is the same text. Kept
--- with the pairs (a "seen" row), where a version before 2.3.1 reads it as a pair no building has, keeps it
--- and lets it go first (it does not end in @<window>).
+-- with the pairs (a "seen" row; it does not end in @<window>, so it is let go first).
 function Revisit.baseMark(container, since)
     if type(container) ~= "string" or not Num.finite(since) then return nil end
     return "b/" .. container .. "#" .. Json.encode(since)
@@ -509,7 +477,7 @@ function Revisit.observe(key, building, at, found, container, since)
     if not sc.buildings[b] and sc.nb < Revisit.MOST_COVER then sc.buildings[b] = true sc.nb = sc.nb + 1 end
     if not sc.windows[window] and sc.nw < Revisit.MOST_COVER then sc.windows[window] = true sc.nw = sc.nw + 1 end
     Revisit.lastCounted = Revisit.scopeOf(key)
-    -- A count changed: the sidecar is written again with both proofs, weighed or not.
+    -- A count changed: the sidecar is written again.
     if #Mechanics.entries > 0 then Mechanics.dirty = true end
     Revisit.dirty = true
     Revisit.version = Revisit.version + 1
@@ -673,10 +641,6 @@ local function counted()
         for k in pairs(g.w or {}) do w[#w + 1] = k end
         rows[#rows + 1] = { t = "group", key = key, s = g.s, f = g.f, w = #w > 0 and w or nil }
     end
-    -- A copy: the weights change in place, and the rows may be written over several frames.
-    local hw = {}
-    for k, v in ipairs(legacyHypo.w) do hw[k] = v end
-    rows[#rows + 1] = { t = "hypo", w = hw, n = legacyHypo.n }
     if Revisit.world or Revisit.worldEpoch > 0 then
         local w = Revisit.world or {}
         rows[#rows + 1] = { t = "world", epoch = Revisit.worldEpoch, maps = w.maps, seed = w.seed, cells = w.cells }
@@ -725,7 +689,7 @@ function Revisit.rowsJob()
 end
 
 local function num(v) return require("SecondNature/Core/Lang/Num").finite(v, 0) end
--- For Store.load: a row that makes no sense is set aside, not dropped.
+-- For Files.load: a row that makes no sense is set aside, not dropped.
 function Revisit.accept(row)
     if row.t == "scope" and type(row.id) == "string" and num(row.n) and num(row.brier) and num(row.base) and type(row.buildings) == "table" and type(row.windows) == "table" then return row end
     if row.t == "group" and type(row.key) == "string" and num(row.s) and num(row.f) then return row end
@@ -734,17 +698,6 @@ function Revisit.accept(row)
         and (row.cells == nil or type(row.cells) == "string") then return row end
     if row.t == "rules" and require("SecondNature/Core/Lang/Num").integer(row.epoch, 0, 1e6) and (row.serial == nil or require("SecondNature/Core/Lang/Num").integer(row.serial, 0, 1e6)) and (row.interval == nil or num(row.interval)) and (row.maxItems == nil or num(row.maxItems))
         and (row.seenHours == nil or num(row.seenHours)) and (row.construction == nil or type(row.construction) == "boolean") and (row.safehouse == nil or type(row.safehouse) == "boolean") then return row end
-    if row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
-        -- Every share read, so a hole in the list (a null in the file) is not taken for a whole one.
-        local sum = 0
-        for i = 1, Hypotheses.SIZE do
-            local w = row.w[i]
-            if not num(w) then return nil end
-            sum = sum + w
-        end
-        if sum <= 0 then return nil end
-        return row
-    end
     return nil
 end
 function Revisit.load(rows)
@@ -773,8 +726,6 @@ function Revisit.load(rows)
             Revisit.groups[row.key] = { s = row.s, f = row.f, w = w }
             link(row.key, true)
             groups = groups + 1
-        elseif row.t == "hypo" and type(row.w) == "table" and #row.w == Hypotheses.SIZE and num(row.n) then
-            legacyHypo = { w = row.w, n = row.n }
         elseif row.t == "world" and Revisit.accept(row) then
             Revisit.worldEpoch, Revisit.world = row.epoch, { maps = row.maps, seed = row.seed, cells = row.cells }
         elseif row.t == "rules" and Revisit.accept(row) then
@@ -796,7 +747,6 @@ end
 
 function Revisit.reset()
     Mechanics.entries, Mechanics.dirty, Mechanics.scopes, Revisit.lastCounted = {}, false, {}, nil
-    legacyHypo = { w = { 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125 }, n = 0 }
     Revisit.groups, Revisit.scores, Revisit.hypo, Revisit.members = {}, {}, Hypotheses.new(), {}
     Revisit.worldEpoch, Revisit.rulesEpoch, Revisit.world, Revisit.rulesSeen, Revisit.rulesSerial, Revisit.scopeGroups = 0, 0, nil, nil, 0, {}
     Revisit.seen, Revisit.seenCount, Revisit.dirty, Revisit.order, Revisit.head, Revisit.tail = {}, 0, false, {}, 1, 0

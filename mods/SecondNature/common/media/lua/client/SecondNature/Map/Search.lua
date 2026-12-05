@@ -1,4 +1,4 @@
--- Search over everything the atlas knows, with the query model in Query.lua. A search is
+-- Search over everything the map knows, with the query model in Query.lua. A search is
 -- a job: call its step until it is done. No step takes more than a moment, so the caller
 -- decides how much of a frame to spend.
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -146,7 +146,7 @@ function Search.lowerAll(list)
 end
 
 -- Every call passes all six arguments: Kahlua can leave a stale value in a parameter
--- that is left out (see the engine traps in docs/developing.md).
+-- that is left out.
 local function otherRecord(kind, text, extra, ids, pending, more)
     local record = { text = text, ids = ids, more = more }
     record.field = function(name)
@@ -309,7 +309,7 @@ local function roomsStep(fields, ctx)
         end
         if not list[i] then list = nil return false end
         local set = ctx.rooms[value]
-        at = Loot.some(list[i], at, 60, function(item) set[item] = true end)
+        at = Loot.some(list[i], at, 60, function(item) set[item] = true end, nil)
         if not at then i, at = i + 1, 1 end
         return false
     end
@@ -867,7 +867,7 @@ function Search.job(text, x, y, limit, env)
     end
     local sources, si, sj = nil, 1, 1
     phases[#phases + 1] = function()
-        -- Called with all six arguments (the Kahlua trap in docs/developing.md).
+        -- Called with all six arguments.
         local function near(kind, bonus, text, row, extra, more)
             extra = extra or {}
             local record = otherRecord(kind, string.lower(text), extra, nil, nil, more)

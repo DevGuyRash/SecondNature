@@ -7,7 +7,15 @@
 --                                      `raw` the rows are the lines already
 --   Files.load / Files.save            the same, run to the end now
 --   Files.rowsJob(parts, less)         rows made from tables in steps (a table is walked once, in its own step)
--- A name is nothing but letters, digits, `-` and `_`; the world key is unknown until Owner has settled it (`Files.ready()`).
+--   Files.exists(name)                 whether a file of the world (or a shared one) has a copy on the disk
+-- The plain files a player moves around (exports and imports, `Zomboid/Lua/SecondNature/map/<name>`), not the module's own
+-- data: one copy, written once, ending with `#end`, through the game's file API directly:
+--   Files.writeFile(name, rows)        a NEW file only, never over one there, read back and compared: whether it was written
+--   Files.readFile(name, most)         rows, or nil and why ("missing", "too long", "cut short"), and the count of lines that
+--                                      were not rows; a file is whole only when it ends with `#end`
+--   Files.plainExists(name)            whether such a file is there
+-- A name is letters, digits, `-`, `_` and `.` (never `..`: the core Store refuses the path); the world key is unknown until Owner has settled it (`Files.ready()`).
+-- A file a newer version wrote is never written over: its save fails with `out.error` and `out.readOnly`.
 local Json = require "SecondNature/Map/Json"
 local Owner = require "SecondNature/Core/Data/Owner"
 local Store = require "SecondNature/Core/Data/Store"
@@ -22,7 +30,12 @@ Files.FOLDER = "map"
 function Files.ready() return Owner.world() ~= nil end
 
 -- The path the core Store is given for a file (nil while the world is unknown).
+-- A file every world shares (the settings profiles): under the Store folder, not under a world key. A name that starts with
+-- `shared/` is one, so the jobs below take it like any other.
+function Files.sharedPath(name) return "shared/" .. Files.FOLDER .. "/" .. name end
+
 function Files.path(name)
+    if name:sub(1, 7) == "shared/" then return Files.sharedPath(name:sub(8)) end
     local world = Owner.world()
     if not world then return nil end
     return world .. "/" .. Files.FOLDER .. "/" .. name
@@ -44,6 +57,92 @@ local function codec(accept, encode, raw)
 end
 
 local function never() return true end
+
+-- Whether a file of the world has a copy on the disk.
+function Files.exists(name)
+    local path = Files.path(name)
+    if not path then return false end
+    for _, which in ipairs({ "a", "b" }) do
+        local ok, reader = pcall(getFileReader, Store.root .. path .. "." .. which .. ".txt", false)
+        if ok and reader then
+            pcall(function() reader:close() end)
+            return true
+        end
+    end
+    return false
+end
+
+-- The plain files ----------------------------------------------------------------------------------------------------
+
+Files.LONGEST_LINE = 20000
+Files.MOST_ROWS = 10000
+local END = "#end"
+
+local function plainPath(name) return Store.root .. Files.FOLDER .. "/" .. name end
+
+-- The lines of a plain file (at most `limit`, and one more when there are more): nil when there is no file, and whether the
+-- last of them was the end marker (which is not among them).
+local function readLines(path, limit)
+    local ok, reader = pcall(getFileReader, path, false)
+    if not ok or not reader then return nil end
+    local lines, whole = {}, false
+    while #lines <= limit + 1 do
+        local okLine, line = pcall(function() return reader:readLine() end)
+        if not okLine or line == nil then break end
+        lines[#lines + 1] = line
+    end
+    pcall(function() reader:close() end)
+    if lines[#lines] == END then
+        lines[#lines] = nil
+        whole = true
+    end
+    return lines, whole
+end
+
+function Files.plainExists(name)
+    local ok, reader = pcall(getFileReader, plainPath(name), false)
+    if ok and reader then
+        pcall(function() reader:close() end)
+        return true
+    end
+    return false
+end
+
+function Files.readFile(name, most)
+    most = most or Files.MOST_ROWS
+    local lines, whole = readLines(plainPath(name), most)
+    if not lines then return nil, "missing" end
+    if #lines > most then return nil, "too long" end
+    if not whole then return nil, "cut short" end
+    local rows, bad = {}, 0
+    for _, line in ipairs(lines) do
+        local value = #line <= Files.LONGEST_LINE and Json.decode(line) or nil
+        if type(value) == "table" then rows[#rows + 1] = value else bad = bad + 1 end
+    end
+    return rows, nil, bad
+end
+
+function Files.writeFile(name, rows)
+    local path = plainPath(name)
+    if readLines(path, 0) then return false end
+    local lines = {}
+    for i, row in ipairs(rows) do lines[i] = Json.encode(row) end
+    local ok, writer = pcall(getFileWriter, path, true, false)
+    if not ok or not writer then return false end
+    local wrote = pcall(function()
+        for _, line in ipairs(lines) do writer:write(line .. "\n") end
+        writer:write(END)
+    end)
+    pcall(function() writer:close() end)
+    if not wrote then return false end
+    -- The game's writer says nothing when the disk is full: read it back.
+    local back, whole = readLines(path, #lines)
+    if not back or not whole or #back ~= #lines then return false end
+    for i = 1, #lines do
+        if back[i] ~= lines[i] then return false end
+    end
+    return true
+end
 
 function Files.loadJob(name, accept)
     local out = { damaged = false }
@@ -75,6 +174,8 @@ function Files.saveJob(name, rows, encode, raw)
     return function()
         if not step() then return false end
         out.ok, out.error = inner.ok == true, inner.error
+        out.readOnly = Store.readOnly[path] ~= nil or nil
+        out.blocked = Store.blocked[path] ~= nil or nil
         return true
     end, out
 end

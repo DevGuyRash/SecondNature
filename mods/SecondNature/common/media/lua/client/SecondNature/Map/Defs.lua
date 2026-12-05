@@ -1,6 +1,6 @@
 -- The other definitions the running game has that a player looks up by name, searchable though none of
--- them is a place on the map (PRD DAT-03): fluids, traits, professions and skills. Each is read from the list
--- the game's own screens read (found with javap and the vanilla Lua, in docs/developing.md):
+-- them is a place on the map: fluids, traits, professions and skills. Each is read from the list
+-- the game's own screens read (found with javap and the vanilla Lua):
 --   fluid       Fluid.getAllFluids()                          the fluid's getFluidTypeString() and getDisplayName()
 --                                                             (the debug fluid panels read these; the name is the engine's
 --                                                             Translator.getFluidText of the fluid's script)
@@ -87,7 +87,7 @@ function Defs.builder(sources)
     local function fail(kind, why)
         failed = failed + 1
         failedKinds[kind] = failedKinds[kind] + 1
-        if failed == 1 then log:warn("defs", { what = "a definition could not be read", kind = kind, why = why }) end
+        if failed == 1 then log:warn("defs.unreadable", { kind = kind, why = why }) end
     end
     local k, i = 1, 0
     return function()
@@ -97,13 +97,13 @@ function Defs.builder(sources)
             local kind = Defs.KINDS[k]
             if not kind then
                 Defs.list, Defs.over, Defs.byKey, Defs.failed, Defs.failedKinds, Defs.unread, Defs.ready = list, over, byKey, failed, failedKinds, unread, true
-                if failed > 0 then log:warn("defs", { what = "definitions not all readable", failed = failed }) end
+                if failed > 0 then log:warn("defs.some.unreadable", { failed = failed }) end
                 return true
             end
             local source = sources and sources[kind]
             if not source then
                 unread[kind] = true
-                log:warn("defs", { what = "no list of definitions", kind = kind })
+                log:warn("defs.no.list", { kind = kind })
                 k, i = k + 1, 0
             elseif i >= source:size() then
                 flush(kind)

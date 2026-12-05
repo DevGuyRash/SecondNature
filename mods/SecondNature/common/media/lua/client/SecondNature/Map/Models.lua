@@ -1,5 +1,5 @@
 -- Every vehicle model the running game defines, searchable though a model is in no place
--- (PRD DAT-03): the VehicleScripts of getScriptManager():getAllVehicleScripts(), the list
+--: the VehicleScripts of getScriptManager():getAllVehicleScripts(), the list
 -- the game's own vehicle spawner and mechanics menus read. For each: the name players see,
 -- its script ID (module.name, as a remembered vehicle keeps it: BaseVehicle:getScriptName())
 -- and its module.
@@ -71,7 +71,7 @@ function Models.builder(scripts)
         for _ = 1, Models.PER_STEP do
             if not scripts or i >= scripts:size() then
                 Models.list, Models.byFull, Models.failed, Models.ready = list, byFull, failed, true
-                if failed > 0 then log:warn("models", { what = "vehicle models not all readable", failed = failed, read = #list }) end
+                if failed > 0 then log:warn("models.some.unreadable", { failed = failed, read = #list }) end
                 return true
             end
             local script = scripts:get(i)
@@ -84,7 +84,7 @@ function Models.builder(scripts)
                 end
             else
                 failed = failed + 1
-                if failed == 1 then log:warn("models", { what = "a vehicle script could not be read", why = tostring(made) }) end
+                if failed == 1 then log:warn("models.script.unreadable", { why = tostring(made) }) end
             end
             if over() then return false end
         end

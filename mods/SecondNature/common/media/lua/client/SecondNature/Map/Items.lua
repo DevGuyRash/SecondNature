@@ -26,7 +26,7 @@ local function tagWords(script, st)
     if not ok then
         if not st.tagError then
             st.tagError = tostring(out)
-            log:warn("items", { what = "item tags not readable; no aliases", why = st.tagError })
+            log:warn("items.tags.unreadable", { effect = "no aliases", why = st.tagError })
         end
         return nil
     end
@@ -117,7 +117,7 @@ end
 -- The whole block at once (for tests, and what is not a step).
 function Items.block(b)
     while true do
-        local block, past = Items.blockStep(b)
+        local block, past = Items.blockStep(b, nil)
         if past then return nil end
         if block then return block end
     end

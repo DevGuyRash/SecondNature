@@ -1,17 +1,31 @@
--- Every setting, described once. The game's Mod Options page is built from this list,
--- search finds the settings by name, and each can be reset, kept for one world only or
--- for this session only.
+-- Map's settings: the options in the core settings schema (Core/Data/Settings, page `SecondNature`, option ids `map.<id>`;
+-- Feature.lua hands `Options.schema` over) and the layers Map keeps on top of the page. Nothing here touches the game until
+-- a value is read or changed. The page itself, its Mod Options screen, its key binding and its saving are the core's.
 --
--- A value is looked up in layers (PRD section 13): this session's own value if the player set
--- one (never saved: it is gone when the world is left), then this world's own value, then the
--- value on the Mod Options page, then the default. Some settings are allowed only where the game
--- allows what they do (`allowed` returns false and why).
+-- A value is looked up in layers: this session's own value if the player set one (never saved), then this world's own value
+-- (kept with the world's files), then the value on the Mod Options page, then the default. The session and the world layer are
+-- `Settings.override`s of the core page, so Settings.get already answers with the value in force and nothing is stored in Mod
+-- Options for them. Some settings are allowed only where the game allows what they do (`allowed` returns false and why).
 --
--- A profile is a named set of values, kept in a file every world shares, made from the values in
+-- A profile is a named set of values, kept in a file every world shares (Files, `shared/profiles`), made from the values in
 -- force and applied to one layer after the player has seen what it would change.
+--
+-- The page is built in one section, in the order of `Options.schema`; a setting's group (`menus`, `map`, `trip`, `memory`, `look`,
+-- `find`, `data`) is kept on it for the search on the world map (`Options.groupLabel`) and not shown on the page.
+-- A combo's value is the name of its choice (`Options.get("log")` is "detailed"), as on the core page.
+local Settings = require "SecondNature/Core/Data/Settings"
+local Log = require "SecondNature/Core/Runtime/Log"
+local Clock = require "SecondNature/Core/Runtime/Clock"
+local Sort = require "SecondNature/Core/Lang/Sort"
+local Files = require "SecondNature/Map/Files"
+local log = Log.module("map")
+
 local Options = { world = {}, worldLoaded = false, session = {}, profiles = {}, profileRows = {}, profilesLoaded = false, lastApplied = nil,
     -- Moves on with every change to the profiles or to what was last applied, so what shows them is made again.
     profilesVersion = 0 }
+Options.about = "Search the map for items, containers and places, plan a route and follow it, and remember what you see. Every setting here can also be found by searching for it on the world map, where it can be reset or kept for one world or this session only."
+
+local PREFIX = "map."
 
 -- Whether the server allows revealing the whole map, asked of the adapter (Game sets Options.env as it loads). Looked up
 -- once, not on every call: Options.get("unexplored") runs on per-frame paths, and the engine's require scans its list of
@@ -25,62 +39,202 @@ local function revealAllowed()
     return env.revealAllowed()
 end
 
--- kind = tick | slider | combo | key. Advanced ones come after the basic ones on the page.
-Options.schema = {
-    { id = "search", kind = "tick", default = true, group = "menus" },
-    { id = "world", kind = "tick", default = true, group = "menus" },
-    { id = "inventory", kind = "tick", default = true, group = "menus" },
-    { id = "key", kind = "key", default = 0, group = "menus", everywhere = true },
-    { id = "unexplored", kind = "tick", default = false, group = "map", allowed = revealAllowed },
-    { id = "layerSaved", kind = "tick", default = true, group = "map" },
-    { id = "layerBuildings", kind = "tick", default = true, group = "map" },
-    { id = "layerSightings", kind = "tick", default = false, group = "map" },
-    { id = "minimap", kind = "tick", default = true, group = "map" },
-    { id = "hud", kind = "tick", default = true, group = "trip" },
-    { id = "voice", kind = "tick", default = true, group = "trip" },
-    { id = "arrive", kind = "slider", default = 15, min = 5, max = 60, step = 5, group = "trip" },
-    { id = "sightings", kind = "tick", default = true, group = "trip" },
-    { id = "riskMap", kind = "tick", default = true, group = "trip", advanced = true },
-    { id = "remember", kind = "tick", default = true, group = "memory" },
-    { id = "log", kind = "combo", default = 3, items = { "off", "normal", "detailed" }, group = "memory", everywhere = true },
+-- The groups of settings, for the search (the page has one section).
+Options.GROUPS = { menus = "Menus", map = "Map", trip = "Following a route", memory = "Memory and log", look = "Look", find = "Search",
+    data = "Your data" }
 
-    { id = "labels", kind = "tick", default = true, group = "look", advanced = true },
-    { id = "pins", kind = "slider", default = 60, min = 10, max = 120, step = 10, group = "look", advanced = true },
-    { id = "size", kind = "combo", default = 1, items = { "normal", "large" }, group = "look", advanced = true, everywhere = true },
-    { id = "contrast", kind = "combo", default = 1, items = { "normal", "high" }, group = "look", advanced = true, everywhere = true },
-    { id = "typos", kind = "tick", default = true, group = "find", advanced = true },
-    { id = "results", kind = "slider", default = 60, min = 20, max = 200, step = 20, group = "find", advanced = true },
-    { id = "delay", kind = "slider", default = 120, min = 50, max = 500, step = 10, group = "find", advanced = true, everywhere = true },
-    { id = "reroute", kind = "slider", default = 3, min = 1, max = 10, step = 1, group = "trip", advanced = true },
-    { id = "sightingLife", kind = "slider", default = 48, min = 6, max = 336, step = 6, group = "trip", advanced = true },
-    { id = "journal", kind = "slider", default = 28, min = 7, max = 364, step = 7, group = "memory", advanced = true },
-    { id = "containers", kind = "slider", default = 6000, min = 1000, max = 20000, step = 1000, group = "memory", advanced = true },
-    { id = "vehicles", kind = "tick", default = true, group = "memory", advanced = true },
-    { id = "budget", kind = "combo", default = 2, items = { "low", "normal", "high" }, group = "speed", advanced = true, everywhere = true },
-}
-
+-- Options.schema: the core's schema entries, in page order, each also carrying what Map's own code reads: `group`, `everywhere`
+-- (no value of its own for a world), `allowed`, a slider's `min`, `max`, `step` and a combo's `items` (the names of its choices).
+-- A combo's position is what Mod Options stores, so a list is only ever added to at its end.
+local schema = {}
+Options.schema = schema
 Options.byId = {}
-for _, s in ipairs(Options.schema) do Options.byId[s.id] = s end
 
--- Kept for the direction strip's position; not a setting on the page.
+local function put(spec)
+    if spec.kind == "slider" then
+        spec.range = { spec.min, spec.max, spec.step }
+    elseif spec.kind == "combo" then
+        spec.items = {}
+        for i, choice in ipairs(spec.choices) do
+            choice.text = choice.text or choice.label
+            spec.items[i] = choice.name
+        end
+    end
+    schema[#schema + 1] = spec
+    Options.byId[spec.id] = spec
+    return spec
+end
+local function tick(id, group, label, tooltip, default, extra)
+    local s = { id = id, kind = "tick", default = default, group = group, label = label, tooltip = tooltip }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return put(s)
+end
+local function slider(id, group, label, tooltip, default, min, max, step, extra)
+    local s = { id = id, kind = "slider", default = default, min = min, max = max, step = step, group = group, label = label, tooltip = tooltip }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return put(s)
+end
+local function combo(id, group, label, tooltip, default, choices, extra)
+    local s = { id = id, kind = "combo", default = default, choices = choices, group = group, label = label, tooltip = tooltip }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return put(s)
+end
+local function button(id, label, tooltip, action)
+    return put({ id = id, kind = "button", group = "data", label = label, tooltip = tooltip, action = action })
+end
+
+-- The settings, in the order of the page: the ones most used first, then the finer ones.
+tick("search", "menus", "Map search and menus", "The search field and right-click menu on the world map.", true)
+tick("world", "menus", "World right-click", "Adds an entry only for containers you have seen inside, vehicles, and the doors of buildings.", true)
+tick("inventory", "menus", "Item right-click: Find more", "Adds \"Find more\" to items.", true)
+put({ id = "key", kind = "key", default = 0, group = "menus", everywhere = true, label = "Find key",
+    tooltip = "Opens the map with the search field ready." })
+tick("unexplored", "map", "Full map", "Shows the whole map and lets search and routes use places you have not discovered. What you have explored stays as it was. In multiplayer only where the server makes the whole map known.", false,
+    { allowed = revealAllowed })
+tick("layerSaved", "map", "Show saved places and vehicles", "Also in the map's right-click menu.", true)
+tick("layerBuildings", "map", "Show searched buildings", "Also in the map's right-click menu.", true)
+tick("layerSightings", "map", "Show where I saw zombies", "Marks the places where you saw zombies, fainter as they age. Only zombies you actually saw; also in the map's right-click menu.", false)
+tick("minimap", "map", "Draw the route on the minimap", "Also draws nearby search pins.", true)
+tick("hud", "trip", "Show the direction strip", "A strip with the next turn, only while following a route.", true)
+tick("voice", "trip", "Chime before turns", "A short sound when a turn is coming up.", true)
+slider("arrive", "trip", "Arrival distance (tiles)", "How close counts as arriving.", 15, 5, 60, 5)
+tick("sightings", "trip", "Remember zombies I see", "The Fewest zombies route also avoids places where you saw zombies, as well as the map's own danger. Only zombies in sight are noted; none are looked for.", true)
+tick("remember", "memory", "Remember what I see", "Remembers the contents of containers you open, buildings you enter and where you leave vehicles.", true)
+combo("log", "memory", "Log", "Written to Zomboid/Lua/SecondNature/log/map/ for improving the mod.", "detailed", {
+    { name = "off", label = "Errors only" }, { name = "normal", label = "Interactions" }, { name = "detailed", label = "Everything" } },
+    { everywhere = true })
+tick("labels", "look", "Names on the map", "Names next to saved places and stops.", true)
+slider("pins", "look", "Most search pins", "How many places a search pins on the map at once.", 60, 10, 120, 10)
+combo("size", "look", "Text size", "The size of Second Nature text and panels. It is the one size for every part of the mod.", "normal", {
+    { name = "normal", label = "Normal" }, { name = "large", label = "Large" } }, { everywhere = true })
+combo("contrast", "look", "Contrast", "High contrast makes panels darker and text and lines brighter. It is the one look for every part of the mod.", "normal", {
+    { name = "normal", label = "Normal" }, { name = "high", label = "High" } }, { everywhere = true })
+tick("typos", "find", "Allow close spellings", "When nothing matches as typed, look for names one or two letters away.", true)
+slider("results", "find", "Results shown", "How many results the search lists at once.", 60, 20, 200, 20)
+slider("delay", "find", "Wait before searching (ms)", "How long after you stop typing the search starts.", 120, 50, 500, 10, { everywhere = true })
+tick("riskMap", "trip", "Use the map's own zombie danger", "The Fewest zombies route avoids where the map was made with more zombies. A place this cannot be read for counts as half dangerous, not as safe.", true)
+slider("reroute", "trip", "Off the route before a new way (s)", "How long you can be off the route before a new way is worked out.", 3, 1, 10, 1)
+slider("sightingLife", "trip", "How long a sighting counts (hours)", "A sighting counts for less as it ages, about a third after this long. A guess, not a measure of how zombies move.", 48, 6, 336, 6)
+slider("journal", "memory", "Keep changes for (days)", "How long the journal keeps changes found between visits. At most 500 are kept.", 28, 7, 364, 7)
+slider("containers", "memory", "Containers remembered", "About how many containers are remembered. Past this, those looked into longest ago are let go; your own never are.", 6000, 1000, 20000, 1000)
+tick("vehicles", "memory", "Remember vehicles you drive", "Remembers where you leave a vehicle you drove.", true)
+
+-- What the work scheduler may use of a frame is the core's (Runtime/Work): there is no setting for it here any more.
+
+-- Buttons: what each does is Game's; a question first where it cannot be undone (the core's dialogs, which never pause the game).
+local function confirm(intent, text, yes)
+    local Kit = require "SecondNature/Core/UI/Kit"
+    local Body = require "SecondNature/Core/Body/Body"
+    local body = Body.fromInput()
+    Kit.confirm({ text = text, player = body and body.num or 0, intent = intent, module = "map", yes = yes })
+end
+local function game() return require "SecondNature/Map/Game" end
+local function words(id) return require("SecondNature/Map/Words").t(id) end
+
+button("startOver", "Start this world over", "For a server that was wiped. Forgets everything remembered about this world, including saved places and routes, and begins again with an empty history.", function()
+    local Game = game()
+    if not Game.loaded then return end
+    confirm("map.history.startOver", words("startOverAsk"), function() return Game.startOver() end)
+end)
+-- What the player made, in a file they can keep or take to another world.
+button("export", "Export saved places", "Writes your saved places, routes and collections to a new file in Zomboid/Lua/SecondNature/map/. You choose whether notes, tags, folders and hidden places go in.", function()
+    local Game = game()
+    if Game.loaded then Game.exportPlaces() end
+end)
+button("import", "Import saved places", "Reads Zomboid/Lua/SecondNature/map/import.txt (an export renamed), says how many places, routes and collections it would add and how many it leaves out, and adds them only on yes.", function()
+    local Game = game()
+    if Game.loaded then Game.importPlaces() end
+end)
+-- Settings profiles: saved from the values in force, and kept in a file of their own to take elsewhere.
+button("saveProfile", "Save settings as a profile", "Keeps the settings in force now under a name, in a file every world shares. Search for the profile's name to apply it.", function()
+    local Game = game()
+    if Game.loaded then Game.saveProfile() end
+end)
+button("exportProfiles", "Export settings profiles", "Writes the settings profiles, and nothing else, to a new file in Zomboid/Lua/SecondNature/map.", function()
+    local Game = game()
+    if Game.loaded then Game.exportProfiles() end
+end)
+button("importProfiles", "Import settings profiles", "Reads Zomboid/Lua/SecondNature/map/import-profiles.txt and asks before adding the profiles in it.", function()
+    local Game = game()
+    if Game.loaded then Game.importProfiles() end
+end)
+button("resetAll", "Reset all settings", "Puts every Second Nature Map setting back to its default, on this page and in the world you are in.", function()
+    local Game = game()
+    confirm("map.options.reset", words("resetAllAsk"), function()
+        if Options.resetAll() then return true end
+        Game.tell("saveFailed")
+        return false
+    end)
+end)
+
+-- Hud: kept for the direction strip's position; not a setting on the page.
 Options.hud = nil
 
-local handle = nil
+-- The core page is built from Feature.lua's declaration at OnGameBoot; reading a setting before that (a test, a loader that
+-- brings the mod in late) declares it the same way, once.
+local declared
+local function ready()
+    if not declared then
+        declared = true
+        Settings.register({ { id = "map", title = "Map", about = Options.about, settings = schema } })
+    end
+end
+
+-- Words for the search and the menus, from the schema.
+function Options.label(id) local s = Options.byId[id]; return s and s.label or tostring(id) end
+function Options.tip(id) local s = Options.byId[id]; return s and s.tooltip or "" end
+function Options.groupLabel(id)
+    local s = Options.byId[id]
+    return s and Options.GROUPS[s.group] or ""
+end
+
+-- A button is on the page and nothing else; a key is bound there, where the game checks it against its own keys: neither has a
+-- session value or a place in a profile.
+local function layered(s) return s.kind ~= "key" and s.kind ~= "button" end
+
+-- A combo's value as its name: a position (what a menu loop gives) is taken for the choice there.
+local function named(s, value)
+    if s.kind == "combo" and type(value) == "number" then return s.items[value] end
+    return value
+end
 
 -- Is a value one this setting can hold?
 function Options.valid(s, value)
     if s.kind == "tick" then return type(value) == "boolean" end
+    if s.kind == "combo" then
+        if type(value) ~= "string" then return false end
+        for _, name in ipairs(s.items) do if name == value then return true end end
+        return false
+    end
     if type(value) ~= "number" or value ~= math.floor(value) then return false end
     if s.kind == "slider" then return value >= s.min and value <= s.max and (value - s.min) % s.step == 0 end
-    if s.kind == "combo" then return value >= 1 and value <= #s.items end
-    return true
+    if s.kind == "key" then return value >= 0 end
+    return false
 end
 
+-- What is in force for the page alone, as Settings holds it: the session and world values are overrides, put aside for the look.
+local forced = {}      -- id -> the value this module has put in force over the page's
 local function page(id)
-    local option = handle and handle:getOption(id)
-    if not option then return nil end
-    if option.type == "combobox" then return option.selected end
-    return option:getValue()
+    ready()
+    local full = PREFIX .. id
+    local held = forced[id]
+    if held == nil then return Settings.get(full) end
+    Settings.override(full, nil)
+    local value = Settings.get(full)
+    Settings.override(full, held)
+    return value
+end
+
+-- Puts the layers in force: this session's value, else this world's, else the page's (no override).
+local function force(id)
+    local s = Options.byId[id]
+    if not s or not layered(s) then return end
+    ready()
+    local value = Options.session[id]
+    if value == nil and not s.everywhere then value = Options.world[id] end
+    if value ~= nil and not Options.valid(s, value) then value = nil end
+    Settings.override(PREFIX .. id, value)
+    forced[id] = value
 end
 
 function Options.allowed(id)
@@ -89,16 +243,13 @@ function Options.allowed(id)
     return true
 end
 
--- A key is bound on the Mod Options page, where the game checks it against its own keys: it has
--- no session value and is in no profile.
-local function layered(s) return s.kind ~= "key" end
-
--- Where the value in force comes from: "session", "world", "page" or "default".
+-- Where the value in force comes from: "session", "world", "page" (changed on the Mod Options page) or "default".
 function Options.source(id)
     local s = Options.byId[id]
     if s and layered(s) and Options.session[id] ~= nil then return "session" end
     if s and not s.everywhere and Options.world[id] ~= nil then return "world" end
-    if page(id) ~= nil then return "page" end
+    local value = page(id)
+    if s and value ~= nil and value ~= s.default then return "page" end
     return "default"
 end
 
@@ -106,11 +257,9 @@ function Options.get(id)
     local s = Options.byId[id]
     if not s then return nil end
     if s.allowed and not s.allowed() then return s.default end
-    if layered(s) and Options.session[id] ~= nil then return Options.session[id] end
-    if not s.everywhere and Options.world[id] ~= nil then return Options.world[id] end
-    local value = page(id)
-    -- What the page file holds is checked too: it can be edited by hand.
-    if value == nil or not Options.valid(s, value) then return s.default end
+    ready()
+    local value = Settings.get(PREFIX .. id)
+    if value == nil then return s.default end
     return value
 end
 
@@ -122,17 +271,20 @@ end
 -- it took). The default itself is always accepted, so a value kept before the server changed can be cleared.
 function Options.set(id, value, scope)
     local s = Options.byId[id]
-    if not s or not Options.valid(s, value) then return false end
+    if not s then return false end
+    value = named(s, value)
+    if not Options.valid(s, value) then return false end
     if s.allowed and value ~= s.default then
         local ok, why = s.allowed()
         if not ok then
-            require("SecondNature/Core/Runtime/Log").info("options", { what = "setting refused", id = id, value = value, why = why or "not allowed", scope = scope or "page" })
+            log:event("options.refused", { what = "setting refused", id = id, value = value, why = why or "not allowed", scope = scope or "page" })
             return false, why or "not allowed"
         end
     end
     if scope == "session" then
         if not layered(s) then return false, "not for a session" end
         Options.session[id] = value
+        force(id)
         Options.changed(id)
         return true
     end
@@ -146,22 +298,21 @@ function Options.set(id, value, scope)
             return false, "not saved"
         end
         Options.session[id] = nil
+        force(id)
     else
         if Options.world[id] ~= nil then
             Options.world[id] = nil
             if not Options.saveWorld() then
                 Options.rereadWorld()
                 Options.changed(id)
-                require("SecondNature/Core/Runtime/Log").info("options", { what = "setting refused", id = id, value = value, why = "this world's own value could not be taken out: its file was not saved", scope = "page" })
+                log:event("options.refused", { what = "setting refused", id = id, value = value, why = "this world's own value could not be taken out: its file was not saved", scope = "page" })
                 return false, "not saved"
             end
         end
         Options.session[id] = nil
-        local option = handle and handle:getOption(id)
-        if option then
-            if option.type == "combobox" then option:setValue(value) else option:setValue(value) end
-            PZAPI.ModOptions:save()
-        end
+        force(id)
+        ready()
+        Settings.set(PREFIX .. id, value)
     end
     Options.changed(id)
     return true
@@ -187,6 +338,7 @@ end
 function Options.unsetSession(id)
     if Options.session[id] == nil then return true end
     Options.session[id] = nil
+    force(id)
     Options.changed(id)
     return true
 end
@@ -201,6 +353,7 @@ function Options.unsetWorld(id)
         Options.changed(id)
         return false, "not saved"
     end
+    force(id)
     Options.changed(id)
     return true
 end
@@ -213,7 +366,7 @@ function Options.resetAll()
         Options.world = {}
         if not Options.saveWorld() then
             Options.rereadWorld()
-            require("SecondNature/Core/Runtime/Log").error("options", { what = "settings not reset: this world's settings file was not saved, so nothing was reset", kept = Options.world })
+            log:error("options.resetFailed", { what = "settings not reset: this world's settings file was not saved, so nothing was reset" })
             return false
         end
     else
@@ -222,24 +375,30 @@ function Options.resetAll()
     Options.session = {}
     Options.lastApplied = nil
     Options.profilesVersion = Options.profilesVersion + 1
-    for _, s in ipairs(Options.schema) do
-        local option = handle and handle:getOption(s.id)
-        if option then option:setValue(s.default) end
+    ready()
+    for _, s in ipairs(schema) do
+        if s.kind ~= "button" then
+            force(s.id)
+            Settings.set(PREFIX .. s.id, s.default, { save = false })
+        end
     end
-    if handle then PZAPI.ModOptions:save() end
-    for _, s in ipairs(Options.schema) do Options.changed(s.id) end
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "settings reset", page = handle ~= nil, world = Options.worldLoaded })
+    Settings.save()
+    for _, s in ipairs(schema) do
+        if s.kind ~= "button" then Options.changed(s.id) end
+    end
+    log:event("options.reset", { what = "settings reset", world = Options.worldLoaded })
     return true
 end
 
 -- This world's own values as its file holds them.
 function Options.rereadWorld()
-    local Store = require "SecondNature/Map/Store"
     Options.world = {}
-    for _, row in ipairs(Store.load("settings") or {}) do
+    local rows = Files.load("settings", function(row) return type(row) == "table" and row or nil end)
+    for _, row in ipairs(rows or {}) do
         local s = type(row.id) == "string" and Options.byId[row.id]
-        if s and not s.everywhere and Options.valid(s, row.value) then Options.world[row.id] = row.value end
+        if s and layered(s) and not s.everywhere and Options.valid(s, row.value) then Options.world[row.id] = row.value end
     end
+    for _, s in ipairs(schema) do force(s.id) end
 end
 
 -- This world's own values, kept with the rest of what is remembered about it. `world` names the
@@ -254,17 +413,18 @@ function Options.loadWorld(world)
     Options.profilesVersion = Options.profilesVersion + 1
     Options.rereadWorld()
     Options.worldLoaded = true
-    for _, s in ipairs(Options.schema) do Options.changed(s.id) end
+    for _, s in ipairs(schema) do
+        if s.kind ~= "button" then Options.changed(s.id) end
+    end
 end
 
 function Options.saveWorld()
     if not Options.worldLoaded then return false end
-    local Store = require "SecondNature/Map/Store"
     local rows = {}
-    for _, s in ipairs(Options.schema) do
+    for _, s in ipairs(schema) do
         if Options.world[s.id] ~= nil then rows[#rows + 1] = { id = s.id, value = Options.world[s.id] } end
     end
-    return Store.save("settings", rows)
+    return Files.save("settings", rows)
 end
 
 -- Profiles -------------------------------------------------------------------------------------
@@ -303,7 +463,7 @@ end
 -- here is left out: its value in force is the default only because it is not allowed, not a choice.
 function Options.current()
     local values = {}
-    for _, s in ipairs(Options.schema) do
+    for _, s in ipairs(schema) do
         if layered(s) and not (s.allowed and not s.allowed()) then values[s.id] = Options.get(s.id) end
     end
     return values
@@ -311,11 +471,10 @@ end
 
 -- The profiles file: a row saying its format, profile rows, and rows this version does not read (a
 -- newer version's, or edited by hand), which are kept as they are and written back with the rest.
--- Lines that cannot be read at all are set aside by Store before anything is written over them, and
--- if that fails nothing is written (Store.blocked). A file of a newer format is only read.
+-- Lines that cannot be read at all are set aside by the core Store before anything is written over them, and
+-- if that fails nothing is written. A file of a newer format is only read.
 function Options.loadProfiles()
-    local Store = require "SecondNature/Map/Store"
-    local rows, damaged = Store.load(Options.PROFILES, function(row) return type(row) == "table" and row or nil end)
+    local rows, damaged = Files.load(Options.PROFILES, function(row) return type(row) == "table" and row or nil end)
     Options.profiles, Options.profileRows, Options.profilesNewer = {}, {}, false
     for _, row in ipairs(rows or {}) do
         local name = row.t == "profile" and Options.profileName(row.name)
@@ -329,7 +488,7 @@ function Options.loadProfiles()
     end
     Options.profilesLoaded = true
     Options.profilesVersion = Options.profilesVersion + 1
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "profiles read", profiles = #Options.profiles, kept = #Options.profileRows, damaged = damaged or false,
+    log:event("options.profiles.read", { profiles = #Options.profiles, kept = #Options.profileRows, damaged = damaged or false,
         file = rows ~= nil, newer = Options.profilesNewer })
 end
 
@@ -342,17 +501,16 @@ local function profileRow(p)
     return row
 end
 
--- Saves the profiles: true, or false and why. When the save fails, Store.save may still have written one whole copy (the
+-- Saves the profiles: true, or false and why. When the save fails, the Store may still have written one whole copy (the
 -- one it writes first), which is the one a later read takes, so the profiles are read back from the file: what is in
 -- memory is then what the file says, whether or not the change took, never a guess that it did not.
 local function saveProfiles()
     if Options.profilesNewer then return false, "newer" end
-    local Store = require "SecondNature/Map/Store"
     local rows = { { t = "format", format = Options.PROFILES_FORMAT } }
     for _, p in ipairs(Options.profiles) do rows[#rows + 1] = profileRow(p) end
     for _, row in ipairs(Options.profileRows) do rows[#rows + 1] = row end
     Options.profilesVersion = Options.profilesVersion + 1
-    if Store.save(Options.PROFILES, rows) then return true end
+    if Files.save(Options.PROFILES, rows) then return true end
     -- Read back, a profile keeps the number it had (so the undo still finds it), matched by name: those in memory, and the
     -- one last applied if it is no longer among them (a deletion that may not have reached the file).
     local uidOf = {}
@@ -372,7 +530,7 @@ local function refuse(what, why, extra)
     local entry = { what = what, refused = why }
     -- `extra` is often not passed, and the game's Lua can leave a stale value in a parameter not passed.
     if type(extra) == "table" then for k, v in pairs(extra) do entry[k] = v end end
-    require("SecondNature/Core/Runtime/Log").info("options", entry)
+    log:event("options.refused", entry)
     return nil, why
 end
 
@@ -402,7 +560,7 @@ function Options.saveProfile(name, replace)
     if not ok then return refuse("profile not saved", failed, { name = clean }) end
     local n = 0
     for _ in pairs(profile.values) do n = n + 1 end
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "profile saved", name = clean, replaced = there ~= nil, settings = n })
+    log:event("options.profile.saved", { name = clean, replaced = there ~= nil, settings = n })
     return profile
 end
 
@@ -419,7 +577,7 @@ function Options.renameProfile(profile, name)
     if not ok then return refuse("profile not renamed", failed, { from = before, to = clean }) end
     -- The undo is said by the profile's name now (lab batch 13: it said the old one).
     if Options.lastApplied and Options.lastApplied.uid == profile.uid then Options.lastApplied.name = clean end
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "profile renamed", from = before, to = clean })
+    log:event("options.profile.renamed", { from = before, to = clean })
     return true
 end
 
@@ -430,7 +588,7 @@ function Options.deleteProfile(profile)
     table.remove(Options.profiles, i)
     local ok, failed = saveProfiles()
     if not ok then return refuse("profile not deleted", failed, { name = profile.name }) end
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "profile deleted", name = profile.name })
+    log:event("options.profile.deleted", { name = profile.name })
     return true
 end
 
@@ -461,9 +619,11 @@ end
 function Options.profilePlan(profile, scope)
     local plan = { apply = {}, changes = {}, held = {}, flagged = {}, absent = {} }
     local values = profile.values
-    for _, s in ipairs(Options.schema) do
+    for _, s in ipairs(schema) do
         local value = values[s.id]
-        if value == nil then
+        if s.kind == "button" then
+            -- Nothing to carry.
+        elseif value == nil then
             if layered(s) then plan.absent[#plan.absent + 1] = s.id end
         elseif not layered(s) then plan.flagged[#plan.flagged + 1] = { id = s.id, value = value, why = "key" }
         elseif not Options.valid(s, value) then plan.flagged[#plan.flagged + 1] = { id = s.id, value = value, why = "invalid" }
@@ -483,7 +643,7 @@ function Options.profilePlan(profile, scope)
     end
     local unknown = {}
     for id in pairs(values) do if type(id) ~= "string" or not Options.byId[id] then unknown[#unknown + 1] = tostring(id) end end
-    table.sort(unknown)
+    Sort.sort(unknown, function(a, b) return a < b end)
     for _, id in ipairs(unknown) do plan.flagged[#plan.flagged + 1] = { id = id, value = values[id], why = "unknown" } end
     return plan
 end
@@ -519,14 +679,16 @@ local function writeLayer(scope, entries)
             return false, "world not saved"
         end
     else
-        if not handle then return false, "no page" end
+        ready()
         for _, e in ipairs(entries) do
-            local option = handle:getOption(e.id)
-            if option and e.value ~= nil then option:setValue(e.value) end
+            if e.value ~= nil then Settings.set(PREFIX .. e.id, e.value, { save = false }) end
         end
-        PZAPI.ModOptions:save()
+        Settings.save()
     end
-    for _, e in ipairs(entries) do Options.changed(e.id) end
+    for _, e in ipairs(entries) do
+        force(e.id)
+        Options.changed(e.id)
+    end
     return true
 end
 
@@ -553,7 +715,7 @@ function Options.applyProfile(profile, scope, shown)
         landed = {}
         if scope == "world" then for _, b in ipairs(before) do if Options.world[b.id] == b.applied then landed[#landed + 1] = b end end end
     end
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "profile applied", name = profile.name, scope = scope, ok = ok, why = why,
+    log:event("options.profile.applied", { name = profile.name, scope = scope, ok = ok, why = why,
         changed = described(plan.changes, "from", "to"), held = described(plan.held, "from", "to"), flagged = #plan.flagged, absent = #plan.absent,
         landed = not ok and #landed or nil })
     if ok or #landed > 0 then
@@ -603,7 +765,7 @@ function Options.undoProfile(shown)
     if not plan then return refuse("profile not undone", "nothing to undo") end
     if shown and Options.undoKey(plan) ~= shown then return refuse("profile not undone", "changed", { name = plan.name }) end
     local ok, why = writeLayer(plan.scope, plan.restore)
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "profile undone", name = plan.name, scope = plan.scope, ok = ok, why = why,
+    log:event("options.profile.undone", { name = plan.name, scope = plan.scope, ok = ok, why = why,
         restored = described(plan.restore, "from", "to"), kept = #plan.kept })
     if not ok then return nil, why end
     Options.lastApplied = nil
@@ -613,17 +775,17 @@ end
 
 -- Profiles as rows of a file to keep or take to another computer: settings only, nothing of what
 -- was seen or saved in any world.
-Options.EXPORT_KIND = "KnoxAtlas settings profiles"
+Options.EXPORT_KIND = "Second Nature map settings profiles"
 -- `withDates`: the date each was saved goes too (the player chooses; Game.exportProfiles asks).
 -- Returns the rows and, for the log, what of the profiles as kept they leave out, counted apart: `settings`, values that are
--- not a number or yes/no (or not under a name); `fields`, fields of a row this version does not read; `dates`, the dates of
+-- not a number, a choice or yes/no (or not under a name); `fields`, fields of a row this version does not read; `dates`, the dates of
 -- profiles that have one, when the dates were not chosen.
 function Options.exportRowsCounted(withDates)
     local rows, left = { { kind = Options.EXPORT_KIND, format = 1 } }, { settings = 0, fields = 0, dates = 0 }
     for _, p in ipairs(Options.profiles) do
         local values = {}
         for k, v in pairs(p.values) do
-            if type(k) == "string" and (type(v) == "number" or type(v) == "boolean") then values[k] = v else left.settings = left.settings + 1 end
+            if type(k) == "string" and (type(v) == "number" or type(v) == "boolean" or type(v) == "string") then values[k] = v else left.settings = left.settings + 1 end
         end
         for k in pairs(p.row or {}) do if k ~= "t" and k ~= "name" and k ~= "values" and k ~= "at" then left.fields = left.fields + 1 end end
         if withDates ~= true and p.at ~= nil then left.dates = left.dates + 1 end
@@ -677,16 +839,48 @@ function Options.importApply(plan)
     for _, p in ipairs(now.add) do Options.profiles[#Options.profiles + 1] = stamp(p) end
     local ok, failed = saveProfiles()
     if not ok then return refuse("profiles not imported", failed) end
-    require("SecondNature/Core/Runtime/Log").info("options", { what = "profiles imported", added = #now.add, renamed = now.renamed, bad = now.bad, over = now.over })
+    log:event("options.profiles.imported", { added = #now.add, renamed = now.renamed, bad = now.bad, over = now.over })
     return true
 end
 
 -- Things that follow a setting the moment it changes.
 Options.watchers = {}
+local seen = {}   -- id -> the value last told to the watchers
 function Options.changed(id)
+    local s = Options.byId[id]
+    if s and s.kind ~= "button" then seen[id] = Options.get(id) end
     for _, fn in ipairs(Options.watchers) do
         local ok, problem = pcall(fn, id)
-        if not ok then require("SecondNature/Core/Runtime/Log").error("options", { what = "follow a setting", id = id, problem = tostring(problem) }) end
+        if not ok then log:error("options.watcher", { what = "follow a setting", id = id, problem = tostring(problem) }) end
+    end
+end
+
+-- A watcher is put in once (a world started again puts it in again), and taken out when the module is switched off.
+function Options.watch(fn)
+    for _, known in ipairs(Options.watchers) do if known == fn then return fn end end
+    Options.watchers[#Options.watchers + 1] = fn
+    return fn
+end
+function Options.unwatch(fn)
+    for i = #Options.watchers, 1, -1 do
+        if Options.watchers[i] == fn then table.remove(Options.watchers, i) end
+    end
+end
+
+-- The player changes a setting on the Mod Options page itself, which tells no one: a few times a second the values in force
+-- are looked at and the watchers told of what differs from what they were last told. The first look only notes the values.
+local timer, noted = nil, false
+function Options.poll()
+    timer = timer or Clock.every(250)
+    if not timer:due() then return end
+    local first = not noted
+    noted = true
+    for _, s in ipairs(schema) do
+        if s.kind ~= "button" then
+            local value = Options.get(s.id)
+            if first then seen[s.id] = value
+            elseif seen[s.id] ~= value then Options.changed(s.id) end
+        end
     end
 end
 
@@ -694,84 +888,17 @@ end
 function Options.text(id, value)
     local s = Options.byId[id]
     if value == nil then value = Options.get(id) end
-    if s.kind == "tick" then return getText(value and "UI_SecondNature_map_on" or "UI_SecondNature_map_off") end
-    if s.kind == "combo" then return getText("UI_SecondNature_map_opt_" .. s.id .. "_" .. s.items[value]) end
-    if s.kind == "key" then return value == 0 and getText("UI_SecondNature_map_off") or Keyboard.getKeyName(value) end
+    if s.kind == "tick" then return require("SecondNature/Map/Words").t(value and "on" or "off") end
+    if s.kind == "combo" then
+        value = named(s, value)
+        for _, choice in ipairs(s.choices) do if choice.name == value then return choice.label end end
+        return tostring(value)
+    end
+    if s.kind == "key" then
+        if value == 0 then return require("SecondNature/Map/Words").t("off") end
+        return Keyboard.getKeyName(value)
+    end
     return tostring(value)
 end
-
-function Options.register()
-    if handle or not (PZAPI and PZAPI.ModOptions) then return end
-    handle = PZAPI.ModOptions:create("KnoxAtlas", "KnoxAtlas")
-    local group = nil
-    local function add(s)
-        local name, tip = "UI_SecondNature_map_opt_" .. s.id, "UI_SecondNature_map_opt_" .. s.id .. "_tip"
-        if s.kind == "tick" then handle:addTickBox(s.id, name, s.default, tip)
-        elseif s.kind == "slider" then handle:addSlider(s.id, name, s.min, s.max, s.step, s.default, tip)
-        elseif s.kind == "key" then handle:addKeyBind(s.id, name, s.default, tip)
-        else
-            local combo = handle:addComboBox(s.id, name, tip)
-            for i, item in ipairs(s.items) do combo:addItem(name .. "_" .. item, i == s.default) end
-        end
-    end
-    for _, advanced in ipairs({ false, true }) do
-        if advanced then handle:addTitle("UI_SecondNature_map_opt_advanced") handle:addDescription("UI_SecondNature_map_opt_advanced_tip") end
-        group = nil
-        for _, s in ipairs(Options.schema) do
-            if (s.advanced or false) == advanced then
-                if s.group ~= group then
-                    group = s.group
-                    handle:addTitle("UI_SecondNature_map_opt_group_" .. group)
-                end
-                add(s)
-            end
-        end
-    end
-    handle:addTitle("UI_SecondNature_map_opt_group_data")
-    handle:addButton("startOver", "UI_SecondNature_map_opt_startOver", "UI_SecondNature_map_opt_startOver_tip", function()
-        local Game = require "SecondNature/Map/Game"
-        if not Game.loaded then return end
-        require("SecondNature/Map/UI/Ask").confirm("history.startOver", getText("UI_SecondNature_map_startOverAsk"), function() return Game.startOver() end)
-    end)
-    -- What the player made, in a file they can keep or take to another world.
-    handle:addButton("export", "UI_SecondNature_map_opt_export", "UI_SecondNature_map_opt_export_tip", function()
-        local Game = require "SecondNature/Map/Game"
-        if Game.loaded then Game.exportPlaces() end
-    end)
-    handle:addButton("import", "UI_SecondNature_map_opt_import", "UI_SecondNature_map_opt_import_tip", function()
-        local Game = require "SecondNature/Map/Game"
-        if Game.loaded then Game.importPlaces() end
-    end)
-    -- Settings profiles: saved from the values in force, and kept in a file of their own to take elsewhere.
-    handle:addButton("saveProfile", "UI_SecondNature_map_opt_saveProfile", "UI_SecondNature_map_opt_saveProfile_tip", function()
-        local Game = require "SecondNature/Map/Game"
-        if Game.loaded then Game.saveProfile() end
-    end)
-    handle:addButton("exportProfiles", "UI_SecondNature_map_opt_exportProfiles", "UI_SecondNature_map_opt_exportProfiles_tip", function()
-        local Game = require "SecondNature/Map/Game"
-        if Game.loaded then Game.exportProfiles() end
-    end)
-    handle:addButton("importProfiles", "UI_SecondNature_map_opt_importProfiles", "UI_SecondNature_map_opt_importProfiles_tip", function()
-        local Game = require "SecondNature/Map/Game"
-        if Game.loaded then Game.importProfiles() end
-    end)
-    handle:addButton("resetAll", "UI_SecondNature_map_opt_resetAll", "UI_SecondNature_map_opt_resetAll_tip", function()
-        require("SecondNature/Map/UI/Ask").confirm("options.reset", getText("UI_SecondNature_map_resetAllAsk"), function()
-            if Options.resetAll() then return true end
-            require("SecondNature/Map/Game").tell("saveFailed")
-            return false
-        end)
-    end)
-    handle.apply = function() for _, s in ipairs(Options.schema) do Options.changed(s.id) end end
-end
-
-function Options.applyLog()
-    local Log = require "SecondNature/Core/Runtime/Log"
-    local level = Options.get("log")
-    Log.enabled = level ~= 1
-    Log.detailed = level == 3
-end
-
-table.insert(Options.watchers, function(id) if id == "log" then Options.applyLog() end end)
 
 return Options

@@ -1,0 +1,34 @@
+# What the Map module's Lua may do that tools/worldcalls.py would refuse, each with the reason. Read by `python3 tools/worldcalls.py`
+# (and the world-calls check of tools/verify.py). One entry per line, tab separated:
+#   kind  file  name  reason
+# kind: call (a name that changes the world or sends to the server), hook (a write to a field of a game global),
+#       identity (a name that can name the person playing). file: relative to the Map folder. name: the method or
+# global as listed in tools/world-mutators.txt (a method name alone, or Global.field), or the identity name. A line that
+# no call of the Lua matches any more is a problem: keep this list the whole truth.
+identity	Defs.lua	getDisplayName	a fluid's translated name (Fluid:getDisplayName), not a player's
+identity	Items.lua	getDisplayName	an item script's name (Item:getDisplayName), not a player's
+identity	Items.lua	getFullName	an item script's module.name, not a player's
+identity	Models.lua	getFullName	a vehicle script's module.name, not a player's
+identity	Recipes.lua	getDisplayName	a recipe input or output item's name, not a player's
+identity	Recipes.lua	getFullName	a recipe input or output item's module.name, not a player's
+identity	Game.lua	getOnlinePlayers	Game.others reads only where other players stand and are seen from (getX, getY, the building of their square) and whether they are dead or in a vehicle; no name, id or account is read or kept (Others.lua stores places and times only)
+call	Game.lua	reset	a core Clock timer's :reset() (slow, minute, autosave), not IsoObject or ItemContainer
+call	Game/Streets.lua	addStreetData	a private UIWorldMap the module makes to read the street files; never shown
+call	Game/Streets.lua	setStreetData	the same private map's street editor, to read the junctions
+call	Gas.lua	getModData	read only, and only after hasModData() says the pump's table is there, so none is made; the pump's level is never asked for with getPipedFuelAmount
+call	Install.lua	ISWorldMap.ToggleWorldMap	the game's own way to open the map (the M key; it queues ISReadWorldMap for the player), called when the player asks the module to show something on the map
+call	Install.lua	setZoom	the player's map view: zoom to a result they picked, or with speed while they follow a route (Trip.zoomWithSpeed)
+call	Install.lua	centerOn	the player's map view: a result they picked, or their own position while they follow a route
+call	Install.lua	setBoolean	the map's HideUnvisited drawing flag, for the player's show-everything setting (in multiplayer only where the server makes the map known)
+call	Install.lua	addChild	ISUIElement:addChild putting the module's panels on the player's map
+call	UI/SearchBox.lua	addChild	ISUIElement:addChild on the module's own panel
+call	UI/Dock.lua	setX	the module's own panel (ISUIElement), not a world object
+call	UI/Dock.lua	setY	the module's own panel (ISUIElement), not a world object
+call	UI/Dock.lua	setWidth	the module's own panel (ISUIElement), not a world object
+call	UI/Dock.lua	setHeight	the module's own panel (ISUIElement), not a world object
+call	UI/SearchBox.lua	setX	the module's own panel (ISUIElement), not a world object
+call	UI/SearchBox.lua	setY	the module's own panel (ISUIElement), not a world object
+call	UI/SearchBox.lua	setWidth	the module's own panel (ISUIElement), not a world object
+call	UI/SearchBox.lua	setHeight	the module's own panel (ISUIElement), not a world object
+call	UI/Chips.lua	setHeight	the module's own panel (ISUIElement), not a world object
+call	UI/Chips.lua	ISPanel.setWidth	Chips:setWidth calling its base class ISPanel for the module's own panel

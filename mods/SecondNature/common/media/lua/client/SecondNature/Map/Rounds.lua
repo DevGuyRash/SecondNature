@@ -1,6 +1,7 @@
--- Which save round each file made from what the container memory found was last written complete in
--- (see docs/developing.md, "What is saved when"). Plain Lua, tested outside the game; Game writes the one
--- small file this is kept in ("rounds") and reads it back.
+-- Which save round each file made from what the container memory found was last written complete in. Plain Lua, tested
+-- outside the game; the game adapter (Map/Game/Save) writes the one small file this is kept in ("rounds") and reads it
+-- back (Map/Game/Load). The core Store gives each file two checked copies; this ledger is what keeps the files written
+-- together consistent with one another.
 --
 -- A save round has a number. The files made from what the container memory found (the sightings of other
 -- players, the journal, the revisit counts) are written first, and the round's number is stamped on each
@@ -28,7 +29,7 @@ end
 
 local function stamp(f) return type(f) == "table" and Num.integer(f.r, 0, 1e9) and Num.finite(f.at) end
 
--- For Store.load: a row that makes no sense is set aside, not dropped.
+-- For Files.load: a row that makes no sense is set aside, not dropped.
 function Rounds.accept(row)
     if row.t ~= "rounds" or not Num.integer(row.memory, 0, 1e9) or type(row.files) ~= "table" then return nil end
     if row.memoryAt ~= nil and not Num.finite(row.memoryAt) then return nil end
@@ -53,7 +54,7 @@ function Rounds.load(rows)
     end
 end
 
--- A world with no ledger file (one of 2.3.x, which has none): its files are taken to be whole up to `now`, the
+-- A world with no ledger file yet (nothing was written whole before): its files are taken to be whole up to `now`, the
 -- round before every other (0), so a file the first round cannot write is older than the memory from now on,
 -- and a stamp is on record for it.
 function Rounds.assume(now)

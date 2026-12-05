@@ -1,13 +1,19 @@
--- One panel at the bottom left that shows either what is selected or the trip.
--- It exists only while there is something to show.
+-- One panel at the bottom left of the map that shows either what is selected or the trip.
+-- It exists only while there is something to show. The rows are the core's list (Kit.rows: its row kinds, per-row menus of core
+-- entries, drag and keyboard reorder, keyboard and controller), the tabs and buttons the core's widgets, the menus the core's
+-- Menu; the views here only say what the rows are. The panel is an ordinary child of the map (Install attaches it as `mapDock`)
+-- and belongs to the map's player.
 require "ISUI/ISPanelJoypad"
-require "ISUI/ISButton"
-local Theme = require "SecondNature/Map/UI/Theme"
-local Rows = require "SecondNature/Map/UI/Rows"
-local Menus = require "SecondNature/Map/UI/Menus"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Kit = require "SecondNature/Core/UI/Kit"
+local Rows = require "SecondNature/Core/UI/Kit/Rows"
+local Menu = require "SecondNature/Core/UI/Menu"
+local Words = require "SecondNature/Map/Words"
 local Actions = require "SecondNature/Map/UI/Actions"
 local Select = require "SecondNature/Map/UI/Select"
 local Targets = require "SecondNature/Map/UI/Targets"
+local Navigate = require "SecondNature/Map/UI/Navigate"
+local MapLayer = require "SecondNature/Map/UI/MapLayer"
 local Route = require "SecondNature/Map/Route"
 local Trip = require "SecondNature/Map/Trip"
 local Memory = require "SecondNature/Map/Memory"
@@ -21,81 +27,127 @@ local Why = require "SecondNature/Map/Why"
 local Options = require "SecondNature/Map/Options"
 local Game = require "SecondNature/Map/Game"
 local Format = require "SecondNature/Map/Format"
+local Picked = require "SecondNature/Map/Picked"
+local Places = require "SecondNature/Map/Places"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
-local Chips = require "SecondNature/Map/UI/Chips"
-local Navigate = require "SecondNature/Map/UI/Navigate"
-local Picked = require "SecondNature/Map/Picked"
-local Places = require "SecondNature/Map/Places"
 
 local Dock = ISPanelJoypad:derive("SecondNatureMapDock")
-local t = Theme.t
+local t = Words.t
+local colors = Theme.colors
+
+local SITE = "map.dock"
+
+-- A row with an item's own icon (the game draws it from the item's script): the core's usual row with the room for an icon kept
+-- empty (`icon = false`) and the item drawn into it. Put among the core's row kinds when the first dock is made, not at load.
+local function itemKind()
+    if Rows.kinds.mapitem then return end
+    local base = Rows.kinds.row
+    Rows.kind("mapitem", {
+        click = base.click,
+        measure = base.measure,
+        draw = function(self, row, x, y, w, h, hovered, data)
+            base.draw(self, row, x, y, w, h, hovered, data)
+            local m = Theme.metrics()
+            -- Where the usual row puts an icon: after the tick box, when there is one.
+            local left = x + (row.check ~= nil and (math.floor(m.smallH * 0.8) + m.gap) or 0)
+            local size = m.smallH + 6
+            self:drawScriptItemIcon(row.script, left, y + math.floor((h - size) / 2), row.faded and 0.5 or 1, size, size)
+        end,
+    })
+end
 
 function Dock:new(map)
+    itemKind()
+    MapLayer.installIcons()
     local o = ISPanelJoypad.new(self, 10, 0, 380, 200)
     o.map = map
-    o.backgroundColor, o.borderColor = Theme.bg, Theme.line
+    o.playerNum = map.playerNum
+    -- The palette's own tables: a contrast change reaches the panel at once.
+    o.backgroundColor, o.borderColor = colors.window, colors.border
     o.mode, o.version = nil, nil
     return o
 end
 
+-- The player this panel is for: the map's (the one map is shown to whoever opened it).
+function Dock:character()
+    return Select.characterOf(self.playerNum)
+end
+
+-- A context for the core Menu and Menu.run: the panel's player, the module, the list to give the controller back to.
+function Dock:context(fields)
+    fields.module, fields.playerIndex, fields.player = "map", self.playerNum, self:character()
+    if fields.focus == nil then fields.focus = self.list end
+    return fields
+end
+
+-- A row of the core's list for a heading.
+local function head(text) return { kind = "head", text = text } end
+
 -- Explore, Plan, Navigate and Memory: four views of the same things, one at a time. Plan
 -- and Navigate are the one route and the one trip: choosing one changes what is shown, not
 -- the route, and starting or pausing from either is the same start or pause.
-function Dock:tabs()
+function Dock:tabName()
     local sel = Select.current
-    local here = sel and (sel.kind == "memory" and "memory" or "explore") or (self.nav and "navigate" or "plan")
-    local chips = {}
+    return sel and (sel.kind == "memory" and "memory" or "explore") or (self.nav and "navigate" or "plan")
+end
+
+function Dock:tabs()
     local last = Select.last
-    if Picked.count() > 0 or last then
-        chips[#chips + 1] = { text = t("tabExplore"), strong = here == "explore", run = function()
-            if Picked.count() > 0 and not last then Select.picked() elseif last then Select.set(last, "back") end
-        end }
-    end
+    local tabs = {}
+    if Picked.count() > 0 or last then tabs[#tabs + 1] = { id = "explore", title = t("tabExplore") } end
     if Route.exists() then
-        chips[#chips + 1] = { text = t("tabPlan"), strong = here == "plan", run = function() self.nav = false Select.clear() self:showTrip() end }
-        chips[#chips + 1] = { text = t("tabNavigate"), strong = here == "navigate", run = function() self.nav = true Select.clear() self:showTrip() end }
+        tabs[#tabs + 1] = { id = "plan", title = t("tabPlan") }
+        tabs[#tabs + 1] = { id = "navigate", title = t("tabNavigate") }
     end
-    chips[#chips + 1] = { text = t("tabMemory"), strong = here == "memory", run = function() Select.memory() end }
-    self.tabStrip:setChips(chips)
+    tabs[#tabs + 1] = { id = "memory", title = t("tabMemory") }
+    self.tabStrip:setTabs(tabs)
+    self.tabStrip.current = self:tabName()
+end
+
+-- A tab chosen.
+function Dock:chooseTab(id)
+    local last = Select.last
+    if id == "explore" then
+        if Picked.count() > 0 and not last then Select.picked() elseif last then Select.set(last, "back") end
+    elseif id == "plan" then
+        self.nav = false
+        Select.clear()
+        self:showTrip()
+    elseif id == "navigate" then
+        self.nav = true
+        Select.clear()
+        self:showTrip()
+    elseif id == "memory" then Select.memory() end
+    -- What is shown may not be what was chosen (nothing to explore): the strip says what is shown.
+    self.tabStrip.current = self:tabName()
 end
 
 function Dock:createChildren()
-    self.tabStrip = Chips:new(0, 2, 200)
-    self.tabStrip:initialise()
-    self:addChild(self.tabStrip)
-    self.closeButton = ISButton:new(0, 0, 20, 20, "", self, Log.guarded("dock:close", function() self:dismiss("button") end))
-    self.closeButton:initialise()
-    self.closeButton:setImage(getTexture("media/ui/inventoryPanes/Button_Close.png"))
-    self.closeButton:setDisplayBackground(false)
-    self:addChild(self.closeButton)
-    self.list = Rows:new(1, 0, 100, 100)
-    self.list:initialise()
-    self.list.onBack = function() self:dismiss("controller") setJoypadFocus(0, self.map) end
-    self.list.onReorder = function(row, to)
-        -- Rows may start with a header, so translate back to stop positions.
-        local trace = Log.begin("stop.drag", { stop = row.stop.name, to = to })
-        local target = self.list.rows[to]
-        local at = target and target.stop and Route.indexOf(target.stop) or #Route.plan.stops
-        local ok = Actions.moveStop(row.stop, at)
-        trace:finish(ok, ok and "moved" or "unchanged", { route = Route.summary() })
-    end
-    self:addChild(self.list)
+    local m = Theme.metrics()
+    self.tabStrip = Kit.tabs(self, {}, function(id) self:chooseTab(id) end, { id = SITE })
+    self.closeButton = Kit.icon(self, "Panel_Icon_Close", 20, function() self:dismiss("button") end, { id = SITE })
+    self.list = Kit.rows(self, { id = SITE, module = "map", player = self.playerNum,
+        onBack = function() self:dismiss("controller") if self.playerNum ~= nil then setJoypadFocus(self.playerNum, self.map) end end,
+        onReorder = function(row, to)
+            -- Rows may start with a heading, so translate back to stop positions.
+            local trace = log:begin("stop.drag", { stop = row.stop.name, to = to }, self:character())
+            local target = self.list.rows[to]
+            local at = target and target.stop and Route.indexOf(target.stop) or #Route.plan.stops
+            local ok = Actions.moveStop(row.stop, at)
+            trace:finish(ok and "moved" or "unchanged", { route = Route.summary() })
+        end })
     self.buttons = {}
     for i = 1, 3 do
-        local b = ISButton:new(0, 0, 80, Theme.button, "", self, function(_, button)
-            Log.guard("dock:button", function()
-                if button.action then Menus.run(button.action, button.ctx)
-                elseif button.open then button.open(button:getAbsoluteX(), button:getAbsoluteY() - 4) end
-            end)
-        end)
-        b:initialise()
-        b.borderColor = Theme.line
-        self:addChild(b)
+        local b = Kit.button(self, "", function(button)
+            if button.action then Menu.run(button.action, button.ctx)
+            elseif button.open then button.open(button:getAbsoluteX(), button:getAbsoluteY() - 4) end
+        end, { id = SITE })
+        b:setVisible(false)
         self.buttons[i] = b
     end
 end
@@ -105,7 +157,10 @@ function Dock:onMouseUp() return true end
 function Dock:onMouseMove() return true end
 function Dock:onRightMouseDown() return true end
 function Dock:onRightMouseUp() return true end
-function Dock:onMouseWheel(del) return self.list:onMouseWheel(del) end
+function Dock:onMouseWheel(del)
+    self.list:onMouseWheel(del)
+    return true
+end
 
 -- Closing a card returns to the trip if there is one; closing the trip only
 -- hides it, because clearing a route is a separate, deliberate action.
@@ -127,40 +182,50 @@ function Dock:showTrip()
 end
 
 -- A row's own menu with the sentences behind its tag in front, as information rows.
-local function explained(sentences, actions)
+local function explained(sentences, entries)
     local out = Actions.explainActions(sentences)
-    for _, action in ipairs(actions) do out[#out + 1] = action end
+    for _, entry in ipairs(entries) do out[#out + 1] = entry end
     return out
+end
+
+-- The menu of a row that has only sentences behind it: they, as information rows.
+local function explainMenu(sentences)
+    return function(_, sx, sy, list)
+        Navigate.openMenu(list, Actions.explainActions(sentences), { surface = list and list.surface or "card" }, sx, sy, false)
+    end
 end
 
 -- `result` (optional): what the row stands for, given "Why this result" in its menu.
 -- `sentences` (optional): the full sentences behind the row's tag, in front of the menu as information rows.
 local function placeMenu(target, result, sentences)
     return function(_, sx, sy, list)
-        local actions = result and Actions.withWhy(Actions.place, result) or Actions.place
-        if sentences then actions = explained(sentences, actions) end
-        Menus.open(actions, { surface = "card", target = target, x = target.x, y = target.y, focus = list }, sx, sy)
+        local entries = result and Actions.withWhy(Actions.place, result) or Actions.place
+        if sentences then entries = explained(sentences, entries) end
+        Navigate.openMenu(list, entries, { surface = "card", target = target, x = target.x, y = target.y }, sx, sy, false)
     end
 end
 
 -- The surface a list's menus are logged under, by the view it shows.
 function Dock.surfaceOf(view) return view.trip and "trip" or (view.navigate and "navigate" or (view.picked and "picked" or "card")) end
 
+-- A row is known across rebuilds by its key: a place by what and where it is.
+local function placeKey(target) return tostring(target.kind) .. ":" .. tostring(target.name) .. ":" .. tostring(Num.round(target.x)) .. "," .. tostring(Num.round(target.y)) end
+
 local function placeRow(target, sub, right, result)
-    return { title = target.name, sub = sub, right = right, icon = target.icon, menu = placeMenu(target, result), run = function()
+    return { key = placeKey(target), title = target.name, sub = sub, right = right, icon = target.icon, menu = placeMenu(target, result), run = function()
         Actions.centerOn(target.x, target.y)
         log:detail("dock", { what = "row shown on map", target = Targets.summary(target) })
     end }
 end
 
-local function moreRow(n)
+local function moreRow(n, who)
     -- Where the server does not allow the whole map, the count is all there is.
-    if not Options.allowed("unexplored") then return { title = t("unexploredMore", tostring(n)), icon = "map_eye", info = true } end
+    if not Options.allowed("unexplored") then return { title = t("unexploredMore", tostring(n)), icon = "map_eye" } end
     return { title = t("unexploredMore", tostring(n)), icon = "map_eye", run = function()
-        local trace = Log.begin("show unexplored", { hidden = n })
+        local trace = log:begin("unexplored.show", { hidden = n }, who)
         local ok, why = Options.set("unexplored", true)
         Select.refresh()
-        if ok then trace:finish(true, "shown") else trace:finish(false, "refused: " .. tostring(why or "not set")) end
+        trace:finish(ok and "shown" or "refused", { why = not ok and tostring(why or "not set") or nil })
     end }
 end
 
@@ -176,21 +241,22 @@ local function containerNames(containers)
     return table.concat(out, ", ")
 end
 
-local function itemView(sel)
-    local x, y = Game.position()
+-- The views take `who` (the panel's player: a character; nobody given: the route's follower, else the player at the controls).
+local function itemView(sel, who)
+    local x, y = Game.position(who)
     local w, rows = sel.where, {}
     if not w then return { title = sel.title, sub = Items.categoryName(sel.group), rows = { { title = Select.waitText(sel) } }, script = sel.group.script } end
     if #w.seen > 0 then
-        rows[#rows + 1] = { header = true, title = t("seenHeader") }
+        rows[#rows + 1] = head(t("seenHeader"))
         for i = 1, math.min(#w.seen, 30) do
             local s = w.seen[i]
             local sub = t("seenRow", tostring(s.count), Actions.ago(getGameTime():getWorldAgeHours() - s.record.at))
             if s.record.mine then sub = t("yours") .. "  -  " .. sub end
-            rows[#rows + 1] = placeRow(Targets.container(s.record), sub, Game.distance(Geom.dist(x, y, s.record.x, s.record.y)))
+            rows[#rows + 1] = placeRow(Targets.container(s.record), sub, Game.distance(Geom.dist(x, y, s.record.x, s.record.y)), nil)
         end
     end
     if #w.likely > 0 then
-        rows[#rows + 1] = { header = true, title = t("likelyHeader") }
+        rows[#rows + 1] = head(t("likelyHeader"))
         for k, row in ipairs(w.likely) do
             if k > Select.WHERE then break end
             local b = row.building
@@ -208,10 +274,10 @@ local function itemView(sel)
             rows[#rows + 1] = r
         end
     end
-    if w.hidden > 0 then rows[#rows + 1] = moreRow(w.hidden) end
+    if w.hidden > 0 then rows[#rows + 1] = moreRow(w.hidden, who) end
     -- Loot off: no likely place because nothing spawns, not because none was found (Search.lootOff).
     local off = Search.lootOff()
-    if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), color = Theme.dim, explain = { Why.lootOff(off, t) } } end
+    if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), tone = "dim", explain = { Why.lootOff(off, t) } } end
     local other = {}
     if not Tables.isEmpty(w.sources.anywhere) then other[#other + 1] = t("anyRoom", containerNames(w.sources.anywhere)) end
     if not Tables.isEmpty(w.sources.zombies) then
@@ -233,26 +299,26 @@ local function itemView(sel)
         other[#other + 1] = t("inBags", table.concat(names, ", "))
     end
     if #other > 0 then
-        rows[#rows + 1] = { header = true, title = t("otherHeader") }
+        rows[#rows + 1] = head(t("otherHeader"))
         for _, line in ipairs(other) do rows[#rows + 1] = { title = line } end
     end
     if #rows == 0 then rows[1] = { title = t("noSources") } end
     return { title = sel.title, sub = Items.categoryName(sel.group), rows = rows, script = sel.group.script }
 end
 
-local function roomsView(sel)
-    local x, y = Game.position()
+local function roomsView(sel, who)
+    local x, y = Game.position(who)
     local rows = {}
     if not sel.list then return { title = sel.title, rows = { { title = Select.waitText(sel) } }, icon = sel.icon } end
     for i = 1, math.min(#sel.list, Select.SHOWN) do
         local b = sel.list[i].building
         local progress = Memory.progress(b)
-        local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t(World.roomTotal(b) == 1 and "roomsCountOne" or "roomsCount", tostring(World.roomTotal(b))), Game.distance(Geom.dist(x, y, b.cx, b.cy)))
+        local r = placeRow(Targets.building(b), progress and t("progress_" .. progress) or t(World.roomTotal(b) == 1 and "roomsCountOne" or "roomsCount", tostring(World.roomTotal(b))), Game.distance(Geom.dist(x, y, b.cx, b.cy)), nil)
         r.faded = Memory.finished(b)
         rows[#rows + 1] = r
     end
     if #sel.list == 0 then rows[1] = { title = t("noneKnown") } end
-    if sel.hidden > 0 then rows[#rows + 1] = moreRow(sel.hidden) end
+    if sel.hidden > 0 then rows[#rows + 1] = moreRow(sel.hidden, who) end
     return { title = sel.title, sub = t("placesKnown", tostring(sel.total)), rows = rows, icon = sel.icon }
 end
 
@@ -265,7 +331,7 @@ local function buildingRows(b, rows, sel)
     end
     local _, list = Actions.contentLines(totals, 1)
     if #list > 0 then
-        rows[#rows + 1] = { header = true, title = t(#records == 1 and "seenHereOne" or "seenHere", tostring(#records)) }
+        rows[#rows + 1] = head(t(#records == 1 and "seenHereOne" or "seenHere", tostring(#records)))
         for i = 1, math.min(#list, 40) do
             local group = Items.byType[list[i].item]
             rows[#rows + 1] = { title = list[i].name, right = "x" .. tostring(list[i].n), script = group and group.script, run = group and function() Select.item(group) end or nil }
@@ -273,23 +339,23 @@ local function buildingRows(b, rows, sel)
     end
     local changed = 0
     for _, record in ipairs(records) do if record.change then changed = changed + 1 end end
-    if changed > 0 then rows[#rows + 1] = { title = t(changed == 1 and "changedHereOne" or "changedHere", tostring(changed)), color = Theme.accent } end
+    if changed > 0 then rows[#rows + 1] = { title = t(changed == 1 and "changedHereOne" or "changedHere", tostring(changed)), tone = "warn" } end
     if not contents then
-        rows[#rows + 1] = { header = true, title = t("couldBeHere") }
+        rows[#rows + 1] = head(t("couldBeHere"))
         rows[#rows + 1] = { title = Select.waitText(sel) }
     elseif #contents > 0 or Search.lootOff() or (contents.loot and (contents.loot.zone == "nameless" or contents.loot.zone == "empty")) then
-        rows[#rows + 1] = { header = true, title = t("couldBeHere") }
+        rows[#rows + 1] = head(t("couldBeHere"))
         -- Where the game's loot in this building is not the tables', what it is (Why.loot); with
         -- nothing left to list, only where that is why (all of it in a region with no name).
         local loot = Why.loot(contents.loot, t)
         if loot then
             local tag = Why.lootTag(contents.loot, t)
-            if tag then rows[#rows + 1] = { title = t("lootHere", tag), color = Theme.dim, explain = { loot } }
-            else rows[#rows + 1] = { title = loot, color = Theme.dim, wrap = true } end
+            if tag then rows[#rows + 1] = { title = t("lootHere", tag), tone = "dim", explain = { loot } }
+            else rows[#rows + 1] = { title = loot, tone = "dim", wrap = true } end
         end
         -- Loot off: nothing listed because nothing spawns (Search.lootOff), said as that.
         local off = Search.lootOff()
-        if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), color = Theme.dim, explain = { Why.lootOff(off, t) } }
+        if off then rows[#rows + 1] = { title = Why.lootOffShort(off, t), tone = "dim", explain = { Why.lootOff(off, t) } }
         elseif #contents == 0 then rows[#rows + 1] = { title = t("couldBeNothing") } end
         local used, n = {}, 0
         for _, row in ipairs(contents) do
@@ -304,9 +370,9 @@ local function buildingRows(b, rows, sel)
     end
 end
 
-local function targetView(sel)
+local function targetView(sel, who)
     local target, rows = sel.target, {}
-    local x, y = Game.position()
+    local x, y = Game.position(who)
     local sub = Game.distance(Geom.dist(x, y, target.x, target.y)) .. " " .. Geom.compass(x, y, target.x, target.y)
     if target.kind == "building" then
         local b = target.ref
@@ -317,23 +383,23 @@ local function targetView(sel)
         -- The rule is per container; show the most hopeful one.
         for _, record in ipairs(Memory.inBuilding(b)) do
             local text, status = Actions.restockText(record)
-            if text and status.state == "possible" then table.insert(rows, 1, { title = text, color = Theme.good }) break end
+            if text and status.state == "possible" then table.insert(rows, 1, { title = text, tone = "good" }) break end
         end
     elseif target.kind == "container" then
         local record = target.ref
         sub = sub .. "  -  " .. Actions.ago(getGameTime():getWorldAgeHours() - record.at)
         if record.mine then sub = sub .. "  -  " .. t("yours") end
-        if record.gone then rows[#rows + 1] = { title = t("containerGone"), color = Theme.bad } end
+        if record.gone then rows[#rows + 1] = { title = t("containerGone"), tone = "bad" } end
         local change, restock = Actions.changeText(record), Actions.restockText(record)
-        if change then rows[#rows + 1] = { title = change, color = Theme.accent } end
+        if change then rows[#rows + 1] = { title = change, tone = "warn" } end
         -- A claim that says how far it is from enough runs long: broken to the list's width as it is now, none cut (Rows `wrap`).
         if restock then rows[#rows + 1] = { title = restock, wrap = true } end
         local others = Actions.othersSince(record)
-        if others then rows[#rows + 1] = { title = others, color = Theme.accent } end
+        if others then rows[#rows + 1] = { title = others, tone = "warn" } end
         local revisit, progress = Actions.revisitText(record)
         -- The forecast, its score and its bin run long: broken to the list's width as it is now, none of it cut (Rows `wrap`).
-        if revisit then rows[#rows + 1] = { title = revisit, color = Theme.dim, wrap = true } end
-        if progress then rows[#rows + 1] = { title = progress, color = Theme.dim, wrap = true } end
+        if revisit then rows[#rows + 1] = { title = revisit, tone = "dim", wrap = true } end
+        if progress then rows[#rows + 1] = { title = progress, tone = "dim", wrap = true } end
         local _, list = Actions.contentLines(Memory.itemsOf(record), 1)
         for _, item in ipairs(list) do
             local group = Items.byType[item.item]
@@ -343,21 +409,21 @@ local function targetView(sel)
     elseif target.kind == "saved" then
         local place = target.ref
         -- A long note on as many lines as it takes.
-        if string.find(place.note or "", "%S") then rows[#rows + 1] = { title = place.note, color = Theme.text, wrap = true } end
+        if string.find(place.note or "", "%S") then rows[#rows + 1] = { title = place.note, wrap = true } end
         local facts = {}
         if place.folder then facts[#facts + 1] = t("inFolder", place.folder) end
         if place.tags then facts[#facts + 1] = table.concat(place.tags, ", ") end
-        local floor = Theme.floor(place.z)
+        local floor = Words.floor(place.z)
         if floor then facts[#facts + 1] = floor end
         if not Places.shown(place) then facts[#facts + 1] = t("notOnMap") end
-        if #facts > 0 then rows[#rows + 1] = { title = table.concat(facts, "  -  "), color = Theme.dim } end
+        if #facts > 0 then rows[#rows + 1] = { title = table.concat(facts, "  -  "), tone = "dim" } end
     elseif target.kind == "vehicle" then
         local v = target.ref
         rows[#rows + 1] = { title = t("vehicleLeft", Actions.ago(getGameTime():getWorldAgeHours() - v.at)) }
         if v.fuel and v.capacity and v.capacity > 0 then rows[#rows + 1] = { title = t("vehicleFuel", tostring(Num.round(v.fuel / v.capacity * 100))) } end
         for _, record in pairs(v.cargo or {}) do
             if record.count > 0 then
-                rows[#rows + 1] = { header = true, title = Targets.container(record).name }
+                rows[#rows + 1] = head(Targets.container(record).name)
                 local _, list = Actions.contentLines(Memory.itemsOf(record), 1)
                 for _, item in ipairs(list) do
                     local group = Items.byType[item.item]
@@ -385,8 +451,8 @@ local KIND_ICON = { item = "map_question", place = "map_skyscraper", street = "m
 -- Everything picked, each with a tick to let it go, in the order picked; the first few
 -- hundred, past which a list is no help.
 local MOST_ROWS = 200
-local function pickedView(sel)
-    local rows, x, y = {}, Game.position()
+local function pickedView(sel, who)
+    local rows, x, y = {}, Game.position(who)
     local found = {}
     for _, f in ipairs(sel.found or {}) do found[f.entry.key] = f end
     -- The saved places by id, made the first time a picked one is not found: one with the id of a place here is held back, not gone.
@@ -417,10 +483,10 @@ local function pickedView(sel)
             sub = t("kind_" .. e.kind) .. where,
             right = target and Game.distance(Geom.dist(x, y, target.x, target.y)) or nil,
             explain = heldBy and { t("pickedHeldBackWhy", heldBy.name) } or nil,
-            tick = { on = function() return Picked.has(e.key) end, flip = function() Picked.remove(e.key) end } }
+            key = "pick:" .. tostring(e.key), check = Picked.has(e.key), flip = function() Picked.remove(e.key) end }
         if target then
             row.run = function() Actions.centerOn(target.x, target.y) end
-            row.menu = placeMenu(target)
+            row.menu = placeMenu(target, nil, nil)
         elseif group then row.run = function() Select.item(group) end end
         rows[#rows + 1] = row
     end
@@ -464,12 +530,12 @@ local function memoryView(sel)
         -- What changed (or may have restocked) on a line of its own, broken to the list's width,
         -- and when and how many under it: none of it cut (as the journal's rows).
         rows[#rows + 1] = { title = target.name, sub = not extra and sub or nil, lines = extra and { extra, sub } or nil, icon = r.mine and "map_house" or "map_lock",
-            right = Game.distance(row.d), menu = placeMenu(target), run = function() Select.target(target) Actions.centerOn(target.x, target.y) end }
+            right = Game.distance(row.d), menu = placeMenu(target, nil, nil), run = function() Select.target(target) Actions.centerOn(target.x, target.y) end }
     end
     -- Reminders, due first, and the journal of changes found between visits.
     local Journal = require "SecondNature/Map/Journal"
     if #Journal.reminders > 0 then
-        rows[#rows + 1] = { header = true, title = t("reminders", tostring(#Journal.reminders)) }
+        rows[#rows + 1] = head(t("reminders", tostring(#Journal.reminders)))
         local list = {}
         for _, r in ipairs(Journal.reminders) do list[#list + 1] = r end
         -- Stable: reminders due at the same hour keep the order they were set in (table.sort left them in any order).
@@ -477,24 +543,24 @@ local function memoryView(sel)
         for _, r in ipairs(list) do
             local left = r.due - now
             local due = left <= 0 and t("reminderNow") or (left < 48 and t("reminderInHours", tostring(math.ceil(left))) or t("reminderInDays", tostring(math.ceil(left / 24))))
-            rows[#rows + 1] = { title = r.name, sub = due, icon = "map_exclamation", color = r.due <= now and Theme.accent or nil, run = function() Actions.centerOn(r.x, r.y) end,
-                menu = function(_, sx, sy, list2) Menus.open({ { id = "dismiss", label = t("reminderDismiss"), run = function() return Journal.dismiss(r) end } }, { surface = "card", focus = list2 }, sx, sy) end }
+            rows[#rows + 1] = { title = r.name, sub = due, icon = "map_exclamation", tone = r.due <= now and "warn" or nil, run = function() Actions.centerOn(r.x, r.y) end,
+                menu = function(_, sx, sy, list2) Navigate.openMenu(list2, { { id = "dismiss", icon = "map_x", label = t("reminderDismiss"), run = function() return Journal.dismiss(r) end } }, { surface = "card" }, sx, sy, false) end }
         end
     end
     -- What the player asked to be told about when they see it, each with a way to stop.
     local Watched = require "SecondNature/Map/Watched"
     if Watched.count > 0 then
-        rows[#rows + 1] = { header = true, title = t("watchList", tostring(Watched.count), tostring(Watched.MOST)) }
+        rows[#rows + 1] = head(t("watchList", tostring(Watched.count), tostring(Watched.MOST)))
         for _, e in ipairs(Watched.entries()) do
             local id, group = e.id, Items.byType[e.id]
             local name = Items.name(id)
             rows[#rows + 1] = { title = name, sub = t("watchSince", Actions.ago(now - e.at)), icon = "map_eye", script = group and group.script,
                 run = group and function() Select.item(group) end or nil,
-                menu = function(_, sx, sy, list2) Menus.open({ Actions.unwatchEntry(id, name) }, { surface = "card", focus = list2 }, sx, sy) end }
+                menu = function(_, sx, sy, list2) Navigate.openMenu(list2, { Actions.unwatchEntry(id, name) }, { surface = "card" }, sx, sy, false) end }
         end
     end
     if #Journal.entries > 0 then
-        rows[#rows + 1] = { header = true, title = t("journal", tostring(#Journal.entries)) }
+        rows[#rows + 1] = head(t("journal", tostring(#Journal.entries)))
         for _, e in ipairs(Journal.recent(15)) do
             -- What changed, when, and what that time cannot rule out, each on lines of its own.
             local row = Actions.journalRow(e, now, isClient())
@@ -503,22 +569,22 @@ local function memoryView(sel)
         end
     end
     if #m.changed > 0 then
-        rows[#rows + 1] = { header = true, title = m.changedAll > #m.changed and t("memoryChangedSome", tostring(#m.changed), tostring(m.changedAll)) or t("memoryChanged", tostring(#m.changed)) }
+        rows[#rows + 1] = head(m.changedAll > #m.changed and t("memoryChangedSome", tostring(#m.changed), tostring(m.changedAll)) or t("memoryChanged", tostring(#m.changed)))
         for _, row in ipairs(m.changed) do add(row, Actions.changeText(row.record)) end
     end
     if #m.restock > 0 then
-        rows[#rows + 1] = { header = true, title = t("memoryRestock", tostring(#m.restock), tostring(#m.nearest)) }
+        rows[#rows + 1] = head(t("memoryRestock", tostring(#m.restock), tostring(#m.nearest)))
         for _, row in ipairs(m.restock) do add(row, row.restock) end
     end
     if #m.nearest > 0 then
-        rows[#rows + 1] = { header = true, title = t("memoryNearest") }
+        rows[#rows + 1] = head(t("memoryNearest"))
         for _, row in ipairs(m.nearest) do add(row) end
     else rows[#rows + 1] = { title = t("memoryNothing"), explain = { t("memoryNothingWhy") } } end
     return { title = t("memory"), sub = t("memorySummary", t(m.containers == 1 and "containersCountOne" or "containersCount", tostring(m.containers)), t(m.entered == 1 and "buildingsCountOne" or "buildingsCount", tostring(m.entered)), tostring(m.searched)), rows = rows, icon = "map_eye" }
 end
 Dock.memoryView = memoryView -- the tests build its rows
 
-local function tripView()
+local function tripView(who)
     local rows, number = {}, 0
     local view, legs = Trip.view, {}
     for _, leg in ipairs(Route.legs) do legs[leg.stop.id] = leg end
@@ -556,7 +622,7 @@ local function tripView()
         if stop.after then
             for _, other in ipairs(Route.plan.stops) do if other.id == stop.after then rules[#rules + 1] = t("ruleAfter", other.name) end end
         end
-        local floor = Theme.floor(stop.z)
+        local floor = Words.floor(stop.z)
         if floor then rules[#rules + 1] = floor end
         if stop.dwell then rules[#rules + 1] = t("ruleDwell", tostring(stop.dwell)) end
         if stop.approach then rules[#rules + 1] = t("ruleApproach", Game.distance(Geom.dist(stop.x, stop.y, stop.approach.x, stop.approach.y))) end
@@ -567,14 +633,14 @@ local function tripView()
             if reasonLine then rowLines[#rowLines + 1] = reasonLine end
             if dusk then rowLines[#rowLines + 1] = dusk end
         end
-        rows[#rows + 1] = { title = stop.name, sub = not (dusk or reasonLine) and (sub or "") or nil, lines = rowLines, number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
+        rows[#rows + 1] = { key = "stop" .. tostring(stop.id), movable = true, title = stop.name, sub = not (dusk or reasonLine) and (sub or "") or nil, lines = rowLines, number = stop.done and "" or tostring(number), icon = stop.done and (stop.skipped and "map_x" or "map_checkmark") or nil, faded = stop.done, stop = stop,
             explain = why, menu = placeMenu(target, nil, why), run = function() Actions.centerOn(stop.x, stop.y) end }
     end
     -- An order rule the stops break (a saved route that could not be put right): kept,
     -- and said for as long as it lasts.
     local bad, need = Route.orderProblem(Route.plan.stops)
     if bad then
-        rows[#rows + 1] = { title = t("orderBroken", bad.name, need.name), sub = t("orderBrokenTag"), explain = { t("orderBrokenWhy", bad.name, need.name), t("orderBrokenHelp") }, color = Theme.bad, icon = "map_exclamation",
+        rows[#rows + 1] = { title = t("orderBroken", bad.name, need.name), sub = t("orderBrokenTag"), explain = { t("orderBrokenWhy", bad.name, need.name), t("orderBrokenHelp") }, tone = "bad", icon = "map_exclamation",
             run = function() Actions.centerOn(bad.x, bad.y) end }
     end
     -- A route not worked out because its turn rules cannot be read: no leg, so no guidance; said for as long as it lasts,
@@ -586,29 +652,29 @@ local function tripView()
     for _, leg in ipairs(Route.legs) do
         if leg.direct and leg.why == "the chosen road cannot be reached" then
             local stop = leg.stop
-            rows[#rows + 1] = { title = t("conflict"), sub = t("conflictTag"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
+            rows[#rows + 1] = { title = t("conflict"), sub = t("conflictTag"), tone = "bad", icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
                 menu = function(_, sx, sy, list)
-                    local choices = { { id = "soften", label = t("conflictSoften"), when = function() return Route.plan ~= nil and (#Route.plan.avoid + #(Route.plan.areas or {})) > 0, "nothing avoided" end,
+                    local choices = { { id = "soften", icon = "map_question", label = t("conflictSoften"), when = function() return Route.plan ~= nil and (#Route.plan.avoid + #(Route.plan.areas or {})) > 0, "nothing avoided" end,
                         run = function() return Actions.edit(t("conflictSoften"), function() return Route.softenAvoided() end) end } }
                     for _, v in ipairs(Route.plan.vias) do
                         if v.stop == stop.id then
-                            choices[#choices + 1] = { id = "drop" .. #choices, label = t("conflictDrop", Actions.roadName(v.key)), run = function()
+                            choices[#choices + 1] = { id = "drop" .. #choices, icon = "map_x", label = t("conflictDrop", Actions.roadName(v.key)), run = function()
                                 return Actions.edit(t("conflictDrop", Actions.roadName(v.key)), function() return Route.dropRoad(v.key) end)
                             end }
                         end
                     end
                     -- What keeps the road out of reach, said once, before the choices.
                     choices = explained({ t("conflictHelp") }, choices)
-                    Menus.open(choices, { surface = "trip", focus = list }, sx, sy)
+                    Navigate.openMenu(list, choices, { surface = "trip" }, sx, sy, false)
                 end }
         end
         -- A leg with no way only because the route's turn rules refuse turning back at a junction: the same, with its ways
         -- out (Actions.turnWaysOut).
         if leg.direct and leg.why == "no route under turn rules" then
             local stop = leg.stop
-            rows[#rows + 1] = { title = t("turnConflict"), sub = t("conflictTag"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
+            rows[#rows + 1] = { title = t("turnConflict"), sub = t("conflictTag"), tone = "bad", icon = "map_exclamation", run = function() Actions.centerOn(stop.x, stop.y) end,
                 menu = function(_, sx, sy, list)
-                    Menus.open(explained({ t("turnConflictHelp") }, Actions.turnWaysOut(stop)), { surface = "trip", focus = list }, sx, sy)
+                    Navigate.openMenu(list, explained({ t("turnConflictHelp") }, Actions.turnWaysOut(stop)), { surface = "trip" }, sx, sy, false)
                 end }
         end
     end
@@ -616,26 +682,26 @@ local function tripView()
     if risk then rows[#rows + 1] = risk end
     for _, a in ipairs(Route.plan.areas or {}) do
         rows[#rows + 1] = { title = t("areaRow", Game.distance(a.r * 2)), sub = a.hard and t("areaRowHard") or t("areaRowSoft"), icon = "map_x", run = function() Actions.centerOn(a.x, a.y) end,
-            menu = function(_, sx, sy, list) Menus.open({ { id = "remove", label = t("areaRemove"), run = function() return Actions.edit(t("areaRemove"), function() return Route.removeArea(a) end) end } }, { surface = "trip", focus = list }, sx, sy) end }
+            menu = function(_, sx, sy, list) Navigate.openMenu(list, { { id = "remove", icon = "map_x", label = t("areaRemove"), run = function() return Actions.edit(t("areaRemove"), function() return Route.removeArea(a) end) end } }, { surface = "trip" }, sx, sy, false) end }
     end
     -- Where the player keeps leaving the planned way: a proposal, never applied by itself.
     for _, p in ipairs(require("SecondNature/Map/Travel").proposals()) do
         local Roads = require "SecondNature/Map/Roads"
         rows[#rows + 1] = { title = t("offProposal", tostring(p.n)), sub = t("offProposalTag"), icon = "map_question", run = function() Actions.centerOn(p.x, p.y) end,
             menu = function(_, sx, sy, list)
-                Menus.open(explained({ t("offProposalHelp") }, {
-                    { id = "soft", label = t("road_soft"), when = function() return Roads.ready and Roads.at(p.x, p.y, 30) ~= nil, "no road here" end,
+                Navigate.openMenu(list, explained({ t("offProposalHelp") }, {
+                    { id = "soft", icon = "map_arroweast", label = t("road_soft"), when = function() return Roads.ready and Roads.at(p.x, p.y, 30) ~= nil, "no road here" end,
                         run = function()
                             local edge = Roads.at(p.x, p.y, 30)
                             return Actions.edit(t("road_soft") .. "  -  " .. Actions.roadName(Roads.keyOf(edge)), function() return Route.chooseRoad(edge, "soft") end, function() require("SecondNature/Map/Travel").dismiss(p.key) end)
                         end },
-                    { id = "dismiss", label = t("offDismiss"), run = function() return require("SecondNature/Map/Travel").dismiss(p.key) end },
-                }), { surface = "trip", focus = list }, sx, sy)
+                    { id = "dismiss", icon = "map_x", label = t("offDismiss"), run = function() return require("SecondNature/Map/Travel").dismiss(p.key) end },
+                }), { surface = "trip" }, sx, sy, false)
             end }
     end
     for _, key in ipairs(Route.lostRoads()) do
-        rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostTag"), color = Theme.bad, icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,
-            menu = function(_, sx, sy, list) Menus.open(explained({ t("roadLostHelp") }, Actions.lostRoads()), { surface = "trip", focus = list }, sx, sy) end }
+        rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostTag"), tone = "bad", icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,
+            menu = function(_, sx, sy, list) Navigate.openMenu(list, explained({ t("roadLostHelp") }, Actions.lostRoads()), { surface = "trip" }, sx, sy, false) end }
     end
     local total = (view and view.total) or Route.length or 0
     -- Two estimates, each saying what it assumes.
@@ -654,10 +720,10 @@ local function tripView()
     -- the end is reached in daylight: each on a row of its own, the verdict first and the rest under it
     -- broken to the row's width. The fuel row opens the nearest gas stations, its menu the gas stations
     -- along the way (when it may not reach or is unsure) and the reasons.
-    local fuelRow = Navigate.fuelRow()
+    local fuelRow = Navigate.fuelRow(who)
     if fuelRow then
         fuelRow.run = function() Actions.nearestFuel() end
-        fuelRow.menu = function(_, sx, sy, list) Menus.open(Actions.fuelChildren(), { surface = "trip", focus = list }, sx, sy) end
+        fuelRow.menu = function(_, sx, sy, list) Navigate.openMenu(list, Actions.fuelChildren(), { surface = "trip" }, sx, sy, false) end
         rows[#rows + 1] = fuelRow
     end
     if lightEnd then rows[#rows + 1] = Navigate.lightRow(lightEnd) end
@@ -669,6 +735,12 @@ end
 local Journal, Watched, Others
 local function late()
     Journal, Watched, Others = require("SecondNature/Map/Journal"), require("SecondNature/Map/Watched"), require("SecondNature/Map/Others")
+end
+
+-- The panel's player's character; nobody (a stand-in panel) is the route's follower, else the player at the controls.
+local function viewerOf(dock)
+    local num = dock and dock.playerNum
+    return Navigate.bodyOf(Select.characterOf(num))
 end
 
 -- A value that changes whenever the contents should be rebuilt.
@@ -684,77 +756,106 @@ local function stamp(dock)
     if dock.nav then nav = "n" .. tostring(v and v.turn) .. tostring(v and v.off) .. tostring(v and v.street) .. tostring(v and v.waiting) .. tostring(Trip.follow) .. tostring(Options.get("voice")) end
     -- The route and Navigate views also say how much light is left (the time in ten-minute steps) and what the
     -- fuel needs (the vehicle the player is in and its tank to the nearest per cent: a refuel changes it).
-    local light = tostring(math.floor(getGameTime():getWorldAgeHours() * 6)) .. Vehicles.stamp(Game.player())
+    local light = tostring(math.floor(getGameTime():getWorldAgeHours() * 6)) .. Vehicles.stamp(viewerOf(dock))
     return look .. light .. "r" .. tostring(Picked.count()) .. tostring(Select.last) .. tostring(Route.version) .. tostring(Route.plan and Route.plan.active) .. tostring(Route.busy) .. (v and tostring(Num.round(v.remaining / 10)) or "") .. nav
 end
 
 Dock.stamp, Dock.tripView = stamp, tripView -- the tests read them
 
-local function actionButton(b, action, ctx, label)
-    b.action, b.ctx, b.open = action, ctx, nil
-    b:setTitle(label)
+-- What an entry's label is: text, or a function of the context (asked here with none: the buttons say it before any menu opens).
+local function labelOf(entry)
+    local label = entry.label
+    if type(label) == "function" then return label() end
+    return label
+end
+
+local function actionButton(b, entry, ctx, label)
+    b.action, b.ctx, b.open = entry, ctx, nil
+    b:setText(label)
     b:setVisible(true)
 end
 
 local function menuButton(b, label, open)
     b.action, b.ctx, b.open = nil, nil, open
-    b:setTitle(label)
+    b:setText(label)
     b:setVisible(true)
+end
+
+-- The core's row for each of the view's, finished: an item's own icon (its script) is drawn by the item kind, sentences behind a
+-- row are its menu (a row with a menu of its own keeps that), and a row with a menu has no chevron (the list has always been
+-- opened by right click, the menu key and the controller's Y).
+local function openRowMenu(row, list)
+    for i, entry in ipairs(list.layout) do
+        if entry.row == row then return list:openMenu(i, false) end
+    end
+end
+
+local function finish(rows)
+    for _, row in ipairs(rows) do
+        if row.script then row.kind, row.icon = "mapitem", false end
+        if row.explain and not row.menu then
+            row.menu = explainMenu(row.explain)
+            -- A ticked row whose click would flip it: the click on the words opens the sentences, as it always has.
+            if row.check ~= nil and not row.run then row.run = openRowMenu end
+        end
+        if row.menu then row.noChevron = true end
+    end
+    return rows
 end
 
 function Dock:rebuild()
     local sel = Select.current
+    local who = self:character()
     local view
     if sel then
-        if sel.kind == "item" then view = itemView(sel)
-        elseif sel.kind == "rooms" then view = roomsView(sel)
-        elseif sel.kind == "picked" then view = pickedView(sel)
+        if sel.kind == "item" then view = itemView(sel, who)
+        elseif sel.kind == "rooms" then view = roomsView(sel, who)
+        elseif sel.kind == "picked" then view = pickedView(sel, who)
         elseif sel.kind == "compare" then view = compareView(sel)
         elseif sel.kind == "memory" then view = memoryView(sel)
-        else view = targetView(sel) end
+        else view = targetView(sel, who) end
     elseif self.nav then
-        view = Navigate.view(placeMenu, Actions.centerOn)
+        view = Navigate.view(placeMenu, Actions.centerOn, who)
     else
-        view = tripView()
+        view = tripView(who)
     end
     local keep = self.view and self.view.title == view.title
     self.view = view
-    self.list:setRows(view.rows, keep)
     self.list.surface = Dock.surfaceOf(view)
-    self.list.reorder = view.trip == true
+    self.list:setRows(finish(view.rows), keep)
     for _, b in ipairs(self.buttons) do b:setVisible(false) end
     local n = 0
     local function add() n = n + 1 return self.buttons[n] end
     if view.trip then
-        local ctx = { surface = "trip" }
+        local ctx = self:context({ surface = "trip" })
         if Route.plan.active then actionButton(add(), { id = "pause", run = function() Route.pause() end }, ctx, t("routePause"))
         else actionButton(add(), { id = "start", run = function() Route.start() self.nav = true self.version = nil end }, ctx, #Route.pending() == 0 and t("routeRestart") or t("routeStart")) end
-        menuButton(add(), t("more"), function(x, y) Menus.open(Actions.routeChildren(), ctx, x, y, true) end)
+        menuButton(add(), t("more"), function(x, y) Navigate.openMenu(self.list, Actions.routeChildren(), ctx, x, y, true) end)
     elseif view.navigate then
         -- Pause or take up the trip, pass over the stop, and the rest from a menu: reached,
         -- the map back on the player, the chime, and everything the route menu has.
-        local ctx = { surface = "navigate", focus = self.list }
+        local ctx = self:context({ surface = "navigate" })
         if Route.plan.active then actionButton(add(), Actions.pauseTrip, ctx, t("routePause"))
-        else actionButton(add(), Actions.resumeTrip, ctx, Actions.resumeTrip.label()) end
+        else actionButton(add(), Actions.resumeTrip, ctx, labelOf(Actions.resumeTrip)) end
         if #Route.pending() > 1 then actionButton(add(), Actions.skipStop, ctx, t("skipStop")) end
         menuButton(add(), t("more"), function(x, y)
-            local rows = { Actions.arrived, Actions.recenter, Actions.chime }
-            rows[#rows + 1] = { id = "route", label = t("route"), children = Actions.routeChildren }
-            Menus.open(rows, ctx, x, y, true)
+            local entries = { Actions.arrived, Actions.recenter, Actions.chime }
+            entries[#entries + 1] = { id = "route", icon = "map_target", label = t("route"), children = Actions.routeChildren }
+            Navigate.openMenu(self.list, entries, ctx, x, y, true)
         end)
     elseif view.picked then
-        local ctx = { surface = "picked" }
-        for _, action in ipairs(Actions.picked) do
-            if action.id == "route" and (not action.when or action.when(ctx)) then actionButton(add(), action, ctx, action.label()) end
+        local ctx = self:context({ surface = "picked" })
+        for _, entry in ipairs(Actions.picked) do
+            if entry.id == "route" and (not entry.when or entry.when(ctx)) then actionButton(add(), entry, ctx, labelOf(entry)) end
         end
-        menuButton(add(), t("more"), function(x, y) Menus.open(Actions.picked, ctx, x, y, true) end)
+        menuButton(add(), t("more"), function(x, y) Navigate.openMenu(self.list, Actions.picked, ctx, x, y, true) end)
     elseif view.target then
-        local ctx = { surface = "card", target = view.target, x = view.target.x, y = view.target.y, focus = self.list }
+        local ctx = self:context({ surface = "card", target = view.target, x = view.target.x, y = view.target.y })
         if Game.ready and Game.loaded and view.target.kind ~= "stop" then
             actionButton(add(), Actions.place[1], ctx, t("go"))
-            if Route.exists() then menuButton(add(), t("addStop"), function(x, y) Menus.open(Actions.place[2].children(ctx), ctx, x, y, true) end) end
+            if Route.exists() then menuButton(add(), t("addStop"), function(x, y) Navigate.openMenu(self.list, Actions.place[2].children(ctx), ctx, x, y, true) end) end
         end
-        menuButton(add(), t("more"), function(x, y) Menus.open(Actions.place, ctx, x, y, true) end)
+        menuButton(add(), t("more"), function(x, y) Navigate.openMenu(self.list, Actions.place, ctx, x, y, true) end)
     end
     self.buttonCount = n
 end
@@ -770,54 +871,53 @@ end
 function Dock:layoutIfChanged()
     local key = self.laidOut
     local legend = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getBottom() or false
-    if key and key.w == self.map.width and key.h == self.map.height and key.theme == Theme.version and key.total == self.list.total
+    if key and key.w == self.map.width and key.h == self.map.height and key.theme == Theme.version and key.total == self.list.contentHeight
         and key.buttons == self.buttonCount and key.legend == legend then return false end
     self:layout()
-    self.laidOut = { w = self.map.width, h = self.map.height, theme = Theme.version, total = self.list.total, buttons = self.buttonCount, legend = legend }
+    self.laidOut = { w = self.map.width, h = self.map.height, theme = Theme.version, total = self.list.contentHeight, buttons = self.buttonCount, legend = legend }
     return true
 end
 
 function Dock:layout()
-    local pad = Theme.pad
+    local m = Theme.metrics()
+    local pad = m.pad
     local w = math.min(400, self.map.width * 0.34)
     -- First, as rows whose lines are broken to fit are laid out again for it (Rows:setWidth).
     self.list:setWidth(w - 2)
-    self.tabStrip:setWidth(w - 30)
-    local top = self.tabStrip.height
+    Kit.place(self.tabStrip, 0, 2, w - 30, m.smallH + 10)
+    self.tabStrip:arrange()
+    local top = self.tabStrip.height + 2
     self.top = top
-    local head = top + Theme.mediumH + Theme.smallH + pad * 2 + 2
-    local foot = self.buttonCount > 0 and Theme.button + pad * 2 or pad
+    local head = top + m.mediumH + m.smallH + pad * 2 + 2
+    local foot = self.buttonCount > 0 and m.button + pad * 2 or pad
     local legend = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getBottom() + 10 or 60
     local room = self.map.height - legend - 10
-    local h = math.min(head + self.list.total + foot, math.max(math.min(room, self.map.height * 0.55), head + foot + Theme.row * 2))
+    local h = math.min(head + self.list.contentHeight + foot, math.max(math.min(room, self.map.height * 0.55), head + foot + m.row * 2))
     self:setWidth(w)
     self:setHeight(h)
     self:setX(10)
     self:setY(self.map.height - h - 10)
-    self.list:setY(head)
-    self.list:setHeight(h - head - foot)
+    Kit.place(self.list, 1, head, w - 2, h - head - foot)
     self.list:clamp()
-    self.closeButton:setX(w - 26)
-    self.closeButton:setY(6)
+    Kit.place(self.closeButton, w - 26, 6, 20, 20)
     local x = pad
     for i = 1, self.buttonCount do
         local b = self.buttons[i]
-        local bw = math.max(Theme.width(b.title) + 24, 84)
-        b:setX(x)
-        b:setY(h - pad - Theme.button)
-        b:setWidth(bw)
-        b:setHeight(Theme.button)
+        local bw = math.max(Theme.width(b.title, m.small) + 24, 84)
+        Kit.place(b, x, h - pad - m.button, bw, m.button)
         x = x + bw + 6
     end
     self.head = head
 end
 
-function Dock:update()
-    ISPanelJoypad.update(self)
-end
-
 -- Called by the map every frame; decides whether the dock exists at all.
 function Dock:sync()
+    -- The map is shown to whoever opened it: the panel and its list follow.
+    if self.map.playerNum ~= nil and self.map.playerNum ~= self.playerNum then
+        self.playerNum = self.map.playerNum
+        self.version = nil
+    end
+    self.list.player = self.playerNum
     if self.lastPlan ~= Route.plan then
         self.lastPlan = Route.plan
         self.hideTrip = false
@@ -830,8 +930,8 @@ function Dock:sync()
     local now = stamp(self)
     if now ~= self.version then
         self.version = now
-        Log.guard("dock:rebuild", self.rebuild, self)
-        Log.guard("dock:tabs", self.tabs, self)
+        Log.guard(SITE .. ".rebuild", self.rebuild, self)
+        Log.guard(SITE .. ".tabs", self.tabs, self)
         self.laidOut = nil
     end
     if self.view then self:layoutIfChanged() end
@@ -841,25 +941,28 @@ function Dock:prerender()
     ISPanelJoypad.prerender(self)
     local view = self.view
     if not view then return end
-    local x, top = Theme.pad, (self.top or 0) + Theme.pad
+    local m = Theme.metrics()
+    local x, top = m.pad, (self.top or 0) + m.pad
     if view.script then
         self:drawScriptItemIcon(view.script, x, top, 1, 32, 32)
         x = x + 40
     elseif view.icon then
-        self:drawTextureScaledAspect(Theme.icon(view.icon), x, top + 2, 26, 26, 1, Theme.accent[1], Theme.accent[2], Theme.accent[3])
+        local accent = colors.accent
+        self:drawTextureScaledAspect(Theme.icon(view.icon), x, top + 2, 26, 26, 1, accent.r, accent.g, accent.b)
         x = x + 34
     end
     local title = view.title
     -- The maneuver line of the Navigate view gives way in the street's name, not the distance.
-    if view.fitTitle and Theme.width(title, Theme.medium) > self.width - x - 34 then title = view.fitTitle(self.width - x - 34, Theme.medium) end
-    self:drawText(Theme.fit(title, self.width - x - 34, Theme.medium), x, top - 2, Theme.text[1], Theme.text[2], Theme.text[3], 1, Theme.medium)
-    if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10), x, top + Theme.mediumH, Theme.dim[1], Theme.dim[2], Theme.dim[3], 1, Theme.small) end
+    if view.fitTitle and Theme.width(title, m.medium) > self.width - x - 34 then title = view.fitTitle(self.width - x - 34, m.medium) end
+    self:drawText(Theme.fit(title, self.width - x - 34, m.medium), x, top - 2, colors.text.r, colors.text.g, colors.text.b, 1, m.medium)
+    if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10, m.small), x, top + m.mediumH, colors.dim.r, colors.dim.g, colors.dim.b, 1, m.small) end
     self:drawRect(1, self.head - 2, self.width - 2, 1, 0.25, 1, 1, 1)
 end
 
-Dock.prerender = Log.guarded("dock:draw", Dock.prerender)
+Dock.prerender = Log.guarded(SITE .. ".draw", Dock.prerender)
 
 -- The cards' content, for the tests.
-Dock.pickedView, Dock.itemView, Dock.roomsView, Dock.targetView = pickedView, itemView, roomsView, targetView
+Dock.pickedView, Dock.itemView, Dock.roomsView, Dock.targetView, Dock.compareView = pickedView, itemView, roomsView, targetView, compareView
+Dock.finish = finish
 
 return Dock

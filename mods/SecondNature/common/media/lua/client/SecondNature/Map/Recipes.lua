@@ -1,5 +1,5 @@
 -- Every crafting recipe the running game defines, searchable even though a recipe is in no
--- place (PRD DAT-03). Read from the lists the crafting and building windows show:
+-- place. Read from the lists the crafting and building windows show:
 -- ScriptManager:getAllCraftRecipes() and getAllBuildableRecipes() (CraftRecipe scripts).
 -- For each: its translated name, category, mod, and what it makes and needs, as the item
 -- IDs and names of every item an input accepts or an output can give (the cached lists

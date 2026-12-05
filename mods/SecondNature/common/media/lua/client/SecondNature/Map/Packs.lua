@@ -239,7 +239,7 @@ function Packs.readJob(reader)
 end
 
 -- What is kept with the world: the manifest as given, then each place as a list. Rows
--- and a function that makes each one as it is written (Store.saveJob).
+-- and a function that makes each one as it is written (Files.saveJob).
 function Packs.cacheRows(p)
     local m, c = p.manifest, p.cols
     local rows = {}
@@ -518,7 +518,7 @@ function Packs.settingsRows()
     return rows
 end
 
--- For Store.load of the sources file: a row that makes no sense is set aside, not dropped.
+-- For Files.load of the sources file: a row that makes no sense is set aside, not dropped.
 local function optional(v, kind) return v == nil or type(v) == kind end
 function Packs.acceptSetting(row)
     local Num = require "SecondNature/Core/Lang/Num"
@@ -556,7 +556,7 @@ end
 
 -- Finds and reads every pack among the active mods, as a job, one pack at a time: read
 -- it, load its kept copy, decide which to use. `env` gives what the game holds: mods
--- (ids), build, maps, open(mod) -> reader or nil, and load(id) -> a Store.loadJob.
+-- (ids), build, maps, open(mod) -> reader or nil, and load(id) -> a Files.loadJob.
 function Packs.loadJob(env)
     local m, stage = 1, "next"
     local mod, reader, step, fresh, id = nil, nil, nil, nil, nil

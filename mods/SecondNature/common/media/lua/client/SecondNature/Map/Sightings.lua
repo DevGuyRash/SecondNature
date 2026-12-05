@@ -2,8 +2,8 @@ local Files = require "SecondNature/Map/Files"
 local Sort = require "SecondNature/Core/Lang/Sort"
 -- Zombies the player has actually seen, kept as aged evidence for the quiet route (PRD 8,
 -- "Risk without omniscience"). Plain Lua, tested outside the game; what the player sees
--- is read in Game (the engine's own list of what is in sight), never a scan of the zombies
--- that are loaded.
+-- is read in Game from the core's Safety/Spotted (the engine's own list of what is in sight),
+-- never a scan of the zombies that are loaded.
 --
 -- What is kept is the area, not the zombie: a square of CELL tiles holds the most zombies
 -- seen there at once in the latest encounter, and when it was last seen. Frames of one
@@ -44,6 +44,17 @@ local function evict()
         Sightings.cells[oldest] = nil
         Sightings.count = Sightings.count - 1
     end
+end
+
+-- The points of the zombies in sight on the ground floor, from the core's Spotted.entries (`{ id, x, y, z }` each; the
+-- game's list of what the player sees): { x1, y1, x2, y2, ... } for `Sightings.see`. A zombie on another floor than the road is
+-- not a sighting.
+function Sightings.points(entries)
+    local points = {}
+    for _, e in ipairs(entries or {}) do
+        if e.z == 0 then points[#points + 1], points[#points + 2] = e.x, e.y end
+    end
+    return points
 end
 
 -- What is in sight now: { x1, y1, x2, y2, ... } of the zombies the player can see, at `now`

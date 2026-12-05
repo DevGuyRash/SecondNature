@@ -1,5 +1,5 @@
 -- Places the player saved, saved routes, collections of picked results, and saved searches.
-local Store = require "SecondNature/Map/Store"
+local Files = require "SecondNature/Map/Files"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Num = require "SecondNature/Core/Lang/Num"
@@ -16,7 +16,7 @@ local function write(name, rows)
         log:warn("places", { what = "not saved", file = name, why = "still loading" })
         return false
     end
-    return Store.save(name, rows)
+    return Files.save(name, rows)
 end
 
 -- The collections file was written whole: it says each place as it is now, so what it said before a rename or move (`was`) is
@@ -384,7 +384,7 @@ function Places.loadJob()
             Places.loading = false
             return true
         end
-        if not step then step, out = Store.loadJob(file[1], file[2]) end
+        if not step then step, out = Files.loadJob(file[1], file[2]) end
         if step() then
             file[3](out.rows or {})
             f, step = f + 1, nil
@@ -411,7 +411,7 @@ local copy = Tables.copy
 -- withoutRoad, a road choice's passed). Values of the wrong type are left out, never turned into something
 -- else. Names and notes to read are cut to LONGEST (`str`); what is looked up by (a street's name, a
 -- building's id, the keys of a picked result) is kept whole (`whole`), as a cut one would find nothing.
--- Nothing from a file is longer than Store's LONGEST_LINE, 20000 bytes a line (a longer line is not read), so
+-- Nothing from a file is longer than Files.LONGEST_LINE, 20000 bytes a line (a longer line is not read), so
 -- a string kept whole is at most that; no name the engine gives comes near it.
 local function str(v) return type(v) == "string" and string.sub(v, 1, LONGEST) or nil end
 local function whole(v) return type(v) == "string" and v or nil end
@@ -728,16 +728,15 @@ function Places.importApply(plan)
         -- Some files may be written: put back what was there.
         Places.save()
         write("collections", Places.collections)
-        log:error("store", { what = "import not saved" })
+        log:error("places.import", { what = "import not saved" })
         return false
     end
     Places.list, Places.routes, Places.collections, Places.nextId = list, routes, collections, nextId
     for _, folder in ipairs(plan.folders) do Places.setFolderShown(folder, false) end
-    log:event("imported", { places = #plan.places, routes = #plan.routes, collections = #plan.collections, already = plan.already, bad = plan.bad })
+    log:event("places.imported", { places = #plan.places, routes = #plan.routes, collections = #plan.collections, already = plan.already, bad = plan.bad })
     return true
 end
 
--- Kept by name, newest replacing an older one of the same name.
 -- Kept by name, newest replacing an older one of the same name. Nothing changes unless it
 -- is safely written: returns the row, or nil.
 local function keep(list, file, row, what)
@@ -757,7 +756,7 @@ local function keep(list, file, row, what)
     if file == "collections" then collectionsWritten() end
     for i = #list, 1, -1 do list[i] = nil end
     for i, r in ipairs(copy) do list[i] = r end
-    log:event(what .. (replaced and " replaced" or " saved"), { name = row.name })
+    log:event(what .. (replaced and ".replaced" or ".saved"), { name = row.name })
     return row
 end
 
@@ -770,7 +769,7 @@ local function drop(list, file, name, what)
             if not write(file, copy) then return false end
             if file == "collections" then collectionsWritten() end
             table.remove(list, i)
-            log:event(what .. " deleted", { name = name })
+            log:event(what .. ".deleted", { name = name })
             return true
         end
     end

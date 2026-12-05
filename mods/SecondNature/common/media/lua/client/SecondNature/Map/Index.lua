@@ -1,4 +1,4 @@
--- The index as partitions, each with the fingerprint of what it is built from (PRD DAT-05).
+-- The index as partitions, each with the fingerprint of what it is built from.
 -- A fingerprint is a short text read from the game: the version, the active mods and their
 -- layout, the map, the sandbox options the loot depends on. When one differs from the one a
 -- partition was built under, that partition and whatever is built from it are built again,
@@ -115,7 +115,7 @@ function Index.changes(values)
 end
 
 local function fire(list, ...)
-    for i = 1, #list do Log.guard("index hook", list[i], ...) end
+    for i = 1, #list do Log.guard("map.index.hook", list[i], ...) end
 end
 
 local function anyOf(set)
@@ -154,7 +154,7 @@ function Index.rebuild(names, why)
     end
     Work.cancelLike(Index.CONSUMER_PREFIX)
     Index.ready = false
-    log:event("index", { what = "building", partitions = names, why = why, epoch = Index.epoch, interrupted = interrupted })
+    log:event("index.building", { partitions = names, why = why, epoch = Index.epoch, interrupted = interrupted })
     fire(Index.stale, names, Index.epoch, interrupted)
     for _, p in ipairs(Index.PARTS) do
         if set[p.name] then
@@ -196,7 +196,7 @@ local function failWith(name, epoch)
     -- place over what it had.
     local own = partOf(name)
     for _, job in ipairs(own and own.jobs or {}) do Work.cancel(job) end
-    log:error("index", { what = "partition not built", partition = name, epoch = epoch })
+    log:error("index.partition.failed", { partition = name, epoch = epoch })
     for _, p in ipairs(Index.PARTS) do
         for _, from in ipairs(p.after or {}) do
             if from == name and Index.building[p.name] == epoch then

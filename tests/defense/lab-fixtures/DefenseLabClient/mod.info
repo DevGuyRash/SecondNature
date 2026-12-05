@@ -1,0 +1,5 @@
+name=Defense Lab Client (test fixture)
+id=DefenseLabClient
+description=Development-only fixture for the Defense headless lab. Never shipped.
+modversion=0.1.0
+versionMin=42.22

@@ -334,7 +334,17 @@ do
     eq(table.concat(calls, " "), "defense.fight.release.clear", "and the rung is told it is clear")
     rung("test.logoff", { order = 400, act = true })
     Ladder.hold(body, "test.logoff")
-    eq(Ladder.hold(body, "defense.fight"), false, "not while another rung holds it")
+    calls = {}
+    eq(Ladder.hold(body, "defense.fight"), true, "a rung that holds no claim gives way to it")
+    eq(table.concat(calls, " "), "test.logoff.release.changed", "and is told")
+    rung("test.claim", { order = 150, act = true, control = "care" })
+    Ladder.unrung("defense.fight"); rung("defense.fight", { order = 200, act = true })
+    Ladder.forget(body)
+    w.stats = D.stats(1, 0, 0)
+    Ladder.tick(body, game.now + 300)
+    eq(Ladder.current(body), "test.claim", "a rung that holds the survivor through a claim")
+    eq(Ladder.hold(body, "defense.fight"), false, "is not given way")
+    Ladder.unrung("test.claim")
     Ladder.forget(body)
     S.pass("the work's word and available")
 end

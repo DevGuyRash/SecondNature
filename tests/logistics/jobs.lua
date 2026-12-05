@@ -3769,6 +3769,13 @@ test("a running job pauses, whole, when a higher claim or another mod's driver t
         assert(tostring(status.reason):find("Another driver took over", 1, true), tostring(status.reason))
         AutoAll = nil
         Control.release(Body.of(f.player), "defense")
+        -- Defense gave the survivor back: a job it paused goes on by itself; one another mod paused waits for Resume.
+        f.jobs:tick()
+        if driver == "defense" then
+            assert(f.jobs.view.state == "running", "resumed when Defense returned control: " .. tostring(f.jobs.view.state))
+        else
+            assert(f.jobs.view.state == "paused", "another mod's pause stays: " .. tostring(f.jobs.view.state))
+        end
     end
     -- Another mod driving the survivor is named, and the job does not start.
     local f = fixture(3)

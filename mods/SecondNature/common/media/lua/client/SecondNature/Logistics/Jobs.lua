@@ -2250,6 +2250,7 @@ function Jobs:complete(state, reason, trigger)
             startedAt = self.startedAt, opCount = self.opCount}
         if self.binReview then self.binReview.token, self.binReview.approved = nil, nil end
         self.view.reason = (self.view.reason or "Stopped") .. ". Choose Resume to continue."
+        self.suspended.handedOver, self.yieldedToModule = trigger == "control" and self.yieldedToModule or nil, nil
     end
     self:logEnd(state == "paused" and "job.pause" or "job.end", state, trigger)
     self.execution, self.pending, self.operation, self.activeGraph, self.ending, self.binReview = nil, nil, nil, nil, nil, nil
@@ -2379,6 +2380,13 @@ end
 
 function Jobs:tick()
     local stamp = now()
+    -- Paused only because another part of Second Nature (Defense) took the survivor: it is free again, so the job goes on. A
+    -- pause the player asked for, or one another mod caused, stays until Resume.
+    local saved = self.suspended
+    if saved and saved.handedOver and not self.execution and not self.ending and Holder.free(self.player) then
+        saved.handedOver = nil
+        self:resume()
+    end
     if self.execution and self.completion and not self.execution.recoveryOnly then
         self.completion.elapsed = self.completion.elapsed + stamp - (self.lastTick or stamp)
     end
@@ -2386,6 +2394,8 @@ function Jobs:tick()
     if self.execution and not self.ending and not Control.renew(Body.of(self.player), "logistics") then
         -- Another driver took the survivor (Auto All, or a higher claim such as Defense's): the job pauses, whole.
         local _, why = Holder.free(self.player)
+        -- (A Second Nature module that outranks jobs took it, not another mod: the job goes on when it gives it back.)
+        if why and Control.owner(Body.of(self.player)) then self.yieldedToModule = true end
         if not why then
             local reclaimed, problem = self:claim("job")
             if not reclaimed then why = problem end

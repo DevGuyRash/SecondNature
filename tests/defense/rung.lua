@@ -60,7 +60,7 @@ local function survivor()
     function p:isSitOnGround() return false end
     function p:isSittingOnFurniture() return false end
     function p:getPath2() return nil end
-    function p:isOnFire() return false end
+    function p:isOnFire() return self.s.fire == true end
     function p:getStats() return stats end
     return p
 end
@@ -219,8 +219,11 @@ do
     ctl.plan = hordePlan
     took, id = tick(body, 100)
     eq(id, "defense.fight", "one unsafe plan is not yet the answer")
-    took, id = tick(body, Rung.UNSAFE_S * 1000 + 100)
-    eq(id, "test.logoff", "unsafe for a second: the next rung")
+    -- (Unsafe since the tick above: a second is 1000 ms, written here, not read from the code.)
+    took, id = tick(body, 999)
+    eq(id, "defense.fight", "unsafe for 999 ms: still Defense's")
+    took, id = tick(body, 1)
+    eq(id, "test.logoff", "unsafe for 1000 ms: the next rung")
     eq(ctl.mode, "armed", "Defense let the survivor go")
     eq(Control.owner(body), nil, "no claim of Defense's")
     eq(calls[#calls], "logoff", "the log-off was asked")
@@ -406,6 +409,126 @@ do
     eq(Ladder.current(body), nil, "the ladder does not hold that one")
     Presence.activity = nil
     picture = nil
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+end
+
+-- Review round: fire, hand-off, adoption refused, switched off, player-owned, no Autopilot ticking ---------------------------
+do
+    -- Fire with no zombies: not for fighting; the next rung (the way out) is asked and Defense takes nothing.
+    local p, ctl, body = scene()
+    p.s.fire = true
+    zombies(0, 0, 0)
+    local _, id = tick(body)
+    eq(id, "test.logoff", "fire: straight to the next rung")
+    eq(ctl.mode, "armed", "Defense takes nothing for a fire")
+    p.s.fire = false
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+
+    -- Defense keeps the survivor until another rung takes it: a log-off that cannot act (split screen, cooldown) leaves it Defense's.
+    p, ctl, body = scene()
+    Ladder.unrung("test.logoff")
+    Ladder.rung({ id = "test.logoff", owner = "test", order = 400, applies = function(r) return r.level == "engaged" end,
+        act = function() return false end })
+    zombies(1, 0, 0)
+    sees(ctl, Threat.THREAT)
+    tick(body, 50)
+    ctl.plan = hordePlan
+    tick(body, 100)
+    _, id = tick(body, 1000)
+    eq(id, nil, "the rung could not take it and neither could the next: nobody holds it this tick")
+    _, id = tick(body, 100)
+    eq(id, "defense.fight", "the next tick has Defense take it again")
+    eq(ctl.mode, "engaged", "and it is engaged")
+    Ladder.unrung("test.logoff"); standIn()
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+
+    -- The game's counts read clear on the tick Defense gives up, while it still sees the chase: it keeps the survivor.
+    p, ctl, body = scene()
+    zombies(1, 0, 0)
+    sees(ctl, Threat.THREAT)
+    tick(body, 50)
+    ctl.plan = hordePlan
+    tick(body, 100)
+    zombies(0, 0, 0)
+    _, id = tick(body, 1100)
+    eq(ctl.mode, "engaged", "a clear reading from the counts does not end the chase Defense sees")
+    eq(Ladder.current(body), "defense.fight", "the ladder still holds it")
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+
+    -- Adopted while the pause rung (keeping still, no claim) holds the ladder: it gives way, and Defense is given back later.
+    p, ctl, body = scene()
+    zombies(0, 0, 1)
+    eq(select(2, tick(body)), "test.pause", "zombies in view: the pause")
+    check(Control.claim(body, "autopilot", "care", "a job"), "a job")
+    Presence.activity = function() return "afk" end
+    picture = { summary = { level = Assess.THREAT, minTtc = 3, engaged = {}, all = {}, population = {}, idle = {}, coverage = 0,
+        enclosure = 0, nearest = 7, nearestEngaged = 7 }, snap = { t = 1, me = { x = 0.5, y = 0.5, z = 0, endurance = 1 }, zeds = {} } }
+    clock.ms = clock.ms + 250
+    picture.snap = { t = clock.ms / 1000, me = picture.snap.me, zeds = {} }
+    Controller.step(ctl, p)
+    eq(ctl.mode, "engaged", "taken on its own trigger")
+    eq(Ladder.current(body), "defense.fight", "the pause gave way")
+    -- Over, with Autopilot's work not ticking the ladder at all: Defense gives it back by itself.
+    zombies(0, 0, 0)
+    sees(ctl, Threat.CALM)
+    clock.ms = clock.ms + 250
+    picture.snap = { t = clock.ms / 1000, me = picture.snap.me, zeds = {} }
+    picture.summary = { level = Assess.CALM, minTtc = math.huge, engaged = {}, all = {}, population = {}, idle = {}, coverage = 0,
+        enclosure = 0, nearest = 99, nearestEngaged = 99 }
+    Controller.step(ctl, p)
+    eq(ctl.mode, "armed", "over: given back without a tick of the ladder")
+    eq(Control.owner(body), nil, "claim gone")
+    eq(Control.claim(body, "autopilot", "care", "a job"), true, "the job has it")
+    Control.release(body, "autopilot")
+    Presence.activity, picture = nil, nil
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+
+    -- Autopilot's work ends mid-fight (its forget leaves the Defense rung): Defense still gives the survivor back.
+    p, ctl, body = scene()
+    Controller.engage(ctl, p, "afk with threat")
+    check(Controller.adopt(ctl), "adopted")
+    Ladder.forget(body, "autopilot")
+    eq(Ladder.current(body), "defense.fight", "another module's forget leaves the rung")
+    sees(ctl, Threat.CALM)
+    zombies(0, 0, 0)
+    Controller.step(ctl, p)
+    eq(ctl.mode, "armed", "and Defense hands the survivor back when it is over")
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+
+    -- Defense switched off while it holds the survivor for the ladder.
+    p, ctl, body = scene()
+    zombies(1, 0, 0)
+    sees(ctl, Threat.THREAT)
+    eq(select(2, tick(body)), "defense.fight", "holding")
+    Hooks.off("defense")
+    eq(ctl.mode, "armed", "switched off: Defense stood down")
+    eq(Control.owner(body), nil, "no claim")
+    eq(Ladder.current(body), nil, "and the ladder does not hold it")
+    Hooks.enable("defense")
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+
+    -- The player's own fight (the key) is not the ladder's: not released on an unsafe plan, nor judged, and "Never" is for new claims.
+    p, ctl, body = scene()
+    Options.override("autoLevel", 0)
+    ctl.opts = Options.values()
+    Controller.engage(ctl, p, "key pressed")
+    zombies(1, 0, 0)
+    sees(ctl, Threat.THREAT)
+    tick(body, 50)
+    ctl.plan = hordePlan
+    _, id = tick(body, 100)
+    _, id = tick(body, 3000)
+    eq(id, "defense.fight", "Never automatic takeover: a fight already on is still held by the rung")
+    eq(ctl.mode, "engaged", "an unsafe plan does not take the player's fight away")
+    Options.override("autoLevel", nil)
+    Control.release(body, "defense")
     Controller.all[body.num] = nil
     Ladder.forget(body)
 end

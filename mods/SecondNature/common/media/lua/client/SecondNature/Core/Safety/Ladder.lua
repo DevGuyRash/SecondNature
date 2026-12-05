@@ -34,7 +34,8 @@
 --                `defend` (false: the module does not want a fight-or-flee rung to act before it leaves)
 --   Ladder.hold(body, id)      a rung that took the survivor on its own, outside the ladder's tick (Defense on its own
 --                              trigger), says so: the ladder counts it as the rung holding the survivor, so that it is
---                              given back (release "clear") when the danger is over. Not while another rung holds it
+--                              given back (release "clear") when the danger is over. A rung that holds no claim (the pause)
+--                              gives way to it; false (nothing changed) while a rung that holds a claim has the survivor
 --   Ladder.current(body)       the id of the rung holding the survivor, or nil
 --   Ladder.counting(body)      the countdown { at, rung, left (ms) } while one is on show, or nil
 --   Ladder.here(body)          somebody is there (a key, the banner's "I am here"): presence is told, the countdown ends
@@ -276,7 +277,12 @@ end
 function Ladder.hold(body, id)
     if not body or not find(id) then return false end
     local l = state(body)
-    if l.current and l.current ~= id then return false end
+    local held = l.current and find(l.current)
+    if held and held.id ~= id then
+        -- A rung that holds no claim (a pause that only keeps still) gives way; one that holds the survivor does not.
+        if held.control then return false end
+        letGo({ body = body, now = Clock.wallMs() }, l, "changed")
+    end
     l.current, l.claimed = id, false
     l.used[id] = true
     return true

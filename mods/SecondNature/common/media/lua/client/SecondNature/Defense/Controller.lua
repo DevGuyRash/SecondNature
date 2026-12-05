@@ -119,6 +119,8 @@ function Controller.engage(ctl, player, reason)
         return false
     end
     ctl.mode, ctl.engageReason = "engaged", reason
+    -- Whose it is: the player's own (the key, or taken while the player is there) is never given back by the safety ladder.
+    ctl.playerOwned = reason == "key pressed" or Presence.level(ctl.body) == "present"
     clearTransient(ctl)
     ctl.fight.killsAtEngage = ctl.fight.kills or 0
     ctl.tactic = "evade"
@@ -341,10 +343,13 @@ local function think(ctl, player, t, s, snap)
         }, ctl.opts)
         ctl.assist, ctl.reason = d.assist, d.reason
         -- (Not for an absent player whose safety ladder judged every option unsafe and moved on: Defense Rung. Until it is clear.)
-        local movedOn = ctl.rung and ctl.rung.gaveUp and Presence.level(ctl.body) ~= "present"
+        local movedOn = Controller.movedOn and Controller.movedOn(ctl)
         if d.engage and not movedOn and Controller.engage(ctl, player, d.reason) then
-            -- (An absent player's takeover is the safety ladder's to give back: Defense/Rung, set by its install.)
-            if Controller.adopt and Presence.level(ctl.body) ~= "present" then Controller.adopt(ctl) end
+            -- (An absent player's takeover is the safety ladder's to give back: Defense/Rung, set by its install. A ladder
+            -- that does not take it leaves it nobody's to give back, so it is let go.)
+            if Controller.adopt and not ctl.playerOwned and not Controller.adopt(ctl) then
+                Controller.release(ctl, player, "the safety ladder did not take it")
+            end
         end
         -- The safest way, for the status line: a cheap estimate from who is after the survivor, never a plan (issue 264).
         if ctl.assist and ctl.opts.hud and t - (ctl.adviceT or -1e9) > 1.0 then
@@ -467,6 +472,8 @@ function Controller.step(ctl, player)
     if ctl.mode == "engaged" then
         if stillHolds(ctl) then Control.renew(body, OWNER) else Controller.release(ctl, player, "control was taken") end
     end
+    -- A takeover the safety ladder holds is given back when it is over, whether or not Autopilot's work is ticking the ladder.
+    if ctl.mode == "engaged" and Controller.settle then Controller.settle(ctl, player) end
     -- A broken weapon's parts are noted as they fall, whoever has the controls, and their marks kept true: not while nothing
     -- threatens (a look at the ground round the survivor is not free), and no oftener than a few times a second.
     local threatened = ctl.mode == "engaged" or (ctl.summary and ctl.summary.level >= Threat.AWARE)

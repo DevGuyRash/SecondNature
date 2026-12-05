@@ -45,11 +45,7 @@ local function option(name, default)
         local ok, loaded = pcall(require, "SecondNature/Autopilot/Options")
         if ok and type(loaded) == "table" then optionsModule = loaded end
     end
-    local fn = optionsModule and optionsModule[name]
-    if type(fn) ~= "function" then return default end
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return default
+    return Safe.read(optionsModule and optionsModule[name], default)
 end
 
 function Outdoors.settings()

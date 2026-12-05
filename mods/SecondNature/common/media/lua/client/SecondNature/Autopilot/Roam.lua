@@ -10,9 +10,9 @@
 --                outAt = {x, y, z} (where the last roaming batch left the survivor), walk = <doors seen on the way out>}
 --   plan.out  = the roaming entry whose round is under way: the survivor goes on from where it stands, not home first.
 local State = require "SecondNature/Core/Data/State"
+local Num = require "SecondNature/Core/Lang/Num"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Log = require "SecondNature/Autopilot/Log"
-local Num = require "SecondNature/Core/Lang/Num"
 
 local Roam = {}
 Roam.key = Keys.Roam

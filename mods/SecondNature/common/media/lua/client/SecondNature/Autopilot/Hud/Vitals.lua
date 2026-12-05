@@ -10,9 +10,9 @@ local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
-local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Vitals = Panel:derive("SecondNatureVitals")
 Vitals.metricsMs = 10000

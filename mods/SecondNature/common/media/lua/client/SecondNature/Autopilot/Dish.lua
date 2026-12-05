@@ -13,9 +13,9 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
 local State = require "SecondNature/Core/Data/State"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Snap = require "SecondNature/Autopilot/Snapshot"
-local Safe = require "SecondNature/Core/Lang/Safe"
 
 -- ingredients: real ones per dish, at most; spices: on top. rottenLevel: the
 -- Cooking level from which the game takes rotten food, at a fraction of its value.

@@ -12,11 +12,11 @@
 -- (the server, the join under way, tries in a row, a dead character) is in the
 -- file; the countdown is not.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Store = require "SecondNature/Core/Data/Store"
 local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
 local Theme = require "SecondNature/Autopilot/Theme"
-local Safe = require "SecondNature/Core/Lang/Safe"
 local colors = Theme.colors
 
 local Rejoin = {}

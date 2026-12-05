@@ -5,9 +5,9 @@
 -- time. The lines between tiers are the game's own (MoodleStat in Build 42),
 -- copied here because the game does not expose that table to Lua.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
-local Safe = require "SecondNature/Core/Lang/Safe"
 
 local MoodleClock = {}
 

@@ -15,11 +15,11 @@
 --     makes in the main inventory, or at the survivor's feet when that is full.
 --   * A recipe starts from one of its inputs (setRecipeFromContextClick), which is how a chore says which item goes in.
 local Grid = require "SecondNature/Autopilot/Grid"
-local Wants = require "SecondNature/Autopilot/Wants"
-local Theme = require "SecondNature/Autopilot/Theme"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Wants = require "SecondNature/Autopilot/Wants"
+local Theme = require "SecondNature/Autopilot/Theme"
 
 local Chores = {}
 

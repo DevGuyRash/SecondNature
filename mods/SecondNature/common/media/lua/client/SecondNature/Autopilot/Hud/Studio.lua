@@ -14,9 +14,9 @@ require "ISUI/ISPanel"
 require "ISUI/ISToolTip"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local Theme = require "SecondNature/Autopilot/Theme"
-local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Studio = ISPanel:derive("SecondNatureHudStudio")
 Studio.windows = {}

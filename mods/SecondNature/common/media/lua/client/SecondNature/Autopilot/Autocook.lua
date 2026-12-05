@@ -12,11 +12,11 @@ local Danger = require "SecondNature/Autopilot/Danger"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Theme = require "SecondNature/Autopilot/Theme"
 local Icons = require "SecondNature/Autopilot/MenuIcons"
-local Safe = require "SecondNature/Core/Lang/Safe"
-local Tables = require "SecondNature/Core/Lang/Tables"
 local colors = Theme.colors
 
 local Autocook = {}

@@ -46,6 +46,8 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-data-state", "core/data/state.lua"),
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
     ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua")) + tuple(
+    ("core-safety-" + name.replace("_", "-"), "core/safety/" + name + ".lua")
+    for name in ("model", "assess", "sound", "sense", "sense_hide", "threat", "danger")) + tuple(
     ("core-ui-" + name, "core/ui/" + name + ".lua") for name in ("theme", "menu", "toast", "kit", "rows", "dialog"))
 
 

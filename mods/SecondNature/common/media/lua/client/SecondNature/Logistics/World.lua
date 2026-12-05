@@ -1,5 +1,5 @@
 local Catalog = require "SecondNature/Logistics/Catalog"
-local Places = require "SecondNature/Logistics/Places"
+local Places = require "SecondNature/Core/World/Places"
 local Survey = require "SecondNature/Logistics/Survey"
 local Facts = require "SecondNature/Logistics/Facts"
 local Items = require "SecondNature/Logistics/Items"
@@ -1100,10 +1100,10 @@ function World:sectionTarget(section)
     return best or {x = math.floor(cx), y = math.floor(cy), z = section.z}
 end
 
--- Where to walk next on the way to a point. place: the place a survey searches, {rooms, buildings},
--- or nil for anywhere. Returns {point}, true when the point itself is loaded; otherwise up to 16
--- loaded tiles nearer to it, false. Inside a place those are tiles of its own rooms anywhere in the
--- loaded world, so a corridor that first leads away still gets there; elsewhere, tiles near the player.
+-- Where to walk next on the way to a point. place: the place a survey searches, {rooms, buildings}, or nil for anywhere.
+-- Returns {point}, true when the point itself is loaded; otherwise up to 16 loaded tiles nearer to it, false (Places.frontier).
+-- Inside a place those are tiles of its own rooms anywhere in the loaded world, so a corridor that first leads away still gets
+-- there; elsewhere, tiles near the player.
 function World:walkTargets(point, visited, place)
     local current = self:point()
     if not current then return nil, "Player has no loaded location" end
@@ -1118,86 +1118,15 @@ function World:walkTargets(point, visited, place)
         end
         return {point}, true
     end
-    local z = point.z
-    if math.abs(z - current.z) > 1 then z = current.z + (z > current.z and 1 or -1) end
-    local candidates = {}
-    local before = (point.x - current.x) ^ 2 + (point.y - current.y) ^ 2
-    -- Returns whether the tile was loaded and worth a closer look.
-    local function consider(x, y, level, owned)
-        local remaining = (point.x - x) ^ 2 + (point.y - y) ^ 2
-        if level == current.z and remaining + 9 >= before or visited[x .. ":" .. y .. ":" .. level] then return false end
-        local square = cell:getGridSquare(x, y, level)
-        if not square then return false end
-        if buildings and not owned then
-            local owner = call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
-            if not (owner and buildings[owner] or level == 0 and owner == nil) then return true end
-        end
-        if permitted(self.player, square) and call(square, "getFloor") and call(square, "isFree", false) then
-            local dx, dy = x - current.x, y - current.y
-            candidates[#candidates + 1] = {x = x, y = y, z = level, score = remaining + (dx * dx + dy * dy) * 0.05}
-        end
-        return true
-    end
-    local levels = z == current.z and {z} or {z, current.z}
-    for _, level in ipairs(levels) do
-        -- Every third tile of the place's rooms on this level, those nearest the point first, as far
-        -- as the world is loaded and a frame allows.
-        local rects = {}
-        for _, room in ipairs(place and place.rooms or {}) do
-            local list = call(room, "getZ") == level and call(room, "getRects")
-            local owned = buildings ~= nil and buildings[call(room, "getBuilding")] == true
-            for index = 0, (list and size(list) or 0) - 1 do
-                local rect = at(list, index)
-                local x1, y1, x2, y2 = call(rect, "getX"), call(rect, "getY"), call(rect, "getX2"), call(rect, "getY2")
-                if nativeInteger(x1) and nativeInteger(y1) and nativeInteger(x2) and nativeInteger(y2) then
-                    local dx = math.max(x1 - point.x, 0, point.x - x2 + 1)
-                    local dy = math.max(y1 - point.y, 0, point.y - y2 + 1)
-                    rects[#rects + 1] = {x1 = x1, y1 = y1, x2 = x2, y2 = y2, owned = owned, away = dx * dx + dy * dy}
-                end
+    local result = Places.frontier(place and (place.records or Places.read(place.rooms)) or {}, point, current, {
+        visited = visited, ring = true,
+        accept = function(square, level, room)
+            if buildings and not (room and buildings[room.building]) then
+                local owner = call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
+                if not (owner and buildings[owner] or level == 0 and owner == nil) then return false end
             end
-        end
-        Sort.sortBy(rects, function(value) return value.away, value.y1, value.x1 end)
-        -- Each rectangle outward from its point nearest the target, every third tile, so the nearer
-        -- ones come first. Unloaded tiles cost little, so only loaded ones count against the budget;
-        -- the reach is bounded too.
-        local function outward(first, last, from)
-            -- The rectangle's own grid of every third tile, from its second, whatever the target.
-            first = first + math.min(1, last - first)
-            from = math.max(first, first + math.floor((from - first) / 3) * 3)
-            local values, step = {}, 0
-            while from - step >= first or from + step <= last do
-                if from + step <= last then values[#values + 1] = from + step end
-                if step > 0 and from - step >= first then values[#values + 1] = from - step end
-                step = step + 3
-            end
-            return values
-        end
-        local budget, reach = 1500, 20000
-        for _, rect in ipairs(rects) do
-            if budget <= 0 or reach <= 0 or #candidates >= 16 then break end
-            local cx = math.max(rect.x1, math.min(rect.x2 - 1, point.x))
-            local cy = math.max(rect.y1, math.min(rect.y2 - 1, point.y))
-            local columns = outward(rect.x1, rect.x2 - 1, cx)
-            for _, y in ipairs(outward(rect.y1, rect.y2 - 1, cy)) do
-                if budget <= 0 or reach <= 0 then break end
-                for _, x in ipairs(columns) do
-                    reach = reach - 1
-                    if consider(x, y, level, rect.owned) then budget = budget - 1 end
-                    if budget <= 0 or reach <= 0 then break end
-                end
-            end
-        end
-        if #candidates == 0 then
-            for dy = -24, 24, 3 do for dx = -24, 24, 3 do consider(current.x + dx, current.y + dy, level, false) end end
-        end
-        if #candidates > 0 then break end
-    end
-    Sort.sortBy(candidates, function(value) return value.score, value.y, value.x end)
-    local result = {}
-    for index = 1, math.min(16, #candidates) do
-        local value = candidates[index]
-        result[index] = {x = value.x, y = value.y, z = value.z}
-    end
+            return permitted(self.player, square) and call(square, "getFloor") and call(square, "isFree", false)
+        end})
     if #result == 0 then return nil, "No loaded walking frontier reaches the unsearched location" end
     return result, false
 end

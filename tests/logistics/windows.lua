@@ -57,7 +57,8 @@ package.loaded["SecondNature/Logistics/UI"] = {
 }
 package.loaded["SecondNature/Logistics/StorageView"] = { refresh = function() f.refreshed = (f.refreshed or 0) + 1 end,
     show = function(_, entry) f.shown = entry; return true, entry.name end }
-package.loaded["SecondNature/Logistics/Places"] = { around = function() return nil end, rows = function() return {} end }
+package.loaded["SecondNature/Core/World/Places"] = { around = function() return nil end }
+package.loaded["SecondNature/Logistics/Around"] = { rows = function() return {} end }
 local catalog = { items = { { name = "Axe", fullType = "Base.Axe" }, { name = "Bandage", fullType = "Base.Bandage" } },
     categories = { { id = "native:Food", name = "Food", kind = "native" }, { id = "native:Tool", name = "Tool", kind = "native" },
         { id = "custom:mine", name = "Mine", kind = "custom" } } }

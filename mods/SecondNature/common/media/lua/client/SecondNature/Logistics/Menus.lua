@@ -21,7 +21,8 @@ local Selection = require "SecondNature/Logistics/Selection"
 local ObjectMenu = require "SecondNature/Logistics/ObjectMenu"
 local Focus = require "SecondNature/Logistics/ContainerFocus"
 local PaneClicks = require "SecondNature/Logistics/PaneClicks"
-local Places = require "SecondNature/Logistics/Places"
+local Places = require "SecondNature/Core/World/Places"
+local Around = require "SecondNature/Logistics/Around"
 local StorageMenu = require "SecondNature/Logistics/StorageMenu"
 local Spotted = require "SecondNature/Logistics/Spotted"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -493,7 +494,7 @@ local function aroundRows(out, s)
     end
     if reachable then place("around.reach", "reach", "Within reach", "reach") end
     local here = Places.around(s.player)
-    for _, entry in ipairs(here and Places.rows(here) or {}) do
+    for _, entry in ipairs(here and Around.rows(here) or {}) do
         -- An empty room in plain sight has nothing to offer; anything larger may still hide something.
         local facts = entry.scope == "room" and s.world:placeFacts(entry.place)
         if not facts or facts.unloaded or facts.containers > 0 or facts.groundItems > 0 then

@@ -33,7 +33,7 @@ function instanceof(object, kind) return object and object.kind == kind end
 SafeHouse = {isSafehouseAllowInteract = function() return true end, isSafehouseAllowLoot = function() return true end}
 Fluid = {Water = "water"}
 local W = loadTest and loadTest("place_world.lua") or assert(loadfile("tests/place_world.lua"))()
-local Nearby, Places, Outdoors = require "SecondNature/Autopilot/Nearby", require "SecondNature/Autopilot/Places", require "SecondNature/Autopilot/Outdoors"
+local Nearby, Places, Outdoors = require "SecondNature/Autopilot/Nearby", require "SecondNature/Core/World/Places", require "SecondNature/Autopilot/Outdoors"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local Danger, Body = require "SecondNature/Core/Safety/Danger", require "SecondNature/Core/Body/Body"
 
@@ -1193,10 +1193,11 @@ do
     Places.forget(); Nearby.invalidate(p)
     quiet(p, 200)
     local seen = {}
-    local original = Places.nextExplore
-    Places.nextExplore = function(scope, here, progress, options) seen[#seen + 1] = options; return original(scope, here, progress, options) end
+    local Explore = require "SecondNature/Autopilot/Explore"
+    local original = Explore.next
+    Explore.next = function(scope, here, progress, options) seen[#seen + 1] = options; return original(scope, here, progress, options) end
     find(p, "food")
-    Places.nextExplore = original
+    Explore.next = original
     local theirs
     for _, options in ipairs(seen) do if options.within then theirs = options end end    -- the next building's walk (exact tiles)
     assert(theirs and theirs.permitted, "the next building is walked")

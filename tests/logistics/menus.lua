@@ -54,7 +54,7 @@ package.loaded["SecondNature/Logistics/StorageView"] = { refresh = function() f.
 package.loaded["SecondNature/Logistics/UI"] = { act = function(_, request, options) f.acted, f.options = request, options end, say = function(_, text) f.said = text end,
     putAway = function() f.putAway = true end, open = function(_, page, context) f.opened, f.openContext = page, context end, showJob = function() f.shown = true end }
 -- Places reads the world map; here the room of f.room is one room of a two-room, one-floor building (tests/logistics/places.lua covers Places).
-local Places = require "SecondNature/Logistics/Places"
+local Places = require "SecondNature/Core/World/Places"
 function Places.around()
     if not f.room then return nil, "Not in or by a building" end
     local function place(count) return { rooms = {}, buildings = {}, floors = { 0 }, count = count } end

@@ -28,7 +28,7 @@ local function newWorld()
     end
     function getWorld() return {getMetaGrid=function() return grid end} end
     function getCell() return {getGridSquare=function(_, x, y, z) W.reads = W.reads + 1; return W.cells[x..":"..y..":"..z] end} end
-    require("SecondNature/Autopilot/Places").forget()
+    require("SecondNature/Core/World/Places").forget()
 end
 local function square(x, y, z)
     local key = x..":"..y..":"..z

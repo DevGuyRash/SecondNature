@@ -12,7 +12,8 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
-local Places = require "SecondNature/Autopilot/Places"
+local Places = require "SecondNature/Core/World/Places"
+local Explore = require "SecondNature/Autopilot/Explore"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
 local Wants = require "SecondNature/Core/Items/Wants"
 local Nearby = {}
@@ -278,8 +279,8 @@ local function neighbourPart(player, scope, origin, force, wants, wantKey)
     end
     -- Nearest first, none left out: the scan runs until its tile budget is spent, not up to a fixed number of buildings.
     local canEnter = Outdoors.keyCheck(player)
-    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil, nil, canEnter)
-        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil, nil, canEnter)
+    local list = scope and Places.neighbours(scope, settings.buildingDistance, Outdoors.placeSettings(), nil, canEnter)
+        or Places.near({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, Outdoors.placeSettings(), nil, canEnter)
     -- Exact tiles: only what is within the distance of the doors (of the survivor, outdoors).
     local exact = settings.area == "tiles"
     local reach = settings.buildingDistance
@@ -344,7 +345,7 @@ local function scanNearby(player, originSquare, radius, force, wanted)
     local result = emptyResult(wants)
     local here = player:getSquare()
     if not here or not originSquare then return result end
-    local scope = Places.scope(originSquare)
+    local scope = Places.scope(originSquare, Outdoors.placeSettings())
     -- Off the origin's floor only inside the place the origin is in (a trip down the stairs
     -- and back); anywhere else the origin's floor is the pin it always was.
     if here:getZ() ~= originSquare:getZ() and not (scope and Places.contains(scope, here)) then return result end
@@ -607,7 +608,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     -- option is on and going out is allowed, the other buildings near its doors.
     local function found() return known(listed()) or blind(snapshot.unknownTargets) end
     local function explore(scope, outsideTag)
-        local progress = Places.progress(memory, scope)
+        local progress = Explore.progress(memory, scope)
         local scanned = (outsideTag and snapshot.neighbourRooms or snapshot.scannedRooms) or {}
         snapshot.sectionVisits = snapshot.sectionVisits or {}
         snapshot.stockedRead = snapshot.stockedRead or {}
@@ -670,7 +671,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         local target, left, more
         for _ = 1, 4 do
             local before = snapshot.containerCount
-            target, left, more = Places.nextExplore(scope, here, progress, options)
+            target, left, more = Explore.next(scope, here, progress, options)
             if target or not more then break end
             -- Sections read just now may hold what is needed.
             if snapshot.containerCount ~= before then

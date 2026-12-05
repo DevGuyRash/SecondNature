@@ -4,7 +4,7 @@ end
 
 -- Places reads the world map, which these doubles do not have. Its stand-in groups the fixture's own room records:
 -- the player's room, the rooms on its level, and every room of its building record (tests/integration/places.lua covers Places itself).
-package.loaded["SecondNature/Logistics/Places"] = {
+package.loaded["SecondNature/Core/World/Places"] = setmetatable({
     around = function(player)
         local square = player:getCurrentSquare()
         local here = square and square.room and square.room:getRoomDef()
@@ -21,7 +21,7 @@ package.loaded["SecondNature/Logistics/Places"] = {
     end,
     warm = function() end,
     forget = function() end,
-}
+}, {__index = require "SecondNature/Core/World/Places"})
 local World = require "SecondNature/Logistics/World"
 local Categories = require "SecondNature/Logistics/Categories"
 local saved = {getCell = getCell, instanceof = instanceof, isClient = isClient,
@@ -499,7 +499,7 @@ case("A survey walks toward an unloaded room through the loaded tiles of its own
 end)
 
 case("From a yard or a roof the building can be searched, but no room or floor", function(f)
-    local Places = package.loaded["SecondNature/Logistics/Places"]
+    local Places = package.loaded["SecondNature/Core/World/Places"]
     local saved = Places.around
     local _, _, room = building()
     local living = room("living room", 0, 0, 0, 2, 1)

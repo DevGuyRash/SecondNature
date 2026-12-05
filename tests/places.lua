@@ -34,7 +34,8 @@ local W, H
 local function newWorld() World.newWorld(); W = World.world() end
 local function house() World.house(); W, H = World.world(), World.houseData(); return H end
 local Nearby = require "SecondNature/Autopilot/Nearby"
-local Places = require "SecondNature/Autopilot/Places"
+local Places = require "SecondNature/Core/World/Places"
+local Explore = require "SecondNature/Autopilot/Explore"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local function find(p, kind, rejected, memory, radius)
     Nearby.invalidate(p)
@@ -247,20 +248,20 @@ do
     assert(hop:getZ() == 0 and Places.contains(Places.scope(p:getSquare(), {mode="building"}), hop),
         "the hop is a loaded tile of the place's own rooms")
     -- Nothing loaded became of it yet: the same hop is not chosen twice.
-    local progress = Places.progress({}, Places.scope(p:getSquare(), {mode="building"}))
+    local progress = Explore.progress({}, Places.scope(p:getSquare(), {mode="building"}))
     assert(progress.legs == 0)
     -- Arrive; the ground loads (its tiles appear).
     local memory = {}
     local first = find(p, "food", nil, memory)
     local sc = Places.scope(p:getSquare(), {mode="building"})
-    Places.arrived(Places.progress(memory, sc), first.explore)
+    Explore.arrived(Explore.progress(memory, sc), first.explore)
     for y = 10, 17 do for x = 5, 12 do square(x, y, 0).def = wing end end
     Nearby.invalidate(p)
     local after = find(p, "food", nil, memory)
     -- Every section of the storeroom is now loaded (the scan has seen them): nothing is left to walk to, and
     -- the loaded rooms are drained before anything else.
     assert(not after, "once the ground is loaded and has no food there is nothing left to walk to")
-    local summary = Places.summary(sc, Places.progress(memory, sc))
+    local summary = Explore.summary(sc, Explore.progress(memory, sc))
     assert(summary.sections > 0 and summary.visited == summary.sections,
         "every section was looked at: "..summary.visited.."/"..summary.sections)
 end
@@ -269,9 +270,13 @@ print("PASS nothing known: the walk goes to unloaded ground by a frontier hop th
 -- Nearest first with 12 tiles a floor; one floor per hop; a reason for every room not reached.
 do
     house()
+    -- The place is read with the cellar loaded; then its ground streams out (the player moved away from it), the floor over it
+    -- staying loaded. A missing basement tile under loaded ground would be earth, not out of sight (IsoChunk loads every level
+    -- of its chunk at once), so this is only possible once the place is already known, as it is here.
+    local p = player(1, 1, 1)
+    assert(Places.scope(p.sq, {mode="building"}).byId["cellar@-1"], "the cellar is part of the place while it is loaded")
     for y = 0, 9 do for x = 0, 9 do W.cells[x..":"..y..":-1"] = nil end end -- the cellar's ground is not loaded
     H.pantryShelf.items = {}
-    local p = player(1, 1, 1)
     local memory = {}
     local t = find(p, "food", nil, memory)
     -- The cellar is two floors from floor 1 (24 tiles); from the survivor's own floor it needs a hop onto floor 0
@@ -288,7 +293,7 @@ do
         failures = failures + 1
     end
     local sc = Places.scope(p:getSquare(), {mode="building"})
-    local summary = Places.summary(sc, Places.progress(memory, sc))
+    local summary = Explore.summary(sc, Explore.progress(memory, sc))
     assert(failures >= 1 and failures < 80 and not find(p, "food", rejected, memory), "rejections end the walk to it: "..failures)
     local cellar
     for _, r in ipairs(summary.unreached) do if r.id == "cellar@-1" then cellar = r end end

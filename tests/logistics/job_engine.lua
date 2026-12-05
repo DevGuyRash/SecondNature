@@ -48,7 +48,7 @@ local engineTick = Jobs.tick
 function Jobs.tick(self) Clock.tick(); return engineTick(self) end
 -- Places reads the world map, which these doubles do not have. Here "this room" is the fixture's room record,
 -- made of the tiles in f.roomSquares (tests/logistics/places.lua covers Places itself).
-package.loaded["SecondNature/Logistics/Places"] = {
+package.loaded["SecondNature/Core/World/Places"] = setmetatable({
     around = function()
         local f = active
         local place = {rooms = {f.roomDef}, buildings = {[f.buildingDef] = true}}
@@ -56,7 +56,7 @@ package.loaded["SecondNature/Logistics/Places"] = {
     end,
     warm = function() end,
     forget = function() end,
-}
+}, {__index = require "SecondNature/Core/World/Places"})
 local World = require "SecondNature/Logistics/World"
 local Categories = require "SecondNature/Logistics/Categories"
 
@@ -1750,7 +1750,7 @@ case("menu questions describe containers, the place and what is carried without 
     f.crate(f.square(6, 0), "empty")
     local unopened = f.crate(f.square(7, 0), "unopened"); unopened.explored = false
     f.drop(f.square(5, 0), "Base.Leaf")
-    local here = assert(package.loaded["SecondNature/Logistics/Places"].around()).room
+    local here = assert(package.loaded["SecondNature/Core/World/Places"].around()).room
     local room = f.world:placeFacts(here)
     assert(room.containers == 2 and room.groundItems == 1 and not room.truncated and not room.unloaded)
     local away = {getIsoRoom = function() return nil end}

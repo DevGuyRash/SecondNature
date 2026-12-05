@@ -17,7 +17,7 @@ local PracticeCare = require "SecondNature/Autopilot/PracticeCare"
 local WellnessInfo = require "SecondNature/Autopilot/WellnessInfo"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Nearby = require "SecondNature/Autopilot/Nearby"
-local Places = require "SecondNature/Autopilot/Places"
+local Places = require "SecondNature/Core/World/Places"
 local Storage = require "SecondNature/Autopilot/Storage"
 require "Vehicles/TimedActions/ISPathFindAction"
 local Options = require "SecondNature/Autopilot/Options"
@@ -3984,9 +3984,10 @@ local exploreLegLimit=60
 function Controller.exploreSettle(player,state,trip,now)
     local origin=resolveOrigin(trip.origin)
     -- The walk's progress belongs to the building the stop is in: another building's own, when it is next door.
-    local scope=trip.target.exploreScope or Places.scope(origin or player:getSquare())
-    local progress=scope and Places.progress(state.scoutMemory,scope)
-    if progress then Places.arrived(progress,trip.target.explore) end
+    local Explore=require "SecondNature/Autopilot/Explore"
+    local scope=trip.target.exploreScope or Places.scope(origin or player:getSquare(),Outdoors.placeSettings())
+    local progress=scope and Explore.progress(state.scoutMemory,scope)
+    if progress then Explore.arrived(progress,trip.target.explore) end
     Nearby.invalidate(player)
     Supplies.refreshNearby(player)
     state.travelScan=nil
@@ -4013,7 +4014,7 @@ function Controller.exploreSettle(player,state,trip,now)
         else why="nothing-left-to-look-at" end
     end
     if scope then
-        local summary=Places.summary(scope,progress)
+        local summary=Explore.summary(scope,progress)
         local list={}
         for index,room in ipairs(summary.unreached) do
             if index>6 then list[#list+1]="..."; break end

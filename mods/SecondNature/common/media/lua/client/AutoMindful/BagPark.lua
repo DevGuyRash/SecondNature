@@ -59,6 +59,7 @@ local function wornBags(player)
     end
     return list
 end
+BagPark.wornBags = wornBags
 
 -- The carried weight once this session starts, keeping the given bags
 -- (default: every one) in the main inventory and placing the rest: each item
@@ -236,6 +237,7 @@ local function placeAction(player, item, used)
         end
     end
 end
+BagPark.placeAction = placeAction
 
 -- Whether every bag of this plan has a square to be set down on (nothing is queued).
 function BagPark.canPlace(player, plan)
@@ -276,7 +278,8 @@ function BagPark.save(player, receipt)
         -- A bag left on the floor stays known, so what is in it stays safe.
         if not entry.done or entry.left then bags[#bags + 1] = plain(entry) end
     end
-    data[saveKey] = #bags > 0 and {bags = bags} or nil
+    -- carry: set down by Carry for an activity's room, which its own restore picks up again (Controller.restoreBags leaves it).
+    data[saveKey] = #bags > 0 and {bags = bags, carry = receipt.carry} or nil
 end
 
 -- keepLeft: bags already left to the player stay closed (not tried again).
@@ -284,7 +287,7 @@ function BagPark.load(player, keepLeft)
     local data = read(function() return player:getModData() end, nil)
     local saved = data and data[saveKey]
     if type(saved) ~= "table" or type(saved.bags) ~= "table" or #saved.bags == 0 then return nil end
-    local receipt = {bags = {}}
+    local receipt = {bags = {}, carry = saved.carry}
     for _, entry in ipairs(saved.bags) do
         if entry.id and entry.fullType and entry.slot then
             local copy = plain(entry)
@@ -490,7 +493,8 @@ end
 
 -- The next step for one bag: "done", "manual" (with a reason), or a step to
 -- queue: "walk" (square), "pick" (Fetch entry), "wear" (action).
-local function step(player, entry)
+-- strict: a bag Carry set down for room, picked up only below Heavy Load's damaging tier.
+local function step(player, entry, strict)
     local inventory = player:getInventory()
     local wearing, worn = wornState(player, entry)
     if wearing then return "done" end
@@ -519,7 +523,11 @@ local function step(player, entry)
     if not Grid.reachable(here, square) then
         return "left", "Your bag is still on the floor at " .. where(square) .. ", out of reach."
     end
-    if not inventory:hasRoomFor(player, item) then
+    -- Picked up, a bag weighs its full weight until it is worn: never into Heavy Load's damaging tier (1.5 x what the survivor can carry).
+    local max = read(function() return player:getMaxWeight() end, 0)
+    local strains = strict and max > 0 and not read(function() return player:isUnlimitedCarry() end, false)
+        and read(function() return player:getInventoryWeight() end, 0) + item:getUnequippedWeight() >= max * 1.5
+    if not inventory:hasRoomFor(player, item) or strains then
         return "left", "Your bag is still on the floor at " .. where(square) .. ": too heavy to pick up with what you carry."
     end
     return "pick", Fetch.entry(item, nil, world)
@@ -531,7 +539,7 @@ end
 function BagPark.next(player, receipt)
     for _, entry in ipairs(receipt.bags) do
         if not entry.done then
-            local kind, detail = step(player, entry)
+            local kind, detail = step(player, entry, receipt.carry)
             entry.attempts = (entry.attempts or 0) + 1
             if kind ~= "done" and kind ~= "manual" and kind ~= "left" and entry.attempts > maxSteps then
                 local _, _, square = findOnFloor(player, entry)

@@ -489,7 +489,7 @@ function Craft.start(player, state, now, best)
         local item = made(kind)
         weight = weight + (item and item:getActualWeight() or 0)
     end
-    if not inventory:hasRoomFor(player, weight) then return false, "room", weight end
+    if not require("AutoMindful/Carry").fits(player, weight) then return false, "room", weight end
     local surface = option.surface and option.surface.getSquare and option.surface:getSquare()
     local entry = {stage = "craft-fetch", craft = option.def.name, inputs = ids, outputs = option.outputs,
         surface = surface and {x = surface:getX(), y = surface:getY(), z = surface:getZ()} or nil, tries = 0,

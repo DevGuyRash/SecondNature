@@ -213,6 +213,9 @@ function Consumables.prepare(player, item, description)
         end
         logic:setRecipeFromContextClick(recipe, item)
     end
+    -- What opening it makes must fit as it is made, or the game puts it on the floor (Actions.addOrDropItem).
+    local Carry = require "AutoMindful/Carry"
+    if not Carry.fits(player, Carry.outputWeight(logic)) then return false, "Make room in your inventory for what opening it makes." end
     local action = ISEntityUI.HandcraftStart(player, logic, false, true)
     if not action then return false, "The native opening action could not start here." end
     action:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete, logic)

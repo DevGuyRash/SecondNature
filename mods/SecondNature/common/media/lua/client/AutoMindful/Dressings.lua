@@ -157,6 +157,9 @@ end
 
 -- Queues the craft; true when the game's action was queued.
 function Dressings.craft(player, logic)
+    -- What it makes must fit as it is made, or the game puts it on the floor (Actions.addOrDropItem).
+    local Carry = require "AutoMindful/Carry"
+    if not Carry.fits(player, Carry.outputWeight(logic)) then return false end
     local action = ISEntityUI.HandcraftStart(player, logic, false, true)
     if not action then return false end
     action:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete, logic)

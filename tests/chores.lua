@@ -506,6 +506,23 @@ test("Rip with only denim and no scissors or knife says what it needs and tears 
     stopAll(p)
 end)
 
+test("a craft whose output would not fit in the main inventory is not made (the game would drop it), and the chore says so", function()
+    reset()
+    local p = survivor()
+    local shirt = garment(p.inventory, {name = "Shirt"})
+    keepFive(p.inventory, {name = "Kept shirt"})
+    T.add(p.inventory, G.item(T, "Base.Scissors", {tags = {SCISSORS = true}}))
+    -- Full: the game's room check refuses anything more (ItemContainer.hasRoomFor), and Actions.addOrDropItem would drop the rags.
+    p.inventory.full = true
+    local crafts = T.crafts or 0
+    start(p, "rip")
+    assert(until_(p, function() return ended(p) end, 120), "it ended: " .. tostring(C.status(p).message))
+    assert(shirt:getContainer() == p.inventory and count(p.inventory, "Base.RippedSheets") == 0 and (T.crafts or 0) == crafts, "nothing was torn")
+    local card = p.cards[#p.cards]
+    assert(card and card.detail:find("no room in the inventory for what it makes", 1, true), tostring(card and card.detail))
+    stopAll(p)
+end)
+
 test("a chore the game will not run ends with the game's refusal as its reason, and changes nothing", function()
     reset()
     local p = survivor()
@@ -961,6 +978,19 @@ test("a partly filled magazine returns the right rounds to the bag: the survivor
         assert(mag.count < 2 and main == 2 - mag.count or mag.count >= 2 and main == 0 and bagged == 5 - mag.count,
             "after " .. stopAt .. " steps: magazine " .. mag.count .. ", main " .. main .. ", bag " .. bagged)
     end
+end)
+
+test("a craft's output is weighed as the item its chosen input makes, not the recipe's first possible output", function()
+    -- By hand from recipes_ammunition.txt and the item scripts: a box of .45 opens into 50 rounds of 0.025 kg (1.25 kg); the
+    -- recipe's first possible output, 9 mm at 0.02 kg, would say 1.0 and let the game drop the rest (Actions.addOrDropItem).
+    local function item(weight) return {getActualWeight = function() return weight end} end
+    local nine, fortyFive = item(0.02), item(0.025)
+    local data
+    local output = {getPossibleResultItems = function() return T.list({nine, fortyFive}) end, getIntAmount = function() return 50 end,
+        getIntMaxAmount = function() return 50 end, getItem = function(_, given) return given == data and fortyFive or nil end}
+    data = {getRecipe = function() return {getOutputs = function() return T.list({output}) end} end}
+    local weight = require("AutoMindful/Carry").outputWeight({getRecipeData = function() return data end})
+    assert(math.abs(weight - 1.25) < 1e-9, tostring(weight))
 end)
 
 print("PASS " .. passes .. " chore cases")

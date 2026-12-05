@@ -645,6 +645,10 @@ function Views.settings(window)
     toggle(window, rows, "firstAidGlass", Theme.game("Item_Glass_Broken"))
     if Options.glassLoop() then choice(window, rows, "firstAidGlassHealth", Theme.moodle("health")) end
     choice(window, rows, "stationFuel", Theme.game("Item_Charcoal"))
+    -- Mechanics: the lowest chance, broken parts left on, and the repair only while they are.
+    choice(window, rows, "mechanicsMinChance", Theme.game("Item_Wrench"))
+    toggle(window, rows, "mechanicsKeepBroken", Theme.game("Item_EngineDoor"))
+    if Options.keepBroken() then toggle(window, rows, "mechanicsRepairFirst", Theme.game("Item_BlowTorch")) end
     for _, group in ipairs(Options.minimumGroups()) do
         rows[#rows + 1] = {kind="setting", label=group.label, value=group.summary, menu=true, tip=group.help,
             onClick=function() window:openMinimumMenu(group.id) end}

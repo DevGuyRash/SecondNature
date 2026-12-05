@@ -20,6 +20,11 @@ local Saved = require "AutoMindful/Saved"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
+-- The Mechanics settings (0.32.0), at the defaults the user asked for: 100%, broken parts left on, no repair first.
+local settings = {chance = 100, keepBroken = true, repairFirst = false}
+Options.minChance = function() return settings.chance end
+Options.keepBroken = function() return settings.keepBroken end
+Options.repairFirst = function() return settings.repairFirst end
 function getGameSpeed() return 1 end
 Presence.policy.idle, Recovery.dangerQuietMs = 0, 0
 CharacterStat.STRESS, CharacterStat.UNHAPPINESS = "STRESS", "UNHAPPINESS"
@@ -312,7 +317,7 @@ test("a part with no room for it in the main inventory is not taken off, and say
     p.inventory.full = true
     start(p, "mechanics")
     for _ = 1, 20 do step(p) end
-    assert(waiting(p) == "The survivor cannot carry the part: no room for it, or it would overload them.", tostring(waiting(p)))
+    assert(waiting(p) == "The survivor cannot carry the part: no room for it, or it would overload them, even with a bag set down.", tostring(waiting(p)))
     assert(#W.attempted == 0 and allOn(w.car) and W.dropped == nil, "nothing came off")
     stopAll(p)
 end)
@@ -324,14 +329,14 @@ test("a part that would carry the survivor past what they can carry is not taken
     local p, w = fixture({level = 1})
     p.maxWeight = 10
     start(p, "mechanics")
-    assert(until_(p, function() return waiting(p) == "The survivor cannot carry the part: no room for it, or it would overload them." and #W.attempted >= 4 end, 600), "it worked what it could carry: " .. tostring(waiting(p)))
+    assert(until_(p, function() return waiting(p) == "The survivor cannot carry the part: no room for it, or it would overload them, even with a bag set down." and #W.attempted >= 4 end, 600), "it worked what it could carry: " .. tostring(waiting(p)))
     assert(joined(attempted("ISUninstallVehiclePart")) == "Battery,HeadlightLeft", joined(attempted("ISUninstallVehiclePart")))
     stopAll(p)
     reset()
     p, w = fixture({level = 1})
     p.maxWeight = 9
     start(p, "mechanics")
-    assert(until_(p, function() return waiting(p) == "The survivor cannot carry the part: no room for it, or it would overload them." and #W.attempted >= 2 end, 600), "it worked what it could carry: " .. tostring(waiting(p)))
+    assert(until_(p, function() return waiting(p) == "The survivor cannot carry the part: no room for it, or it would overload them, even with a bag set down." and #W.attempted >= 2 end, 600), "it worked what it could carry: " .. tostring(waiting(p)))
     assert(joined(attempted("ISUninstallVehiclePart")) == "HeadlightLeft", "at 9 the battery (10) is too much too: " .. joined(attempted("ISUninstallVehiclePart")))
     stopAll(p)
 end)
@@ -355,6 +360,254 @@ test("a part that needs a recipe the survivor has not learned is left alone", fu
     worked(p)
     assert(joined(attempted("ISUninstallVehiclePart")) == "Battery,HeadlightLeft,TireFrontLeft", joined(attempted("ISUninstallVehiclePart")))
     stopAll(p)
+end)
+
+-- 0.32.0: the lowest chance, broken parts, one repair first, and room made by setting a bag down ------------------------------
+
+-- The game's rolls (ZombRand), given in the order the install and uninstall actions make them; `roll` answers any other.
+local rolls, roll = {}, nil
+local zombRand = ZombRand
+function ZombRand(a, b)
+    if #rolls > 0 then return table.remove(rolls, 1) end
+    if roll ~= nil then return roll end
+    return zombRand(a, b)
+end
+local function attempts(kind)
+    local n = 0
+    for _, row in ipairs(W.attempted) do if row.kind == kind then n = n + 1 end end
+    return n
+end
+local function currentLabel(p)
+    local current = C.status(p).plan and C.status(p).plan.current
+    return current and current.id == "mechanics" and current.label or nil
+end
+-- The tyre and the two parts under it: by hand, at level 0 the tyre (Mechanics 1) is 100 - (20 + 15) = 65% and the brake and
+-- suspension (Mechanics 3) 100 - (20 + 45) = 35%.
+local tyreCar = {parts = {"TireFrontLeft", "BrakeFrontLeft", "SuspensionFrontLeft"}}
+
+test("below 100% a part is worked only when the setting allows its chance, and the row shows that chance", function()
+    reset()
+    local p, w = fixture({level = 0, car = tyreCar})
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(#W.attempted == 0 and waiting(p) == "No part of this car can be worked with at least a 100% chance of success at this level.", tostring(waiting(p)))
+    stopAll(p)
+    settings.chance, roll = 50, 0
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    local label
+    assert(until_(p, function()
+        label = label or currentLabel(p)
+        return attempts("ISInstallVehiclePart") > 0 and allOn(w.car)
+    end, 600), "the tyre came off and went back on")
+    assert(label == "Take the IGUI_VehiclePartTireFrontLeft off and put it back (65% chance)", tostring(label))
+    assert(joined(attempted("ISUninstallVehiclePart")) == "TireFrontLeft", "35% is below 50%: " .. joined(attempted("ISUninstallVehiclePart")))
+    stopAll(p)
+    settings.chance, roll = 100, nil
+end)
+
+test("below 100% a removal the game's roll failed is not held against the part, and a refit is tried until the part is back on", function()
+    reset()
+    settings.chance = 50
+    local p, w = fixture({level = 0, car = tyreCar})
+    local tyre = w.car.parts.TireFrontLeft
+    local item = tyre.item
+    -- Off: 99 is not below 65, so it fails, and ZombRand(35) = 0 is below 100, so ZombRand(5, 10) = 7 comes off the part (80 -> 73);
+    -- then 0, and it comes off. On: four failures (99 each; then 50 not below 35, no damage; 0 below 35 with 6 off the item, 80 -> 74;
+    -- then 50, 50), and the fifth (0) puts it back. Allowed: log(0.001) / log(0.35) = 6.58, so 7 tries; the old limit was 3.
+    rolls = {99, 0, 7, 0, 99, 50, 99, 0, 6, 99, 50, 99, 50, 0}
+    start(p, "mechanics")
+    assert(until_(p, function() return attempts("ISInstallVehiclePart") >= 5 and allOn(w.car) and not Receipt.owed(p) end, 800),
+        "the tyre is back on after five refits: " .. attempts("ISInstallVehiclePart") .. " " .. tostring(waiting(p)))
+    assert(attempts("ISUninstallVehiclePart") == 2, "a second removal after the failed one: " .. attempts("ISUninstallVehiclePart"))
+    assert(tyre:getCondition() == 73 and item:getCondition() == 74, tyre:getCondition() .. " " .. item:getCondition())
+    -- XP by hand: 1 for each of the five failures, and the tyre's award (2) once off and once on.
+    assert(p.xpOf.Mechanics == 9, "XP " .. p.xpOf.Mechanics)
+    worked(p)
+    stopAll(p)
+    settings.chance, rolls = 100, {}
+end)
+
+test("a tyre already at 0% whose removal fails twice on the roll (its condition cannot drop) is still not set aside", function()
+    reset()
+    settings.chance = 50
+    local p, w = fixture({level = 0, car = tyreCar})
+    w.car.parts.TireFrontLeft.condition = 0
+    -- Off twice: 99 fails, ZombRand(35) = 0 is below 100, ZombRand(5, 10) = 7 off a part already at 0; then 0 and it comes off; on: 0.
+    rolls = {99, 0, 7, 99, 0, 7, 0, 0}
+    start(p, "mechanics")
+    assert(until_(p, function() return attempts("ISUninstallVehiclePart") >= 3 and allOn(w.car) and not Receipt.owed(p) end, 800),
+        "the third removal came: " .. attempts("ISUninstallVehiclePart") .. " " .. tostring(waiting(p)))
+    stopAll(p)
+    settings.chance, rolls = 100, {}
+end)
+
+test("a fully broken hood is left on, and the row says why; with the setting off it is worked", function()
+    reset()
+    -- By hand: the hood asks Mechanics 3 (100% at level 3), its template says repairMechanic and vehiclesfixing.txt has fixes for it.
+    local p, w = fixture({level = 3, car = {parts = {"EngineDoor"}}})
+    G.key(T, p.inventory, 4242, "Car key")
+    local hood = w.car.parts.EngineDoor
+    hood.condition, hood.item.conditionNow = 0, 0
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(#W.attempted == 0 and waiting(p) == "The IGUI_VehiclePartEngineDoor is fully broken: left on, as the game repairs it only while it is on the car.",
+        tostring(waiting(p)))
+    stopAll(p)
+    settings.keepBroken = false
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    worked(p)
+    assert(joined(attempted("ISUninstallVehiclePart")) == "EngineDoor" and allOn(w.car), joined(attempted("ISUninstallVehiclePart")))
+    stopAll(p)
+    settings.keepBroken = true
+end)
+
+test("with repair first on, a fully broken hood is repaired once by the game's own fix when levels and spare supplies allow, then worked", function()
+    reset()
+    settings.repairFirst = true
+    local p, w = fixture({level = 3, car = {parts = {"EngineDoor"}}})
+    G.key(T, p.inventory, 4242, "Car key")
+    local hood = w.car.parts.EngineDoor
+    hood.condition, hood.item.conditionNow = 0, 0
+    local function stock(fullType, n) for _ = 1, n do G.tool(T, p.inventory, fullType, fullType, {}) end end
+    -- Welding needs Metalworking 1 (the survivor has 0); Fix Hood takes 8 screws and a sheet of metal, and the last five of each stay:
+    -- 12 screws are one short.
+    stock("Base.Screws", 12)
+    stock("Base.SheetMetal", 6)
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(waiting(p) == "Needs 1 more Base.Screws to repair the IGUI_VehiclePartEngineDoor once", tostring(waiting(p)))
+    assert(#W.attempted == 0 and W.fixQueued == nil, "nothing was touched")
+    stopAll(p)
+    stock("Base.Screws", 1)
+    -- A favourite sheet carried: the game's repair takes the first sheet it finds (FixingManager.useFixer), so none is done.
+    local sheet
+    for _, item in ipairs(p.inventory.items) do if item.fullType == "Base.SheetMetal" then sheet = item end end
+    sheet.isFavorite = function() return true end
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(waiting(p) and waiting(p):find("not repaired while a favourite", 1, true) and W.fixQueued == nil, tostring(waiting(p)))
+    stopAll(p)
+    sheet.isFavorite = nil
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    worked(p)
+    -- By hand: Fix Hood is the second fixing (1) and its fixer the first (0). At Mechanics 3 the chance to fail is 3 - 5 + 2 = 0; the
+    -- share repaired (50 + 5) x 0.5 = 27.5, so 100 x 0.275 = 27.5, rounded to 28.
+    assert(W.fixQueued and W.fixQueued.fixing == 1 and W.fixQueued.fixer == 0 and W.fixed == 1, "one repair, with Fix Hood")
+    assert(hood.item:getCondition() == 28 and hood:getCondition() == 28, hood.item:getCondition() .. " " .. hood:getCondition())
+    assert(count(p.inventory, "Base.Screws") == 5 and count(p.inventory, "Base.SheetMetal") == 5, "8 screws and a sheet used up")
+    assert(joined(attempted("ISUninstallVehiclePart")) == "EngineDoor" and allOn(w.car), "then worked: " .. joined(attempted("ISUninstallVehiclePart")))
+    stopAll(p)
+    settings.repairFirst = false
+end)
+
+-- A worn schoolbag holding a 5 kg rock (6 on the back), the kit (4) in the main inventory, and what the survivor can carry at 13:
+-- by hand, the tyre (8) would make 18, past 13; with the bag set down it is 12.
+local function packed(p, w)
+    p.maxWeight = 13
+    local bag, inner = G.bag(T, p)
+    G.tool(T, inner, "Stone", "Base.Stone2", {}).weight = 5
+    p.worn = {{item = bag, slot = "Back"}}
+    for x = w.car.x - 4, w.car.x + 2 do
+        for y = w.car.y - 3, w.car.y + 3 do T.loadSquare(p, T.square(x, y, 0)) end
+    end
+    return bag
+end
+-- Lying on the ground: on the floor, and not since taken into a container (a client's pick-up transfers from the floor's).
+local function onFloor(item)
+    for _, lying in ipairs(W.floor) do
+        if lying == item and (item.container == nil or item.container == W.floorBox) then return true end
+    end
+    return false
+end
+
+test("a part too heavy to carry with the pack on: the bag is placed beside the survivor first, never dropped, and worn again once the part is back", function()
+    reset()
+    local p, w = fixture({level = 1, car = tyreCar})
+    local bag = packed(p, w)
+    local tyre = w.car.parts.TireFrontLeft.item
+    start(p, "mechanics")
+    local label, heaviest, dropped = nil, 0, false
+    assert(until_(p, function()
+        local entry = entryOf(p)
+        label = label or (entry and entry.reason and entry.reason:find("bag", 1, true) and entry.reason)
+        heaviest = math.max(heaviest, p:getInventoryWeight())
+        dropped = dropped or onFloor(tyre)
+        return attempts("ISInstallVehiclePart") > 0 and allOn(w.car) and p.worn[1] and p.worn[1].item == bag and not Receipt.owed(p)
+    end, 800), "the tyre went back on and the bag is worn again: " .. tostring(waiting(p)))
+    assert(label == "Setting a bag down to make room for the IGUI_VehiclePartTireFrontLeft.", tostring(label))
+    assert(W.placed and W.placed[1].item == bag and W.placed[1].place == true, "the bag was placed, not dropped")
+    assert(not dropped and W.dropped == nil and #W.floor == 0, "nothing was left on the ground")
+    assert(heaviest <= 13, "never past what the survivor can carry: " .. heaviest)
+    assert(p:getModData().SecondNatureBags == nil, "the bag receipt is closed")
+    stopAll(p)
+end)
+
+test("on a server too, where the client's place action is stopped once the server has placed the bag, the part comes off and the bag goes back on", function()
+    reset()
+    T.client = true
+    local p, w = fixture({level = 1, car = tyreCar})
+    local bag = packed(p, w)
+    start(p, "mechanics")
+    assert(until_(p, function()
+        return attempts("ISInstallVehiclePart") > 0 and allOn(w.car) and p.worn[1] and p.worn[1].item == bag and not Receipt.owed(p)
+    end, 800), "the tyre came off, went back on and the bag is worn again: " .. tostring(waiting(p)))
+    assert(attempts("ISUninstallVehiclePart") == 1 and W.placed[1].place == true and not onFloor(bag), "one removal, the bag placed and picked up: " .. attempts("ISUninstallVehiclePart") .. " " .. tostring(onFloor(bag)))
+    stopAll(p)
+    T.client = false
+end)
+
+test("a bag is not set down when, off the back at its full weight for a moment, it would reach Heavy Load's damaging tier; the row says why", function()
+    reset()
+    local p, w = fixture({level = 1, car = tyreCar})
+    local bag = packed(p, w)
+    G.tool(T, bag:getInventory(), "Stone", "Base.Stone2", {}).weight = 11
+    -- By hand: a pack holding 16 kg (17 off the back) that weighs 3 on it, so 7 carried with the kit; the tyre (8) makes 15, past 13, and
+    -- 12 with the pack down; but coming off, the pack weighs 17: 7 - 3 + 17 = 21, past Heavy Load's third tier at 1.5 x 13 = 19.5.
+    function bag:getEquippedWeight() return 3 end
+    function p:getInventoryWeight() return 7 end
+    W.placed = nil
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(waiting(p) == "Setting a bag down for the IGUI_VehiclePartTireFrontLeft would strain the survivor: off the back a bag weighs its full weight for a moment.",
+        tostring(waiting(p)))
+    assert(#W.attempted == 0 and W.placed == nil and p.worn[1].item == bag, "nothing was set down or taken off")
+    stopAll(p)
+end)
+
+test("a bag set down for a part that then is not worked (the car given up) is worn again within seconds, while the plan goes on", function()
+    reset()
+    local p, w = fixture({level = 1, car = tyreCar})
+    local bag = packed(p, w)
+    start(p, "mechanics")
+    assert(until_(p, function() return onFloor(bag) and not Receipt.owed(p) end, 600), "the bag is down before the part's turn")
+    VehicleWork.forget(p)
+    local at = T.now
+    assert(until_(p, function() return p.worn[1] and p.worn[1].item == bag end, 120), "the bag was worn again")
+    assert(T.now - at >= 15000 and T.now - at <= 40000 and C.stateFor(p).plan ~= nil and #W.attempted == 0, "promptly, the plan still running: " .. (T.now - at))
+    stopAll(p)
+end)
+
+test("after a Stop with the part off and the bag set down, the part goes back on first and then the bag is worn again", function()
+    reset()
+    local p, w = fixture({level = 1, car = tyreCar})
+    local bag = packed(p, w)
+    local part = w.car.parts.TireFrontLeft
+    start(p, "mechanics")
+    assert(until_(p, function() return part:getInventoryItem() == nil and onFloor(bag) end, 600), "the tyre is off and the bag lies beside the car")
+    assert(p:getModData().SecondNatureBags and p:getModData().SecondNatureBags.carry == true, "the bag is on the saved receipt as Carry's")
+    local heaviest = 0
+    C.stop(p)
+    ISTimedActionQueue.clear(p)
+    assert(until_(p, function()
+        heaviest = math.max(heaviest, p:getInventoryWeight())
+        return not Receipt.owed(p) and #C.loans(p) == 0
+    end, 600), "everything was put back")
+    assert(allOn(w.car) and p.worn[1] and p.worn[1].item == bag and #W.floor == 0, "the tyre is on and the bag worn")
+    assert(heaviest <= 13, "never past what the survivor can carry: " .. heaviest)
 end)
 
 -- Refusals --------------------------------------------------------------------------------------------------------------------
@@ -802,7 +1055,7 @@ test("a part whose uninstall table asks for more than its install table does is 
     assert(G.chance(7, 5) == 50 and G.chance(5, 5) == 100, "by hand: 100% to fit, 50% to remove")
     start(p, "mechanics")
     for _ = 1, 20 do step(p) end
-    assert(#W.attempted == 0 and waiting(p) == "No part of this car can be worked with a 100% chance of success at this level.", tostring(waiting(p)))
+    assert(#W.attempted == 0 and waiting(p) == "No part of this car can be worked with at least a 100% chance of success at this level.", tostring(waiting(p)))
     stopAll(p)
     p.level = 7
     VehicleWork.seen = nil

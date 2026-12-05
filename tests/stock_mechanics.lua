@@ -96,6 +96,31 @@ check("each part of the test car is as its installed template has it: time, skil
             assert(have and table.concat(have, ",") == table.concat(want, ","), id .. " " .. kind .. " tools: " .. table.concat(have or {}, ",") .. " vs " .. table.concat(want, ","))
         end
         assert((text:find("mechanicRequireKey = true", 1, true) ~= nil) == (def.key == true), id .. " key")
+        assert((text:find("repairMechanic = true", 1, true) ~= nil) == (def.repair == true), id .. " repairMechanic")
+    end
+end)
+
+check("the hood's fixes in the doubles are the installed vehiclesfixing.txt's, in its order", function()
+    local text = readFile(media .. "/scripts/generated/vehicles/vehiclesfixing.txt")
+    local found = {}
+    for name, body in text:gmatch("fixing ([^\n{]-)%s*\n%s*(%b{})") do
+        if body:find("Base.EngineDoor2", 1, true) then found[#found + 1] = {name = name, body = body} end
+    end
+    assert(#found == #G.hoodFixes, "hood fixes: " .. #found)
+    for index, spec in ipairs(G.hoodFixes) do
+        local body = found[index].body
+        assert(found[index].name == spec.name, found[index].name)
+        assert(body:find("GlobalItem = Base." .. spec.global.name .. "=" .. spec.global.uses, 1, true), spec.name .. " global")
+        assert(tonumber(body:match("ConditionModifier = ([%d%.]+)")) == spec.modifier, spec.name .. " modifier")
+        local rows = {}
+        for line in body:gmatch("Fixer = ([^\n]+)") do rows[#rows + 1] = line:gsub(",%s*$", "") end
+        assert(#rows == #spec.fixers, spec.name .. " fixers")
+        for at, fixer in ipairs(spec.fixers) do
+            local skills = {}
+            for _, pair in ipairs(fixer.skills) do skills[#skills + 1] = pair[1] .. "=" .. pair[2] end
+            local want = "Base." .. fixer.name .. (fixer.uses > 1 and ("=" .. fixer.uses) or "") .. "; " .. table.concat(skills, ";")
+            assert(rows[at] == want, rows[at] .. " vs " .. want)
+        end
     end
 end)
 

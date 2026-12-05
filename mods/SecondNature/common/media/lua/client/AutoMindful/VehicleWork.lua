@@ -1,7 +1,20 @@
 -- Mechanics: trained by taking parts off a car the player designated and putting every one back. Only parts whose chance of
--- success is 100% at the survivor's level are touched, from the game's own VehicleUtils.calculateInstallationSuccess (the
--- number the mechanics window shows), and only while they would still pay XP: the game awards a part's XP once for each
--- part item, vehicle and operation in 24 game hours (IsoPlayer.addMechanicsItem).
+-- success is at least the lowest the player allows (Options.minChance: 100% by default) are touched, from the game's own
+-- VehicleUtils.calculateInstallationSuccess (the number the mechanics window shows), and only while they would still pay XP:
+-- the game awards a part's XP once for each part item, vehicle and operation in 24 game hours (IsoPlayer.addMechanicsItem).
+--
+-- Below 100% a roll can fail (ISUninstallVehiclePart:complete, ISInstallVehiclePart:complete): a failed removal leaves the part
+-- on and takes 5 to 9 condition off it, a failed refit leaves the part in the inventory and, as often as the chance to fail,
+-- takes 5 to 9 off it; each pays 1 XP and files nothing for the 24 hours. A removal that failed so is not counted against the
+-- part, and a refit is tried until the part is back on (its restore step allows enough tries for one in a thousand to fail).
+--
+-- A part at 0% that the game repairs only while it is fitted (the hood, trunk lid and trunk: repairMechanic in their templates,
+-- with a fix for their item) is left on (Options.keepBroken): off the car at 0% the inventory's repair menu refuses it as broken.
+-- With Options.repairFirst it is repaired once first, with the game's own fix (ISFixVehiclePartAction, from the mechanics window's
+-- menu, ISInventoryPaneContextMenu.onFix), when the fixer's skills are met and its items are spare beyond the last five.
+--
+-- A part that would not fit on the survivor (room, or past getMaxWeight) has bags set down beside the survivor first (Carry),
+-- picked up again once every part is back.
 --
 -- The work is the stock menu's: ISVehiclePartMenu.onUninstallPart and onInstallPart queue the game's own walk, tools, hood and
 -- timed actions, so a server rebuilds them as it does for the mechanics window. A unit of work takes a part off (with the part it
@@ -11,11 +24,15 @@
 --   The game's record of those 24 hours is the player's `mechanicsItem` map. addMechanicsItem fills it only where the game
 --   itself awards the XP (single player and a server), so a client's own map stays empty: the survivor keeps a mirror of
 --   what it did (Saved), and a part counts as worked when either says so.
+local Carry = require "AutoMindful/Carry"
 local Chores = require "AutoMindful/Chores"
+local Grid = require "AutoMindful/Grid"
 local Exercise = require "AutoMindful/Exercise"
 local Outdoors = require "AutoMindful/Outdoors"
 local Saved = require "AutoMindful/Saved"
 local Wants = require "AutoMindful/Wants"
+-- The settings, read when asked (a lighter module that only lists the activities never loads Options with them).
+local Options = setmetatable({}, {__index = function(_, key) return require("AutoMindful/Options")[key] end})
 
 local VehicleWork = {}
 VehicleWork.key = "AutoMindfulMechanics"
@@ -173,11 +190,31 @@ end
 
 -- ------------------------------------------------------------------ parts
 
-local function sure(player, part, which)
+local function chanceOf(player, part, which)
     local tbl = try(part, "getTable", which)
-    if not tbl or not (VehicleUtils and VehicleUtils.calculateInstallationSuccess) then return false end
+    if not tbl or not (VehicleUtils and VehicleUtils.calculateInstallationSuccess) then return 0 end
     local ok, success = pcall(VehicleUtils.calculateInstallationSuccess, tbl.skills, player)
-    return ok and tonumber(tostring(success)) == 100
+    return ok and tonumber(tostring(success)) or 0
+end
+
+-- A part's chance of success: the lower of its two tables (the timed actions roll the install table's for both operations, the
+-- mechanics window shows each its own).
+function VehicleWork.chance(player, part) return math.min(chanceOf(player, part, "install"), chanceOf(player, part, "uninstall")) end
+
+local function sure(player, part) return VehicleWork.chance(player, part) >= Options.minChance() end
+
+-- A part at 0% that the game repairs only while it is fitted: its script part says repairMechanic and the game has a fix for
+-- its item.
+local function fixesOf(item)
+    if not (item and FixingManager and FixingManager.getFixes) then return nil end
+    local ok, list = pcall(FixingManager.getFixes, item)
+    return ok and list or nil
+end
+function VehicleWork.brokenRepairable(part)
+    if number(try(part, "getCondition")) > 0 then return false end
+    if try(try(part, "getScriptPart"), "isRepairMechanic") ~= true then return false end
+    local fixes = fixesOf(try(part, "getInventoryItem"))
+    return fixes ~= nil and try(fixes, "isEmpty") == false
 end
 
 local function installed(vehicle, id)
@@ -289,7 +326,7 @@ end
 local function chainFor(player, vehicle, part, carried)
     local item = try(part, "getInventoryItem")
     local uninstall, install = try(part, "getTable", "uninstall"), try(part, "getTable", "install")
-    if not (item and uninstall and install) or not sure(player, part, "install") or not sure(player, part, "uninstall") then return nil end
+    if not (item and uninstall and install) or not sure(player, part) then return nil end
     -- The game unlocks a door when it is fitted again (Vehicles.InstallComplete.Door): a locked one, hood and trunk too, is left alone.
     local door = try(part, "getDoor")
     if door and try(door, "isLocked") == true then return nil end
@@ -299,7 +336,7 @@ local function chainFor(player, vehicle, part, carried)
         -- One level only: the part under it must itself come off at once.
         local under = try(dep, "getTable", "uninstall")
         if not under or installed(vehicle, under.requireUninstalled) then return nil end
-        if not (sure(player, dep, "install") and sure(player, dep, "uninstall") and met(player, uninstall)
+        if not (sure(player, dep) and met(player, uninstall)
                 and canUninstall(player, vehicle, dep, carried)) then return nil end
         chain = {dep, part}
     elseif not canUninstall(player, vehicle, part, carried) then
@@ -332,8 +369,10 @@ local function surveyNow(player, level, vehicle)
         local signature = chain and (partId(chain[1]) .. ">" .. partId(chain[#chain]))
         if chain and not seen[signature] then
             seen[signature] = true
-            local xp, ms, soonest, weight, items, names = 0, VehicleWork.walkMs, nil, 0, {}, {}
+            local xp, ms, soonest, weight, items, names, chance, broken = 0, VehicleWork.walkMs, nil, 0, {}, {}, 100, nil
             for _, link in ipairs(chain) do
+                chance = math.min(chance, VehicleWork.chance(player, link))
+                if VehicleWork.brokenRepairable(link) then broken = link end
                 local item = try(link, "getInventoryItem")
                 items[#items + 1] = item
                 weight = weight + number(try(item, "getActualWeight"))
@@ -346,13 +385,13 @@ local function surveyNow(player, level, vehicle)
             end
             -- Where a part goes when it is off: the main inventory (the game puts it on the ground when that is full), carried by a
             -- survivor who stays within what they can carry: the game hurts the hands and arms of one well past it (heavy load).
-            local limit = number(try(player, "getMaxWeight"))
-            local roomy = try(try(player, "getInventory"), "hasRoomFor", player, weight) == true
-                and (limit <= 0 or number(try(player, "getInventoryWeight")) + weight <= limit)
-            units[#units + 1] = {sig = signature, chain = chain, xp = xp, ms = ms, name = table.concat(names, " and "), soonest = soonest, items = items, roomy = roomy}
+            local roomy = Carry.fits(player, weight, true)
+            units[#units + 1] = {sig = signature, chain = chain, xp = xp, ms = ms, name = table.concat(names, " and "), soonest = soonest, items = items,
+                roomy = roomy, weight = weight, chance = chance, broken = broken}
         end
     end
-    table.sort(units, function(a, b) return a.xp / a.ms > b.xp / b.ms end)
+    -- By the XP a unit is expected to pay for its time (below 100% a failure pays next to nothing).
+    table.sort(units, function(a, b) return a.xp * a.chance / a.ms > b.xp * b.chance / b.ms end)
     return units
 end
 
@@ -389,31 +428,147 @@ local function toolsFor(player, unit)
     return gather, lack
 end
 
--- The unit to do next: the one that pays most XP for its time, with what is carried. Else nil and why, and a want that would
--- let one run (a tool).
+-- ------------------------------------------------------------------ one repair first
+
+-- The full type a fixing row names (the game puts the fixing's module before a bare name, as its repair menu does).
+local function fixerType(fixing, row)
+    local name = tostring(try(row, "getFixerName") or "")
+    if name:find(".", 1, true) then return name end
+    return tostring(try(try(fixing, "getModule"), "getName") or "Base") .. "." .. name
+end
+
+-- Whether the survivor has every skill a fixer asks for (the repair menu greys it out otherwise).
+local function skilled(player, fixer)
+    local skills = try(fixer, "getFixerSkills")
+    for index = 0, skills and number(try(skills, "size")) - 1 or -1 do
+        local skill = try(skills, "get", index)
+        local perk = Perks and Perks.FromString and Perks.FromString(tostring(try(skill, "getSkillName")))
+        if number(try(player, "getPerkLevel", perk)) < number(try(skill, "getSkillLevel")) then return false end
+    end
+    return true
+end
+
+-- Spare uses of a fixing row beyond what the repair takes and the last five (Chores.keep): every carried item of its type, bags
+-- included (a drainable by its uses), less what it uses. (Fixing.countUses stops counting at what the repair needs.) Short:
+-- {type, count} to fetch, else nil.
+-- A favourite of the kind carried, bags included, is returned as `favourite`: the game's repair (FixingManager.useFixer) takes the
+-- first item of the kind it finds, which may be the favourite, so no repair is done then.
+local function shortOf(player, fixing, row)
+    local need, full, have = number(try(row, "getNumberOfUse")), fixerType(fixing, row), 0
+    for _, entry in ipairs(Chores.carried(player).items) do
+        if try(entry.item, "getFullType") == full then
+            if Grid.favorite(entry.item) then return {favourite = try(entry.item, "getDisplayName") or full} end
+            have = have + (instanceof(entry.item, "DrainableComboItem") and number(try(entry.item, "getCurrentUses")) or 1)
+        end
+    end
+    if have - need >= Chores.keep then return nil end
+    return {type = full, count = need + Chores.keep - have}
+end
+
+-- The game's own repair of this part the survivor's levels allow, with spare supplies carried: {fixing, fixer} (their indices, as
+-- ISInventoryPaneContextMenu.onFix takes them). Else nil and, when a skilled repair lacks supplies, what to fetch for it (or
+-- {favourite = name} when a favourite of a kind it uses is carried).
+function VehicleWork.repairFor(player, part)
+    local item = try(part, "getInventoryItem")
+    local fixes = fixesOf(item)
+    local lacking, favourite
+    for i = 0, fixes and number(try(fixes, "size")) - 1 or -1 do
+        local fixing = try(fixes, "get", i)
+        local fixers = try(fixing, "getFixers")
+        for j = 0, fixers and number(try(fixers, "size")) - 1 or -1 do
+            local fixer = try(fixers, "get", j)
+            if skilled(player, fixer) then
+                local short = shortOf(player, fixing, fixer)
+                local global = try(fixing, "getGlobalItem")
+                short = short or (global and shortOf(player, fixing, global))
+                if not short then return {fixing = i, fixer = j} end
+                if short.favourite then favourite = favourite or short else lacking = lacking or short end
+            end
+        end
+    end
+    return nil, favourite or lacking
+end
+
+local function drainable(full)
+    local script = type(getItem) == "function" and getItem(full) or nil
+    local ok, yes = pcall(function() return script:isItemType(ItemType.DRAINABLE) end)
+    return ok and yes == true
+end
+
+-- "vfix:<full type>": an item a repair uses up, not a favourite or something in use; many of a kind are borrowed by count, a
+-- drainable (a blowtorch) as the item itself.
+Wants.family("vfix", function(param)
+    local label = type(getItemNameFromFullType) == "function" and getItemNameFromFullType(param) or param
+    local whole = not drainable(param)
+    return {label = label, bulk = whole, stock = whole,
+        match = function(_, item) return try(item, "getFullType") == param and not Chores.inUse(item) end}
+end)
+
+-- ------------------------------------------------------------------ choosing a unit
+
+local function partName(part) return (type(getText) == "function" and getText("IGUI_VehiclePart" .. partId(part))) or partId(part) end
+
+-- The unit to do next: the one that pays most XP for its time, with what is carried. Else nil and why, a want that would let one
+-- run (a tool, or what a repair uses up) and, for a repair, how many to fetch.
 function VehicleWork.choose(ctx)
     local player = ctx.player
     local vehicle, why = VehicleWork.find(player)
     if not vehicle then return nil, why or "The designated car is not loaded here: go near it." end
     local refused = VehicleWork.refusal(player, vehicle)
     if refused then return nil, refused end
-    local lacking, stale, blocked
+    local lacking, stale, blocked, broken, fetch
     -- A part that came off no better twice this plan (a tyre beside a wall) is left out, so the rest of the car is still worked.
     local fails = ctx.plan and ctx.plan.mechanicsFails or {}
+    local repaired = ctx.plan and ctx.plan.mechanicsRepaired or {}
     for _, unit in ipairs(VehicleWork.survey(player, ctx.level or 0, vehicle)) do
         if (fails[unit.sig] or 0) >= 2 then
             -- skipped
         elseif unit.xp <= 0 then
             if unit.soonest and (not stale or unit.soonest < stale) then stale = unit.soonest end
-        elseif not unit.roomy then
-            blocked = "The survivor cannot carry the part: no room for it, or it would overload them."
-        else
-            local gather, lack = toolsFor(player, unit)
-            if not lack then
-                return {label = "Take the " .. unit.name .. " off and put it back", chain = unit.chain, vehicle = vehicle, xp = unit.xp, ms = unit.ms,
-                    items = unit.items, gather = gather}
+        elseif unit.broken and Options.keepBroken() then
+            local name = partName(unit.broken)
+            local fix, short
+            if Options.repairFirst() and not repaired[unit.sig] then fix, short = VehicleWork.repairFor(player, unit.broken) end
+            if fix then
+                return {label = "Repair the " .. name .. " once (it is at 0%), then work it", repair = fix, part = unit.broken, sig = unit.sig,
+                    vehicle = vehicle, xp = 4, ms = 60 * VehicleWork.tickMs + VehicleWork.walkMs}
             end
-            lacking = lacking or {unit = unit, want = lack.want}
+            if short and short.favourite then
+                broken = broken or ("The " .. name .. " is fully broken: left on, and not repaired while a favourite " .. short.favourite
+                    .. " is carried (the game's repair could use it).")
+            elseif short then
+                fetch = fetch or {want = "vfix:" .. short.type, count = short.count, name = name}
+            else
+                broken = broken or ("The " .. name .. " is fully broken: left on, as the game repairs it only while it is on the car"
+                    .. (repaired[unit.sig] and " (one repair was tried)." or "."))
+            end
+        else
+            local park, strain
+            if not unit.roomy then park, strain = Carry.plan(player, unit.weight, true) end
+            if not unit.roomy and not park then
+                blocked = strain == "strain" and ("Setting a bag down for the " .. unit.name .. " would strain the survivor: off the back a bag "
+                    .. "weighs its full weight for a moment.")
+                    or "The survivor cannot carry the part: no room for it, or it would overload them, even with a bag set down."
+            else
+                local gather, lack = toolsFor(player, unit)
+                if not lack then
+                    local label = "Take the " .. unit.name .. " off and put it back"
+                    if unit.chance < 100 then label = label .. " (" .. unit.chance .. "% chance)" end
+                    -- Bags set down first, in a batch of their own; the unit is chosen again once they are down (and then fits).
+                    local prepare
+                    if park and #park.bags > 0 then
+                        label = label .. ", setting a bag down first"
+                        prepare = {phase = "mechanics", message = "Setting a bag down to make room for the " .. unit.name .. ".",
+                            queue = function()
+                                local again = Carry.plan(player, unit.weight, true)
+                                if again and #again.bags > 0 then Carry.park(player, ctx.state, again) end
+                            end}
+                    end
+                    return {label = label, chain = unit.chain, vehicle = vehicle, xp = unit.xp, ms = unit.ms, chance = unit.chance,
+                        items = unit.items, gather = gather, prepare = prepare}
+                end
+                lacking = lacking or {unit = unit, want = lack.want}
+            end
         end
     end
     if lacking then
@@ -421,17 +576,23 @@ function VehicleWork.choose(ctx)
         local why = "Needs " .. (want and want.label or "a tool") .. " for the " .. lacking.unit.name
         return nil, why, lacking.want, why
     end
+    if fetch then
+        local want = Wants.get(fetch.want)
+        local why = "Needs " .. fetch.count .. " more " .. (want and want.label or "supplies") .. " to repair the " .. fetch.name .. " once"
+        return nil, why, fetch.want, why, fetch.count
+    end
     if blocked then return nil, blocked end
+    if broken then return nil, broken end
     if stale then
         local hours = math.max(1, math.ceil(stale / 3600000))
         return nil, "Every part was worked in the last 24 game hours; one is free again in about " .. hours .. (hours == 1 and " hour." or " hours.")
     end
-    return nil, "No part of this car can be worked with a 100% chance of success at this level."
+    return nil, "No part of this car can be worked with at least a " .. Options.minChance() .. "% chance of success at this level."
 end
 
 function VehicleWork.need(ctx)
-    local _, why, want = VehicleWork.choose(ctx)
-    return want, why
+    local _, why, want, _, count = VehicleWork.choose(ctx)
+    return want, why, count
 end
 
 -- A rank for the plan's choice: XP and time of the unit.
@@ -445,28 +606,85 @@ local function removedCount(chain)
     return count
 end
 
+-- Borrowed stock a repair used up is no longer owed; what is left of it is (as a craft settles its loans).
+local function settleLoans(ctx)
+    local inventory = try(ctx.player, "getInventory")
+    for _, held in ipairs(ctx.state and ctx.state.loans or {}) do
+        if held.plan and held.fungible and held.activity == (ctx.entry and ctx.entry.id) and inventory then
+            local loose, items = 0, inventory:getItems()
+            for index = 0, items:size() - 1 do
+                if items:get(index):getFullType() == held.fullType then loose = loose + 1 end
+            end
+            held.count = math.max(0, math.min(held.count or 0, loose - (held.keep or 0)))
+        end
+    end
+end
+
+-- One repair of a part at 0%, with the game's own fix as the mechanics window queues it (beside the car first). Tried once a plan.
+local function repairStep(ctx, setup)
+    local player, part, vehicle = ctx.player, setup.part, setup.vehicle
+    local function fixed() return number(try(part, "getCondition")) > 0 and 1 or 0 end
+    return {phase = "mechanics", message = setup.label .. ".", unitMs = setup.ms,
+        queue = function()
+            local item = try(part, "getInventoryItem")
+            if VehicleWork.refusal(player, vehicle) or not item then return end
+            ISTimedActionQueue.add(ISPathFindAction:pathToVehicleArea(player, vehicle, try(part, "getArea")))
+            ISInventoryPaneContextMenu.onFix(item, player:getPlayerNum(), setup.repair.fixing, setup.repair.fixer, part)
+        end,
+        progress = fixed, units = fixed,
+        done = function()
+            if ctx.plan then
+                ctx.plan.mechanicsRepaired = ctx.plan.mechanicsRepaired or {}
+                ctx.plan.mechanicsRepaired[setup.sig] = true
+            end
+            VehicleWork.seen = nil
+            settleLoans(ctx)
+        end,
+        settled = function()
+            if fixed() > 0 then return true end
+            return false, "the repair did not take"
+        end}
+end
+
 function VehicleWork.step(ctx, setup)
+    if setup.repair then return repairStep(ctx, setup) end
     local player, chain, vehicle = ctx.player, setup.chain, setup.vehicle
+    -- A part still fitted after its removal ran to its end, or that lost condition (a failed roll takes 5 to 9 off it): the game's
+    -- roll failed (ISUninstallVehiclePart:complete). A part already at 0% cannot lose any, so the action's end counts too.
+    local performed, conditions = {}, {}
+    local function rolled()
+        for index, part in ipairs(chain) do
+            if try(part, "getInventoryItem") and not performed[part]
+                    and not (conditions[index] and number(try(part, "getCondition")) < conditions[index]) then return false end
+        end
+        return true
+    end
     return {phase = "mechanics", message = setup.label .. ".", unitMs = setup.ms,
         queue = function()
             -- Nobody came near the car since it was chosen; and nobody does before the part comes off (the stock action asks nothing).
             if VehicleWork.refusal(player, vehicle) then return end
+            for index, part in ipairs(chain) do conditions[index] = number(try(part, "getCondition")) end
             local queue = ISTimedActionQueue.getTimedActionQueue(player).queue
             local before = #queue
             for _, part in ipairs(chain) do ISVehiclePartMenu.onUninstallPart(player, part) end
             for index = before + 1, #queue do
                 local action = queue[index]
                 if action.Type == "ISUninstallVehiclePart" then
-                    local valid = action.isValid
+                    local valid, perform = action.isValid, action.perform
                     action.isValid = function(self) return not VehicleWork.refusal(player, vehicle) and valid(self) end
+                    action.perform = function(self, ...)
+                        performed[self.part] = true
+                        return perform(self, ...)
+                    end
                 end
             end
         end,
         progress = function() return removedCount(chain) end,
         units = function() return removedCount(chain) end,
-        -- What came off is written down as worked, whether or not it paid.
+        -- What came off is written down as worked, whether or not it paid. What stayed on because the game's roll failed is not
+        -- held against the part.
         done = function()
-            if removedCount(chain) < #chain and ctx.plan then
+            if removedCount(chain) < #chain and ctx.plan and not rolled() then
                 ctx.plan.mechanicsFails = ctx.plan.mechanicsFails or {}
                 local sig = partId(chain[1]) .. ">" .. partId(chain[#chain])
                 ctx.plan.mechanicsFails[sig] = (ctx.plan.mechanicsFails[sig] or 0) + 1
@@ -476,7 +694,7 @@ function VehicleWork.step(ctx, setup)
             end
         end,
         settled = function()
-            if removedCount(chain) < #chain then return false, "the part did not come off" end
+            if removedCount(chain) < #chain and not rolled() then return false, "the part did not come off" end
             return true
         end}
 end
@@ -485,7 +703,7 @@ end
 function VehicleWork.capture(ctx, setup, previous)
     local parts = {}
     for _, row in ipairs(previous and previous.parts or {}) do parts[#parts + 1] = row end
-    for _, part in ipairs(setup.chain) do
+    for _, part in ipairs(setup.chain or {}) do
         local item = try(part, "getInventoryItem")
         if item then parts[#parts + 1] = {part = partId(part), item = number(try(item, "getID")), kind = tostring(try(item, "getFullType") or "")} end
     end
@@ -538,14 +756,17 @@ function VehicleWork.restore(ctx, record, options)
     local player = ctx.player
     local next, vehicle = owed(player, record)
     if next == nil then return {wait = true, message = "The car is not loaded here: Mechanics waits to put its parts back"} end
-    -- Every part is back: the hands are next.
-    if not next then return Exercise.restore(ctx, record) end
+    -- Every part is back: the bags set down for room are picked up, then the hands.
+    if not next then return Carry.restore(ctx, "mechanics-restore") or Exercise.restore(ctx, record) end
     local row, part = next.row, next.part
     local item, lying = itemFor(player, row)
     local name = (type(getText) == "function" and getText("IGUI_VehiclePart" .. row.part)) or row.part
     if not item then return {phase = "mechanics-restore", key = "lost:" .. row.part, kind = "install", blocked = "the " .. name .. " is no longer carried or beside the survivor"} end
+    -- Below 100% a refit can fail and is tried again: enough tries that all failing is one in a thousand.
+    local chance = VehicleWork.chance(player, part) / 100
+    local limit = chance < 1 and chance > 0 and math.max(3, math.ceil(math.log(0.001) / math.log(1 - chance))) or nil
     return {phase = "mechanics-restore", key = "install:" .. row.part, kind = "install", message = "Putting the " .. name .. " back on the car.",
-        row = row, part = part, vehicle = vehicle,
+        row = row, part = part, vehicle = vehicle, limit = limit,
         queue = function()
             if lying then ISTimedActionQueue.add(ISGrabItemAction:new(player, lying, 50)) end
             ISVehiclePartMenu.onInstallPart(player, part, item)
@@ -602,7 +823,8 @@ function VehicleWork.fill(playerIndex, context, worldobjects, test)
     tooltip:initialise()
     tooltip:setName("Mechanics")
     tooltip.description = mine and "Second Nature will no longer train Mechanics on this car."
-        or "Mechanics practice takes parts off this car and puts every one back, only parts that cannot fail at your level. "
+        or "Mechanics practice takes parts off this car and puts every one back, only parts whose chance of success is at least "
+            .. Options.minChance() .. "% at your level (Settings). "
             .. "It leaves alarmed cars, locked cars it has no key to, and cars another player is near."
     option.toolTip = tooltip
 end

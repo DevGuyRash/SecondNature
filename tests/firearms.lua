@@ -281,6 +281,20 @@ test("the counts could not be put right: the magazine is still seated, the spare
     assert(k2 == "unpark" and s2.count == 3, "rounds set down still come back with the counts given up: " .. tostring(k2))
 end)
 
+test("rounds set down on the floor that would not fit in the main inventory are not waited for (the game's pick-up refuses): the restore says so and goes on; with room they come back", function()
+    local g = gun(1, {clipCount = 6, count = 6, chambered = true})
+    local r = record({g}, {})
+    r.parked["Base.Bullets9mm"] = 3
+    r.parks = {["Base.Bullets9mm"] = {where = "floor", piles = {{x = 0, y = 0, z = 0}}, ids = {1, 2, 3}}}
+    local l = live({liveGun(g)}, {mag(10, 0)}, 0, {parkedHere = {["Base.Bullets9mm"] = {{ref = "a"}, {ref = "b"}, {ref = "c"}}},
+        floor = {["Base.Bullets9mm"] = {reachable = true, fits = false}}})
+    local step = Firearms.plan(r, l, {skipCounts = true})
+    assert(step and step.kind == "short" and step.why:find("stay where they were placed", 1, true), "they are left, said: " .. tostring(step and step.kind))
+    l.floor["Base.Bullets9mm"].fits = true
+    local k = kinds(r, l, {skipCounts = true})
+    assert(k == "unpark", "with room they come back: " .. tostring(k))
+end)
+
 test("with the counts given up a loose-round gun is still loaded back from the rounds at hand, never left emptier than it started", function()
     local g = gun(1, {fed = false, clip = false, clipType = nil, key = "Base.Bullets38", type = "Base.Revolver", count = 3, max = 6, hasChamber = false})
     local r = record({g}, {}, {keys = {["Base.Bullets38"] = true}})

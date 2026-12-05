@@ -3,7 +3,12 @@ local stock = arg and arg[1]
 if not loadUpstream and stock then
     function loadUpstream(name) return assert(loadfile(stock .. "/lua/" .. name))() end
 end
-function getText(value) return value end
+-- The game's getText reads its text as a format string (Translator.getText -> String.format): a lone percent sign throws, which
+-- in B42.22.2 broke Options.lua at load. Options > Mods passes every option's name, tooltip and choice through it.
+function getText(value)
+    assert(not tostring(value):find("%", 1, true), "getText would throw on a percent sign: " .. tostring(value))
+    return value
+end
 local disk = {}
 function getFileWriter(name, create, append)
     assert(name == "ModOptions.ini" and create and not append)
@@ -31,12 +36,13 @@ else
         records[id]=options
         function options:getOption(key) return self.dict[key] end
         function options:addDescription() end
-        function options:addSlider(key,_,_,_,_,value) self.dict[key]={value=value};return self.dict[key] end
-        function options:addTickBox(key,_,value) self.dict[key]={value=value};return self.dict[key] end
+        function options:addSlider(key,name,_,_,_,value,tooltip) getText(name);getText(tooltip or "");self.dict[key]={value=value};return self.dict[key] end
+        function options:addTickBox(key,name,value,tooltip) getText(name);getText(tooltip or "");self.dict[key]={value=value};return self.dict[key] end
         options.addKeyBind=options.addTickBox
         function options:addComboBox(key, name, tooltip)
+            getText(name);getText(tooltip or "")
             local option={id=key,name=name,tooltip=tooltip,values={},selected=1}
-            function option:addItem(label) self.values[#self.values+1]=label end
+            function option:addItem(label) self.values[#self.values+1]=getText(label) end
             function option:getValue() return self.selected end
             function option:setValue(value) self.selected=value end
             self.dict[key]=option

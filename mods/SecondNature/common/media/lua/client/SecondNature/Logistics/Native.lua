@@ -15,6 +15,7 @@ require "TimedActions/ISEquipWeaponAction"
 require "TimedActions/ISUnequipAction"
 
 local Carry = require "SecondNature/Logistics/Carry"
+local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Num = require "SecondNature/Core/Lang/Num"
 local Facts = require "SecondNature/Logistics/Facts"
@@ -181,8 +182,7 @@ local function trashObject(self, state)
         return nil, "The destination is not a native trash can"
     end
     if not Facts:deletionAllowed() then return nil, "This server does not let players empty trash cans" end
-    if isClient() and (not SafeHouse or not SafeHouse.isSafehouseAllowLoot
-        or not SafeHouse.isSafehouseAllowLoot(object:getSquare(), self.player)) then
+    if not Find.permitted(self.player, object:getSquare(), "loot") then
         return nil, "Safehouse permissions do not allow emptying this trash can"
     end
     if container:isLockedToCharacter(self.player) or not containerReachable(self.player, container) then
@@ -733,8 +733,7 @@ local function gearStep(self, state)
             return submitPath(self, state, walkNear(self, anchor.square),
                 function() return containerReachable(player, source) end, "prepare")
         end
-        if isClient() and anchor and not anchor.carried and (not SafeHouse
-            or not SafeHouse.isSafehouseAllowLoot or not SafeHouse.isSafehouseAllowLoot(anchor.square, player)) then
+        if isClient() and anchor and not anchor.carried and not Find.permitted(player, anchor.square, "loot") then
             return nil, "Safehouse permissions do not allow taking this gear"
         end
         if not main:hasRoomFor(player, item) then return nil, "The native hard carrying limit prevents taking this bag", "capacity" end

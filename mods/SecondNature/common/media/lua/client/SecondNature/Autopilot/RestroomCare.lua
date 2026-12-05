@@ -1,6 +1,7 @@
 -- Lifestyle 0.4.0.3 client adapter. Scouting is read-only; ONLY dispatch builds
 -- an option for the exact fixture/current player. Never write needs or apply effects.
 local Storage = require "SecondNature/Autopilot/Storage"
+local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Restroom = {}
 local Handles = require "SecondNature/Autopilot/Handles"
@@ -159,7 +160,7 @@ local function wipeAllowed(player, item)
     local world = item:getWorldItem()
     local square = (world and world:getSquare()) or (obj and obj:getSquare()) or outer:getSourceGrid()
     local here = player:getSquare()
-    return Storage.permitted(player, square) and Grid.adjacent(here, square)
+    return Find.permitted(player, square) and Grid.adjacent(here, square)
         and Storage.containerReachable(player, container, here == square or here:canReachTo(square))
 end
 

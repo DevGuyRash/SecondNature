@@ -3,6 +3,7 @@
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
@@ -750,7 +751,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
         local owner = container.getParent and container:getParent()
         -- A cupboard, counter or shelf: never a fridge, a freezer, the floor, or anything that heats.
         if square and kind ~= "fridge" and kind ~= "freezer" and kind ~= "floor" and not heatOf(owner)
-                and container:getOutermostContainer() ~= inventory and Storage.permitted(player, square) then
+                and container:getOutermostContainer() ~= inventory and Find.permitted(player, square) then
             local distance = Geom.dist2(here:getX(), here:getY(), square:getX(), square:getY())
             if not best or distance < best then target, targetSquare, best = container, square, distance end
         end

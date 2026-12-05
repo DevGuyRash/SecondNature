@@ -2,6 +2,7 @@ require "ISUI/ISInventoryPaneContextMenu"
 require "TimedActions/ISInventoryTransferUtil"
 require "TimedActions/ISDropWorldItemAction"
 local State = require "SecondNature/Core/Data/State"
+local Find = require "SecondNature/Core/Items/Find"
 require "SecondNature/Autopilot/Keys"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Diet = require "SecondNature/Autopilot/Diet"
@@ -215,7 +216,7 @@ function Supplies.skillBook(player, filter)
             local item = items:get(index)
             local world = floor and item:getWorldItem()
             if not floor or (world and reachable(player, world:getSquare())
-                    and Storage.permitted(player, world:getSquare())) then
+                    and Find.permitted(player, world:getSquare())) then
                 consider(item, owned)
             end
             if recurse and instanceof(item, "InventoryContainer") then visit(item:getInventory(), owned, true) end
@@ -230,7 +231,7 @@ function Supplies.skillBook(player, filter)
             local floor = container:getType() == "floor"
             -- (Not from a vehicle: a loan from its trunk could not be named in the saved record, and so not returned after a load.)
             if owned or floor or (not Storage.partFor(container) and Storage.containerReachable(player, container, reachable(player, containerSquare(container)))
-                    and Storage.permitted(player, sourceSquare(container))) then
+                    and Find.permitted(player, sourceSquare(container))) then
                 visit(container, owned, owned, floor)
             end
         end
@@ -290,7 +291,7 @@ local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
                     listed[#listed + 1] = {item = item, owned = owned, container = container, floor = floor or nil}
                 end
                 if PainCare.eligible(item) then
-                    if owned or Storage.permitted(player, world and world:getSquare() or sourceSquare(container)) then
+                    if owned or Find.permitted(player, world and world:getSquare() or sourceSquare(container)) then
                         result.pain[#result.pain + 1] = entry
                     else
                         -- Seen, but not to be taken from here: said, never silently dropped.
@@ -376,7 +377,7 @@ function Supplies.findCareItem(player, eligible, includeNearby)
             if item and item:getContainer()==container then
                 local world=floor and item:getWorldItem()
                 local legal=not floor or (world and reachable(player,world:getSquare())
-                    and Storage.permitted(player,world:getSquare()))
+                    and Find.permitted(player, world:getSquare()))
                 if legal and not Grid.favorite(item) and eligible(item)
                         and (container==main or main:hasRoomFor(player,item)) then return item end
             end
@@ -401,7 +402,7 @@ function Supplies.findCareItem(player, eligible, includeNearby)
         if container and not visited[container] then
             local floor=container:getType()=="floor"
             local square=containerSquare(container)
-            if floor or (Storage.permitted(player,square)
+            if floor or (Find.permitted(player, square)
                     and Storage.containerReachable(player,container,reachable(player,square))) then
                 item=visit(container,8,floor)
                 if item then return item end
@@ -789,7 +790,7 @@ function Supplies.chooseWant(player, kind, includeNearby, rejected, exactContain
         local holder = entry.container or item:getContainer()
         local legal = (not exactContainer or holder == exactContainer)
             and holder ~= inventory and not rejectedItem(rejected, item:getID()) and not Grid.favorite(item)
-            and (entry.owned or Storage.permitted(player, entry.floor and item:getWorldItem() and item:getWorldItem():getSquare()
+            and (entry.owned or Find.permitted(player, entry.floor and item:getWorldItem() and item:getWorldItem():getSquare()
                 or sourceSquare(holder)))
         if legal and (entry.owned or canCollect(player, entry)) then
             -- The loot window folds the floor of several squares into one container: each square is its own place,
@@ -883,14 +884,14 @@ function Supplies.careLoanAllowed(player, loan, worldAllowed)
     if not worldAllowed then return false end
     if loan.floor then
         local square = loan.floor.square
-        return reachable(player, square) and Storage.permitted(player, square)
+        return reachable(player, square) and Find.permitted(player, square)
     end
     local nearby = containers(player)
     if not nearby or not nearby:contains(origin) then return false end
     local part = Storage.partFor(origin)
     if part then return Storage.vehicleAccessible(player, part) end
     local square = containerSquare(origin)
-    return Storage.permitted(player, square) and Storage.containerReachable(player, origin, reachable(player, square))
+    return Find.permitted(player, square) and Storage.containerReachable(player, origin, reachable(player, square))
 end
 
 Supplies.painLoanAllowed = Supplies.careLoanAllowed

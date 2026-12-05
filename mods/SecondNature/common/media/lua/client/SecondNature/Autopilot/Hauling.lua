@@ -9,6 +9,7 @@
 --
 -- The receipt holds the ids of the logs being carried: a stop, danger or a load puts them down at the survivor's feet.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Receipt = require "SecondNature/Autopilot/Receipt"
@@ -37,7 +38,7 @@ function Hauling.scan(player, origin)
         local logs = {}
         Roam.squares(origin, function(square, x, y, z)
             if z == origin.z and math.abs(x - origin.x) <= Hauling.home and math.abs(y - origin.y) <= Hauling.home then return end
-            if not Storage.permitted(player, square) then return end
+            if not Find.permitted(player, square) then return end
             for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do
                 local item = Safe.call(world, "getItem")
                 if isLog(item) then logs[#logs + 1] = {item = item, world = world, square = square, x = x, y = y, z = z, weight = weightOf(item), key = x .. ":" .. y .. ":" .. z} end
@@ -122,7 +123,7 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
     for x = origin.x - reach, origin.x + reach do
         for y = origin.y - reach, origin.y + reach do
             local square = cell:getGridSquare(x, y, origin.z)
-            if square and Storage.permitted(player, square) then
+            if square and Find.permitted(player, square) then
                 for _, object in ipairs(Tables.list(Safe.call(square, "getObjects"))) do
                     local container = Safe.call(object, "getContainer")
                     if container and not instanceof(object, "IsoWorldInventoryObject") and not cooks(object, container)
@@ -136,13 +137,13 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
     end
     if best then return best end
     local here = cell:getGridSquare(origin.x, origin.y, origin.z)
-    if not here or not Storage.permitted(player, here) then return nil end
+    if not here or not Find.permitted(player, here) then return nil end
     local spots, room = {}, {}
     local candidates = {here}
     for dx = -1, 1 do
         for dy = -1, 1 do
             local square = (dx ~= 0 or dy ~= 0) and cell:getGridSquare(origin.x + dx, origin.y + dy, origin.z)
-            if square and Storage.permitted(player, square) and not Safe.call(here, "isBlockedTo", square) then candidates[#candidates + 1] = square end
+            if square and Find.permitted(player, square) and not Safe.call(here, "isBlockedTo", square) then candidates[#candidates + 1] = square end
         end
     end
     for _, square in ipairs(candidates) do room[square] = Hauling.floorLimit - Num.of(Safe.call(square, "getTotalWeightOfItemsOnFloor"), 0) end

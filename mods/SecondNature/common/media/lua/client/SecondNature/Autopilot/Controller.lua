@@ -4,8 +4,8 @@ require "TimedActions/ISDrinkFluidAction"
 require "TimedActions/ISWaitWhileGettingUp"
 require "ISUI/ISWorldObjectContextMenu"
 local Supplies = require "SecondNature/Autopilot/Supplies"
+local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Theme = require "SecondNature/Core/UI/Theme"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local WaterSources = require "SecondNature/Autopilot/WaterSources"
@@ -1859,8 +1859,8 @@ end
 local function vehicleTargetAvailable(player, target)
     if not target.part then return true end
     local vehicle, area = Storage.vehiclePart(target.part, target.opening ~= nil)
-    return vehicle and sameSquare(area, target.square) and Storage.permitted(player, area)
-        and Storage.permitted(player, vehicle:getSquare())
+    return vehicle and sameSquare(area, target.square) and Find.permitted(player, area)
+        and Find.permitted(player, vehicle:getSquare())
 end
 
 local function prepareScoutWalk(state)
@@ -1890,7 +1890,7 @@ function Controller.restoreSpeed(trip)
 end
 
 function Controller.scoutedStorageAllowed(player,target)
-    return ScoutMemory.liveStorage(target) and Storage.permitted(player,target.square)
+    return ScoutMemory.liveStorage(target) and Find.permitted(player, target.square)
         and (not instanceof(target.object,"IsoThumpable") or not target.object:isLockedToCharacter(player))
 end
 
@@ -2281,7 +2281,7 @@ local function learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
             if SurvivalRoute.blocked(state.travelRejected,key,target,layout,now) then return end
         end
         if container then
-            if onlyWorldWater or not Storage.permitted(player,sourceSquare)
+            if onlyWorldWater or not Find.permitted(player, sourceSquare)
                     or (instanceof(object,"IsoThumpable") and object:isLockedToCharacter(player)) then return end
             local usable, obsolete=Supplies.scoutedStock(player,kind,container,state.rejected)
             if usable then return target end
@@ -2761,13 +2761,13 @@ local function returnToOrigin(player, state, now)
     -- (A trip that went outside comes back through its doors and up its stairs, whatever floor the car or the next
     -- building's loft was on.)
     if not origin or not here or (not unloaded and not trip.outdoor and not (origin:getZ() == here:getZ() or Places.together(origin, here)))
-            or (not unloaded and not Storage.permitted(player, origin)) then
+            or (not unloaded and not Find.permitted(player, origin)) then
         Controller.giveUp(player, "The original training spot is no longer accessible. Stopped without forcing movement.")
         return true
     end
     if not unloaded and ScoutEgress.obstructed(origin) then
         Controller.scoutTrace(player,state,trip,"return-blocked","original-tile-obstructed")
-        if here.canStand and here:canStand() and Storage.permitted(player,here) then
+        if here.canStand and here:canStand() and Find.permitted(player, here) then
             state.excursion,state.travelScan=nil,nil
             state.careNotice="The original training tile is blocked. Resuming at the current clear tile."
             Nearby.invalidate(player)
@@ -4041,7 +4041,7 @@ function Controller.continueErrands(player,state,now)
     if not trip or (trip.stage~="errands" and trip.stage~="urgent") or not Options.searchNearby()
             or atOrigin(player:getSquare(),trip.origin) or trip.outing.turns>=8 then return false end
     local origin=resolveOrigin(trip.origin)
-    if not origin or not Storage.permitted(player,origin) then return false end
+    if not origin or not Find.permitted(player, origin) then return false end
     local served=trip.outing.served
     local full=player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3
     local function admitted(queued)

@@ -1,6 +1,7 @@
 -- Squares and where things are: the one place that says what "next to",
 -- "nearby" and "the same spot" mean. Read-only.
 local Storage = require "SecondNature/Autopilot/Storage"
+local Find = require "SecondNature/Core/Items/Find"
 
 local Grid = {}
 
@@ -53,7 +54,7 @@ function Grid.around(player, radius, visit, openAir)
             local square = dx * dx + dy * dy <= reach and cell:getGridSquare(x, y, z)
             local squareBuilding = square and square.getBuilding and square:getBuilding()
             if square and (squareBuilding == building or (openAir and (building == nil or squareBuilding == nil)))
-                    and Storage.permitted(player, square) then
+                    and Find.permitted(player, square) then
                 visit(square, dx, dy)
             end
         end

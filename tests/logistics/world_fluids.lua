@@ -374,7 +374,8 @@ end)
 check("stock access boundaries: safehouse/loot, adjacent walls, unloaded/replaced, another building, floor or distance",function()
     local s=square(1,0,0);local c=object(s,"Collector",40,4,Fluid.Water,"collector")
     assert(maybeAnchor(c));s.blocked=true;assert(not maybeAnchor(c));s.blocked=false
-    s.deny=true;assert(not maybeAnchor(c));s.deny=false;s.lootDenied=true;assert(not maybeAnchor(c));s.lootDenied=false
+    -- Safehouses are a multiplayer rule (single player has none: the game says yes there).
+    mp=true;s.deny=true;assert(not maybeAnchor(c));s.deny=false;s.lootDenied=true;assert(not maybeAnchor(c));s.lootDenied=false;mp=false
     local a=anchor(c);s.rows={object(s,"Replacement",40,4,Fluid.Water,"collector")};assert(not W.live(P,a))
     assert(not maybeAnchor(object(square(4,0,0),"Other",40,4,Fluid.Water,"collector")))
     assert(not maybeAnchor(object(square(0,0,1),"Upstairs",40,4,Fluid.Water,"collector")))
@@ -386,10 +387,10 @@ check("a multi-tile trough uses the master square's access and position",functio
     part.classes.IsoFeedingTrough=true
     function part:getMasterTrough()return trough end
     object(P.square,"Sink",10,4,Fluid.Water,"collector")
-    masterSquare.lootDenied=true
+    mp=true;masterSquare.lootDenied=true -- (safehouses are a multiplayer rule)
     local anchors=W.objects(P)
     assert(#anchors==1 and anchors[1].name=="Sink")
-    masterSquare.lootDenied=false
+    masterSquare.lootDenied=false;mp=false
     anchors=W.objects(P)
     assert(#anchors==2 and anchors[2].object==trough and anchors[2].distance==1 and anchors[2].direction=="east")
 end)

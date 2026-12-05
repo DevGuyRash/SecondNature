@@ -1,6 +1,7 @@
 -- Discover ready Lifestyle care only; actual work and success stay in the
 -- native adapters. Nothing here owns a queue or changes the player's needs.
 local Storage = require "SecondNature/Autopilot/Storage"
+local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Restroom = require "SecondNature/Autopilot/RestroomCare"
@@ -37,7 +38,7 @@ end
 local function recalledFixture(player,state,kind,radius,now)
     if not state.scoutMemory then return nil end
     local target=ScoutMemory.choose(state.scoutMemory,kind,player:getSquare(),radius,now,function(_,object,square)
-        if not Storage.permitted(player,square) then return nil end
+        if not Find.permitted(player, square) then return nil end
         local objects=square:getObjects()
         for index=0,objects:size()-1 do
             if objects:get(index)==object then return fixtureTarget(player,state,kind,object,square,index) end
@@ -75,7 +76,7 @@ local function fixture(player, state, kind, radius, now, origin)
             local d=Geom.dist2(hx,hy,x,y)
             if (fromOrigin <= radius*radius or (radius==1 and fromOrigin==2)) and (not best or d <= best.distance) then
                 local square = cell:getGridSquare(x,y,z)
-                if square and Storage.permitted(player,square) then
+                if square and Find.permitted(player, square) then
                     local objects = square:getObjects()
                     for i=0,objects:size()-1 do
                         local object = objects:get(i)

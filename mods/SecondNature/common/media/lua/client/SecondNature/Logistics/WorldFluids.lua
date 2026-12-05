@@ -1,6 +1,7 @@
 -- Fixed world fluids are IsoObjects, not InventoryItems. Let the object's
 -- directional rules choose the liquid (including plumbing and taint).
 local Inventory=require "SecondNature/Logistics/PourInventory"
+local Find = require "SecondNature/Core/Items/Find"
 local Log=require "SecondNature/Core/Runtime/Log"
 local Sort=require "SecondNature/Core/Lang/Sort"
 local W={}
@@ -10,7 +11,7 @@ local receiverPolicy={allowMainInventoryFluidReceive=true,using=true}
 function W.live(p,a)
     local o,s,here=a.object,a.square,p:getCurrentSquare()
     if not here or not s or o:getSquare()~=s or o:getObjectIndex()<0 then return false,"it is gone" end
-    if not SafeHouse.isSafehouseAllowInteract(s,p) or not SafeHouse.isSafehouseAllowLoot(s,p) then return false,"safehouse" end
+    if not Find.permitted(p,s) then return false,"safehouse" end
     local corrected=luautils.getCorrectSquareForWall(p,s)
     return here:getZ()==s:getZ() and corrected~=nil and math.abs(here:getX()-s:getX())<=1
         and math.abs(here:getY()-s:getY())<=1 and here:canReachTo(corrected),"too far"

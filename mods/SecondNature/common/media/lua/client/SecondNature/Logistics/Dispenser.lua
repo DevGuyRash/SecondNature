@@ -2,6 +2,7 @@
 -- vessels into it, fit it again. Taking deletes the stand and makes a new
 -- bottle and a bare stand; fitting does the reverse. Both are found afresh.
 local Flow = require "SecondNature/Logistics/Flow"
+local Find = require "SecondNature/Core/Items/Find"
 local Watch = require "SecondNature/Core/Items/Watch"
 local Inventory = require "SecondNature/Logistics/PourInventory"
 local Vessels = require "SecondNature/Logistics/Vessels"
@@ -30,7 +31,7 @@ local function standAt(square, facing)
 end
 
 local function allowed(player, square)
-    return not isClient() or SafeHouse.isSafehouseAllowInteract(square, player) and SafeHouse.isSafehouseAllowLoot(square, player)
+    return Find.permitted(player, square)
 end
 
 local function reading(fluid)

@@ -2,6 +2,7 @@
 -- the floor. Where each is, whether it is still there, and the game's own
 -- action that brings it into the survivor's inventory.
 local Grid = require "SecondNature/Autopilot/Grid"
+local Find = require "SecondNature/Core/Items/Find"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 
@@ -36,7 +37,7 @@ function Fetch.present(entry)
     if entry.world then return onSquare(entry.world) ~= nil and entry.world:getItem() == entry.item end
     if entry.holder and not onSquare(entry.holder) then return false end
     -- Burned, carried off or getting up: the game's own test for a body still lying there.
-    if entry.body and (entry.body:getStaticMovingObjectIndex() == -1 or not Storage.safeCorpse(entry.body)) then return false end
+    if entry.body and (entry.body:getStaticMovingObjectIndex() == -1 or not Find.safeCorpse(entry.body)) then return false end
     return entry.container ~= nil and entry.container:contains(entry.item)
 end
 
@@ -69,7 +70,7 @@ function Fetch.floor(square, visit)
     local bodies = square.getStaticMovingObjects and square:getStaticMovingObjects()
     for index = 0, bodies and bodies:size() - 1 or -1 do
         local body = bodies:get(index)
-        local inside = Storage.safeCorpse(body) and body:getContainer()
+        local inside = Find.safeCorpse(body) and body:getContainer()
         local items = inside and inside:getItems()
         for k = 0, items and items:size() - 1 or -1 do visit(items:get(k), inside, nil, nil, body) end
     end

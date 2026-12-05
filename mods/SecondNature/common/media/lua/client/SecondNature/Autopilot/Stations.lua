@@ -15,6 +15,7 @@
 -- survivor is close enough, and holds the using player for a craft: taken only when nobody holds it, given back when the craft step
 -- ends or the plan stops, never taken from another player (or from the survivor's own open station window).
 local Roam = require "SecondNature/Autopilot/Roam"
+local Find = require "SecondNature/Core/Items/Find"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -56,7 +57,7 @@ function Stations.near(player, state)
             local objects = Safe.read(function() return square:getObjects() end)
             for index = 0, objects and Num.of(objects:size(), 0) - 1 or -1 do
                 local station = Stations.of(objects:get(index))
-                if station and Storage.permitted(player, square, true) then
+                if station and Find.permitted(player, square, "interact") then
                     station.square, station.x, station.y, station.z = square, x, y, z
                     list[#list + 1] = station
                 end

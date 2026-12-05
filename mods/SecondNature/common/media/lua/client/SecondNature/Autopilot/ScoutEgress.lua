@@ -1,4 +1,5 @@
 local Storage = require "SecondNature/Autopilot/Storage"
+local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Egress = {}
 
@@ -14,14 +15,14 @@ end
 local function canUse(player, from, to, onArrival)
     local room = from and from.getRoom and from:getRoom()
     return room and to and to.getRoom and to:getRoom()==room and to.canStand and to:canStand()
-        and (not to.isFree or to:isFree(not onArrival)) and Storage.permitted(player,to) and from:canReachTo(to)
+        and (not to.isFree or to:isFree(not onArrival)) and Find.permitted(player, to) and from:canReachTo(to)
         and (not from.isWindowTo or not from:isWindowTo(to))
         and (not from.isDoorTo or not from:isDoorTo(to))
         and (not from.isHoppableTo or not from:isHoppableTo(to))
 end
 
 function Egress.options(player, from, boxedIn)
-    if not (boxedIn or Egress.obstructed(from)) or not Storage.permitted(player,from) then return end
+    if not (boxedIn or Egress.obstructed(from)) or not Find.permitted(player, from) then return end
     local goals, candidates, signature = {}, {}, {key(from)}
     local x,y,z = from:getX(),from:getY(),from:getZ()
     local cell = getCell()

@@ -4,6 +4,7 @@
 -- Everything the game's own menu code needs to be fooled about while one menu is built (the mouse, the menu it is given, the
 -- fetch of the world objects) is a nested Hooks.swap, put back whatever happens.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Find = require "SecondNature/Core/Items/Find"
 local Body = require "SecondNature/Core/Body/Body"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Menu = require "SecondNature/Core/UI/Menu"
@@ -178,7 +179,7 @@ local function available(player, actor, square)
     if ISWorldMap_instance and ISWorldMap_instance:isVisible() then return nil end
     local trade = ISTradingUI and ISTradingUI.GetUIForPlayer(actor)
     if trade and trade:isVisible() then return nil end
-    if SafeHouse and (not SafeHouse.isSafehouseAllowInteract(square, actor) or not SafeHouse.isSafehouseAllowLoot(square, actor)) then return nil end
+    if not Find.permitted(actor, square) then return nil end
     return manager
 end
 

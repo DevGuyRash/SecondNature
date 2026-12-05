@@ -2,6 +2,7 @@ local Catalog = require "SecondNature/Logistics/Catalog"
 local Places = require "SecondNature/Core/World/Places"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Capacity = require "SecondNature/Core/Items/Capacity"
+local Find = require "SecondNature/Core/Items/Find"
 local Survey = require "SecondNature/Logistics/Survey"
 local Facts = require "SecondNature/Logistics/Facts"
 local Watch = require "SecondNature/Core/Items/Watch"
@@ -74,12 +75,7 @@ local function squareId(square) return squareKey(position(square)) end
 local loaded = ContainerKey.loaded
 local vehicleIdentity, spriteName, isBag = ContainerKey.vehicleIdentity, ContainerKey.spriteName, ContainerKey.isBag
 
-local function permitted(player, square)
-    if isClient and isClient() and SafeHouse and SafeHouse.isSafehouseAllowLoot then
-        return SafeHouse.isSafehouseAllowLoot(square, player)
-    end
-    return true
-end
+local function permitted(player, square) return Find.permitted(player, square, "loot") end
 
 local function distanceFrom(player)
     local px, py, pz = call(player, "getX") or 0, call(player, "getY") or 0, call(player, "getZ") or 0
@@ -521,37 +517,10 @@ function World:_observe(container, observedVehicle)
 end
 
 local function readContainers(self, square, observe, result)
-    local seen
-    local function add(container, observedVehicle)
-        if container and not (seen and seen[container]) and call(container, "isLockedToCharacter", self.player) ~= true then
-            seen = seen or {}
-            seen[container] = true
-            if result then result[#result + 1] = container end
-            if observe then self:_observe(container, observedVehicle) end
-        end
-    end
-    local objects = call(square, "getObjects")
-    for index = 0, size(objects) - 1 do
-        local object = at(objects, index)
-        for slot = 0, (call(object, "getContainerCount") or 0) - 1 do add(call(object, "getContainerByIndex", slot)) end
-    end
-    local corpses = call(square, "getStaticMovingObjects")
-    for index = 0, size(corpses) - 1 do add(call(at(corpses, index), "getContainer")) end
-    local moving = call(square, "getMovingObjects")
-    for index = 0, size(moving) - 1 do
-        local object = at(moving, index)
-        if instance(object, "BaseVehicle") then
-            if observe then self:_observeVehicle(object) end
-            for slot = 0, (call(object, "getPartCount") or 0) - 1 do
-                add(call(call(object, "getPartByIndex", slot), "getItemContainer"), object)
-            end
-        end
-    end
-    local ground = call(square, "getWorldObjects")
-    for index = 0, size(ground) - 1 do
-        local item = call(at(ground, index), "getItem")
-        if isBag(item) then add(call(item, "getInventory")) end
-    end
+    Find.containers(self.player, square, function(container, info)
+        if result then result[#result + 1] = container end
+        if observe then self:_observe(container, info.vehicle) end
+    end, {vehicle = function(vehicle) if observe then self:_observeVehicle(vehicle) end end})
 end
 
 function World:_containers(square, observe)
@@ -591,31 +560,15 @@ function World:_scope(request)
 end
 
 local function readContents(self, container, includeBags, collect)
-    local visited, seen, pending = {}, {}, {container}
-    local cursor = 1
-    while cursor <= #pending do
-        local source = pending[cursor]
-        cursor = cursor + 1
-        if source and not visited[source] then
-            visited[source] = true
-            local items, from = call(source, "getItems"), nil
-            for index = 0, size(items) - 1 do
-                local item = at(items, index)
-                local id = self:itemId(item)
-                if item and not seen[id or item] then
-                    from = from or self:name(source)
-                    seen[id or item] = true
-                    if collect then
-                        collect({item = item, source = source, descriptor = self:describe(item, id),
-                            groundSquare = call(call(item, "getWorldItem"), "getSquare"),
-                            itemName = tostring(call(item, "getName") or call(item, "getFullType") or "Item"), from = from}, id or item)
-                    end
-                    if includeBags and isBag(item) then pending[#pending + 1] = call(item, "getInventory") end
-                end
-            end
+    local names = {}
+    return Find.contents(container, function(item, source, id)
+        if collect then
+            names[source] = names[source] or self:name(source)
+            collect({item = item, source = source, descriptor = self:describe(item, id),
+                groundSquare = call(call(item, "getWorldItem"), "getSquare"),
+                itemName = tostring(call(item, "getName") or call(item, "getFullType") or "Item"), from = names[source]}, id or item)
         end
-    end
-    return pending
+    end, includeBags)
 end
 
 function World:records(container, includeBags)

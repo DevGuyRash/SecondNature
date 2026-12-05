@@ -15,8 +15,7 @@ for name in pairs(package.loaded) do
     if name:sub(1, 22) == "SecondNature/Autopilot" then names[#names + 1] = name end
 end
 for _, name in ipairs(names) do package.loaded[name] = nil end
-package.preload["SecondNature/Autopilot/CompletionHUD"] = nil
-PZActionCompletionHUD = nil
+package.loaded["SecondNature/Core/UI/Toast"] = nil
 function getSpecificPlayer() return nil end
 function getPlayer() return nil end
 
@@ -231,15 +230,15 @@ local expected = {
     OnPlayerUpdate = 4,                     -- Autocook, the Controller, the shelter, skill decay
     OnKeyPressed = 4,                       -- presence, the window key, the shelter, the HUD key (the keys through Settings.onKey)
     OnMouseWheel = 1,                       -- presence
-    OnGameStart = 1 + 1 + 5,                -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD, completion card
+    OnGameStart = 1 + 1 + 5,                -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD; the core's card (Toast)
     OnCreatePlayer = 3,                     -- Zen moodle, Rejoin, HUD
     OnSave = 1,                             -- core's flush
-    OnDisconnect = 1 + 2,                   -- core's flush; Controller, completion card
+    OnDisconnect = 1 + 2,                   -- core's flush; Controller; the core's card (Toast)
     OnMainMenuEnter = 1 + 1,                -- core's flush; Controller
     EveryOneMinute = 1 + 2,                 -- core's flush; moodle clock, kitchen watch
     EveryTenMinutes = 2,                    -- skill decay, books
     OnTickEvenPaused = 2 + 1,               -- core's work and clock; Controller
-    OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan, completion card
+    OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan; the core's card (Toast)
     OnPlayerDeath = 3,                      -- Controller, Rejoin, HUD
     OnFETick = 1, OnConnectionStateChanged = 1, OnServerWorkshopItems = 1,   -- Rejoin
     OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1,
@@ -260,13 +259,13 @@ local ids = {
     OnPlayerUpdate = { "autocook.update", "controller.update", "shelter.poll", "skilldecay.update" },
     OnKeyPressed = { "key:autopilot.hudKey", "key:autopilot.openWindow", "presence.key", "shelter.key" },
     OnMouseWheel = { "presence.wheel" },
-    OnGameStart = { "completionhud.start", "controller.start", "hud.started", "rejoin.start", "shelter.start" },
+    OnGameStart = { "controller.start", "hud.started", "rejoin.start", "shelter.start" },
     OnCreatePlayer = { "hud.created", "rejoin.created", "zenmoodle.ready" },
-    OnSave = {}, OnDisconnect = { "completionhud.disconnect", "controller.disconnect" },
+    OnSave = {}, OnDisconnect = { "controller.disconnect" },
     OnMainMenuEnter = { "controller.menu" },
     EveryOneMinute = { "kitchen.watchdog", "moodleclock.minute" },
     EveryTenMinutes = { "books.poll", "skilldecay.ten" },
-    OnTickEvenPaused = { "controller.paused" }, OnPostUIDraw = { "completionhud.draw", "zenmoodle.look" },
+    OnTickEvenPaused = { "controller.paused" }, OnPostUIDraw = { "zenmoodle.look" },
     OnPlayerDeath = { "controller.death", "hud.died", "rejoin.death" },
     OnFETick = { "rejoin.tick" }, OnConnectionStateChanged = { "rejoin.connection" }, OnServerWorkshopItems = { "rejoin.workshop" },
 }
@@ -300,7 +299,7 @@ eq(fnOf("rejoin.workshop"), Rejoin.workshopEvent, "rejoin.workshop")
 eq(fnOf("shelter.start"), require("SecondNature/Autopilot/Shelter").onStart, "shelter.start")
 -- What runs every frame or on input must recover on the next one, never rest for a minute.
 for _, id in ipairs({ "controller.update", "controller.paused", "rejoin.tick", "shelter.poll", "shelter.key", "hud.created",
-        "hud.died", "hud.started", "key:autopilot.hudKey", "key:autopilot.openWindow", "autocook.update", "skilldecay.update", "completionhud.draw", "zenmoodle.look",
+        "hud.died", "hud.started", "key:autopilot.hudKey", "key:autopilot.openWindow", "autocook.update", "skilldecay.update", "zenmoodle.look",
         "autocook.menu", "vehicle.menu", "world.menu", "item.menu" }) do
     local r = registrations["autopilot:" .. id]
     if not (r.opts and r.opts.rest == false) then error(id .. " must be registered with rest = false") end

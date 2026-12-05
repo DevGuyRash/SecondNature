@@ -23,7 +23,6 @@ function Feature.install()
     local Shelter = require "SecondNature/Autopilot/Shelter"
     local Kitchen = require "SecondNature/Autopilot/Kitchen"
     local Books = require "SecondNature/Autopilot/Books"
-    local CompletionHUD = require "SecondNature/Autopilot/CompletionHUD"
     local SkillsPane = require "SecondNature/Autopilot/SkillsPane"
     local SkillDecay = require "SecondNature/Autopilot/SkillDecay"
     local ZenMoodle = require "SecondNature/Autopilot/ZenMoodle"
@@ -43,7 +42,7 @@ function Feature.install()
     Shelter.install()
     Kitchen.install()
     Books.install()
-    if CompletionHUD.install then CompletionHUD.install() end
+    require("SecondNature/Core/UI/Toast").install()
 
     -- Game windows and tooltips.
     SkillsPane.install()

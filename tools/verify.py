@@ -146,7 +146,7 @@ OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
 FORMER_NAME = re.compile(r"loot\s?box", re.IGNORECASE)
 FORMER_NAME_PATHS = (ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Logistics", ROOT / "tests/logistics",
                      ROOT / "docs/modules/logistics", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI",
-                     ROOT / "tests/core/ui", ROOT / "tests/completion_hud.lua")
+                     ROOT / "tests/core/ui")
 
 
 def former_names(evidence: Path) -> dict:
@@ -420,7 +420,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("progress-contracts", "progress.lua"),
                          ("skills-pane-contracts", "skills_pane.lua"), ("yoga-bar-contracts", "yoga_bar.lua"),
                          ("wellness-guide-contracts", "wellness.lua"), ("zen-moodle", "zen_moodle.lua"),
-                         ("completion-hud-contracts", "completion_hud.lua"), ("module-contract", "module_contract.lua"),
+                         ("module-contract", "module_contract.lua"),
                          ("consumable-contracts", "consumables.lua"), ("supply-policy-contracts", "supply_policy.lua"),
                          ("water-source-contracts", "water_sources.lua"), ("fluid-transfer-contracts", "fluid_transfers.lua"),
                          ("pain-policy", "pain_care.lua"), ("pain-supplies", "pain_supplies.lua"),
@@ -524,7 +524,6 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-wellness-guide", "wellness.lua"), ("native-zen-moodle", "zen_moodle.lua"),
                                      ("native-stock-skills-pane", "stock_skills_pane.lua"),
                                      ("native-stock-menu", "stock_menu.lua"),
-                                     ("native-completion-hud-contracts", "completion_hud.lua"),
                                      ("native-stock-queue-handoff", "stock_queue.lua"),
                                      ("native-stock-supply-loans", "stock_supply_loans.lua"),
                                      ("native-stock-care-ownership", "stock_care_ownership.lua"),

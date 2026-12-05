@@ -130,6 +130,8 @@ local function square(x, y, objects)
     function s:getX() return self.x end
     function s:getY() return self.y end
     function s:getZ() return 0 end
+    -- Ground to stand on (Roam.standable).
+    function s:getFloor() return {hasProperty=function() return false end} end
     function s:getObjects() return {size=function() return #(objects or {}) end, get=function(_, i) return objects[i + 1] end} end
     return s
 end
@@ -248,7 +250,32 @@ function ISContextMenu:addOption(name, target, callback, ...)
     self.options[#self.options + 1] = option
     return option
 end
-function ISContextMenu:getNew() local m = self:new(); menus[#menus + 1] = m; m.id = #menus; return m end
+function ISContextMenu:getNew(parent) local m = self:new(); menus[#menus + 1] = m; m.id, m.parent = #menus, parent; return m end
+-- The game's single-menu mode (a controller, or the option): a submenu gets one option per ancestor to go back to it, on top,
+-- added when the game first needs them (ISContextMenu:addDefaultOptions, as the installed ISContextMenu.lua has it).
+local singleMenu = false
+function ISContextMenu:isOptionSingleMenu() return singleMenu end
+function ISContextMenu:addOptionOnTop(name, target, callback, ...)
+    local option = self:addOption(name, target, callback, ...)
+    table.remove(self.options)
+    table.insert(self.options, 1, option)
+    return option
+end
+function ISContextMenu:getIndexForSubMenu(sub)
+    for index, option in ipairs(self.options) do if option.subOption and menus[option.subOption] == sub then return index end end
+    return -1
+end
+function ISContextMenu:addDefaultOptions()
+    if self.addedDefaultOptions then return end
+    self.addedDefaultOptions = true
+    if not self:isOptionSingleMenu() then return end
+    local ancestor, child = self.parent, self
+    while ancestor do
+        local index = ancestor:getIndexForSubMenu(child)
+        if index ~= -1 then self:addOptionOnTop(ancestor.options[index].name, self, function() end, ancestor).isDefaultOption = true end
+        child, ancestor = ancestor, ancestor.parent
+    end
+end
 function ISContextMenu.get() lastMenu = ISContextMenu:new(); return lastMenu end
 function ISContextMenu:addSubMenu(option, menu) option.subOption = menu.id end
 function ISContextMenu:getSubMenu(id) return menus[id] end
@@ -1184,6 +1211,8 @@ do
     local checked, optionsChecked = 0, 0
     local function walk(menu, where)
         local used = {}
+        -- (What the game adds when it draws the menu: the way back in single-menu mode.)
+        if menu.addDefaultOptions then menu:addDefaultOptions() end
         for _, option in ipairs(menu.options) do
             assert(option.iconTexture, where .. ": '" .. tostring(option.name) .. "' has no icon")
             -- A tier's picture is one moodle in a tint per tier: the tint is what differs.
@@ -1206,7 +1235,10 @@ do
         end
     end
     state.mode, state.away = "yoga", nil
+    -- (The survivor of the test before died: a live one has the menus.)
+    player.dead = false
     local here, far = at(10, 11), at(40, 40)
+    local before = checked
     -- Idle (beside Lifestyle's Wellness, and always at the bottom), running, Autopilot, cooking, on a mat.
     state.active = false
     Options.set("generalContextMenu", true)
@@ -1217,6 +1249,17 @@ do
     state.cooking = true; only(worldMenu({here}), "running cooking"); state.cooking = nil
     player.busy, state.active = false, false
     only(worldMenu({at(30, 30, "floors_rugs_01_52", "floors_rugs_01_53")}), "mat")
+    -- The same menus in the game's single-menu mode: the ways back the game adds carry icons too, none twice in a menu.
+    singleMenu = true
+    Options.set("generalContextMenu", true)
+    only(worldMenu({far}), "single idle")
+    Options.set("generalContextMenu", false)
+    player.busy, state.active = true, true
+    for _, mode in ipairs({"yoga", "recovery"}) do state.mode = mode; only(worldMenu({here}), "single running " .. mode) end
+    player.busy, state.active = false, false
+    only(worldMenu({at(30, 30, "floors_rugs_01_52", "floors_rugs_01_53")}), "single mat")
+    singleMenu = false
+    assert(checked - before >= 14, "the world menus were walked: " .. (checked - before))
     -- The window's own menus.
     state.active, state.mode = true, "recovery"
     local w = Window.open(player)

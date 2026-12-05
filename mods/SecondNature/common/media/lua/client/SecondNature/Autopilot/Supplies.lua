@@ -1,6 +1,8 @@
 require "ISUI/ISInventoryPaneContextMenu"
 require "TimedActions/ISInventoryTransferUtil"
 require "TimedActions/ISDropWorldItemAction"
+local State = require "SecondNature/Core/Data/State"
+require "SecondNature/Autopilot/Keys"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Diet = require "SecondNature/Autopilot/Diet"
 local WaterSources = require "SecondNature/Autopilot/WaterSources"
@@ -23,7 +25,7 @@ local function readingHistory(player, item)
         return data.literatureTitle, last and tonumber(last) or nil
     end
     local key = "item:" .. tostring(item:getID())
-    local history = player:getModData().AutoMindfulReadHistory
+    local history = State.get(player, "ReadHistory")
     return key, history and history[key] or nil
 end
 
@@ -857,9 +859,9 @@ end
 function Supplies.markRead(player, item)
     local data = item:hasModData() and item:getModData()
     if data and data.literatureTitle then return end
-    local saved = player:getModData()
-    saved.AutoMindfulReadHistory = saved.AutoMindfulReadHistory or {}
-    saved.AutoMindfulReadHistory["item:" .. tostring(item:getID())] = getGameTime():getNightsSurvived()
+    local history = State.get(player, "ReadHistory") or {}
+    history["item:" .. tostring(item:getID())] = getGameTime():getNightsSurvived()
+    State.set(player, "ReadHistory", history)
 end
 
 local function guardStorageAction(player, action, container)

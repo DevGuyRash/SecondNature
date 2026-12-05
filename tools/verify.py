@@ -226,7 +226,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     for name, script in (("scout-memory", "scout_memory.lua"),
                          ("lifestyle-care-journey", "lifestyle_care_journey.lua"),
                          ("lifestyle-restroom", "restroom_care.lua"), ("lifestyle-hygiene", "hygiene_care.lua"),
-                         ("ui-contracts", "ui.lua"), ("log-contracts", "log.lua"), ("regressions", "regressions.lua"), ("recovery-steward", "recovery_steward.lua"), ("first-aid", "first_aid.lua"), ("nutrition", "nutrition.lua"), ("food-hover", "food_hover.lua"), ("bag-park", "bag_park.lua"), ("spans", "spans.lua"), ("autocook", "autocook.lua"), ("rejoin", "rejoin.lua"), ("moodle-clock", "moodle_clock.lua"), ("care-menu", "care_menu.lua"), ("hud-regions", "hud_regions.lua"), ("hud", "hud.lua"), ("hud-studio", "hud_studio.lua"), ("skill-decay", "skill_decay.lua"), ("health-panel", "health_panel.lua"), ("countdowns", "countdowns.lua"), ("dressings", "dressings.lua"), ("boil", "boil.lua"), ("fire-fuel", "fire_fuel.lua"), ("no-lifestyle", "no_lifestyle.lua"), ("coexist", "coexist.lua"), ("kitchen", "kitchen.lua"), ("diet", "diet.lua"), ("diet-need", "diet_need.lua"), ("relief-end", "relief_end.lua"), ("decision-status", "decision_status.lua"), ("registry", "registry.lua"), ("reloading", "reloading.lua"), ("books", "books.lua"), ("firearms", "firearms.lua"), ("training-cycle", "training_cycle.lua"), ("plan-cycle", "plan_cycle.lua"), ("plans", "plans.lua"), ("exercise", "exercise.lua"), ("movement", "movement.lua"), ("saved", "saved.lua"), ("chores", "chores.lua"), ("craft-kit", "craft_kit.lua"), ("craft", "craft.lua"), ("mechanics", "mechanics.lua"), ("roaming", "roaming.lua"), ("stations-chores", "stations_chores.lua"), ("first-aid-practice", "first_aid_practice.lua"), ("stations-craft", "stations_craft.lua"),
+                         ("ui-contracts", "ui.lua"), ("log-contracts", "log.lua"), ("regressions", "regressions.lua"), ("recovery-steward", "recovery_steward.lua"), ("first-aid", "first_aid.lua"), ("nutrition", "nutrition.lua"), ("food-hover", "food_hover.lua"), ("bag-park", "bag_park.lua"), ("spans", "spans.lua"), ("autocook", "autocook.lua"), ("rejoin", "rejoin.lua"), ("moodle-clock", "moodle_clock.lua"), ("care-menu", "care_menu.lua"), ("hud-regions", "hud_regions.lua"), ("hud", "hud.lua"), ("hud-studio", "hud_studio.lua"), ("skill-decay", "skill_decay.lua"), ("health-panel", "health_panel.lua"), ("countdowns", "countdowns.lua"), ("dressings", "dressings.lua"), ("boil", "boil.lua"), ("fire-fuel", "fire_fuel.lua"), ("no-lifestyle", "no_lifestyle.lua"), ("coexist", "coexist.lua"), ("kitchen", "kitchen.lua"), ("diet", "diet.lua"), ("diet-need", "diet_need.lua"), ("relief-end", "relief_end.lua"), ("decision-status", "decision_status.lua"), ("registry", "registry.lua"), ("reloading", "reloading.lua"), ("books", "books.lua"), ("firearms", "firearms.lua"), ("training-cycle", "training_cycle.lua"), ("plan-cycle", "plan_cycle.lua"), ("plans", "plans.lua"), ("exercise", "exercise.lua"), ("movement", "movement.lua"), ("chores", "chores.lua"), ("craft-kit", "craft_kit.lua"), ("craft", "craft.lua"), ("mechanics", "mechanics.lua"), ("roaming", "roaming.lua"), ("stations-chores", "stations_chores.lua"), ("first-aid-practice", "first_aid_practice.lua"), ("stations-craft", "stations_craft.lua"),
                          ("training-scheduler-integration", "training_scheduler_integration.lua"),
                          ("tier-targets", "tier_targets.lua"), ("tier-options", "tier_options.lua"),
                          ("wellness-provider", "wellness_provider.lua"),
@@ -243,10 +243,10 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua")) + CORE_SUITES:
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("legacy-autopilot", "legacy_autopilot.lua")) + CORE_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
-                                  "core/data/settings.lua", "core/data/legacy.lua"):
+                                  "core/data/settings.lua", "core/data/legacy.lua", "legacy_autopilot.lua"):
             suite.append(str(game.expanduser().resolve() / "media"))
         elif game and reference_root and script == "hygiene_care.lua":
             suite.extend((str(game.expanduser().resolve() / "media"), str(reference_root)))
@@ -341,12 +341,13 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-nearby-contracts", "nearby.lua"),
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
-                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"))\
+                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"),
+                                     ("native-legacy-autopilot", "legacy_autopilot.lua"))\
                                      + tuple(("native-" + name, script) for name, script in CORE_SUITES) \
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "core/data/settings.lua", "core/data/legacy.lua") else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "core/data/settings.lua", "core/data/legacy.lua", "legacy_autopilot.lua") else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":

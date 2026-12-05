@@ -27,7 +27,7 @@ local function survivor(m,y)
     SandboxVars.Text={DividerMeditationNew=true}
     local p=T.playerNew()
     p.meditation,p.yoga,p.sitting=m or 6,{y or 0,0,100},not y
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     function p:getPrimaryHandItem() return nil end
     function p:getSecondaryHandItem() return nil end
     function p:getPainEffect() return 0 end
@@ -56,7 +56,7 @@ local function target(p,kind,tier,current)
     local status=C.status(p)
     local wanted=assert(status.tierGoal,status.message)
     assert(wanted.kind==kind and wanted.target==tier and wanted.current==current,status.message)
-    assert(status.active and not status.cycle and p.data.AutoMindfulLastCompleted=="yoga")
+    assert(status.active and not status.cycle and p.data.SecondNatureLastCompleted=="yoga")
 end
 local function untouched(p,a)
     assert(head(p)==a and p.nativeHead==a.action and a.begins==1 and not a.secondNatureOwner and not a.stopped and not a.cancelled)

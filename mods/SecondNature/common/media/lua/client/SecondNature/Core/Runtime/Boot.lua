@@ -5,6 +5,7 @@
 --                  its hooks taken out instead
 --   OnInitWorld    the world starts (before OnCreatePlayer and OnGameStart: IsoWorld.init fires it, the player is made
 --                  at the end of loading): Features.boot reads the switches and installs each module that is on
+--   OnInitGlobalModData  the world's mod data is loaded (after OnInitWorld): Data/Owner learns whether this is a new game
 --   OnGameStart    a new log session and each module's `gameStart` (its re-wraps, in the place this handler has); OnSave / OnDisconnect / OnMainMenuEnter flush it; EveryOneMinute writes what is due
 --   the clock's tick and the work scheduler's frame (OnTickEvenPaused, OnPostUIDraw) are subscribed by Features.boot
 -- Modules are declared by path; one whose Feature.lua is not in this build is skipped.
@@ -15,6 +16,8 @@ local Work = require "SecondNature/Core/Runtime/Work"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Settings = require "SecondNature/Core/Data/Settings"
 local Legacy = require "SecondNature/Core/Data/Legacy"
+local Owner = require "SecondNature/Core/Data/Owner"
+local State = require "SecondNature/Core/Data/State"
 
 local Boot = {}
 
@@ -89,6 +92,7 @@ function Boot.gameBoot()
 end
 
 function Boot.initWorld()
+    Owner.begin()
     Boot.declare()
     Settings.register(Boot.declarations())
     -- The former mods' settings and key bindings carry over before the switches are read.
@@ -120,14 +124,32 @@ function Boot.gameStart()
     end
 end
 
+-- OnInitGlobalModData comes after OnInitWorld, when the world's mod data is loaded, and says whether this is a new game
+-- (Data/Owner makes a new world id then, and keeps the saved one otherwise).
+function Boot.globalModData(isNewGame) Owner.begin(isNewGame == true) end
+
+-- Save, disconnect: the log, what the survivors keep (Data/State) and, on a server, the clock the world key is checked against.
+function Boot.flush()
+    Log.flush()
+    State.flush()
+    Owner.stamp()
+end
+
+-- Every minute: what the log has waiting, and the survivors' files that failed or waited too long.
+function Boot.minute()
+    Log.flushDue()
+    State.tick()
+end
+
 function Boot.install()
     Hooks.on("core", "OnGameBoot", Boot.gameBoot, "boot")
     Hooks.on("core", "OnInitWorld", Boot.initWorld, "world")
+    Hooks.on("core", "OnInitGlobalModData", Boot.globalModData, "world.data")
     Hooks.on("core", "OnGameStart", Boot.gameStart, "start")
-    Hooks.on("core", "OnSave", Log.flush, "log.save")
-    Hooks.on("core", "OnDisconnect", Log.flush, "log.disconnect")
+    Hooks.on("core", "OnSave", Boot.flush, "log.save")
+    Hooks.on("core", "OnDisconnect", Boot.flush, "log.disconnect")
     Hooks.on("core", "OnMainMenuEnter", Log.flush, "log.menu")
-    Hooks.on("core", "EveryOneMinute", Log.flushDue, "log.due")
+    Hooks.on("core", "EveryOneMinute", Boot.minute, "log.due")
     -- A loader that brings the mod in after the game has booted and a world is running (a server that does not list
     -- it) will not see those events again: boot now.
     local ok, player = pcall(function() return getSpecificPlayer and getSpecificPlayer(0) end)

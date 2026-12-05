@@ -36,7 +36,7 @@ local function survivor(rank)
     local p = T.playerNew()
     p.sitting, p.meditation, p.xp = true, rank, rank == 10 and 10000 or 0
     p.yoga = rank == 10 and {10, 0, 0} or {0, 0, 100}
-    p.data.AutoMindfulLastCompleted = "yoga"
+    p.data.SecondNatureLastCompleted = "yoga"
     function p:getPrimaryHandItem() return nil end
     function p:getSecondaryHandItem() return nil end
     function p:getPainEffect() return self.fixtureEffect or 0 end
@@ -52,7 +52,7 @@ end
 local function noTraining(p, expectedYoga, expectedMeditation)
     assert(count(p, "Yoga") == (expectedYoga or 0) and count(p, "Meditation") == (expectedMeditation or 0),
         "A recovery job must not practice without a useful current need")
-    assert(C.status(p).cycle == nil and p.data.AutoMindfulLastCompleted == "yoga",
+    assert(C.status(p).cycle == nil and p.data.SecondNatureLastCompleted == "yoga",
         "Native comfort effects must not mark a training turn complete")
 end
 local function awaitHead(p, kind, extra)

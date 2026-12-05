@@ -113,7 +113,7 @@ local function prepare(rank, stat, value, mode)
     function p:isTimedActionInstant() return false end
     function p:setMetabolicTarget() end
     function p:getEmitter() return {playSound=function() return 1 end,stopSound=noop,isPlaying=function() return true end} end
-    p.data.AutoMindfulLastCompleted="meditation" -- Yoga stays owed if survival care runs during Both
+    p.data.SecondNatureLastCompleted="meditation" -- Yoga stays owed if survival care runs during Both
     assert(C.start(p,mode or "recovery",false))
     return p
 end

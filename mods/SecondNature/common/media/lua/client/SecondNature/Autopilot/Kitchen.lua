@@ -8,7 +8,8 @@ local Options = require "SecondNature/Autopilot/Options"
 local Snap = require "SecondNature/Autopilot/Snapshot"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Storage = require "SecondNature/Autopilot/Storage"
-local Saved = require "SecondNature/Autopilot/Saved"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Diet = require "SecondNature/Autopilot/Diet"
@@ -394,9 +395,9 @@ end
 -- ------------------------------------------------------------------- ledger
 
 -- The stove a survivor lit and what is in it, kept across saves and Stop.
-function Kitchen.ledger(player) return player:getModData().AutoMindfulKitchen end
+function Kitchen.ledger(player) return State.get(player, "Kitchen") end
 
-local function write(player, entry) Saved.set(player, "AutoMindfulKitchen", entry) end
+local function write(player, entry) State.set(player, "Kitchen", entry) end
 -- Where the things being fetched were found; in memory only, like the soup's.
 local sources = {}
 Kitchen.write = write
@@ -572,9 +573,9 @@ function Kitchen.duty(player, state, now, walk)
         if entry.cooked and #entry.cooked > 0 and entry.reason ~= "drink" then
             -- Added to what is still waiting for the fridge, never in its place.
             local list, seen = {}, {}
-            for _, id in ipairs(player:getModData().AutoMindfulLeftovers or {}) do list[#list + 1], seen[id] = id, true end
+            for _, id in ipairs(State.get(player, "Leftovers") or {}) do list[#list + 1], seen[id] = id, true end
             for _, id in ipairs(entry.cooked) do if not seen[id] then list[#list + 1] = id end end
-            Saved.set(player, "AutoMindfulLeftovers", list)
+            State.set(player, "Leftovers", list)
         end
         -- Out and the stove off: free to be eaten.
         if state and state.rejected then for _, id in ipairs(ids(entry)) do state.rejected[id] = nil end end
@@ -764,7 +765,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
     end
     if freed < weight then return false end
     local list = {}
-    for _, record in ipairs(player:getModData().AutoMindfulSetAside or {}) do list[#list + 1] = record end
+    for _, record in ipairs(State.get(player, "SetAside") or {}) do list[#list + 1] = record end
     for _, item in ipairs(chosen) do
         list[#list + 1] = {id = item:getID(), x = targetSquare:getX(), y = targetSquare:getY(), z = targetSquare:getZ(), type = item:getFullType()}
     end
@@ -775,13 +776,13 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
         for _, item in ipairs(chosen) do transfer(player, item, inventory, target) end
     end)
     -- Not picked up again before the dish has had its chance to start.
-    if queued then Saved.set(player, "AutoMindfulSetAside", list); state.reclaimNext = getTimestampMs() + 120000 else state.pending = nil end
+    if queued then State.set(player, "SetAside", list); state.reclaimNext = getTimestampMs() + 120000 else state.pending = nil end
     return queued
 end
 
 -- What was set aside comes back once the kitchen is done, from where it was put.
 function Kitchen.reclaim(player, state, now)
-    local list = player:getModData().AutoMindfulSetAside
+    local list = State.get(player, "SetAside")
     if not list or #list == 0 or Kitchen.ledger(player) then return false end
     if state.reclaimNext and now < state.reclaimNext and state.reclaimNext - now <= Kitchen.policy.lookMs then return false end
     state.reclaimNext = now + Kitchen.policy.lookMs
@@ -816,11 +817,11 @@ function Kitchen.reclaim(player, state, now)
         end
     end
     if #take == 0 then
-        Saved.set(player, "AutoMindfulSetAside", #left > 0 and left or nil)
+        State.set(player, "SetAside", #left > 0 and left or nil)
         return false
     end
     -- Records stay until each item is really back: the next look drops those in the pockets.
-    Saved.set(player, "AutoMindfulSetAside", left)
+    State.set(player, "SetAside", left)
     if held(player, state, square) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Picking up what was set down for cooking.", function()
         if not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
@@ -1267,7 +1268,7 @@ end
 -- keeps, instead of spoiling in a pocket.
 function Kitchen.store(player, state, now)
     local data = player:getModData()
-    local list = data.AutoMindfulLeftovers
+    local list = State.get(player, "Leftovers")
     if not list or Kitchen.ledger(player) or Needs.due(player, "food") or Needs.diet(player) > 0 or not Options.cookMeals() then return false end
     local inventory, items = player:getInventory(), {}
     for _, id in ipairs(list) do
@@ -1276,7 +1277,7 @@ function Kitchen.store(player, state, now)
         if item and instanceof(item, "Food") and not item:isBurnt() and not item:isFrozen() and Fluids.harmless(item)
                 and not Grid.favorite(item) then items[#items + 1] = item end
     end
-    if #items == 0 then Saved.set(player, "AutoMindfulLeftovers", nil); return false end
+    if #items == 0 then State.set(player, "Leftovers", nil); return false end
     if state.storeNext and now < state.storeNext and state.storeNext - now <= Kitchen.policy.lookMs then return false end
     state.storeNext = now + Kitchen.policy.lookMs
     -- A fridge with room for all of it, otherwise a freezer: cooked food keeps there too.
@@ -1302,7 +1303,7 @@ function Kitchen.store(player, state, now)
             end
         end
     end)
-    if queued then Saved.set(player, "AutoMindfulLeftovers", nil) else state.pending = nil end
+    if queued then State.set(player, "Leftovers", nil) else state.pending = nil end
     return queued
 end
 

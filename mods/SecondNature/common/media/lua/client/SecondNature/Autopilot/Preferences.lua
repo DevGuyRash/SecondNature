@@ -4,9 +4,11 @@ local Options = require "SecondNature/Autopilot/Options"
 local Preferences = {}
 
 local function saved(player)
-    local data = player:getModData()
-    data.AutoMindfulPreferences = data.AutoMindfulPreferences or {}
-    return data.AutoMindfulPreferences
+    require "SecondNature/Autopilot/Keys"
+    local State = require "SecondNature/Core/Data/State"
+    local kept = State.get(player, "Preferences")
+    if kept == nil then kept = {}; State.set(player, "Preferences", kept) end
+    return kept
 end
 
 function Preferences.collectNearby(player)
@@ -40,47 +42,27 @@ function Preferences.setFolded(player, id, folded)
     data.folded[id] = folded and true or nil
 end
 
-local function file(player) return "AutoMindful/window-" .. tostring(player:getPlayerNum()) .. ".txt" end
+-- The window's place, in a file on this computer (Core/Data/Store: autopilot/window-<player number>), never character data.
+local Store = require "SecondNature/Core/Data/Store"
+local function file(player) return "autopilot/window-" .. string.format("%d", tonumber(tostring(player:getPlayerNum())) or 0) end
 
-local function integer(text, minimum)
-    local n = tonumber(text)
-    if n and n >= minimum and n <= 65535 then return math.floor(n + 0.5) end
+local function integer(value, minimum)
+    if type(value) == "number" and value >= minimum and value <= 65535 then return math.floor(value + 0.5) end
 end
 
--- Version 1 stored the old oversized window. Its position carries over; its
--- size does not, so nobody inherits a window shaped for the previous layout.
+-- Version 1 stored the old oversized window. Its position carried over; its size did not, so nobody inherits a window
+-- shaped for the previous layout (Data/Legacy keeps the position only).
 function Preferences.geometry(player)
-    if getFileReader then
-        local ok, line = pcall(function()
-            local reader = getFileReader(file(player), false)
-            if not reader then return nil end
-            local value = reader:readLine()
-            reader:close()
-            return value
-        end)
-        if ok and type(line) == "string" and #line < 80 then
-            local x, y, w, h, mini = line:match("^2 ([%d-]+) ([%d-]+) ([%d-]+) ([%d-]+) ([01])$")
-            if mini then
-                return {x=integer(x, -65535), y=integer(y, -65535), width=integer(w, 1), height=integer(h, 1), mini=mini == "1"}
-            end
-            x, y = line:match("^1 ([%d-]+) ([%d-]+) ")
-            if x then return {x=integer(x, -65535), y=integer(y, -65535)} end
-        end
-    end
-    return {}
+    local ok, value = pcall(Store.load, file(player))
+    if not ok or type(value) ~= "table" then return {} end
+    local out = {x = integer(value.x, -65535), y = integer(value.y, -65535), width = integer(value.width, 1), height = integer(value.height, 1)}
+    if value.mini ~= nil then out.mini = value.mini == true end
+    return out
 end
 
 function Preferences.saveGeometry(player, geometry)
-    if not getFileWriter then return false end
-    local function field(n) return n and string.format("%d", n) or "-" end
-    local ok, done = pcall(function()
-        local writer = getFileWriter(file(player), true, false)
-        if not writer then return false end
-        writer:write(table.concat({"2", field(geometry.x), field(geometry.y), field(geometry.width), field(geometry.height),
-            geometry.mini and "1" or "0"}, " ") .. "\n")
-        writer:close()
-        return true
-    end)
+    local ok, done = pcall(Store.save, file(player), {x = geometry.x, y = geometry.y, width = geometry.width,
+        height = geometry.height, mini = geometry.mini and true or false})
     return ok and done == true
 end
 

@@ -1,5 +1,5 @@
 -- What an activity changed, written down before it changed it, so that everything can be
--- put back after a stop, a quit, a load or a rejoin. Kept with the survivor (Saved.set),
+-- put back after a stop, a quit, a load or a rejoin. Kept with the survivor (State.set),
 -- under one key:
 --
 --   {v = 1,
@@ -11,11 +11,12 @@
 -- Only numbers, strings and booleans are kept: containers as {x, y, z, suffix} (the
 -- identity ScoutMemory.storageSuffix gives a shelf), carried bags as {bag = itemId},
 -- an item lying on the ground as {floor = {x, y, z, offX, offY, offZ}}.
-local Saved = require "SecondNature/Autopilot/Saved"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 
 local Receipt = {}
-Receipt.key = "AutoMindfulReceipt"
+Receipt.key = Keys.Receipt
 Receipt.version = 1
 
 local function empty() return {v = Receipt.version, receipts = {}, loans = {}} end
@@ -43,7 +44,7 @@ Receipt.plain = plain
 
 -- Everything saved, or a fresh table. Never nil, never another version's layout.
 function Receipt.read(player)
-    local data = player:getModData()[Receipt.key]
+    local data = State.get(player, "Receipt")
     if type(data) ~= "table" or data.v ~= Receipt.version then return empty() end
     if type(data.receipts) ~= "table" then data.receipts = {} end
     if type(data.loans) ~= "table" then data.loans = {} end
@@ -54,8 +55,8 @@ local function write(player, data)
     local nothing = true
     for _ in pairs(data.receipts) do nothing = false; break end
     if nothing and #data.loans == 0 then data = nil end
-    -- A table changed in place is still news: Saved.set sends it.
-    Saved.set(player, Receipt.key, data)
+    -- A table changed in place is still news: State.set files it.
+    State.set(player, "Receipt", data)
 end
 
 -- Records what an activity has changed so far. Called before the first change and after
@@ -80,7 +81,7 @@ end
 
 -- Whether anything is owed: a receipt of an activity (or this one), or a loan.
 function Receipt.owed(player, activity)
-    local data = player:getModData()[Receipt.key]
+    local data = State.get(player, "Receipt")
     if type(data) ~= "table" or data.v ~= Receipt.version then return false end
     if activity then return type(data.receipts) == "table" and data.receipts[activity] ~= nil end
     if type(data.receipts) == "table" then
@@ -91,7 +92,7 @@ end
 
 -- The survivor died: nothing of this can be put back.
 function Receipt.forget(player)
-    Saved.set(player, Receipt.key, nil)
+    State.set(player, "Receipt", nil)
 end
 
 -- ------------------------------------------------------------------ loans

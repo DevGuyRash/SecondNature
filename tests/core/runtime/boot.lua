@@ -5,7 +5,7 @@ local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/
 S.game()
 local eq, check = S.eq, S.check
 local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
-    "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
+    "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
 
 -- A fresh runtime, an optional world already running, and the declarations the test offers by path.
 local function runtime(offered, world)
@@ -41,7 +41,7 @@ end
 -- Loading the entry file subscribes the runtime's own events and nothing else, and loads no module.
 local game, Log, calls = runtime({ Autopilot = feature("autopilot") })
 require "SecondNature"
-local once = { OnGameBoot = 1, OnInitWorld = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
+local once = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1 }
 for _, name in ipairs(EVENTS) do eq(game.count(name), once[name] or 0, "the entry file subscribes " .. name) end
 eq(package.loaded["SecondNature/Autopilot/Feature"], nil, "no module is loaded at load")
@@ -87,13 +87,34 @@ eq(installed, 1, "the next world does not install again")
 game.fire("OnGameStart")
 eq(#calls.session, 1, "a new log session at game start")
 check(calls.session[1]:find("^Second Nature "), "headed with the mod's name")
+-- What the survivors keep is written on save and disconnect and retried every minute; the world's key learns of a new game.
+local State, Owner = require "SecondNature/Core/Data/State", require "SecondNature/Core/Data/Owner"
+local kept = { flush = 0, tick = 0, stamp = 0, began = {} }
+local flush, tick, stamp, begin = State.flush, State.tick, Owner.stamp, Owner.begin
+State.flush = function(...) kept.flush = kept.flush + 1 return flush(...) end
+State.tick = function(...) kept.tick = kept.tick + 1 return tick(...) end
+Owner.stamp = function(...) kept.stamp = kept.stamp + 1 return stamp(...) end
+Owner.begin = function(new) kept.began[#kept.began + 1] = tostring(new) return begin(new) end
+game.fire("OnInitGlobalModData", true)
+eq(kept.began[#kept.began], "true", "the world's mod data loaded: Owner is told it is a new game")
+game.fire("OnInitGlobalModData", false)
+eq(kept.began[#kept.began], "false", "or not")
+game.fire("OnInitWorld")
+eq(kept.began[#kept.began], "nil", "a world starting makes it forget what it learned")
 local before = calls.flush
+game.fire("OnSave")
+eq(kept.flush + kept.stamp, 2, "save writes the survivors' file and stamps the server clock")
+game.fire("OnDisconnect")
+eq(kept.flush + kept.stamp, 4, "so does disconnecting")
+kept.flush, kept.stamp = 0, 0
+before = calls.flush
 game.fire("OnSave")
 game.fire("OnDisconnect")
 game.fire("OnMainMenuEnter")
 eq(calls.flush - before, 3, "flushed on save, disconnect and the main menu")
 game.fire("EveryOneMinute")
 eq(calls.due, 1, "what is due is written every minute")
+eq(kept.tick, 1, "and the survivors' files are looked after")
 
 -- A switch that says off keeps the module from booting and installing; the menu hooks are taken out.
 game, Log, calls = runtime({ Autopilot = feature("autopilot") })

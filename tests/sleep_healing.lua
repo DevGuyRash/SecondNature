@@ -202,7 +202,7 @@ print("PASS confirmed meal then exact native painkiller receipt before admissibl
 do
     local p=new(3)
     p.panicMoodle,p.values.PANIC=1,6
-    p.data.AutoMindfulLastCompleted="yoga"
+    p.data.SecondNatureLastCompleted="yoga"
     start(p,"meditation")
     local meditation=await(p,"Meditation")
     assert(C.status(p).phase=="practice-care" and C.status(p).cycle.skills.meditation.started==0 and not p.nativeSleep)

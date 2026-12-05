@@ -202,7 +202,7 @@ test("a stock vitamin action waits normally, changes fatigue, and leaves analges
     local a=p.queue[1]; native(a)
     assert(a.Type=="ISTakePillAction" and a.item==vitamin and a:isValid())
     assert(not tickPain(p,state,0) and not PainCare.queue(p,state,bottle,0))
-    assert(p.data.AutoMindfulPainCare.phase=="initial")
+    assert(p.data.SecondNaturePainCare.phase=="initial")
     a:start(); a:perform()
     assert(a:complete())
     assert(#p.queue==0 and vitamin.uses==9 and p.fatigue==0 and p.netEffect==0 and p.doseCalls==0)
@@ -222,12 +222,12 @@ test("an exact stock MP pill can confirm after a foreign successor, then only re
     assert(p.queue[1]==successor and p.doseCalls==0 and bottle.uses==10)
     assert(not tickPain(p,state,250))
     PainCare.detach(p,state,250)
-    assert(not tickPain(p,state,750) and p.data.AutoMindfulPainCare.phase=="submitted")
+    assert(not tickPain(p,state,750) and p.data.SecondNaturePainCare.phase=="submitted")
     client,server=false,true
     assert(a:complete())
     client,server=true,false
     p.netEffect,p.netDelta=p.pendingEffect,.45
-    assert(not tickPain(p,state,1000) and p.data.AutoMindfulPainCare.phase=="active")
+    assert(not tickPain(p,state,1000) and p.data.SecondNaturePainCare.phase=="active")
     assert(p.queue[1]==successor and not successor.secondNatureOwner and p.doseCalls==1 and bottle.uses==9)
     p.queue={}
     p.netEffect,p.netDelta=-.2,.45

@@ -1,41 +1,24 @@
 -- Which skills Autopilot may train when it has nothing else to do, and up to which level. Nothing is on until
--- the player ticks it. Kept in a client file (one line per skill: "reloading=7"), not in character data, so a
+-- the player ticks it. Kept in a client file (Core/Data/Store, skill id to level), not in character data, so a
 -- server never sees it. Only activities that are safe to run unattended are offered.
+local Store = require "SecondNature/Core/Data/Store"
 local IdleTraining = {}
 
-IdleTraining.file = "AutoMindful/idle-training.txt"
+IdleTraining.file = "autopilot/idle-training"
 local goals -- skill id -> goal level, read once
 
 local function load()
     goals = {}
-    if not getFileReader then return end
-    pcall(function()
-        local reader = getFileReader(IdleTraining.file, false)
-        if not reader then return end
-        -- A few dozen lines at most: a reader that never ends cannot hold the game.
-        for _ = 1, 64 do
-            local line = reader:readLine()
-            if not line then break end
-            local id, goal = tostring(line):match("^(%w+)=(%d+)$")
-            goal = tonumber(goal)
-            if id and goal and goal >= 1 and goal <= 10 then goals[id] = goal end
-        end
-        reader:close()
-    end)
+    local ok, value = pcall(Store.load, IdleTraining.file)
+    if not ok or type(value) ~= "table" then return end
+    for id, goal in pairs(value) do
+        if type(id) == "string" and type(goal) == "number" and goal >= 1 and goal <= 10 and goal == math.floor(goal) then goals[id] = goal end
+    end
 end
 
 local function save()
-    if not getFileWriter then return false end
-    local lines = {}
-    for id, goal in pairs(goals) do lines[#lines + 1] = id .. "=" .. goal end
-    table.sort(lines)
-    local ok = pcall(function()
-        local writer = getFileWriter(IdleTraining.file, true, false)
-        if not writer then return end
-        writer:write(table.concat(lines, "\n") .. (#lines > 0 and "\n" or ""))
-        writer:close()
-    end)
-    return ok
+    local ok, done = pcall(Store.save, IdleTraining.file, goals)
+    return ok and done == true
 end
 
 -- The level to train it to in idle time, or 0 when it is off.

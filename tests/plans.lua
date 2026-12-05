@@ -25,6 +25,7 @@ Perks.Reloading = {name = "Reloading", getName = function() return "Reloading" e
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
 
+local Store = require "SecondNature/Core/Data/Store"
 -- The client file the idle list lives in: a table of lines, read back as the game's reader does (nil at the end).
 local files = {}
 function getFileReader(name)
@@ -450,13 +451,15 @@ test("idle training runs after everything else Autopilot does with idle time, an
     reset()
     IdleTraining.set("yoga", 4)
     IdleTraining.set("reloading", 6)
-    assert(files["AutoMindful/idle-training.txt"] == "reloading=6\nyoga=4\n", tostring(files["AutoMindful/idle-training.txt"]))
+    local kept = Store.load("autopilot/idle-training")
+    assert(kept.reloading == 6 and kept.yoga == 4, "the goals are in the client file")
     IdleTraining.reload()
     assert(IdleTraining.goal("yoga") == 4 and IdleTraining.goal("reloading") == 6 and IdleTraining.goal("meditation") == 0)
     local chosen = IdleTraining.chosen()
     assert(#chosen == 2 and chosen[1].id == "yoga" and chosen[2].id == "reloading", "in the registry's order, not the file's")
     IdleTraining.set("yoga", 0)
-    assert(files["AutoMindful/idle-training.txt"] == "reloading=6\n", "off removes the line")
+    local left = Store.load("autopilot/idle-training")
+    assert(left.reloading == 6 and left.yoga == nil, "off removes the line")
 end)
 
 test("a survivor who is away with everything met trains the skill ticked for idle time up to its own goal, then it stops quietly", function()

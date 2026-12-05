@@ -7,6 +7,8 @@
 -- every row says what it does. Places are worked out by hand from the window's
 -- layout (500 x 640, 16 px text, 7 px a letter in these doubles).
 local D = loadTest and loadTest("hud_doubles.lua") or assert(loadfile("tests/hud_doubles.lua"))()
+local Store = require "SecondNature/Core/Data/Store"
+local function hudFile(n) return Store.load("autopilot/hud-" .. (n or 0)) or {} end
 local player, close = D.player, D.close
 -- The mod's options have their own tests: the HUD key unset here.
 package.loaded["SecondNature/Autopilot/Options"] = {hudKey = function() return 0 end}
@@ -63,10 +65,10 @@ do
     studio:onMouseDown(183 + 251 * 0.5, screenY(width, 10))
     studio:update()
     -- Live while dragged, written to the file only when let go.
-    assert(HudSettings.get(0, "width") == 380 and not (D.files["AutoMindful/hud-0.txt"] or ""):find("width=380", 1, true))
+    assert(HudSettings.get(0, "width") == 380 and hudFile().width ~= 380)
     D.button = false
     studio:onMouseUp(183 + 251 * 0.5, screenY(width, 10))
-    assert(HudSettings.get(0, "width") == 380 and D.files["AutoMindful/hud-0.txt"]:find("width=380", 1, true))
+    assert(HudSettings.get(0, "width") == 380 and hudFile().width == 380)
     Hud.panels[0].vitals.nextRefresh = 0; Hud.panels[0].vitals:update()
     assert(Hud.panels[0].vitals.width == 380)
     -- Every row says what it does, and what its default is.
@@ -133,21 +135,21 @@ do
     hunger("75%", 0.75)
     selectNeeds("Up (empty is fine)")
     hunger("25%", 0.25)
-    assert(D.files["AutoMindful/hud-0.txt"]:find("needs=need\n", 1, true))
+    assert(hudFile().needs == "need")
     HudSettings.forget()
     hunger("25%", 0.25)
     selectNeeds("Down (full is fine)")
     hunger("75%", 0.75)
-    assert(D.files["AutoMindful/hud-0.txt"]:find("needs=left\n", 1, true))
+    assert(hudFile().needs == "left")
     selectNeeds("Per stat")
     hunger("75%", 0.75)
-    assert(not D.files["AutoMindful/hud-0.txt"]:find("needs=", 1, true))
+    assert(hudFile().needs == nil)
     selectNeeds("Up (empty is fine)")
     frame()
     studio:onRightMouseUp(100, screenY(needsRow(), 6))
     HudSettings.forget()
     hunger("75%", 0.75)
-    assert(not D.files["AutoMindful/hud-0.txt"]:find("needs=", 1, true))
+    assert(hudFile().needs == nil)
     studio.scroll, D.values.Hunger = 0, 0.3
 end
 

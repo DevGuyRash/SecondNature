@@ -22,7 +22,7 @@
 -- What it does. A round walks, shoes on, to a clear square beside the glass the player chose (right-click it) or the nearest the game
 -- left within the search radius; only there it takes the socks and shoes off (broken footwear stays on: it protects nothing and the
 -- game will not put it back on), steps onto the glass and takes glass out with tweezers, one foot at a time, nothing else between.
--- The round is its own record (AutoMindfulGlassRound), not the plan's receipt, and it alone ends it: GlassLoop.tick runs at the top
+-- The round is its own record (GlassRound), not the plan's receipt, and it alone ends it: GlassLoop.tick runs at the top
 -- of every Controller update, before any guard or care break, and on any stop (Stop, a load, health at the threshold, danger of any
 -- level, the player away, an infected wound, another wound bleeding, a critical thirst or hunger, the next First Aid book due, the
 -- glass out of reach, the setting off, the round broken off) it owns the survivor until its one way out is done: the shoes and socks
@@ -39,13 +39,14 @@ local Options = require "SecondNature/Autopilot/Options"
 local Presence = require "SecondNature/Autopilot/Presence"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Roam = require "SecondNature/Autopilot/Roam"
-local Saved = require "SecondNature/Autopilot/Saved"
+local State = require "SecondNature/Core/Data/State"
+local Keys = require "SecondNature/Autopilot/Keys"
 local Storage = require "SecondNature/Autopilot/Storage"
 
 local GlassLoop = {}
 GlassLoop.id = "firstaid"
--- The chosen glass, and the round under way (both kept with the survivor by Saved, never sent).
-GlassLoop.key, GlassLoop.roundKey = "AutoMindfulGlass", "AutoMindfulGlassRound"
+-- The chosen glass, and the round under way (both kept with the survivor by State, never sent).
+GlassLoop.key, GlassLoop.roundKey = Keys.Glass, Keys.GlassRound
 -- A round starts only this far above the stop (capped at 100), so its dressings are not spent on a pull or two.
 GlassLoop.startMargin = 10
 -- How long the approach may take, how long the first cut may take to arrive (a server sends it), and the wait before a refused
@@ -82,7 +83,7 @@ function GlassLoop.round(player)
     local round = player:getModData()[GlassLoop.roundKey]
     return type(round) == "table" and round or nil
 end
-local function save(player, round) Saved.set(player, GlassLoop.roundKey, round) end
+local function save(player, round) State.set(player, "GlassRound", round) end
 
 -- The feet are the round's while it exists: Autopilot's first aid leaves them to it (Recovery.firstAid).
 function GlassLoop.holds(player, part) return isFoot(part) and GlassLoop.round(player) ~= nil end
@@ -114,13 +115,13 @@ function GlassLoop.chosen(player)
 end
 
 function GlassLoop.pick(player, square)
-    Saved.set(player, GlassLoop.key, spotOf(square))
+    State.set(player, "Glass", spotOf(square))
     GlassLoop.seen = nil
     Log.event(player, "glass.chosen", "x", square:getX(), "y", square:getY(), "z", square:getZ())
 end
 
 function GlassLoop.forget(player)
-    Saved.set(player, GlassLoop.key, nil)
+    State.set(player, "Glass", nil)
     GlassLoop.seen = nil
     Log.event(player, "glass.forgotten")
 end

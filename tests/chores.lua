@@ -328,12 +328,12 @@ test("a patch sewn before a quit is unpicked when the game is loaded again, from
         for key, item in pairs(value) do out[key] = copy(item) end
         return out
     end
-    local saved = copy(p:getModData().AutoMindfulReceipt)
+    local saved = copy(p:getModData().SecondNatureReceipt)
     local after = survivor()
     after.inventory = p.inventory
     after.xpOf = p.xpOf
     T.player = after
-    after.data.AutoMindfulReceipt = saved
+    after.data.SecondNatureReceipt = saved
     Options.resumeRecovery = function() return false end
     for _ = 1, 200 do
         T.now = T.now + 250

@@ -215,7 +215,7 @@ do
     T.tick(p,false)
     assert(queued(p)[1]==takesVitamin and p.nativeHead==takesVitamin.action and not takesVitamin.stopped
         and not takesVitamin.secondNatureOwner and p.pillRequests==0)
-    assert(p.data.AutoMindfulPainCare.phase=="initial","Plain vitamins are not an ambiguous analgesic episode")
+    assert(p.data.SecondNaturePainCare.phase=="initial","Plain vitamins are not an ambiguous analgesic episode")
     takesVitamin:perform()
     local action=nextPill(p)
     assert(action.item==bottle and p.pillRequests==1 and p.doses==0 and vitamin.uses==4)
@@ -244,16 +244,16 @@ for _,timing in ipairs({"immediate","delayed","too late"}) do
     assert(p.pillRequests==1)
     if timing=="delayed" then
         for _=1,2 do T.tick(p,false) end
-        assert(p.doses==0 and p.data.AutoMindfulPainCare.phase=="submitted")
+        assert(p.doses==0 and p.data.SecondNaturePainCare.phase=="submitted")
         p.pendingPainReceipt()
         T.tick(p,false)
     elseif timing=="too late" then
         for _=1,9 do T.tick(p,false) end
-        assert(p.data.AutoMindfulPainCare.phase=="uncertain","The detached receipt has the same acknowledgement deadline")
+        assert(p.data.SecondNaturePainCare.phase=="uncertain","The detached receipt has the same acknowledgement deadline")
         p.pendingPainReceipt()
         T.tick(p,false)
     end
-    assert(p.data.AutoMindfulPainCare.phase==(timing=="too late" and "uncertain" or "active"))
+    assert(p.data.SecondNaturePainCare.phase==(timing=="too late" and "uncertain" or "active"))
     assert(p.doses==1 and p.pillRequests==1 and bottle.uses==4 and not foreign.stopped)
     foreign:perform()
     assert(queued(p)[1]==child and p.nativeHead==child.action and child.begins==1 and not child.stopped)

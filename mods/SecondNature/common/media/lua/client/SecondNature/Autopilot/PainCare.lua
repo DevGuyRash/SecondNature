@@ -31,8 +31,10 @@ end
 local function guard(player)
     local ok, md = pcall(function() return player:getModData() end)
     if not ok or type(md) ~= "table" then return nil end
-    if md.AutoMindfulPainCare == nil then md.AutoMindfulPainCare = {attempted=false} end
-    local g = md.AutoMindfulPainCare
+    require "SecondNature/Autopilot/Keys"
+    local State = require "SecondNature/Core/Data/State"
+    if State.get(player, "PainCare") == nil then State.set(player, "PainCare", {attempted=false}) end
+    local g = State.get(player, "PainCare")
     if type(g) ~= "table" then return nil end
     if g.phase == nil then
         -- Old versions did not persist whether the attempt genuinely applied.

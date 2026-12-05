@@ -20,7 +20,7 @@ local function player(mode)
     p.sitting,p.meditation,p.yoga=true,6,{4,0,100}
     p.values.HUNGER,p.hungerMoodle,p.values.BOREDOM=.8,4,38
     p.nativeMeditationBoredomLimit=32
-    p.data.AutoMindfulLastCompleted="meditation"
+    p.data.SecondNatureLastCompleted="meditation"
     function p:getPrimaryHandItem() return nil end
     function p:getSecondaryHandItem() return nil end
     function p:getBodyDamage()

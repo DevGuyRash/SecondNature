@@ -14,6 +14,7 @@
 --
 -- Never decides how to pause or walk itself: the Controller's parts do (Shelter.bind).
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Store = require "SecondNature/Core/Data/Store"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Banner = require "SecondNature/Autopilot/ShelterBanner"
 local Danger = require "SecondNature/Autopilot/Danger"
@@ -41,7 +42,7 @@ Shelter.quietMs = {still = 10000, moving = 60000, outdoor = 60000}
 Shelter.finishMs = 2500
 Shelter.hideTiles = 6
 -- What a logged-off survivor leaves for the next load: a client file, never the survivor's mod data.
-Shelter.file = "AutoMindful/shelter.txt"
+Shelter.file = "autopilot/shelter"
 
 local mind = {}
 local function mine(player)
@@ -214,31 +215,22 @@ local function doing(state)
     return "looking after the survivor"
 end
 
--- One key=value a line. Values never hold a line break.
+-- Core/Data/Store: key to text. Values never hold a line break.
 function Shelter.saveNote(note)
-    return read(function()
-        local writer = getFileWriter(Shelter.file, true, false)
-        if not writer then return false end
-        for _, key in ipairs({"who", "at", "why", "doing"}) do
-            if note[key] and note[key] ~= "" then writer:write(key .. "=" .. tostring(note[key]):gsub("[\r\n]", " ") .. "\n") end
-        end
-        writer:close()
-        return true
-    end, false)
+    local out = {}
+    for _, key in ipairs({"who", "at", "why", "doing"}) do
+        if note[key] and note[key] ~= "" then out[key] = (tostring(note[key]):gsub("[\r\n]", " ")) end
+    end
+    return read(function() return Store.save(Shelter.file, out) == true end, false)
 end
 
 function Shelter.loadNote()
     local note, any = {}, false
     read(function()
-        local reader = getFileReader(Shelter.file, false)
-        if not reader then return end
-        local line = reader:readLine()
-        while line do
-            local key, value = line:match("^(%w+)=(.*)$")
-            if key then note[key], any = value, true end
-            line = reader:readLine()
+        local value = Store.load(Shelter.file)
+        for key, text in pairs(type(value) == "table" and value or {}) do
+            if type(key) == "string" and key:match("^%w+$") then note[key], any = tostring(text), true end
         end
-        reader:close()
     end)
     return any and note or nil
 end
@@ -430,10 +422,7 @@ function Shelter.poll(player)
     local note = Shelter.loadNote()
     if not note then return end
     -- Read once, whoever it was for.
-    read(function()
-        local writer = getFileWriter(Shelter.file, true, false)
-        if writer then writer:close() end
-    end)
+    read(function() Store.save(Shelter.file, {}) end)
     local name = survivorName(player)
     if note.who and name and note.who ~= name then return end
     local text = Shelter.noteText(note)

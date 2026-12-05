@@ -161,7 +161,7 @@ local function skillCounters()
 end
 
 local function newCycle(player)
-    local last = player:getModData().AutoMindfulLastCompleted
+    local last = require("SecondNature/Core/Data/State").get(player, "LastCompleted")
     if not Registry.practiceClass(last) then last=nil end
     return {policy=currentCyclePolicy(player), lastCompleted=last, gates={},
         skills={meditation=skillCounters(), yoga=skillCounters()}}
@@ -179,7 +179,7 @@ local function completeTurn(player,state,kind)
     cycle.lastCompleted=completed
     cycle.cooperativeKind,cycle.cooperativeTurns=nil,nil
     setCycleDebt(cycle,owed)
-    player:getModData().AutoMindfulLastCompleted=completed
+    require("SecondNature/Core/Data/State").set(player, "LastCompleted", completed)
 end
 
 local function noteCycle(state, reason, preferred, selected)
@@ -6858,8 +6858,18 @@ end
 local bagsLoaded, receiptsLoaded = {}, {}
 
 local function onPlayerUpdate(player)
-    -- What was kept in the client file comes back first, before anything reads it.
-    if not receiptsLoaded[player] and player:isLocalPlayer() then require("SecondNature/Autopilot/Saved").restore(player) end
+    -- What was kept in the client file comes back first, before anything reads it: the values (Core/Data/State) and, on the
+    -- first load of this version, what the former names kept (Core/Data/Legacy). On a server the account name can arrive
+    -- after the player: until the file is in, the mod data (the server's copy) is what is read, and what is owed is looked
+    -- at again the moment the file comes.
+    local owedCheck = false
+    if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
+        require "SecondNature/Autopilot/Keys"
+        local ready = require("SecondNature/Core/Data/State").restore(player)
+            and require("SecondNature/Core/Data/Legacy").character(player)
+        owedCheck = receiptsLoaded[player] == nil or ready
+        receiptsLoaded[player] = ready and true or "late"
+    end
     -- Bags set down before a reload still go back on, and stay safe meanwhile.
     if not bagsLoaded[player] and player:isLocalPlayer() then
         bagsLoaded[player] = true
@@ -6867,10 +6877,7 @@ local function onPlayerUpdate(player)
         if receipt then stateFor(player).bagPark = receipt end
     end
     -- What an activity changed before a load is owed first, before any job resumes.
-    if not receiptsLoaded[player] and player:isLocalPlayer() then
-        receiptsLoaded[player] = true
-        if Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
-    end
+    if owedCheck and Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
     local state = states[player]
     if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
     -- (Read again: carrying on may have just made the state.)

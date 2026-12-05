@@ -239,8 +239,10 @@ end
 
 function Settings.onKey(id, fn, opts)
     local entry = entries[id]
-    if not entry or entry.kind ~= "key" or type(fn) ~= "function" then return false end
+    -- (The page may not be built yet when a module installs: the key is looked up when it is pressed.)
+    if (entry and entry.kind ~= "key") or type(fn) ~= "function" then return false end
     local module = id:match("^([^.]+)%.")
+    if not module then return false end
     Hooks.on(module, "OnKeyPressed", function(key)
         if not key or key == 0 or typing() then return end
         local code = opts and opts.key and opts.key() or Settings.key(id)
@@ -329,13 +331,14 @@ function Settings.register(decls)
         sections[#sections + 1] = list
     end
     if not owner then return end
-    if owner.data == nil or #owner.data == 0 then
+    -- (The titles and descriptions are only text on the page.)
+    if owner.addDescription and (owner.data == nil or #owner.data == 0) then
         owner:addDescription("Each part of Second Nature can be switched off completely. A change here applies to the next world you load.")
     end
     for _, entry in ipairs(switches) do build(owner, entry) end
     for index, decl in ipairs(fresh) do
-        owner:addTitle(decl.title or decl.id)
-        if type(decl.about) == "string" then owner:addDescription(decl.about) end
+        if owner.addTitle then owner:addTitle(decl.title or decl.id) end
+        if owner.addDescription and type(decl.about) == "string" then owner:addDescription(decl.about) end
         for _, entry in ipairs(sections[index]) do build(owner, entry) end
     end
 end

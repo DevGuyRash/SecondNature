@@ -59,7 +59,7 @@ local function fixture(pain)
     end
     function f:receipt(now) return P.receipt(p,self.state,now) end
     function f:effect(timer,delta) p.effect,p.delta=timer,delta end
-    function f:phase() return p.md.AutoMindfulPainCare.phase end
+    function f:phase() return p.md.SecondNaturePainCare.phase end
     return f
 end
 
@@ -210,7 +210,7 @@ test("stale, invalid, or rewound samples do not establish wear-off",function()
     f.p.sedative=-.02; assert(f:tick(4100) and f:queue(4100))
 end)
 test("legacy attempted latch stays conservative until a newly observed clear interval",function()
-    local f=fixture(18); f.p.md.AutoMindfulPainCare={attempted=true}
+    local f=fixture(18); f.p.md.SecondNaturePainCare={attempted=true}
     assert(not f:tick(0) and f:phase()=="legacy")
     for t=1000,35000,1000 do f.p.pain=10; assert(not f:tick(t)) end
     f.p.pain=6
@@ -219,7 +219,7 @@ test("legacy attempted latch stays conservative until a newly observed clear int
     assert(f:tick(67000) and f:queue(67000))
 end)
 test("legacy latch can recover only after an observed paired effect actually wears off",function()
-    local f=fixture(23); f.p.md.AutoMindfulPainCare={attempted=true}
+    local f=fixture(23); f.p.md.SecondNaturePainCare={attempted=true}
     f:effect(5400,0); assert(not f:tick(0) and f:phase()=="legacy")
     f:effect(0,0); assert(not f:tick(1000) and not f:tick(2000) and f:phase()=="legacy")
     f:effect(5400,.45); assert(not f:tick(3000) and f:phase()=="active")
@@ -227,7 +227,7 @@ test("legacy latch can recover only after an observed paired effect actually wea
     f:effect(-.02,0); assert(not f:tick(5000) and f:tick(6000) and f:queue(6000))
 end)
 test("concurrent foreign pill prevents a legacy observation from unlocking retries",function()
-    local f=fixture(23); f.p.md.AutoMindfulPainCare={attempted=true}
+    local f=fixture(23); f.p.md.SecondNaturePainCare={attempted=true}
     f.q.queue={{Type="ISTakePillAction"}}
     f:effect(5400,.45); assert(not f:tick(0) and f:phase()=="uncertain")
     f.q.queue={}; f:effect(0,0)

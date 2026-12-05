@@ -498,12 +498,12 @@ do
 end
 do
     local p=survivor()
-    p.data.AutoMindfulRecovery=true
+    p.data.SecondNatureRecovery=true
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(p) end
     assert(C.status(p).active and C.status(p).mode=="recovery","On when they left, on when they are back")
     -- The pre-0.7.7 key (Autopilot only) is read once and replaced by the job key.
-    assert(p.data.AutoMindfulRecovery==nil and p.data.SecondNatureResume=="recovery")
-    C.stop(p); assert(p.data.AutoMindfulRecovery==nil and p.data.SecondNatureResume==nil)
+    assert(p.data.SecondNatureRecovery==nil and p.data.SecondNatureResume=="recovery")
+    C.stop(p); assert(p.data.SecondNatureRecovery==nil and p.data.SecondNatureResume==nil)
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(p) end
     assert(not C.status(p).active,"Stopped stays stopped")
     p=survivor(); p.data.SecondNatureResume="recovery"
@@ -643,11 +643,13 @@ do
     local before=named("Cynthia")
     function before:getHoursSurvived() return 30 end
     assert(C.start(before,"yoga",false))
-    assert(files[R.jobFile]=="owner=10.0.0.5|16261|Doodle|Cynthia Ladd\njob=yoga\nat=1000\nhours=30.000\n",files[R.jobFile])
+    local Store=require "SecondNature/Core/Data/Store"
+    local kept=Store.load(R.jobFile)
+    assert(kept.owner=="10.0.0.5|16261|Doodle|Cynthia Ladd" and kept.job=="yoga" and kept.at=="1000" and kept.hours=="30.000","the copy on this computer")
     clock=1010
-    C.stop(before); assert(files[R.jobFile]:find("job=\n",1,true),"Stop clears this computer's copy too")
+    C.stop(before); assert(Store.load(R.jobFile).job=="","Stop clears this computer's copy too")
     clock=1020
-    assert(C.start(before,"yoga",false)); local copy=files[R.jobFile]
+    assert(C.start(before,"yoga",false)); local copy=Store.load(R.jobFile)
     -- The server saved before Yoga started (at 900): it still says Meditation.
     local function survivorAt(first, job, at, hours)
         local p=named(first); p.data.SecondNatureResume=job; p.data.SecondNatureResumeAt=at
@@ -659,20 +661,20 @@ do
     assert(C.status(back).mode=="yoga","this computer's newer copy wins: "..tostring(C.status(back).mode))
     C.stop(back)
     -- Stopped later from another computer (the server's word is newer): nothing here wins over it.
-    files[R.jobFile]=copy
+    Store.save(R.jobFile,copy)
     local elsewhere=survivorAt("Cynthia","meditation",1100,31)
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(elsewhere) end
     assert(C.status(elsewhere).mode=="meditation",tostring(C.status(elsewhere).mode))
     C.stop(elsewhere)
     -- A new Cynthia Ladd after this one died unseen (fewer hours survived): not her job.
-    files[R.jobFile]=copy
+    Store.save(R.jobFile,copy)
     local reborn=survivorAt("Cynthia",nil,nil,2)
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(reborn) end
     -- (An automatic rejoin with nothing to carry on: Autopilot, not Yoga.)
     assert(C.status(reborn).mode=="recovery",tostring(C.status(reborn).mode))
     C.stop(reborn)
     -- Another survivor on the same account: their own (server) memory, not the copy.
-    files[R.jobFile]=copy
+    Store.save(R.jobFile,copy)
     local other=survivorAt("Beth","meditation",900,31)
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(other) end
     assert(C.status(other).mode=="meditation",tostring(C.status(other).mode))
@@ -794,7 +796,7 @@ do
     begin(p); seconds(p,2)
     local before=issue(p,"food")
     assert(before and before.severity==3,"Nothing to eat at all is the worst")
-    p:getModData().AutoMindfulKitchen={lit=true,stage="cooking",x=0,y=0,z=0,item=1}
+    p:getModData().SecondNatureKitchen={lit=true,stage="cooking",x=0,y=0,z=0,item=1}
     local K=require "SecondNature/Autopilot/Kitchen"
     T.now=T.now+11000
     local stale
@@ -806,7 +808,7 @@ do
     for _,i in ipairs(C.outlook(p).issues) do if i.id=="food" then after=i end end
     assert(after and after.severity==2 and after.text:find("cooking on the stove",1,true),"Cooking: worth knowing, not an emergency")
     K.status=lit
-    p:getModData().AutoMindfulKitchen=nil
+    p:getModData().SecondNatureKitchen=nil
     C.stop(p)
     passed("food on the stove is not reported as no food")
 end
@@ -838,7 +840,7 @@ do
     local p=survivor()
     local arm,leg=part({open=true,scratch=true}),part({open=true,scratch=true})
     wounded(p,{arm,leg}); bandage(p,"Bandage"); bandage(p,"Bandage")
-    p:getModData().AutoMindfulRecovery=true
+    p:getModData().SecondNatureRecovery=true
     assert(C.treat(p,arm) and C.status(p).mode=="treat")
     step(p,12)
     local a=queue(p)[1]
@@ -846,7 +848,7 @@ do
     a:perform(); seconds(p,6)
     assert(not C.status(p).active and C.status(p).message=="Left Forearm seen to.",tostring(C.status(p).message))
     assert(arm.cover and not leg.cover and count(p,"bandage")==1,"the other part was not asked for")
-    assert(p:getModData().AutoMindfulRecovery==true,"Autopilot still resumes after a load")
+    assert(p:getModData().SecondNatureRecovery==true,"Autopilot still resumes after a load")
 end
 do
     -- Nothing to dress it with: it stops at once and says what is missing.
@@ -918,7 +920,7 @@ do
         local text=files[name]
         if not text then return nil end
         local lines={}
-        for line in text:gmatch("([^\n]*)\n") do lines[#lines+1]=line end
+        for line in text:gmatch("[^\n]+") do lines[#lines+1]=line end
         local index=0
         return {readLine=function() index=index+1; return lines[index] end,close=function() end}
     end
@@ -957,10 +959,11 @@ do
         seconds(p,2)
         assert(quits==1,"three seconds engaged and nobody there: it leaves, once")
         assert(Recovery.rememberedJob(p)=="recovery","the job to carry on with is Autopilot")
-        local note=files["AutoMindful/shelter.txt"]
-        assert(note and note:find("why=zombies came close",1,true) and note:find("doing=looking after the survivor",1,true),tostring(note))
+        local Store=require "SecondNature/Core/Data/Store"
+        local note=Store.load("autopilot/shelter")
+        assert(note and note.why=="zombies came close" and note.doing=="looking after the survivor")
         assert(say(p,"Logging off now") and sounds[#sounds]=="ZombieSurprisedPlayer","sound and a card first")
-        assert(files["AutoMindful/rejoin.txt"]==nil,"single player has no server to wait for")
+        assert(Store.load("autopilot/rejoin")==nil,"single player has no server to wait for")
         seconds(p,30)
         assert(quits==1,"asked once")
     end
@@ -970,7 +973,9 @@ do
         begin(p); C.setAway(p,true); seconds(p,3)
         p.chasing,p.zombies=1,1; seconds(p,5)
         assert(quits==1,"a shared server too")
-        assert(files["AutoMindful/rejoin.txt"] and files["AutoMindful/rejoin.txt"]:find("held=danger",1,true),tostring(files["AutoMindful/rejoin.txt"]))
+        local Store=require "SecondNature/Core/Data/Store"
+        local rejoin=Store.load("autopilot/rejoin")
+        assert(rejoin and rejoin.held=="danger","the rejoin is held")
         T.client=false
     end
     -- The player is here (the mouse moves): hands off and a sound, never a log-off.
@@ -1093,10 +1098,11 @@ do
         function isQuitCooldown() return cooldown end
         begin(p); C.setAway(p,true); seconds(p,3)
         p.chasing=1; seconds(p,6)
-        assert(quits==0 and files["AutoMindful/shelter.txt"]==nil and files["AutoMindful/rejoin.txt"]==nil,"refused: nothing recorded")
+        local Store=require "SecondNature/Core/Data/Store"
+        assert(quits==0 and Store.load("autopilot/shelter")==nil and Store.load("autopilot/rejoin")==nil,"refused: nothing recorded")
         cooldown=false
         seconds(p,2)
-        assert(quits==1 and files["AutoMindful/shelter.txt"] and files["AutoMindful/rejoin.txt"]:find("held=danger",1,true),"taken: recorded")
+        assert(quits==1 and Store.load("autopilot/shelter") and Store.load("autopilot/rejoin").held=="danger","taken: recorded")
         isQuitCooldown=nil
         T.client=false
     end

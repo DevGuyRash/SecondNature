@@ -14,7 +14,7 @@ function getFileReader(name)
     local text = files[name]
     if not text then return nil end
     local lines = {}
-    for line in text:gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+    for line in text:gmatch("[^\n]+") do lines[#lines + 1] = line end
     local index = 0
     return {readLine = function() index = index + 1; return lines[index] end, close = function() end}
 end
@@ -144,7 +144,10 @@ do
     Rejoin.connected()
     local data = Rejoin.load()
     assert(data.ip == "10.0.0.5" and data.port == "16261" and data.user == "alice" and data.name == "Home" and not data.pip)
-    assert(not files["AutoMindful/rejoin.txt"]:find("x", 1, true) or not files["AutoMindful/rejoin.txt"]:find("=x\n", 1, true), "no password kept")
+    for key, value in pairs(data) do assert(value ~= "x", "no password kept (" .. key .. ")") end
+    for name, text in pairs(files) do
+        if name:find("rejoin", 1, true) then assert(not text:find("[|=]x[|\n]"), "no password on disk: " .. name) end
+    end
     -- What it names in the game's list: alice, whose password is saved.
     local target = Rejoin.target(data)
     assert(target and target.account == alice and target.server == server)

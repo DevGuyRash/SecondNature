@@ -140,6 +140,7 @@ local function survivor(index)
 end
 local player, player2 = survivor(0), survivor(1)
 function getSpecificPlayer(index) return ({[0]=player, [1]=player2})[index] end
+function getNumActivePlayers() return 2 end
 
 PZAPI = {ModOptions={settings={}, Data={}, saves=0}}
 function PZAPI.ModOptions:getOptions(id) return self.settings[id] end
@@ -212,6 +213,7 @@ Controller.realTiers = require "SecondNature/Autopilot/TierTargets"
 local tierNow = {meditation=0, yoga=0}
 Controller.realTiers.current = function(_, kind) return tierNow[kind] end
 
+local Store = require "SecondNature/Core/Data/Store"
 local files = {}
 function getFileReader(name)
     if not files[name] then return nil end
@@ -329,7 +331,7 @@ local function button(window, label)
 end
 
 -- Idle -----------------------------------------------------------------------
-files["AutoMindful/window-0.txt"] = "1 62 25 538 828 1\n"
+Store.save("autopilot/window-0", {x = 62, y = 25}) -- what Data/Legacy keeps of a version 1 file: its position
 local before
 local window = Window.open(player)
 assert(window:getX() == 62 and window:getY() == 25 and window.width < 500 and window.height ~= 828, "The old position carries over, the old size does not")
@@ -627,7 +629,8 @@ window:show("now"); assert(window.height == fitted, "And back")
 window:show("supplies")
 window.dragOrigin = nil
 window:onMouseDown(); window:setX(300); window:setY(200); window:onMouseUp()
-assert(files["AutoMindful/window-0.txt"] == "2 300 200 - - 0\n", files["AutoMindful/window-0.txt"])
+local saved = Store.load("autopilot/window-0")
+assert(saved.x == 300 and saved.y == 200 and saved.width == nil and saved.height == nil and saved.mini == false, "saved when let go")
 window:onMouseDown(); window:setX(420); window:invalidate(); assert(window:getX() == 420, "A refresh does not snatch it back mid-drag")
 window:setX(300); window:onMouseUp()
 assert(window.resizeWidget.x == window.width - 12 and window.resizeWidget.y == window.height - 12
@@ -650,7 +653,7 @@ do
     mouseX, mouseY = 600, 400; corner:onMouseMoveOutside(0, 0)
     assert(least < startW and window.width == startW and window.height == startH, "Past the smallest size and back loses nothing")
     mouseX = 660; corner:onMouseMoveOutside(0, 0); corner:onMouseUpOutside(0, 0)
-    assert(not corner.captured and files["AutoMindful/window-0.txt"]:find(" " .. (startW + 60) .. " ", 1, true), files["AutoMindful/window-0.txt"])
+    assert(not corner.captured and Store.load("autopilot/window-0").width == startW + 60)
     mouseX = 900; corner:onMouseMove(0, 0); assert(window.width == startW + 60, "Let go is let go")
     mouseX, mouseY = 100, 100
     edge:onMouseDown(3, 3); mouseX, mouseY = 300, 150; edge:onMouseMoveOutside(0, 0); edge:onMouseUp(0, 0)
@@ -662,7 +665,7 @@ do
     corner:onMouseDown(3, 3); corner:onMouseUp(0, 0)
     corner:onMouseDoubleClick(3, 3); corner:onMouseUp(0, 0); corner:onMouseMove(0, 0)
     assert(window.geometry.width == nil and window.geometry.height == nil and window.width == startW, "Double click the corner: both fit")
-    assert(files["AutoMindful/window-0.txt"]:find("- - 0", 1, true), files["AutoMindful/window-0.txt"])
+    assert(Store.load("autopilot/window-0").width == nil and Store.load("autopilot/window-0").height == nil and Store.load("autopilot/window-0").mini == false)
     local fitted = window.height
     mouseX, mouseY = 600, 400
     corner:onMouseDown(0, 0); mouseX = 480; corner:onMouseMoveOutside(0, 0); corner:onMouseUp(0, 0)
@@ -1148,9 +1151,9 @@ do
     local idleRow = setting(window, "Reloading")
     assert(idleRow and idleRow.value == "Off", "nothing is on until it is chosen")
     for _ = 1, 6 do click(window, setting(window, "Reloading")) end
-    assert(files["AutoMindful/idle-training.txt"] == "reloading=6\n" and setting(window, "Reloading").value == "To level 6")
+    assert(Store.load("autopilot/idle-training").reloading == 6 and setting(window, "Reloading").value == "To level 6")
     for _ = 1, 5 do click(window, setting(window, "Reloading")) end
-    assert(files["AutoMindful/idle-training.txt"] == "" and setting(window, "Reloading").value == "Off", "after level 10 it is off again")
+    assert(Store.load("autopilot/idle-training").reloading == nil and setting(window, "Reloading").value == "Off", "after level 10 it is off again")
     refuse.plan = "Needs Lifestyle."
     window:invalidate()
     assert(not setting(window, "Meditation") and not setting(window, "Reloading"), "no row for what cannot start here")

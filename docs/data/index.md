@@ -16,7 +16,15 @@ All of it is kept on the client.
 
 Two things are shared with the server on purpose. Autopilot marks a stove it is cooking on (`secondNatureCookAt`, `secondNatureCookBy` in the stove's mod data, sent through the game's own sync) so two watchers on a server do not switch the same stove off and on. And the game's own actions Second Nature queues are carried out by the server as usual.
 
-Each module's own files and keys are listed on its module page, under "Saved data".
+Each module's own files and keys are listed on its module page, under "Saved data", and for the modules already on the core below.
+
+### Autopilot
+
+Settings: page `SecondNature`, ids `autopilot.<id>` (the former option ids, unchanged), the keybinds `autopilot.openWindow` and `autopilot.hudKey`. A combo's value is the name of its choice (the rejoin delay in seconds, `quiet`/`never`/`always`, the tier number `0` to `4`, ...); Mod Options stores the position, so a choice list is only added to at its end.
+
+Per-survivor values (`Core/Data/State`, mod data key `SecondNature<Name>`, filed per world in `<world key>/state` unless marked mirror-only): `Receipt`, `Kitchen`, `Leftovers`, `SetAside`, `Recovery`, `Loops`, `Mechanics`, `Roam`, `Traps`, `Glass`, `GlassRound`; mirror-only (mod data only): `Resume`, `ResumeAt`, `Preferences`, `PainCare`, `ReadHistory`, `LastCompleted`, `Bags`.
+
+Files under `Zomboid/Lua/SecondNature/autopilot/` (each `Store` file is two copies, `<name>.a.txt` and `<name>.b.txt`): `rejoin`, `resume`, `shelter` (each a table of text values, as the former files' `key=value` lines), `idle-training` (skill id to level), `window-<player number>` (`x`, `y`, `width`, `height`, `mini`), `hud-<player number>` (the HUD setting to its value) and, per survivor, `<world key>/<character key>/opened` (the doors and cars the survivor opened: `doors`, `cars`). The log stays in `Zomboid/Lua/AutoMindful/` until it moves onto the core log.
 
 ## Migration from the former mods
 

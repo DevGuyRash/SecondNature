@@ -53,8 +53,9 @@ else
 end
 package.loaded["PZAPI/ModOptions"]=true
 local Options=require "SecondNature/Autopilot/Options"
-local modes=PZAPI.ModOptions:getOptions("AutoMindful")
-local away=modes:getOption("recoveryAway")
+Options.awayMs() -- the first read builds the page from the module's schema
+local modes=PZAPI.ModOptions:getOptions("SecondNature")
+local away=modes:getOption("autopilot.recoveryAway")
 assert(away:getValue()==2 and Options.awayMs()==15000 and Options.awayLabel()=="15 seconds")
 for index,seconds in ipairs({60,15,300,600,180}) do
     away:setValue(index)
@@ -75,7 +76,7 @@ end
 for _, group in ipairs(groups) do
     for _, kind in ipairs({"meditation","yoga"}) do
         local suffix, label, expected=rows(kind)
-        local option=assert(modes:getOption(group[1]..suffix))
+        local option=assert(modes:getOption("autopilot."..group[1]..suffix))
         assert(option.name == group[2] .. ": minimum " .. label)
         assert(option.tooltip:find("highest unlocked tier",1,true))
         assert(#option.values==#expected)
@@ -83,10 +84,10 @@ for _, group in ipairs(groups) do
         assert(Options.minimumTier(group[1],kind)==#expected-1)
     end
 end
-modes:getOption("recoveryMindfulnessTier"):setValue(3)
-modes:getOption("cappedYogaZenTier"):setValue(2)
-modes:getOption("cappedMindfulnessTier"):setValue(1)
-modes:getOption("rotationYogaZenTier"):setValue(5)
+modes:getOption("autopilot.recoveryMindfulnessTier"):setValue(3)
+modes:getOption("autopilot.cappedYogaZenTier"):setValue(2)
+modes:getOption("autopilot.cappedMindfulnessTier"):setValue(1)
+modes:getOption("autopilot.rotationYogaZenTier"):setValue(5)
 assert(Options.minimumTier("recovery","meditation")==2 and Options.minimumTier("recovery","yoga")==4)
 assert(Options.minimumTier("capped","meditation")==0 and Options.minimumTier("capped","yoga")==1)
 assert(Options.minimumTier("rotation","meditation")==3 and Options.minimumTier("rotation","yoga")==4)
@@ -94,13 +95,13 @@ assert(Options.minimumTier("invalid","yoga")==0 and Options.minimumTier("rotatio
 if loadUpstream then
     PZAPI.ModOptions:save()
     local saved=table.concat(disk,"\n")
-    assert(saved:find("combobox|AutoMindful|recoveryMindfulnessTier|3",1,true))
-    assert(saved:find("combobox|AutoMindful|cappedYogaZenTier|2",1,true))
-    assert(saved:find("combobox|AutoMindful|rotationYogaZenTier|5",1,true))
-    modes:getOption("recoveryMindfulnessTier"):setValue(1)
-    modes:getOption("cappedYogaZenTier"):setValue(1)
-    modes:getOption("rotationYogaZenTier"):setValue(1)
-    modes:getOption("cappedMindfulnessTier"):setValue(4)
+    assert(saved:find("combobox|SecondNature|autopilot.recoveryMindfulnessTier|3",1,true))
+    assert(saved:find("combobox|SecondNature|autopilot.cappedYogaZenTier|2",1,true))
+    assert(saved:find("combobox|SecondNature|autopilot.rotationYogaZenTier|5",1,true))
+    modes:getOption("autopilot.recoveryMindfulnessTier"):setValue(1)
+    modes:getOption("autopilot.cappedYogaZenTier"):setValue(1)
+    modes:getOption("autopilot.rotationYogaZenTier"):setValue(1)
+    modes:getOption("autopilot.cappedMindfulnessTier"):setValue(4)
     PZAPI.ModOptions:load()
     assert(Options.minimumTier("capped","meditation")==0, "an explicitly saved No minimum overrides the default")
     assert(Options.minimumTier("recovery","meditation")==2 and Options.minimumTier("capped","yoga")==1)
@@ -108,7 +109,7 @@ if loadUpstream then
     print("PASS installed stock Mod Options round-trip (in-memory, never writes player settings)")
 end
 for _, invalid in ipairs({false,0,-1,5.9,99,"missing",0/0,math.huge}) do
-    modes:getOption("rotationYogaZenTier"):setValue(invalid)
+    modes:getOption("autopilot.rotationYogaZenTier"):setValue(invalid)
     assert(Options.minimumTier("rotation","yoga")==0, "bad stored value must switch off")
 end
 print("PASS six separate native combo definitions, stable ordering and highest-tier defaults that preserve explicit No minimum")

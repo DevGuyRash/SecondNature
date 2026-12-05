@@ -699,7 +699,7 @@ do
         batch()
         if Kitchen.ledger(p) then Kitchen.duty(p,s,2000,true) end
     end
-    local list=p:getModData().AutoMindfulLeftovers or {}
+    local list=p:getModData().SecondNatureLeftovers or {}
     assert(made and list[#list]==made:getID(),"The practice salad is put away cold")
     Options.makeSoup=function() return false end
     Options.cookTraining=function() return "off" end
@@ -1079,7 +1079,7 @@ do
     function fridge:hasRoomFor(_,what) return type(what)~="number" or what<=0.3 end
     local one=T.add(p.inventory,food({name="Cooked chicken",cooked=true}))
     local two=T.add(p.inventory,food({name="Cooked steak",cooked=true}))
-    p:getModData().AutoMindfulLeftovers={one:getID(),two:getID()}
+    p:getModData().SecondNatureLeftovers={one:getID(),two:getID()}
     assert(Kitchen.store(p,s,3000)); run()
     assert(fz:contains(one) and fz:contains(two),"Kept together in the freezer")
     passed("frozen food comes out to thaw only when nothing else is left, one meal at a time, and leftovers can go in the freezer")
@@ -1152,7 +1152,7 @@ do
     assert(states[2]=="Not lit: needs paper or twigs, a lighter or matches","A fire says all it is missing: "..tostring(states[2]))
     -- Ours, while the food is still being fetched, is not yet cooking.
     dead.container.off=false
-    p:getModData().AutoMindfulKitchen={stage="fetching",name="Chicken",x=1,y=0,z=0}
+    p:getModData().SecondNatureKitchen={stage="fetching",name="Chicken",x=1,y=0,z=0}
     local mine=Kitchen.summary(p,1000).heats[1]
     assert(mine.state=="Getting food for Chicken","Not cooking yet: "..mine.state)
     assert(summary.heats[1].tiles==1 and summary.raw==1 and summary.soon==1 and summary.wood>=1 and summary.starters==0, string.format("raw=%d soon=%d wood=%d starters=%d",summary.raw,summary.soon,summary.wood,summary.starters))
@@ -1622,7 +1622,7 @@ do
     assert(Kitchen.meal(p,s,1000) and not Kitchen.ledger(p),"Room is made first, not the salad yet")
     run(); s.pending=nil
     assert(counter:contains(hammer) and not p.inventory:contains(hammer),"The hammer is set down on the counter")
-    assert(p:getModData().AutoMindfulSetAside and #p:getModData().AutoMindfulSetAside==1,"And remembered")
+    assert(p:getModData().SecondNatureSetAside and #p:getModData().SecondNatureSetAside==1,"And remembered")
     s.kitchenNext=nil
     assert(Kitchen.meal(p,s,40000) and Kitchen.ledger(p).recipe=="Salad","Now the salad")
     for _=1,6 do
@@ -1640,7 +1640,7 @@ do
     assert(p.inventory:contains(hammer) and not counter:contains(hammer),"Back in the pockets")
     s.reclaimNext=nil
     Kitchen.reclaim(p,s,200000)
-    local left=p:getModData().AutoMindfulSetAside
+    local left=p:getModData().SecondNatureSetAside
     assert(not left or #left==0,"And forgotten only once it is really back")
     p.inventory.hasRoomFor=roomy
     Options.makeSoup=function() return false end

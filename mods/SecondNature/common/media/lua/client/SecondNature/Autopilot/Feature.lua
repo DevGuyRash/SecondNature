@@ -2,7 +2,8 @@
 -- `install` runs when a world starts with the module on, and `boot` when the game boots, for the one part that
 -- works on the main menu. Everything goes through Hooks under the module id "autopilot", so a module that is off
 -- has no handler, no wrapper effect, no window, HUD piece or menu entry.
-local Feature = { id = "autopilot", title = "Autopilot" }
+local Options = require "SecondNature/Autopilot/Options"
+local Feature = { id = "autopilot", title = "Autopilot", about = Options.about, settings = Options.schema }
 
 local function version(id)
     local mod = getModInfoByID and getModInfoByID(id)
@@ -17,7 +18,7 @@ end
 
 function Feature.install()
     local Hooks = require "SecondNature/Core/Runtime/Hooks"
-    local Options = require "SecondNature/Autopilot/Options"
+    local Settings = require "SecondNature/Core/Data/Settings"
     local Log = require "SecondNature/Autopilot/Log"
     local Presence = require "SecondNature/Autopilot/Presence"
     local Window = require "SecondNature/Autopilot/Window"
@@ -68,13 +69,12 @@ function Feature.install()
     Hooks.on("autopilot", "OnFillWorldObjectContextMenu", WorldMenu.fill, "world.menu", {rest = false})
     Hooks.on("autopilot", "OnFillInventoryObjectContextMenu", ItemMenu.fill, "item.menu", {rest = false})
     Hooks.on("autopilot", "OnPlayerUpdate", Autocook.onPlayerUpdate, "autocook.update", {rest = false})
-    Hooks.on("autopilot", "OnKeyPressed", function(key)
-        input()
-        if getCore():isDoingTextEntry() or (ISChat and ISChat.focused) then return end
-        if key == 0 or key ~= Options.windowKey() then return end
-        local player = getSpecificPlayer(0)
+    Hooks.on("autopilot", "OnKeyPressed", input, "presence.key")
+    -- The window's key: the one chosen on the settings page, or the number-row 0 while nothing else uses it.
+    Settings.onKey("autopilot.openWindow", function(body)
+        local player = body and body.character
         if player and not player:isDead() then Window.toggle(player) end
-    end, "window.key")
+    end, {key = Options.windowKey})
     Hooks.on("autopilot", "OnMouseWheel", input, "presence.wheel")
     Hooks.on("autopilot", "OnCreatePlayer", ZenMoodle.onPlayerReady, "zenmoodle.ready")
     -- Autopilot's own log (a later slice moves it onto the core log).

@@ -23,9 +23,9 @@ local goalWords = {more = "gaining weight", fewer = "losing weight", protein = "
 local function word(text, tone) return {text = text, tone = tone} end
 local function spans(...) return {spans = {...}} end
 -- The same from {text, tone} pairs, as the full card's lines are built.
-local function line(pairs)
+local function line(list)
     local out = {}
-    for index, pair in ipairs(pairs) do out[index] = {text = pair[1], tone = pair[2]} end
+    for index, pair in ipairs(list) do out[index] = {text = pair[1], tone = pair[2]} end
     return {spans = out}
 end
 local function note(text, tone) return {note = text, tone = tone} end

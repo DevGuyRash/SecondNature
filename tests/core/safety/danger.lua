@@ -1,12 +1,16 @@
 -- Safety/Danger: the answers Autopilot's Danger gave (fire, chasing or very close: engaged; visible: wary; else clear,
--- with its reasons), taken from the game's counts, and the same answers from a fresh Threat picture; Autopilot's outdoor
--- quiet memory. The thresholds are the engine's (IsoPlayer.updateLOS: chasers within 10 tiles, "very close" under 3,
--- "visible" under 7 in the same room), worked by hand.
+-- with its reasons), always from the game's three live counts. The double computes those counts by the engine's own
+-- rules (read with javap from IsoZombie.postUpdateInternal and IsoPlayer.updateLOS): a zombie targeting the survivor
+-- counts as chasing at any distance; a zombie in view under 3 tiles is very close, one playing dead too; one under 7
+-- tiles in the survivor's room that is not playing dead is visible. Expected values are worked by hand from those rules.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local D = (loadTest and loadTest("core/safety/double.lua")) or assert(loadfile("tests/core/safety/double.lua"))()
 local eq, check = S.eq, S.check
 
-local clock = S.clock(1000000)
+local game = S.game()
+isGamePaused = function() return false end
+S.fresh "SecondNature/Core/Runtime/Log"
+S.fresh "SecondNature/Core/Runtime/Work"
 local Body = S.fresh "SecondNature/Core/Body/Body"
 local Threat = S.fresh "SecondNature/Core/Safety/Threat"
 local Danger = S.fresh "SecondNature/Core/Safety/Danger"
@@ -16,29 +20,67 @@ local function answer(body)
     return level .. "|" .. tostring(reason)
 end
 
--- The game's counts, as Java Integers.
+local function zombie(w, opts)
+    local z = D.zombie(opts)
+    w.zombies[#w.zombies + 1] = z
+    return z
+end
+
+-- The counts, as Java Integers, by the engine's rules.
 do
     local w = D.world()
     local body = Body.of(w.player)
     eq(answer(body), "clear|nil", "nothing about")
-    w.stats = D.stats(0, 0, 1)
-    eq(answer(body), "wary|zombies are nearby", "one in sight is wary")
-    w.stats = D.stats(0, 1, 1)
-    eq(answer(body), "engaged|zombies are nearby", "one very close is engaged")
-    w.stats = D.stats(1, 0, 0)
-    eq(answer(body), "engaged|zombies are after the survivor", "a chaser is engaged, and named before the close ones")
-    w.stats = D.stats(1, 1, 1)
-    eq(answer(body), "engaged|zombies are after the survivor", "chasing wins")
-    w.player.isOnFire = function() return true end
-    w.stats = D.stats(0, 0, 0)
+    zombie(w, { x = 6, y = 0, state = "ZombieIdleState" })
+    eq(answer(body), "wary|zombies are nearby", "one in sight under 7 tiles is wary")
+    w.zombies = { D.zombie({ x = 7.5, y = 0, state = "ZombieIdleState" }) }
+    eq(answer(body), "clear|nil", "one at 7.5 tiles is not visible")
+    w.zombies = { D.zombie({ x = 2.5, y = 0, state = "ZombieIdleState" }) }
+    eq(answer(body), "engaged|zombies are nearby", "one in view under 3 tiles is very close")
+    w.zombies = { D.zombie({ x = 2.5, y = 0, fakeDead = true }) }
+    eq(answer(body), "engaged|zombies are nearby", "one playing dead under 3 tiles is very close too")
+    w.zombies = { D.zombie({ x = 5, y = 0, fakeDead = true }) }
+    eq(answer(body), "clear|nil", "one playing dead farther off is not visible")
+    w.zombies = { D.zombie({ x = 5, y = 0, state = "ZombieIdleState", square = { room = {} } }) }
+    eq(answer(body), "clear|nil", "one in sight in another room is not visible")
+    w.zombies = { D.zombie({ x = 11, y = 0, target = w.player, state = "ZombieIdleState" }) }
+    eq(answer(body), "engaged|zombies are after the survivor", "a hunter 11 tiles off is engaged")
+    w.zombies = { D.zombie({ x = 60, y = 0, target = w.player, inView = false, state = "ZombieIdleState" }) }
+    eq(answer(body), "engaged|zombies are after the survivor", "and one 60 tiles off, out of sight, in any state")
+    w.zombies = { D.zombie({ x = 60, y = 0, target = {} }) }
+    eq(answer(body), "clear|nil", "one that targets someone else is not chasing the survivor")
+    w.zombies = { D.zombie({ x = 1, y = 0, target = w.player }), D.zombie({ x = 2, y = 0 }) }
+    eq(answer(body), "engaged|zombies are after the survivor", "chasing is named before the close ones")
+    w.zombies = {}
+    w.onFire = true
     eq(answer(body), "engaged|the survivor is on fire", "fire is engaged, whatever the counts")
+    w.onFire = false
     eq(Danger.read(nil), "clear", "no body is clear")
+    w.stats = D.stats(0, 0, 1)
+    eq(answer(body), "wary|zombies are nearby", "the counts are read as the game gives them (Java Integers)")
     S.pass("Danger.read from the game's counts")
+end
+
+-- A cached picture makes no difference: the answer is the live counts, with a stale picture, a fresh one, or one that
+-- calls a hunter calm.
+do
+    local w = D.world()
+    local body = Body.of(w.player)
+    local hunter = zombie(w, { x = 11, y = 0, target = w.player, state = "ZombieIdleState" })
+    local before = answer(body)
+    game.now = game.now + 1000
+    Threat.picture(body)
+    eq(answer(body), before, "the same with a picture of the scene")
+    eq(before, "engaged|zombies are after the survivor", "and engaged")
+    w.zombies = {}
+    eq(answer(body), "clear|nil", "the hunter gone: clear at once, whatever the picture still says")
+    check(Threat.picture(body), "(the picture is still there)")
+    S.pass("Danger.read ignores the picture")
 end
 
 -- Bleeding is a wound to treat, not a danger.
 do
-    local w = D.world({ bleeding = D.int(2) })
+    local w = D.world({ bleeding = 2 })
     local body = Body.of(w.player)
     eq(Danger.bleeding(body), true, "a bleeding part")
     eq(Danger.bleeding(Body.of(D.world().player)), false, "none bleeding")
@@ -46,51 +88,12 @@ do
     S.pass("Danger.bleeding")
 end
 
--- From a fresh Threat picture: the counts say nothing, the picture does.
-do
-    local w = D.world()
-    local body = Body.of(w.player)
-    local chaser = D.zombie({ x = 9, y = 0, target = w.player })
-    w.zombies, w.spotted = { chaser }, {}
-    Threat.picture(body)
-    eq(answer(body), "engaged|zombies are after the survivor", "a chaser within 10 tiles, from the picture")
-    chaser.getX = function() return 11 end
-    clock.ms = clock.ms + 300
-    Threat.picture(body)
-    eq(answer(body), "clear|nil", "one at 11 tiles is no chaser yet, and not in sight")
-    local close = D.zombie({ x = 2.5, y = 0, state = "ZombieIdleState" })
-    w.zombies, w.spotted = { close }, { close }
-    clock.ms = clock.ms + 300
-    Threat.picture(body)
-    eq(answer(body), "engaged|zombies are nearby", "one in sight under 3 tiles is very close")
-    local sighted = D.zombie({ x = 6.5, y = 0, state = "ZombieIdleState" })
-    w.zombies, w.spotted = { sighted }, { sighted }
-    clock.ms = clock.ms + 300
-    Threat.picture(body)
-    eq(answer(body), "wary|zombies are nearby", "one in sight under 7 tiles in the same room is wary")
-    local unseen = D.zombie({ x = 6.5, y = 0, state = "ZombieIdleState" })
-    w.zombies, w.spotted = { unseen }, {}
-    clock.ms = clock.ms + 300
-    Threat.picture(body)
-    eq(answer(body), "clear|nil", "one not in sight is not")
-    local indoors = D.zombie({ x = 6.5, y = 0, state = "ZombieIdleState", square = D.square({ room = {} }) })
-    w.zombies, w.spotted = { indoors }, { indoors }
-    clock.ms = clock.ms + 300
-    Threat.picture(body)
-    eq(answer(body), "clear|nil", "one in sight in another room is not")
-    -- An old picture is not asked: the counts answer again.
-    clock.ms = clock.ms + 1500
-    w.stats = D.stats(0, 0, 1)
-    eq(answer(body), "wary|zombies are nearby", "a picture older than a second gives way to the counts")
-    S.pass("Danger.read from a Threat picture")
-end
-
 -- Autopilot's quiet memory: nothing seen or heard since first watched; a zombie within 15 tiles is heard, one in sight
 -- seen; a stretch unwatched for over 15 s credits nothing.
 do
     local w = D.world()
     local body = Body.of(w.player)
-    local t0 = clock.ms
+    local t0 = game.now
     eq(Danger.quietFor(body, t0), 0, "first watched: no quiet yet")
     eq(Danger.quietFor(body, t0 + 5000), 5000, "five quiet seconds")
     local ear = D.zombie({ x = 14, y = 0, state = "ZombieIdleState" })
@@ -118,4 +121,32 @@ do
     S.pass("Danger.quietFor")
 end
 
-print("PASS core/safety/danger")
+-- No list cap: a zombie at entry 650 of 700 loaded ones, two tiles off, is seen near; one pass stops once both answers
+-- are known; the near flag can be set by a caller that found one itself (Autopilot's Outdoors.gate).
+do
+    local w = D.world()
+    local body = Body.of(w.player)
+    for i = 1, 700 do
+        w.zombies[i] = D.zombie({ x = i == 650 and 2 or 50 + i, y = 0, state = "ZombieIdleState" })
+    end
+    w.stats = D.stats(0, 0, 0)
+    local t0 = game.now
+    Danger.quietFor(body, t0)
+    eq(Danger.near(body), true, "a near zombie past the 600th loaded one")
+    eq(Danger.quietFor(body, t0 + 5000), 0, "heard, so no quiet accrues")
+    eq(Danger.within(body, 5), 1, "and counted")
+    D.calls = 0
+    for i = 1, 700 do w.zombies[i] = D.zombie({ x = i == 3 and 2 or 50 + i, y = 0 }) end
+    Danger.forget(body)
+    Danger.quietFor(body, t0 + 60000)
+    check(D.calls < 80, "a near zombie third in the list ends the pass: " .. D.calls .. " calls")
+    local w2 = D.world()
+    local calm = Body.of(w2.player)
+    Danger.quietFor(calm, t0 + 70000)
+    eq(Danger.near(calm), false, "nothing near")
+    eq(Danger.near(calm, true), true, "set by a caller")
+    eq(Danger.near(calm), true, "and it stays until the next look")
+    S.pass("Danger.near and the unlimited scan")
+end
+
+S.pass("core/safety/danger")

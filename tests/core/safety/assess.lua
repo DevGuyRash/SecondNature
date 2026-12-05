@@ -266,4 +266,21 @@ T.case("a remote zombie walking this way on another floor is not closing in", fu
     T.eq(Assess.activity({ remote = true, approach = 1.0, dist = 3, sameFloor = false }), "idle")
 end)
 
+T.case("zombies Sense counted and did not read are in the horde, the sectors and the nearest", function()
+    -- Two read zombies east; Sense counted 5 far ones east (sector 1), 3 south (sector 5) and 4 on another floor, the
+    -- nearest 31 tiles off: the horde is 2 + 8, the other floor's are not in it, the nearest stays the read zombie's.
+    local far = { count = 8, otherFloor = 4, nearest = 31, sectors = {} }
+    for k = 1, 16 do far.sectors[k] = 0 end
+    far.sectors[1], far.sectors[5] = 5, 3
+    local zeds = { T.zed(1, 10, 0, Model.SHAMBLER), T.zed(2, 12, 0, Model.SHAMBLER) }
+    local s = Assess.assess({ t = 0, me = { x = 0, y = 0, z = 0 }, zeds = zeds, far = far }, Model.new(), Assess.newMemory())
+    T.eq(s.horde, 10, "horde")
+    T.eq(s.sectors[1], 7, "east: two read, five counted")
+    T.eq(s.sectors[5], 3, "south")
+    T.eq(s.nearest, 10, "the nearest is the nearest read one")
+    far.nearest = 4
+    s = Assess.assess({ t = 0, me = { x = 0, y = 0, z = 0 }, zeds = zeds, far = far }, Model.new(), Assess.newMemory())
+    T.eq(s.nearest, 4, "a counted one nearer than any read one is the nearest")
+end)
+
 print("PASS core/safety/assess")

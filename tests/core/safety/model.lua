@@ -84,4 +84,10 @@ T.case("a change of injury or recovery immediately changes the learned gait's pa
     T.eq(m:limpOf("walk"), 1, "recovered")
 end)
 
+T.case("a tolerance check rejects NaN", function()
+    local ok = pcall(T.near, 0 / 0, 1.9, 1e-3, "nan")
+    T.eq(ok, false, "NaN is not near anything")
+    T.eq(pcall(T.near, 1.9004, 1.9, 1e-3, "close"), true, "close is near")
+end)
+
 print("PASS core/safety/model")

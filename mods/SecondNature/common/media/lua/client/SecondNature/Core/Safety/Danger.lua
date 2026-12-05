@@ -5,15 +5,15 @@
 --   Danger.bleeding(body)     -> true when the survivor has a bleeding wound (an injury to treat, not a danger to wait out)
 --   Danger.quietFor(body[, now]) -> milliseconds with no zombie seen, close or heard, or since the survivor was first
 --                                watched (Autopilot's outdoor quiet memory)
---   Danger.near(body)         -> whether a zombie was in sight or within Danger.NEAR_TILES when quietFor last looked
+--   Danger.near(body[, value]) -> whether a zombie was in sight or within Danger.NEAR_TILES when quietFor last looked;
+--                                with `value`, sets it (Autopilot's Outdoors.gate says so when it finds one itself)
 --   Danger.within(body, tiles) -> awake zombies the game has loaded within `tiles` on this floor or next to it
 --   Danger.forget(body)       -> drop the quiet memory
--- The thresholds are the ones Autopilot has always used, the game's own counts (Stats.getNumChasingZombies,
--- getNumVeryCloseZombies, getNumVisibleZombies): fire or a chaser or one within 3 tiles in sight is engaged, one in
--- sight within 7 tiles in the same room is wary. Where Safety/Threat has a picture of this body from the last
--- Danger.FRESH_MS the same three tests are made over it (a chaser targets the survivor within 10 tiles and is chasing
--- or attacking); otherwise the game's counts answer. Asking never makes Threat take a snapshot: a module that wants the
--- full picture asks Threat for it. Time is wall-clock milliseconds (Clock.wallMs).
+-- Always the game's own three live counts, exactly as Autopilot's Danger read them, whatever else is known (Stats from
+-- IsoPlayer.updateLOS and IsoZombie.postUpdateInternal): fire is engaged; so is any loaded zombie that targets the
+-- survivor (getNumChasingZombies: at any distance, in any state), or one in sight within 3 tiles (getNumVeryCloseZombies,
+-- a zombie playing dead too); one in sight within 7 tiles in the same room is wary (getNumVisibleZombies). It never reads
+-- the threat picture and never makes one. Time is wall-clock milliseconds (Clock.wallMs).
 local Num = require "SecondNature/Core/Lang/Num"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -22,53 +22,19 @@ local Danger = {}
 
 Danger.CHASE_TILES, Danger.CLOSE_TILES, Danger.SIGHT_TILES = 10, 3, 7 -- the engine's (IsoPlayer.updateLOS)
 Danger.HEARD_TILES, Danger.NEAR_TILES = 15, 8                         -- Autopilot's Outdoors.heardTiles, nearTiles
-Danger.FRESH_MS = 1000                                                -- a picture older than this is not asked
 Danger.WATCH_GAP_MS = 15000                                           -- unwatched this long, the gap says nothing
 Danger.LOOK_MS = 1000                                                 -- quietFor looks at most this often
 
 local function count(value) return Num.of(value, 0) end
 
--- The picture Threat last made of this body, when it is recent enough to answer for now: summary and snapshot.
-local function picture(body)
-    local rec = body.threat
-    if not (rec and rec.summary and rec.snap) then return nil end
-    local age = Clock.wallMs() - rec.at
-    if age < 0 or age > Danger.FRESH_MS then return nil end
-    return rec.summary, rec.snap
-end
-
--- The same three tests as the game's counts, over a snapshot: how many chase, how many are very close, how many are
--- in sight in the room.
-local function counted(snap)
-    local me = snap.me
-    local chasing, close, visible = 0, 0, 0
-    for _, z in ipairs(snap.allZeds or snap.zeds or {}) do
-        local d = z.flat or z.dist or math.huge
-        if z.targetsMe and (z.activity == "chase" or z.activity == "attack") and d <= Danger.CHASE_TILES then
-            chasing = chasing + 1
-        end
-        if z.spotted then
-            if d < Danger.CLOSE_TILES then close = close + 1 end
-            if d < Danger.SIGHT_TILES and z.z >= me.z - 1 and z.room == me.room then visible = visible + 1 end
-        end
-    end
-    return chasing, close, visible
-end
-
 function Danger.read(body)
     if not body then return "clear" end
     local c = body.character
     if Safe.call(c, "isOnFire") == true then return "engaged", "the survivor is on fire" end
-    local chasing, close, visible
-    local _, snap = picture(body)
-    if snap then
-        chasing, close, visible = counted(snap)
-    else
-        local stats = Safe.call(c, "getStats")
-        chasing = count(Safe.call(stats, "getNumChasingZombies"))
-        close = count(Safe.call(stats, "getNumVeryCloseZombies"))
-        visible = count(Safe.call(stats, "getNumVisibleZombies"))
-    end
+    local stats = Safe.call(c, "getStats")
+    local chasing = count(Safe.call(stats, "getNumChasingZombies"))
+    local close = count(Safe.call(stats, "getNumVeryCloseZombies"))
+    local visible = count(Safe.call(stats, "getNumVisibleZombies"))
     if chasing > 0 then return "engaged", "zombies are after the survivor" end
     if close > 0 then return "engaged", "zombies are nearby" end
     if visible > 0 then return "wary", "zombies are nearby" end
@@ -81,28 +47,39 @@ function Danger.bleeding(body)
     return count(Safe.call(damage, "getNumPartsBleeding")) > 0
 end
 
--- Awake zombies within `tiles` of the survivor, on this floor or next to it, from the game's own list of the zombies
--- it has loaded (the nearest a survivor could hear).
-function Danger.within(body, tiles)
-    if not body then return 0 end
+-- The loaded zombies, once: awake ones on this floor or next to it (the nearest a survivor could hear), counted within
+-- each of `radii` tiles; with `first`, stops as soon as every radius has one. Returns the counts.
+local function scan(body, radii, first)
+    local counts = {}
+    for i = 1, #radii do counts[i] = 0 end
     local c = body.character
     local cell = type(getCell) == "function" and Safe.try(getCell)
     local list = Safe.call(cell, "getZombieList")
     local size = list and count(Safe.call(list, "size")) or 0
     local px, py, pz = Num.of(Safe.call(c, "getX"), nil), Num.of(Safe.call(c, "getY"), nil), Num.of(Safe.call(c, "getZ"), nil)
-    if not px or not py then return 0 end
-    local n = 0
-    for index = 0, math.min(size, 600) - 1 do
+    if not px or not py then return counts end
+    for index = 0, size - 1 do
         local zombie = Safe.call(list, "get", index)
         if zombie and Safe.call(zombie, "isDead") ~= true then
             local x, y, z = Num.of(Safe.call(zombie, "getX"), nil), Num.of(Safe.call(zombie, "getY"), nil),
                 Num.of(Safe.call(zombie, "getZ"), nil)
-            if x and y and (not pz or not z or math.abs(z - pz) <= 1) and (x - px) ^ 2 + (y - py) ^ 2 <= tiles * tiles then
-                n = n + 1
+            if x and y and (not pz or not z or math.abs(z - pz) <= 1) then
+                local d2 = (x - px) ^ 2 + (y - py) ^ 2
+                local all = true
+                for i, tiles in ipairs(radii) do
+                    if d2 <= tiles * tiles then counts[i] = counts[i] + 1 end
+                    if counts[i] == 0 then all = false end
+                end
+                if first and all then break end
             end
         end
     end
-    return n
+    return counts
+end
+
+function Danger.within(body, tiles)
+    if not body then return 0 end
+    return scan(body, { tiles })[1]
 end
 
 local function memory(body)
@@ -127,8 +104,12 @@ local function observe(body, now)
     if not m.since or now < m.since then m.since = now end
     local level = Danger.read(body)
     if level ~= "clear" then m.seenAt = now end
-    if Danger.within(body, Danger.HEARD_TILES) > 0 then m.heardAt = now end
-    m.near = level ~= "clear" or Danger.within(body, Danger.NEAR_TILES) > 0
+    -- (One pass over the zombies, stopped once one is heard and one is near.)
+    -- (Not looking for a near one when the counts already say there is one.)
+    local radii = level == "clear" and { Danger.HEARD_TILES, Danger.NEAR_TILES } or { Danger.HEARD_TILES }
+    local counts = scan(body, radii, true)
+    if counts[1] > 0 then m.heardAt = now end
+    m.near = level ~= "clear" or (counts[2] or 0) > 0
     return m
 end
 
@@ -142,8 +123,11 @@ function Danger.quietFor(body, now)
     return now - last
 end
 
-function Danger.near(body)
-    return body ~= nil and memory(body).near == true
+function Danger.near(body, value)
+    if not body then return false end
+    local m = memory(body)
+    if value ~= nil then m.near = value == true end
+    return m.near == true
 end
 
 return Danger

@@ -14,7 +14,8 @@ function T.eq(actual, expected, what)
 end
 
 function T.near(actual, expected, eps, what)
-    if math.abs(actual - expected) > (eps or 1e-3) then
+    -- (Written so that NaN fails: any comparison with it is false.)
+    if not (math.abs(actual - expected) <= (eps or 1e-3)) then
         error(string.format("%s: expected %.4f, got %.4f", what or "value", expected, actual), 0)
     end
 end

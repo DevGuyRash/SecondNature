@@ -14,13 +14,15 @@
 
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Level = require "SecondNature/Core/Safety/Level"
 local Model = require "SecondNature/Core/Safety/Model"
 local Rules = require "SecondNature/Core/Safety/Rules"
 
 local Assess = {}
 
-Assess.CALM, Assess.AWARE, Assess.THREAT, Assess.DANGER, Assess.CRITICAL = 0, 1, 2, 3, 4
-Assess.LEVEL_NAME = { [0] = "calm", "aware", "threat", "danger", "critical" }
+Assess.CALM, Assess.AWARE, Assess.THREAT, Assess.DANGER, Assess.CRITICAL =
+    Level.CALM, Level.AWARE, Level.THREAT, Level.DANGER, Level.CRITICAL
+Assess.LEVEL_NAME = Level.NAME
 
 local maxSight = Rules.visionRadius(1, 0, 0, 1)
 Assess.MAX_CONSIDERED = 60     -- planning looks at the nearest zombies only (big hordes)
@@ -317,6 +319,14 @@ function Assess.assess(snap, model, memory, armProof, arming)
                 s.idle[#s.idle + 1] = z
             end
         end
+    end
+    -- (The zombies Sense did not read in full, far and not after the survivor: counted by bearing, on its floor.)
+    local far = snap.far
+    if far then
+        s.far = far
+        s.horde = s.horde + far.count
+        for k = 1, Assess.SECTORS do s.sectors[k] = s.sectors[k] + (far.sectors[k] or 0) end
+        if far.nearest < s.nearest then s.nearest = far.nearest end
     end
     s.population = s.all
     s.coverage = Assess.coverage(me, s.population, 6)

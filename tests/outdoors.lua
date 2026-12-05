@@ -35,6 +35,7 @@ Fluid = {Water = "water"}
 local W = loadTest and loadTest("place_world.lua") or assert(loadfile("tests/place_world.lua"))()
 local Nearby, Places, Outdoors = require "SecondNature/Autopilot/Nearby", require "SecondNature/Autopilot/Places", require "SecondNature/Autopilot/Outdoors"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Danger, Body = require "SecondNature/Core/Safety/Danger", require "SecondNature/Core/Body/Body"
 
 local zombies, daylight = {}, 0.9
 local function world()
@@ -92,7 +93,7 @@ local function person(x, y, z)
             getNumVisibleZombies = function() return me.zombiesSeen end}
     end
     function p:getInventory() return {haveThisKeyId = function() return nil end} end
-    Outdoors.observe(p, now)     -- watched from here on
+    Danger.quietFor(Body.of(p),now)     -- watched from here on
     return p
 end
 local function find(p, kind, radius, memory)
@@ -103,7 +104,7 @@ local function quiet(p, seconds)
     local left = seconds
     while left > 0 do
         local step = math.min(left, 10)
-        now = now + step * 1000; Outdoors.observe(p, now); left = left - step
+        now = now + step * 1000; Danger.quietFor(Body.of(p),now); left = left - step
     end
 end
 
@@ -112,7 +113,7 @@ do
     world()
     local p = person(7, 7)
     -- This survivor was only just watched: a fresh load is not known to be quiet.
-    Outdoors.observe(p, now)
+    Danger.quietFor(Body.of(p),now)
     local ok, why = Outdoors.gate(p, now, "yard")
     assert(not ok and why:find("seen or heard", 1, true), "a fresh load is not known to be quiet: " .. tostring(why))
     quiet(p, 119); assert(not Outdoors.gate(p, now, "yard"), "119 quiet seconds are not two minutes")
@@ -157,7 +158,7 @@ do
     assert(not Outdoors.gate(p, now, "yard") and Outdoors.paused(p, now + 1199000) and not Outdoors.paused(p, now + 1201000))
     -- The present player's quiet is thirty seconds.
     Outdoors.forget(p, true); away = false
-    Outdoors.observe(p, now); assert(not Outdoors.gate(p, now, "yard")); quiet(p, 31); assert(Outdoors.gate(p, now, "yard"))
+    Danger.quietFor(Body.of(p),now); assert(not Outdoors.gate(p, now, "yard")); quiet(p, 31); assert(Outdoors.gate(p, now, "yard"))
 end
 print("PASS quiet means nothing seen or heard for two minutes (three for a car or another building); light, chase and the setting are respected")
 
@@ -425,10 +426,10 @@ do
     world()
     local p = person(7, 7)
     p.zombiesSeen = 1
-    Outdoors.observe(p, now + 1000)
+    Danger.quietFor(Body.of(p),now + 1000)
     p.zombiesSeen = 0
     now = now + 201000                 -- no job running, nothing watched
-    Outdoors.observe(p, now)
+    Danger.quietFor(Body.of(p),now)
     assert(not Outdoors.gate(p, now, "vehicle") and not Outdoors.gate(p, now, "yard"), "nothing is credited for time nobody was watching")
     quiet(p, 125)
     assert(Outdoors.gate(p, now, "yard"), "two watched quiet minutes are")
@@ -709,9 +710,9 @@ do
     assert(t and not t.vehicle, "the crate, not the car")
     Outdoors.pause(p, now, nil, "test")
     assert(not find(p, "food"), "the pause after a follower holds even for a dying survivor: it is a zombie just behind the door")
-    Outdoors.forget(p, true); Outdoors.observe(p, now)
+    Outdoors.forget(p, true); Danger.quietFor(Body.of(p),now)
     Nearby.invalidate(p)
-    zombie(13, 7); Outdoors.observe(p, now + 1000)
+    zombie(13, 7); Danger.quietFor(Body.of(p),now + 1000)
     assert(not find(p, "food"), "and a zombie close by that is not in view keeps even a dying survivor in")
 end
 print("PASS a survivor dying of hunger may step into the yard when nothing is in view, and only the yard")

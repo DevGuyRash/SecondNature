@@ -1,16 +1,29 @@
--- The safety ladder's table, the exposure classes and the banner. Expected cells are the plan's table
--- (docs/research/plan.md 4.4), written out by hand; the end-to-end cases are in recovery_steward.lua.
+-- Autopilot's rungs of the safety ladder: its table, the exposure classes and the note after a log-off. Expected cells are
+-- the plan's table (docs/research/plan.md 4.4), written out by hand; the ladder's machinery (order, countdown, one rung at
+-- a time) is tests/core/safety/ladder.lua; the end-to-end cases are in recovery_steward.lua.
 SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 SecondNatureContractHarnessOnly=nil
 local T=SecondNatureTest
 local Shelter,Presence,Registry,Runner=require "SecondNature/Autopilot/Shelter",SecondNatureTest.presence,require "SecondNature/Autopilot/Registry",require "SecondNature/Autopilot/Runner"
-local Banner=require "SecondNature/Autopilot/ShelterBanner"
+-- The core banner, recorded (its drawing is tests/core/ui/banner.lua).
+local Banner={}
+do
+    local on
+    function Banner.show(spec) on=spec end
+    function Banner.hide() on=nil end
+    function Banner.kind() return on and on.kind end
+    function Banner.shown() return on and {kind=on.kind,title=on.title,text=on.text,fraction=on.fraction} end
+    package.loaded["SecondNature/Core/UI/Banner"]=Banner
+end
+Shelter.install()
 local O=require "SecondNature/Autopilot/Options"
 local function passed(t) print("PASS "..t) end
 
--- The table: level, presence, exposure, setting -> act.
+-- The table: level, presence, exposure, setting -> act. A player who may be there ("unsure") is asked first: the ladder's
+-- countdown comes before the rungs that ask (hide, log off).
 do
+    local asks={hide=true,logoff=true}
     local cases={
         {"clear","away","outdoor","logoff","run"},
         {"wary","present","still","logoff","pause"}, {"wary","present","outdoor","logoff","pause"},
@@ -24,12 +37,13 @@ do
     }
     for _,c in ipairs(cases) do
         local d=Shelter.decide({level=c[1],presence=c[2],exposure=c[3],setting=c[4],engagedMs=0,canHide=false})
-        assert(d.act==c[5],table.concat(c," ").." -> "..d.act)
+        local act=(c[2]=="unsure" and asks[d.act]) and "countdown" or d.act
+        assert(act==c[5],table.concat(c," ").." -> "..act)
     end
     local function still(ms) return Shelter.decide({level="engaged",presence="away",exposure="still",setting="logoff",engagedMs=ms}).act end
     assert(still(2999)=="still" and still(3000)=="logoff","three seconds engaged")
     assert(Shelter.decide({level="wary",presence="away",exposure="outdoor",setting="hide",canHide=true}).act=="hide","hide first when a room is safe")
-    assert(Shelter.decide({level="engaged",presence="unsure",exposure="still",setting="logoff",engagedMs=3000}).after=="logoff")
+    assert(Shelter.decide({level="engaged",presence="unsure",exposure="still",setting="logoff",engagedMs=3000}).act=="logoff")
     assert(Shelter.decide({level="engaged",presence="away",exposure="outdoor",setting="logoff",fleeing=true}).act=="flee","chased on the way in: the way in is the way out")
 end
 passed("the ladder table")
@@ -129,27 +143,9 @@ do
 end
 passed("after danger")
 
--- The banner and the load note.
+-- The note a log-off leaves, shown once on the next load.
 do
-    UIFont={Small=1,Medium=2}
-    function getTextManager() return {getFontHeight=function() return 16 end,MeasureStringX=function(_,_,t) return #t*7 end} end
-    local core={getScreenWidth=function() return 1920 end,getScreenHeight=function() return 1000 end}
-    function getCore() return core end
-    local Widget={} Widget.__index=Widget
-    function Widget:derive() return setmetatable({},{__index=Widget}) end
-    function Widget:new(x,y,w,h) return setmetatable({x=x,y=y,width=w,height=h},{__index=self}) end
-    for _,n in ipairs({"initialise","setHeight","setX","setY","bringToTop","removeFromUIManager","addToUIManager","setVisible","addChild"}) do Widget[n]=function() end end
-    function Widget:setWidth(v) self.width=v end
-    function Widget:setTitle(t) self.title=t end
-    ISPanel=Widget:derive(); ISButton=setmetatable({},{__index=Widget})
-    function ISButton:new(x,y,w,h,title,target,fn) local o=Widget.new(self,x,y,w,h); o.title=title o.click=fn return o end
     local p=T.playerNew()
-    Banner.countdown(p,15,1)
-    local shown=Banner.shown()
-    assert(shown.kind=="countdown" and shown.text:find("15 seconds",1,true) and shown.text:find("log off",1,true),shown.text)
-    Banner.countdown(p,1,.07)
-    assert(Banner.shown().text:find("1 second ",1,true),"singular")
-    Banner.hide(); assert(Banner.kind()==nil)
     local files={}
     function getFileWriter(n) local t={} return {write=function(_,x) t[#t+1]=x end,close=function() files[n]=table.concat(t) end} end
     function getFileReader(n) local t=files[n] if not t or t=="" then return nil end local l={} for x in t:gmatch("[^\n]+") do l[#l+1]=x end local i=0 return {readLine=function() i=i+1 return l[i] end,close=function() end} end
@@ -159,5 +155,5 @@ do
     Banner.hide(); Shelter.onStart(); Shelter.poll(p)
     assert(Banner.kind()==nil,"read once")
 end
-passed("banner and load note")
+passed("the load note")
 print("SHELTER PASS")

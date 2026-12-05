@@ -1,14 +1,15 @@
 -- Going outside from a building, and what makes it safe enough: cars beside the doors, rain
--- collectors, sheds and other buildings. "Quiet" is a memory of when a zombie was last seen or
--- heard nearby, kept from the moment this survivor is first watched (a fresh load is not known to
--- be quiet). The rules, from the user's words: "if a hiding zombie sees the player it will just
+-- collectors, sheds and other buildings. "Quiet" is the core's memory of when a zombie was last seen
+-- or heard nearby (Safety/Danger.quietFor), kept from the moment this survivor is first watched (a
+-- fresh load is not known to be quiet). The rules, from the user's words: "if a hiding zombie sees the player it will just
 -- follow them back in and eventually get in".
 --
 -- Never opens, enters or starts a vehicle: trunks and seats are searched from beside the car,
 -- an alarmed car that has never been entered is left alone unless the survivor holds its key (the
 -- game sounds the alarm on opening it, ISOpenVehicleDoor), and a locked one is opened only with its
 -- key (ISUnlockVehicleDoor). Everything reads the game through pcall: a missing value is "not known".
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 local Places = require "SecondNature/Autopilot/Places"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -17,9 +18,9 @@ local Geom = require "SecondNature/Core/Lang/Geom"
 local Outdoors = {}
 
 -- No zombie seen or heard for this long, in real milliseconds. Cars and other buildings are
--- farther and more exposed than the yard: a wider window.
+-- farther and more exposed than the yard: a wider window. (Heard and near are the core's: Danger.HEARD_TILES, NEAR_TILES.)
 Outdoors.quietMs = {away = 120000, present = 30000, wide = 180000}
-Outdoors.heardTiles, Outdoors.nearTiles, Outdoors.followTiles = 15, 8, 6
+Outdoors.followTiles = 6
 Outdoors.pauseMs = 20 * 60 * 1000
 -- A day light strength below this is too dark to leave a building while nobody is watching.
 Outdoors.goodLight = 0.35
@@ -55,38 +56,17 @@ local function mine(player)
     return entry
 end
 
--- Forgets what was watched. The pause after a follower is kept (a Stop is not a way round it) unless `all`.
+-- Forgets what was watched, the quiet memory with it. The pause after a follower is kept (a Stop is not a way round it)
+-- unless `all`.
 function Outdoors.forget(player, all)
     -- A crouch this set ends with the job (a Stop, a Finish): the survivor is stood up, not left on its knees.
     if watch[player] and watch[player].set then Outdoors.sneak(player, false) end
     local old = watch[player]
     watch[player] = (not all and old and old.pausedUntil) and {noted = {}, pausedUntil = old.pausedUntil} or nil
+    Danger.forget(Body.of(player))
 end
 
 -- ---------------------------------------------------------------- what is near
-
--- Awake zombies within `tiles` of the survivor, on this floor or next to it (the game's own list of the
--- zombies it has loaded: the nearest a survivor could hear).
-local function zombiesWithin(player, tiles)
-    local cell = getCell and getCell()
-    local list = Safe.call(cell, "getZombieList")
-    local size = list and Num.of(Safe.call(list, "size")) or 0
-    local px, py, pz = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY")), Num.of(Safe.call(player, "getZ"))
-    if not px or not py then return 0 end
-    local count = 0
-    for index = 0, math.min(size, 600) - 1 do
-        local zombie = Safe.call(list, "get", index)
-        if zombie and Safe.call(zombie, "isDead") ~= true then
-            local x, y, z = Num.of(Safe.call(zombie, "getX")), Num.of(Safe.call(zombie, "getY")), Num.of(Safe.call(zombie, "getZ"))
-            if x and y and (not pz or not z or math.abs(z - pz) <= 1)
-                    and Geom.dist2(px, py, x, y) <= tiles * tiles then
-                count = count + 1
-            end
-        end
-    end
-    return count
-end
-Outdoors.zombiesWithin = zombiesWithin
 
 -- A zombie only in view from a window, the street or the building next door: the survivor is inside a place, the game
 -- lists zombies, and none of them stands in that place or close to it (however far the others are: a zombie far off
@@ -117,33 +97,6 @@ function Outdoors.sightedFromInside(player)
     end
     return listed > 0
 end
-
--- Remembers the last zombie seen or heard, once a second at most.
-function Outdoors.observe(player, now)
-    local m = mine(player)
-    if m.at and now >= m.at and now - m.at < 1000 then return end
-    -- Not watched for a while (no job running, a long pause): that stretch says nothing about quiet.
-    if m.at and (now < m.at or now - m.at > 15000) then m.since = now end
-    m.at = now
-    if not m.since or now < m.since then m.since = now end
-    local level = Danger.read(player)
-    if level ~= "clear" then m.seenAt = now end
-    if zombiesWithin(player, Outdoors.heardTiles) > 0 then m.heardAt = now end
-    m.near = level ~= "clear" or zombiesWithin(player, Outdoors.nearTiles) > 0
-    if m.pausedUntil and now >= m.pausedUntil then m.pausedUntil = nil end
-end
-
--- Milliseconds with no zombie seen or heard, or since this survivor was first watched.
-function Outdoors.quietFor(player, now)
-    Outdoors.observe(player, now)
-    local m = mine(player)
-    -- Nothing is credited from before the watching began again (a gap in it says nothing about quiet).
-    local last = math.max(m.seenAt or -math.huge, m.heardAt or -math.huge, m.since or now)
-    if now < last then return 0 end
-    return now - last
-end
-
-function Outdoors.near(player) return mine(player).near == true end
 
 -- Good light: nil when the game cannot say (the caller fails closed while nobody is watching).
 function Outdoors.light()
@@ -179,13 +132,14 @@ function Outdoors.gate(player, now, purpose, critical)
     elseif m.pausedUntil and now < m.pausedUntil then
         kind, reason = "paused", "something followed the survivor in, so outdoor trips are paused"
     else
-        local level, why = Danger.read(player)
+        local body = Body.of(player)
+        local level, why = Danger.read(body)
         if level ~= "clear" then kind, reason = "danger", why or "zombies are close"
         elseif urgent then
             -- Read fresh, not from the once-a-second watch: a zombie that came close a moment ago counts.
-            Outdoors.observe(player, now)
-            if zombiesWithin(player, Outdoors.nearTiles) > 0 then
-                mine(player).near = true
+            Danger.quietFor(body, now)
+            if Danger.within(body, Danger.NEAR_TILES) > 0 then
+                Danger.near(body, true)
                 kind, reason = "near", "a zombie is close"
             end
         else
@@ -195,7 +149,7 @@ function Outdoors.gate(player, now, purpose, critical)
             elseif s.trips == "quiet" then
                 local need = (purpose == "vehicle" or purpose == "building") and Outdoors.quietMs.wide
                     or away and Outdoors.quietMs.away or Outdoors.quietMs.present
-                local quiet = Outdoors.quietFor(player, now)
+                local quiet = Danger.quietFor(body, now)
                 if quiet < need then
                     kind = "noisy"
                     reason = string.format("a zombie was seen or heard %d seconds ago; %d quiet seconds come first",
@@ -224,7 +178,7 @@ end
 -- tab count is what would be fetched under these; the quiet spell and the light only decide when.
 function Outdoors.static(player)
     if Outdoors.settings().trips == "never" then return false, "outdoor trips are off" end
-    local level, why = Danger.read(player)
+    local level, why = Danger.read(Body.of(player))
     if level ~= "clear" then return false, why end
     return true
 end
@@ -840,8 +794,9 @@ function Outdoors.quietly(player, state, now)
     local parked = state.active and state.parkedTrip and state.parkedTrip.outdoor
     if trip and trip.outdoor or parked or state.active and (state.shelter or state.closing) then want = true
     elseif moving and Outdoors.settings().quietly then
-        Outdoors.observe(player, now)
-        want = Outdoors.near(player)
+        local body = Body.of(player)
+        Danger.quietFor(body, now)
+        want = Danger.near(body)
     end
     Outdoors.sneak(player, want)
     return want
@@ -877,7 +832,7 @@ function Outdoors.followed(player)
     local close = Num.of(Safe.call(stats, "getNumVeryCloseZombies")) or 0
     if chasing > 0 then return true, "zombies are after the survivor" end
     if close > 0 then return true, "a zombie is right behind the survivor" end
-    if zombiesWithin(player, Outdoors.followTiles) > 0 then return true, "a zombie is close to the door" end
+    if Danger.within(Body.of(player), Outdoors.followTiles) > 0 then return true, "a zombie is close to the door" end
     return false
 end
 

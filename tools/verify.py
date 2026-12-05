@@ -66,8 +66,8 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
     ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua")) + tuple(
     ("core-safety-" + name.replace("_", "-"), "core/safety/" + name + ".lua")
-    for name in ("model", "assess", "sound", "sense", "threat", "danger")) + tuple(
-    ("core-ui-" + name, "core/ui/" + name + ".lua") for name in ("theme", "menu", "toast", "kit", "rows", "dialog"))
+    for name in ("model", "assess", "sound", "sense", "threat", "danger", "ladder")) + tuple(
+    ("core-ui-" + name, "core/ui/" + name + ".lua") for name in ("theme", "menu", "toast", "kit", "rows", "dialog", "banner"))
 
 
 # UI part 2: the item card (the former item card's suites, at their new paths), the section API, the HUD frame and markers.

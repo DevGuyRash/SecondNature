@@ -8,7 +8,8 @@
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
@@ -383,7 +384,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     -- Someone else's to take? (A safehouse may allow using it, not looting it.)
     if not Storage.permitted(player, stove:getSquare()) then return pending end
     -- Not while the player's hands are needed.
-    local danger = Safe.read(function() return Danger.read(player) end, "clear")
+    local danger = Safe.read(function() return Danger.read(Body.of(player)) end, "clear")
     if danger == "engaged" then return pending end
     local here, square = player:getCurrentSquare(), stove:getSquare()
     local container = stove:getContainer()

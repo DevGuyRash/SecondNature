@@ -33,7 +33,11 @@ function PZAPI.ModOptions:create(id)
         object.options[key] = option
         return option
     end
+    object.data = {}
     function object:addDescription() end
+    function object:addTitle() end
+    function object:addTextEntry(key, _, value) return add(key, value) end
+    function object:addButton(key) return add(key, nil) end
     function object:apply() end
     function object:getOption(key) return self.options[key] end
     function object:addTickBox(key, _, value) return add(key, value) end

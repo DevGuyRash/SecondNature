@@ -44,6 +44,7 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-runtime-features", "core/runtime/features.lua"), ("core-runtime-boot", "core/runtime/boot.lua"),
     ("core-data-store", "core/data/store.lua"), ("core-data-owner", "core/data/owner.lua"),
     ("core-data-state", "core/data/state.lua"), ("core-data-settings", "core/data/settings.lua"),
+    ("core-data-legacy", "core/data/legacy.lua"),
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
     ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua")) + tuple(
     ("core-safety-" + name.replace("_", "-"), "core/safety/" + name + ".lua")
@@ -357,6 +358,9 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeTooltipCheck", str(ROOT)], cwd=game, env=env))
                 checks.append(check(evidence, "native-core-data-store-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeStoreCheck", str(ROOT)], cwd=game, env=env))
+                checks.append(check(evidence, "native-core-data-legacy-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
+                    "-cp", os.pathsep.join((str(classes), str(jar))), "NativeStoreCheck", str(ROOT), "core/data/legacy_native.lua"],
+                    cwd=game, env=env))
         native_scope = "Installed Kahlua interpreter. Game, player, queue, mood and XP receiver boundaries are explicit doubles."
     stable = source_before == fingerprint()
     report = {"passed": stable and all(item["passed"] for item in checks), "sourceStable": stable,

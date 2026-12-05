@@ -19,7 +19,7 @@ local function runtime(offered, world)
     Log.flushDue = function(...) calls.due = calls.due + 1 return due(...) end
     Log.session = function(text, ...) calls.session[#calls.session + 1] = text return session(text, ...) end
     for _, name in ipairs({ "Hooks", "Clock", "Work", "Features" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
-    S.fresh "SecondNature/Core/Data/Settings"
+    for _, name in ipairs({ "Store", "Owner", "State", "Settings", "Legacy" }) do S.fresh("SecondNature/Core/Data/" .. name) end
     S.fresh "SecondNature/Core/Runtime/Boot"
     for _, path in ipairs({ "Autopilot", "Logistics", "Defense", "Map" }) do
         package.loaded["SecondNature/" .. path .. "/Feature"] = nil
@@ -128,6 +128,22 @@ eq(installed, 0, "a world with the switch off installs nothing")
 Settings.set("modules.autopilot", true)
 game.fire("OnInitWorld")
 eq(installed, 1, "and the next world with it on installs it")
+
+-- A module whose former mod is enabled stays off and says why (Data/Legacy); Autopilot's former id is never a conflict.
+local formerMods = { LootBox = true, AutoMindful = true }
+getActivatedMods = function() return { contains = function(_, id) return formerMods[id] == true end } end
+game, Log, calls = runtime({ Autopilot = feature("autopilot"), Logistics = feature("logistics") })
+booted, installed = 0, 0
+require "SecondNature"
+game.fire("OnGameBoot")
+game.fire("OnInitWorld")
+eq(installed, 1, "only the module with no former mod enabled installs")
+local status = require("SecondNature/Core/Runtime/Features").status()
+check(not status[2].on and status[2].why:find("LootBox", 1, true), "the other says which former mod is the reason")
+formerMods.LootBox = nil
+game.fire("OnInitWorld")
+check(require("SecondNature/Core/Runtime/Features").on("logistics"), "and installs at the next world once that mod is gone")
+getActivatedMods = nil
 
 -- A Feature.lua that fails to load is logged; the others still start.
 game, Log, calls = runtime({ Autopilot = function() error("broken feature") end, Logistics = feature("logistics") })

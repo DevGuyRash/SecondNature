@@ -15,7 +15,7 @@ import zombie.Lua.KahluaNumberConverter;
 import zombie.Lua.LuaManager;
 import zombie.ZomboidFileSystem;
 
-/** Runs tests/core/data/store_native.lua against the game's own getFileWriter and getFileReader in an isolated cache folder, with the production Store, Work and Log. */
+/** Runs tests/core/data/store_native.lua (or the suite named by the second argument) against the game's own getFileWriter and getFileReader in an isolated cache folder, with the production Store, Work and Log. */
 public final class NativeStoreCheck {
     public static void main(String[] args) throws Exception {
         Path root = Path.of(args[0]).toRealPath();
@@ -77,9 +77,20 @@ public final class NativeStoreCheck {
                     throw new IllegalArgumentException(failure);
                 }
             });
-            LuaClosure suite = LuaCompiler.loadstring(Files.readString(root.resolve("tests/core/data/store_native.lua")), "store_native", environment);
+            // A helper file under tests/, for suites that share one (the former mods' writers).
+            environment.rawset("loadTest", (JavaFunction) (frame, count) -> {
+                Path file = root.resolve("tests").resolve((String) frame.get(0)).normalize();
+                if (!file.startsWith(root.resolve("tests"))) throw new IllegalArgumentException("Path outside tests");
+                try {
+                    return frame.push(thread.call(LuaCompiler.loadstring(Files.readString(file), file.toString(), environment), new Object[0]));
+                } catch (java.io.IOException failure) {
+                    throw new IllegalArgumentException("Cannot read " + file, failure);
+                }
+            });
+            String script = args.length > 1 ? args[1] : "core/data/store_native.lua";
+            LuaClosure suite = LuaCompiler.loadstring(Files.readString(root.resolve("tests").resolve(script)), script, environment);
             thread.call(suite, new Object[0]);
-            System.out.println("NATIVE STORE PASS actual game file API, isolated cache, production Store");
+            System.out.println("NATIVE STORE PASS " + script + ": actual game file API, isolated cache, production Store");
         } finally {
             try (var paths = Files.walk(temporary)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);

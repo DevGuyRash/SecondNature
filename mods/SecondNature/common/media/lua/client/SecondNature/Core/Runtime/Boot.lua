@@ -14,6 +14,7 @@ local Clock = require "SecondNature/Core/Runtime/Clock"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Settings = require "SecondNature/Core/Data/Settings"
+local Legacy = require "SecondNature/Core/Data/Legacy"
 
 local Boot = {}
 
@@ -21,10 +22,10 @@ local Boot = {}
 local PATHS = { "SecondNature/Autopilot/Feature", "SecondNature/Logistics/Feature", "SecondNature/Defense/Feature",
     "SecondNature/Map/Feature" }
 
--- A module is on unless its switch on the settings page (`modules.<id>`) says otherwise. The former-mod check comes in a
--- later slice: none in conflict.
+-- A module is on unless its switch on the settings page (`modules.<id>`) says otherwise, and stays off while the former mod
+-- it replaces is enabled (Data/Legacy).
 function Boot.switch(id) return Settings.get("modules." .. tostring(id)) ~= false end
-function Boot.conflict(id) return nil end
+function Boot.conflict(id) return Legacy.conflict(id) end
 
 local declared = {}
 local core = { Hooks = Hooks, Features = Features, Clock = Clock, Work = Work, Log = Log }
@@ -72,6 +73,7 @@ function Boot.gameBoot()
     -- below see what the player chose (the game reads them again when it builds its options screen).
     Settings.register(Boot.declarations())
     Settings.load()
+    Legacy.machine()
     for _, path in ipairs(PATHS) do
         local decl = declared[path]
         if decl and type(decl.boot) == "function" then
@@ -89,6 +91,8 @@ end
 function Boot.initWorld()
     Boot.declare()
     Settings.register(Boot.declarations())
+    -- The former mods' settings and key bindings carry over before the switches are read.
+    Legacy.settings()
     Features.boot({ switch = Boot.switch, conflict = Boot.conflict, core = core })
 end
 

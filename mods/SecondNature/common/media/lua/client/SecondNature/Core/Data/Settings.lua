@@ -14,6 +14,9 @@
 --                                   stay on it, for the window's menus)
 --   Settings.set(id, value)         what a player's own choice does: validates, stores, tells the page's own hooks and
 --                                   saves Mod Options. A combo takes a choice name. False when refused or unchanged.
+--                                   `Settings.set(id, value, { save = false })` leaves the saving to a later `Settings.save()`
+--                                   (a batch of changes, as Data/Legacy makes).
+--   Settings.default(id)            the default value (a combo's choice name)
 --   Settings.override(id, value)    a value for this session that wins over the stored one (the lab, a module's own world
 --                                   level setting); `nil` takes it away. Nothing is stored. False when the value does not fit.
 --   Settings.key(id)                a keybind option's key code, 0 when none
@@ -176,7 +179,13 @@ local function toStored(entry, value)
     return value
 end
 
-function Settings.set(id, value)
+function Settings.default(id)
+    local entry = entries[id]
+    if not entry or entry.kind == "button" then return nil end
+    return defaultOf(entry)
+end
+
+function Settings.set(id, value, opts)
     local entry = entries[id]
     if not entry or entry.kind == "button" or not fits(entry, value) then return false end
     local option = entry.option
@@ -196,7 +205,7 @@ function Settings.set(id, value)
         end
         local owner = pageOf()
         if owner and owner.apply then owner:apply() end
-        Settings.save()
+        if not (opts and opts.save == false) then Settings.save() end
     else
         entry.memory = new
     end
@@ -320,7 +329,7 @@ function Settings.register(decls)
         sections[#sections + 1] = list
     end
     if not owner then return end
-    if #owner.data == 0 then
+    if owner.data == nil or #owner.data == 0 then
         owner:addDescription("Each part of Second Nature can be switched off completely. A change here applies to the next world you load.")
     end
     for _, entry in ipairs(switches) do build(owner, entry) end

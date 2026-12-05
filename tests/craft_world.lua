@@ -5,7 +5,9 @@
 -- every media/scripts/generated file with a craftRecipe, and the items, so tests/stock_craft.lua runs over the game's own recipes).
 --
 -- A recipe table: {name, title, time, perks = {Carving = 10}, levels = {Carving = 1}, inHand or surface, learned = false,
---   slots = {{types = {...}, count, keep, uses}}, outputs = {{type, count}}, vague = true (an output of many kinds)}
+--   slots = {{types = {...}, count, keep, uses}}, outputs = {{type, count}}, vague = true (an output of many kinds),
+--   outputMapper = {count, entrees = {{result, pattern = {full types}}}, default = full type} (an output made by an itemMapper: the game's
+--   OutputMapper, with getResultItems, getPatternForResult and getEntrees as OutputMapper.class has them)}
 local W = {}
 
 local function listOf(items)
@@ -54,23 +56,58 @@ function W.recipe(def)
         for _, kind in ipairs(slot.types) do scripts[#scripts + 1] = scriptItem(kind) end
         inputs[#inputs + 1] = {getResourceType = function() return "Item" end, getPossibleInputItems = function() return listOf(scripts) end,
             isKeep = function() return slot.keep == true end, isTool = function() return false end,
-            isUsesPartialItem = function(_, item) if slot.partial then return slot.partial[item.full] == true end return slot.uses == true end, getIntAmount = function() return slot.count or 1 end, slot = slot,
+            -- The amount of one kind: a line's "2:Base.X" takes 2 of X where the line's own amount does not apply (getIntAmount is then 1).
+            getAmount = function(_, kind) return slot.per and slot.per[kind] or slot.count or 1 end,
+            isUsesPartialItem = function(_, item) if slot.partial then return slot.partial[item.full] == true end return slot.uses == true end, getIntAmount = function() return slot.per and 1 or slot.count or 1 end, slot = slot,
             getOriginalLine = function() return slot.line or "" end}
     end
     if def.fluid then
         inputs[#inputs + 1] = {getResourceType = function() return "Fluid" end}
     end
     function recipe:getInputs() return listOf(inputs) end
+    -- The recipe's script text, as BaseScriptObject.getLoadedScriptBodies gives it (the mod it came from, then the text): the installed
+    -- text for a parsed recipe, else the itemMapper block written out from the entrees.
+    function recipe:getLoadedScriptBodies()
+        local text = def.text
+        if not text and def.outputMapper then
+            local lines = {"craftRecipe " .. def.name, "{", "    outputs", "    {", "        item " .. def.outputMapper.count .. " mapper:m,", "    }", "    itemMapper m", "    {"}
+            for _, entree in ipairs(def.outputMapper.entrees) do lines[#lines + 1] = "        " .. entree.result .. " = " .. table.concat(entree.pattern, ";") .. "," end
+            if def.outputMapper.default then lines[#lines + 1] = "        default = " .. def.outputMapper.default .. "," end
+            lines[#lines + 1], lines[#lines + 2] = "    }", "}"
+            text = table.concat(lines, "\n")
+        end
+        return listOf(text and {"pz-vanilla", text} or {})
+    end
     local outputs = {}
     for _, output in ipairs(def.outputs or {}) do
         local scripts = {scriptItem(output.type)}
         outputs[#outputs + 1] = {getResourceType = function() return "Item" end, getPossibleResultItems = function() return listOf(scripts) end,
             getIntAmount = function() return output.count or 1 end, getChance = function() return output.chance or 1 end}
     end
-    if def.vague then
+    for _ = 1, def.vague == true and 1 or tonumber(def.vague) or 0 do
         outputs[#outputs + 1] = {getResourceType = function() return "Item" end,
             getPossibleResultItems = function() return listOf({scriptItem("Base.A1"), scriptItem("Base.A2")}) end,
             getIntAmount = function() return 1 end, getChance = function() return 1 end}
+    end
+    if def.outputMapper then
+        -- OutputMapper.OnPostWorldDictionaryInit: resultItems is the default's result first (when there is a default), then each entree's
+        -- result, repeats included; entreeMap is keyed by result, so a result named by two lines keeps the last line's pattern.
+        local mapped, results, byResult, scripts = def.outputMapper, {}, {}, {}
+        local function script(full) scripts[full] = scripts[full] or scriptItem(full); return scripts[full] end
+        if mapped.default then results[#results + 1] = script(mapped.default) end
+        for _, entree in ipairs(mapped.entrees) do
+            results[#results + 1] = script(entree.result)
+            local pattern = {}
+            for _, full in ipairs(entree.pattern) do pattern[#pattern + 1] = script(full) end
+            byResult[entree.result] = pattern
+        end
+        local mapper = {
+            getResultItems = function() return listOf(results) end,
+            getPatternForResult = function(_, item) return listOf(byResult[item.full] or {}) end,
+        }
+        outputs[#outputs + 1] = {getResourceType = function() return "Item" end, getOutputMapper = function() return mapper end,
+            getPossibleResultItems = function() return listOf(results) end,
+            getIntAmount = function() return mapped.count end, getChance = function() return 1 end}
     end
     function recipe:getOutputs() return listOf(outputs) end
     return recipe
@@ -97,7 +134,9 @@ end
 
 -- What a logic picks for a recipe, starting from `anchor`: one item for each unit a slot takes (an item that is not a favourite,
 -- not already picked), the anchor first. A slot that takes uses gets the one drainable with enough. nil when it cannot be made.
-local function resolve(def, containers, anchor)
+-- manual: slot -> the items a caller chose for it (BaseCraftingLogic.setManualInputsFor); a slot with none is filled from the containers in
+-- the order they hold things, after the clicked item, as the game fills the rest of an input.
+local function resolve(def, containers, anchor, manual)
     -- A recipe that asks something of the item itself (dull, damaged): def.when says whether it is so now.
     if def.when and not def.when() then return nil end
     local carried = {}
@@ -110,11 +149,11 @@ local function resolve(def, containers, anchor)
         inputs[#inputs + 1] = item
         reads[#reads + 1] = {item = item, slot = slot}
     end
-    local first = true
     for _, slot in ipairs(def.slots) do
         local set = {}
         for _, kind in ipairs(slot.types) do set[kind] = true end
         local function fits(item) return set[item:getFullType()] and not picked[item] and not item:isFavorite() end
+        local function amount(item) return slot.per and slot.per[item:getFullType()] or slot.count or 1 end
         if slot.uses then
             local found
             for _, item in ipairs(carried) do
@@ -127,20 +166,32 @@ local function resolve(def, containers, anchor)
             for _, item in ipairs(carried) do if not found and fits(item) then found = item end end
             if not found then return nil end
             take(slot, found)
+        elseif manual and manual[slot] then
+            local list = manual[slot]
+            for _, item in ipairs(list) do
+                if not fits(item) then return nil end
+                take(slot, item)
+            end
+            if #list == 0 or #list < amount(list[1]) then return nil end
         else
-            local count = 0
-            if first and anchor then
-                if not fits(anchor) then return nil end
+            local count, need = 0, nil
+            -- The clicked item goes to the first slot that takes it (the game offers it to the recipe's inputs: any one will do).
+            local own = anchor and not picked[anchor] and fits(anchor)
+            if own then
                 take(slot, anchor)
-                count = 1
+                count, need = 1, amount(anchor)
             end
             for _, item in ipairs(carried) do
-                if count < (slot.count or 1) and fits(item) then take(slot, item); count = count + 1 end
+                if (need == nil or count < need) and fits(item) then
+                    need = need or amount(item)
+                    take(slot, item)
+                    count = count + 1
+                end
             end
-            if count < (slot.count or 1) then return nil end
-            first = false
+            if need == nil or count < need then return nil end
         end
     end
+    if anchor and not picked[anchor] then return nil end
     return inputs, reads
 end
 
@@ -176,7 +227,8 @@ function W.install(T, defs, items)
             local script = items and items[full]
             if not script then return nil end
             return {getReplaceOnDeplete = function() return script.replaceOnDeplete end, getUseDelta = function() return script.useDelta end,
-                getDisplayName = function() return script.displayName end}
+                getDisplayName = function() return script.displayName end, getDisplayCategory = function() return script.category end,
+                getActualWeight = function() return W.weights[full] or 0 end}
         end
         return manager
     end
@@ -205,7 +257,13 @@ function W.install(T, defs, items)
             return self.containers ~= nil and resolve(recipe.def, self.containers, nil) ~= nil
         end
         -- A craft started from an item: the logic then holds chosen inputs (setManualSelectInputs(true) in the game).
-        function logic:setRecipeFromContextClick(recipe, anchor) self.recipe, self.anchor, self.manual = recipe, anchor, true end
+        function logic:setRecipeFromContextClick(recipe, anchor) self.recipe, self.anchor, self.manual, self.chosen = recipe, anchor, true, {} end
+        -- BaseCraftingLogic.setManualInputsFor: only while inputs are selected by hand; the items go to that input.
+        function logic:setManualInputsFor(script, list)
+            if not self.manual then return false end
+            self.chosen[script.slot] = list.items
+            return true
+        end
         function logic:resolve()
             local def = self.recipe.def
             if def.surface and not self.object then return nil end
@@ -213,7 +271,7 @@ function W.install(T, defs, items)
             if def.station and not (self.bench and self.object and self.bench.makes and self.bench.makes[def.name] and (not world.inReach or world.inReach(self.object))) then
                 return nil
             end
-            return resolve(def, self.containers, self.anchor)
+            return resolve(def, self.containers, self.anchor, self.chosen)
         end
         function logic:canPerformCurrentRecipe() return self:resolve() ~= nil end
         function logic:getRecipeData()
@@ -272,6 +330,33 @@ function W.install(T, defs, items)
                         T.add(world.dropOutputs and world.floor or player.inventory, W.item(T, def.mapped[read.item.fullType]))
                         break
                     end
+                end
+            end
+            -- A recipe whose output an itemMapper picks (OutputMapper.getOutputItem): the first entree, in the order of the script's lines, each of
+            -- whose pattern items is the first item of a different mapped input; else the default.
+            if def.outputMapper then
+                local mapper, result = def.outputMapper, nil
+                local firsts, seen = {}, {}
+                for _, read in ipairs(reads) do
+                    if not seen[read.slot] and (read.slot.line or ""):find("mappers[", 1, true) then
+                        seen[read.slot] = true
+                        firsts[#firsts + 1] = read.item.fullType
+                    end
+                end
+                for _, entree in ipairs(mapper.entrees) do
+                    if not result then
+                        local used, all = {}, true
+                        for _, full in ipairs(entree.pattern) do
+                            local found
+                            for index, kind in ipairs(firsts) do if not found and not used[index] and kind == full then found = index end end
+                            if found then used[found] = true else all = false end
+                        end
+                        if all then result = entree.result end
+                    end
+                end
+                result = result or mapper.default
+                for _ = 1, result and mapper.count or 0 do
+                    T.add(world.dropOutputs and world.floor or player.inventory, W.item(T, result))
                 end
             end
             for id, amount in pairs(def.perks or {}) do
@@ -365,6 +450,7 @@ local function itemScripts(dir)
                     if key == "Tags" then for _, tag in ipairs(words(value)) do current.tags[tag] = true end end
                     if key == "ItemType" and value == "base:drainable" then current.drainable = true end
                     if key == "ReplaceOnDeplete" then current.replaceOnDeplete = value end
+                    if key == "DisplayCategory" then current.category = value end
                     if key == "UseDelta" then current.useDelta = tonumber(value) end
                 end
             end
@@ -399,8 +485,9 @@ function W.scripts(media)
             local t = line:gsub("^%s+", ""):gsub("%s+$", "")
             local name = t:match("^craftRecipe%s+(%S+)$")
             if name and not def then
-                def, depth, section = {name = name, slots = {}, outputs = {}, perks = {}, levels = {}, learned = true}, 0, nil
+                def, depth, section = {name = name, slots = {}, outputs = {}, perks = {}, levels = {}, learned = true, text = line .. "\n"}, 0, nil
             elseif def then
+                def.text = def.text .. line .. "\n"
                 if t == "{" then
                     depth = depth + 1
                     if depth == 2 then section = def.pending end
@@ -409,11 +496,19 @@ function W.scripts(media)
                     if depth == 1 then section, def.pending = nil, nil end
                     if depth == 0 then
                         if def.time == nil then def.time = 100 end
+                        -- One output made by a mapper (two, or one that names no mapper, is vague as before).
+                        if def.wants then
+                            local mapper = def.mappers and def.mappers[def.wants.name]
+                            if mapper then def.outputMapper = {count = def.wants.count, entrees = mapper.entrees, default = mapper.default}
+                            else def.vague = true end
+                        end
                         defs[#defs + 1] = def
                         def = nil
                     end
                 elseif depth == 1 then
-                    if t == "inputs" or t == "outputs" or t:match("^itemMapper") then def.pending = t:match("^itemMapper") and "mapper" or t
+                    if t == "inputs" or t == "outputs" or t:match("^itemMapper") then
+                        def.pending = t:match("^itemMapper") and "mapper" or t
+                        def.mapperName = t:match("^itemMapper%s+(%S+)")
                     else
                         local key, value = t:match("^(%w+)%s*=%s*(.-),?$")
                         if key == "time" then def.time = tonumber(value) end
@@ -446,8 +541,14 @@ function W.scripts(media)
                 elseif depth == 2 and section == "inputs" then
                     local count, rest = t:match("^item%s+(%d+)%s+(.*)$")
                     if count then
-                        local types, list = {}, rest:match("^%[([^%]]*)%]")
-                        if list then types = words(list)
+                        local types, list, per = {}, rest:match("^%[([^%]]*)%]"), nil
+                        if list then
+                            types = words(list)
+                            -- "2:Base.X": this kind takes 2, not the line's amount.
+                            for index, part in ipairs(types) do
+                                local each, kind = part:match("^(%d+):(.+)$")
+                                if each then types[index] = kind; per = per or {}; per[kind] = tonumber(each) end
+                            end
                         else
                             for _, tag in ipairs(words(rest:match("^tags%[([^%]]*)%]") or "")) do
                                 for _, full in ipairs(byTag[tag] or {}) do types[#types + 1] = full end
@@ -464,7 +565,7 @@ function W.scripts(media)
                             if not (script ~= nil and script.drainable == true and (script.useDelta or 1) < 1) then uses = false
                             elseif not keep and not destroy and not counted then partial[full] = true end
                         end
-                        def.slots[#def.slots + 1] = {types = types, count = tonumber(count), keep = keep, uses = uses, partial = partial, line = t}
+                        def.slots[#def.slots + 1] = {types = types, count = tonumber(count), keep = keep, uses = uses, partial = partial, line = t, per = per}
                     elseif t:sub(1, 1) == "-" or t:sub(1, 1) == "+" then
                         def.fluid = true
                     end
@@ -472,7 +573,24 @@ function W.scripts(media)
                     local count, rest = t:match("^item%s+(%d+)%s+(.*)$")
                     if count then
                         local full = rest:match("^(Base%.[%w_]+)")
-                        if full then def.outputs[#def.outputs + 1] = {type = full, count = tonumber(count)} else def.vague = true end
+                        local name = rest:match("^mapper:(%w+)")
+                        if full then def.outputs[#def.outputs + 1] = {type = full, count = tonumber(count)}
+                        elseif name and not def.wants and not def.vague then def.wants = {name = name, count = tonumber(count)}
+                        else
+                            -- Another output of many kinds: each is one (a recipe with two mappers has two).
+                            def.vague = (type(def.vague) == "number" and def.vague or (def.vague and 1 or 0)) + 1 + (def.wants and 1 or 0)
+                            def.wants = nil
+                        end
+                    end
+                elseif depth == 2 and section == "mapper" then
+                    -- "Base.Result = Base.A;Base.B," or "default = Base.Result,": one itemMapper line.
+                    local key, value = t:match("^([%w_.]+)%s*=%s*([^,]-),?$")
+                    if key then
+                        def.mappers = def.mappers or {}
+                        local mapper = def.mappers[def.mapperName] or {entrees = {}}
+                        def.mappers[def.mapperName] = mapper
+                        if key == "default" then mapper.default = value
+                        else mapper.entrees[#mapper.entrees + 1] = {result = key, pattern = words(value)} end
                     end
                 end
             end

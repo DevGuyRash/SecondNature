@@ -54,6 +54,16 @@ local text = game.files[file("rich", "a")]
 check(not text:find("[^\n -~]"), "the file holds printable ASCII only")
 eq(#game.lines(file("rich", "a")), 3, "header, one body line, end marker")
 
+-- Every key Autopilot's old codec accepted: zero, negative, fractional and boolean keys come back.
+local keyed = { [0] = "zero", [-1] = "minus one", [0.5] = "half", [1] = "one", [2] = "two", [true] = "yes", [false] = "no", word = "w", [1e15] = "big" }
+check(Store.save("keys", keyed), "odd keys save")
+check(same(Store.load("keys"), keyed), "and come back")
+eq(game.files[file("keys", "a")]:match("\n(.-)\n"), (game.files[file("keys", "a")]:match("\n(.-)\n")), "")
+local again = {}
+for k, v in pairs(keyed) do again[k] = v end
+Store.save("keys2", again)
+eq(game.files[file("keys2", "a")]:match("\n(.-)\n"), game.files[file("keys", "a")]:match("\n(.-)\n"), "the same table is encoded the same way: key order is fixed")
+
 -- Two copies, each save to the one that is not the newest.
 Store = fresh()
 Store.save("two", { n = 1 })
@@ -83,22 +93,42 @@ local opens = game.opens
 check(Store.save("two", { n = 4 }), "the same value")
 eq(game.opens, opens, "an unchanged value is not written")
 
--- What is remembered saves reading: a save after a save reads the current copy's first line and reads back, no more.
+-- Nothing is remembered between saves: every save reads both copies (two reads), looks at their first lines again just
+-- before writing (two more) and reads the new copy back (one).
 Store = fresh()
 local reads = 0
 local realReader = getFileReader
 getFileReader = function(name, create) reads = reads + 1 return realReader(name, create) end
 Store.save("cache", { n = 1 })
-eq(reads, 3, "a first save reads both copies and reads back")
+eq(reads, 5, "a first save: both copies, both first lines again, the read-back")
 reads = 0
 Store.save("cache", { n = 2 })
-eq(reads, 2, "a save after a save checks the current copy's header and reads back")
+eq(reads, 5, "a save after a save reads everything again")
 getFileReader = realReader
--- ...but when the file was changed behind its back, it reads everything again and sees the truth.
-game.files[file("cache", "b")] = "garbage"
-Store.save("cache", { n = 3 })
-value = Store.load("cache")
-eq(value.n, 3, "a changed file is noticed")
+-- A file changed behind the Store's back is seen as it is: here the newest copy is replaced by a newer version's.
+game.files[file("cache", "b")] = "SN|2|9|1|-\nfuture\n#end"
+ok, why = Store.save("cache", { n = 3 })
+eq(ok, nil, "a save after a save does not trust what it wrote last time over a newer copy")
+eq(game.files[file("cache", "b")], "SN|2|9|1|-\nfuture\n#end", "and leaves it alone")
+
+-- A copy that changes between the read and the write (another job) makes the save read again: both revisions survive.
+Store = fresh()
+Store.save("race", { n = 1 })
+local opened, nested = 0, false
+getFileReader = function(name, create)
+    opened = opened + 1
+    -- reads of a and b are opens 1 and 2; open 3 is the look at the first lines before the write
+    if opened == 3 and not nested then
+        nested = true
+        check(Store.save("race", { n = 2 }), "the other job's save")
+    end
+    return realReader(name, create)
+end
+check(Store.save("race", { n = 3 }), "the slower job's save")
+getFileReader = realReader
+eq(revisionOf("race", "a"), 3, "the slower job went over the older copy, not over the other job's")
+eq(revisionOf("race", "b"), 2, "and the other job's copy is still there")
+eq(Store.load("race").n, 3, "the last save is the value")
 
 -- A damaged newest copy: the older whole copy is used, flagged, and the next save writes over the damaged one.
 Store = fresh()
@@ -112,7 +142,7 @@ value, info = Store.load("dmg")
 eq(value.n, 2, "the older whole copy is used")
 check(info.recovered and info.damaged, "and it says so")
 check(Store.save("dmg", { n = 5 }), "saving again")
-eq(game.files[file("dmg", "a")] ~= nil and revisionOf("dmg", "a"), 3, "the damaged copy is written over with revision 3")
+eq(revisionOf("dmg", "a"), 4, "the damaged copy (revision 3 in its header) is written over with revision 4: above everything seen")
 eq(game.files[ROOT .. "dmg.damaged.txt"], nil, "an interrupted write is not set aside when the other copy was whole")
 value, info = Store.load("dmg")
 eq(value.n, 5, "the new value is the newest")
@@ -125,6 +155,22 @@ Store.save("sum", { n = 2 })
 game.files[file("sum", "b")] = game.files[file("sum", "b")]:gsub("d2;", "d3;")
 value, info = Store.load("sum")
 eq(value.n, 1, "a body that no longer matches its checksum is not used")
+check(info.recovered and info.corrupt, "it is corruption, not a torn write")
+local corrupt = game.files[file("sum", "b")]
+Store.save("sum", { n = 9 })
+eq(table.concat(game.lines(ROOT .. "sum.damaged.txt"), "\n"), corrupt, "a corrupt copy is kept even though the other copy was whole, before it is written over")
+-- A torn write is not corruption: it is written over without being kept (see "dmg" above), and info.corrupt is not set.
+Store = fresh()
+game.files[file("torn", "a")] = "SN|1|4|1|10e402fe\nm1:r1:xd1;"
+game.files[file("torn", "b")] = "SN|1|3|1|10e402fe\nm1:r1:xd1;\n#end"
+value, info = Store.load("torn")
+check(value and info.recovered and not info.corrupt, "a torn newest copy is recovered, not corrupt")
+-- A copy with a valid header and end marker but the wrong line count is corruption too.
+game.files[file("count", "a")] = "SN|1|4|2|-\nonly one\n#end"
+game.files[file("count", "b")] = "SN|1|3|1|10e402fe\nm1:r1:xd1;\n#end"
+Store = fresh()
+value, info = Store.load("count")
+check(value and info.corrupt, "a wrong line count is corruption")
 
 -- Neither copy usable: both are set aside, before anything is written over them, then a new copy begins.
 Store = fresh()
@@ -231,9 +277,9 @@ check(not ok and why:find("cycle", 1, true), "a cycle")
 check(not Store.save("lim", { f = function() end }), "a function")
 check(not Store.save("lim", { n = 0 / 0 }), "NaN")
 check(not Store.save("lim", { n = math.huge }), "infinity")
-check(not Store.save("lim", { [1.5] = 1 }), "a fractional key")
-check(not Store.save("lim", { [true] = 1 }), "a boolean key")
-check(not Store.save("lim", { [0] = 1 }), "key zero")
+check(not Store.save("lim", { [{}] = 1 }), "a table key")
+check(not Store.save("lim", { [math.huge] = 1 }), "an infinite key")
+check(not Store.save("lim", { [print] = 1 }), "a function key")
 check(not Store.save("lim", "text"), "not a table")
 eq(game.files[file("lim", "a")], nil, "none of these wrote anything")
 Store.limits.bytes = 60
@@ -348,12 +394,12 @@ check(not Store.save("badrow", { 1 }, {}), "an unknown codec")
 Store = fresh()
 Work = require "SecondNature/Core/Runtime/Work"
 local finished = {}
-Store.queueSave("bg", { n = 1 }, nil, function(o) finished[#finished + 1] = "first:" .. tostring(o.ok) end)
+Store.queueSave("bg", { n = 1 }, nil, function(o) finished[#finished + 1] = "first:" .. tostring(o.ok) .. (o.cancelled and ":cancelled" or "") end)
 Store.queueSave("bg", { n = 2 }, nil, function(o) finished[#finished + 1] = "second:" .. tostring(o.ok) end)
 eq(game.files[file("bg", "a")], nil, "nothing is written before a tick")
 check(Work.busy("store:save:bg"), "the job is waiting in Work")
 Work.tick(0, 4)
-eq(table.concat(finished, ","), "second:true", "only the later save ran, and was told")
+eq(table.concat(finished, ","), "first:false:cancelled,second:true", "the replaced save is told it was cancelled; only the later save ran")
 eq(Store.load("bg").n, 2, "its value is on disk")
 eq(revisionOf("bg", "a"), 1, "one write")
 local got
@@ -364,10 +410,75 @@ eq(got.value.n, 2, "queueLoad gives the value to done")
 Store.chunk = 1
 local big = {}
 for i = 1, 30 do big[i] = { id = i, text = "t" } end
-Store.queueSave("bgrows", big, codec)
+local cancelledTold
+Store.queueSave("bgrows", big, codec, function(o) cancelledTold = o end)
 Work.tick(0, 0)    -- the first step runs, whatever the budget
 Work.cancel("store:save:bgrows")
 check(not Work.busy("store:save:bgrows"), "cancelled")
+check(cancelledTold and cancelledTold.cancelled and not cancelledTold.ok, "a cancelled job still tells its caller")
 eq(Store.load("bgrows", codec), nil, "no complete copy exists")
+
+-- A row save that yields during its read-back comparison finishes cleanly: the reader is not reopened, nothing is
+-- appended twice. (The clock moves a millisecond on every look, so every slice check says "time is up".)
+Store = fresh()
+Store.chunk = 40
+local ticks = 0
+local realNow = getTimestampMs
+getTimestampMs = function() ticks = ticks + 1 return ticks end
+local many = {}
+for i = 1, 200 do many[i] = { id = i, text = "r" .. i } end
+step, out = Store.saveJob("yield", many, codec)
+local calls = 0
+while not step() do calls = calls + 1 check(calls < 5000, "ends") end
+getTimestampMs = realNow
+check(out.ok, "a sliced read-back comparison ends in success: " .. tostring(out.error))
+eq(#game.lines(file("yield", "a")), 202, "header, 200 rows, end marker: nothing appended twice")
+check(same(Store.load("yield", codec), many), "all rows are the data")
+
+-- No row copy whole: the rows of the longer copy that decode are used, and both copies are kept before being replaced.
+Store = fresh()
+game.files[file("salv", "a")] = "SN|1|6|4|-\n1=one\n2=two\nnot a row\n4=four"
+game.files[file("salv", "b")] = "SN|1|5|4|-\n1=one"
+back, binfo = Store.load("salv", codec)
+eq(#back, 3, "three rows decode from the longer copy")
+check(binfo.salvaged and binfo.recovered and binfo.corrupt, "flagged salvaged")
+check(Store.save("salv", back, codec), "saving the salvaged rows")
+local keptLines = table.concat(game.lines(ROOT .. "salv.damaged.txt"), "|")
+check(keptLines:find("not a row", 1, true) and keptLines:find("SN|1|5|4|-|1=one", 1, true), "both copies were kept whole first: " .. keptLines)
+eq(revisionOf("salv", "b"), 7, "the new copy is above every revision seen")
+eq(#Store.load("salv", codec), 3, "and the rows are the data")
+
+-- A damaged copy too large to keep whole is never written over.
+Store = fresh()
+Store.limits.entries = 3
+game.files[file("big", "a")] = "junk 1\njunk 2\njunk 3\njunk 4\njunk 5\njunk 6\njunk 7\njunk 8\njunk 9"
+ok, why = Store.save("big", { { id = 1, text = "x" } }, codec)
+Store.limits.entries = 200000
+eq(ok, nil, "no save")
+check(why:find("too large to keep", 1, true), why)
+eq(game.files[file("big", "a")]:sub(1, 6), "junk 1", "the damaged copy is untouched")
+eq(game.files[ROOT .. "big.damaged.txt"], nil, "and no partial archive was made")
+check(Store.blocked.big, "the file is blocked")
+
+-- A copy that cannot be read at all stops a save and a load gives no value: it might be the newest.
+Store = fresh()
+Store.save("flaky", { n = 1 })
+Store.save("flaky", { n = 2 })
+local before = { game.files[file("flaky", "a")], game.files[file("flaky", "b")] }
+getFileReader = function(name, create)
+    if name == file("flaky", "b") then error("disk hiccup") end
+    return realReader(name, create)
+end
+value, info = Store.load("flaky")
+eq(value, nil, "no value when a copy cannot be read")
+check(info.error and info.error:find("hiccup", 1, true), "with the reason")
+ok, why = Store.save("flaky", { n = 3 })
+eq(ok, nil, "no save either")
+check(why:find("hiccup", 1, true), "and it says why it did not: " .. tostring(why))
+getFileReader = realReader
+eq(game.files[file("flaky", "a")], before[1], "copy a untouched")
+eq(game.files[file("flaky", "b")], before[2], "copy b untouched")
+check(Store.save("flaky", { n = 3 }), "once the disk reads again the save works")
+eq(Store.load("flaky").n, 3, "n = 3")
 
 S.pass("core/data/store")

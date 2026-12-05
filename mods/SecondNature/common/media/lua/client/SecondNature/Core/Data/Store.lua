@@ -6,8 +6,9 @@
 --                                          (`value`, `info` / `ok`, `error`) once the step has returned true, and
 --                                          `out.stop()` lets go of open files when a job is given up half way
 --   Store.queueLoad(path, codec, done) / Store.queueSave(path, value, codec, done)
---                                          run a job in the background through Work; `done(out)` at its end. A save queued
---                                          for a path replaces an unfinished one for the same path.
+--                                          run a job in the background through Work; `done(out)` at its end, also when the
+--                                          job is cancelled (`out.cancelled`, `out.ok` false). A save queued for a path
+--                                          replaces an unfinished one for the same path.
 --   Store.tagged                           the tagged-value codec itself: encode(value), decode(body, sum), checksum(text)
 --
 -- A logical file `<path>` is two copies, `<path>.a.txt` and `<path>.b.txt`, written one at a time: a save goes to the copy
@@ -17,29 +18,38 @@
 --   #end                                                end marker
 -- and is whole when its end marker is there, its line count is right and (tagged) its checksum matches. The newest whole
 -- copy is used. Every write is read back and compared, because the game's writer says nothing when a disk is full.
--- A copy that cannot be used is kept in `<path>.damaged.txt` (then `.damaged2.txt` ... `.damaged50.txt`; 50 are kept, and
--- when those are full nothing is written over the file) before anything replaces it, unless the other copy is whole: an
--- interrupted write is then simply written over.
+-- Both copies are read and checked before every save, and again (their first lines) just before the write: nothing is
+-- remembered between saves, so a copy changed by another job or by a newer version is never trusted away. A copy that
+-- cannot be used is kept, whole, in `<path>.damaged.txt` (then `.damaged2.txt` ... `.damaged50.txt`) before anything
+-- replaces it. Only a torn write (no end marker after a valid or partial header, or an empty file) while the other copy
+-- is whole is simply written over; a copy that fails its checksum, its decode, its line count or its header is kept
+-- even then. When the damaged copies would not fit (50 are kept already, or one is too large to keep whole) nothing is
+-- written over the file. A copy that cannot be read at all (a read error) stops a save: it might be the newest.
 -- A copy whose format number is newer than Store.FORMAT was written by a newer Second Nature: it is never written over
 -- (`Store.readOnly[path]`); a load still gives the older whole copy, if there is one.
 --
 -- Codecs. The default (nil or "tagged") stores a table of strings, numbers, booleans and tables, whole, as one line
 -- (LootBox's tagged value format: strings with unusual bytes are hex, numbers keep 17 digits, tables are in key order).
+-- Table keys may be strings, finite numbers (zero, negative and fractional too) and booleans, as Autopilot's old saved
+-- values allowed.
 -- A row codec is a table `{ encodeRow = function(row) -> line, decodeRow = function(line) -> row or nil }`: the value is an
 -- array of rows, encoded and written a few lines per step. A line must have no line break and not be "#end". A line that
 -- decodeRow does not accept is not lost: it is counted in `info.bad` and kept in a damaged file before the next save.
 --
--- `info` of a load: `revision`; `missing` (no copy at all); `damaged` (a copy or a row was unusable; with a value it
--- says one was set aside or will be); `recovered` (the newest copy was unusable and the older one was used);
--- `readOnly` and `format` (a newer version's copy exists); `bad` (rows not accepted); `error` (a copy could not be read).
+-- When neither row copy is whole, the rows of the longer copy that decode on their own are used (`info.salvaged`), as
+-- KnoxAtlas did; both copies are kept before they are written over.
 --
--- Built from LootBox's Store (two copies, revision, checksum, tagged codec, read-back, limits, the cache of what is on
--- disk) and KnoxAtlas's Store (rows written in steps, end marker, damaged lines set aside up to 50 times, read-only when
+-- `info` of a load: `revision`; `missing` (no copy at all); `damaged` (a copy or a row was unusable; with a value it
+-- says one was set aside or will be); `corrupt` (one of them was not just a torn write); `recovered` (the newest copy was
+-- unusable and the older one was used); `salvaged`; `readOnly` and `format` (a newer version's copy exists); `bad` (rows
+-- not accepted); `error` (a copy could not be read: no value is given then).
+--
+-- Built from LootBox's Store (two copies, revision, checksum, tagged codec, read-back, limits) and KnoxAtlas's Store (rows written in steps, end marker, damaged lines set aside up to 50 times, read-only when
 -- a newer format is found, a damaged set-aside that cannot be made blocks the file). KnoxAtlas's `.new` copy and its
 -- `broken` flag are not needed: a half written copy is never whole, and the other one is the newest.
 local Log = require "SecondNature/Core/Runtime/Log"
 local Work = require "SecondNature/Core/Runtime/Work"
-local Tables = require "SecondNature/Core/Lang/Tables"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Store = { FORMAT = 1, root = "SecondNature/", readOnly = {}, blocked = {} }
 
@@ -59,8 +69,6 @@ local function logger()
     return log
 end
 
--- path -> what is known of the newest whole copy this session: { which, revision, header, body, bad }
-local known = {}
 local hex = {}
 
 -- The tagged codec -------------------------------------------------------------------------------------------------
@@ -83,7 +91,18 @@ local function append(output, budget, part)
 end
 
 local function validKey(key)
-    return type(key) == "string" or (type(key) == "number" and key >= 1 and key % 1 == 0)
+    local kind = type(key)
+    return kind == "string" or kind == "boolean"
+        or (kind == "number" and key == key and key ~= math.huge and key ~= -math.huge)
+end
+
+-- Numbers by value, then booleans (false first), then strings: the order LootBox wrote its keys in.
+local KEYRANK = { number = 1, boolean = 2, string = 3 }
+local function keyLess(a, b)
+    local ra, rb = KEYRANK[type(a)], KEYRANK[type(b)]
+    if ra ~= rb then return ra < rb end
+    if ra == 2 then return b == true and a == false end
+    return a < b
 end
 
 local function encodeValue(value, output, visiting, depth, budget)
@@ -109,13 +128,15 @@ local function encodeValue(value, output, visiting, depth, budget)
         visiting[value] = true
         local count = 0
         for key in pairs(value) do
-            if not validKey(key) then error("Saved table keys must be strings or positive integers") end
+            if not validKey(key) then error("Saved table keys must be strings, numbers or booleans") end
             count = count + 1
         end
         budget.count = budget.count + count
         if budget.count > Store.limits.entries then error("Saved data has too many entries") end
         append(output, budget, "m" .. count .. ":")
-        for _, key in ipairs(Tables.sortedKeys(value)) do
+        local keys = {}
+        for key in pairs(value) do keys[#keys + 1] = key end
+        for _, key in ipairs(Sort.sort(keys, keyLess)) do
             encodeValue(key, output, visiting, depth + 1, budget)
             encodeValue(value[key], output, visiting, depth + 1, budget)
         end
@@ -208,7 +229,7 @@ Store.tagged = { encode = encodeBody, decode = decodeBody, checksum = checksum }
 
 local function validPath(path)
     return type(path) == "string" and #path > 0
-        and path:match("^[%w_./%-]+$") ~= nil and path:sub(1, 1) ~= "/" and path:sub(-1) ~= "/"
+        and path:match("^[%w_./%-~]+$") ~= nil and path:sub(1, 1) ~= "/" and path:sub(-1) ~= "/"
         and not path:find("..", 1, true) and not path:find("//", 1, true)
 end
 
@@ -233,8 +254,8 @@ local function parseHeader(text)
 end
 
 -- Reads a file a few lines a step: `step, out`; `out.lines` is then every line but the end marker (nil when there is no
--- file or it cannot be opened: `out.error` says which), `out.whole` whether the marker was there, `out.over` that the
--- file went past the limits and what is in `lines` is only its start.
+-- file or it cannot be opened: `out.error` says which, and a read that failed half way has both), `out.whole` whether
+-- the marker was there, `out.over` that the file went past the limits and what is in `lines` is only its start.
 local function reading(name, maxLines, maxBytes)
     local out, reader, lines, bytes = {}, nil, {}, 0
     out.stop = function()
@@ -283,11 +304,12 @@ local function reading(name, maxLines, maxBytes)
 end
 
 -- Writes `header` (when there is one), `lines` and the end marker a few lines a step, then reads the file back and
--- compares it: `step, out`; `out.ok` once the step has returned true, else `out.error`.
+-- compares it: `step, out`; `out.ok` once the step has returned true, else `out.error`. The read-back is finished once
+-- and only the comparison is resumed after a yield.
 local function writing(name, header, lines)
     local out = { ok = false }
     local total = #lines + (header and 1 or 0)
-    local writer, written, back, backStep, k = nil, 0, nil, nil, 0
+    local writer, written, back, backStep, backDone, k = nil, 0, nil, nil, false, 0
     local function at(n)
         if header then return n == 1 and header or lines[n - 1] end
         return lines[n]
@@ -307,9 +329,15 @@ local function writing(name, header, lines)
     end
     return function()
         if backStep then
-            if not backStep() then return false end
+            if not backDone then
+                if not backStep() then return false end
+                backDone = true
+                local got = back.lines
+                if back.error or not got or not back.whole or #got ~= total then
+                    return fail("Read-back of " .. name .. " does not match")
+                end
+            end
             local got = back.lines
-            if not got or not back.whole or #got ~= total then return fail("Read-back of " .. name .. " does not match") end
             local over = Work.slice(64)
             while k < total do
                 k = k + 1
@@ -345,34 +373,42 @@ local function writing(name, header, lines)
     end, out
 end
 
--- What one copy turned out to be: `lines` and `revision` when whole, `damaged` (why) when it is there but not usable,
--- `newer` for a newer format, `missing`, or `error` when it could not be read.
+-- What one copy turned out to be. Whole: `lines`, `revision`, `count`, `sum`. Not whole: `damaged` (why), `raw` (every
+-- line read), `torn` when it looks like an interrupted write (no end marker, after a header or part of one, or empty) and
+-- not like corruption, `over` when it was too large to be read whole. Also `newer` (a newer format), `missing`, and
+-- `error` (it could not be read: what it holds is unknown).
 local function analyse(which, read, codec)
     local slot = { which = which }
-    if not read.lines then
-        slot.missing = read.error == nil
-        slot.error = read.error
-        return slot
-    end
+    if read.error then slot.error = read.error; return slot end
+    if not read.lines then slot.missing = true; return slot end
     slot.raw = read.lines
-    local head = parseHeader(read.lines[1] or "")
-    if not head then slot.damaged = "no valid header"; return slot end
-    if head.newer then slot.newer = head.newer; return slot end
-    slot.revision, slot.count, slot.sum, slot.lines = head.revision, head.count, head.sum, read.lines
-    if read.over then slot.damaged = "too large"
-    elseif read.error then slot.damaged = read.error
-    elseif not read.whole then slot.damaged = "no end marker"
+    local first = read.lines[1]
+    local head = first and parseHeader(first) or nil
+    if head and head.newer then slot.newer = head.newer; slot.raw = nil; return slot end
+    if head then slot.revision, slot.count, slot.sum = head.revision, head.count, head.sum end
+    if read.over then slot.damaged, slot.over = "too large", true
+    elseif not read.whole then
+        slot.damaged = "no end marker"
+        slot.torn = first == nil or first:sub(1, 3) == "SN|" or ("SN|"):sub(1, #first) == first
+    elseif not head then slot.damaged = "no valid header"
     elseif #read.lines - 1 ~= head.count then slot.damaged = "line count differs"
-    elseif codec.tagged and head.count ~= 1 then slot.damaged = "not one line"
-    end
-    if slot.damaged then slot.whole = false else slot.whole = true end
+    elseif codec.tagged and head.count ~= 1 then slot.damaged = "not one line" end
+    if slot.damaged then return slot end
+    slot.lines, slot.whole = read.lines, true
     return slot
 end
 
 -- A job built from phases ---------------------------------------------------------------------------------------------
 
+local function clearRead(state)
+    state.slots, state.current, state.candidates = {}, nil, nil
+    state.newer, state.unreadable, state.maxRevision = nil, nil, 0
+    state.done, state.ok, state.skipped = nil, nil, nil
+end
+
 -- Each phase is a function(state) that returns a step function, or nil to skip itself. The job is over when the phases
--- are used up, when one sets `state.error` or `state.done`, or when a step throws. `finish(state)` runs once at the end.
+-- are used up, when one sets `state.error` or `state.done`, or when a step throws. A phase that finds the copies changed
+-- under it sets `state.restart`: the job reads them again (three times at most). `finish(state)` runs once at the end.
 local function sequence(state, phases, finish)
     local index, step, ended = 1, nil, false
     local function over()
@@ -392,6 +428,13 @@ local function sequence(state, phases, finish)
         local ok, result = pcall(function()
             if not step then
                 if state.error or state.done then return over() end
+                if state.restart then
+                    state.restart = nil
+                    state.restarts = (state.restarts or 0) + 1
+                    if state.restarts > 3 then state.error = "The copies of " .. state.path .. " keep changing"; return over() end
+                    clearRead(state)
+                    index = 1
+                end
                 local make = phases[index]
                 if not make then return over() end
                 index = index + 1
@@ -423,7 +466,6 @@ end
 
 local function readCopy(which)
     return function(state)
-        if state.current then return nil end
         local lines, bytes = limitsFor(state)
         local step, read = reading(fileName(state.path, which), lines, bytes)
         state.stopper = read.stop
@@ -437,11 +479,11 @@ end
 
 -- Which whole copies there are, newest first, and what else was found.
 local function choose(state)
-    if state.current then return nil end
     local a, b = state.slots.a, state.slots.b
-    state.candidates = {}
+    state.candidates, state.maxRevision = {}, 0
     for _, slot in ipairs({ a, b }) do
         if slot.whole then state.candidates[#state.candidates + 1] = slot end
+        if slot.revision then state.maxRevision = math.max(state.maxRevision, slot.revision) end
         if slot.newer then state.newer = math.max(state.newer or 0, slot.newer) end
         if slot.error then state.unreadable = slot.error end
     end
@@ -449,25 +491,40 @@ local function choose(state)
     return nil
 end
 
--- The value of the newest copy that decodes; a copy that does not is damaged.
+-- The value of the newest copy that decodes; a copy that does not is damaged. When no copy is whole, a row codec takes
+-- the rows of the longer copy that decode on their own.
 local function decoder(state)
-    if state.current then return nil end
     local codec, candidates = state.codec, state.candidates
-    local at, slot, i, rows, bad = 0, nil, 0, nil, nil
+    local at, slot, i, rows, bad, tried = 0, nil, 0, nil, nil, false
     local function adopt(value, badLines)
-        state.current = { which = slot.which, revision = slot.revision, header = slot.lines[1], bad = badLines,
-            value = value, body = codec.tagged and slot.lines[2] or nil }
+        state.current = { which = slot.which, revision = slot.revision, bad = badLines, value = value,
+            body = codec.tagged and slot.lines[2] or nil, salvaged = slot.salvaged }
+    end
+    local function salvage()
+        if tried or codec.tagged or state.unreadable then return nil end
+        tried = true
+        local best
+        for _, which in ipairs({ "a", "b" }) do
+            local copy = state.slots[which]
+            if copy.damaged and not copy.over and copy.raw and #copy.raw > 0 and (not best or #copy.raw > #best.raw) then best = copy end
+        end
+        if not best then return nil end
+        local from = (best.raw[1] and parseHeader(best.raw[1])) and 2 or 1
+        local lines = { "" }
+        for n = from, #best.raw do lines[#lines + 1] = best.raw[n] end
+        return { which = best.which, revision = state.maxRevision, count = #lines - 1, lines = lines, salvaged = true }
     end
     return function()
         if not slot then
             at = at + 1
-            slot = candidates[at]
+            slot = candidates[at] or salvage()
             if not slot then return true end
             i, rows, bad = 0, {}, {}
             if codec.tagged then
                 local value, err = decodeBody(slot.lines[2], slot.sum)
                 if value then adopt(value, nil); return true end
                 slot.damaged, slot.whole = err, false
+                slot.raw = slot.lines
                 slot = nil
             end
             return false
@@ -485,19 +542,22 @@ local function decoder(state)
     end
 end
 
-local function damagedLines(state)
-    local lines = {}
-    if state.current then
-        for _, line in ipairs(state.current.bad or {}) do lines[#lines + 1] = line end
-    else
-        for _, which in ipairs({ "a", "b" }) do
-            local slot = state.slots[which]
-            if slot and slot.damaged then
-                for _, line in ipairs(slot.raw or {}) do lines[#lines + 1] = line end
-            end
+-- Every line that is about to be written over and must be kept, and whether some of it could not be read whole. A torn
+-- write is not kept while the other copy is whole.
+local function archive(state)
+    local lines, incomplete = {}, false
+    local function add(list) for _, line in ipairs(list) do lines[#lines + 1] = line end end
+    local current = state.current
+    if current and current.bad then add(current.bad) end
+    for _, which in ipairs({ "a", "b" }) do
+        local slot = state.slots[which]
+        if slot and slot.damaged and slot.raw and #slot.raw > 0
+            and (not slot.torn or not current or current.salvaged) then
+            if slot.over then incomplete = true end
+            add(slot.raw)
         end
     end
-    return lines
+    return lines, incomplete
 end
 
 local function asideName(path, n)
@@ -510,9 +570,14 @@ local function sameLines(a, b)
     return true
 end
 
--- Keeps what cannot be used where the player (or a later version) can get at it.
+-- Keeps what is about to be written over where the player (or a later version) can get at it, whole.
 local function setAside(state)
-    local lines = damagedLines(state)
+    local lines, incomplete = archive(state)
+    if incomplete then
+        Store.blocked[state.path] = true
+        state.error = "Damaged data in " .. state.path .. " is too large to keep; nothing will be written over it"
+        return nil
+    end
     if #lines == 0 then return nil end
     local path, n, phase, step, sub = state.path, 1, "probe", nil, nil
     state.stopper = function() if sub then sub.stop() end end
@@ -535,7 +600,7 @@ local function setAside(state)
         step = nil
         if phase == "probe" then
             if not sub.lines and not sub.error then phase = "write"
-            elseif sub.lines and sameLines(sub.lines, lines) then return true
+            elseif sub.lines and not sub.error and sameLines(sub.lines, lines) then return true
             else n = n + 1 end
             return false
         end
@@ -552,10 +617,14 @@ end
 -- Load ------------------------------------------------------------------------------------------------------------------
 
 local function loadResult(state)
-    local path, info = state.path, {}
-    local out = state.out
+    local path, info, out = state.path, {}, state.out
     if state.error then
         info.error = state.error
+        out.info = info
+        return
+    end
+    if state.unreadable then
+        info.error = state.unreadable
         out.info = info
         return
     end
@@ -566,31 +635,35 @@ local function loadResult(state)
         info.readOnly, info.format = true, state.newer
         logger():warn("store.readonly", { file = path, format = state.newer, mine = Store.FORMAT })
     end
+    for _, slot in ipairs({ a, b }) do
+        if slot.damaged then
+            info.damaged = true
+            if not slot.torn then info.corrupt = true end
+        end
+    end
     if current then
-        known[path] = current
         out.value = current.value
         info.revision = current.revision
         info.bad = current.bad and #current.bad or nil
-        for _, slot in ipairs({ a, b }) do
-            if slot.damaged then info.damaged, info.recovered = true, true end
-        end
+        if info.damaged then info.recovered = true end
         if current.bad then info.damaged = true end
-        if info.recovered then
-            logger():warn("store.recovered", { file = path, revision = current.revision })
+        if current.salvaged then
+            info.salvaged, info.corrupt = true, true
         end
-    else
-        known[path] = nil
-        if state.unreadable then info.error = state.unreadable
-        elseif a.damaged or b.damaged then
-            info.damaged = true
-            logger():warn("store.damaged", { file = path, a = a.damaged, b = b.damaged })
-        elseif not state.newer then info.missing = true end
+        if info.recovered then
+            logger():warn("store.recovered", { file = path, revision = current.revision, salvaged = info.salvaged })
+        end
+    elseif info.damaged then
+        logger():warn("store.damaged", { file = path, a = a.damaged, b = b.damaged })
+    elseif not state.newer then
+        info.missing = true
     end
     out.info = info
 end
 
 function Store.loadJob(path, codec)
-    local state = { path = path, out = { stop = function() end }, slots = {} }
+    local state = { path = path, out = { stop = function() end } }
+    clearRead(state)
     state.codec = codecOf(codec)
     local out = state.out
     if not validPath(path) then
@@ -648,27 +721,13 @@ local function encoder(state)
     end
 end
 
--- What is on disk is the copy already remembered, when its header still says so.
-local function remembered(state)
-    local current = known[state.path]
-    if not current then return nil end
-    local ok, line = pcall(function()
-        local reader = getFileReader(fileName(state.path, current.which), false)
-        if not reader then return nil end
-        local first = reader:readLine()
-        reader:close()
-        return first
-    end)
-    if ok and line ~= nil and tostring(line) == current.header then state.current = current else known[state.path] = nil end
-    return nil
-end
-
-local function guardNewer(state)
+-- A newer version's copy, or one that cannot be read, stops the save.
+local function guard(state)
     if state.newer then
         Store.readOnly[state.path] = state.newer
         state.error = "Saved by a newer version (format " .. state.newer .. "); nothing will be written"
         logger():warn("store.readonly", { file = state.path, format = state.newer, mine = Store.FORMAT })
-    elseif not state.current and state.unreadable then
+    elseif state.unreadable then
         state.error = state.unreadable
     end
     return nil
@@ -683,17 +742,34 @@ local function unchanged(state)
     return nil
 end
 
+local function firstLine(path, which)
+    local ok, line = pcall(function()
+        local reader = getFileReader(fileName(path, which), false)
+        if not reader then return nil end
+        local first = reader:readLine()
+        reader:close()
+        return first
+    end)
+    if not ok then return false end
+    return line ~= nil and tostring(line) or nil
+end
+
+-- Whether both copies still start the way they did when they were read.
+local function unmoved(state)
+    for _, which in ipairs({ "a", "b" }) do
+        local slot = state.slots[which]
+        local was = slot.raw and slot.raw[1] or nil
+        local now = firstLine(state.path, which)
+        if now == false or now ~= was then return false end
+    end
+    return true
+end
+
 local function write(state)
+    if not unmoved(state) then state.restart = true; return nil end
     local current = state.current
     local target = (current and current.which == "a") and "b" or "a"
-    local revision = (current and current.revision) or 0
-    if not current then
-        for _, which in ipairs({ "a", "b" }) do
-            local slot = state.slots[which]
-            if slot and slot.revision then revision = math.max(revision, slot.revision) end
-        end
-    end
-    revision = revision + 1
+    local revision = math.max(current and current.revision or 0, state.maxRevision) + 1
     if revision > MAX_REVISION then state.error = "Saved generation limit reached"; return nil end
     local header = headerOf(revision, #state.lines, state.sum)
     local step, sub = writing(fileName(state.path, target), header, state.lines)
@@ -704,8 +780,6 @@ local function write(state)
             state.error = sub.error
             return true
         end
-        known[state.path] = { which = target, revision = revision, header = header,
-            body = state.codec.tagged and state.lines[1] or nil }
         state.ok, state.revision = true, revision
         return true
     end
@@ -715,7 +789,6 @@ local function saveResult(state)
     local out = state.out
     out.ok = state.ok == true
     if state.error then
-        known[state.path] = nil
         out.ok, out.error = false, state.error
         logger():warn("store.failed", { file = state.path, error = state.error })
     elseif out.ok and not state.skipped then
@@ -724,7 +797,8 @@ local function saveResult(state)
 end
 
 function Store.saveJob(path, value, codec)
-    local state = { path = path, value = value, out = { stop = function() end }, slots = {} }
+    local state = { path = path, value = value, out = { stop = function() end } }
+    clearRead(state)
     state.codec = codecOf(codec)
     local out = state.out
     local function refuse(message)
@@ -740,8 +814,8 @@ function Store.saveJob(path, value, codec)
         return refuse("Saved by a newer version (format " .. Store.readOnly[path] .. "); nothing will be written")
     end
     if Store.blocked[path] then return refuse("Damaged data in " .. path .. " could not be kept; nothing will be written over it") end
-    return sequence(state, { encoder, remembered, readCopy("a"), readCopy("b"), choose, decoder, guardNewer, unchanged,
-        setAside, write }, saveResult)
+    return sequence(state, { encoder, readCopy("a"), readCopy("b"), choose, decoder, guard, unchanged, setAside, write },
+        saveResult)
 end
 
 function Store.save(path, value, codec)
@@ -753,22 +827,26 @@ end
 
 -- In the background ---------------------------------------------------------------------------------------------------
 
-function Store.queueLoad(path, codec, done)
-    local step, out = Store.loadJob(path, codec)
-    local name = "store:load:" .. tostring(path)
+local function queue(name, step, out, done)
     Work.cancel(name)
     local function ended() if done then done(out) end end
-    Work.add(name, step, ended, ended, out.stop)
+    local function cancelled()
+        out.stop()
+        out.cancelled, out.ok, out.error = true, false, out.error or "cancelled"
+        ended()
+    end
+    Work.add(name, step, ended, ended, cancelled)
     return out
+end
+
+function Store.queueLoad(path, codec, done)
+    local step, out = Store.loadJob(path, codec)
+    return queue("store:load:" .. tostring(path), step, out, done)
 end
 
 function Store.queueSave(path, value, codec, done)
     local step, out = Store.saveJob(path, value, codec)
-    local name = "store:save:" .. tostring(path)
-    Work.cancel(name)
-    local function ended() if done then done(out) end end
-    Work.add(name, step, ended, ended, out.stop)
-    return out
+    return queue("store:save:" .. tostring(path), step, out, done)
 end
 
 return Store

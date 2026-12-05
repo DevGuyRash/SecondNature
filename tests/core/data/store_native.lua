@@ -147,3 +147,40 @@ eq(nativeBytes(file("native/future", "a")), before, "still untouched")
 -- The game refuses names it does not allow.
 check(not Store.save("native/../escape", { n = 1 }), "a path that leaves the folder is refused")
 check(not Store.save("native/odd name", { n = 1 }), "a name with a space is refused")
+
+-- A corrupt newest copy is kept even though the older one is whole.
+Store = fresh()
+Store.save("native/corrupt", { n = 1 })
+Store.save("native/corrupt", { n = 2 })
+local newest = table.concat(lines(file("native/corrupt", "b")), "\n")
+put(file("native/corrupt", "b"), (newest:gsub("d2;", "d3;")))
+Store = fresh()
+got, info = Store.load("native/corrupt")
+check(got.n == 1 and info.corrupt, "the older copy is used and the damage is called corruption")
+local corruptText = table.concat(lines(file("native/corrupt", "b")), "\n")
+check(Store.save("native/corrupt", { n = 5 }), "saving over it")
+eq(table.concat(lines("SecondNature/native/corrupt.damaged.txt"), "\n"), corruptText, "the corrupt copy was kept whole first")
+
+-- Neither row copy whole: the rows of the longer one are used, and both copies are kept.
+put(file("native/salvage", "a"), "SN|1|6|4|-\n1=one\n2=two\nnot a row\n4=four")
+put(file("native/salvage", "b"), "SN|1|5|4|-\n1=one")
+Store = fresh()
+got, info = Store.load("native/salvage", codec)
+check(#got == 3 and info.salvaged, "three rows from the longer copy")
+check(Store.save("native/salvage", got, codec), "saved")
+check(nativeBytes("SecondNature/native/salvage.damaged.txt") > 0, "both damaged copies were kept")
+
+-- A sliced read-back (the clock moves on every look) ends in success and does not append twice.
+Store = fresh()
+Store.chunk = 40
+local ticks = 0
+local realNow = getTimestampMs
+getTimestampMs = function() ticks = ticks + 1 return ticks end
+local many = {}
+for i = 1, 200 do many[i] = { id = i, text = "r" .. i } end
+step, out = Store.saveJob("native/yield", many, codec)
+local calls = 0
+while not step() do calls = calls + 1 check(calls < 5000, "ends") end
+getTimestampMs = realNow
+check(out.ok, "sliced comparison ok: " .. tostring(out.error))
+eq(#lines(file("native/yield", "a")), 202, "nothing appended twice")

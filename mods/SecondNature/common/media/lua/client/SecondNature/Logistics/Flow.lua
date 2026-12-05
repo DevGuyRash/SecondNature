@@ -6,7 +6,7 @@
 -- is acting is Core/Body/Presence. What stays here is one request's own bookkeeping: which stock action does the work,
 -- what may go on after it stops, and how long the game and the server may take.
 require "TimedActions/ISTimedActionQueue"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Feedback = require "SecondNature/Logistics/Feedback"
 local Actions = require "SecondNature/Core/Body/Actions"
 local Body = require "SecondNature/Core/Body/Body"
@@ -369,5 +369,5 @@ function Flow:tick()
     else self:finish("failed", "Something in the game changed") end
 end
 
-Flow.Items = Items
+Flow.Items = Watch
 return Flow

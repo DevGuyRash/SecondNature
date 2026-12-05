@@ -29,6 +29,7 @@
 --     but fills the charge another recipe draws on (glass melted into a crucible for the glass-blowing recipes) is made when that
 --     charge is all that recipe lacks.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -1733,10 +1734,10 @@ function CraftKit.settle(ctx, setup, before, units)
             if id and not before[id] and kind and (rec.vague or kinds[kind]) then made[#made + 1] = item; before[id] = true end
         end
     end
-    local carried = {}
-    local list = player:getInventory():getItems()
-    for index = 0, list:size() - 1 do carried[#carried + 1] = list:get(index) end
-    scan(carried)
+    scan(Watch.made(player, before, function(item)
+        local kind = Safe.call(item, "getFullType")
+        return kind ~= nil and (rec.vague or kinds[kind])
+    end, "main"))
     if rec.floor then scan(hereItems(player, floorOf(player))) end
     plan.madeBy = plan.madeBy or {}
     local count = {}

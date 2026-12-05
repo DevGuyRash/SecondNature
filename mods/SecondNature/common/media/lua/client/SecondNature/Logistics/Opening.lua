@@ -1,6 +1,6 @@
 -- Opening a closed food or drink with the game's own recipe, and recognising
 -- what came out: the same item unsealed, or a new one.
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Vessels = require "SecondNature/Logistics/Vessels"
 local Log = require "SecondNature/Core/Runtime/Log"
 
@@ -85,7 +85,7 @@ end
 function Opening.watch(player, item, recipe, kind)
     local keeps = Opening.keeps(player, item, recipe)
     local only = not keeps and call("expected", expected, item, recipe)
-    return Items.watch(player, { item = item,
+    return Watch.watch(player, { item = item,
         ready = keeps and function(survivor) return Opening.usable(survivor, kind) end or nil,
         makes = not keeps and function(made)
             -- The game may auto-drink a vessel the moment it appears, so it may be empty.
@@ -142,7 +142,7 @@ end
 function Opening.automatic(player, item, risky, toolAllowed)
     return call("automatic", function()
         local main = player:getInventory()
-        if not Items.holds(main, item) or not instanceof(item, "Food") or item:getOpeningRecipe() ~= SAFE
+        if not Watch.holds(main, item) or not instanceof(item, "Food") or item:getOpeningRecipe() ~= SAFE
             or not (item:isSealed() or item:getScriptItem():isCantEat()) then return nil end
         for _, name in ipairs(risky and riskyRecipes or safeRecipes) do
             local recipe, mine, slot = slots(player, item, name)

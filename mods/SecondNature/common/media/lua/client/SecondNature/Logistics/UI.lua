@@ -9,7 +9,7 @@ local Review = require "SecondNature/Logistics/Review"
 local AreaPicker = require "SecondNature/Logistics/AreaPicker"
 local PlanList = require "SecondNature/Logistics/PlanList"
 local StorageView = require "SecondNature/Logistics/StorageView"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Describe = require "SecondNature/Logistics/Describe"
 local Options = require "SecondNature/Logistics/Options"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -75,7 +75,7 @@ local function editable(app, request)
     if not request.only then return request end
     local result, types, seen = {}, {}, {}
     for key, value in pairs(request) do result[key] = value end
-    Items.eachCarried(app.player, function(item)
+    Watch.eachCarried(app.player, function(item)
         local fullType = tostring(item:getFullType())
         if request.only[tostring(item:getID())] and not seen[fullType] then seen[fullType] = true; types[#types + 1] = fullType end
     end)

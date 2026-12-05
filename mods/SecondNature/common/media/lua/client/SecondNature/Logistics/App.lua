@@ -11,7 +11,7 @@ local Setups = require "SecondNature/Logistics/Setups"
 local Recovery = require "SecondNature/Logistics/Recovery"
 local TillFull = require "SecondNature/Logistics/TillFull"
 local Describe = require "SecondNature/Logistics/Describe"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Labels = require "SecondNature/Logistics/Labels"
 local Places = require "SecondNature/Core/World/Places"
 local Options = require "SecondNature/Logistics/Options"
@@ -538,7 +538,7 @@ local function unmarkCarried(self)
         end
     end
     if remaining == 0 then return end
-    Items.eachCarried(self.player, function(item)
+    Watch.eachCarried(self.player, function(item)
         local id = tostring(item:getID())
         if wantedIds[id] then
             local mark = Labels.ofItem(id, tostring(item:getFullType()))

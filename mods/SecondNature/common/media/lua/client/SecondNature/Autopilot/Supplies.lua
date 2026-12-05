@@ -11,6 +11,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
 local Wants = require "SecondNature/Core/Items/Wants"
+local Watch = require "SecondNature/Core/Items/Watch"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Supplies = {}
@@ -976,21 +977,10 @@ function Supplies.inventoryItem(player, item)
     return player:getInventory():getItemById(item:getID())
 end
 
-function Supplies.inventoryIDs(player)
-    local ids = {}
-    local items = player:getInventory():getItems()
-    for index = 0, items:size() - 1 do ids[items:get(index):getID()] = true end
-    return ids
-end
+function Supplies.inventoryIDs(player) return Watch.ids(player, "main") end
 
 function Supplies.newOutputs(player, before, types)
-    local found = {}
-    local items = player:getInventory():getItems()
-    for index = 0, items:size() - 1 do
-        local item = items:get(index)
-        if not before[item:getID()] and types[item:getFullType()] then found[#found + 1] = item end
-    end
-    return found
+    return Watch.made(player, before, function(item) return types[item:getFullType()] end, "main")
 end
 
 function Supplies.loan(player, item)

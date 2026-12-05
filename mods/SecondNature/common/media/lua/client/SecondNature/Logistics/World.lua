@@ -4,7 +4,7 @@ local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Survey = require "SecondNature/Logistics/Survey"
 local Facts = require "SecondNature/Logistics/Facts"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Labels = require "SecondNature/Logistics/Labels"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -142,7 +142,7 @@ end
 
 -- A carried item by its identity, in whatever object now represents it, and its container.
 function World:carried(id, fullType)
-    return Items.eachCarried(self.player, function(item) return item:getID() == id and tostring(item:getFullType()) == fullType end)
+    return Watch.eachCarried(self.player, function(item) return item:getID() == id and tostring(item:getFullType()) == fullType end)
 end
 
 function World:itemId(item)

@@ -2,7 +2,7 @@
 -- vessels into it, fit it again. Taking deletes the stand and makes a new
 -- bottle and a bare stand; fitting does the reverse. Both are found afresh.
 local Flow = require "SecondNature/Logistics/Flow"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Inventory = require "SecondNature/Logistics/PourInventory"
 local Vessels = require "SecondNature/Logistics/Vessels"
 local Log = require "SecondNature/Core/Runtime/Log"
@@ -102,7 +102,7 @@ function Dispenser:stand(what)
 end
 
 function Dispenser:jug()
-    if self.jugId then return Items.find(self.player, self.jugId) end
+    if self.jugId then return Watch.find(self.player, self.jugId) end
     if self.watch then return self.watch:find() end
 end
 
@@ -143,7 +143,7 @@ function Dispenser:take()
     local stand = self:stand("mounted")
     if not stand then return self:finish("cancelled", "The bottle is no longer on its stand") end
     local litres = stand.object:getFluidContainer():getAmount()
-    self.watch = Items.watch(self.player, { makes = function(item)
+    self.watch = Watch.watch(self.player, { makes = function(item)
         if item:getFullType() ~= BOTTLE then return false end
         return -math.abs(item:getFluidContainer():getAmount() - litres)
     end })

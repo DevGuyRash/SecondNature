@@ -15,6 +15,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Watch = require "SecondNature/Core/Items/Watch"
 
 -- penalty: what a craft
 -- step must earn over the best dish without it; tries: walks, cuts and checks
@@ -384,20 +385,8 @@ local function newOutputs(player, entry)
     local before, new, wanted = {}, {}, {}
     for _, id in ipairs(entry.before or {}) do before[id] = true end
     for _, kind in ipairs(entry.outputs) do wanted[kind] = true end
-    for _, container in ipairs(carried(player)) do
-        local items = container:getItems()
-        for index = 0, items:size() - 1 do
-            local item = items:get(index)
-            if wanted[item:getFullType()] and not before[item:getID()] then new[#new + 1] = item:getID() end
-        end
-    end
-    -- A full inventory makes the game drop it at the survivor's feet.
-    local square = player:getSquare()
-    local worlds = square and square.getWorldObjects and square:getWorldObjects()
-    for index = 0, worlds and worlds:size() - 1 or -1 do
-        local item = Safe.read(function() return worlds:get(index):getItem() end)
-        if item and wanted[item:getFullType()] and not before[item:getID()] then new[#new + 1] = item:getID() end
-    end
+    -- In a bag, or (a full inventory makes the game drop it) at the survivor's feet.
+    for _, item in ipairs(Watch.made(player, before, function(item) return wanted[item:getFullType()] end)) do new[#new + 1] = item:getID() end
     return new
 end
 

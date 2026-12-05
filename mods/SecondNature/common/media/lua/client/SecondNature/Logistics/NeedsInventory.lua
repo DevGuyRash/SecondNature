@@ -1,7 +1,7 @@
 local TillFull = require "SecondNature/Logistics/TillFull"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Opening = require "SecondNature/Logistics/Opening"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Log = require "SecondNature/Core/Runtime/Log"
 local call = require("SecondNature/Core/Lang/Safe").call
 local Inventory = {}
@@ -61,7 +61,7 @@ local function sourcePath(player, main, current, world, depthLimit)
         local bag = call(current, "getContainingItem")
         if not bag or call(bag, "getInventory") ~= current or not canTraverse(world, bag) then return false end
         current = call(bag, "getContainer")
-        if not Items.holds(current, bag) then return false end
+        if not Watch.holds(current, bag) then return false end
     end
     return false
 end
@@ -75,14 +75,14 @@ end
 local function toolAccessible(player, world, tool)
     local main = call(player, "getInventory")
     return tool ~= nil and usableContainer(main, player) and call(tool, "getContainer") == main
-        and Items.holds(main, tool) and call(tool, "isFavorite") == false and world:protected(tool, USING) == false
+        and Watch.holds(main, tool) and call(tool, "isFavorite") == false and world:protected(tool, USING) == false
 end
 
 local function accessible(player, options, kind, world, item, plan)
     local carried, equipped, depthLimit = optionsFor(options, kind)
     local main, current = call(player, "getInventory"), call(item, "getContainer")
     if not world or not main or not current then return false end
-    local isGear = Items.equipped(player, item)
+    local isGear = Watch.equipped(player, item)
     local gear = current == main and isGear and equipped
     if isGear and not gear or not gear and not carried or not itemAllowed(world, item, kind, gear) then return false end
     if plan ~= nil then
@@ -90,7 +90,7 @@ local function accessible(player, options, kind, world, item, plan)
             or (plan.risky and options.autoConsumeRiskyOpen ~= true)
             or not toolAccessible(player, world, plan.tool) then return false end
     elseif call(item, "isSealed") ~= false then return false end
-    return Items.holds(current, item) and sourcePath(player, main, current, world, depthLimit)
+    return Watch.holds(current, item) and sourcePath(player, main, current, world, depthLimit)
 end
 
 function Inventory.accessible(player, options, kind, world, item, plan)
@@ -127,7 +127,7 @@ local function selectItem(player, options, kind, world)
             local item = call(items, "get", i)
             if item and not seenItems[item] and call(item, "getContainer") == source then
                 seenItems[item] = true
-                local isGear = Items.equipped(player, item)
+                local isGear = Watch.equipped(player, item)
                 local gear = source == main and isGear and equipped
                 if (gear or carried and not isGear)
                     and (gear or not fallback) and itemAllowed(world, item, kind, gear) then

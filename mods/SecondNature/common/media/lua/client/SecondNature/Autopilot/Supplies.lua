@@ -888,7 +888,7 @@ function Supplies.transferMany(player, items)
         local world = item:getWorldItem()
         if world and inventory:hasRoomFor(player, item) then
             -- Lying on the ground: the game's own pick-up (the item's container is not set once it is dropped).
-            ISTimedActionQueue.add(Transfer.grab(player, item, world))
+            ISTimedActionQueue.add(Transfer.grab(player, item, world, 50))
             queued = queued + 1
         elseif source and source ~= inventory and inventory:hasRoomFor(player, item) then
             local action = Transfer.move(player, item, source, inventory)

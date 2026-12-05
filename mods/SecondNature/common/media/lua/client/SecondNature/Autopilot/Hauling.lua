@@ -247,7 +247,7 @@ function Hauling.step(ctx, setup)
         return {phase = "haul", message = setup.label .. ".", unitMs = 20000,
             queue = function()
                 if not luautils.walkAdj(player, setup.square, true) then return end
-                for _, row in ipairs(setup.logs) do ISTimedActionQueue.add(Transfer.grab(player, row.item, row.world)) end
+                for _, row in ipairs(setup.logs) do ISTimedActionQueue.add(Transfer.grab(player, row.item, row.world, 50)) end
             end,
             progress = function() return Roam.motion(player) + picked() * 1e11 end,
             -- What it picked up is not hauled until it is put down at the origin: the card counts deliveries.

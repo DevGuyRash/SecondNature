@@ -1213,7 +1213,7 @@ function Firearms.restoreStep(ctx, record, options)
             for _, entry in ipairs((live.parkedHere or {})[step.key] or {}) do
                 if moved >= (step.count or math.huge) then break end
                 if entry.world then
-                    ISTimedActionQueue.add(Transfer.grab(player, entry.ref, entry.world))
+                    ISTimedActionQueue.add(Transfer.grab(player, entry.ref, entry.world, 50))
                     sent[#sent + 1] = Chores.idOf(entry.ref)
                     moved = moved + 1
                 else

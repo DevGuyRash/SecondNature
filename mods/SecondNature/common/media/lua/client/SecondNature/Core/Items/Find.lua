@@ -11,7 +11,8 @@
 --                                             interact and loot: what taking or using something needs), "interact" (no
 --                                             taking), "loot" (the loot window's own rule: only looting). Everything is
 --                                             allowed outside multiplayer
---   Find.safeCorpse(body)                     a human body that is not about to get up (not fake dead, not reanimating)
+--   Find.safeCorpse(body[, animals])          a human body that is not about to get up (not fake dead, not reanimating); with
+--                                             `animals` an animal's too (Find.containers lists those)
 --   Find.containers(character, square, visit, opts)
 --                                             visit(container, info) for the containers on a square, once each, none that is
 --                                             locked to the character: its objects' (info.kind "object"), a body's ("corpse",
@@ -44,16 +45,16 @@ function Find.permitted(character, square, mode)
     -- Safehouses are a multiplayer rule: where nothing is shared everything is allowed.
     if not (isClient and isClient()) then return true end
     if mode == "loot" then
-        if not (SafeHouse and SafeHouse.isSafehouseAllowLoot) then return true end
+        if not (SafeHouse and SafeHouse.isSafehouseAllowLoot) then return false end
         return SafeHouse.isSafehouseAllowLoot(square, character) == true
     end
-    if not (SafeHouse and SafeHouse.isSafehouseAllowInteract and SafeHouse.isSafehouseAllowLoot) then return true end
+    if not (SafeHouse and SafeHouse.isSafehouseAllowInteract and SafeHouse.isSafehouseAllowLoot) then return false end
     return SafeHouse.isSafehouseAllowInteract(square, character)
         and (mode == "interact" or SafeHouse.isSafehouseAllowLoot(square, character)) or false
 end
 
-function Find.safeCorpse(body)
-    return instance(body, "IsoDeadBody") and call(body, "isAnimal") ~= true
+function Find.safeCorpse(body, animals)
+    return instance(body, "IsoDeadBody") and (animals or call(body, "isAnimal") ~= true)
         and call(body, "isFakeDead") ~= true and (call(body, "getReanimateTime") or -1) < 0
 end
 
@@ -78,7 +79,7 @@ function Find.containers(character, square, visit, opts)
     local bodies = call(square, "getStaticMovingObjects")
     for index = 0, size(bodies) - 1 do
         local body = at(bodies, index)
-        if Find.safeCorpse(body) then add(call(body, "getContainer"), {kind = "corpse", body = body}) end
+        if Find.safeCorpse(body, true) then add(call(body, "getContainer"), {kind = "corpse", body = body}) end
     end
     local moving = call(square, "getMovingObjects")
     for index = 0, size(moving) - 1 do

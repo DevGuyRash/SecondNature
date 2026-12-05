@@ -14,7 +14,8 @@
 --   Transfer.move(character, item, source, destination, exact)  -> the stock transfer action. `exact`: it never merges into a
 --                                         neighbouring transfer (the stock head replaces its item with the merged one, which an
 --                                         exact loan guard and an ownership receipt cannot allow)
---   Transfer.grab(character, item, world) -> the action that picks up a dropped item (`world` is its world object)
+--   Transfer.grab(character, item, world[, time]) -> the action that picks up a dropped item (`world` is its world object), for
+--                                         the time the world menu says unless the caller gives one
 --   Transfer.place(character, item, square, x, y, z, rotation) -> the action that puts a carried item on the ground at that
 --                                         offset (ISTransferAction.GetDropItemOffset gives the game's own spot); rotation is 0
 --                                         unless given
@@ -40,13 +41,13 @@ function Transfer.move(character, item, source, destination, exact)
     return action
 end
 
-function Transfer.grab(character, item, world)
+function Transfer.grab(character, item, world, time)
     local source = item:getContainer()
     if isClient() and source then
         return ISInventoryTransferUtil.newInventoryTransferAction(character, item, source, character:getInventory())
     end
     local menu = ISWorldObjectContextMenu
-    local time = menu and menu.grabItemTime and Safe.try(menu.grabItemTime, character, world) or 50
+    time = time or menu and menu.grabItemTime and Safe.try(menu.grabItemTime, character, world) or 50
     return ISGrabItemAction:new(character, world, time)
 end
 

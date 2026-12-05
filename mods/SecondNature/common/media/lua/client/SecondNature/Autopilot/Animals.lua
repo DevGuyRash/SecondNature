@@ -395,7 +395,7 @@ function Animals.step(ctx, setup)
             end
             if setup.kind == "goods" then
                 if not luautils.walkAdj(player, row.square, true) then return end
-                for _, good in ipairs(goodsOn(row.square)) do add(Transfer.grab(player, good.item, good.world)) end
+                for _, good in ipairs(goodsOn(row.square)) do add(Transfer.grab(player, good.item, good.world, 50)) end
                 return
             end
             local animal = row.animal

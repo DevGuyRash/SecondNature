@@ -75,7 +75,12 @@ local function squareId(square) return squareKey(position(square)) end
 local loaded = ContainerKey.loaded
 local vehicleIdentity, spriteName, isBag = ContainerKey.vehicleIdentity, ContainerKey.spriteName, ContainerKey.isBag
 
-local function permitted(player, square) return Find.permitted(player, square, "loot") end
+-- The loot window's rule, which asks nothing of a client that has no safehouse rules to ask (the gear and trash steps of Native
+-- refuse there, as they always did).
+local function permitted(player, square)
+    if isClient() and not (SafeHouse and SafeHouse.isSafehouseAllowLoot) then return true end
+    return Find.permitted(player, square, "loot")
+end
 
 local function distanceFrom(player)
     local px, py, pz = call(player, "getX") or 0, call(player, "getY") or 0, call(player, "getZ") or 0

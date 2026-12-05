@@ -28,6 +28,8 @@ local grab = Transfer.grab(me, thing, world)
 S.eq(grab.kind, "grab", "single player picks up by the world object"); S.eq(grab.world, world, "the item's"); S.eq(grab.time, 50, "for 50 without the menu")
 ISWorldObjectContextMenu = {grabItemTime = function(character, object) return character == me and object == world and 37 or nil end}
 S.eq(Transfer.grab(me, thing, world).time, 37, "for the time the world menu says")
+-- A caller that always took 50 (the hauling of logs, the animals' goods, a gun put back) says so and gets 50, whatever the menu says.
+S.eq(Transfer.grab(me, thing, world, 50).time, 50, "the time a caller gives is the time it gets")
 -- on a client: the transfer from the floor container into the inventory.
 client = true
 local viaTransfer = Transfer.grab(me, thing, world)

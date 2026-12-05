@@ -295,7 +295,9 @@ end
 print("PASS a watch that never starts ends, and appliances sharing a square are told apart")
 
 do
-    -- Multiplayer: the switch is a toggle, so one watcher per appliance, marked on it.
+    -- Multiplayer: the switch is a toggle, so one watcher per appliance, marked on it. (A client has the game's safehouse rules:
+    -- this is no safehouse.)
+    SafeHouse = {isSafehouseAllowInteract = function() return true end, isSafehouseAllowLoot = function() return true end}
     isClient = function() return true end
     local oven = appliance("stove", {food("Pie", 20, 40)})
     oven.modData.secondNatureCookBy, oven.modData.secondNatureCookAt = "alice", worldHours * 60 - 5

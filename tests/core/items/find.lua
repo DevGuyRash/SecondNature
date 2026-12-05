@@ -10,22 +10,32 @@ function isClient() return client end
 function instanceof(object, kind) return type(object) == "table" and object.kind == kind end
 local me = {}
 
--- permitted: single player allows all; a client asks the game, by what is asked.
-SafeHouse = {isSafehouseAllowInteract = function(sq) return not sq.noInteract end, isSafehouseAllowLoot = function(sq) return not sq.noLoot end}
-local free, noLoot, noInteract = {}, {noLoot = true}, {noInteract = true}
-S.check(Find.permitted(me, noLoot) and Find.permitted(me, noInteract), "single player has no safehouses")
-S.eq(Find.permitted(me, nil), false, "taking needs a square")
-S.check(Find.permitted(me, nil, "loot"), "the loot window's own rule is the game's yes for no square")
+-- permitted: single player allows all; a client asks the game. Build 42's rule (SafeHouse.isSafehouseAllowInteract/Loot): a member
+-- may interact; loot is allowed to everyone when the server's SafehouseAllowLoot is on, and to members alone when it is off.
+local lootEveryone = false
+SafeHouse = {isSafehouseAllowInteract = function(_, who) return who.member == true end,
+    isSafehouseAllowLoot = function(_, who) return lootEveryone or who.member == true end}
+local square = {}
+local member, outsider = {member = true}, {member = false}
+S.check(Find.permitted(outsider, square) and Find.permitted(outsider, square, "loot"), "single player has no safehouses")
+S.eq(Find.permitted(member, nil), false, "taking needs a square")
+S.check(Find.permitted(member, nil, "loot"), "the loot window's own rule is the game's yes for no square")
 client = true
-S.check(Find.permitted(me, free), "an ordinary square")
-S.eq(Find.permitted(me, noLoot), false, "taking needs loot")
-S.eq(Find.permitted(me, noInteract), false, "and interact")
-S.check(Find.permitted(me, noLoot, "interact"), "interact alone does not ask for loot")
-S.eq(Find.permitted(me, noInteract, "interact"), false, "but asks for interact")
-S.check(Find.permitted(me, noInteract, "loot"), "the loot window asks only for loot")
-S.eq(Find.permitted(me, noLoot, "loot"), false, "and for that")
+for _, everyone in ipairs({false, true}) do
+    lootEveryone = everyone
+    S.check(Find.permitted(member, square) and Find.permitted(member, square, "interact") and Find.permitted(member, square, "loot"), "a member may do all (loot for everyone: " .. tostring(everyone) .. ")")
+end
+lootEveryone = false
+S.eq(Find.permitted(outsider, square), false, "an outsider may not take")
+S.eq(Find.permitted(outsider, square, "interact"), false, "nor interact")
+S.eq(Find.permitted(outsider, square, "loot"), false, "nor loot, with loot for members only")
+lootEveryone = true
+S.eq(Find.permitted(outsider, square), false, "with loot for everyone an outsider still may not take, which needs interact too")
+S.eq(Find.permitted(outsider, square, "interact"), false, "nor interact")
+S.check(Find.permitted(outsider, square, "loot"), "but may loot")
 SafeHouse = nil
-S.check(Find.permitted(me, free) and Find.permitted(me, free, "loot"), "a client without the game's rules to ask allows")
+S.eq(Find.permitted(member, square), false, "a client without the game's rules to ask refuses")
+S.eq(Find.permitted(member, square, "loot"), false, "for the loot window's rule too")
 client = false
 
 -- safeCorpse: a human body that is not fake dead and is not reanimating.
@@ -50,7 +60,7 @@ end
 local function container(name, locked) return {name = name, isLockedToCharacter = function() return locked == true end} end
 local shelf, crate, locked = container("shelf"), container("crate"), container("locked", true)
 local object = {getContainerCount = function() return 3 end, getContainerByIndex = function(_, i) return ({shelf, crate, locked})[i + 1] end}
-local safe, unsafe = container("body"), container("rising body")
+local safe, unsafe, animalBox = container("body"), container("rising body"), container("animal body")
 local seat, trunk = container("seat"), container("trunk")
 local car = {kind = "BaseVehicle", getPartCount = function() return 2 end,
     getPartByIndex = function(_, i) local p = ({{c = seat}, {c = trunk}})[i + 1]; p.getItemContainer = function() return p.c end; return p end}
@@ -59,20 +69,20 @@ function bagItem:getInventory() return self.inventory end
 local pebble = {getCategory = function() return "Junk" end}
 local square = {
     getObjects = function() return list({object}) end,
-    getStaticMovingObjects = function() return list({body({container = safe}), body({container = unsafe, rising = 3})}) end,
+    getStaticMovingObjects = function() return list({body({container = safe}), body({container = unsafe, rising = 3}), body({container = animalBox, animal = true})}) end,
     getMovingObjects = function() return list({car, {kind = "IsoZombie"}}) end,
     getWorldObjects = function() return list({{getItem = function() return bagItem end}, {getItem = function() return pebble end},
         {getItem = function() return nil end}}) end}
 local seen, kinds, cars = {}, {}, 0
 Find.containers(me, square, function(c, info) seen[#seen + 1] = c.name; kinds[#kinds + 1] = info.kind end, {vehicle = function(v) cars = cars + 1; S.eq(v, car, "the car is told of") end})
-S.eq(table.concat(seen, ","), "shelf,crate,body,seat,trunk,floor bag", "every container once, objects then bodies then cars then bags")
-S.eq(table.concat(kinds, ","), "object,object,corpse,vehicle,vehicle,bag", "and what each is")
+S.eq(table.concat(seen, ","), "shelf,crate,body,animal body,seat,trunk,floor bag", "every container once, objects then bodies (an animal's too, not one about to get up) then cars then bags")
+S.eq(table.concat(kinds, ","), "object,object,corpse,corpse,vehicle,vehicle,bag", "and what each is")
 S.eq(cars, 1, "the car is told of once")
 -- A feature with rules of its own for a car's parts takes them over.
 seen = {}
 Find.containers(me, square, function(c) seen[#seen + 1] = c.name end,
     {parts = function(v, give) S.eq(v, car, "its car"); give(trunk, {}) ; give(trunk, {}) end})
-S.eq(table.concat(seen, ","), "shelf,crate,body,trunk,floor bag", "only the parts it gives, each once")
+S.eq(table.concat(seen, ","), "shelf,crate,body,animal body,trunk,floor bag", "only the parts it gives, each once")
 -- A container reached twice (the same bag in two lists) is met once.
 local twice = {getObjects = function() return list({object, object}) end, getStaticMovingObjects = function() return list({}) end,
     getMovingObjects = function() return list({}) end, getWorldObjects = function() return list({}) end}

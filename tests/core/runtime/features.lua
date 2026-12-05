@@ -199,7 +199,8 @@ eq(package.loaded["SecondNature/Core/Runtime/Features"], nil, "loading it requir
 for _, name in ipairs({ "OnGameStart", "OnTick", "OnPlayerUpdate", "OnTickEvenPaused", "OnPostUIDraw" }) do
     eq(game.count(name), 0, "it subscribes to nothing: " .. name)
 end
-eq(SecondNature.status({}), nil, "status is a placeholder until Control fills it")
+eq(SecondNature.status(nil), nil, "no character, no status")
+eq(SecondNature.status({}).owner, nil, "a character nothing holds has no owner (Control fills status in)")
 SecondNature.state.autopilot = { kept = 1 }
 package.loaded["SecondNature"] = nil
 require "SecondNature"

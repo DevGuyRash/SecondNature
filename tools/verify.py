@@ -40,7 +40,9 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
                     for name in ("safe", "num", "sort", "tables", "text", "geom")) + (
     ("core-runtime-log", "core/runtime/log.lua"), ("core-runtime-clock", "core/runtime/clock.lua"),
     ("core-runtime-hooks", "core/runtime/hooks.lua"), ("core-runtime-work", "core/runtime/work.lua"),
-    ("core-runtime-features", "core/runtime/features.lua"))
+    ("core-runtime-features", "core/runtime/features.lua"),
+    ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
+    ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua"))
 
 
 def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,
@@ -132,6 +134,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "stock-supply-loans", [lua, "tests/stock_supply_loans.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-care-ownership", [lua, "tests/stock_care_ownership.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-skills-pane", [lua, "tests/stock_skills_pane.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-core-body-actions", [lua, "tests/core/body/stock_actions.lua", str(game / "media")]))
         java, jar = game / "jre64/bin/java", game / "projectzomboid.jar"
         compiler = shutil.which("javac")
         if not java.is_file() or not jar.is_file() or not compiler:
@@ -182,10 +185,11 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
                                      ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"))\
-                                     + tuple(("native-" + name, script) for name, script in CORE_SUITES):
+                                     + tuple(("native-" + name, script) for name, script in CORE_SUITES) \
+                                     + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua") else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua") else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":

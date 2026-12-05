@@ -3,8 +3,9 @@
 -- by the settings or the HUD key.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
+local Icons = require "SecondNature/Core/UI/Menu"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Hud = Handles.Hud or {}
@@ -135,7 +136,7 @@ function Hud.quickMenu(player, panel, into)
     local menu
     if into then
         local parent = into:addOption(Theme.brand .. " HUD")
-        Icons.give(into, parent, Theme.icon(Theme.defaultIcon))
+        Icons.give(into, parent, Theme.icon(Look.defaultIcon))
         menu = ISContextMenu:getNew(into)
         into:addSubMenu(parent, menu)
     else

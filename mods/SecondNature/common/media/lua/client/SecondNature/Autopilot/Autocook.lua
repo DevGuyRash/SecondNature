@@ -13,8 +13,8 @@ local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Storage = require "SecondNature/Autopilot/Storage"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 local colors = Theme.colors
 
 local Autocook = {}
@@ -178,17 +178,17 @@ function Autocook.tip(plan)
     local lines = {}
     local names = {}
     for index, item in ipairs(plan.foods) do if index <= 4 then names[#names + 1] = read(function() return item:getDisplayName() end, "food") end end
-    lines[#lines + 1] = {{"Cooks ", colors.muted}, {table.concat(names, ", ") .. (#plan.foods > 4 and (" and " .. (#plan.foods - 4) .. " more") or ""), colors.text}}
-    lines[#lines + 1] = {{"Highest heat", colors.text}, {", timer ", colors.muted}, {plan.timer .. " min", colors.text}, {".", colors.muted}}
-    lines[#lines + 1] = {{"Each item comes out once cooked ", colors.muted}, {"(it would keep cooking in the heat)", colors.faint},
-        {"; off once nothing uncooked is left.", colors.muted}}
+    lines[#lines + 1] = {{"Cooks ", colors.dim}, {table.concat(names, ", ") .. (#plan.foods > 4 and (" and " .. (#plan.foods - 4) .. " more") or ""), colors.text}}
+    lines[#lines + 1] = {{"Highest heat", colors.text}, {", timer ", colors.dim}, {plan.timer .. " min", colors.text}, {".", colors.dim}}
+    lines[#lines + 1] = {{"Each item comes out once cooked ", colors.dim}, {"(it would keep cooking in the heat)", colors.faint},
+        {"; off once nothing uncooked is left.", colors.dim}}
     if plan.uncooked > 0 then
         local a, b = when(plan.ready)
-        lines[#lines + 1] = {{"Cooked in about ", colors.muted}, a, b}
+        lines[#lines + 1] = {{"Cooked in about ", colors.dim}, a, b}
     end
     if plan.burns < math.huge then
         local a, b = when(plan.burns)
-        lines[#lines + 1] = {{"First thing burns in ", colors.muted}, a, b, {": it is off before that.", colors.muted}}
+        lines[#lines + 1] = {{"First thing burns in ", colors.dim}, a, b, {": it is off before that.", colors.dim}}
     end
     if not plan.allCook then
         lines[#lines + 1] = {{"Something burns before it cooks: ", colors.warn}, {"it comes out before then, not cooked.", colors.text}}
@@ -672,6 +672,7 @@ end
 
 -- The right-click menu on an oven or microwave.
 function Autocook.fill(playerIndex, context, worldobjects)
+    local Icons = require "SecondNature/Core/UI/Menu"
     local player = getSpecificPlayer(playerIndex)
     if not player or player:isDead() then return end
     local stove
@@ -692,7 +693,7 @@ function Autocook.fill(playerIndex, context, worldobjects)
     local plan, why = Autocook.plan(player, stove)
     local option = context:addOption(Theme.brand .. ": Autocook", player, function() Autocook.start(player, stove) end)
     if not option then return end
-    Icons.give(context, option, "autocook")
+    Icons.give(context, option, Look.menuIcon("autocook"))
     local tooltip = ISToolTip:new()
     tooltip:initialise()
     tooltip:setName("Autocook")

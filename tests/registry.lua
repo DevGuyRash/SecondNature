@@ -170,7 +170,8 @@ local Jobs = require "SecondNature/Autopilot/Jobs"
 local Window = require "SecondNature/Autopilot/Window"
 local WorldMenu = require "SecondNature/Autopilot/WorldMenu"
 local Options = require "SecondNature/Autopilot/Options"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 local Views = require "SecondNature/Autopilot/Views"
 
 -- What the screen drew: rectangles with the colour they used (set by each check).
@@ -198,7 +199,7 @@ do
         assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
     end
     for name, texture in pairs(oldStock) do assert(Theme.stock[name] == texture, "fallback texture of " .. name) end
-    assert(Theme.defaultIcon == "Mindful" and Theme.stock.Mindful == "FavoriteStar")
+    assert(Look.defaultIcon == "Mindful" and Theme.stock.Mindful == "FavoriteStar")
     for id, title in pairs(oldTitles) do assert(Registry.title(id) == title, id) end
     for id, title in pairs(oldCardTitles) do assert(Registry.sessionTitle(id) == title, id) end
     assert(Registry.title("meditateTo") == "Meditation" and Registry.title("yogaTo") == "Yoga", "a tier goal is named by its practice")
@@ -579,7 +580,7 @@ end
 do
     assert(Registry.define({id="plain", kind="chore", title="Plain chore"}))
     local entry = Registry.get("plain")
-    assert(entry.icon == Theme.defaultIcon and entry.listed == true and entry.run == nil and #Registry.skillsOf("plain") == 0)
+    assert(entry.icon == Look.defaultIcon and entry.listed == true and entry.run == nil and #Registry.skillsOf("plain") == 0)
     assert(Registry.define({id="named", kind="training", skills={"Stubbing"}, run=function() end}))
     assert(Registry.title("named") == "Stubbing" and Registry.icon("named") == "Stubbing", "title and icon come from the first skill")
     assert(Registry.define({id="planned", kind="training", title="Planned", skills={"Planning"}, exposure="still", unattended=true,
@@ -632,12 +633,10 @@ do
     for _, refusal in ipairs(fresh.rejected) do if refusal.id == "yoga" then problem = refusal.problem end end
     assert(fresh.get("yoga") == nil and problem == "phase code sleeping is already worded", "a built-in declaration is held to the Log tab's codes: " .. tostring(problem))
     assert(fresh.get("recovery") and fresh.isMode("recovery"), "the rest still load")
-    assert(Theme.colors.recovery == fresh.color("recovery") and fresh.color("yoga") == nil and Theme.colors.yoga == nil,
-        "Theme reads the registry that is loaded now, not the first one")
+    assert(fresh.color("yoga") == nil, "the refused declaration has no colour")
     package.loaded["SecondNature/Autopilot/Registry"] = keep["SecondNature/Autopilot/Registry"]
     package.loaded["SecondNature/Autopilot/Activities/Yoga"] = keep["SecondNature/Autopilot/Activities/Yoga"]
-    assert(Theme.colors.yoga ~= nil, "and follows it back")
-    passed("a Registry-only reload keeps the reserved codes for built-ins and Theme follows the reload")
+    passed("a Registry-only reload keeps the reserved codes for built-ins")
 end
 do
     -- What the plan runs is decided when the entry is defined: methods added to the stored table afterwards run nothing.

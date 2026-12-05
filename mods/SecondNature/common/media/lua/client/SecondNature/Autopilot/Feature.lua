@@ -77,7 +77,7 @@ end
 -- At OnGameStart, from the runtime's own handler (registered when the mod loaded, so it keeps the place it had among
 -- other mods' handlers: a mod that wraps the same functions at game start does so after this, as before).
 function Feature.gameStart()
-    require("SecondNature/Autopilot/Theme").preload()
+    require("SecondNature/Core/UI/Theme").preload()
     require("SecondNature/Autopilot/ZenMoodle").onPlayerReady()
     -- Mods loaded after this one may have replaced these since: wrap what is there now.
     require("SecondNature/Autopilot/WorldMenu").install()

@@ -3,7 +3,7 @@
 -- keep in sync, so a row that is not relevant simply is not in the list.
 require "ISUI/ISPanel"
 require "ISUI/ISToolTip"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Rows = ISPanel:derive("SecondNatureRows")
 local colors = Theme.colors
@@ -64,7 +64,7 @@ kinds.head = {
     measure=function() return Theme.line() + pad() end,
     draw=function(self, row, x, y, w)
         local line = Theme.line()
-        self:text(row.text, x, y + 2, colors.muted)
+        self:text(row.text, x, y + 2, colors.dim)
         if row.right then self:textRight(row.right, x + w, y + 2, colors.faint) end
         self:drawRect(x, y + line + 4, w, 1, color(colors.line))
     end,
@@ -85,7 +85,7 @@ kinds.title = {
         local room = w - (tx - x) - (row.right and Theme.width(row.right) + 8 or 0)
         self:text(Theme.fit(row.text, room, UIFont.Medium), tx, y, colors.text, UIFont.Medium)
         if row.right then self:textRight(row.right, x + w, y + math.floor((medium - line) / 2), colors.faint) end
-        for index, value in ipairs(row.lines) do self:text(value, tx, y + medium + 2 + (index - 1) * line, row.tone or colors.muted) end
+        for index, value in ipairs(row.lines) do self:text(value, tx, y + medium + 2 + (index - 1) * line, row.tone or colors.dim) end
     end,
 }
 
@@ -98,7 +98,7 @@ kinds.text = {
     draw=function(self, row, x, y)
         local tx = x + (row.indent or 0)
         if row.bullet then
-            self:drawRect(tx + 1, y + math.floor(Theme.line() / 2) - 2, 4, 4, color(row.color or colors.muted))
+            self:drawRect(tx + 1, y + math.floor(Theme.line() / 2) - 2, 4, 4, color(row.color or colors.dim))
             tx = tx + 12
         end
         for index, value in ipairs(row.lines) do
@@ -117,12 +117,12 @@ kinds.fact = {
     end,
     draw=function(self, row, x, y, w)
         local line = Theme.line()
-        self:text(row.label, x, y, colors.muted)
+        self:text(row.label, x, y, colors.dim)
         if row.valueSpans then self:spansRight(row.valueSpans, x + w, y, row.valueColor)
         else self:textRight(row.value or "", x + w, y, row.valueColor or colors.text) end
         for index, value in ipairs(row.noteLines) do
-            if row.noteSpans then self:spanLine(value, x + 12, y + index * line, colors.muted)
-            else self:text(value, x + 12, y + index * line, colors.muted) end
+            if row.noteSpans then self:spanLine(value, x + 12, y + index * line, colors.dim)
+            else self:text(value, x + 12, y + index * line, colors.dim) end
         end
     end,
 }
@@ -145,12 +145,12 @@ kinds.job = {
             self:drawTextureScaledAspect(row.icon, x + 10, y + math.floor((h - 4 - size) / 2), size, size, live and 1 or 0.35, 1, 1, 1)
         end
         local tx, top = x + 10 + size + 9, y + math.floor(pad() / 2) - 1
-        self:text(row.title, tx, top, live and colors.text or colors.muted, UIFont.Medium)
+        self:text(row.title, tx, top, live and colors.text or colors.dim, UIFont.Medium)
         for index, value in ipairs(row.lines) do
-            if row.subSpans then self:spanLine(value, tx, top + medium + (index - 1) * line, row.tone or colors.muted)
-            else self:text(value, tx, top + medium + (index - 1) * line, row.tone or colors.muted) end
+            if row.subSpans then self:spanLine(value, tx, top + medium + (index - 1) * line, row.tone or colors.dim)
+            else self:text(value, tx, top + medium + (index - 1) * line, row.tone or colors.dim) end
         end
-        if row.menu then self:textRight(">", x + w - 8, top + math.floor((medium - line) / 2), live and colors.muted or colors.faint)
+        if row.menu then self:textRight(">", x + w - 8, top + math.floor((medium - line) / 2), live and colors.dim or colors.faint)
         elseif hovered and live then self:textRight("Start", x + w - 8, top + math.floor((medium - line) / 2), row.color) end
         if row.fraction then
             local by = y + h - 11
@@ -170,8 +170,8 @@ kinds.bar = {
         local label = Theme.fit(row.label, room)
         self:text(label, x, y, colors.text)
         if row.gain then self:text(row.gain, x + Theme.width(label) + 10, y, row.loss and colors.bad or colors.good) end
-        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, colors.muted)
-        else self:textRight(row.right or "", x + w, y, colors.muted) end
+        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, colors.dim)
+        else self:textRight(row.right or "", x + w, y, colors.dim) end
         self:drawRect(x, y + line + 2, w, 5, color(colors.line))
         self:drawRect(x, y + line + 2, w * math.max(0, math.min(1, row.fraction or 0)), 5, color(row.color))
     end,
@@ -182,7 +182,7 @@ kinds.columns = {
     draw=function(self, row, x, y, w)
         self:text(row.label, x, y, row.color or colors.text)
         for index, cell in ipairs(row.cells) do
-            self:textRight(cell.text, x + w * (0.72 + 0.28 * (index - 1)), y, cell.color or colors.muted)
+            self:textRight(cell.text, x + w * (0.72 + 0.28 * (index - 1)), y, cell.color or colors.dim)
         end
     end,
 }
@@ -239,7 +239,7 @@ kinds.buttons = {
             local button, bx, each = zone.target, zone.x, zone.w
             local live = not button.disabled
             local over = hovered and self:over(bx, y, each, h - 6)
-            local c = button.color or colors.muted
+            local c = button.color or colors.dim
             self:drawRect(bx, y, each, h - 6, color(over and live and colors.hover or colors.raised))
             self:drawRectBorder(bx, y, each, h - 6, live and 0.85 or 0.25, c.r, c.g, c.b)
             local label = Theme.fit(button.text .. (button.menu and "  >" or ""), each - 10)
@@ -263,7 +263,7 @@ kinds.setting = {
             self:drawRectBorder(x + w - box, y + 4, box, box, 1, colors.border.r, colors.border.g, colors.border.b)
             if row.toggle then self:drawRect(x + w - box + 3, y + 7, box - 6, box - 6, color(row.color or colors.good)) end
         else
-            self:textRight(Theme.fit(right, w * 0.55) .. (row.menu and "  >" or ""), x + w, y + 3, row.valueColor or colors.recovery)
+            self:textRight(Theme.fit(right, w * 0.55) .. (row.menu and "  >" or ""), x + w, y + 3, row.valueColor or colors.accent)
         end
         local shift = 0
         if row.icon then
@@ -294,7 +294,7 @@ kinds.entry = {
         local textX = x + row.clockWidth - (row.stripe and 6 or 0)
         for index, value in ipairs(row.lines) do self:text(value, textX, y + (index - 1) * line, row.color or colors.text) end
         for index, value in ipairs(row.details) do
-            self:text(value, textX, y + (#row.lines + index - 1) * line, row.quiet and colors.faint or colors.muted)
+            self:text(value, textX, y + (#row.lines + index - 1) * line, row.quiet and colors.faint or colors.dim)
         end
     end,
 }
@@ -307,14 +307,14 @@ kinds.card = {
     draw=function(self, row, x, y, w, h, hovered)
         local line = Theme.line()
         if hovered then self:drawRect(x - 4, y, w + 8, h - 2, color(colors.hover)) end
-        local accent = row.color or colors.muted
+        local accent = row.color or colors.dim
         self:drawRect(x, y + 3, 3, line, color(accent))
-        self:text(row.collapsed and "+" or "-", x + w - Theme.width("+"), y + 3, hovered and colors.text or colors.muted)
+        self:text(row.collapsed and "+" or "-", x + w - Theme.width("+"), y + 3, hovered and colors.text or colors.dim)
         local room = w - 12 - Theme.width("+") - 8
         if row.pill then
             local text = Theme.fit(row.pill.text, math.floor(room * 0.55))
             local pw = Theme.width(text) + 10
-            local pc = row.pill.color or colors.muted
+            local pc = row.pill.color or colors.dim
             local px = x + w - Theme.width("+") - 10 - pw
             self:drawRect(px, y + 2, pw, line + 2, 0.18, pc.r, pc.g, pc.b)
             self:text(text, px + 5, y + 3, pc)
@@ -336,12 +336,12 @@ kinds.headline = {
         self:text(row.big, x, y, colors.text, UIFont.Large)
         local bx = x + Theme.width(row.big, UIFont.Large) + 10
         local base = y + big - line - 2
-        if row.word then self:text(Theme.fit(row.word, x + w - bx - (row.right and Theme.width(row.right) + 10 or 0)), bx, base, row.wordColor or colors.muted) end
-        if row.right then self:textRight(row.right, x + w, base, row.rightColor or colors.muted) end
+        if row.word then self:text(Theme.fit(row.word, x + w - bx - (row.right and Theme.width(row.right) + 10 or 0)), bx, base, row.wordColor or colors.dim) end
+        if row.right then self:textRight(row.right, x + w, base, row.rightColor or colors.dim) end
         for index, value in ipairs(row.lines) do
             local ly = y + big + 2 + (index - 1) * line
-            if row.subSpans then self:spanLine(value, x, ly, row.subColor or colors.muted)
-            else self:text(value, x, ly, row.subColor or colors.muted) end
+            if row.subSpans then self:spanLine(value, x, ly, row.subColor or colors.dim)
+            else self:text(value, x, ly, row.subColor or colors.dim) end
         end
     end,
 }
@@ -462,7 +462,7 @@ kinds.meter = {
         local by = row.compact and y or y + line + 3
         if row.compact then
             local ty = by + math.floor((bh - line) / 2)
-            self:text(Theme.fit(row.label or "", lw), x, ty, row.labelColor or colors.muted)
+            self:text(Theme.fit(row.label or "", lw), x, ty, row.labelColor or colors.dim)
             if row.rightSpans then self:spansRight(row.rightSpans, x + w, ty, row.rightColor or colors.text)
             elseif row.right then self:textRight(row.right, x + w, ty, row.rightColor or colors.text) end
         else
@@ -470,8 +470,8 @@ kinds.meter = {
             local room = w - (legend > 0 and legend + 10 or 0)
             self:text(Theme.fit(row.label or "", room), x, y, row.labelColor or colors.text)
             if not row.legend then
-                if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.muted)
-                elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
+                if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.dim)
+                elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.dim) end
             end
             local lx = x + w - legend
             for index, item in ipairs(row.legend or {}) do
@@ -480,7 +480,7 @@ kinds.meter = {
                 else marker(self, lx + 3, y + 2, line - 3, row.color or colors.text) end
                 lx = lx + swatchWidth + 4
                 local sw = Theme.spansWidth(item.spans)
-                self:spansRight(item.spans, lx + sw, y, colors.muted)
+                self:spansRight(item.spans, lx + sw, y, colors.dim)
                 lx = lx + sw
             end
         end
@@ -500,7 +500,7 @@ kinds.meter = {
                 local tx = zone.label and zoneLabelX(zone.label, zx, zr, avoid)
                 if tx then
                     local inside = not zone.quiet and row.value >= zone.from and row.value <= zone.to
-                    self:text(zone.label, tx, zoneText, inside and colors.text or zone.quiet and colors.faint or colors.muted)
+                    self:text(zone.label, tx, zoneText, inside and colors.text or zone.quiet and colors.faint or colors.dim)
                 end
             end
         end
@@ -529,11 +529,11 @@ kinds.event = {
         return math.max(1, #row.lines) * Theme.line() + 3
     end,
     draw=function(self, row, x, y, w)
-        local line, c = Theme.line(), row.color or colors.muted
+        local line, c = Theme.line(), row.color or colors.dim
         self:drawRect(x + 1, y + math.floor(line / 2) - 3, 6, 6, color(c))
         for index, value in ipairs(row.lines) do self:text(value, x + 14, y + (index - 1) * line, row.textColor or colors.text) end
-        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.muted)
-        elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.muted) end
+        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, row.rightColor or colors.dim)
+        elseif row.right then self:textRight(row.right, x + w, y, row.rightColor or colors.dim) end
     end,
 }
 
@@ -576,7 +576,7 @@ kinds.wound = {
     draw=function(self, row, x, y, w, h, hovered, zones)
         local line = Theme.line()
         if hovered then self:drawRect(x - 4, y - 1, w + 8, h - 2, color(colors.raised)) end
-        self:drawRect(x, y, 3, h - pad() + 2, color(row.color or colors.muted))
+        self:drawRect(x, y, 3, h - pad() + 2, color(row.color or colors.dim))
         local tx = x + 10
         local extra = 0
         if row.titleLines then
@@ -586,12 +586,12 @@ kinds.wound = {
             self:text(Theme.fit(row.title, w - 10 - (row.buttonWidth or 0)), tx, y + 1, colors.text)
         end
         for _, tag in ipairs(row.tags or {}) do
-            self:text(tag.text, tx + tag.x, y + 3 + extra + tag.row * line, tag.color or colors.muted)
+            self:text(tag.text, tx + tag.x, y + 3 + extra + tag.row * line, tag.color or colors.dim)
         end
         local sy = y + 2 + line + extra + row.tagRows * line
         for index, value in ipairs(row.lines) do
-            if row.subSpans then self:spanLine(value, tx, sy + (index - 1) * line, row.subColor or colors.muted)
-            else self:text(value, tx, sy + (index - 1) * line, row.subColor or colors.muted) end
+            if row.subSpans then self:spanLine(value, tx, sy + (index - 1) * line, row.subColor or colors.dim)
+            else self:text(value, tx, sy + (index - 1) * line, row.subColor or colors.dim) end
         end
         for _, zone in ipairs(zones or {}) do
             local button = zone.target
@@ -599,7 +599,7 @@ kinds.wound = {
             if hovered or not button.hoverOnly then
                 local over = hovered and self:over(zone.x, zone.y, zone.w, zone.h)
                 local live = not button.disabled
-                local c = button.color or colors.recovery
+                local c = button.color or colors.accent
                 self:drawRect(zone.x, zone.y, zone.w, zone.h, color(over and live and colors.hover or colors.raised))
                 self:drawRectBorder(zone.x, zone.y, zone.w, zone.h, live and 0.8 or 0.25, c.r, c.g, c.b)
                 local label = button.text .. (button.menu and "  >" or "")

@@ -106,7 +106,7 @@ print("PASS a bait says which fish it brings in, by the game's own odds")
 -- --------------------------------------------------------- full tooltip
 do
     local Hover = require "SecondNature/Autopilot/FoodHover"
-    local Theme = require "SecondNature/Autopilot/Theme"
+    local Theme = require "SecondNature/Core/UI/Theme"
     local hours = 200
     getGameTime = function()
         return {getMinutesPerDay = function() return 90 end, getTimeOfDay = function() return 9.5 end, getWorldAgeHours = function() return hours end}

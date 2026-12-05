@@ -11,7 +11,8 @@ local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 
 local Vitals = Panel:derive("SecondNatureVitals")
 Vitals.metricsMs = 10000
@@ -636,7 +637,7 @@ function Vitals:tipFor(row)
     local c = Theme.colors
     local valueColor = row.severity >= 0.25 and row.color or c.text
     local lines = {{{row.label, c.text}, {"  " .. row.text, valueColor}}}
-    if metric.about then lines[#lines + 1] = {{metric.about, c.muted}} end
+    if metric.about then lines[#lines + 1] = {{metric.about, c.dim}} end
     if metric.moodle then
         local moodles = read(function() return player:getMoodles() end, nil)
         local kind = MoodleType and MoodleType[metric.moodle]
@@ -645,13 +646,13 @@ function Vitals:tipFor(row)
             local name = read(function() return moodles:getMoodleDisplayString(kind) end, nil)
             local about = read(function() return moodles:getMoodleDescriptionString(kind) end, nil)
             if name then lines[#lines + 1] = {{name .. ", tier " .. level .. " of 4", valueColor}} end
-            if about and about ~= "" then lines[#lines + 1] = {{Theme.plain(about) or about, c.muted}} end
+            if about and about ~= "" then lines[#lines + 1] = {{Look.plain(about) or about, c.dim}} end
         end
         if metric.lines and not metric.level then
             local timing = MoodleClock.when(level, row.value, MoodleClock.rate(player, metric.moodle), metric.lines, metric.falling)
             local function at(minutes, words)
                 local game, real = Clock.parts(minutes)
-                lines[#lines + 1] = {{words, c.muted}, {game, c.text}, {" (" .. real .. " real)", c.faint}}
+                lines[#lines + 1] = {{words, c.dim}, {game, c.text}, {" (" .. real .. " real)", c.faint}}
             end
             if timing.worse then at(timing.worse, level == 0 and "Moodle shows in " or "Worse in ")
             elseif timing.gone then at(timing.gone, "Gone in ") end

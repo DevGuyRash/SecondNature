@@ -3,7 +3,7 @@
 -- sizes, and the shapes every panel draws with (rounded panels, pill bars,
 -- chevrons, arrows, grips). Rounded shapes are cut from two textures, a disc
 -- and a ring (tools/hud_textures.py), so any size stays smooth.
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Style = {}
 

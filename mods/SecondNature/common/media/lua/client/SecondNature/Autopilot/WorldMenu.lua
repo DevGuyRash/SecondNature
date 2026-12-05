@@ -14,8 +14,9 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
+local Icons = require "SecondNature/Core/UI/Menu"
 local Window = require "SecondNature/Autopilot/Window"
 local Roam = require "SecondNature/Autopilot/Roam"
 local GlassLoop = require "SecondNature/Autopilot/GlassLoop"
@@ -49,7 +50,7 @@ local function fillJobs(menu, player, status)
         elseif not job.running then
             local option = menu:addOption(job.title, player, choose, job)
             if option then
-                Icons.give(menu, option, job.id == "tier" and "tier" or Theme.icon(job.icon))
+                Icons.give(menu, option, job.id == "tier" and Look.menuIcon("tier") or Theme.icon(job.icon))
                 if job.id == "tier" then
                     option.onSelect, option.target, option.param1 = nil, nil, nil
                     Jobs.fillTiers(submenu(menu, option), player, job.tiers)
@@ -64,7 +65,7 @@ local function fillJobs(menu, player, status)
     if #chores > 0 then
         local group = menu:addOption("Chores", nil, nil)
         if group then
-            Icons.give(menu, group, "chores")
+            Icons.give(menu, group, Look.menuIcon("chores"))
             local inner = submenu(menu, group)
             for _, job in ipairs(chores) do
                 local option = inner:addOption(job.title, player, choose, job)
@@ -117,7 +118,7 @@ end
 local function fillGlass(menu, player, square)
     if not Options.glassLoop() then return end
     if square and GlassLoop.hasGlass(square) then
-        local here = Icons.give(menu, menu:addOption("Use this broken glass for First Aid", player, glassHere, square), "glassHere")
+        local here = Icons.give(menu, menu:addOption("Use this broken glass for First Aid", player, glassHere, square), Look.menuIcon("glassHere"))
         if here then tip(menu, here, "Use this broken glass for First Aid", "The glass loop stands here, barefoot, and takes the glass out of your feet, when it is within the search radius on your floor.") end
     end
     if GlassLoop.chosen(player) then
@@ -134,7 +135,7 @@ local function fillRoam(menu, player, worldobjects)
     local tiles = Options.roamDistance and Options.roamDistance() or 30
     -- A crate, a tree or the water's edge gives the ground beside it (logs then go into that crate).
     local ground = Roam.standable(square)
-    local here = Icons.give(menu, menu:addOption("Set roaming origin here", player, roamHere, square), "roamHere")
+    local here = Icons.give(menu, menu:addOption("Set roaming origin here", player, roamHere, square), Look.menuIcon("roamHere"))
     if here and ground then
         tip(menu, here, "Set roaming origin here", "Hauling logs, fishing nets, trap rounds, crops and animal care go out from here, up to " .. tiles
             .. " tiles, and come back. For the plan running now, and for later plans that start within " .. tiles .. " tiles of it.")
@@ -143,7 +144,7 @@ local function fillRoam(menu, player, worldobjects)
         tip(menu, here, "Set roaming origin here", "There is no ground to stand on here or beside it.", true)
     end
     if Controller.roamChosen(player) then
-        local back = Icons.give(menu, menu:addOption("Roam from where the plan starts", player, roamFromStart), "roamStart")
+        local back = Icons.give(menu, menu:addOption("Roam from where the plan starts", player, roamFromStart), Look.menuIcon("roamStart"))
         if back then tip(menu, back, "Roam from where the plan starts", "Work that roams goes out from where its plan starts again.") end
     end
 end
@@ -169,7 +170,7 @@ local function root(context, player, status)
     local option = context:addOption(label, nil, nil)
     if not option then return nil end
     option.secondNature = true
-    Icons.give(context, option, Theme.icon(status.active and Registry.icon(Registry.shown(status)) or Theme.defaultIcon))
+    Icons.give(context, option, Theme.icon(status.active and Registry.icon(Registry.shown(status)) or Look.defaultIcon))
     return submenu(context, option)
 end
 
@@ -203,7 +204,7 @@ function Menu.attach(context, player, worldobjects)
     local option = wellness:addOption(Theme.brand, nil, nil)
     if not option then return end
     option.secondNature = true
-    Icons.give(wellness, option, Theme.icon(Theme.defaultIcon))
+    Icons.give(wellness, option, Theme.icon(Look.defaultIcon))
     local menu = submenu(wellness, option)
     local offered = fillJobs(menu, player, status)
     fillRoam(menu, player, worldobjects)
@@ -294,7 +295,7 @@ function Menu.fill(playerIndex, context, worldobjects, test)
             if option then
                 Icons.give(menu, option, Theme.icon(Registry.icon("yoga")))
                 option.notAvailable = not ok
-                tip(menu, option, label, not ok and Theme.plain(reason) or "Walk onto this mat and start.", not ok)
+                tip(menu, option, label, not ok and Look.plain(reason) or "Walk onto this mat and start.", not ok)
             end
             fillRoam(menu, player, worldobjects)
             Icons.give(menu, menu:addOption("Show window", player, Window.open), "window")

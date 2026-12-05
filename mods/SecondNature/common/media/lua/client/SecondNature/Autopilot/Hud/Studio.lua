@@ -15,7 +15,7 @@ require "ISUI/ISToolTip"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local Style = require "SecondNature/Autopilot/Hud/Style"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Studio = ISPanel:derive("SecondNatureHudStudio")
 Studio.windows = {}
@@ -965,12 +965,12 @@ function Studio:tipText(item)
     local lines
     if item.entry then
         local entry = item.entry
-        lines = {{{entry.label, c.text}}, {{entry.tip or "", c.muted}}}
+        lines = {{{entry.label, c.text}}, {{entry.tip or "", c.dim}}}
         if entry.kind == "choice" then
             local mx, my = self:getMouseX(), self:getMouseY()
             for _, b in ipairs(item.buttons or {}) do
                 if b.y and inside({b.x, b.y, b.w, self.line + 6}, mx, my) and b.choice[3] then
-                    lines[#lines + 1] = {{b.choice[2] .. ": ", c.text}, {b.choice[3], c.muted}}
+                    lines[#lines + 1] = {{b.choice[2] .. ": ", c.text}, {b.choice[3], c.dim}}
                 end
             end
         end
@@ -979,13 +979,13 @@ function Studio:tipText(item)
         local metric = item.metric
         local flipped = HudSettings.flipped(num, metric)
         lines = {{{Metrics.labelFor(metric, flipped), c.text}}}
-        lines[#lines + 1] = {{metric.about or "", c.muted}}
+        lines[#lines + 1] = {{metric.about or "", c.dim}}
         local value = self:valueOf(metric)
-        if value then lines[#lines + 1] = {{"Now ", c.muted}, {Metrics.text(metric, value, flipped, self.player), c.text}} end
+        if value then lines[#lines + 1] = {{"Now ", c.dim}, {Metrics.text(metric, value, flipped, self.player), c.text}} end
         if item.kind == "stat" then
             local mode = HudSettings.mode(num, metric)
             for _, m in ipairs(HudSettings.modes) do
-                if m[1] == mode then lines[#lines + 1] = {{m[2] .. ": ", c.text}, {m[3], c.muted}} end
+                if m[1] == mode then lines[#lines + 1] = {{m[2] .. ": ", c.text}, {m[3], c.dim}} end
             end
             lines[#lines + 1] = {{"Drag it by its handle to reorder; right-click to put it back.", c.faint}}
         else
@@ -993,7 +993,7 @@ function Studio:tipText(item)
         end
     elseif item.kind == "group" then
         lines = {{{item.label or item.group, c.text}},
-            {{Metrics.groupAbout[item.group] or ("The skills in " .. (item.label or item.group) .. ", from the game's own list."), c.muted}},
+            {{Metrics.groupAbout[item.group] or ("The skills in " .. (item.label or item.group) .. ", from the game's own list."), c.dim}},
             {{"Shown or Hidden: the whole group on the panel. All or None: tick every stat in it, or none.", c.faint}}}
         if self.tab == "stats" then lines[#lines + 1] = {{"Drag it by its handle to put it in order; right-click to show it again.", c.faint}} end
     else

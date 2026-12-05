@@ -3,7 +3,7 @@
 -- Nature will log off", with the seconds and a bar running down), and the note after a log-off
 -- on the next load. Neither pauses anything or takes the keyboard: a banner is something to
 -- look at, with one button, and everything underneath carries on.
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local colors = Theme.colors
 
 local Banner = {}

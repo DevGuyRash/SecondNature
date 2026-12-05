@@ -15,7 +15,7 @@ local Treat = require "SecondNature/Autopilot/Treat"
 local CareMenu = require "SecondNature/Autopilot/CareMenu"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local colors = Theme.colors
 
@@ -228,7 +228,7 @@ function Body:layout()
     local fx, fy = self.figureX, self.figureY
     for name, wound in pairs(self.byType) do
         local box = regions[name]
-        local item = {name = name, wound = wound, color = self.tones[wound.tone] or colors.muted,
+        local item = {name = name, wound = wound, color = self.tones[wound.tone] or colors.dim,
             x = fx + box[1] * scale, y = fy + box[2] * scale, w = box[3] * scale, h = box[4] * scale}
         self.tinted[#self.tinted + 1] = item
         if wound.glyph and self.badgesOn then
@@ -359,11 +359,11 @@ function Body:tipFor(typeName)
         end
         local function at(minutes, words, tone)
             local game, real = Clock.parts(minutes)
-            lines[#lines + 1] = {{words, c.muted}, {game, tone}, {" (" .. real .. " real)", c.faint}}
+            lines[#lines + 1] = {{words, c.dim}, {game, tone}, {" (" .. real .. " real)", c.faint}}
         end
         if wound.boneSplinted then
             local game, real = Clock.parts(wound.boneSplinted)
-            lines[#lines + 1] = {{"Bone mends in about ", c.muted}, {game, tones.good}, {" once splinted", c.muted}, {" (" .. real .. " real)", c.faint}}
+            lines[#lines + 1] = {{"Bone mends in about ", c.dim}, {game, tones.good}, {" once splinted", c.dim}, {" (" .. real .. " real)", c.faint}}
             lines[#lines + 1] = {{"Unsplinted it takes " .. Clock.game(wound.bone) .. ".", c.faint}}
         elseif wound.bone then
             at(wound.bone, "Bone mends unsplinted in about ", tones.good)
@@ -371,7 +371,7 @@ function Body:tipFor(typeName)
         if wound.healDressed then
             -- Undressed it heals many times slower: the time a dressing would give first.
             local game, real = Clock.parts(wound.healDressed)
-            lines[#lines + 1] = {{wound.bone and "Wounds heal in about " or "Heals in about ", c.muted}, {game, tones.good}, {" once dressed", c.muted}, {" (" .. real .. " real)", c.faint}}
+            lines[#lines + 1] = {{wound.bone and "Wounds heal in about " or "Heals in about ", c.dim}, {game, tones.good}, {" once dressed", c.dim}, {" (" .. real .. " real)", c.faint}}
             lines[#lines + 1] = {{"Undressed it takes " .. Clock.game(wound.heal) .. ".", c.faint}}
         elseif wound.heal then
             at(wound.heal, wound.bone and "Wounds heal in about " or "Heals in about ", tones.good)
@@ -382,7 +382,7 @@ function Body:tipFor(typeName)
     if part and wound and needsCare(wound) then
         local plan = read(function() return Treat.plan(self.player, part) end, nil)
         if plan and plan.count > 0 then
-            text = text .. " <LINE> " .. Theme.rich({{{Theme.brand .. " would: ", c.muted}, {Treat.cost(plan), c.text}}})
+            text = text .. " <LINE> " .. Theme.rich({{{Theme.brand .. " would: ", c.dim}, {Treat.cost(plan), c.text}}})
                 .. " <LINE> " .. Treat.tip(plan)
         elseif plan and #plan.missing > 0 then
             text = text .. " <LINE> " .. Treat.tip(plan)

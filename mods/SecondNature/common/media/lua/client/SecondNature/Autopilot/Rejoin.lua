@@ -15,7 +15,7 @@ local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Store = require "SecondNature/Core/Data/Store"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local colors = Theme.colors
 
 local Rejoin = {}
@@ -420,7 +420,7 @@ end
 -- The note's second line after a try the Workshop screen ended.
 function Rejoin.workshopLine(data, seconds)
     local mod = (data.wmod and data.wmod ~= "") and Theme.fit(data.wmod, 260) or nil
-    local again = {{"Trying again in ", colors.muted}, {seconds .. " s", colors.text}}
+    local again = {{"Trying again in ", colors.dim}, {seconds .. " s", colors.text}}
     local first
     if data.wfail == "mismatch" then
         -- The game's own words: either side may be the one not updated yet
@@ -499,8 +499,8 @@ function Rejoin.workshop()
     local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
     -- A note the player may close: closing it hides it, the join goes on.
     if data.told ~= "installing" then
-        Rejoin.show({{"Rejoining ", colors.muted}, {name, colors.text}},
-            {{Rejoin.installPressed and "Installing the mods the server needs first." or "Waiting for the list of mods the server needs.", colors.muted}}, false, "installing")
+        Rejoin.show({{"Rejoining ", colors.dim}, {name, colors.text}},
+            {{Rejoin.installPressed and "Installing the mods the server needs first." or "Waiting for the list of mods the server needs.", colors.dim}}, false, "installing")
     end
     return true
 end
@@ -530,7 +530,7 @@ function Rejoin.tick()
     -- A note, once (until its reason changes), with nothing to join.
     local function note(key, line, color)
         if data.told == key then Rejoin.hide(); return end
-        Rejoin.show({{"Not rejoining ", colors.muted}, {name, colors.text}}, {{line, color}}, false, key)
+        Rejoin.show({{"Not rejoining ", colors.dim}, {name, colors.text}}, {{line, color}}, false, key)
     end
     if data.held == "cancel" then Rejoin.hide(); return end
     if data.held == "kick" then return note("kick", "The server kicked or banned this account: join yourself when you mean to.", colors.bad) end
@@ -541,7 +541,7 @@ function Rejoin.tick()
             .. Options.rejoinForLabel() .. ": restarting Steam fetches the newest copy; or join yourself once the server has updated.", colors.warn)
     end
     if data.held == "tries" then return note("tries", "No answer for " .. Options.rejoinForLabel() .. ": join yourself when the server is back.", colors.warn) end
-    if data.newCharacter then return note("died", "Your character there has died: join once yourself to make a new one.", colors.muted) end
+    if data.newCharacter then return note("died", "Your character there has died: join once yourself to make a new one.", colors.dim) end
     if not data.ip then Rejoin.hide(); return end
     local target, why, whyKey = Rejoin.target(data)
     if not target then return note(whyKey or "missing", "The account " .. tostring(data.user) .. ": " .. tostring(why) .. ".", colors.warn) end
@@ -566,12 +566,12 @@ function Rejoin.tick()
         return
     end
     local seconds = math.ceil(left / 1000)
-    local first = {{"Rejoining ", colors.muted}, {target.name, colors.text}, {" as ", colors.muted}, {target.user, colors.text}}
+    local first = {{"Rejoining ", colors.dim}, {target.name, colors.text}, {" as ", colors.dim}, {target.user, colors.text}}
     -- The game answers our Disconnect on its Workshop screen by pressing Back
     -- itself: the countdown is then the menu's, and the reason goes on it too.
     local second = data.wfail and Rejoin.workshopLine(data, seconds)
-        or failed and {{"It did not connect. ", colors.warn}, {"Trying again in ", colors.muted}, {seconds .. " s", colors.text}}
-        or {{"In ", colors.muted}, {seconds .. " s", colors.text}, {tries > 0 and ("  (try " .. (tries + 1) .. ")") or "", colors.faint}}
+        or failed and {{"It did not connect. ", colors.warn}, {"Trying again in ", colors.dim}, {seconds .. " s", colors.text}}
+        or {{"In ", colors.dim}, {seconds .. " s", colors.text}, {tries > 0 and ("  (try " .. (tries + 1) .. ")") or "", colors.faint}}
     Rejoin.show(first, second, true)
 end
 
@@ -694,8 +694,8 @@ function Rejoin.disconnectScreen(ui, reason)
             self:onToMainMenu()
             return
         end
-        Rejoin.show({{"The server went away. ", colors.warn}, {"Rejoining ", colors.muted}, {data.name or data.ip, colors.text}},
-            {{"Back to the menu in ", colors.muted}, {math.ceil(left / 1000) .. " s", colors.text}}, true)
+        Rejoin.show({{"The server went away. ", colors.warn}, {"Rejoining ", colors.dim}, {data.name or data.ip, colors.text}},
+            {{"Back to the menu in ", colors.dim}, {math.ceil(left / 1000) .. " s", colors.text}}, true)
         -- "Join now" sets the deadline Rejoin.tick reads; here it means: now.
         if Rejoin.deadline then deadline, Rejoin.deadline = 0, nil end
     end

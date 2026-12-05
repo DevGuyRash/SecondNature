@@ -16,7 +16,7 @@
 --   * A recipe starts from one of its inputs (setRecipeFromContextClick), which is how a chore says which item goes in.
 local Grid = require "SecondNature/Autopilot/Grid"
 local Wants = require "SecondNature/Autopilot/Wants"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Chores = {}
 
@@ -425,10 +425,10 @@ local function describer(spec, peek)
         local found = peek(player)
         if found > 0 then
             local text = spec.ready(found)
-            return {sub = text, subSpans = {{"Ready: ", colors.good}, {text, colors.muted}}}
+            return {sub = text, subSpans = {{"Ready: ", colors.good}, {text, colors.dim}}}
         end
         local text = Chores.nothing(spec, player)
-        return {sub = text, subSpans = {{text, colors.muted}}, tone = "warn"}
+        return {sub = text, subSpans = {{text, colors.dim}}, tone = "warn"}
     end
 end
 

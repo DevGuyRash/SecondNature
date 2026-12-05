@@ -1011,8 +1011,8 @@ end
 -- ------------------------------------------------------------------ choosing
 
 local function titleOf(perk)
-    local Theme = require "SecondNature/Autopilot/Theme"
-    return Theme.skillName(perk)
+    local Look = require "SecondNature/Autopilot/Look"
+    return Look.skillName(perk)
 end
 
 -- The recipes that could use what a recipe makes, with what they take of it: the rest of what they need is at hand.

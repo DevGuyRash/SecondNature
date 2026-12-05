@@ -6,7 +6,8 @@
 -- copied here because the game does not expose that table to Lua.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 
 local MoodleClock = {}
 
@@ -192,7 +193,7 @@ function MoodleClock.read(player)
         local level = read(function() return moodles:getMoodleLevel(moodleType) end, 0) or 0
         if level > 0 then
             local entry = {name = kind.name, level = level, lines = kind.lines, falling = kind.falling,
-                label = Theme.plain(read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name)),
+                label = Look.plain(read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name)),
                 good = read(function() return moodles:getGoodBadNeutral(moodleType) end, 2) == 1}
             entry.value = kind.value and read(function() return kind.value(player) end, nil)
             if type(entry.value) ~= "number" then entry.value = nil end

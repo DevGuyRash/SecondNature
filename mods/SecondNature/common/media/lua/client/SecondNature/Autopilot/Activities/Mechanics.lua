@@ -1,7 +1,7 @@
 -- Mechanics: takes parts off the car the player designated and puts every one back, only parts whose chance of success is at
 -- least the lowest the player allows (100% by default) and that still pay XP (see VehicleWork.lua in the folder above).
 local Progress = require "SecondNature/Autopilot/Progress"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 
 local function describe(player, status)
@@ -11,7 +11,7 @@ local function describe(player, status)
     if progress and not progress.capped then
         local level = "Level " .. progress.level
         local xp = string.format(", %s of %s XP", Progress.number(math.floor(progress.current)), Progress.number(progress.required))
-        sub, spans = level .. xp, {{level, colors.text}, {xp, colors.muted}}
+        sub, spans = level .. xp, {{level, colors.text}, {xp, colors.dim}}
     elseif progress then
         sub, spans = "Level 10", {{"Level 10", colors.text}}
     end
@@ -25,7 +25,7 @@ local function describe(player, status)
         tone = not car and "warn" or nil
     end
     sub = sub .. ". " .. text
-    spans[#spans + 1] = {". ", colors.muted}
+    spans[#spans + 1] = {". ", colors.dim}
     spans[#spans + 1] = {text, tone and colors.warn or colors.text}
     return {sub = sub, subSpans = spans, tone = tone, fraction = progress and not progress.capped and progress.fraction or nil}
 end

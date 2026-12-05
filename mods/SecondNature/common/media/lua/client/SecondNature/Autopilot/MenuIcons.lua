@@ -2,7 +2,7 @@
 -- options in one menu share one. Icons are the game's own textures, named here
 -- by what the option means; an option with no meaning of its own (a list of
 -- values, a dressing) takes the next free step of a ladder.
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local MenuIcons = {}
 

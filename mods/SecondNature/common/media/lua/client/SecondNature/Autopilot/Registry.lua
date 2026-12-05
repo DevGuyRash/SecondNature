@@ -4,7 +4,8 @@
 -- keeping its own table of jobs. A declaration is plain data plus a few
 -- functions, in Activities/<Name>.lua; see the field list below.
 local Progress = require "SecondNature/Autopilot/Progress"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 
 local Registry = {}
 local entries, order = {}, {}
@@ -68,7 +69,7 @@ local function method(value) return type(value) == "table" and text(rawget(value
 --   sessionTitle      the completion card and switch notices, when not the title
 --   skills            perk ids it trains, in the order a card lists them
 --   color, icon       accent colour (r, g, b, a) and icon name (else the first
---                     skill's perk icon, else Theme.defaultIcon); iconStock is
+--                     skill's perk icon, else Look.defaultIcon); iconStock is
 --                     the game texture used when the shipped icon is not mounted
 --   summary           the Start row's second line, when describe is absent
 --   describe          function(player, status) -> {sub, subSpans, tone, fraction}
@@ -212,8 +213,8 @@ function Registry.define(entry)
             if e[key] == nil then e[key] = parent[key] end
         end
     end
-    e.title = e.title or Theme.skillName(e.skills[1])
-    e.icon = e.icon or e.skills and e.skills[1] or Theme.defaultIcon
+    e.title = e.title or Look.skillName(e.skills[1])
+    e.icon = e.icon or e.skills and e.skills[1] or Look.defaultIcon
     if e.iconStock then
         local existing = Theme.stock[e.icon]
         if existing and existing ~= e.iconStock then return reject(e.id, "iconStock would replace the texture of icon " .. e.icon) end
@@ -290,7 +291,7 @@ end
 function Registry.skillName(id)
     local entry = Registry.get(id)
     if not entry then return nil end
-    return Theme.skillName(entry.skills and entry.skills[1] or entry.title)
+    return Look.skillName(entry.skills and entry.skills[1] or entry.title)
 end
 
 function Registry.color(id)

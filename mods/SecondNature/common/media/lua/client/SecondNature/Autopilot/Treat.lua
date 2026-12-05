@@ -10,7 +10,7 @@ local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Treat = {}
 
@@ -67,7 +67,7 @@ function Treat.tip(plan, extra)
     local lines = {}
     for index, step in ipairs(plan.steps) do lines[#lines + 1] = {{index .. ". ", colors.faint}, {step, colors.text}} end
     if #plan.missing > 0 then lines[#lines + 1] = {{"Not found nearby: ", colors.warn}, {table.concat(plan.missing, "; ") .. ".", colors.text}} end
-    if extra then lines[#lines + 1] = {{extra, colors.muted}} end
+    if extra then lines[#lines + 1] = {{extra, colors.dim}} end
     return Theme.rich(lines)
 end
 

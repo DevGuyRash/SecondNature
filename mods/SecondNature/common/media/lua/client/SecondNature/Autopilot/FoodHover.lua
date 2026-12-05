@@ -11,7 +11,7 @@ local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
 local Options = require "SecondNature/Autopilot/Options"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local colors = Theme.colors
 
 local Handles = require "SecondNature/Autopilot/Handles"
@@ -94,12 +94,12 @@ function Hover.foodLines(player, item, mode)
         elseif after > s.gainLine then
             effect, tone = "Weight keeps going up.", goal == "more" and colors.good or colors.warn
         elseif after < s.lossLine then
-            effect, tone = "Weight keeps going down.", goal == "fewer" and colors.good or colors.muted
+            effect, tone = "Weight keeps going down.", goal == "fewer" and colors.good or colors.dim
         end
-        local spans = {{"Eating it all: ", colors.muted}, {"+" .. kcal(food.calories) .. " kcal", colors.text}, {", stored energy ", colors.muted},
-            {kcal(s.calories), colors.text}, {" to ", colors.muted}, {kcal(after), tone or colors.text}}
+        local spans = {{"Eating it all: ", colors.dim}, {"+" .. kcal(food.calories) .. " kcal", colors.text}, {", stored energy ", colors.dim},
+            {kcal(s.calories), colors.text}, {" to ", colors.dim}, {kcal(after), tone or colors.text}}
         lines[#lines + 1] = {spans = spans, text = Theme.joinSpans(spans), color = colors.text}
-        lines[#lines + 1] = {text = effect or "Weight stays steady.", color = tone or colors.muted}
+        lines[#lines + 1] = {text = effect or "Weight stays steady.", color = tone or colors.dim}
         local p = Nutrition.rules.protein
         local protein = s.protein + food.protein
         if s.protein <= p.bonus and protein > p.bonus and protein < p.bonusTop then
@@ -141,9 +141,9 @@ function Hover.foodLines(player, item, mode)
         -- As the game prints it: 7.5 reads 7, as on its own tooltip.
         local points = truncated(food.hunger)
         if points >= 1 then
-            local spans = {{"Eases ", colors.muted}, {points .. " hunger", colors.text}, {", ", colors.muted},
-                {math.floor(food.calories / (food.hunger * 100) + 0.5) .. " kcal", colors.text}, {" for each point.", colors.muted}}
-            lines[#lines + 1] = {spans = spans, text = Theme.joinSpans(spans), color = colors.muted}
+            local spans = {{"Eases ", colors.dim}, {points .. " hunger", colors.text}, {", ", colors.dim},
+                {math.floor(food.calories / (food.hunger * 100) + 0.5) .. " kcal", colors.text}, {" for each point.", colors.dim}}
+            lines[#lines + 1] = {spans = spans, text = Theme.joinSpans(spans), color = colors.dim}
         end
     end
     Hover.last = {player = player, food = food, at = getTimestampMs()}
@@ -230,12 +230,12 @@ end
 function Hover.bait(player, item)
     if not Hover.isBait(item) then return nil end
     if instanceof(item, "Food") and read(function() return item:isCooked() end, false) then
-        return {{text = "Cooked, so it is no longer fishing bait.", color = colors.muted}}
+        return {{text = "Cooked, so it is no longer fishing bait.", color = colors.dim}}
     end
     local level = read(function() return player:getPerkLevel(Perks.Fishing) end, 0)
     local river, lake = Hover.catches(item, level, "river"), Hover.catches(item, level, "lake")
     local riverText, lakeText = catchText(river), catchText(lake)
-    local lines = {{text = "As bait on a rod with a reel, of the fish you catch at Fishing " .. level .. ":", color = colors.muted}}
+    local lines = {{text = "As bait on a rod with a reel, of the fish you catch at Fishing " .. level .. ":", color = colors.dim}}
     if riverText == "" and lakeText == "" then
         lines[#lines + 1] = {text = "None that you can land yet takes it.", color = colors.warn}
     elseif riverText == lakeText then
@@ -409,7 +409,7 @@ end
 -- The state words, each in its colour.
 function Hover.state(item)
     local spans = {}
-    local function add(text, color) if #spans > 0 then spans[#spans + 1] = {", ", colors.muted} end; spans[#spans + 1] = {text, color} end
+    local function add(text, color) if #spans > 0 then spans[#spans + 1] = {", ", colors.dim} end; spans[#spans + 1] = {text, color} end
     local age, fresh, rots = read(function() return item:getAge() end, 0), read(function() return item:getOffAge() end, 0), read(function() return item:getOffAgeMax() end, 0)
     local perishable = rots > 0 and rots < 1000000
     if perishable then
@@ -418,9 +418,9 @@ function Hover.state(item)
     if read(function() return item:isBurnt() end, false) then add("Burnt", colors.bad)
     elseif read(function() return item:isCooked() end, false) then add("Cooked", colors.good)
     elseif read(function() return item:isCookable() end, false) then
-        add("Uncooked", read(function() return item:isbDangerousUncooked() end, false) and colors.bad or colors.muted)
+        add("Uncooked", read(function() return item:isbDangerousUncooked() end, false) and colors.bad or colors.dim)
     end
-    if read(function() return item:isFrozen() end, false) then add("Frozen", colors.recovery) end
+    if read(function() return item:isFrozen() end, false) then add("Frozen", colors.accent) end
     return spans
 end
 
@@ -434,8 +434,8 @@ function Hover.fullLines(player, item)
     local state = Hover.state(item)
     local weight = read(function() return item:getUnequippedWeight() end, nil)
     if weight then
-        if #state > 0 then state[#state + 1] = {", ", colors.muted} end
-        state[#state + 1] = {"weight ", colors.muted}
+        if #state > 0 then state[#state + 1] = {", ", colors.dim} end
+        state[#state + 1] = {"weight ", colors.dim}
         state[#state + 1] = {string.format("%.2f", weight), colors.text}
     end
     if #state > 0 then lines[#lines + 1] = {spans = state} end
@@ -444,7 +444,7 @@ function Hover.fullLines(player, item)
     local frozen = read(function() return item:isFrozen() end, false)
     if rots > 0 and rots < 1000000 and age < rots then
         if frozen then
-            lines[#lines + 1] = {spans = {{"Not ageing while frozen.", colors.recovery}}}
+            lines[#lines + 1] = {spans = {{"Not ageing while frozen.", colors.accent}}}
         else
             local rate, measured = seen.ageRate, seen.ageRate ~= nil
             if not rate then rate = 1 / 24 end
@@ -453,9 +453,9 @@ function Hover.fullLines(player, item)
                 -- Until it has been seen ageing, a day a day: said as "about".
                 local function add(label, days, tone)
                     local a, b = when(days / rate * 60)
-                    if #spans > 0 then spans[#spans + 1] = {"; ", colors.muted} end
+                    if #spans > 0 then spans[#spans + 1] = {"; ", colors.dim} end
                     spans[#spans + 1] = {label, tone}
-                    spans[#spans + 1] = {measured and " in " or " in about ", colors.muted}
+                    spans[#spans + 1] = {measured and " in " or " in about ", colors.dim}
                     spans[#spans + 1] = a
                     spans[#spans + 1] = b
                 end
@@ -481,20 +481,20 @@ function Hover.fullLines(player, item)
             -- Toast and the like: nothing to cook (0 minutes), only a time to burn.
             if not cooked and cook > 0 then
                 local a, b = when((cook - cooking) / rate)
-                spans = {{"Cooking ", colors.warn}, {math.floor(cooking / cook * 100) .. "%", colors.text}, {": cooked in ", colors.muted}, a, b}
+                spans = {{"Cooking ", colors.warn}, {math.floor(cooking / cook * 100) .. "%", colors.text}, {": cooked in ", colors.dim}, a, b}
                 lines[#lines + 1] = {spans = spans}
                 lines[#lines + 1] = {progress = cooking / cook, color = colors.warn}
             end
             if burn > cooking then
                 local a, b = when((burn - cooking) / rate)
-                lines[#lines + 1] = {spans = {{cooked and "Cooked. " or "", colors.good}, {"Burns in ", cooked and colors.bad or colors.muted}, a, b,
-                    {cooked and ": take it off the heat." or ".", cooked and colors.bad or colors.muted}}}
+                lines[#lines + 1] = {spans = {{cooked and "Cooked. " or "", colors.good}, {"Burns in ", cooked and colors.bad or colors.dim}, a, b,
+                    {cooked and ": take it off the heat." or ".", cooked and colors.bad or colors.dim}}}
                 if cooked or cook <= 0 then lines[#lines + 1] = {progress = (cooking - cook) / math.max(0.001, burn - cook), color = colors.bad} end
             end
         elseif not cooked and cook > cooking then
             local need = cook - cooking
             local a, b = when(need / 2)
-            lines[#lines + 1] = {spans = {{"Needs cooking", colors.warn}, {": about ", colors.muted}, a, b, {" in a hot oven", colors.muted}}}
+            lines[#lines + 1] = {spans = {{"Needs cooking", colors.warn}, {": about ", colors.dim}, a, b, {" in a hot oven", colors.dim}}}
         end
     end
     for _, line in ipairs(Hover.gameLines(player, item, frozen)) do lines[#lines + 1] = line end
@@ -503,8 +503,8 @@ function Hover.fullLines(player, item)
     if #effects > 0 then
         local spans = {}
         for index, effect in ipairs(effects) do
-            if index > 1 then spans[#spans + 1] = {", ", colors.muted} end
-            spans[#spans + 1] = {effect.label .. " ", colors.muted}
+            if index > 1 then spans[#spans + 1] = {", ", colors.dim} end
+            spans[#spans + 1] = {effect.label .. " ", colors.dim}
             spans[#spans + 1] = {(effect.value > 0 and "+" or "") .. effect.value, effect.good and colors.good or colors.bad}
         end
         lines[#lines + 1] = {gap = 2}
@@ -595,8 +595,8 @@ function Hover.gameLines(player, item, frozen)
     -- Freezing, while it freezes.
     local freezing = read(function() return item:getFreezingTime() end, 0)
     if freezing > 0 and freezing < 100 then
-        add({{say("IGUI_invpanel_FreezingTime", "Freezing") .. " ", colors.recovery}, {math.floor(freezing) .. "%", colors.text}})
-        lines[#lines + 1] = {progress = freezing / 100, color = colors.recovery}
+        add({{say("IGUI_invpanel_FreezingTime", "Freezing") .. " ", colors.accent}, {math.floor(freezing) .. "%", colors.text}})
+        lines[#lines + 1] = {progress = freezing / 100, color = colors.accent}
     end
     -- A fertilized egg, as long as the game shows it.
     if read(function() return item:isFertilized() end, false) then
@@ -605,13 +605,13 @@ function Hover.gameLines(player, item, frozen)
     end
     local contains = read(function() return item:getExtraItems() end, nil)
     if contains and contains:size() > 0 then
-        add({{say("Tooltip_item_Contains", "Contains:") .. " ", colors.muted}, {itemNames(contains), colors.text}})
+        add({{say("Tooltip_item_Contains", "Contains:") .. " ", colors.dim}, {itemNames(contains), colors.text}})
     end
     if read(function() return item:hasSpices() end, false) then
-        add({{say("Tooltip_item_Spices", "Seasoning:") .. " ", colors.muted}, {itemNames(read(function() return item:getSpices() end, nil)), colors.text}})
+        add({{say("Tooltip_item_Spices", "Seasoning:") .. " ", colors.dim}, {itemNames(read(function() return item:getSpices() end, nil)), colors.text}})
     end
     local milk = read(function() return item:getMilkType() end, nil)
-    if milk and milk ~= "" then add({{say("Tooltip_food_MilkType", "Milk Type") .. ": ", colors.muted}, {milk, colors.text}}) end
+    if milk and milk ~= "" then add({{say("Tooltip_food_MilkType", "Milk Type") .. ": ", colors.dim}, {milk, colors.text}}) end
     -- Raw: dangerous, or for eggs only a slight danger.
     if read(function() return item:isbDangerousUncooked() end, false) and not cooked and not burnt then
         if read(function() return item:hasTag(ItemTag.EGG) end, false) then
@@ -629,9 +629,9 @@ function Hover.gameLines(player, item, frozen)
         add({{say("Tooltip_food_BetterHot", "Better hot."), colors.warn}})
     end
     if read(function() return item:isCookedInMicrowave() end, false) then
-        add({{say("Tooltip_food_CookedInMicrowave", "Cooked in microwave"), colors.muted}})
+        add({{say("Tooltip_food_CookedInMicrowave", "Cooked in microwave"), colors.dim}})
     elseif read(function() return item:isBadInMicrowave() end, false) and not cooked then
-        add({{"A microwave spoils it: ", colors.warn}, {"unhappiness and boredom once cooked there.", colors.muted}})
+        add({{"A microwave spoils it: ", colors.warn}, {"unhappiness and boredom once cooked there.", colors.dim}})
     end
     -- Tainted, only where the server shows tainted water. The game's own pick of the
     -- two texts is the other way round (metal: "sterilize in a microwave"); here
@@ -644,15 +644,15 @@ function Hover.gameLines(player, item, frozen)
     end
     local research = read(function() return item:getScriptItem():getResearchableRecipes(player) end, nil)
     if research and research:size() > 0 then
-        add({{say(research:size() > 1 and "Tooltip_item_CanResearchPlural" or "Tooltip_item_CanResearch", "Can Research Craft Recipe"), colors.recovery}})
+        add({{say(research:size() > 1 and "Tooltip_item_CanResearchPlural" or "Tooltip_item_CanResearch", "Can Research Craft Recipe"), colors.accent}})
     end
     if read(function() return item:getScriptItem():isFavouriteRecipeInput(player) end, false) then
-        add({{say("Tooltip_item_IsFavouriteInput", "Is an input for a Favourited Crafting Recipe"), colors.muted}})
+        add({{say("Tooltip_item_IsFavouriteInput", "Is an input for a Favourited Crafting Recipe"), colors.dim}})
     end
     if read(function() return item:isFishingLure() end, false) then
-        add({{say("Tooltip_IsFishingLure", "Can be used as fishing lure."), colors.muted}})
+        add({{say("Tooltip_IsFishingLure", "Can be used as fishing lure."), colors.dim}})
     end
-    if read(function() return item:isWet() end, false) then add({{say("Tooltip_Wetness", "Wetness"), colors.recovery}}) end
+    if read(function() return item:isWet() end, false) then add({{say("Tooltip_Wetness", "Wetness"), colors.accent}}) end
     if read(function() return item:isNoRecipes(player) end, false) then
         add({{say("Tooltip_NoRecipes_More", "This item has been flagged to be unusable for any recipes."), colors.warn}})
     end
@@ -661,7 +661,7 @@ function Hover.gameLines(player, item, frozen)
     end
     -- Which mod it comes from, where the game's option shows that.
     if read(function() return getCore():getOptionShowItemModInfo() end, false) and not read(function() return item:isVanilla() end, true) then
-        add({{"Mod: ", colors.muted}, {read(function() return item:getModName() end, "?"), colors.recovery}})
+        add({{"Mod: ", colors.dim}, {read(function() return item:getModName() end, "?"), colors.accent}})
     end
     -- The item's own tooltip text from its script ("Needs a can opener", herb uses...).
     local own = read(function() return item:getTooltip() end, nil)

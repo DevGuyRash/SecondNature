@@ -347,7 +347,7 @@ CharacterStat = {THIRST = {getMaximumValue = function() return 1 end}}
 player.getStats = function() return {get = function(_, stat) return stat == CharacterStat.THIRST and 0.42 or 0 end} end
 window:invalidate()
 local thirstTip = rows(window, "chips")[1].chips[1].tip
-local plainChip = require("SecondNature/Autopilot/Theme").plain(thirstTip)
+local plainChip = require("SecondNature/Autopilot/Look").plain(thirstTip)
 assert(plainChip:find("Thirsty level 2 of 4", 1, true) and plainChip:find("Could do with a drink.", 1, true)
     and plainChip:find("Endurance regen -20%", 1, true) and plainChip:find("Thirst 42%", 1, true), plainChip)
 assert(thirstTip:find("Could do with a drink. <LINE>", 1, true), "the description's own line break is kept")
@@ -474,7 +474,7 @@ assert(rows(window, "entry")[1].clock == "08:41" and rows(window, "entry")[1].de
 -- Coloured by level, with a stripe: an ordinary step in text colour, a stop as a
 -- warning, a placed bag as a success, an error in red, waiting faded.
 do
-    local Theme = require "SecondNature/Autopilot/Theme"
+    local Theme = require "SecondNature/Core/UI/Theme"
     local c = Theme.colors
     decisions = {{clock="08:45", code="error", label="Stopped after an internal error"}, {clock="08:44", code="bags-placed", label="Bag set down"},
         {clock="08:43", code="between", label="Leaving an opening for other actions"}, {clock="08:41", code="drinking", label="Drinking"},
@@ -483,7 +483,7 @@ do
     local entries = rows(window, "entry")
     assert(entries[1].color == c.bad and entries[1].stripe == c.bad, "error in red")
     assert(entries[2].color == c.good, "success in green")
-    assert(entries[3].color == c.muted and entries[3].quiet and not entries[3].stripe, "waiting quieter, no stripe")
+    assert(entries[3].color == c.dim and entries[3].quiet and not entries[3].stripe, "waiting quieter, no stripe")
     assert(entries[4].stripe == nil, "an ordinary step has no stripe")
     assert(entries[4].color == c.text, "an ordinary step in text colour")
     assert(entries[5].color == c.warn, "a stop is a warning")
@@ -709,7 +709,7 @@ passed("it fits its contents, remembers what the player chose, and shrinks to on
 
 -- Nothing is drawn outside the window, at any font size, in any tab.
 for _, font in ipairs({{5, 13}, {7, 16}, {10, 22}, {14, 30}}) do
-    charWidth, lineHeight = font[1], font[2]
+    charWidth, lineHeight = font[1], font[2]; require("SecondNature/Core/UI/Theme").forget()
     for _, mode in ipairs({"none", "both", "recovery"}) do
         local active = mode ~= "none"
         state.active, state.mode = active, active and mode or nil
@@ -771,7 +771,7 @@ do
     }}
     require("SecondNature/Autopilot/Cards/Wounds").read = function() return wounds end
     local Nutrition = require "SecondNature/Autopilot/Nutrition"
-    local colors = require("SecondNature/Autopilot/Theme").colors
+    local colors = require("SecondNature/Core/UI/Theme").colors
     local band = Nutrition.band(76.4)
     local nutrition = {weight=76.4, calories=-640, carbs=-120, fat=410, protein=30, lossLine=-30, gainLine=880, perDay=-0.4,
         band=band, bandIndex=4, goal="balanced", setGoal="auto", restHour=55, burnHour=55, activity="resting", warmth=1.2,
@@ -791,7 +791,7 @@ do
     end
     window.cardDetail = {nutrition=true}
     for _, font in ipairs({{5, 13}, {7, 16}, {10, 22}, {14, 30}}) do
-        charWidth, lineHeight = font[1], font[2]
+        charWidth, lineHeight = font[1], font[2]; require("SecondNature/Core/UI/Theme").forget()
         window:show("body"); window:invalidate(true)
         drawn = {}
         window.body.pointer = nil
@@ -808,7 +808,7 @@ do
         drawn = nil
         assert(texts["Wounds"], "the card in danger is drawn first")
     end
-    charWidth, lineHeight = 7, 16
+    charWidth, lineHeight = 7, 16; require("SecondNature/Core/UI/Theme").forget()
     window:invalidate(true)
     -- What a survivor would read: the plan, the cost, the forecast with real time.
     local kinds = {}
@@ -826,7 +826,7 @@ do
     assert(rows(window, "text")[1].text == "Health 41%, bleeding from 1 part.", "the whole body first")
     local leg = rows(window, "wound")[1]
     assert(leg.sub == "Next: Take the old dressing off, then 4 more" and leg.buttons[1].text == "Treat")
-    local plainTip = require("SecondNature/Autopilot/Theme").plain
+    local plainTip = require("SecondNature/Autopilot/Look").plain
     assert(plainTip(leg.buttons[1].tip):find("1. Take the old dressing off", 1, true) and plainTip(leg.tip):find("4 steps, uses Tweezers", 1, true))
     local hand = rows(window, "wound")[2]
     assert(hand.sub == "Needs a suture needle, or a needle and thread, none nearby." and hand.buttons[1].text == "Dressing")
@@ -971,8 +971,8 @@ passed("the Body tab: every card's rows fit at every font size and say what to d
 do
     -- Coloured spans read like the sentence they make: spaces where the text has
     -- them, punctuation on its word, and a word never split from what sticks to it.
-    local Theme = require "SecondNature/Autopilot/Theme"
-    charWidth = 7
+    local Theme = require "SecondNature/Core/UI/Theme"
+    charWidth = 7; require("SecondNature/Core/UI/Theme").forget()
     local function line(spans, width)
         local out = {}
         for _, words in ipairs(Theme.wrapSpans(spans, width or 10000)) do
@@ -986,7 +986,8 @@ do
     assert(line({{"in 7 days: "}, {"85.8 kg"}}) == "in 7 days: 85.8 kg" and line({{"1h real"}, {"."}}) == "1h real.")
     assert(line({{"abc de"}, {"."}}, 6 * charWidth) == "abc|de.", "a word and its full stop wrap together")
     assert(Theme.spansWidth({{"in "}, {"8d"}}) == 5 * charWidth)
-    assert(Theme.number(2200) == "2,200" and Theme.number(-2176.4) == "-2,176" and Theme.number(-0.4) == "0" and Theme.number(1234567) == "1,234,567")
+    local Look = require "SecondNature/Autopilot/Look"
+    assert(Look.number(2200) == "2,200" and Look.number(-2176.4) == "-2,176" and Look.number(-0.4) == "0" and Look.number(1234567) == "1,234,567")
     -- The game's tooltip parser trims text between tags: a space at a colour change gets <SPACE>.
     local rich = Theme.rich({{{"Protein: "}, {"-500 g", Theme.colors.bad}, {"."}}, false, "plain"})
     assert(select(2, rich:gsub("<SPACE>", "")) == 1 and rich:find("<LINE>", 1, true) and rich:find("plain", 1, true), rich)
@@ -1021,7 +1022,7 @@ assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and no
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
 -- Why not, in amber.
-assert(named(ours, "Meditation").notAvailable and require("SecondNature/Autopilot/Theme").plain(named(ours, "Meditation").toolTip.description) == "Not while zombies are nearby."
+assert(named(ours, "Meditation").notAvailable and require("SecondNature/Autopilot/Look").plain(named(ours, "Meditation").toolTip.description) == "Not while zombies are nearby."
     and named(ours, "Meditation").toolTip.description:find("<RGB:", 1, true))
 refuse.meditation = nil
 WorldMenu.attach(context, player); WorldMenu.attach(context, player)

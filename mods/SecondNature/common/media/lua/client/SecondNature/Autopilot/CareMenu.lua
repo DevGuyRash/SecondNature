@@ -4,8 +4,9 @@
 -- the caller already has; none opens, positions or focuses it.
 require "ISUI/ISToolTip"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
+local Icons = require "SecondNature/Core/UI/Menu"
 local Treat = require "SecondNature/Autopilot/Treat"
 local Wounds = require "SecondNature/Autopilot/Wounds"
 
@@ -51,7 +52,7 @@ function CareMenu.fill(context, player, part)
     local name = FirstAid.partName(part)
     local option = context:addOption(Theme.brand .. ": treat the " .. name:lower(), player, function() Treat.request(player, part) end)
     if option then
-        Icons.give(context, option, "treat")
+        Icons.give(context, option, Look.menuIcon("treat"))
         local cost = Treat.cost(plan)
         local bleeder = Treat.bleedingElsewhere(player, part)
         if plan.count == 0 or not allowed then option.notAvailable = true end
@@ -62,7 +63,7 @@ function CareMenu.fill(context, player, part)
     end
     local choices = Treat.dressings(player)
     if (part:bandaged() or plan.count > 0) and #choices > 0 and allowed then
-        local parent = Icons.give(context, context:addOption(Theme.brand .. ": " .. (part:bandaged() and "fresh dressing" or "dress with")), "dress")
+        local parent = Icons.give(context, context:addOption(Theme.brand .. ": " .. (part:bandaged() and "fresh dressing" or "dress with")), Look.menuIcon("dress"))
         local sub = ISContextMenu:getNew(context)
         context:addSubMenu(parent, sub)
         CareMenu.dressings(sub, player, part, choices)
@@ -102,7 +103,7 @@ function CareMenu.treatAll(context, player)
     local allowed, why = Treat.allowed(player)
     local option = context:addOption(prefix .. " " .. count .. (count == 1 and " wound" or " wounds"), player, function() Treat.request(player, nil) end)
     if option then
-        Icons.give(context, option, "treatAll")
+        Icons.give(context, option, Look.menuIcon("treatAll"))
         if not allowed then option.notAvailable = true end
         option.toolTip = CareMenu.tooltip((allowed and "" or (why .. " <LINE> ")) .. "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> "))
     end

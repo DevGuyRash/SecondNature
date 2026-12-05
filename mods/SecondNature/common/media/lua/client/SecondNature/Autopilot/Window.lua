@@ -11,8 +11,9 @@ local Options = require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"
 local Registry = require "SecondNature/Autopilot/Registry"
 local Rows = require "SecondNature/Autopilot/Rows"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
+local Icons = require "SecondNature/Core/UI/Menu"
 local Tiers = require "SecondNature/Autopilot/TierTargets"
 local Views = require "SecondNature/Autopilot/Views"
 
@@ -49,11 +50,11 @@ function Tabs:prerender()
     self:drawRect(0, self.height - 1, self.width, 1, colors.line.a, colors.line.r, colors.line.g, colors.line.b)
     for _, tab in ipairs(self.slots or {}) do
         local active = tab.id == self.window.view
-        local c = active and colors.text or tab == over and colors.text or colors.muted
+        local c = active and colors.text or tab == over and colors.text or colors.dim
         if tab == over and not active then self:drawRect(tab.x, 0, tab.w, self.height - 1, colors.raised.a, 1, 1, 1) end
         self:drawText(tab.title, tab.x + math.floor(line / 2), math.floor((self.height - line) / 2), c.r, c.g, c.b, 1, UIFont.Small)
         if active then
-            local a = self.window.accent or colors.recovery
+            local a = self.window.accent or colors.accent
             self:drawRect(tab.x, self.height - 2, tab.w, 2, 1, a.r, a.g, a.b)
         end
     end
@@ -69,15 +70,15 @@ local Strip = ISPanel:derive("SecondNatureStrip")
 function Strip:prerender()
     local window, line = self.window, Theme.line()
     local status = window.status or {}
-    local c = Registry.color(Registry.shown(status)) or colors.recovery
+    local c = Registry.color(Registry.shown(status)) or colors.accent
     self:drawRect(0, 0, 3, self.height, 1, c.r, c.g, c.b)
-    local icon = Theme.icon(Registry.icon(Registry.shown(status)) or Theme.defaultIcon)
+    local icon = Theme.icon(Registry.icon(Registry.shown(status)) or Look.defaultIcon)
     if icon then self:drawTextureScaledAspect(icon, 8, math.floor((self.height - line) / 2), line, line, 1, 1, 1, 1) end
-    local text = status.active and (Theme.plain(status.decisionLabel) or Jobs.title(status)) or "Nothing running"
+    local text = status.active and (Look.plain(status.decisionLabel) or Jobs.title(status)) or "Nothing running"
     local stop = Theme.width("Stop")
     self.stopX = self.width - stop - 10
     local over = self.pointer and self:getMouseX() >= self.stopX - 4
-    local tone = over and colors.bad or colors.muted
+    local tone = over and colors.bad or colors.dim
     self:drawText("Stop", self.stopX, math.floor((self.height - line) / 2), tone.r, tone.g, tone.b, 1, UIFont.Small)
     self:drawText(Theme.fit(text, self.stopX - line - 24), line + 16, math.floor((self.height - line) / 2),
         colors.text.r, colors.text.g, colors.text.b, 1, UIFont.Small)
@@ -392,7 +393,7 @@ function Window:openSwitchMenu()
             offered = offered + 1
             local option = menu:addOption(job.title, self, Window.chooseJob, job)
             if option then
-                Icons.give(menu, option, job.id == "tier" and "tier" or Theme.icon(job.icon))
+                Icons.give(menu, option, job.id == "tier" and Look.menuIcon("tier") or Theme.icon(job.icon))
                 option.notAvailable = job.disabled
                 -- As in the world menu: what it does, or why it cannot start now.
                 if job.id ~= "tier" then Jobs.tip(menu, option, job.title, job.disabled and job.reason or job.sub, job.disabled) end
@@ -553,7 +554,7 @@ function Window:refresh()
     end
     if self.wasRunning ~= running then self.wasRunning, self.resetFit = running, true end
     if running then self.startError = nil end
-    self.accent = running and Registry.color(Registry.shown(self.status)) or colors.recovery
+    self.accent = running and Registry.color(Registry.shown(self.status)) or colors.accent
     self.title = self.geometry.mini and running and Jobs.title(self.status) or Theme.brand
     self.collected = nil
     self.body:setRows(Views[self.view](self))

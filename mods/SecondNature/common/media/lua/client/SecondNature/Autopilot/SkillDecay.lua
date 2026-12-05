@@ -197,13 +197,13 @@ local function rgb(color) return string.format(" <RGB:%.2f,%.2f,%.2f> ", color.r
 
 function SkillDecay.tooltip(f)
     if not f then return nil end
-    local Theme = require "SecondNature/Autopilot/Theme"
+    local Theme = require "SecondNature/Core/UI/Theme"
     local c = Theme.colors
     local function both(minutes) return Clock.game(minutes) .. " (" .. Clock.real(Clock.realSeconds(minutes)) .. " real)" end
     local every = Clock.game(SkillDecay.every)
-    local lines = {rgb(c.muted) .. Theme.brand .. ": going untrained"}
+    local lines = {rgb(c.dim) .. Theme.brand .. ": going untrained"}
     if f.held then
-        lines[#lines + 1] = rgb(c.muted) .. "Your weight holds Fitness XP where it is: none is lost while it does."
+        lines[#lines + 1] = rgb(c.dim) .. "Your weight holds Fitness XP where it is: none is lost while it does."
     elseif f.xp <= 0 or not f.next then
         lines[#lines + 1] = rgb(c.good) .. "No XP to lose."
     elseif f.losing then
@@ -216,7 +216,7 @@ function SkillDecay.tooltip(f)
         if f.over < 0.05 then
             lines[#lines + 1] = rgb(c.bad) .. string.format("Right on level %d's line: the next loss takes the level (none is lost while asleep).", f.level)
         else
-            lines[#lines + 1] = rgb(f.over < 10 and c.warn or c.muted) .. string.format("%.1f XP above level %d's line; none is lost while asleep.", f.over, f.level)
+            lines[#lines + 1] = rgb(f.over < 10 and c.warn or c.dim) .. string.format("%.1f XP above level %d's line; none is lost while asleep.", f.over, f.level)
         end
     end
     if f.losing then

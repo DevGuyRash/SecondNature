@@ -2,13 +2,13 @@
 -- Start list and the menus also offer it as a job of its own: Autopilot, with every care step
 -- ahead of it, asked to cook spare raw food now. The Controller starts it as that (state.cooking).
 local Progress = require "SecondNature/Autopilot/Progress"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local function describe(player, status)
     local colors = Theme.colors
     local progress = Perks and Perks.Cooking and Progress.perk(player, Perks.Cooking)
     local note = "Cooks spare raw food from the cupboards and puts it back cold"
-    if not progress then return {sub = note, subSpans = {{note, colors.muted}}} end
+    if not progress then return {sub = note, subSpans = {{note, colors.dim}}} end
     local level, xp = "Level " .. progress.level, ""
     if progress.capped then
         level = "Level 10"
@@ -16,7 +16,7 @@ local function describe(player, status)
         xp = string.format(", %s of %s XP", Progress.number(math.floor(progress.current)), Progress.number(progress.required))
     end
     return {sub = level .. xp .. ". " .. note, fraction = not progress.capped and progress.fraction or nil,
-        subSpans = {{level, colors.text}, {xp, colors.muted}, {". " .. note, colors.muted}}}
+        subSpans = {{level, colors.text}, {xp, colors.dim}, {". " .. note, colors.dim}}}
 end
 
 return {
